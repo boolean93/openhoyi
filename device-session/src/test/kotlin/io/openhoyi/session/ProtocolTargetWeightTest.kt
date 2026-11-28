@@ -17,11 +17,21 @@ class ProtocolTargetWeightTest {
         }
         override fun stop(done: (OperationResult) -> Unit) { stops++; done(OperationResult.Success()) }
     }
-    private class Fixture(val adapter: ScaleProtocolAdapter, val ordered: Boolean = false) {
+    private class Fixture(val adapter: ScaleProtocolAdapter, val ordered: Boolean = false,
+                          pendingTare: Boolean = false, strictSampleTime: Boolean = false) {
         var now = 100L; var sampleSerial = 0L
         val calls = mutableListOf<Triple<Long,Long,GattOperation>>()
         val coffee = Coffee()
-        val tare = StandaloneTare { now }
+        var persistedTare = pendingTare
+        var failToClearTare = false
+        val tare = StandaloneTare(object : StandaloneTare.Storage {
+            override fun read() = persistedTare
+            override fun write(pending: Boolean): Boolean {
+                if (!pending && failToClearTare) return false
+                persistedTare = pending
+                return true
+            }
+        }) { now }
         val session: DeviceSession = DeviceSession(DeviceRole.BOOKOO, object : GattDriver {
             override fun execute(generation: Long, token: Long, operation: GattOperation): Boolean {
                 calls += Triple(generation,token,operation); return true
@@ -31,10 +41,12 @@ class ProtocolTargetWeightTest {
             // Same ordering as NativeDeviceHub: revoke zero evidence and controller input on loss of READY.
             if (it != DeviceState.READY) { tare.disconnected(); controller.scaleDisconnected() }
         }, scaleAdapter = adapter, scaleObservation = {
-            tare.sample(++sampleSerial, it.hundredthsGram)
+            tare.sample(++sampleSerial, it.hundredthsGram, it.receivedAtMs.takeIf { strictSampleTime })
             controller.weight(it)
         })
-        val controller: ExtractionController = ExtractionController(coffee, ScaleSessionControl(session,tare,{sampleSerial}), {now}, {if(ordered) sampleSerial else null})
+        private val scaleControl = ScaleSessionControl(session, tare) { sampleSerial }
+        val controller: ExtractionController = ExtractionController(coffee,
+            DynamicScaleControl({ scaleControl }, { tare.unresolved }), {now}, {if(ordered) sampleSerial else null})
         val parameters = StartParameters(true,true,3,7,92,136,false,0,20,35,18,0,150,5,400,130,0)
         fun complete(result: OperationResult = OperationResult.Success()) {
             val (g,t,_) = calls.last(); session.onComplete(g,t,result)
@@ -180,6 +192,90 @@ class ProtocolTargetWeightTest {
             f.now+=5000;f.controller.tick();assertEquals(0,f.coffee.starts)
             assertEquals(StopReason.TARE_UNCONFIRMED,f.controller.stopReason)
         }
+    }
+    @Test fun timedOutDiFluidTareNeedsANewExplicitWeightStartAfterZero() {
+        fun hex(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val f = Fixture(DiFluidTiScaleProtocolAdapter, ordered = true, strictSampleTime = true)
+        f.begin()
+        f.complete()
+        val recordedNegative = hex("dfdf03000dfffffff1000000000000384a003e")
+        f.now += 100
+        f.notify(hex("dfdf03020103c7dfdf03020101c5"))
+        f.notify(recordedNegative)
+        f.now += 4900
+        f.tare.tick()
+        f.controller.tick()
+        val writesBeforeNewStart = f.calls.size
+        assertEquals(ExtractionState.IDLE, f.controller.state)
+        assertEquals(StandaloneTare.State.UNKNOWN, f.tare.state)
+
+        f.now++
+        f.notify(recordedNegative)
+        assertFalse(f.controller.start(f.parameters, 1700, 0))
+        f.notify(hex("dfdf03020103c7"))
+        assertFalse(f.controller.canRetryTareForWeightStart())
+        f.now += 118
+        val recordedZero = hex("dfdf03000d000000000000000000006cb600f0")
+        f.notify(recordedZero)
+        assertTrue(f.persistedTare)
+        assertEquals(StandaloneTare.State.UNKNOWN, f.tare.state)
+        assertEquals(ExtractionState.IDLE, f.controller.state)
+        assertEquals(writesBeforeNewStart, f.calls.size)
+        assertEquals(0, f.coffee.starts)
+        assertTrue(f.controller.canRetryTareForWeightStart())
+        assertFalse(f.controller.start(f.parameters, 0, 0))
+
+        assertTrue(f.controller.start(f.parameters, 1700, 0))
+        assertEquals(writesBeforeNewStart + 1, f.calls.size)
+        val write = f.calls.last().third as GattOperation.Write
+        assertArrayEquals(DiFluidCodec.tare().frame.toByteArray(), write.bytes)
+        f.now++
+        f.notify(recordedZero) // Still before the second tare write result.
+        f.complete()
+        f.notify(recordedZero) // Same millisecond is still too early for the durable tare check.
+        assertTrue(f.persistedTare)
+        assertEquals(0, f.coffee.starts)
+        assertTrue(f.controller.preparingScale)
+        f.now++
+        f.notify(recordedZero)
+        assertFalse(f.persistedTare)
+        assertEquals(1, f.coffee.starts)
+    }
+
+    @Test fun restoredUnknownCannotBypassFreshZeroOrDurableTareConfirmation() {
+        val f = Fixture(DiFluidTiScaleProtocolAdapter, ordered = true, pendingTare = true, strictSampleTime = true)
+        f.boot()
+        f.notify(f.reading(0))
+        assertTrue(f.controller.canRetryTareForWeightStart())
+        val oldGeneration = f.session.generation
+        f.session.disconnect()
+        f.boot()
+        f.session.onNotification(oldGeneration, DiFluidTiScaleProtocolAdapter.notifyEndpoint, f.reading(0))
+        assertFalse(f.controller.canRetryTareForWeightStart())
+        f.notify(f.reading(0, unit = 1))
+        assertFalse(f.controller.start(f.parameters, 1700, 0))
+        f.now++
+        f.notify(f.reading(60))
+        assertFalse(f.controller.start(f.parameters, 1700, 0))
+        f.now++
+        f.notify(f.reading(-50))
+        f.now += 1501
+        assertFalse(f.controller.start(f.parameters, 1700, 0))
+
+        val writesBeforeNewStart = f.calls.size
+        f.notify(f.reading(-50))
+        assertTrue(f.persistedTare)
+        assertEquals(writesBeforeNewStart, f.calls.size)
+        assertTrue(f.controller.start(f.parameters, 1700, 0))
+        assertEquals(writesBeforeNewStart + 1, f.calls.size)
+        f.complete()
+        f.failToClearTare = true
+        f.now++
+        f.notify(f.reading(0))
+        assertTrue(f.persistedTare)
+        assertEquals(StandaloneTare.State.UNKNOWN, f.tare.state)
+        assertEquals(0, f.coffee.starts)
+        assertEquals(ExtractionState.IDLE, f.controller.state)
     }
     @Test fun invalidUnitOrBadFrameRevokesReadyAndProtectsBeforeAndDuringShot() {
         for(adapter in adapters) for(active in listOf(false,true)) {

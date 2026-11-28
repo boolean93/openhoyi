@@ -54,6 +54,7 @@ class SingleScaleConnectionSlot<T:AutoCloseable>:AutoCloseable {
 class DynamicScaleControl(private val current:()->ScaleControl?,private val unresolved:()->Boolean):ScaleControl {
     override val ready get()=current()?.ready==true
     override val startAllowed get()=!unresolved() && (current()?.startAllowed ?: true)
+    override fun canRetryUnknownTare(readingAtMs:Long)=current()?.canRetryUnknownTare(readingAtMs)==true
     override val capabilities get()=current()?.capabilities ?: ScaleCapabilities(weight=false)
     override fun tare(beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
         val owner=current()

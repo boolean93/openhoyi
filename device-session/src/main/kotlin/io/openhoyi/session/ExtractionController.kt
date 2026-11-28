@@ -20,6 +20,7 @@ interface CoffeeControl {
 interface ScaleControl {
     val ready:Boolean
     val startAllowed:Boolean
+    fun canRetryUnknownTare(readingAtMs:Long):Boolean=false
     // Missing evidence never grants tare, target control, or automatic tare.
     val capabilities:ScaleCapabilities get()=ScaleCapabilities(weight=false)
     fun tare(beforeDispatch:()->Boolean,done:(OperationResult)->Unit)
@@ -60,6 +61,7 @@ class ScaleSessionControl(private val session:DeviceSession,private val tareStat
     private val sampleSerial:()->Long):ScaleControl {
     override val capabilities get()=session.scaleCapabilities
     override val startAllowed get()=!tareState.unresolved
+    override fun canRetryUnknownTare(readingAtMs:Long)=tareState.canRetryUnknownTare(readingAtMs)
     init{require(session.role==DeviceRole.BOOKOO)}
     override val ready get()=session.state==DeviceState.READY && capabilities.weight
     override fun tare(beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
@@ -115,6 +117,13 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
     private var preflightTareWrittenSerial:Long?=null
     private var lastObservationSerial:Long?=null
     val preparingScale:Boolean get()=pendingStart!=null
+    /** Admission to a new explicit weight preflight only. The machine write still requires confirmed tare. */
+    fun canRetryTareForWeightStart():Boolean {
+        val sample=latest ?: return false
+        return scale.canRetryUnknownTare(sample.receivedAtMs) && scale.ready && scale.capabilities.supportsTargetWeight && scale.capabilities.tare &&
+            ScaleReadingPolicy.isNearZero(sample.hundredthsGram) &&
+            ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,clock())
+    }
     fun start(parameters:StartParameters,targetHundredthsGram:Int,compensationHundredthsGram:Int):Boolean =
         start(parameters,targetHundredthsGram,compensationHundredthsGram,{true})
     fun start(parameters:StartParameters,targetHundredthsGram:Int,compensationHundredthsGram:Int,
@@ -124,7 +133,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         if(runCatching { CoffeeCommands.start(parameters) }.isFailure)return false
         if(targetHundredthsGram !in 0..600_000 || compensationHundredthsGram !in -10_000..10_000 || (targetHundredthsGram>0 && compensationHundredthsGram>=targetHundredthsGram))return false
         val now=clock();val sample=latest
-        if(!coffee.ready || !scale.startAllowed)return false
+        if(!coffee.ready || (!scale.startAllowed && (targetHundredthsGram==0 || !canRetryTareForWeightStart())))return false
         if(targetHundredthsGram>0&&(!scale.capabilities.supportsTargetWeight || !scale.capabilities.tare || !scale.ready||sample==null||!ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,now)))return false
         if(!coffee.prepareStart(parameters))return false
         val id=++serial
@@ -202,17 +211,19 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         val preparing=pendingStart
         val written=preflightTareWrittenAt
         val writtenSerial=preflightTareWrittenSerial
+        // Host order cannot override the durable tare check, which may still be waiting on a later timestamp.
         val orderedPreflightZero=state==ExtractionState.STARTING && preparing!=null && written!=null &&
             writtenSerial!=null && sampleSerial!=null && sampleSerial>writtenSerial &&
-            reading.receivedAtMs>=written && (latest==null || reading.receivedAtMs>=latest!!.receivedAtMs) &&
-            kotlin.math.abs(reading.hundredthsGram)<=50
+            (reading.receivedAtMs>written || (reading.receivedAtMs==written && scale.startAllowed)) &&
+            (latest==null || reading.receivedAtMs>=latest!!.receivedAtMs) &&
+            ScaleReadingPolicy.isNearZero(reading.hundredthsGram)
         if(!orderedPreflightZero && latest!=null&&reading.receivedAtMs<=latest!!.receivedAtMs)return
         latest=reading
         if(state==ExtractionState.STARTING && preparing!=null && now>=preparing.deadline) {
             abortPreflight(StopReason.TARE_UNCONFIRMED);return
         }
         if(state==ExtractionState.STARTING&&preparing!=null&&written!=null&&
-            (reading.receivedAtMs>written || orderedPreflightZero)&&kotlin.math.abs(reading.hundredthsGram)<=50){
+            (reading.receivedAtMs>written || orderedPreflightZero)&&ScaleReadingPolicy.isNearZero(reading.hundredthsGram)){
             beginMachineStart(serial,preparing.parameters,preparing.target,preparing.compensation,reading.receivedAtMs,reading,preparing.beforeDispatch)
             return
         }

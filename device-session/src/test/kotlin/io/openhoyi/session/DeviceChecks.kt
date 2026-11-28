@@ -161,7 +161,7 @@ fun deviceChecks():Int {
         s.connect("other-scale")
         check(s.generation!=firstGeneration && d.calls.size==readyCalls+1 && s.state==DeviceState.CONNECTING)
     }
-    case("cancelled preflight keeps its pending scale tare blocking the next shot") {
+    case("cancelled preflight protects the next shot until new scale evidence") {
         for(nextTarget in listOf(0,3400)) for(outcome in listOf(OperationResult.Success(),OperationResult.Unknown("lost result"))) {
             val d=SessionDriver();var now=0L;var sampleSerial=0L
             val tare=StandaloneTare { now }
@@ -203,7 +203,7 @@ starts++;done(OperationResult.Success())}
             complete(outcome)
             check(!c.start(profile,nextTarget,0))
             now+=100;tare.sample(++sampleSerial,0);c.weight(WeightReading(0,now))
-            if(outcome is OperationResult.Unknown) {
+            if(outcome is OperationResult.Unknown && nextTarget==0) {
                 check(!c.start(profile,nextTarget,0))
                 scale.tare({true}) {}
                 complete()
