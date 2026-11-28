@@ -666,10 +666,11 @@ class MainActivity : ThemedActivity() {
         if (!owner.running || owner.snapshot.coffeeState != DeviceState.READY || owner.shortcutDeviceIdentity == null)
             return getString(R.string.service_unavailable)
         if (session != null && !matchesLiveShortcutSession(session)) return getString(R.string.shortcut_start_cancelled)
+        // The chooser can offer weight curves; launchShortcut checks the selected curve before dispatch.
         return LiveShortcutChoice.operationBlock(getString(R.string.extraction_shortcuts_busy),
             ShotGate.active(owner.shotState), owner.manualShotActive, owner.scalePreflight,
             owner.brewPreparationState != io.openhoyi.session.BrewPreparation.State.IDLE,
-            shortcutStart?.pending() == true, owner.tareStartBlock, owner.machineControlSafetyMessage)
+            shortcutStart?.pending() == true, owner.tareStartBlock(forTargetWeight = true), owner.machineControlSafetyMessage)
     }
 
     private fun isLiveShortcutContext(fragment: ExtractionFragment): Boolean =

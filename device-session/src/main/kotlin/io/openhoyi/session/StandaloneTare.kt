@@ -1,7 +1,5 @@
 package io.openhoyi.session
 
-import kotlin.math.abs
-
 /** Shared tare outcome; a GATT write is not evidence that the scale has zeroed. */
 class StandaloneTare(private val storage:Storage=VolatileStorage(),private val clock: () -> Long) {
     interface Storage { fun read():Boolean; fun write(pending:Boolean):Boolean }
@@ -11,9 +9,18 @@ class StandaloneTare(private val storage:Storage=VolatileStorage(),private val c
         override fun write(pending:Boolean):Boolean { this.pending=pending;return true }
     }
     enum class State { IDLE, WRITING, WAITING_ZERO, CONFIRMED, FAILED, UNKNOWN }
+    private var unknownSinceMs: Long? = null
     var state = if(runCatching(storage::read).getOrDefault(true))State.UNKNOWN else State.IDLE
-        private set
+        private set(value) {
+            unknownSinceMs = if (value == State.UNKNOWN) clock() else null
+            field = value
+        }
     val unresolved: Boolean get() = state in setOf(State.WRITING, State.WAITING_ZERO, State.UNKNOWN)
+    // After restoring an unknown marker there is no old live observation to exclude.
+    internal fun canRetryUnknownTare(readingAtMs: Long): Boolean {
+        val unknownAt = unknownSinceMs
+        return state == State.UNKNOWN && (unknownAt == null || readingAtMs > unknownAt)
+    }
     private var priorUnknown = false
     private var serial = 0L
     val generation: Long get() = serial
@@ -51,7 +58,7 @@ class StandaloneTare(private val storage:Storage=VolatileStorage(),private val c
         if (state != State.WAITING_ZERO || sampleSerial <= writtenAfterSample) return
         writtenAfterSample = sampleSerial
         if (capturedAtMs != null && (capturedAtMs <= writtenAt || !TelemetryFreshness.isFresh(capturedAtMs, clock()))) return
-        if (abs(hundredthsGram.toLong()) <= 50) state = if(persist(false))State.CONFIRMED else State.UNKNOWN
+        if (ScaleReadingPolicy.isNearZero(hundredthsGram)) state = if(persist(false))State.CONFIRMED else State.UNKNOWN
     }
 
     private fun persist(pending:Boolean)=runCatching { storage.write(pending) }.getOrDefault(false)

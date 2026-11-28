@@ -720,9 +720,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         else hub?.extraction?.stopReason?.name
     val scalePreflight: Boolean get() = if (mockExtractionOwner != null) mockExtractionScenario.preparingScale
         else hub?.extraction?.preparingScale == true
-    val tareStartBlock: String? get() = when(tareState) {
+    internal fun tareStartBlock(forTargetWeight: Boolean): String? = when(tareState) {
         StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO -> getString(R.string.service_tare_start_wait)
-        StandaloneTare.State.UNKNOWN -> getString(R.string.service_tare_start_unknown)
+        StandaloneTare.State.UNKNOWN -> if (forTargetWeight && hub?.extraction?.canRetryTareForWeightStart() == true) null
+            else getString(R.string.service_tare_start_unknown)
         else -> null
     }
     private var lastTareState = StandaloneTare.State.IDLE
@@ -2774,7 +2775,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (invalidCurve) return getString(R.string.extraction_invalid_curve_block)
         if (!quietReadback && hub?.settingsSyncBlocksStart == true) return getString(R.string.ble_settings_sync_before_start)
         customCurveFirmwareBlock(profile)?.let { return it }
-        tareStartBlock?.let { return it }
+        tareStartBlock(forTargetWeight = (profile?.targetHundredthsGram ?: 0) > 0)?.let { return it }
         shotGate.startBlock(profile, snapshot.coffeeState, snapshot.coffee, snapshot.coffeeAt,
             snapshot.scaleState, snapshot.scaleObservation, elapsedNow(), shotState,
             validated = profile?.let((application as MobileApplication).curves::validated) == true)?.let { return it }
@@ -3116,7 +3117,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             !brewPreparation.matches(profileId, selectedCurve(profileId, slot)?.temperatureC ?: -1))
             machineWriteSafetyMessage?.let { return it }
         if (shotRecovery.pending) return restartShotWarning
-        tareStartBlock?.let { return it }
+        val profile = selectedCurve(profileId, slot)
+        tareStartBlock(forTargetWeight = (profile?.targetHundredthsGram ?: 0) > 0)?.let { return it }
         val current = hub ?: return getString(R.string.service_unavailable)
         if (settingWriteUnresolved) return settingWriteUnresolvedMessage
         if (sleepNowUnresolved) return sleepNowUnresolvedMessage
@@ -3127,7 +3129,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK))
             return getString(R.string.service_shot_settings_start_block)
         val library = controlledCurveLibrary()
-        val profile = selectedCurve(profileId, slot)
         if (profile != null && profile.scaleMode != expectedScaleMode) {
             event(ResourceMessage(R.string.service_shot_scale_connection_changed), "shot.rejected")
             return getString(R.string.service_shot_scale_connection_changed)
