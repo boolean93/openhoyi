@@ -156,7 +156,7 @@ class LegacyCurveActivity : ThemedActivity() {
                 super.onMeasure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), heightMeasureSpec)
             }
         }).apply {
-            orientation = VERTICAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
         centered.addView(emptyCard, LinearLayout.LayoutParams(-2, -2))
