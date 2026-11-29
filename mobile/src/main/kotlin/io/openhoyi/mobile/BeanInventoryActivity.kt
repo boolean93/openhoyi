@@ -83,44 +83,7 @@ class BeanInventoryActivity : ThemedActivity() {
             tag = "product/inventory/header"; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
             foreground = inventoryRules(bottom = true)
         }
-        (header.getChildAt(0) as? LinearLayout)?.let { oldWords ->
-            val title = oldWords.getChildAt(0) as TextView
-            val wordsParams = oldWords.layoutParams
-            oldWords.removeView(title)
-            header.removeView(oldWords)
-            val count = batches.map { it.batch.bean.id }.distinct().size
-            val total = BeanQuantity.formatGrams(batches.sumOf { it.balanceMg })
-            val summary = productStyle.text("$count · $total g", TaskProductVisualStyle.auxiliary,
-                "product/inventory/header-summary", true)
-            title.tag = "product/inventory/header-title"
-            val words = object : LinearLayout(this) {
-                init {
-                    tag = "product/inventory/header-words"; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
-                    addView(title, LayoutParams(-2, -2))
-                    addView(summary, LayoutParams(-2, -2).apply { marginStart = productStyle.dp(16) })
-                }
-                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                    val natural = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                    title.measure(natural, natural); summary.measure(natural, natural)
-                    val available = (View.MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
-                    val stacked = View.MeasureSpec.getMode(widthMeasureSpec) != View.MeasureSpec.UNSPECIFIED &&
-                        title.measuredWidth + productStyle.dp(16) + summary.measuredWidth > available
-                    orientation = if (stacked) VERTICAL else HORIZONTAL
-                    // The title came from a vertical container whose default child
-                    // width was MATCH_PARENT. Never carry that width into a row.
-                    (title.layoutParams as LayoutParams).apply {
-                        width = if (stacked) -1 else -2; height = -2; weight = 0f
-                    }
-                    (summary.layoutParams as LayoutParams).apply {
-                        width = -2; height = -2; weight = 0f
-                        marginStart = if (stacked) 0 else productStyle.dp(16)
-                        topMargin = if (stacked) productStyle.dp(8) else 0
-                    }
-                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-                }
-            }
-            header.addView(words, 0, wordsParams)
-        }
+        header.installInventorySummary(productStyle, batches)
         if (batches.isEmpty()) {
             val dock=TaskActionDock(this,edgeInsetDp=0)
             beanActions(body).addView(dock,LinearLayout.LayoutParams(-1,-2))
@@ -165,7 +128,7 @@ class BeanInventoryActivity : ThemedActivity() {
                 listOf(if (browser.left < detail.left) (browser.right + detail.left) / 2f else (detail.right + browser.left) / 2f)
             } else emptyList()
         })
-        body.addView(panes, LinearLayout.LayoutParams(-1, 0, 1f))
+        body.addView(panes, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = productStyle.dp(8) })
         productStyle.add(panes.browserBody, productStyle.text(getString(R.string.inventory_visual_in_stock), TaskProductVisualStyle.section,
             "product/inventory/list-title"))
         val list = beanList(panes.browserBody)
@@ -270,12 +233,14 @@ class BeanInventoryActivity : ThemedActivity() {
                 } }
             })
             productStyle.add(metadata, dates)
-            productStyle.divider(metadata, 8, 8)
-            productStyle.add(metadata, productStyle.text(getString(R.string.batch_recent_events), TaskProductVisualStyle.section))
+            productStyle.divider(metadata, 12, 8)
+            productStyle.add(metadata, productStyle.text(getString(R.string.batch_recent_events), TaskProductVisualStyle.section,
+                "product/inventory/events/title"))
             val ledgerHeadings = productStyle.row("product/inventory/events/header").apply {
+                setPaddingRelative(productStyle.dp(8), productStyle.dp(4), productStyle.dp(8), productStyle.dp(4))
                 setBackgroundColor(productStyle.disabled); foreground = inventoryRules(bottom = true)
             }
-            metadata.addView(ledgerHeadings, LinearLayout.LayoutParams(-1, -2))
+            productStyle.add(metadata, ledgerHeadings, 4)
             listOf(R.string.ledger_type, R.string.ledger_change, R.string.beans_reason).forEachIndexed { index, label ->
                 ledgerHeadings.addView(productStyle.text(getString(label), TaskProductVisualStyle.auxiliary, secondary = true),
                     LinearLayout.LayoutParams(0, -2, if (index == 2) 2f else 1f).apply { marginEnd = productStyle.dp(8) })
@@ -295,7 +260,7 @@ class BeanInventoryActivity : ThemedActivity() {
                     orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false
                     minimumHeight = HoyiUi.dp(this@BeanInventoryActivity, TaskVisualTokens.TOUCH_TARGET_DP)
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, 0, 0, 0)
+                    setPaddingRelative(productStyle.dp(8), 0, productStyle.dp(8), 0)
                     isFocusable = true
                     productStyle.clickable(this)
                     foreground = inventoryRules(bottom = true)
@@ -363,6 +328,7 @@ class BeanInventoryActivity : ThemedActivity() {
             rowButtons[item.batch.id] = row
         }
         panes.onPresentationChanged = { twoPane, detailVisible ->
+            panes.detailBody.setPaddingRelative(if (twoPane) productStyle.dp(12) else 0, 0, 0, 0)
             compact = !twoPane
             back.visibility = if (compact) android.view.View.VISIBLE else android.view.View.GONE
             updateBack(compact && detailVisible)

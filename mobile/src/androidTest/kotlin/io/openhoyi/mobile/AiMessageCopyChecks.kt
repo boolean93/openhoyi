@@ -256,6 +256,43 @@ internal object AiMessageCopyChecks {
             assertNoMenu("A menu from the previous session remained actionable")
             assertClip(seedClip, "Replacing the session copied its old text")
 
+            stage("unified-thinking")
+            test.runOnMainSync {
+                chat.resetStreamPreview()
+                chat.render(emptyList(), "Pending question", true, "", showResponseProgress = true)
+                val row = target("ai/chat/thinking-toggle")
+                check(row.isShown && !row.isClickable && !chat.status.isShown)
+                chat.updateStreamPreview(AiStreamPreview.Snapshot(reasoning = "First thought", phase = AiStreamPreview.Phase.REASONING))
+                check(target("ai/chat/thinking-toggle") === row && row.isClickable && !chat.status.isShown)
+                check(!target("ai/chat/thinking-text").isShown)
+            }
+            test.waitForIdleSync()
+            press(point(target("ai/chat/thinking-toggle")))
+            test.runOnMainSync {
+                val body = target("ai/chat/thinking-text") as TextView
+                check(body.isShown)
+                chat.updateStreamPreview(AiStreamPreview.Snapshot(reasoning = "More thought", phase = AiStreamPreview.Phase.REASONING))
+                check(body.isShown && body.text.toString() == "More thought")
+                chat.updateStreamPreview(AiStreamPreview.Snapshot(reasoning = "More thought", phase = AiStreamPreview.Phase.TOOL))
+                check(body.isShown && !chat.status.isShown)
+                chat.updateStreamPreview(AiStreamPreview.Snapshot(reasoning = "More thought", content = streamText,
+                    phase = AiStreamPreview.Phase.CONTENT))
+                check(body.isShown && target("ai/chat/partial-answer").isShown && !chat.status.isShown)
+                chat.render(lines, "", false, "")
+                chat.updateStreamPreview(AiStreamPreview.Snapshot(reasoning = "More thought", phase = AiStreamPreview.Phase.COMPLETE))
+                check(body.isShown && !target("ai/chat/partial-answer").isShown)
+                check(chat.transcript.indexOfChild(target("ai/chat/stream-preview")) <
+                    chat.transcript.indexOfChild(target("ai/chat/assistant")))
+            }
+            test.waitForIdleSync()
+            press(point(target("ai/chat/thinking-toggle")))
+            test.runOnMainSync {
+                val body = target("ai/chat/thinking-text")
+                check(!body.isShown && target("ai/chat/thinking-toggle").isShown)
+                chat.resetStreamPreview()
+                check(!target("ai/chat/thinking-toggle").isShown && !body.isShown)
+            }
+
             stage("streaming-copy")
             test.runOnMainSync {
                 chat.render(emptyList(), "Pending question", true, "")
@@ -278,9 +315,10 @@ internal object AiMessageCopyChecks {
 
             stage("interrupted-copy-and-reset")
             test.runOnMainSync {
-                chat.render(emptyList(), "", false, "")
+                chat.render(emptyList(), "", false, "Network error")
                 chat.updateStreamPreview(AiStreamPreview.Snapshot(content = partialText, contentTruncated = true,
                     reasoning = "Never copy this reasoning", phase = AiStreamPreview.Phase.INTERRUPTED))
+                check(chat.status.isShown && !target("ai/chat/thinking-toggle").isShown && !target("ai/chat/thinking-text").isShown)
             }
             test.waitForIdleSync()
             press(point(target("ai/chat/partial-answer")), longPress)

@@ -4,6 +4,14 @@ package io.openhoyi.mobile
 internal class AiStreamPreview {
     enum class Phase { WAITING, REASONING, CONTENT, TOOL, COMPLETE, INTERRUPTED }
     data class Snapshot(val reasoning: String = "", val content: String = "", val toolStarted: Boolean = false, val contentTruncated: Boolean = false, val phase: Phase = Phase.WAITING) {
+        val hasVisibleReasoning: Boolean get() = phase != Phase.INTERRUPTED && reasoning.isNotBlank()
+        fun progressLabel(showProgress: Boolean): Int? = when {
+            showProgress && (phase == Phase.WAITING || phase == Phase.REASONING) -> R.string.ai_stream_thinking
+            showProgress && phase == Phase.TOOL -> R.string.ai_stream_tool
+            hasVisibleReasoning -> R.string.ai_stream_thoughts
+            showProgress && phase == Phase.CONTENT && content.isBlank() -> R.string.ai_stream_answering
+            else -> null
+        }
         override fun toString() = "AiStreamPreview.Snapshot(redacted, phase=$phase)"
     }
     private var value = Snapshot()

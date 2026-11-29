@@ -53,6 +53,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
     private lateinit var safetyWarning: TextView
+    private lateinit var recoveryNotice: HomeRecoveryNotice
     private lateinit var prominentAlarm: TextView
     private lateinit var acknowledgeManual: Button
     private lateinit var coffee: TextView
@@ -192,10 +193,10 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         root.addView(emergencyStop, LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(24), dp(4), dp(24), dp(if (shortHome) 4 else 12))
         })
-        safetyWarning = text(content, "", 17, true).apply {
-            setTextColor(getColor(R.color.mobile_danger)); visibility = View.GONE
-        }
-        acknowledgeManual = button(content, getString(R.string.home_recovery_button)) {
+        recoveryNotice = HomeRecoveryNotice(productStyle)
+        content.addView(recoveryNotice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        safetyWarning = text(recoveryNotice, "", 17, true).apply { visibility = View.GONE }
+        acknowledgeManual = button(recoveryNotice, getString(R.string.home_recovery_button)) {
             val active=service
             if(active!=null && active.manualSafetyMessage==null && active.splitRecoveryChoices.isNotEmpty()) {
                 showSplitRecovery(active)
@@ -236,6 +237,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 }
                 .setNegativeButton(getString(R.string.machine_settings_cancel), null).let(::showTransient)
         }.apply { visibility = View.GONE }
+        recoveryNotice.arrange(safetyWarning, acknowledgeManual)
         prominentAlarm = TextView(host).apply {
             textSize = 16f
             typeface = TaskTypography.face(context, 700)
@@ -866,6 +868,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             (owner?.machineWriteAcknowledgementAvailable != true || localWriteProgress)) View.GONE else View.VISIBLE
         acknowledgeManual.isEnabled = if (owner?.manualSafetyMessage != null)
             owner.shotRecoveryClearBlock == null else splitRecovery || owner?.machineWriteAcknowledgementAvailable == true
+        recoveryNotice.updateVisibility()
         val alarmBanner = machineAlarms.banner(s.alarmBits, s.alarmAt, now)
         prominentAlarm.visibility = if (alarmBanner == null) View.GONE else View.VISIBLE
         prominentAlarm.show(alarmBanner?.message.orEmpty())

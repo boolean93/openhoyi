@@ -52,9 +52,11 @@ internal class PageBackgroundAiChecks(
             FadeProbes(y, bar.left + style.dp(6), bar.right - style.dp(6), xs, ink.centerY() - y)
         }
         var beforeBubble = IntArray(0)
+        var bubbleFace = IntArray(0)
         screenshot {
             if (distance(it.getPixel(probes.left, probes.y), it.getPixel(probes.right, probes.y)) < 12) return@screenshot false
             beforeBubble = probes.bubbleInk.map { x -> it.getPixel(x, probes.y) }.toIntArray()
+            bubbleFace = probes.bubbleInk.map { x -> it.getPixel(x, probes.y + probes.scroll) }.toIntArray()
             true
         }
         main { ui.scroll.scrollTo(0, probes.scroll) }
@@ -64,7 +66,7 @@ internal class PageBackgroundAiChecks(
         screenshot("$mode-ai-fade.png") { frame ->
             probes.bubbleInk.indices.count { i ->
                 val blended = frame.getPixel(probes.bubbleInk[i], probes.y)
-                distance(blended, beforeBubble[i]) >= 12 && distance(blended, style.primary) >= 12
+                distance(blended, beforeBubble[i]) >= 12 && distance(blended, bubbleFace[i]) >= 12
             } >= 2
         }
 

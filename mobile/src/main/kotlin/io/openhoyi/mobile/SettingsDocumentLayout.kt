@@ -413,14 +413,16 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
         }
     }
 
-    fun disclosure(parent: LinearLayout, key: String, title: String): LinearLayout {
+    fun disclosure(parent: LinearLayout, key: String, title: String, flat: Boolean = false): LinearLayout {
         val header = Button(host).apply {
             tag = "settings/details/$key/action"
-            style.button(this, outline = true)
+            style.button(this, outline = !flat)
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setPaddingRelative(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
         }
-        val content = style.column("settings/details/$key/content")
+        val content = style.column("settings/details/$key/content").apply {
+            if (flat) setPaddingRelative(style.dp(12), style.dp(4), style.dp(12), style.dp(8))
+        }
         val normalMinWidth = header.minimumWidth
         val normalExplicitMinWidth = header.minWidth
         val tabletGuideIcon = lazy {
@@ -437,7 +439,7 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
             content.visibility = if (expanded) VISIBLE else GONE
             val value = disclosureValues[key]?.takeIf { !expanded && it.isNotBlank() }
             val label = if (compactDevices && key == "scale") host.getString(R.string.settings_device_guide_short) else title
-            val caption = if (value != null) "$label   $value" else label
+            val caption = if (value == null) label else if (flat) "$label · $value" else "$label   $value"
             val iconOnly = compactDevices && key == "scale"
             val rendered = if (iconOnly) "" else caption + if (expanded) "  ▾" else "  ›"
             if (header.text.toString() != rendered) header.text = rendered

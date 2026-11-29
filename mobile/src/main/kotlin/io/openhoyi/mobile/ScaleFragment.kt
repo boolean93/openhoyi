@@ -132,8 +132,10 @@ class ScaleFragment : Fragment() {
                 .put("trendInline",trendHeight>0).put("trendBudget",trend.productLayoutEvidence)
             required+trendHeight
         }
+        val supportGroups = ScaleSupportGroups(host, style)
+        style.add(secondary, supportGroups)
         val timerCard=style.column("product/scale/timer")
-        style.add(secondary,timerCard)
+        style.add(supportGroups,timerCard)
         val timerReadout = style.column().apply { protectRoundedBackdropContent(style.surface, style.dp(12)) }
         style.add(timerCard,timerReadout)
         style.add(timerReadout,style.text(getString(R.string.scale_timer_title),TaskProductVisualStyle.section))
@@ -154,7 +156,7 @@ class ScaleFragment : Fragment() {
         val device=style.column("product/scale/device").apply {
             protectRoundedBackdropContent(style.surface, style.dp(12), photoFill = photoTint)
         }
-        style.add(secondary,device,24)
+        style.add(supportGroups,device)
         style.add(device,style.text(getString(R.string.scale_device_section),TaskProductVisualStyle.section))
         var firstDeviceRow=true
         fun deviceRow(label:Int,id:String):TextView {

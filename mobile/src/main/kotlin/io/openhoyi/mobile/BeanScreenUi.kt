@@ -9,9 +9,54 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.AdapterView
+import android.widget.TextView
+import io.openhoyi.bean.BatchBalance
 
 /** Fixed page regions: only collections and dialog text own a scroll range. */
 internal data class BeanPageRegions(val actions: LinearLayout, val header: LinearLayout)
+
+/** Retain the page heading and let the inventory summary wrap below it when space runs out. */
+internal fun LinearLayout.installInventorySummary(style: TaskProductVisualStyle, batches: List<BatchBalance>) {
+    val words = (0 until childCount).asSequence().map { getChildAt(it) }.filterIsInstance<LinearLayout>()
+        .first { it.getChildAt(0) is TextView }
+    val title = words.getChildAt(0) as TextView
+    val index = indexOfChild(words)
+    val params = words.layoutParams
+    words.removeView(title)
+    removeView(words)
+    title.tag = "product/inventory/header-title"
+    val total = BeanQuantity.formatGrams(batches.sumOf { it.balanceMg })
+    val count = batches.distinctBy { it.batch.bean.id }.size
+    val summary = style.text(context.getString(R.string.inventory_visual_summary, count,
+        context.getString(R.string.beans_balance, total)), TaskProductVisualStyle.auxiliary,
+        "product/inventory/header-summary", true)
+    val gap = style.dp(16)
+    val headerWords = object : LinearLayout(context) {
+        init {
+            tag = "product/inventory/header-words"
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            addView(title, LayoutParams(-2, -2))
+            addView(summary, LayoutParams(-2, -2))
+        }
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            title.measure(natural, natural)
+            summary.measure(natural, natural)
+            val stacked = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED &&
+                title.measuredWidth + gap + summary.measuredWidth > MeasureSpec.getSize(widthMeasureSpec)
+            orientation = if (stacked) VERTICAL else HORIZONTAL
+            (title.layoutParams as LayoutParams).width = if (stacked) -1 else -2
+            (summary.layoutParams as LayoutParams).apply {
+                width = if (stacked) -1 else -2
+                marginStart = if (stacked) 0 else gap
+                topMargin = if (stacked) style.dp(4) else 0
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+    addView(headerWords, index, params)
+}
 
 internal class BeanActionRows(private val activity: ThemedActivity) : LinearLayout(activity) {
     private var row: LinearLayout? = null

@@ -1025,7 +1025,7 @@ class AiChatActivity : ThemedActivity() {
             busy -> retryProgress?.let { progress ->
                 if (progress.waitMillis > 0) getString(R.string.ai_retry_wait, progress.index, AiRetryPolicy.MAX_RETRIES, progress.waitMillis / 1000)
                 else getString(R.string.ai_retry_connecting, progress.index, AiRetryPolicy.MAX_RETRIES)
-            } ?: getString(R.string.ai_waiting)
+            }.orEmpty()
             memory.notice != 0 -> getString(memory.notice) + if (BuildConfig.MOCK_MODE && memory.failureAttemptId != null && memory.failureNotice == memory.notice) {
                 "\n" + AiErrorPresentation.mockDetails(BuildConfig.VERSION_CODE, memory.protocol.modelId, memory.diagnostic, memory.failureAttemptId)
             } else ""
@@ -1041,9 +1041,10 @@ class AiChatActivity : ThemedActivity() {
         val ocrStatus = memory.ocr.filter { record -> memory.attachments.any { it.id == record.original.id } }.joinToString("\n") {
             it.original.name + ": " + getString(ocrNotice(it.status)) + (it.pages?.let { count -> "\n" + getString(R.string.ai_ocr_reference, count, it.referenceInput ?: 0, it.referenceOutput ?: 0) } ?: "")
         }
-        presentation.render(memory.lines, pendingCompletionQuestion ?: memory.submission.pending ?: memory.draft, busy, listOf(compactionMessage, statusText.takeUnless { compactionStatus == CompactionStatus.RUNNING && retryProgress == null }.orEmpty(), contextStatus, ocrStatus).filter { it.isNotBlank() }.joinToString("\n"), memory.attachments, attachmentBusy, memory.protocol.modelId, memory.credentialEpoch, "${memory.credentialEpoch}:${memory.protocol.modelId}:${memory.contextGeneration}",
+        presentation.render(memory.lines, pendingCompletionQuestion ?: memory.submission.pending ?: memory.draft, busy, listOf(compactionMessage, statusText, contextStatus, ocrStatus).filter { it.isNotBlank() }.joinToString("\n"), memory.attachments, attachmentBusy, memory.protocol.modelId, memory.credentialEpoch, "${memory.credentialEpoch}:${memory.protocol.modelId}:${memory.contextGeneration}",
             allowDraftWhileBusy = canEditDuringReply(), draftCapacity = memory.submission.remainingDraftCapacity(AiChatPolicy.INPUT_CHARS),
-            pendingAttachments = if (pendingCompletionQuestion != null) emptyList() else memory.attachments)
+            pendingAttachments = if (pendingCompletionQuestion != null) emptyList() else memory.attachments,
+            showResponseProgress = retryProgress == null && compactionStatus != CompactionStatus.RUNNING)
         presentation.updateStreamPreview(streamPreview.snapshot())
     }
     private fun finishPendingSubmission() {

@@ -10,7 +10,6 @@ import android.view.WindowInsets
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import io.openhoyi.bean.BeanInventory
 
 /** Local inventory only. Does not own any machine/scale session. */
@@ -86,13 +85,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             tag = "product/inventory/header"; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
             foreground = inventoryRules(bottom = true)
         }
-        (header.getChildAt(0) as? LinearLayout)?.let { words ->
-            words.removeAllViews()
-            val count = batches.map { it.batch.bean.id }.distinct().size
-            val total = BeanQuantity.formatGrams(batches.sumOf { it.balanceMg })
-            words.addView(productStyle.text("$count · $total g", TaskProductVisualStyle.auxiliary,
-                "product/inventory/header-summary", true), LinearLayout.LayoutParams(-1, -2))
-        }
+        header.installInventorySummary(productStyle, batches)
         (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = 0
         if (batches.isEmpty()) {
             val dock=TaskActionDock(host,edgeInsetDp=0)
@@ -144,7 +137,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 listOf(if (browser.left < detail.left) (browser.right + detail.left) / 2f else (detail.right + browser.left) / 2f)
             } else emptyList()
         })
-        body.addView(panes, LinearLayout.LayoutParams(-1, 0, 1f))
+        body.addView(panes, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = productStyle.dp(8) })
         productStyle.add(panes.browserBody, productStyle.text(getString(R.string.inventory_visual_in_stock), TaskProductVisualStyle.section,
             "product/inventory/list-title").apply { protectRoundedBackdropContent(productStyle.surface, radius, photoFill = photoFill) })
         val list = host.beanList(panes.browserBody)
@@ -260,14 +253,16 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 } }
             })
             productStyle.add(metadata, dates)
-            productStyle.divider(metadata, 2, 2)
-            productStyle.add(metadata, productStyle.text(getString(R.string.batch_recent_events), TaskProductVisualStyle.section))
+            productStyle.divider(metadata, 12, 8)
+            productStyle.add(metadata, productStyle.text(getString(R.string.batch_recent_events), TaskProductVisualStyle.section,
+                "product/inventory/events/title"))
             val ledgerHeadings = productStyle.row("product/inventory/events/header").apply {
+                setPaddingRelative(productStyle.dp(8), productStyle.dp(4), productStyle.dp(8), productStyle.dp(4))
                 setBackgroundColor(productStyle.disabled)
                 useParentBeanWallpaper(host)
                 foreground = inventoryRules(bottom = true)
             }
-            metadata.addView(ledgerHeadings, LinearLayout.LayoutParams(-1, -2))
+            productStyle.add(metadata, ledgerHeadings, 4)
             listOf(R.string.ledger_type, R.string.ledger_change, R.string.beans_reason).forEachIndexed { index, label ->
                 ledgerHeadings.addView(productStyle.text(getString(label), TaskProductVisualStyle.auxiliary, secondary = true),
                     LinearLayout.LayoutParams(0, -2, if (index == 2) 2f else 1f).apply { marginEnd = productStyle.dp(8) })
@@ -287,7 +282,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false
                     minimumHeight = HoyiUi.dp(host, TaskVisualTokens.TOUCH_TARGET_DP)
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, 0, 0, 0)
+                    setPaddingRelative(productStyle.dp(8), 0, productStyle.dp(8), 0)
                     isFocusable = true
                     productStyle.clickable(this)
                     foreground = inventoryRules(bottom = true)
@@ -355,6 +350,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             rowButtons[item.batch.id] = row
         }
         panes.onPresentationChanged = { twoPane, detailVisible ->
+            panes.detailBody.setPaddingRelative(if (twoPane) productStyle.dp(12) else 0, 0, 0, 0)
             compact = !twoPane
             back.visibility = if (compact) android.view.View.VISIBLE else android.view.View.GONE
             updateBack(compact && detailVisible)

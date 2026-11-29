@@ -302,7 +302,7 @@ private class AiNavigationPreviewFixtureHost(
     }
     private fun render() {
         presentation.render(listOf(AiChatLine(false, "", curveCards = listOf(card))),
-            presentation.input.text.toString(), busy, if (busy) themed.getString(R.string.ai_waiting) else "")
+            presentation.input.text.toString(), busy, "", showResponseProgress = true)
     }
     fun save(out: Bundle) {
         out.putString("nav-fixture-draft", presentation.input.text.toString())
@@ -368,8 +368,7 @@ private class AiStreamPreviewFixtureHost(private val activity: Activity, private
         }
     }
     private fun render() {
-        presentation.render(lines, if (busy) question else "", busy,
-            if (busy) themed.getString(R.string.ai_waiting) else notice)
+        presentation.render(lines, if (busy) question else "", busy, notice, showResponseProgress = true)
         presentation.updateStreamPreview(preview.snapshot())
     }
     private fun stop() {

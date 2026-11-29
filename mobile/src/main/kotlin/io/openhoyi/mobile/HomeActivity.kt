@@ -43,6 +43,7 @@ class HomeActivity : ThemedActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
     private lateinit var safetyWarning: TextView
+    private lateinit var recoveryNotice: HomeRecoveryNotice
     private lateinit var prominentAlarm: TextView
     private lateinit var acknowledgeManual: Button
     private lateinit var coffee: TextView
@@ -210,10 +211,10 @@ class HomeActivity : ThemedActivity() {
         }
         content.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         content.addView(View(this).apply { setBackgroundColor(productStyle.border) }, LinearLayout.LayoutParams(-1, dp(1)))
-        safetyWarning = text(content, "", 17, true).apply {
-            setTextColor(getColor(R.color.mobile_danger)); visibility = View.GONE
-        }
-        acknowledgeManual = button(content, getString(R.string.home_recovery_button)) {
+        recoveryNotice = HomeRecoveryNotice(productStyle)
+        content.addView(recoveryNotice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        safetyWarning = text(recoveryNotice, "", 17, true).apply { visibility = View.GONE }
+        acknowledgeManual = button(recoveryNotice, getString(R.string.home_recovery_button)) {
             val recoveryKind = if (service?.manualSafetyMessage == null)
                 service?.machineWriteRecoveryKind else null
             val title = when (recoveryKind) {
@@ -249,6 +250,7 @@ class HomeActivity : ThemedActivity() {
                 }
                 .setNegativeButton(getString(R.string.machine_settings_cancel), null).show()
         }.apply { visibility = View.GONE }
+        recoveryNotice.arrange(safetyWarning, acknowledgeManual)
         prominentAlarm = TextView(this).apply {
             textSize = 16f
             typeface = TaskTypography.face(context, 700)
@@ -679,6 +681,7 @@ class HomeActivity : ThemedActivity() {
             (owner?.machineWriteAcknowledgementAvailable != true || owner?.machineModeWritePending==true)) View.GONE else View.VISIBLE
         acknowledgeManual.isEnabled = if (owner?.manualSafetyMessage != null)
             owner.shotRecoveryClearBlock == null else owner?.machineWriteAcknowledgementAvailable == true
+        recoveryNotice.updateVisibility()
         val alarmBanner = machineAlarms.banner(s.alarmBits, s.alarmAt, now)
         prominentAlarm.visibility = if (alarmBanner == null) View.GONE else View.VISIBLE
         prominentAlarm.show(alarmBanner?.message.orEmpty())

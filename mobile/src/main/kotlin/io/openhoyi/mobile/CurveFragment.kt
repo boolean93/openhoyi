@@ -11,6 +11,7 @@ import android.widget.*
 
 /** Browsing stays local; machine-recipe writes require a separate explicit confirmation. */
 class CurveFragment : androidx.fragment.app.Fragment() {
+    private val libraryDialogs = CurveLibraryDialogState()
     private val transientDialogs = mutableListOf<AlertDialog>()
     private fun showTransient(builder: AlertDialog.Builder) {
         transientDialogs += AppDialog.show(builder.create())
@@ -96,6 +97,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     }
 
     override fun onCreateView(inflater: android.view.LayoutInflater, container: android.view.ViewGroup?, savedInstanceState: Bundle?): View {
+        libraryDialogs.read(savedInstanceState)
         productStyle = TaskProductVisualStyle(host)
         category = CurveCategoryFilter.restore(savedInstanceState?.getString("category"))
         sortMode = CurveSortMode.restore(getSharedPreferences("curves", MODE_PRIVATE).getString("sort", null))
@@ -503,12 +505,8 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         }
         assignPreset = HoyiUi.button(host, detailToolbar, getString(R.string.curve_assign_slot)) {
             val item = selected?.takeIf { PresetSlots.canAssign(it, library) } ?: return@button
-            host.curveSlotAssignmentDialog(item, library) { slot ->
-                lastAssignedCurveId = item.id
-                lastAssignedSlot = slot
-                updateAvailabilityFeedback()
-                collection.requestLayout()
-            }.let(::showTransient)
+            libraryDialogs.show(host, CurveLibraryDialogState.Kind.SLOT_CHOOSER, item, library,
+                onAssigned = ::onSlotAssigned)
         }.apply {
             isEnabled = false; visibility = View.GONE
             productStyle.button(this)
@@ -618,8 +616,9 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val initialId = savedInstanceState?.getString("selected")
             ?: getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
         initialId?.let(library::find)?.takeIf { it in visibleItems }?.let { item ->
-            show(item)
-            if (compact && savedInstanceState?.getBoolean("detailVisible") != true) showBrowser()
+            val detailRequested = savedInstanceState?.getBoolean("detailRequested",
+                savedInstanceState.getBoolean("detailVisible")) == true
+            renderPreview(item, detailRequested || libraryDialogs.hasRestoreFor(item), resetDetailScroll = true)
         }
         // The collection already reads IME insets during resize; apply chrome changes after measure.
         collection.onImeVisibilityChanged = { visible ->
@@ -643,13 +642,32 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             if (wasVisible) renderPreview(it, requested, resetDetailScroll = false)
             else { selected = it; adapter.notifyDataSetChanged() }
         }
+        libraryDialogs.resume(host, selected, library, ::onSlotAssigned)
     }
 
     override fun onPause() {
         if (::deletionUi.isInitialized) deletionUi.pause()
+        libraryDialogs.pause()
         transientDialogs.forEach { it.dismiss() }; transientDialogs.clear()
         clearAssignmentFeedback()
         super.onPause()
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (hidden) libraryDialogs.clear()
+    }
+
+    override fun onDestroyView() {
+        libraryDialogs.clear()
+        super.onDestroyView()
+    }
+
+    private fun onSlotAssigned(item: CurveLibraryItem, slot: Int) {
+        lastAssignedCurveId = item.id
+        lastAssignedSlot = slot
+        updateAvailabilityFeedback()
+        collection.requestLayout()
     }
 
     private fun clearAssignmentFeedback() {
@@ -858,7 +876,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private fun showParameterDetails() {
         val item = selected ?: return
         val assignedSlot = lastAssignedSlot?.takeIf { lastAssignedCurveId == item.id }
-        showTransient(host.curveParametersDialog(item, library, assignedSlot))
+        libraryDialogs.show(host, CurveLibraryDialogState.Kind.PARAMETERS, item, library, assignedSlot, ::onSlotAssigned)
     }
 
     private fun refreshList() {
@@ -930,7 +948,8 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         outState.putString("selected", selected?.id)
         outState.putString("category", category.name)
         outState.putString("query", search.text.toString())
-        outState.putBoolean("detailVisible", compact && detailPanel.visibility == View.VISIBLE)
+        outState.putBoolean("detailRequested", collection.detailRequested)
+        if (!isHidden) libraryDialogs.save(outState)
         super.onSaveInstanceState(outState)
     }
     private fun dp(value: Int) = HoyiUi.dp(host, value)

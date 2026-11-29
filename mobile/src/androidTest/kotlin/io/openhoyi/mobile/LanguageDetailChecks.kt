@@ -121,7 +121,7 @@ internal class LanguageDetailChecks(private val test: Instrumentation) {
         onMain {
             val parameter = value(activity, "parameterShortcut") as Button
             check(parameter.isShown && parameter.isEnabled && parameter.performClick())
-            dialog = (value(activity, "transientDialogs") as List<*>).last() as android.app.AlertDialog
+            dialog = requireNotNull((value(activity, "libraryDialogs") as CurveLibraryDialogState).window)
         }
         try {
             test.waitForIdleSync()

@@ -8,6 +8,10 @@
     <string name="settings_hig_decrease">降低%1$s</string>
     <string name="settings_hig_increase">调高%1$s</string>
     <string name="settings_hig_diagnostic_storage">诊断存储</string>
+    <string name="settings_maintenance_no_cup_count">暂无读数</string>
+    <plurals name="settings_maintenance_cup_count">
+        <item quantity="other">%1$d 杯</item>
+    </plurals>
     <string name="settings_hig_supply_short">供水</string>
     <string name="settings_hig_run_short">运行</string>
     <string name="settings_hig_brew_temp">冲泡温度</string>

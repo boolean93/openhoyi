@@ -1,6 +1,7 @@
 package io.openhoyi.mobile
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.view.View
@@ -54,6 +55,28 @@ internal fun TextView.presentScaleTareStatus(state: StandaloneTare.State?, unsup
     val value = resource?.let(context::getString).orEmpty()
     if (text.toString() != value) text = value
     visibility = if (resource == null) View.GONE else View.VISIBLE
+}
+
+/** The same two groups wrap under the plot: a row on wide portrait tablets, a stack otherwise. */
+internal class ScaleSupportGroups(context: Context, private val style: TaskProductVisualStyle) : LinearLayout(context) {
+    init { isBaselineAligned = false }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val gap = style.dp(24)
+        val available = MeasureSpec.getSize(widthMeasureSpec) - paddingStart - paddingEnd
+        val twoColumns = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT &&
+            available >= 2 * style.dp(300) + gap
+        orientation = if (twoColumns) HORIZONTAL else VERTICAL
+        for (index in 0 until childCount) {
+            val params = getChildAt(index).layoutParams as LayoutParams
+            params.width = if (twoColumns) 0 else LayoutParams.MATCH_PARENT
+            params.weight = if (twoColumns) 1f else 0f
+            params.marginStart = if (twoColumns && index > 0) gap else 0
+            params.topMargin = if (!twoColumns && index > 0) gap else 0
+            params.resolveLayoutDirection(layoutDirection)
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
 }
 
 /** Same reading objects and baseline group; only an overflowing natural budget requests inline. */
@@ -133,8 +156,10 @@ internal class ScaleVisualWorkspace(context: Context, private val style: ScaleVi
         split = resources.configuration.orientation!=android.content.res.Configuration.ORIENTATION_PORTRAIT && width >= style.palette.dp(240 + 280 + 24)
         val secondaryWidth = if (split) (width * .3f).toInt().coerceIn(style.palette.dp(280), style.palette.dp(320)) else width
         primaryWidth = if (split) width - gap - secondaryWidth else width
-        secondary.measure(MeasureSpec.makeMeasureSpec(secondaryWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        val secondaryNatural = secondary.measuredHeight
+        val secondaryWidthSpec = MeasureSpec.makeMeasureSpec(secondaryWidth, MeasureSpec.EXACTLY)
+        val unboundedHeight = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        secondary.measure(secondaryWidthSpec, unboundedHeight)
+        var secondaryNatural = secondary.measuredHeight
         val minimumSources = JSONArray()
         var supportControlMinimum = style.palette.dp(48)
         fun collectMinimum(view: View) {
@@ -155,6 +180,14 @@ internal class ScaleVisualWorkspace(context: Context, private val style: ScaleVi
         if (!split && required > primaryHeight) {
             primaryHeight = minOf(required, (height - gap - minimumSupport).coerceAtLeast(0))
             supportHeight = (height - primaryHeight - gap).coerceAtLeast(0)
+        } else if (!split && secondaryNatural > supportHeight) {
+            // On tall windows, do not put tools below a fold when the readout and plot still fit.
+            secondary.measure(secondaryWidthSpec, unboundedHeight)
+            secondaryNatural = secondary.measuredHeight
+            if (secondaryNatural <= height - gap - required) {
+                supportHeight = secondaryNatural
+                primaryHeight = height - gap - supportHeight
+            }
         }
         invalidateMeasured(primary); invalidateMeasured(supportScroll)
         primary.measure(MeasureSpec.makeMeasureSpec(primaryWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(primaryHeight, MeasureSpec.EXACTLY))

@@ -155,8 +155,9 @@ class AppSettingsFragment : Fragment() {
         val diagnostics = sections.getValue("maintenance")
         val cupGroup = style.column()
         val serviceGroup = style.column()
-        val cupDetails = root.disclosure(cupGroup, "cups", getString(R.string.machine_settings_cups_title))
-        val maintenanceDetails = root.disclosure(serviceGroup, "maintenance", getString(R.string.settings_hig_diagnostic_storage))
+        val cupDetails = root.disclosure(cupGroup, "cups", getString(R.string.machine_settings_cups_title), flat = true)
+        val maintenanceDetails = root.disclosure(serviceGroup, "maintenance",
+            getString(R.string.settings_hig_diagnostic_storage), flat = true)
 
         val connectionControls = SettingsDeviceControls(activity, visual, { permissions.launch(it) }, {
             bluetooth.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
@@ -321,7 +322,7 @@ class AppSettingsFragment : Fragment() {
             firstFraction = .5f, minimumFirstWidth = { style.dp(160) }, minimumSecondWidth = { style.dp(160) },
             stackGapDp = 0).apply { tag = "settings/maintenance/project-links" }
         val diagnosticsCard = style.column("settings/maintenance/diagnostics-card").apply {
-            background = style.shape(style.surface, outline = true, radius = 12)
+            background = style.shape(style.surface, radius = 12)
             markSettingsGroupMaterial(style)
             setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(10))
         }
@@ -350,7 +351,8 @@ class AppSettingsFragment : Fragment() {
             addView(cupGroup)
             addView(serviceGroup)
         }
-        style.add(diagnosticsCard, detailsGrid, 8)
+        style.divider(diagnosticsCard, 8, 0)
+        style.add(diagnosticsCard, detailsGrid)
         diagnosticStorageCard = DiagnosticStorageCard(activity, maintenanceDetails, visual, confirmClear = true).apply {
             storageSummaryChanged = { value -> root.setDisclosureValue("maintenance", value) }
         }

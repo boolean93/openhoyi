@@ -10,9 +10,10 @@ import android.widget.LinearLayout
 internal class DiagnosticStorageCard(private val activity: Activity, parent: LinearLayout, visual: SettingsVisualStyle, private val confirmClear: Boolean = false) {
     private val controller = (activity.application as MobileApplication).diagnosticStorage.controller
     private val style = visual.palette
-    private val size = style.text(activity.getString(R.string.diagnostic_storage_calculating), TaskProductVisualStyle.body,
+    private val size = style.text(activity.getString(if (confirmClear) R.string.diagnostic_storage_calculating_short
+        else R.string.diagnostic_storage_calculating), TaskProductVisualStyle.body,
         "product/settings/app/diagnostic-storage/size")
-    private val action = visual.maintenanceAction(Button(activity)).apply {
+    private val action = visual.maintenanceAction(Button(activity), danger = confirmClear).apply {
         text = activity.getString(R.string.diagnostic_storage_clear)
         tag = "product/settings/app/diagnostic-storage/clear"
         setOnClickListener {
@@ -42,12 +43,20 @@ internal class DiagnosticStorageCard(private val activity: Activity, parent: Lin
     private fun render(state: DiagnosticStorageController.State) {
         action.isEnabled = !state.busy
         action.setText(if (state.clearing && state.busy) R.string.diagnostic_storage_clearing else R.string.diagnostic_storage_clear)
-        size.text = when {
-            state.busy -> activity.getString(if (state.clearing) R.string.diagnostic_storage_clearing else R.string.diagnostic_storage_calculating)
-            state.bytes == null -> activity.getString(R.string.diagnostic_storage_unavailable)
-            else -> activity.getString(R.string.diagnostic_storage_size, Formatter.formatFileSize(activity, state.bytes))
+        val amount = state.bytes?.let { Formatter.formatFileSize(activity, it) }
+        val summary = when {
+            state.busy && state.clearing -> activity.getString(R.string.diagnostic_storage_clearing)
+            state.busy -> activity.getString(R.string.diagnostic_storage_calculating_short)
+            amount == null -> activity.getString(R.string.diagnostic_storage_unavailable_short)
+            else -> amount
         }
-        storageSummaryChanged(size.text.toString())
+        size.text = when {
+            confirmClear || state.busy && state.clearing -> summary
+            state.busy -> activity.getString(R.string.diagnostic_storage_calculating)
+            amount == null -> activity.getString(R.string.diagnostic_storage_unavailable)
+            else -> activity.getString(R.string.diagnostic_storage_size, amount)
+        }
+        storageSummaryChanged(summary)
         val text = when {
             state.outcome == DiagnosticStorageController.Outcome.FAILED -> activity.getString(R.string.diagnostic_storage_failed)
             state.readFailed && !state.busy -> activity.getString(R.string.diagnostic_storage_read_failed)

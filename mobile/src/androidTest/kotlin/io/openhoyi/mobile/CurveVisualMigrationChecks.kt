@@ -990,6 +990,7 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
         val stageCards=JSONArray()
         preview.stages.forEachIndexed { index, stage ->
             val card=requireNotNull(plan.findViewWithTag<ViewGroup>("product/curve-library/stage/${index+1}"))
+            check(card.background!=null) { "Library stage ${index+1} lost its stable reading surface" }
             val lines=nodes(card).filterIsInstance<TextView>().joinToString(" ") { it.text.toString() }
             val target=if(stage.unit==CurveStageParameters.Unit.RAW_UNKNOWN) stage.target.toString()
                 else String.format(java.util.Locale.ROOT,"%.1f",stage.target/10.0)
@@ -1006,6 +1007,8 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
             stageCards.put(JSONObject().put("index",index+1).put("targetTenths",stage.target)
                 .put("unit",unit).put("waterTenthsMl",water ?: JSONObject.NULL).put("shown",card.isShown))
         }
+        val settings=requireNotNull(plan.findViewWithTag<ViewGroup>("product/curve-library/settings"))
+        check(nodes(settings).none { it.background!=null }) { "Secondary settings must not draw separate cards" }
         val allocation=plan.findViewWithTag<View>("product/curve-library/water-allocation")
         check((allocation!=null)==(recipe.assignedWaterTenthsMl>0 &&
             recipe.stageWaterTenthsMl.size==preview.stages.size)) {

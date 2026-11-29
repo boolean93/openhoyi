@@ -196,9 +196,57 @@ internal class CustomShortcutWindowChecks(private val test: Instrumentation) {
                 check(list.adapter.count == 1)
                 check(list.performItemClick(list.getChildAt(0), 0, list.adapter.getItemId(0)))
             }
-            await("direct slot action") { page.active("root:CURVES").requireView().findViewWithTag<View>("curve-assign-slot")?.isShown == true }
-            main { check(page.active("root:CURVES").requireView().findViewWithTag<View>("curve-assign-slot").performClick()) }
-            verifyPicker(host)
+            var pickerHost = host
+            fun curvePage(owner: MainActivity) =
+                owner.supportFragmentManager.primaryNavigationFragment as? CurveFragment
+            fun selectedCurveVisible(owner: MainActivity): Boolean {
+                val fragment = curvePage(owner)
+                val title = fragment?.view?.findViewWithTag<TextView>("full-text-details")
+                return fragment?.isResumed == true && title?.isShown == true && title.text.toString() == document.name
+            }
+            fun recreateCurvePage(owner: MainActivity): MainActivity {
+                val beforeRecreate = slotPrefs.all.toMap()
+                val monitor = test.addMonitor(MainActivity::class.java.name, null, false)
+                try {
+                    main { owner.recreate() }
+                    val recreated = checkNotNull(monitor.waitForActivityWithTimeout(10000) as? MainActivity)
+                    check(recreated !== owner)
+                    activity = recreated
+                    await("selected curve after recreation") { selectedCurveVisible(recreated) }
+                    check(slotPrefs.all == beforeRecreate)
+                    check(curvePrefs.getString("selected", null) == selected)
+                    return recreated
+                } finally { test.removeMonitor(monitor) }
+            }
+            if (pickerOnly && !legacyRoute) {
+                val actionTag = "product/curve-library/full-parameters"
+                await("full parameters action") {
+                    curvePage(pickerHost)?.view?.findViewWithTag<View>(actionTag)?.isShown == true
+                }
+                main { check(requireNotNull(curvePage(pickerHost)?.view?.findViewWithTag<View>(actionTag)).performClick()) }
+                pickerHost = recreateCurvePage(pickerHost)
+                lateinit var dialog: android.app.AlertDialog
+                await("restored parameters window") {
+                    val fragment = curvePage(pickerHost) ?: return@await false
+                    val state = CurveFragment::class.java.getDeclaredField("libraryDialogs").apply { isAccessible = true }
+                        .get(fragment) as CurveLibraryDialogState
+                    val window = state.window ?: return@await false
+                    val message = window.findViewById<TextView>(android.R.id.message)
+                    if (window.window?.decorView?.hasWindowFocus() != true || message?.isShown != true) return@await false
+                    check(message.text.contains(pickerHost.getString(R.string.curve_parameters_stages)))
+                    dialog = window
+                    true
+                }
+                main { check(dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()) }
+                await("parameters close returns to the same detail") {
+                    pickerHost.hasWindowFocus() && selectedCurveVisible(pickerHost)
+                }
+            }
+            val slotTag = "curve-assign-slot"
+            await("direct slot action") { curvePage(pickerHost)?.view?.findViewWithTag<View>(slotTag)?.isShown == true }
+            main { check(requireNotNull(curvePage(pickerHost)?.view?.findViewWithTag<View>(slotTag)).performClick()) }
+            if (pickerOnly) pickerHost = recreateCurvePage(pickerHost)
+            verifyPicker(pickerHost)
             check(curvePrefs.getString("selected", null) == selected)
             noShot()
             if (pickerOnly) return

@@ -440,6 +440,13 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
                 "product/inventory/list-scroll", "product/inventory/empty-card", listFill = wallpaperTint(style.surface)) },
             inventoryForeground = {
                 val add = beans.findViewWithTag<Button>("product/inventory/add")
+                val title = beans.findViewWithTag<TextView>("product/inventory/header-title")
+                val summary = beans.findViewWithTag<TextView>("product/inventory/header-summary")
+                val batches = (host.application as MobileApplication).beanInventoryResult.getOrThrow().batches()
+                val remaining = host.getString(R.string.beans_balance, BeanQuantity.formatGrams(batches.sumOf { it.balanceMg }))
+                check(title.isShown && title.text == host.getString(R.string.beans_title))
+                check(summary.isShown && summary.text == host.getString(R.string.inventory_visual_summary,
+                    batches.distinctBy { it.batch.bean.id }.size, remaining))
                 check(add.isShown && add.isEnabled && add.isClickable && add.text == host.getString(R.string.beans_add))
                 InventoryForeground(beans.findViewWithTag("product/inventory/header"), add)
             },
@@ -451,6 +458,15 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
             }
             await("Selected bean title and stock have one translucent backing, without opaque label strips") {
                 val paper = beans.background as PageBackdrop
+                val dates = beans.findViewWithTag<View>("product/inventory/dates")
+                val eventTitle = beans.findViewWithTag<View>("product/inventory/events/title")
+                val eventTable = beans.findViewWithTag<View>("product/inventory/events/header")
+                val pane = ((dates.parent as View).parent as View).parent as View
+                val panes = pane.parent as TaskCollectionLayout
+                if (dates.height == 0 || eventTitle.height == 0 || eventTable.height == 0) return@await false
+                check(eventTitle.top - dates.bottom >= style.dp(12) && eventTable.top - eventTitle.bottom == style.dp(4))
+                check(eventTable.paddingStart == style.dp(8))
+                if (panes.orientation == LinearLayout.HORIZONTAL) check(pane.paddingStart == style.dp(12))
                 val regions = listOf("product/inventory/name", "product/inventory/balance-summary").map { tag ->
                     localRect(beans, beans.findViewWithTag<View>(tag)) ?: return@await false
                 }
