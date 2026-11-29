@@ -13,7 +13,7 @@ import io.openhoyi.protocol.IdleTelemetry
  * [Event.Point]; the observation only becomes a cup at
  * [Event.Committed] once the extraction lasts at least [minimumShotSeconds]. Shorter passive
  * water releases (for example flushing the brew head before an App shot) still report Started,
- * Points and Ended, yet never create history or keep a manual identity after they end.
+ * Points and Ended, yet never create history.
  */
 class PassiveShotDetector(
     private val minimumShotSeconds: Int = MIN_MANUAL_CUP_SECONDS,
@@ -39,7 +39,9 @@ class PassiveShotDetector(
     private var candidate: TimedFrame? = null
     private var lastActiveAtMs: Long? = null
     private var lastObservedAtMs: Long? = null
-    private var first: TimedFrame? = null
+    private var firstElapsedSeconds = 0
+    private var frozenZeroEligible = false
+    private var continuousZeroSinceMs: Long? = null
     private var committed = false
     var active = false
         private set
@@ -56,16 +58,16 @@ class PassiveShotDetector(
         lastObservedAtMs = atMs
         if (appShotInProgress) {
             if (!active) candidate = null
+            continuousZeroSinceMs = null
             return emptyList()
         }
         if (frame is ExtractionTelemetry) {
             val timed = TimedFrame(frame, atMs)
             if (active) {
+                val previousActiveAtMs = lastActiveAtMs
                 if (frame.valveOpen) lastActiveAtMs = atMs
                 val events = mutableListOf<Event>(Event.Point(timed))
-                // Only an open valve can promote the observation to a cup; a closing frame is
-                // still a realtime point but must not cross the threshold on its own.
-                if (!committed && frame.valveOpen && due(frame, atMs)) {
+                if (!committed && qualifiesForCup(timed, previousActiveAtMs)) {
                     committed = true
                     events += Event.Committed
                 }
@@ -74,7 +76,7 @@ class PassiveShotDetector(
             if (!frame.valveOpen || frame.brewWait) { candidate = null; return emptyList() }
             val previous = candidate
             candidate = timed
-            if (previous == null || atMs <= previous.atMs || atMs - previous.atMs > 1500 ||
+            if (previous == null || !TelemetryFreshness.isFresh(previous.atMs, atMs) ||
                 frame.elapsedSeconds < previous.frame.elapsedSeconds ||
                 frame.totalWaterTenthsMl < previous.frame.totalWaterTenthsMl ||
                 (frame.elapsedSeconds == previous.frame.elapsedSeconds &&
@@ -82,10 +84,12 @@ class PassiveShotDetector(
             active = true
             candidate = null
             lastActiveAtMs = atMs
-            first = previous
+            firstElapsedSeconds = previous.frame.elapsedSeconds
+            frozenZeroEligible = firstElapsedSeconds == 0
+            continuousZeroSinceMs = previous.atMs.takeIf { frozenZeroEligible }
             committed = false
             val events = mutableListOf<Event>(Event.Started(previous, timed))
-            if (due(frame, atMs)) {
+            if (qualifiesForCup(timed, previous.atMs)) {
                 committed = true
                 events += Event.Committed
             }
@@ -93,6 +97,7 @@ class PassiveShotDetector(
         }
         if (frame is IdleTelemetry) {
             candidate = null
+            continuousZeroSinceMs = null
             if (active && lastActiveAtMs?.let { atMs > it && atMs - it > 2800 } == true) {
                 reset()
                 return listOf(Event.Ended)
@@ -110,21 +115,32 @@ class PassiveShotDetector(
         return Event.Interrupted
     }
 
-    /**
-     * Only progress observed after [first] counts: machine-reported seconds must advance by the
-     * threshold and the observed span is a fallback for a frozen elapsed counter. An absolute
-     * elapsedSeconds check would instantly commit valve-open tail frames left over from the
-     * previous App cup, which already report 20-30 seconds.
-     */
-    private fun due(frame: ExtractionTelemetry, atMs: Long): Boolean {
-        val startedFirst = first ?: return false
-        return frame.elapsedSeconds - startedFirst.frame.elapsedSeconds >= minimumShotSeconds ||
-            atMs - startedFirst.atMs >= minimumShotSeconds * 1000L
+    private fun qualifiesForCup(timed: TimedFrame, previousActiveAtMs: Long?): Boolean {
+        val (frame, atMs) = timed
+        // Closing and preheat frames remain realtime points, but do not prove extraction.
+        if (!frame.valveOpen || frame.brewWait) {
+            continuousZeroSinceMs = null
+            return false
+        }
+
+        // Only progress since the first frame counts; a stale tail may already report 20–30 s.
+        if (frame.elapsedSeconds != 0) frozenZeroEligible = false
+        if (frame.elapsedSeconds - firstElapsedSeconds >= minimumShotSeconds) return true
+        if (!frozenZeroEligible) return false
+
+        // Only a timer that has stayed at zero may use host time. A working timer must not be
+        // overridden by delayed valve-open tail frames, and silence does not prove extraction.
+        if (continuousZeroSinceMs == null || !TelemetryFreshness.isFresh(previousActiveAtMs, atMs)) {
+            continuousZeroSinceMs = atMs
+        }
+        return atMs - requireNotNull(continuousZeroSinceMs) >= minimumShotSeconds * 1000L
     }
 
     private fun reset() {
         active = false
-        first = null
+        firstElapsedSeconds = 0
+        frozenZeroEligible = false
+        continuousZeroSinceMs = null
         committed = false
         lastActiveAtMs = null
     }

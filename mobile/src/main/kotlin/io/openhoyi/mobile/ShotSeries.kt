@@ -5,6 +5,7 @@ import io.openhoyi.protocol.HoyiMessage
 import io.openhoyi.protocol.IdleTelemetry
 import io.openhoyi.session.DeviceState
 import io.openhoyi.session.ExtractionState
+import io.openhoyi.session.PassiveShotDetector.Companion.MIN_MANUAL_CUP_SECONDS
 
 /** In-memory projection of observed notifications; timestamps are monotonic milliseconds. */
 data class ShotPoint(
@@ -56,6 +57,8 @@ class ShotSeries {
     private var elapsedPassive = false
     private var elapsedInterrupted = false
     private var elapsedCompleted = false
+    // Null until a passive observation qualifies and is rebound to its history id.
+    private var committedPassiveSeconds: Int? = null
     private var firstBrewingElapsedMs: Long? = null
     val hasObservedExtractionFlow: Boolean get() = id != null && firstBrewingElapsedMs != null
     private var lastBrewingElapsedMs: Long? = null
@@ -83,12 +86,13 @@ class ShotSeries {
         elapsedPassive = passive
         elapsedInterrupted = false
         elapsedCompleted = false
+        committedPassiveSeconds = null
         firstBrewingElapsedMs = null
         lastBrewingElapsedMs = null
     }
 
     /**
-     * Replaces only the display identity, keeping the observed points, curve id and start time.
+     * Replaces the display identity, keeping the observed points, curve id and start time.
      * Used when a passive series starts under a provisional id and is later persisted as a
      * history entry without restarting the realtime chart.
      */
@@ -97,6 +101,7 @@ class ShotSeries {
         if (id == null) return
         id = shotId
         traceIdentity = shotId
+        if (elapsedPassive) committedPassiveSeconds = observedMachineElapsedSeconds
     }
 
     /** The first observed point and then at most one snapshot per five seconds. */
@@ -118,8 +123,12 @@ class ShotSeries {
             if (firstBrewingElapsedMs == null) firstBrewingElapsedMs = elapsed
             lastBrewingElapsedMs = elapsed
         }
-        if (!elapsedInterrupted && frame.valveOpen && !frame.brewWait && frame.elapsedSeconds in 0..65535)
+        if (!elapsedInterrupted && frame.valveOpen && !frame.brewWait && frame.elapsedSeconds in 0..65535) {
             observedMachineElapsedSeconds = frame.elapsedSeconds
+            if (committedPassiveSeconds != null && frame.elapsedSeconds >= MIN_MANUAL_CUP_SECONDS) {
+                committedPassiveSeconds = frame.elapsedSeconds
+            }
+        }
         val freshWeight = weightHundredthsGram?.takeIf {
             weightAtElapsedMs != null && weightAtElapsedMs <= atElapsedMs && atElapsedMs - weightAtElapsedMs <= 1500
         }
@@ -152,7 +161,13 @@ class ShotSeries {
     internal fun timingEvidence(appOutcomeWasUnknown: Boolean): ShotTimingEvidence? {
         observeAppTimingUncertainty(appOutcomeWasUnknown)
         val shotId = id ?: return null
-        return ShotTimingEvidence(shotId, observedMachineElapsedSeconds, observedSampleCoverageMs, elapsedInterrupted)
+        val latestSeconds = observedMachineElapsedSeconds
+        val qualifiedSeconds = committedPassiveSeconds?.takeIf { it >= MIN_MANUAL_CUP_SECONDS }
+        if (qualifiedSeconds != null && latestSeconds != null && latestSeconds < MIN_MANUAL_CUP_SECONDS) {
+            // The reset did not erase the observed cup, but its final machine duration is unknown.
+            return ShotTimingEvidence(shotId, qualifiedSeconds, observedSampleCoverageMs, interrupted = true)
+        }
+        return ShotTimingEvidence(shotId, latestSeconds, observedSampleCoverageMs, elapsedInterrupted)
     }
 
     internal fun displayElapsedSeconds(

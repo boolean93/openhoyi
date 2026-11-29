@@ -1116,18 +1116,22 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 is PassiveShotDetector.Event.Point -> recordMachinePoint(passiveEvent.value.frame,
                     passiveEvent.value.atMs)
                 PassiveShotDetector.Event.Ended -> {
-                    val committed = passiveCommitted
-                    if (committed) {
+                    val timing = currentTimingEvidence()
+                    passiveHistoryId?.let {
+                        val weight = ScaleBusinessReading.terminalWeight(snapshot.scaleObservation, snapshot.scaleState, observedAt)
+                        runCatching { history?.transition(ExtractionState.ENDED_OBSERVED,
+                            "机器待机回报", weight, timing = timing) }
+                            .onFailure { event(ResourceMessage(R.string.service_event_manual_history_failed), "shot.history_error") }
+                    }
+                    // A timer initially stuck at zero can start reporting before idle.
+                    // Use the same final evidence for history and for the completion prompt.
+                    val shortRinse = isShortManualRinse("manual", ended = true, seconds = timing?.seconds,
+                        interrupted = timing?.interrupted)
+                    if (passiveCommitted && !shortRinse) {
                         passiveCommitted = false
                         markManualTerminal(ManualShotPresentationGate.Outcome.ENDED)
                         manualPresentation.ended(terminalManualPoints())
                         clearPassiveRecovery(requireDeviceMatch = true)
-                        val weight = ScaleBusinessReading.terminalWeight(snapshot.scaleObservation, snapshot.scaleState, observedAt)
-                        passiveHistoryId?.let {
-                            runCatching { history?.transition(ExtractionState.ENDED_OBSERVED,
-                                "机器待机回报", weight, timing = currentTimingEvidence()) }
-                                .onFailure { event(ResourceMessage(R.string.service_event_manual_history_failed), "shot.history_error") }
-                        }
                         passiveHistoryId = null
                         observeFeedbackEndCupCount(frame, receivedAtMs, elapsedNow())
                         finishSeries(true, passiveConfirmed = true)
@@ -1160,9 +1164,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
 
     /**
-     * Ends a provisional passive series that never became a cup: no history entry is written and
-     * only this round's recovery guard is cleared. Keep the final elapsed time only if the
-     * detector observed the end, not when a connection or service stops mid-observation.
+     * Ends a passive release without counting a cup or clearing an earlier recovery guard.
+     * Keep the last elapsed time on an observed end, not after a connection or service loss.
      */
     private fun discardPassiveSeries(requireDeviceMatch: Boolean, observedEnd: Boolean) {
         passiveCommitted = false
@@ -3334,7 +3337,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 if (reviewConfig != null) app.shotReviews.afterPersisted(entry, points, reviewConfig)
             })
         }
-        retainedIds?.let(app.samples::prune)
+        history?.retainedSampleIds()?.let(app.samples::prune)
     }
     private fun recordMachinePoint(frame: io.openhoyi.protocol.ExtractionTelemetry, atMs: Long) {
         // The controller handles the frame before this callback. Freeze before accepting

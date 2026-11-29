@@ -10,7 +10,7 @@ class ShotHistory(
     private val now: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val onObservedUse: (Entry) -> Unit = {},
-    private val onEntryChanged: (Entry) -> Unit = {},
+    private val onEntryChanged: ((Entry) -> Unit)? = null,
     private val onTimingEvidenceError: (Throwable) -> Unit = {},
 ) {
     interface Storage {
@@ -44,9 +44,14 @@ class ShotHistory(
     private val timingStorage = storage as? AtomicTimingStorage
     private var timingRows = emptyMap<ShotTimingSidecar.Identity, ShotTimingSidecar.Evidence>()
     private var timingReadable = true
+    private var unrecognizedRows = false
     private val records = decode(storage.read()).toMutableList()
     private var activeId: String? = null
-    val entries: List<Entry> get() = records.sortedByDescending { it.startedAtMs }.toList()
+    val entries: List<Entry> get() = records.asSequence()
+        .filterNot(::hideRinse).sortedByDescending { it.startedAtMs }.toList()
+
+    /** Ambiguous old records can be hidden but still own retained sample evidence. */
+    internal fun retainedSampleIds(): Set<String> = records.mapTo(mutableSetOf(), Entry::id)
 
     init {
         val readTiming = runCatching { ShotTimingSidecar.decode(timingStorage?.readTiming()) }
@@ -197,17 +202,41 @@ class ShotHistory(
         activeId = null
     }
 
+    /** Replay hidden terminal evidence too, so a missed Journal write cannot leave a stale running row. */
+    internal fun reconcileJournal(journal: BrewJournal) {
+        if (journal.reconcileRecent(records.map { it.journalObservation() })) compactRinses(records)
+    }
+
     private fun replace(index: Int, entry: Entry) {
         val next = records.toMutableList().apply { set(index, entry) }
         trim(next)
         write(next, next + entry)
         records.clear()
         records.addAll(next)
-        notifyChanged(entry)
+        if (notifyChanged(entry) && hideRinse(entry)) compactRinses(listOf(entry))
     }
 
     // Optional reporting must never alter the machine callback/control path.
-    private fun notifyChanged(entry: Entry) { runCatching { onEntryChanged(entry) } }
+    private fun notifyChanged(entry: Entry): Boolean =
+        onEntryChanged?.let { observer -> runCatching { observer(entry) }.isSuccess } == true
+
+    private fun hideRinse(entry: Entry): Boolean = timingReadable && isShortManualRinse(
+        entry.curveId, entry.status == Status.ENDED, entry.observedMachineElapsedSeconds, entry.machineTimingInterrupted)
+
+    private fun compactRinses(candidates: List<Entry>) {
+        // This optional rewrite must not discard records which this version cannot read.
+        if (unrecognizedRows) return
+        val rinses = candidates.filter { hideRinse(it) && hasShortRinseCoverage(it.observedSampleCoverageMs) }.toSet()
+        if (rinses.isEmpty()) return
+        val retained = records - rinses
+        if (retained.size == records.size) return
+        // Only compact after Journal accepts the terminal observation. A failed compaction
+        // leaves replayable evidence on disk without making either history view unavailable.
+        runCatching { write(retained) }.onSuccess {
+            records.clear()
+            records.addAll(retained)
+        }
+    }
 
     private fun persist() {
         trim()
@@ -258,9 +287,15 @@ class ShotHistory(
     ).joinToString("\t")
 
     private fun decode(value: String): List<Entry> = value.lineSequence().mapNotNull { line ->
+        val entry = decodeRow(line)
+        if (entry == null && line.isNotBlank()) unrecognizedRows = true
+        entry
+    }.toList()
+
+    private fun decodeRow(line: String): Entry? {
         val fields = line.split('\t')
-        if (fields.size !in 8..14) return@mapNotNull null
-        runCatching {
+        if (fields.size !in 8..14) return null
+        return runCatching {
             Entry(unsafe(fields[0]), unsafe(fields[1]), fields[2].toLong(),
                 fields[3].takeIf(String::isNotEmpty)?.toLong(), fields[4].takeIf(String::isNotEmpty)?.toLong(),
                 Status.valueOf(fields[5]), unsafe(fields[6]).ifEmpty { null },
@@ -276,7 +311,7 @@ class ShotHistory(
             (it.observedSampleCoverageMs == null || it.observedSampleCoverageMs > 0) &&
             it.timingEvidenceVersion in 0..1 && (it.slot == null || if (it.curveId == "manual") it.slot == 6
                 else it.slot in 1..5 || it.slot == 7) }
-    }.toList()
+    }
 
     // History records identity only; this is not a device-execution permission.
     private fun canonicalDraftId(value:String):Boolean = value.startsWith("draft-") &&
