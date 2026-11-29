@@ -1520,7 +1520,7 @@ internal class AdvancedBusinessUiChecks(private val test: Instrumentation) {
                 }
                 check(views(root(detail)).filterIsInstance<ShotChartView>().single().getGlobalVisibleRect(chartBounds))
             }
-            captureState(detail, "history-detail-filled-top-fixture", listOf(R.string.journal_review))
+            captureState(detail, "history-detail-filled-top-fixture", listOf(R.string.history_preview_edit_review_description))
             val expandedFields = listOf(R.string.journal_bean to beanName, R.string.journal_grind to grind,
                 R.string.journal_expectation to expectation, R.string.journal_taste to taste,
                 R.string.journal_next to nextAdjustment).map { (label, value) ->

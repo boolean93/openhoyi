@@ -433,7 +433,7 @@ def require_reach(folder,page,expected_warning=False,expected_review_fields=()):
         subjects=['chart','explanation',*(f'note-{field}' for field in expected_review_fields)]
         assert [x['target'] for x in reach['targets']]==controls+subjects
         assert reach['reviewSummaryCount']==len(expected_review_fields)
-        assert reach['reviewActionText']==('编辑' if expected_review_fields else '写个人复盘')
+        assert reach['reviewActionText']==('编辑个人复盘' if expected_review_fields else '写个人复盘')
         assert all(x['visibility']['complete'] for x in reach['targets'])
         phases=[f'history-preview-{x}-reachable' for x in subjects]+['history-preview-restored']
     elif page=='history-detail':

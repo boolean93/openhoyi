@@ -2,6 +2,8 @@ package io.openhoyi.mobile
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.view.View
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import io.openhoyi.session.StopReason
@@ -249,12 +251,17 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
         started.measure(natural, natural)
         curveName.measuredWidth + style.dp(16) + started.measuredWidth
     }
+    identity.protectPhotoSection(style)
     top.addView(identity)
-    top.addView(historyShotActions(style, entry.id))
-    top.protectPhotoSection(style)
+    val reviewFields = permanent?.notes?.let(::historyReviewFields)
+    top.addView(historyShotActions(style, entry.id, reviewFields))
     style.add(plot, top)
     if (entry.status == ShotHistory.Status.UNKNOWN) style.add(plot, style.text(getString(R.string.history_unknown_warning),
-        TaskProductVisualStyle.auxiliary, "product/history/warning").apply { setTextColor(visual.warningInk) }, 4)
+        TaskProductVisualStyle.auxiliary, "product/history/warning").apply {
+        setTextColor(visual.warningInk)
+        background = style.shape(visual.warningSurface)
+        keepOwnBackdropTreatment()
+    }, 4)
     val metrics = HistoryVisualFlow(this, style.dp(24), style.dp(8)).apply { tag = "product/history/metrics" }
 
     fun metric(label: Int, value: String, unit: String?, id: String): HistoryQuantity {
@@ -278,29 +285,36 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
     style.add(summary, metrics)
     val chartStatus = style.text(getString(R.string.history_loading_samples), TaskProductVisualStyle.auxiliary, "product/history/chart-status", true)
     style.add(summary, chartStatus, 4)
-    val actions = style.column("product/history/actions")
-    actions.protectPhotoSection(style)
     val footer = HistoryToolbarRow(this, style.dp(16), style.dp(4)) {
         plot.metricCells.sumOf { it.inlineNaturalWidth() } + style.dp(24) * (plot.metricCells.size - 1)
     }.apply { tag = "product/history/summary-actions" }
     footer.addView(summary)
-    footer.addView(EmbeddedHistoryActionsRow(this, style, actions, rowTag = "product/history/standalone-footer-row"))
+    footer.addView(style.button(Button(this), outline = true).apply {
+        text = getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title)
+        tag = "product/history/details"
+        HomeVisualIcon.buttonIcon(this, "chevron")
+        protectRoundedBackdropContent(style.surface, style.dp(12))
+        setOnClickListener { showDetails(entry, curve, chart.points) }
+    })
     style.add(plot, footer, 4)
-    fun action(title: String, id: String, glyph: String? = null, click: () -> Unit) {
-        style.action(actions, title, id, top = 0, onClick = click).apply {
-            glyph?.let { HomeVisualIcon.buttonIcon(this, it) }
-        }
-    }
-    if (permanent != null) {
-        action(getString(R.string.journal_review), "product/history/review", "edit") {
-            startActivity(Intent(this, BrewReviewActivity::class.java).putExtra(BrewReviewActivity.SHOT_ID, entry.id))
-        }
-    }
     if (permanent == null) style.add(summary, style.text(
         getString(if (app.journalResult.isFailure) R.string.journal_unavailable else R.string.journal_migrate_hint),
         TaskProductVisualStyle.auxiliary, "product/history/journal-status", true), 4)
-    action(getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title), "product/history/details", glyph = "chevron") {
-        showDetails(entry, curve, chart.points)
+    if (!reviewFields.isNullOrEmpty()) {
+        val notes = style.column("product/history/personal-review").apply {
+            background = style.shape(style.surface)
+            keepOwnBackdropTreatment()
+            setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+        }
+        style.add(notes, style.text(getString(R.string.history_preview_personal_review), TaskProductVisualStyle.action).apply {
+            androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+        })
+        reviewFields.forEach { (label, value) ->
+            style.add(notes, style.text(getString(label), TaskProductVisualStyle.auxiliary, secondary = true), 8)
+            style.add(notes, style.text(value))
+        }
+        plot.notes = notes
+        style.add(plot, notes, 12)
     }
     Thread({
         val points = runCatching { app.samples.load(entry.id) }
@@ -348,49 +362,65 @@ internal fun ThemedActivity.renderHistoryPreview(
         openFullPage, visual, recoverTiming, onReadFailure)
 }
 
+private fun ThemedActivity.historyReviewFields(notes: BrewJournal.Notes): Map<Int, String> = buildMap {
+    listOf(
+        R.string.journal_bean to notes.beanName,
+        R.string.journal_dose to notes.doseMg?.let { getString(R.string.journal_grams, BeanQuantity.formatGrams(it)) },
+        R.string.journal_grind to notes.grind,
+        R.string.journal_expectation to notes.curveExpectation,
+        R.string.journal_taste to notes.taste,
+        R.string.journal_next to notes.nextAdjustment,
+    ).forEach { (label, value) -> if (!value.isNullOrBlank()) put(label, value) }
+}
+
+private fun Button.showHistoryReviewLabel(hasNotes: Boolean) {
+    setText(if (hasNotes) R.string.history_preview_edit_review_description else R.string.journal_review)
+}
+
 private fun ThemedActivity.historyShotActions(
-    style: TaskProductVisualStyle, shotId: String, preview: Boolean = false,
-): EmbeddedHistoryActionsRow {
-    val actions = style.row("product/history/shot-actions")
-    val review = historyAiReviewButton(style, shotId)
-    actions.addView(review, LinearLayout.LayoutParams(-2, -2))
-    val compare = style.action(actions, getString(R.string.journal_compare), "product/history/compare", outline = true, top = 0) {
-        showHistoryCupPicker(shotId)
-    }.also { HomeVisualIcon.buttonIcon(it, "compare") }
-    if (preview) listOf(review, compare).forEach { button ->
+    style: TaskProductVisualStyle, shotId: String, reviewFields: Map<Int, String>?,
+): HistoryShotActionGroup = HistoryShotActionGroup(this, style).apply {
+    fun addAction(button: Button) {
         button.minHeight = style.dp(48)
         button.minimumHeight = style.dp(48)
-        button.setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+        button.protectRoundedBackdropContent(style.surface, style.dp(12))
+        addView(button, LinearLayout.LayoutParams(-2, -2))
     }
-    return EmbeddedHistoryActionsRow(this, style, actions, rowTag = "product/history/shot-actions-row", equalInlineHeight = preview)
+    addAction(historyAiReviewButton(style, shotId))
+    addAction(style.button(Button(context), outline = true).apply {
+        setText(R.string.journal_compare)
+        tag = "product/history/compare"
+        HomeVisualIcon.buttonIcon(this, "compare")
+        setOnClickListener { showHistoryCupPicker(shotId) }
+    })
+    if (reviewFields != null) addAction(style.button(Button(context), outline = true).apply {
+        showHistoryReviewLabel(reviewFields.isNotEmpty())
+        tag = "product/history/review"
+        HomeVisualIcon.buttonIcon(this, "edit")
+        setOnClickListener {
+            startActivity(Intent(this@historyShotActions, BrewReviewActivity::class.java)
+                .putExtra(BrewReviewActivity.SHOT_ID, shotId))
+        }
+    })
 }
 
 /** Notes may change while the same cup's chart and scroll position remain on screen. */
 internal fun ThemedActivity.refreshHistoryPreviewNotes(body: LinearLayout, preview: HistoryPreview): Boolean {
     val permanent = preview.permanent ?: return false
-    val section = body.findViewWithTag<android.view.View>("product/history/personal-review") as? EmbeddedHistoryReview
-        ?: return false
-    section.bind(permanent.notes)
+    val section = body.findViewWithTag<EmbeddedHistoryReview>("product/history/personal-review") ?: return false
+    val review = body.findViewWithTag<Button>("product/history/review") ?: return false
+    val fields = historyReviewFields(permanent.notes)
+    section.bind(fields)
+    review.showHistoryReviewLabel(fields.isNotEmpty())
     return true
 }
 
-private class EmbeddedHistoryReview(
-    activity: ThemedActivity,
-    style: TaskProductVisualStyle,
-    onEdit: () -> Unit,
-) : LinearLayout(activity) {
+private class EmbeddedHistoryReview(activity: ThemedActivity, style: TaskProductVisualStyle) : LinearLayout(activity) {
     private val headerGap = style.dp(8)
     private val title = style.text(activity.getString(R.string.history_preview_personal_review),
         TaskProductVisualStyle.action, "product/history/review-title").apply {
-        minHeight = style.dp(48)
         androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
         protectPhotoSection(style)
-    }
-    private val action = style.button(android.widget.Button(activity)).apply {
-        tag = "product/history/review"
-        HomeVisualIcon.buttonIcon(this, "edit")
-        protectRoundedBackdropContent(style.surface, style.dp(12), photoFill = wallpaperTint(style.surface))
-        setOnClickListener { onEdit() }
     }
     private val summaries = List(2) { index ->
         ReviewSummary(activity).apply {
@@ -398,7 +428,7 @@ private class EmbeddedHistoryReview(
             tag = "product/history/review-summary/$index"
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
-            protectPhotoSection(style)
+            protectRoundedBackdropContent(style.surface, style.dp(12))
         }
     }
 
@@ -407,25 +437,16 @@ private class EmbeddedHistoryReview(
         tag = "product/history/personal-review"
         val header = HistoryVisualFlow(activity, headerGap, style.dp(4))
         header.addView(title)
-        header.addView(action)
         summaries.forEach { header.addView(it) }
         style.add(this, header)
     }
 
-    fun bind(notes: BrewJournal.Notes) {
-        val dose = notes.doseMg?.let { context.getString(R.string.journal_grams, BeanQuantity.formatGrams(it)) }
-        val items = listOf(
-            R.string.journal_taste to notes.taste,
-            R.string.journal_next to notes.nextAdjustment,
-            R.string.journal_bean to notes.beanName,
-            R.string.history_preview_dose to dose,
-            R.string.journal_grind to notes.grind,
-            R.string.journal_expectation to notes.curveExpectation,
-        ).filter { (_, value) -> !value.isNullOrBlank() }.take(summaries.size)
-        val hasNotes = items.isNotEmpty()
-        title.visibility = if (hasNotes) VISIBLE else GONE
-        action.setText(if (hasNotes) R.string.history_preview_edit_review else R.string.journal_review)
-        action.contentDescription = if (hasNotes) context.getString(R.string.history_preview_edit_review_description) else null
+    fun bind(fields: Map<Int, String>) {
+        val items = listOf(R.string.journal_taste, R.string.journal_next, R.string.journal_bean,
+            R.string.journal_dose, R.string.journal_grind, R.string.journal_expectation).mapNotNull { label ->
+            fields[label]?.let { (if (label == R.string.journal_dose) R.string.history_preview_dose else label) to it }
+        }.take(summaries.size)
+        visibility = if (items.isNotEmpty()) VISIBLE else GONE
         summaries.forEachIndexed { index, summary ->
             val item = items.getOrNull(index)
             summary.mayShareHeader = items.size == 1 && index == 0
@@ -448,11 +469,11 @@ private class EmbeddedHistoryReview(
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             val available = MeasureSpec.getSize(widthMeasureSpec)
-            val occupied = title.measuredWidth + action.measuredWidth + 2 * headerGap
+            val occupied = title.measuredWidth + headerGap
             val rows = layout
             if (mayShareHeader && measuredWidth <= available - occupied &&
                 rows?.lineCount == 1 && rows.getEllipsisCount(0) == 0) {
-                val rowHeight = maxOf(measuredHeight, title.measuredHeight, action.measuredHeight)
+                val rowHeight = maxOf(measuredHeight, title.measuredHeight)
                 setMeasuredDimension(measuredWidth, resolveSize(rowHeight, heightMeasureSpec))
             } else if (measuredWidth < available) {
                 // A full-width item always starts on a new line in HistoryVisualFlow.
@@ -471,7 +492,12 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
     val chart = ShotChartView(this, visual, embeddedHistory = true).apply { tag = "product/history/chart"; contentDescription = getString(R.string.extraction_chart) }
     val preview = EmbeddedHistoryPreview(this, visual, chart)
     body.addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
-    val title = style.row("product/history/title-row").apply { gravity = android.view.Gravity.CENTER_VERTICAL; minimumHeight = style.dp(48) }
+    val reviewFields = permanent?.notes?.let(::historyReviewFields)
+    val title = style.row("product/history/title-row").apply {
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        minimumHeight = style.dp(48)
+        protectPhotoSection(style)
+    }
     val identity = style.text(curve, TaskProductVisualStyle.title, "product/history/identity")
     title.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
     val more = android.widget.ImageButton(this).apply {
@@ -479,6 +505,7 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
         setImageDrawable(HomeVisualIcon.drawable(this@renderEmbeddedHistoryPreview, "more", style.accent))
         setPadding(style.dp(12), style.dp(12), style.dp(12), style.dp(12))
         minimumHeight = style.dp(48); minimumWidth = style.dp(48)
+        protectRoundedBackdropContent(style.surface, style.dp(12))
         background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected), null, style.shape(android.graphics.Color.WHITE))
         setOnClickListener {
             val choices = listOf(getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title))
@@ -488,7 +515,10 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
             (this@renderEmbeddedHistoryPreview as? MainActivity)?.trackDialog(dialog)
         }
     }
-    val meta = HistoryVisualFlow(this, style.dp(16), style.dp(8)).apply { tag = "product/history/identity-meta" }
+    val meta = HistoryVisualFlow(this, style.dp(16), style.dp(8)).apply {
+        tag = "product/history/identity-meta"
+        protectPhotoSection(style)
+    }
     meta.addView(style.text(date(entry.startedAtMs), TaskProductVisualStyle.auxiliary, "product/history/date", true))
     meta.addView(style.text(status(entry.status), TaskProductVisualStyle.auxiliary, "product/history/status").apply {
         setTextColor(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningInk else style.accent)
@@ -502,10 +532,10 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
         TaskProductVisualStyle.auxiliary, "product/history/warning").apply {
             setTextColor(visual.warningInk)
             background = style.shape(visual.warningSurface)
+            keepOwnBackdropTreatment()
         } else null
-    val header = EmbeddedHistoryHeader(this, title, identity, historyShotActions(style, entry.id, preview = true),
+    val header = EmbeddedHistoryHeader(this, title, identity, historyShotActions(style, entry.id, reviewFields),
         more, meta, warning, style)
-    header.protectPhotoSection(style)
     style.add(preview.content, header)
     val metrics = preview.metrics
     metrics.protectPhotoSection(style)
@@ -548,24 +578,25 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
             else floatArrayOf(0f, 0f, 0f, 0f, radius, radius, radius, radius)
     }
     chartHeading.background = chartEdge(top = true)
+    chartHeading.keepOwnBackdropTreatment()
     style.add(preview.content, chartHeading, 8)
     preview.content.addView(chart, LinearLayout.LayoutParams(-1, -2))
     // The actual chart producer retains this permanent view and updates its text from the same projection.
     // Only embedded History places it after the complete chart, before its notes; resize never reparents it.
-    style.add(preview.content, requireNotNull(chart.embeddedExplanationView).apply { background = chartEdge(top = false) })
+    style.add(preview.content, requireNotNull(chart.embeddedExplanationView).apply {
+        background = chartEdge(top = false)
+        keepOwnBackdropTreatment()
+    })
     if (preview.portrait) {
         style.add(preview.content, chartStatus, 8)
         style.add(preview.content, metrics, 12)
     }
-    val notes = if (permanent != null) {
-        EmbeddedHistoryReview(this, style) {
-            startActivity(Intent(this, BrewReviewActivity::class.java).putExtra(BrewReviewActivity.SHOT_ID, entry.id))
-        }.apply { bind(permanent.notes) }
+    val notes = if (reviewFields != null) {
+        EmbeddedHistoryReview(this, style).apply { bind(reviewFields) }
     } else {
-        style.column("product/history/personal-review").apply {
+        style.text(getString(if (journalFailed) R.string.journal_unavailable else R.string.journal_migrate_hint),
+            TaskProductVisualStyle.auxiliary, "product/history/journal-status", secondary = true).apply {
             protectPhotoSection(style)
-            style.add(this, style.text(getString(if (journalFailed) R.string.journal_unavailable else R.string.journal_migrate_hint),
-                TaskProductVisualStyle.auxiliary, secondary = true))
         }
     }
     style.add(preview.content, notes, 12)
@@ -613,6 +644,7 @@ private class StandaloneHistoryPlot(context: android.content.Context, visual: Ex
     private val style = visual.palette
     val metricCells = mutableListOf<EmbeddedHistoryMetricCell>()
     lateinit var chart: ShotChartView
+    var notes: View? = null
     var viewportHeightPx = 0
     val productLayoutEvidence = org.json.JSONObject()
     init { orientation = VERTICAL; tag = "product/history/standalone-plot-budget" }
@@ -621,12 +653,14 @@ private class StandaloneHistoryPlot(context: android.content.Context, visual: Ex
         val exact = android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY)
         val natural = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
         var chrome = paddingTop + paddingBottom
+        var notesHeight = 0
         for (index in 0 until childCount) {
             val child = getChildAt(index)
             if (child === chart || child.visibility == android.view.View.GONE) continue
             child.forceLayout(); child.measure(exact, natural)
             val params = child.layoutParams as LayoutParams
-            chrome += child.measuredHeight + params.topMargin + params.bottomMargin
+            val sectionHeight = child.measuredHeight + params.topMargin + params.bottomMargin
+            if (child === notes) notesHeight = sectionHeight else chrome += sectionHeight
         }
         val overlay = chart.getChildAt(0) as LinearLayout
         val header = requireNotNull(overlay.findViewWithTag<ScrollView>("product/extraction/chart-header"))
@@ -636,8 +670,11 @@ private class StandaloneHistoryPlot(context: android.content.Context, visual: Ex
         val chartMinimum = axesAndPlot + (if (chart.standaloneLegendOverlapsAxes) 0 else headerContent.measuredHeight) + (overlay as ExtractionOverlayView).fixedAxisNoticeHeight(width) + overlay.paddingTop + overlay.paddingBottom
         val params = chart.layoutParams as LayoutParams
         val margins = params.topMargin + params.bottomMargin
-        val contentHeight = maxOf(viewportHeightPx, chrome + margins + chartMinimum)
-        params.height = contentHeight - chrome - margins; params.weight = 0f
+        // Show the start of a saved review when there is room; long notes never shrink the plot below its minimum.
+        val initialNotesSpace = minOf(notesHeight, style.dp(96))
+        val chartHeight = maxOf(chartMinimum, viewportHeightPx - chrome - margins - initialNotesSpace)
+        val contentHeight = chrome + margins + chartHeight + notesHeight
+        params.height = chartHeight; params.weight = 0f
         productLayoutEvidence.put("availableHeightPx", viewportHeightPx).put("availableWidthPx", width)
             .put("resolvedChromeNaturalPx", chrome).put("chartNativeHeaderNaturalPx", headerContent.measuredHeight)
             .put("chartActualPaintAxisMinimumPx", axesAndPlot).put("chartMinimumPx", chartMinimum)
@@ -651,7 +688,7 @@ private class StandaloneHistoryPlot(context: android.content.Context, visual: Ex
 
 /** Wide panels place the actions beside the title; narrow panels wrap the same controls below the metadata. */
 private class EmbeddedHistoryHeader(context: android.content.Context, private val titleRow: LinearLayout,
-    private val identity: android.widget.TextView, private val actions: EmbeddedHistoryActionsRow,
+    private val identity: android.widget.TextView, private val actions: HistoryShotActionGroup,
     private val more: android.widget.ImageButton, private val meta: android.view.View,
     private val warning: android.widget.TextView?, style: TaskProductVisualStyle,
 ) : android.view.ViewGroup(context) {
@@ -915,54 +952,47 @@ private class EmbeddedHistoryContent(context: android.content.Context) : LinearL
     }
 }
 
-/** Action groups are measured from their labels and wrap only as whole controls. */
-internal fun historyActionsNaturalWidth(widths:List<Int>, gap:Int):Int =
-    widths.sum() + gap * (widths.size - 1).coerceAtLeast(0)
+/** In a row, every action needs as much width as the widest measured label and icon. */
+internal fun historyActionsNaturalWidth(widths: List<Int>, gap: Int): Int =
+    (widths.maxOrNull() ?: 0) * widths.size + gap * (widths.size - 1).coerceAtLeast(0)
 
-private class EmbeddedHistoryActionsRow(context: android.content.Context, private val style: TaskProductVisualStyle,
-    private val actions: LinearLayout, rowTag: String,
-    private val equalInlineHeight: Boolean = false,
-) : android.view.ViewGroup(context) {
-    val productLayoutEvidence = org.json.JSONObject()
-    override fun generateDefaultLayoutParams() = LayoutParams(-2, -2)
-    init { tag = rowTag; addView(actions) }
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val available = (android.view.View.MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
-        val natural = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
-        val widths = mutableListOf<Int>()
-        var tallest = 0
-        for (index in 0 until actions.childCount) {
-            val child = actions.getChildAt(index); child.forceLayout(); child.measure(natural, natural)
-            widths += child.measuredWidth
-            tallest = maxOf(tallest, child.measuredHeight)
-        }
-        val actionsWidth = historyActionsNaturalWidth(widths,style.dp(16))
-        val inline = actionsWidth <= available
-        actions.orientation = if (inline) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-        for (index in 0 until actions.childCount) {
-            val child = actions.getChildAt(index)
-            val params = child.layoutParams as LinearLayout.LayoutParams
-            params.width = if (inline) -2 else -1
-            if (equalInlineHeight) params.height = if (inline) tallest else -2
-            params.marginStart = if (inline && index > 0) style.dp(16) else 0
-            params.topMargin = if (!inline && index > 0) style.dp(8) else 0
-            params.resolveLayoutDirection(actions.layoutDirection)
-            child.forceLayout()
-        }
-        actions.forceLayout()
-        actions.measure(android.view.View.MeasureSpec.makeMeasureSpec(if (inline) actionsWidth else available,
-            android.view.View.MeasureSpec.EXACTLY), natural)
-        val resolvedHeight = actions.measuredHeight + paddingTop + paddingBottom
-        productLayoutEvidence.put("availableWidthPx",available).put("naturalActionWidthsPx",org.json.JSONArray(widths))
-            .put("naturalActionsWidthPx",actionsWidth).put("gapPx",style.dp(16)).put("inline",inline)
-            .put("actionsHeightPx",actions.measuredHeight).put("footerHeightPx",resolvedHeight)
-            .put("layoutDirection",layoutDirection).put("actionCount",actions.childCount)
-        setMeasuredDimension(resolveSize((if (inline) actionsWidth else available) + paddingLeft + paddingRight,widthMeasureSpec), resolveSize(resolvedHeight, heightMeasureSpec))
-        productLayoutEvidence.put("measuredFooterHeightPx",measuredHeight)
+/** Keep the same controls and order when the available width or app font size changes. */
+private class HistoryShotActionGroup(context: android.content.Context, style: TaskProductVisualStyle) : LinearLayout(context) {
+    private val gap = style.dp(8)
+
+    init {
+        tag = "product/history/shot-actions-row"
+        isBaselineAligned = false
     }
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val left = if (layoutDirection == LAYOUT_DIRECTION_RTL) paddingLeft else width - paddingRight - actions.measuredWidth
-        actions.layout(left, paddingTop, left + actions.measuredWidth, paddingTop + actions.measuredHeight)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        val buttons = List(childCount, ::getChildAt)
+        val widths = buttons.map { button ->
+            button.measure(free, free)
+            button.measuredWidth
+        }
+        val required = historyActionsNaturalWidth(widths, gap)
+        val available = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
+            required else MeasureSpec.getSize(widthMeasureSpec)
+        val inline = required <= available
+        val buttonWidth = if (inline) widths.maxOrNull() ?: 0 else available
+        val exact = MeasureSpec.makeMeasureSpec(buttonWidth, MeasureSpec.EXACTLY)
+        val buttonHeight = buttons.maxOfOrNull { button ->
+            button.measure(exact, free)
+            button.measuredHeight
+        } ?: 0
+        orientation = if (inline) HORIZONTAL else VERTICAL
+        buttons.forEachIndexed { index, button ->
+            (button.layoutParams as LayoutParams).apply {
+                width = buttonWidth
+                height = buttonHeight
+                marginStart = if (inline && index > 0) gap else 0
+                topMargin = if (!inline && index > 0) gap else 0
+                resolveLayoutDirection(this@HistoryShotActionGroup.layoutDirection)
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }
 

@@ -59,9 +59,9 @@ internal class HistoryFooterChecks(private val test:Instrumentation) {
                     lateinit var chart:ExtractionOverlayView;lateinit var footer:View;lateinit var actions:List<Button>
                     main {
                         chart=nodes(root).filterIsInstance<ExtractionOverlayView>().single()
-                        footer=requireNotNull(root.findViewWithTag("product/history/standalone-footer-row"))
-                        actions=nodes(footer).filterIsInstance<Button>()
-                        check(actions.map {it.tag}==listOf("product/history/review","product/history/details"))
+                        footer=requireNotNull(root.findViewWithTag("product/history/shot-actions-row"))
+                        actions=requireHistoryShotActionGroup(page, root)
+                        check(actions.last().text.toString() == page.getString(R.string.journal_review))
                     }
                     fun snapshot():JSONObject {
                         val plot=requireNotNull(chart.findViewWithTag<View>("chart-plot"));val origin=IntArray(2);plot.getLocationOnScreen(origin)
@@ -85,7 +85,7 @@ internal class HistoryFooterChecks(private val test:Instrumentation) {
                         val visible=Rect(rawVisible).apply {offset(dx,dy)}
                         val intersection=RectF(screen);val intersects=intersection.intersect(RectF(visible))
                         check(screen.left>=origin[0] && screen.top>=origin[1] && screen.right<=origin[0]+plot.width && screen.bottom<=origin[1]+plot.height)
-                        val budget=footer.javaClass.getDeclaredField("productLayoutEvidence").apply {isAccessible=true}.get(footer) as JSONObject
+                        val inline=actions.map {it.top}.distinct().size==1
                         return JSONObject().put("sourceSha",source).put("headSha",head)
                             .put("configuration",page.resources.configuration.toString()).put("density",page.resources.displayMetrics.density)
                             .put("fontScale",page.resources.configuration.fontScale).put("rootHeightPx",root.height).put("chartHeightPx",chart.height)
@@ -101,7 +101,7 @@ internal class HistoryFooterChecks(private val test:Instrumentation) {
                             .put("canvasVisibleIntersectionPx",JSONArray(listOf(intersection.left,intersection.top,intersection.right,intersection.bottom)))
                             .put("canvasIntersectsVisible",intersects).put("canvasVisibleHeightPx",if(intersects)intersection.height()else 0f)
                             .put("canvasVisibleWidthPx",if(intersects)intersection.width()else 0f)
-                            .put("allAxes",operation.getBoolean("allAxes")).put("footer",JSONObject(budget.toString()))
+                            .put("allAxes",operation.getBoolean("allAxes")).put("inlineActions",inline)
                             .put("buttons",JSONArray(actions.map {JSONObject().put("identity",System.identityHashCode(it)).put("tag",it.tag).put("text",it.text.toString()).put("widthPx",it.width).put("heightPx",it.height)}))
                     }
                     val captured=frames.screenshot(page,root,File(folder,"window.png")){snapshot()}
@@ -112,18 +112,20 @@ internal class HistoryFooterChecks(private val test:Instrumentation) {
                         check(captured.target.getBoolean("allAxes") && captured.target.getBoolean("canvasIntersectsVisible"))
                         check(captured.target.getDouble("canvasVisibleHeightPx")>=96*page.resources.displayMetrics.density && captured.target.getDouble("canvasVisibleWidthPx")>=96*page.resources.displayMetrics.density)
                         check(captured.target.getDouble("fontScale")>1.29 && captured.target.getDouble("fontScale")<1.31)
-                        check(captured.target.getJSONObject("footer").getBoolean("inline"))
+                        check(captured.target.getBoolean("inlineActions"))
                         actions.forEach {check(it.isShown && it.width>=HoyiUi.dp(page,48) && it.height>=HoyiUi.dp(page,48));LanguageUiLayoutChecks.textFits(it,name)}
                         val original=Rect(footer.left,footer.top,footer.right,footer.bottom);val identities=actions.map(System::identityHashCode);val texts=actions.map {it.text.toString()}
                         try {
                             val width=HoyiUi.dp(page,320)
                             footer.forceLayout();footer.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));footer.layout(0,0,width,footer.measuredHeight)
-                            val budget=footer.javaClass.getDeclaredField("productLayoutEvidence").apply {isAccessible=true}.get(footer) as JSONObject
-                            check(!budget.getBoolean("inline"));check(actions.map(System::identityHashCode)==identities && actions.map {it.text.toString()}==texts)
+                            val inline=actions.map {it.top}.distinct().size==1
+                            check(!inline)
+                            requireHistoryShotActionGroup(page, root)
+                            check(actions.map(System::identityHashCode)==identities && actions.map {it.text.toString()}==texts)
                             actions.forEach {check(it.width>=HoyiUi.dp(page,48) && it.height>=HoyiUi.dp(page,48));LanguageUiLayoutChecks.textFits(it,"$name narrow component")}
                             val bitmap=Bitmap.createBitmap(width,footer.height,Bitmap.Config.ARGB_8888)
                             try {footer.draw(Canvas(bitmap));File(folder,"synthetic-narrow-footer.png").outputStream().use {check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}}finally {bitmap.recycle()}
-                            record.put("narrowComponent",JSONObject(budget.toString()).put("scope","SYNTHETIC_COMPONENT_RENDER_NOT_WHOLE_PAGE_WINDOW_ACCEPTANCE").put("widthDp",320).put("sameNodesAndText",true))
+                            record.put("narrowComponent",JSONObject().put("inline",inline).put("scope","SYNTHETIC_COMPONENT_RENDER_NOT_WHOLE_PAGE_WINDOW_ACCEPTANCE").put("widthDp",320).put("sameNodesAndText",true))
                         } finally {
                             footer.measure(View.MeasureSpec.makeMeasureSpec(original.width(),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(original.height(),View.MeasureSpec.EXACTLY));footer.layout(original.left,original.top,original.right,original.bottom);root.requestLayout()
                         }
@@ -145,4 +147,25 @@ internal class HistoryFooterChecks(private val test:Instrumentation) {
         check(journal.exportJson()==beforeJournal && app.samples.load(id)==samples)
         test.sendStatus(0,Bundle().apply {putString("stream","HISTORY_FOOTER_FOCUSED_PASSED nativeCases=4 canvasMinimumDp=96 wideFraction=0.4 syntheticNarrowFooterDp=320 noBle=true\n")})
     }
+}
+
+/** Both real History routes must expose the same three permanent, equal-sized controls. */
+internal fun requireHistoryShotActionGroup(page: Activity, root: View): List<Button> {
+    val group = requireNotNull(root.findViewWithTag<ViewGroup>("product/history/shot-actions-row"))
+    val actions = listOf("ai-review", "compare", "review").map {
+        requireNotNull(root.findViewWithTag<Button>("product/history/$it"))
+    }
+    check(group.childCount == actions.size && actions.withIndex().all { (index, button) ->
+        group.getChildAt(index) === button
+    })
+    check(actions.map { it.width to it.height }.distinct().size == 1)
+    val style = TaskProductVisualStyle(page)
+    check(actions.first().currentTextColor == style.onPrimary)
+    check(actions.drop(1).all { it.currentTextColor == style.accent })
+    check(actions.all { it.minimumHeight == style.dp(48) && it.width >= style.dp(48) && it.height >= style.dp(48) })
+    actions.zipWithNext().forEach { (first, second) ->
+        check(if (first.top == second.top) first.right <= second.left || second.right <= first.left
+            else first.left == second.left && first.bottom <= second.top)
+    }
+    return actions
 }
