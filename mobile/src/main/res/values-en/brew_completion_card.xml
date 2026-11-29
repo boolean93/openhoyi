@@ -2,7 +2,7 @@
 <resources>
     <string name="completion_card_review">AI review</string>
     <string name="completion_card_unavailable">Review unavailable</string>
-    <string name="completion_card_request">Can you review the extraction curve for the shot I just finished? What should I change first for the next one?</string>
+    <string name="completion_card_request">Based on the extraction curve for the shot I just pulled, should I change anything for the next one?</string>
     <string name="completion_card_saving">Saving samples…</string>
     <string name="completion_card_no_samples">Samples unavailable</string>
     <string name="completion_card_weight">Liquid weight</string>
@@ -15,5 +15,5 @@
     <string name="completion_card_one_cup_unit">cup</string>
     <string name="completion_card_measurement">%1$s, %2$s %3$s</string>
     <string name="completion_card_measurement_unavailable">%1$s, unavailable</string>
-    <string name="history_ai_review_request">Can you review this extraction curve? What should I change first for the next shot?</string>
+    <string name="history_ai_review_request">Based on this extraction curve, should I change anything for the next shot?</string>
 </resources>
