@@ -239,6 +239,7 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
     if (entry.status != ShotHistory.Status.ENDED) identity.addView(style.text(status(entry.status), TaskProductVisualStyle.auxiliary, "product/history/status").apply {
         setTextColor(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningInk else style.accent)
         background = style.shape(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningSurface else style.selected)
+        keepOwnBackdropTreatment()
         setPadding(style.dp(8), 0, style.dp(8), 0)
     })
 
@@ -251,7 +252,8 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
         started.measure(natural, natural)
         curveName.measuredWidth + style.dp(16) + started.measuredWidth
     }
-    identity.protectPhotoSection(style)
+    curveName.protectPhotoSection(style, group = identity)
+    started.protectPhotoSection(style, group = identity)
     top.addView(identity)
     val reviewFields = permanent?.notes?.let(::historyReviewFields)
     top.addView(historyShotActions(style, entry.id, reviewFields))
@@ -267,7 +269,11 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
     fun metric(label: Int, value: String, unit: String?, id: String): HistoryQuantity {
         val labelView = style.text(getString(label), TaskProductVisualStyle.auxiliary, "$id/label", true)
         val quantity = HistoryQuantity(this, visual, id, large = false).apply { present(value, unit) }
-        val cell = EmbeddedHistoryMetricCell(this, style.dp(6), labelView, quantity).apply { tag = "$id/cell"; inline = true }
+        val cell = EmbeddedHistoryMetricCell(this, style.dp(6), labelView, quantity).apply {
+            tag = "$id/cell"
+            inline = true
+            protectPhotoSection(style, group = metrics)
+        }
         plot.metricCells += cell
         metrics.addView(cell); return quantity
     }
@@ -277,14 +283,20 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
         if (entry.weightHundredthsGram != null) "g" else null, "product/history/weight")
     // This is a sample observation, not an inferred final outcome or stored new field.
     val sampledWater = metric(R.string.m5_last_sample_water, "—", null, "product/history/sampled-water")
-    val chart = ShotChartView(this, visual, standalonePlotMinimumDp = 160f).apply { protectBackdropContent(); tag = "product/history/chart"; contentDescription = getString(R.string.extraction_chart) }
+    val chart = ShotChartView(this, visual, standalonePlotMinimumDp = 160f).apply {
+        background = style.shape(style.surface)
+        clipToOutline = true
+        keepOwnBackdropTreatment()
+        tag = "product/history/chart"
+        contentDescription = getString(R.string.extraction_chart)
+    }
     plot.chart = chart
     plot.addView(chart, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = style.dp(4) })
     val summary = style.column("product/history/summary")
-    summary.protectPhotoSection(style)
     style.add(summary, metrics)
-    val chartStatus = style.text(getString(R.string.history_loading_samples), TaskProductVisualStyle.auxiliary, "product/history/chart-status", true)
-    style.add(summary, chartStatus, 4)
+    val chartStatus = style.text(getString(R.string.history_loading_samples), TaskProductVisualStyle.auxiliary,
+        "product/history/chart-status", true).apply { protectPhotoSection(style) }
+    summary.addView(chartStatus, LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(4) })
     val footer = HistoryToolbarRow(this, style.dp(16), style.dp(4)) {
         plot.metricCells.sumOf { it.inlineNaturalWidth() } + style.dp(24) * (plot.metricCells.size - 1)
     }.apply { tag = "product/history/summary-actions" }
@@ -515,19 +527,19 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
             (this@renderEmbeddedHistoryPreview as? MainActivity)?.trackDialog(dialog)
         }
     }
-    val meta = HistoryVisualFlow(this, style.dp(16), style.dp(8)).apply {
-        tag = "product/history/identity-meta"
-        protectPhotoSection(style)
-    }
-    meta.addView(style.text(date(entry.startedAtMs), TaskProductVisualStyle.auxiliary, "product/history/date", true))
+    val meta = HistoryVisualFlow(this, style.dp(16), style.dp(8)).apply { tag = "product/history/identity-meta" }
+    meta.addView(style.text(date(entry.startedAtMs), TaskProductVisualStyle.auxiliary, "product/history/date", true).apply {
+        protectPhotoSection(style, group = meta)
+    })
     meta.addView(style.text(status(entry.status), TaskProductVisualStyle.auxiliary, "product/history/status").apply {
         setTextColor(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningInk else style.accent)
         background = style.shape(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningSurface else style.selected)
+        keepOwnBackdropTreatment()
         setPadding(style.dp(8), 0, style.dp(8), 0)
     })
     val chartStatus = style.text(getString(R.string.history_loading_samples), TaskProductVisualStyle.auxiliary, "product/history/chart-status", true)
+    chartStatus.protectPhotoSection(style, group = if (preview.portrait) null else meta)
     if (!preview.portrait) meta.addView(chartStatus)
-    else chartStatus.protectPhotoSection(style)
     val warning = if (entry.status == ShotHistory.Status.UNKNOWN) style.text(getString(R.string.history_unknown_warning),
         TaskProductVisualStyle.auxiliary, "product/history/warning").apply {
             setTextColor(visual.warningInk)
@@ -538,11 +550,13 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
         more, meta, warning, style)
     style.add(preview.content, header)
     val metrics = preview.metrics
-    metrics.protectPhotoSection(style)
     fun metric(label: Int, number: String, unit: String?, id: String): HistoryQuantity {
         val labelView = style.text(getString(label), TaskProductVisualStyle.auxiliary, "$id/label", true)
         val quantity = HistoryQuantity(this, visual, id, large = false).apply { present(number, unit) }
-        val cell = EmbeddedHistoryMetricCell(this, style.dp(4), labelView, quantity).apply { tag = "$id/cell" }
+        val cell = EmbeddedHistoryMetricCell(this, style.dp(4), labelView, quantity).apply {
+            tag = "$id/cell"
+            protectPhotoSection(style, group = metrics)
+        }
         preview.metricCells += cell
         metrics.addView(cell)
         return quantity
