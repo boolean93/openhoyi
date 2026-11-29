@@ -149,14 +149,22 @@ class LegacyCurveActivity : ThemedActivity() {
             setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         emptyState.addView(centered)
-        emptyCard = visual.panel(style.column()).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        emptyCard = visual.panel(object : LinearLayout(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                // Measure text at the final card width so wrapped lines contribute to its height.
+                val width = View.resolveSize(dp(380), widthMeasureSpec)
+                super.onMeasure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), heightMeasureSpec)
+            }
+        }).apply {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
         centered.addView(emptyCard, LinearLayout.LayoutParams(-2, -2))
         emptyTitle = style.text(getString(R.string.legacy_curve_loading_initial), TaskProductVisualStyle.section).apply {
             gravity = Gravity.CENTER
         }.also { style.add(emptyCard, it) }
         emptyMessage = style.text("", TaskProductVisualStyle.auxiliary, secondary = true).apply {
             gravity = Gravity.CENTER
-            maxWidth = dp(400)
         }.also { style.add(emptyCard, it, 8) }
         importButton.visibility = View.GONE
         list.setOnItemClickListener { _, _, position, _ ->

@@ -1825,6 +1825,7 @@ internal class LegacyVisualMigrationChecks(private val test: Instrumentation) {
                 check((field(activity,"adapter") as android.widget.ArrayAdapter<*>).count == 0)
                 val import = action(activity, R.string.curve_import_legacy)
                 check(generateSequence<View>(import) { it.parent as? View }.any { it === empty })
+                LanguageUiLayoutChecks.textFits(field(activity, "emptyMessage") as TextView, "legacy curve empty-state description")
             }
             cases.put(JSONObject().put("case","not-imported").put("emptyDistinctFromReadFailure",true)); close(activity)
             scope.curveFile.writeBytes(byteArrayOf(0xc3.toByte(),0x28))
