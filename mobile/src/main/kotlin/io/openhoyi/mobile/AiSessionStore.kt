@@ -8,11 +8,26 @@ import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** A local record for display, never part of the conversation sent to the provider. */
+internal data class AiUnfinishedTurn(val question: String, val answer: String, val truncated: Boolean,
+    val attachments: List<AiAttachment> = emptyList(), val writeStarted: Boolean = true, val completionReview: Boolean = false) {
+    fun preview() = AiStreamPreview.Snapshot(content = answer, contentTruncated = truncated, phase = AiStreamPreview.Phase.INTERRUPTED)
+    override fun toString() = "AiUnfinishedTurn(redacted)"
+}
+
+internal data class AiSavedComposer(val text: String, val attachments: List<AiAttachment>) {
+    override fun toString() = "AiSavedComposer(redacted)"
+}
+
 /** Never stringify session contents: protocol includes private tool and reasoning data. */
 internal class AiSession(val epoch: String, val lines: List<AiChatLine>, val protocol: AiProtocolHistory,
-    val draft: String, val usage: AiUsageSnapshot, val draftAttachments: List<AiAttachment> = emptyList(), val inactive: List<AiSession> = emptyList(), val ocr: List<AiOcrRecord> = emptyList()) {
+    val draft: String, val usage: AiUsageSnapshot, val draftAttachments: List<AiAttachment> = emptyList(),
+    val inactive: List<AiSession> = emptyList(), val ocr: List<AiOcrRecord> = emptyList(),
+    val unfinished: AiUnfinishedTurn? = null, val otherDraft: AiSavedComposer? = null) {
     val modelId get() = protocol.modelId
-    fun withUsage(next: AiUsageSnapshot) = AiSession(epoch, lines, protocol, draft, next, draftAttachments, inactive, ocr)
+    fun withUsage(next: AiUsageSnapshot) = AiSession(epoch, lines, protocol, draft, next, draftAttachments, inactive, ocr, unfinished, otherDraft)
+    fun withWriteStarted() = AiSession(epoch, lines, protocol, draft, usage, draftAttachments, inactive, ocr,
+        requireNotNull(unfinished).copy(writeStarted = true), otherDraft)
     override fun toString() = "AiSession"
 }
 internal object AiSessionCodec {
@@ -37,12 +52,32 @@ internal object AiSessionCodec {
     private fun encodeObject(s: AiSession): JsonObject = buildJsonObject {
             val hasCompletion = s.lines.any { it.completionShotId != null } ||
                 s.inactive.any { slot -> slot.lines.any { it.completionShotId != null } }
-            put("schema", if (hasCompletion) 7 else 6)
+            put("schema", when {
+                s.unfinished != null || s.otherDraft != null -> 8
+                hasCompletion -> 7
+                else -> 6
+            })
             put("model", s.modelId)
             require(s.inactive.size <= 1 && s.inactive.all { it.inactive.isEmpty() && it.epoch == s.epoch && it.modelId != s.modelId })
             put("inactive", JsonArray(s.inactive.map(::encodeObject))); put("ocr", AiOcrRecords.encode(s.ocr)); put("epoch", s.epoch); put("draft", s.draft)
             put("draftAttachments", AiAttachmentConversation.encode(s.draftAttachments))
             put("hoyiScreenshotSourceId", JsonNull)
+            s.unfinished?.let { turn ->
+                put("unfinished", buildJsonObject {
+                    put("question", turn.question)
+                    put("answer", turn.answer)
+                    put("truncated", turn.truncated)
+                    put("attachments", AiAttachmentConversation.encode(turn.attachments))
+                    put("writeStarted", turn.writeStarted)
+                    put("completionReview", turn.completionReview)
+                })
+            }
+            s.otherDraft?.let { draft ->
+                put("otherDraft", buildJsonObject {
+                    put("text", draft.text)
+                    put("attachments", AiAttachmentConversation.encode(draft.attachments))
+                })
+            }
             put("lines", buildJsonArray {
                 s.lines.forEach { line ->
                     add(buildJsonObject {
@@ -76,27 +111,39 @@ internal object AiSessionCodec {
         return decodeObject(Json.parseToJsonElement(text).jsonObject, true)
     }
     private fun decodeObject(o: JsonObject, allowInactive: Boolean): AiSession {
-        val schema = o["schema"]?.jsonPrimitive?.int
-        require(schema in 1..7)
-        require(o.keys == setOf("schema", "epoch", "draft", "lines", "protocol", "usage") + (if (schema != 1) setOf("context") else emptySet()) + (if (schema!! >= 3) setOf("draftAttachments") else emptySet()) + (if (schema!! >= 4) setOf("model", "inactive", "ocr") else emptySet()) + (if (schema!! >= 6) setOf("hoyiScreenshotSourceId") else emptySet()))
+        val schema = o.getValue("schema").jsonPrimitive.int
+        require(schema in 1..8)
+        val expected = buildSet {
+            addAll(setOf("schema", "epoch", "draft", "lines", "protocol", "usage"))
+            if (schema >= 2) add("context")
+            if (schema >= 3) add("draftAttachments")
+            if (schema >= 4) addAll(setOf("model", "inactive", "ocr"))
+            if (schema >= 6) add("hoyiScreenshotSourceId")
+            if (schema >= 8) {
+                require("unfinished" in o || "otherDraft" in o)
+                if ("unfinished" in o) add("unfinished")
+                if ("otherDraft" in o) add("otherDraft")
+            }
+        }
+        require(o.keys == expected)
         fun string(obj: JsonObject, name: String) = (obj[name] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: error("Invalid session")
         val epoch = string(o, "epoch"); require(epoch.matches(Regex("[a-f0-9-]{36}")))
-        val modelId = if (schema!! >= 4) string(o, "model") else AiModelPolicy.FLASH
+        val modelId = if (schema >= 4) string(o, "model") else AiModelPolicy.FLASH
         AiModelPolicy.known(modelId)
-        val inactive = if (schema!! >= 4) o.getValue("inactive").jsonArray.let { values ->
+        val inactive = if (schema >= 4) o.getValue("inactive").jsonArray.let { values ->
             require(values.size <= if (allowInactive) 1 else 0)
             values.map { decodeObject(it.jsonObject, false) }.also { slots -> require(slots.all { it.epoch == epoch && it.modelId != modelId }) }
         } else emptyList()
         val draft = string(o, "draft"); require(draft.length <= AiChatPolicy.INPUT_CHARS)
         val lines = o.getValue("lines").jsonArray.map { element ->
             val line = element.jsonObject
-            val fields = setOf("user", "text") + (if (schema!! >= 3) setOf("attachments") else emptySet()) +
+            val fields = setOf("user", "text") + (if (schema >= 3) setOf("attachments") else emptySet()) +
                 (if (schema >= 5) setOf("curveCards") else emptySet())
             val completionShotId = if (schema >= 7 && "completionShotId" in line) string(line, "completionShotId") else null
             val expectedFields = if (completionShotId != null) fields + "completionShotId" else fields
             require(line.keys == expectedFields)
             val user = (line["user"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: error("Invalid session")
-            val cards = if (schema!! >= 5) line.getValue("curveCards").jsonArray.let { values ->
+            val cards = if (schema >= 5) line.getValue("curveCards").jsonArray.let { values ->
                 require(values.size <= AiCurveCard.MAX_CARDS_PER_TURN + 1)
                 values.map { AiCurveCard.decode(org.json.JSONObject(it.toString())) }
             } else emptyList()
@@ -121,13 +168,34 @@ internal object AiSessionCodec {
         require(usage.keys == setOf("schema", "since", "incomplete", "searches", "searchNonempty", "searchEmpty", "searchFailed", "models"))
         require(usage.getValue("models").jsonArray.all { it.jsonObject.keys == setOf("model", "requests", "reported", "input", "output", "cacheHit", "cacheMiss", "cacheReported") })
         val draftAttachments = AiAttachmentConversation.decode(o["draftAttachments"])
-        val sourceId = if (schema!! >= 6) o.getValue("hoyiScreenshotSourceId").let { value ->
+        val sourceId = if (schema >= 6) o.getValue("hoyiScreenshotSourceId").let { value ->
             if (value == JsonNull) null else (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: error("Invalid screenshot binding")
         } else null
         // Legacy binding is validated for compatibility only, never restored as a routing mode.
         resolveHoyiScreenshotSource(sourceId, draftAttachments, lines)
+        val unfinished = o["unfinished"]?.jsonObject?.let { turn ->
+            require(turn.keys == setOf("question", "answer", "truncated", "attachments", "writeStarted", "completionReview"))
+            val question = string(turn, "question")
+            val answer = string(turn, "answer")
+            require(question.isNotBlank() && question.length <= AiChatPolicy.INPUT_CHARS && answer.length <= AiStreamPreview.CONTENT_CHARS)
+            fun flag(name: String) = turn.getValue(name).jsonPrimitive.let { require(!it.isString); it.boolean }
+            val attachments = AiAttachmentConversation.decode(turn["attachments"])
+            val writeStarted = flag("writeStarted")
+            val completionReview = flag("completionReview")
+            val truncated = flag("truncated")
+            require(writeStarted || (answer.isEmpty() && !truncated))
+            require(!completionReview || attachments.isEmpty())
+            AiUnfinishedTurn(question, answer, truncated, attachments, writeStarted, completionReview)
+        }
+        val otherDraft = o["otherDraft"]?.jsonObject?.let { value ->
+            require(value.keys == setOf("text", "attachments"))
+            val text = string(value, "text"); require(text.length <= AiChatPolicy.INPUT_CHARS)
+            val attachments = AiAttachmentConversation.decode(value["attachments"])
+            require(text.isNotEmpty() || attachments.isNotEmpty())
+            AiSavedComposer(text, attachments)
+        }
         return AiSession(epoch, lines, protocol, draft, AiUsageCodec.decode(usage.toString()), draftAttachments, inactive,
-            if (schema >= 4) AiOcrRecords.decode(o["ocr"]) else emptyList())
+            if (schema >= 4) AiOcrRecords.decode(o["ocr"]) else emptyList(), unfinished, otherDraft)
     }
 }
 internal interface AiSessionStorage {

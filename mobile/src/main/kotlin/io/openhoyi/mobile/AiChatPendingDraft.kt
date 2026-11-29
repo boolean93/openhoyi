@@ -13,20 +13,10 @@ internal class AiChatPendingDraft {
         return true
     }
 
-    fun committed() { pending = null }
+    fun release(): String? = pending.also { pending = null }
 
-    fun recoverableDraft(nextDraft: String): String = pending?.let { question ->
-        if (nextDraft.isEmpty() || nextDraft == question) question else "$question\n\n$nextDraft"
-    } ?: nextDraft
-
-    fun remainingDraftCapacity(limit: Int): Int = pending?.let { (limit - it.length - 2).coerceAtLeast(0) } ?: limit
-
-    fun restore(nextDraft: String = ""): String? {
-        if (pending == null) return null
-        draft = recoverableDraft(nextDraft)
-        pending = null
-        return draft
-    }
+    /** Bound the combined checkpoint even though the two questions are stored separately. */
+    fun remainingDraftCapacity(limit: Int): Int = (limit - (pending?.length ?: 0)).coerceAtLeast(0)
 
     fun clear() { draft = ""; pending = null }
 }

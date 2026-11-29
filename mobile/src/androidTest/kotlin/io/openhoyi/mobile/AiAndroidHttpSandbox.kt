@@ -15,12 +15,15 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.HttpsURLConnection
 
 /** Instrumentation-process-only URL guard. Never delegates HTTP(S) to the platform/network. */
 internal class AiAndroidHttpSandbox private constructor() {
-    class Reply internal constructor(internal val status: Int, internal val body: String, internal val blocked: Boolean) {
+    class Reply internal constructor(internal val status: Int, internal val body: String, internal val blocked: Boolean,
+        internal val prefix: String, internal val blockConnect: Boolean) {
         val readStarted = CountDownLatch(1)
+        val connectStarted = CountDownLatch(1)
         internal val released = CountDownLatch(1)
         val disconnected = AtomicBoolean()
         val errorRead = AtomicBoolean()
@@ -29,11 +32,14 @@ internal class AiAndroidHttpSandbox private constructor() {
 
     private val pending = ConcurrentLinkedQueue<Reply>()
     private val requests = CopyOnWriteArrayList<FakeConnection>()
+    private val openAttempts = AtomicInteger()
     val requestCount: Int get() = requests.size
+    val attemptCount: Int get() = openAttempts.get()
     /** Test assertions only. Never include these strings in instrumentation results or logs. */
     val lastBodies: List<String> get() = requests.map { it.sent.toString("UTF-8") }
-    fun enqueue(status: Int = 200, body: String = answer("ok"), blockedRead: Boolean = false): Reply =
-        Reply(status, body, blockedRead).also { pending.add(it) }
+    fun enqueue(status: Int = 200, body: String = answer("ok"), blockedRead: Boolean = false, prefix: String = "",
+        blockConnect: Boolean = false): Reply = Reply(status, body, blockedRead, prefix, blockConnect).also { pending.add(it) }
+    fun enqueuePartialAnswer(text: String) = enqueue(blockedRead = true, prefix = answer(text).substringBefore("\n\n") + "\n\n")
     fun requireInstalled() { check(installed === this) { "AI HTTP sandbox unavailable" } }
     fun assertDrained() { check(pending.isEmpty()) { "AI fixture responses not consumed" } }
 
@@ -41,6 +47,7 @@ internal class AiAndroidHttpSandbox private constructor() {
         requireInstalled()
         // Exact match also excludes alternate ports, credentials, query strings and redirects.
         if (url.toExternalForm() != AiSafeTransport.ENDPOINT) throw IOException("AI sandbox rejected URL")
+        openAttempts.incrementAndGet()
         val reply = pending.poll() ?: throw IOException("AI sandbox response missing")
         return FakeConnection(url, reply).also(requests::add)
     }
@@ -55,7 +62,16 @@ internal class AiAndroidHttpSandbox private constructor() {
         override fun getResponseCode() = reply.status
         override fun getInputStream(): InputStream = if (!reply.blocked) ByteArrayInputStream(reply.body.toByteArray(Charsets.UTF_8))
         else object : InputStream() {
+            private val prefix = ByteArrayInputStream(reply.prefix.toByteArray(Charsets.UTF_8))
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                // Return available bytes immediately; waiting for EOF must not hide the first SSE event.
+                if (length == 0) return 0
+                return if (prefix.available() > 0) prefix.read(buffer, offset, length) else read()
+            }
+
             override fun read(): Int {
+                if (prefix.available() > 0) return prefix.read()
                 reply.readStarted.countDown()
                 if (!reply.released.await(5, TimeUnit.SECONDS)) throw IOException("AI sandbox read timeout")
                 return -1
@@ -68,7 +84,11 @@ internal class AiAndroidHttpSandbox private constructor() {
                 reply.errorRead.set(true); return super.read(buffer, offset, length)
             }
         }
-        override fun connect() = Unit
+        override fun connect() {
+            if (!reply.blockConnect) return
+            reply.connectStarted.countDown()
+            if (!reply.released.await(5, TimeUnit.SECONDS)) throw IOException("AI sandbox connect timeout")
+        }
         override fun disconnect() { reply.disconnected.set(true); reply.released.countDown() }
         override fun usingProxy() = false
         override fun getCipherSuite() = "fixture"

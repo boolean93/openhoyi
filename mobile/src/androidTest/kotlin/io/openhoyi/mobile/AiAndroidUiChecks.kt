@@ -173,7 +173,7 @@ internal class AiAndroidUiChecks(private val test: Instrumentation, private val 
                 }
                 await { onMain { chat.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == false } }
             }
-            if (exerciseFlow) flow(chat)
+            if (exerciseFlow) flow(chat, id)
             return assertions
         } catch (_: Throwable) {
             throw IllegalStateException("AI Android UI checks failed")
@@ -198,8 +198,9 @@ internal class AiAndroidUiChecks(private val test: Instrumentation, private val 
         }
     }
 
-    private fun flow(chat: AiChatActivity) {
+    private fun flow(chat: AiChatActivity, fixtureId: String) {
         val baseline = sandbox.requestCount
+        val baselineAttempts = sandbox.attemptCount
         onMain {
             // A legacy assent must not bypass the increased-search disclosure.
             expect(context.getSharedPreferences("ai_consent", Context.MODE_PRIVATE).edit().putBoolean("deepseek_v4_compact", true).commit())
@@ -230,7 +231,8 @@ internal class AiAndroidUiChecks(private val test: Instrumentation, private val 
         }
         await { onMain { ViewModelProvider(chat)[AiChatViewState::class.java].submission.pending == null } }
         onMain {
-            expect(field<EditText>(chat, "input").text.toString() == "Failed fixture")
+            expect(field<EditText>(chat, "input").text.isEmpty() && hasText(chat, "Failed fixture"))
+            expect(hasText(chat, chat.getString(R.string.ai_error_auth)))
             expect(ViewModelProvider(chat)[AiChatViewState::class.java].lines.size == 2)
         }
         expect(!failed.errorRead.get())
@@ -245,16 +247,24 @@ internal class AiAndroidUiChecks(private val test: Instrumentation, private val 
         expect(blocked.readStarted.await(4, TimeUnit.SECONDS))
         onMain { field<Button>(chat, "send").performClick() }
         await { blocked.disconnected.get() }
-        onMain { expect(field<EditText>(chat, "input").text.toString() == "Stop fixture") }
+        onMain { expect(field<EditText>(chat, "input").text.isEmpty() && hasText(chat, "Stop fixture")) }
         expect(sandbox.requestCount == baseline + 3)
-        val rotating = sandbox.enqueue(blockedRead = true)
-        val draft = "Rotation fixture draft"
+        val question = "Question already sent before rotation"
+        val answer = "Partial answer before rotation"
+        val rotating = sandbox.enqueuePartialAnswer(answer)
+        val draft = "Separate unsent next question"
         onMain {
-            field<EditText>(chat, "input").apply { setText(draft); requestFocus(); setSelection(3, 8) }
+            field<EditText>(chat, "input").setText(question)
             field<Button>(chat, "send").performClick()
             expect(field<EditText>(chat, "input").text.isEmpty())
         }
         expect(rotating.readStarted.await(4, TimeUnit.SECONDS))
+        await { onMain { hasText(chat, answer) } }
+        onMain {
+            // Reuse the actual editable composer state reached after automatic context compaction.
+            showEditableCompactionState(chat, "SAVED")
+            field<EditText>(chat, "input").apply { expect(isEnabled); setText(draft); requestFocus(); setSelection(3, 8) }
+        }
         val originalOrientation = onMain { chat.requestedOrientation }
         onMain { chat.requestedOrientation = if (chat.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
         await { resumed.get() is AiChatActivity && resumed.get() !== chat }
@@ -265,15 +275,115 @@ internal class AiAndroidUiChecks(private val test: Instrumentation, private val 
             expect(input.text.toString() == draft)
             expect(input.selectionStart == 3 && input.selectionEnd == 8)
             expect(ViewModelProvider(restored)[AiChatViewState::class.java].lines.size == 2)
+            expect(hasText(restored, question))
+            expect(hasText(restored, answer) && hasText(restored, restored.getString(R.string.ai_stream_incomplete)))
+            expect(!hasText(restored, restored.getString(R.string.ai_stream_thoughts)))
         }
-        newChat(restored)
+        await { onMain { restored.window.decorView.isLaidOut } }
+        onMain { saveInterruptedChat(restored, fixtureId) }
+        onMain { restored.finish() }
+        await { onMain { restored.isDestroyed } }
+        val reopened = launch(AiChatActivity::class.java)
         onMain {
-            val memory = ViewModelProvider(restored)[AiChatViewState::class.java]
-            expect(memory.lines.isEmpty() && memory.protocol.messages.isEmpty() && memory.draft.isEmpty())
-            restored.requestedOrientation = originalOrientation
+            expect(field<EditText>(reopened, "input").text.toString() == draft)
+            expect(hasText(reopened, question) && hasText(reopened, answer))
         }
+        val afterCompletion = interruptedCompletionReview(reopened, draft, question)
+        newChat(afterCompletion)
+        onMain {
+            val memory = ViewModelProvider(afterCompletion)[AiChatViewState::class.java]
+            expect(memory.lines.isEmpty() && memory.protocol.messages.isEmpty() && memory.draft.isEmpty())
+            expect(!hasText(afterCompletion, question) && !hasText(afterCompletion, answer))
+        }
+        stoppedBeforeWrite(afterCompletion)
+        onMain { afterCompletion.requestedOrientation = originalOrientation }
         SystemClock.sleep(200)
-        expect(sandbox.requestCount == baseline + 4)
+        expect(sandbox.requestCount == baseline + 6)
+        expect(sandbox.attemptCount == baselineAttempts + 6)
+    }
+
+    private fun stoppedBeforeWrite(chat: AiChatActivity) {
+        val first = "Question stopped before the first write"
+        val second = "Independent unsent draft while preparing"
+        val blocked = sandbox.enqueue(blockConnect = true)
+        onMain {
+            field<EditText>(chat, "input").setText(first)
+            field<Button>(chat, "send").performClick()
+        }
+        expect(blocked.connectStarted.await(4, TimeUnit.SECONDS))
+        onMain {
+            showEditableCompactionState(chat, "RUNNING")
+            val input = field<EditText>(chat, "input")
+            input.setText(second)
+            field<Button>(chat, "send").performClick()
+            expect(input.text.toString() == first && input.isEnabled)
+            expect(hasText(chat, chat.getString(R.string.ai_question_unsent)))
+            expect(ViewModelProvider(chat)[AiChatViewState::class.java].unfinished == null)
+            click(chat, R.string.ai_swap_draft)
+            expect(input.text.toString() == second)
+            click(chat, R.string.ai_swap_draft)
+            expect(input.text.toString() == first)
+        }
+        await { blocked.disconnected.get() }
+        expect(sandbox.lastBodies.last().isEmpty())
+    }
+
+    private fun interruptedCompletionReview(chat: AiChatActivity, draft: String, precedingQuestion: String): AiChatActivity {
+        val app = context.applicationContext as MobileApplication
+        val shotId = "offline-completion-fixture-shot"
+        val feedback = BrewFeedbackResult(shotId, 22, 2, 20, 500, 1.6, BrewFeedbackClips.Level.BRAVO)
+        val file = AiAttachment("00000000-0000-0000-0000-000000000001", "unsent-composer.txt", "text/plain", 7, AiAttachmentKind.TEXT)
+        val answer = "Partial answer to the completion question"
+        val blocked = sandbox.enqueuePartialAnswer(answer)
+        onMain {
+            ViewModelProvider(chat)[AiChatViewState::class.java].attachments.add(file)
+            chat.finish()
+        }
+        await { onMain { chat.isDestroyed } }
+        val token = onMain {
+            val route = app.completionShotReview
+            route.persisted(requireNotNull(route.begin(feedback, shotId)))
+            requireNotNull(app.completionShotReviewAccess.issue(feedback))
+        }
+        try {
+            val review = test.startActivitySync(AiChatActivity.completionReviewIntent(context, token).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as AiChatActivity
+            expect(blocked.readStarted.await(4, TimeUnit.SECONDS))
+            await { onMain { hasText(review, answer) } }
+            expect(sandbox.lastBodies.last().contains("shotId=$shotId"))
+            expect(!sandbox.lastBodies.last().contains(file.name))
+            onMain { review.finish() }
+            await { onMain { review.isDestroyed } }
+            await { blocked.disconnected.get() }
+            return launch(AiChatActivity::class.java).also { reopened ->
+                onMain {
+                    val memory = ViewModelProvider(reopened)[AiChatViewState::class.java]
+                    val unfinished = requireNotNull(memory.unfinished)
+                    expect(unfinished.question == reopened.getString(R.string.completion_card_request) && unfinished.answer == answer)
+                    expect(unfinished.attachments.isEmpty() && unfinished.completionReview)
+                    expect(field<EditText>(reopened, "input").text.toString() == draft)
+                    expect(memory.attachments.singleOrNull()?.id == file.id && memory.lines.size == 2)
+                    expect(!hasText(reopened, shotId) && !hasText(reopened, precedingQuestion))
+                }
+            }
+        } finally { onMain { app.completionShotReviewAccess.abandon(token); app.completionShotReview.invalidate() } }
+    }
+
+    private fun showEditableCompactionState(chat: AiChatActivity, stage: String) {
+        val compaction = chat.javaClass.getDeclaredField("compactionStatus").apply { isAccessible = true }
+        compaction.set(chat, compaction.type.enumConstants.single { (it as Enum<*>).name == stage })
+        method(chat, "render")
+    }
+
+    private fun saveInterruptedChat(chat: AiChatActivity, fixtureId: String) {
+        check(chat.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
+        val root = chat.findViewById<View>(android.R.id.content)
+        val image = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        try {
+            root.draw(Canvas(image))
+            File(context.filesDir, "ai-fixture-$fixtureId/interrupted-chat.png").outputStream().use {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally { image.recycle() }
     }
 
     private fun secureScreenshot(activity: Activity) {
@@ -306,6 +416,8 @@ internal class AiAndroidUiChecks(private val test: Instrumentation, private val 
         for (line in 0 until layout.lineCount) expect(layout.getEllipsisCount(line) == 0)
     }
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+    private fun hasText(activity: Activity, text: String): Boolean = descendants(activity.window.decorView).filterIsInstance<TextView>()
+        .any { it.isShown && it.text.contains(text) }
     private fun click(activity: Activity, text: Int) { descendants(activity.window.decorView).filterIsInstance<Button>().first { it.text.toString() == activity.getString(text) }.performClick() }
     private fun newChat(chat: AiChatActivity) {
         onMain {

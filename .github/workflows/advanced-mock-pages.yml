@@ -2,6 +2,11 @@ name: Verify advanced Mock pages
 
 on:
   workflow_dispatch:
+    inputs:
+      ai_chat_checks:
+        description: Run offline AI chat, rotation and draft recovery on a fresh emulator instead
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["pages","business"]' || '["business"]') }}
+        suite: ${{ fromJSON(inputs.ai_chat_checks && '["ai-chat"]' || '["pages","business"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,12 +42,18 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
+          avd-name: ${{ matrix.suite == 'ai-chat' && format('openhoyi-ai-{0}-{1}', github.run_id, github.run_attempt) || 'test' }}
+          emulator-port: 5554
           target: default
           arch: x86_64
           profile: pixel_7_pro
           ram-size: 2048M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
-          script: bash scripts/check_advanced_mock_pages.sh ${{ matrix.suite }}
+          script: >-
+            if [ "${{ matrix.suite }}" = "ai-chat" ]; then
+            python3 scripts/check_ai_android.py --serial emulator-5554 --avd-name openhoyi-ai-${{ github.run_id }}-${{ github.run_attempt }}
+            --disposable-emulator --chat-flow-only --evidence build/advanced-mock-pages/ai-chat;
+            else bash scripts/check_advanced_mock_pages.sh ${{ matrix.suite }}; fi
       - name: Upload advanced page evidence
         if: always()
         uses: actions/upload-artifact@v6

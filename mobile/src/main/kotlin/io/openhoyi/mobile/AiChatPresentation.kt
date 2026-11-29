@@ -61,6 +61,7 @@ internal class AiChatPresentation(
     private val onViewCurve: ((AiCurveCard) -> Unit)? = null,
     private val curveLibraryAvailable: (AiCurveCard) -> Boolean = { false },
     private val onChooseAttachment: ((Boolean) -> Unit)? = null,
+    private val onSwapDraft: (() -> Unit)? = null,
 ) {
     private val style = visual.palette
     private val assistantTextInset = style.dp(14)
@@ -70,6 +71,7 @@ internal class AiChatPresentation(
     val send: Button
     private var attachmentButton: Button? = null
     private lateinit var draftFiles: LinearLayout
+    private var swapDraftButton: Button? = null
     private lateinit var draftImages: LinearLayout
     private lateinit var draftImageScroll: HorizontalScrollView
     private var imagePreviews: AiImagePreviews? = null
@@ -339,6 +341,14 @@ internal class AiChatPresentation(
         }
         root.addView(draftImageScroll, LinearLayout.LayoutParams(-1, -2))
         root.addView(draftFiles, LinearLayout.LayoutParams(-1, -2))
+        onSwapDraft?.let { swap ->
+            swapDraftButton = style.button(Button(context)).apply {
+                text = context.getString(R.string.ai_swap_draft)
+                visibility = View.GONE
+                setOnClickListener { swap() }
+                root.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(16) })
+            }
+        }
         root.addView(composerFrame, LinearLayout.LayoutParams(-1, -2))
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) = Unit
@@ -790,6 +800,7 @@ internal class AiChatPresentation(
         val ownerEpoch: String?,
         val previewSession: String?,
         val cardActions: List<CardActions>,
+        val unfinished: AiUnfinishedTurn?,
     )
 
     private var renderedContent: ContentRender? = null
@@ -799,10 +810,11 @@ internal class AiChatPresentation(
         val cardActions = state.cardActions.iterator()
         // Synthetic offline shells pass no owner, so they never open storage or create a loader.
         if (ownerEpoch != null && imagePreviews == null) imagePreviews = AiImagePreviews(context, root)
-        imagePreviews?.begin(ownerEpoch, previewSession, lines.flatMap { it.attachments } + attachments)
+        val unfinished = state.unfinished
+        imagePreviews?.begin(ownerEpoch, previewSession, lines.flatMap { it.attachments } + attachments + unfinished?.attachments.orEmpty())
         transcript.removeAllViews()
         completedAnswerPosition = -1
-        if (lines.isEmpty() && !busy) style.add(transcript, style.text(context.getString(R.string.ai_empty), TaskProductVisualStyle.body, secondary = true).apply {
+        if (lines.isEmpty() && !busy && unfinished == null) style.add(transcript, style.text(context.getString(R.string.ai_empty), TaskProductVisualStyle.body, secondary = true).apply {
             tag = "ai/chat/welcome"
             protectRoundedBackdropContent(style.surface, style.dp(16))
             gravity = Gravity.CENTER; setPadding(style.dp(12), style.dp(32), style.dp(12), style.dp(16))
@@ -835,6 +847,8 @@ internal class AiChatPresentation(
         }
         if (busy) bubble(AiImagePreviewPolicy.visibleText(requireNotNull(draft), pendingAttachments), true,
             pendingAttachments.filter { it.kind == AiAttachmentKind.IMAGE })
+        if (unfinished != null) bubble(AiImagePreviewPolicy.visibleText(unfinished.question, unfinished.attachments), true,
+            unfinished.attachments.filter { it.kind == AiAttachmentKind.IMAGE })
         style.add(transcript, streamHost, 8)
         style.add(transcript, status, 12)
         renderDraftImages(if (busy) emptyList() else attachments, draftImagesEnabled)
@@ -847,7 +861,7 @@ internal class AiChatPresentation(
         input.filters = arrayOf(InputFilter.LengthFilter(capacity))
     }
 
-    fun render(lines: List<AiChatLine>, draft: String, busy: Boolean, statusText: String, attachments: List<AiAttachment> = emptyList(), attachmentBusy: Boolean = false, modelId: String = AiModelPolicy.FLASH, ownerEpoch: String? = null, previewSession: String? = null, allowDraftWhileBusy: Boolean = false, draftCapacity: Int = AiChatPolicy.INPUT_CHARS, pendingAttachments: List<AiAttachment> = attachments, showResponseProgress: Boolean = false) {
+    fun render(lines: List<AiChatLine>, draft: String, busy: Boolean, statusText: String, attachments: List<AiAttachment> = emptyList(), attachmentBusy: Boolean = false, modelId: String = AiModelPolicy.FLASH, ownerEpoch: String? = null, previewSession: String? = null, allowDraftWhileBusy: Boolean = false, draftCapacity: Int = AiChatPolicy.INPUT_CHARS, pendingAttachments: List<AiAttachment> = attachments, showResponseProgress: Boolean = false, unfinished: AiUnfinishedTurn? = null, otherDraftAvailable: Boolean = false) {
         currentModelId = AiModelPolicy.known(modelId).id
         this.busy = busy
         responseProgress = busy && showResponseProgress
@@ -857,7 +871,7 @@ internal class AiChatPresentation(
         // A status refresh must not detach the view that owns an in-flight long press.
         // Snapshot the mutable host lists; actual content, ownership or card action changes still rebuild.
         val content = ContentRender(lines.toList(), busy, draft.takeIf { busy }, pendingAttachments.takeIf { busy }.orEmpty().toList(), attachments.toList(),
-            !busy && !attachmentBusy, ownerEpoch, previewSession, cardActions)
+            !busy && !attachmentBusy, ownerEpoch, previewSession, cardActions, unfinished)
         if (content != renderedContent) {
             dismissMessageCopy()
             renderContent(content)
@@ -879,6 +893,8 @@ internal class AiChatPresentation(
             draftFiles.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
         draftFiles.visibility = if (files.isEmpty()) View.GONE else View.VISIBLE
+        swapDraftButton?.visibility = if (otherDraftAvailable && !busy) View.VISIBLE else View.GONE
+        swapDraftButton?.isEnabled = !attachmentBusy
         attachmentButton?.isEnabled = !busy && !attachmentBusy
         if (status.text.toString() != statusText) status.text = statusText
         status.visibility = if (statusText.isBlank()) View.GONE else View.VISIBLE

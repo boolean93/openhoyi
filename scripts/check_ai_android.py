@@ -53,6 +53,7 @@ def main():
     parser.add_argument('--serial', required=True)
     parser.add_argument('--avd-name', required=True)
     parser.add_argument('--disposable-emulator', action='store_true')
+    parser.add_argument('--chat-flow-only', action='store_true', help='Run the offline conversation and real orientation change without the unrelated profiles')
     parser.add_argument('--sdk', type=Path, default=Path(os.environ.get('ANDROID_HOME', 'missing-android-sdk')))
     parser.add_argument('--apk', type=Path, default=Path('mobile/build/outputs/apk/mock/mobile-mock.apk'))
     parser.add_argument('--test-apk', type=Path, default=Path('mobile/build/outputs/apk/androidTest/mock/mobile-mock-androidTest.apk'))
@@ -73,7 +74,9 @@ def main():
     require(call('shell', 'getprop', 'ro.hardware') in ('ranchu', 'goldfish'), 'Unexpected emulator hardware')
     require(call('emu', 'avd', 'name').splitlines()[0] == args.avd_name, 'AVD identity differs')
     # A fresh disposable target avoids replacing any existing user's Mock data or test package.
-    require(not call('shell', 'pm', 'path', APP) and not call('shell', 'pm', 'path', TEST), 'Fresh disposable emulator required')
+    installed = set(call('shell', 'pm', 'list', 'packages').splitlines())
+    require('package:android' in installed and not installed.intersection({'package:' + APP, 'package:' + TEST}),
+            'Fresh disposable emulator required')
     app_hash = hashlib.sha256(args.apk.read_bytes()).hexdigest()
     test_hash = hashlib.sha256(args.test_apk.read_bytes()).hexdigest()
     app = inspect_apk(args.apk, 'app.apk')
@@ -85,9 +88,10 @@ def main():
     require(app['certificateSha256'] == tests['certificateSha256'], 'APK pair signer differs')
     args.evidence.mkdir(parents=True)
     identifier = str(uuid.uuid4())
+    profiles = tuple(profile for profile in PROFILES if not args.chat_flow_only or profile[-1] == 'true')
     receipt = {'schemaVersion': 1, 'fixtureId': identifier, 'serial': args.serial, 'avdName': args.avd_name,
                'app': app, 'tests': tests, 'phases': [], 'passed': False, 'noModelNetwork': True,
-               'physicalDevicesForbidden': True, 'layoutProfiles': [p[0] for p in PROFILES]}
+               'physicalDevicesForbidden': True, 'layoutProfiles': [p[0] for p in profiles]}
     size = call('shell', 'wm', 'size')
     density = call('shell', 'wm', 'density')
     hardware_ime = call('shell', 'settings', 'get', 'secure', 'show_ime_with_hard_keyboard')
@@ -115,18 +119,20 @@ def main():
                 test_hash == hashlib.sha256(args.test_apk.read_bytes()).hexdigest(), 'APK pair changed before installation')
         require('Success' in call('install', str(args.apk.resolve())), 'Mock install failed')
         require('Success' in call('install', str(args.test_apk.resolve())), 'Test install failed')
-        run_phase('seed')
-        call('shell', 'am', 'force-stop', APP)
-        run_phase('verify')  # Fixture itself requires a different process PID and retains no plaintext.
-        call('shell', 'am', 'force-stop', APP)
-        run_phase('logs')
-        for label, dimensions, language, font, dark, flow in PROFILES:
+        if not args.chat_flow_only:
+            run_phase('seed')
+            call('shell', 'am', 'force-stop', APP)
+            run_phase('verify')  # Fixture itself requires a different process PID and retains no plaintext.
+            call('shell', 'am', 'force-stop', APP)
+            run_phase('logs')
+        for label, dimensions, language, font, dark, flow in profiles:
             call('shell', 'am', 'force-stop', APP)
             call('shell', 'wm', 'size', dimensions)
             call('shell', 'wm', 'density', '160')
             run_phase('ui', label, ('-e', 'aiLanguage', language, '-e', 'aiFont', font,
                                     '-e', 'aiDark', dark, '-e', 'aiFlow', flow))
-            for filename in ('layout.png', 'layout.json'):
+            images = ('layout.png', 'layout.json', 'interrupted-chat.png') if flow == 'true' else ('layout.png', 'layout.json')
+            for filename in images:
                 value = call('exec-out', 'run-as', APP, 'cat', 'files/ai-fixture-' + identifier + '/' + filename, binary=True)
                 (args.evidence / (label + '-' + filename)).write_bytes(value)
                 if filename == 'layout.json':
@@ -161,7 +167,7 @@ def main():
         receipt['passed'] = all(receipt.get(k) is True for k in ('capturePassed', 'cleanupPassed', 'keyboardSettingRestored', 'displayRestored'))
         (args.evidence / 'receipt.json').write_text(json.dumps(receipt, indent=2))
     require(receipt['passed'] and receipt['displayRestored'] and receipt['keyboardSettingRestored'], 'Android AI acceptance incomplete')
-    print('AI_ANDROID_ACCEPTANCE_PASSED fakeOnly=true noModelNetwork=true noPhysicalDevice=true profiles=4')
+    print(f'AI_ANDROID_ACCEPTANCE_PASSED fakeOnly=true noModelNetwork=true noPhysicalDevice=true profiles={len(profiles)}')
 
 
 if __name__ == '__main__':

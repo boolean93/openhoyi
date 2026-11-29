@@ -10,35 +10,18 @@ class AiChatPendingDraftTest {
         assertEquals("", state.draft)
         assertEquals("First question", state.pending)
         assertFalse(state.begin("duplicate"))
-        state.committed()
+        assertEquals("First question", state.release())
         assertNull(state.pending)
         assertEquals("", state.draft)
     }
 
-    @Test fun failureAndExplicitCancellationRestoreExactlyTheQuestionForRetry() {
-        val state = AiChatPendingDraft()
-        assertTrue(state.begin("retry me"))
-        assertEquals("retry me", state.restore())
-        assertEquals("retry me", state.draft)
-        assertNull(state.pending)
-        assertTrue(state.begin(state.draft))
-        assertEquals("retry me", state.restore())
-    }
-
-    @Test fun failedCompactionRestoresQuestionWithoutDiscardingNewComposerText() {
+    @Test fun interruptionSeparatesTheSentQuestionFromTheNextDraft() {
         val state = AiChatPendingDraft()
         assertTrue(state.begin("first question"))
-        assertEquals("first question\n\nnext draft", state.restore("next draft"))
+        state.draft = "next draft"
+        assertEquals("first question", state.release())
+        assertEquals("next draft", state.draft)
         assertNull(state.pending)
-    }
-
-    @Test fun reservingSeparatorPreventsClippingAndRepeatedOriginalIsNotDuplicated() {
-        val state = AiChatPendingDraft()
-        assertTrue(state.begin("abcd"))
-        assertEquals(3, state.remainingDraftCapacity(9))
-        assertEquals("abcd", state.recoverableDraft("abcd"))
-        assertEquals("abcd\n\nxyz", state.restore("xyz"))
-        assertEquals(9, state.remainingDraftCapacity(9))
     }
 
     @Test fun conversationSwitchDiscardsPendingAndBlankOrRepeatedSendCannotStart() {

@@ -36,6 +36,7 @@ import android.widget.FrameLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.CancellationException
@@ -65,6 +66,8 @@ internal class AiChatViewState : ViewModel() {
     val attachments = mutableListOf<AiAttachment>()
     var attachmentGeneration = 0L
     val submission = AiChatPendingDraft()
+    var unfinished: AiUnfinishedTurn? = null
+    var otherDraft: AiSavedComposer? = null
     var completionReviewTicket: String? = null
     var draft: String
         get() = submission.draft
@@ -77,7 +80,7 @@ internal class AiChatViewState : ViewModel() {
     var failureAttemptId: String? = null
     var failureNotice = 0
     var notice = 0
-    fun clearCurrent() { ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId); lines.clear(); submission.clear(); selectionStart = 0; selectionEnd = 0; notice = 0; diagnostic = null; failureAttemptId = null; failureNotice = 0 }
+    fun clearCurrent() { ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId); lines.clear(); submission.clear(); unfinished = null; otherDraft = null; selectionStart = 0; selectionEnd = 0; notice = 0; diagnostic = null; failureAttemptId = null; failureNotice = 0 }
     fun clear() { clearCurrent(); inactive.clear(); protocol = AiProtocolHistory.empty() }
     override fun onCleared() = clear()
 }
@@ -108,6 +111,8 @@ class AiChatActivity : ThemedActivity() {
     private val sessionStore by lazy { AiSessionStore(this) }
     private var sessionLoaded = false
     private val sessionLock = Any()
+    private class QuestionWrite { var started = false; var closed = false }
+    private var questionWrite: QuestionWrite? = null // Flags guarded by sessionLock.
     private var sessionBase: AiSession? = null
     private var sessionUsage = AiUsageSnapshot()
     private var usageGeneration = 0L
@@ -157,6 +162,7 @@ class AiChatActivity : ThemedActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val freshSession = !memory.restored
         restoreSession()
         if (savedInstanceState == null) memory.completionReviewTicket = intent.getStringExtra(COMPLETION_REVIEW_TICKET)
         pickerEpoch = savedInstanceState?.getString("ai-picker-epoch")
@@ -166,13 +172,14 @@ class AiChatActivity : ThemedActivity() {
             onBack = { finish() },
             onNewChat = ::newConversation,
             onKey = { stop(); startActivity(Intent(this, AiKeyActivity::class.java)) },
-            onSendOrStop = { if (busy) stop(preservePartial = true) else sendOrConfirm() },
+            onSendOrStop = { if (busy) stop() else sendOrConfirm() },
             onOpenLink = ::confirmExternalLink,
             onUsage = ::showUsage, onChooseAttachment = { pickAttachment(it) },
             onRemoveAttachment = ::removeAttachment, onModel = ::showModels, onReasoning = ::showReasoning,
             onOpenCurve = ::openCurveCard, curveAvailable = ::curveCardAvailable,
             onReviewCurve = ::reviewCurveCard, curveReviewable = ::curveCardReviewable,
-            onViewCurve = ::viewCurveInLibrary, curveLibraryAvailable = ::curveLibraryAvailable)
+            onViewCurve = ::viewCurveInLibrary, curveLibraryAvailable = ::curveLibraryAvailable,
+            onSwapDraft = ::swapDraft)
         transcript = presentation.transcript
         input = presentation.input
         send = presentation.send
@@ -194,7 +201,7 @@ class AiChatActivity : ThemedActivity() {
         if (memory.focused) input.requestFocus()
         stopKeyObserver = AiKeyStore(this).observeMutation {
             scope.launch {
-                cancelOcr(false); stop(); memory.clear(); input.text.clear()
+                cancelOcr(false); stop(); clearStreamPreview(); memory.clear(); input.text.clear()
                 memory.credentialEpoch = AiKeyStore(this@AiChatActivity).credentialEpoch()
                 sessionLoaded = false
                 loadSessionFence()
@@ -202,7 +209,10 @@ class AiChatActivity : ThemedActivity() {
                 memory.keyRevision = AiKeyStore(this@AiChatActivity).revision(); render()
             }
         }
-        scroll?.post { scroll?.scrollTo(0, memory.scrollY) }
+        scroll?.doOnLayout {
+            // A fresh Activity has no scroll position; bring an interrupted exchange into view.
+            it.scrollTo(0, if (freshSession && memory.unfinished != null) transcript.height else memory.scrollY)
+        }
         if (savedInstanceState == null) {
             val entry = intent.getStringExtra(SETTINGS_ENTRY)
             if (entry != null) presentation.root.post {
@@ -219,7 +229,7 @@ class AiChatActivity : ThemedActivity() {
         super.onStart()
         val revision = AiKeyStore(this).revision()
         if (memory.keyRevision != null && memory.keyRevision != revision) {
-            cancelOcr(false); stop(); memory.clear(); input.text.clear()
+            cancelOcr(false); stop(); clearStreamPreview(); memory.clear(); input.text.clear()
             memory.credentialEpoch = AiKeyStore(this).credentialEpoch()
             sessionLoaded = false; loadSessionFence(); configureUsage(); render()
         }
@@ -273,7 +283,8 @@ class AiChatActivity : ThemedActivity() {
                 is AiSessionLoad.Ready -> {
                     val state = loaded.session
                     memory.ocr.addAll(state.ocr); memory.inactive.addAll(state.inactive); memory.lines.addAll(state.lines); memory.protocol = state.protocol
-                    memory.draft = state.draft; memory.attachments.addAll(state.draftAttachments); memory.usage = AiUsageLedger(state.usage)
+                    restoreComposer(state)
+                    memory.usage = AiUsageLedger(state.usage)
                 }
                 AiSessionLoad.Unavailable -> memory.notice = R.string.ai_session_unavailable
                 AiSessionLoad.Empty -> Unit
@@ -281,6 +292,16 @@ class AiChatActivity : ThemedActivity() {
             sessionLoaded = epoch != null
         } else loadSessionFence()
         configureUsage()
+    }
+    private fun restoreComposer(state: AiSession) {
+        memory.otherDraft = state.otherDraft
+        val savedDraft = AiSavedComposer(state.draft, state.draftAttachments)
+        val attempt = state.unfinished
+        memory.unfinished = attempt?.takeIf { it.writeStarted }
+        if (attempt != null && !attempt.writeStarted && !attempt.completionReview) {
+            if (savedDraft.text.isNotEmpty() || savedDraft.attachments.isNotEmpty()) memory.otherDraft = savedDraft
+            loadComposer(AiSavedComposer(attempt.question, attempt.attachments))
+        } else loadComposer(savedDraft)
     }
     private fun loadSessionFence() {
         if (sessionLoaded) return
@@ -293,8 +314,7 @@ class AiChatActivity : ThemedActivity() {
         val initial = memory.usage.snapshot()
         val usageToken = synchronized(sessionLock) {
             sessionUsage = initial
-            sessionBase = memory.credentialEpoch?.let { AiSession(it, memory.lines.toList(), memory.protocol,
-                memory.submission.pending ?: memory.draft, initial, memory.attachments.toList(), memory.inactive.toList(), memory.ocr.toList()) }
+            sessionBase = memory.credentialEpoch?.let { sessionRecord(it, initial) }
             ++usageGeneration
         }
         memory.usage = AiUsageLedger(initial) { next ->
@@ -314,12 +334,18 @@ class AiChatActivity : ThemedActivity() {
             saved
         }
     }
-    private fun persistSession(): Boolean {
+    private fun sessionRecord(epoch: String, usage: AiUsageSnapshot): AiSession {
+        // A completion review has its own question and never owns the ordinary composer attachments.
+        val draftAttachments = if (memory.submission.pending == null) memory.attachments.toList() else emptyList()
+        return AiSession(epoch, memory.lines.toList(), memory.protocol, memory.draft, usage,
+            draftAttachments, memory.inactive.toList(), memory.ocr.toList(),
+            currentSubmission(questionWrite?.started == true) ?: memory.unfinished, memory.otherDraft)
+    }
+    private fun persistSession(replacedUnfinished: List<AiAttachment> = emptyList()): Boolean {
         loadSessionFence()
         val epoch = memory.credentialEpoch
         val saved = synchronized(sessionLock) {
-            val state = epoch?.let { AiSession(it, memory.lines.toList(), memory.protocol,
-                memory.submission.persistedDraft(), sessionUsage, memory.attachments.toList(), memory.inactive.toList(), memory.ocr.toList()) }
+            val state = epoch?.let { sessionRecord(it, sessionUsage) }
             state != null && AiSessionTransactions.commit(sessionLock, state,
                 save = { AiKeyStore(this).credentialEpoch() == epoch && sessionStore.save(it) },
                 committed = { sessionBase = it })
@@ -327,7 +353,7 @@ class AiChatActivity : ThemedActivity() {
         if (!saved) {
             memory.notice = R.string.ai_session_unavailable
             if (::presentation.isInitialized) render()
-        }
+        } else if (epoch != null && replacedUnfinished.isNotEmpty()) removeUnreferenced(epoch, replacedUnfinished)
         return saved
     }
     private fun newConversation() {
@@ -339,7 +365,7 @@ class AiChatActivity : ThemedActivity() {
         synchronized(sessionLock) { sessionStore.load(epoch) }
         if (!sessionStore.needsRecovery()) {
             val oldAttachments = allAttachments()
-            memory.clearCurrent(); configureUsage(); input.text.clear()
+            clearStreamPreview(); memory.clearCurrent(); configureUsage(); input.text.clear()
             if (persistSession()) removeUnreferenced(epoch, oldAttachments)
             render(); return
         }
@@ -405,8 +431,11 @@ class AiChatActivity : ThemedActivity() {
     }
     private fun allAttachments(): List<AiAttachment> {
         fun ocrItems(records: List<AiOcrRecord>) = records.flatMap { listOfNotNull(it.original, it.extracted) }
-        return memory.lines.flatMap { it.attachments } + memory.attachments + ocrItems(memory.ocr) +
-            memory.inactive.flatMap { it.lines.flatMap { l -> l.attachments } + it.draftAttachments + ocrItems(it.ocr) }
+        return memory.lines.flatMap { it.attachments } + memory.attachments + memory.unfinished?.attachments.orEmpty() +
+            memory.otherDraft?.attachments.orEmpty() + ocrItems(memory.ocr) + memory.inactive.flatMap { slot ->
+                slot.lines.flatMap { it.attachments } + slot.draftAttachments + slot.unfinished?.attachments.orEmpty() +
+                    slot.otherDraft?.attachments.orEmpty() + ocrItems(slot.ocr)
+            }
     }
     private fun sendAttachments() = memory.attachments.map { item ->
         if (item.kind == AiAttachmentKind.DOCUMENT) memory.ocr.firstOrNull { it.original.id == item.id && it.status == AiOcrStatus.READY }?.extracted
@@ -527,7 +556,7 @@ class AiChatActivity : ThemedActivity() {
             .setPositiveButton(R.string.ai_model_switch) { _, _ ->
                 if (busy || attachmentBusy || memory.protocol.modelId != source || memory.credentialEpoch != epoch) return@setPositiveButton
                 rememberInput(); cancelCurveProposal()
-                val current = AiSession(epoch, memory.lines.toList(), memory.protocol, memory.draft, sessionUsage, memory.attachments.toList(), memory.inactive.toList(), memory.ocr.toList())
+                val current = sessionRecord(epoch, sessionUsage)
                 val candidate = try { AiModelSessions.switch(current, target.id) } catch (_: Exception) { memory.notice = R.string.ai_session_unavailable; render(); return@setPositiveButton }
                 val saved = AiSessionTransactions.commit(sessionLock, candidate,
                     save = { AiKeyStore(this).credentialEpoch() == epoch && sessionStore.save(it) },
@@ -536,9 +565,9 @@ class AiChatActivity : ThemedActivity() {
                 clearStreamPreview()
                 memory.clear(); memory.contextGeneration++
                 memory.protocol = candidate.protocol; memory.lines.addAll(candidate.lines)
-                memory.draft = candidate.draft; memory.attachments.addAll(candidate.draftAttachments)
+                restoreComposer(candidate)
                 memory.ocr.addAll(candidate.ocr); memory.inactive.addAll(candidate.inactive); memory.usage = AiUsageLedger(candidate.usage)
-                configureUsage(); input.setText(memory.draft); input.setSelection(input.length()); render()
+                configureUsage(); render()
             }.create().also { dialog ->
                 attachmentDialog = dialog
                 dialog.setOnDismissListener { if (attachmentDialog === dialog) attachmentDialog = null }
@@ -761,6 +790,7 @@ class AiChatActivity : ThemedActivity() {
         busy = true
         compactionStatus = CompactionStatus.IDLE
         streamPreview = AiStreamPreview()
+        val write = QuestionWrite().also { questionWrite = it }
         presentation.resetStreamPreview()
         val preview = streamPreview
         val token = ++generation
@@ -778,15 +808,17 @@ class AiChatActivity : ThemedActivity() {
         scroll?.post { scroll?.fullScroll(View.FOCUS_DOWN) }
         // Checkpoint the draft before any request or tool can begin.
         if (!persistSession()) {
-            finishPendingSubmission(); busy = false; render(); return
+            closeQuestionWrite(); restoreUnsentSubmission(); busy = false; render(); return
         }
         if (!synchronized(sessionLock) { sessionBase?.let(AiSessionCodec::hasTurnHeadroom) == true }) {
-            finishPendingSubmission(); busy = false; memory.notice = R.string.ai_storage_limit; render(); return
+            closeQuestionWrite(); restoreUnsentSubmission(); busy = false; memory.notice = R.string.ai_storage_limit
+            persistSession(); render(); return
         }
         val initialization = AiDiagnostics()
         val attempt = requestDiagnostics.begin(memory.protocol.modelId)
         diagnosticAttempt = attempt
         request = scope.launch {
+            val previousUnfinished = memory.unfinished?.attachments.orEmpty()
             try {
                 val data = LocalAiReadOnlyData(this@AiChatActivity, selectedHistoryId) { service?.snapshot }
                 val app = application as MobileApplication
@@ -822,7 +854,7 @@ class AiChatActivity : ThemedActivity() {
                     }
                 }, onCompactionStarted = {
                     if (token == generation) { compactionStatus = CompactionStatus.RUNNING; render() }
-                }, expectedKeyRevision = expectedKeyRevision) { compacted ->
+                }, expectedKeyRevision = expectedKeyRevision, beforeQuestionWrite = { beginQuestionWrite(write) }) { compacted ->
                     if (token != generation || AiKeyStore(this@AiChatActivity).credentialEpoch() != memory.credentialEpoch) false
                     else {
                         val previous = memory.protocol
@@ -844,8 +876,10 @@ class AiChatActivity : ThemedActivity() {
                 memory.protocol = result.history
                 val proposalCard = coordinator?.pending(curveEpoch())?.let { runCatching { AiCurveCard.proposal(it) }.getOrNull() }
                 memory.lines += AiChatLine(false, result.text, curveCards = result.curveCards + listOfNotNull(proposalCard))
+                memory.unfinished = null
+                pendingCompletionQuestion = null
                 if (!preservesDraft) {
-                    memory.submission.committed()
+                    memory.submission.release()
                     memory.attachments.clear()
                     memory.attachmentGeneration++
                 }
@@ -853,7 +887,7 @@ class AiChatActivity : ThemedActivity() {
                 preview.finish()
                 requestDiagnostics.succeeded(attempt)
             } catch (_: CancellationException) {
-                if (token == generation) preview.interrupt()
+                if (token == generation) { preview.interrupt(); memory.notice = R.string.ai_interrupted }
                 requestDiagnostics.cancelled(attempt)
                 // Explicit stop already updates the generation and visible state.
             } catch (failure: AiFailure) {
@@ -904,12 +938,14 @@ class AiChatActivity : ThemedActivity() {
             } finally {
                 if (diagnosticAttempt === attempt) diagnosticAttempt = null
                 if (token == generation) {
+                    val sent = closeQuestionWrite()
                     if (compactionStatus == CompactionStatus.RUNNING) compactionStatus = CompactionStatus.FAILED
-                    finishPendingSubmission()
+                    if (sent) preserveUnfinishedSubmission() else restoreUnsentSubmission()
+                    if (!sent && memory.notice == R.string.ai_interrupted) memory.notice = R.string.ai_question_unsent
                     busy = false; request = null; retryProgress = null
                     // Partial/safety/error results may keep display evidence, never a live save action.
                     cancelCurveProposal()
-                    persistSession(); render()
+                    persistSession(previousUnfinished); render()
                     scroll?.post { scroll?.fullScroll(View.FOCUS_DOWN) }
                 }
             }
@@ -928,21 +964,42 @@ class AiChatActivity : ThemedActivity() {
         streamPreview.clear()
         if (::presentation.isInitialized) presentation.resetStreamPreview()
     }
-    private fun stop(preservePartial: Boolean = false) {
-        // Only the explicit Stop button keeps this attempt's visible text. Lifecycle, key and
-        // conversation changes clear it so another session never inherits partial content.
-        if (preservePartial && busy) streamPreview.interrupt() else clearStreamPreview()
+    private fun beginQuestionWrite(write: QuestionWrite) = synchronized(sessionLock) {
+        if (write.closed) throw CancellationException()
+        if (write.started) return@synchronized
+        val checkpoint = sessionBase?.takeIf { it.unfinished != null }?.withWriteStarted()
+            ?: throw AiFailure(AiProblem.STORAGE_LIMIT)
+        // Save uncertainty before opening the output stream. A failed save must not send the question.
+        if (AiKeyStore(this).credentialEpoch() != checkpoint.epoch || !sessionStore.save(checkpoint))
+            throw AiFailure(AiProblem.STORAGE_LIMIT)
+        sessionBase = checkpoint
+        write.started = true
+    }
+
+    private fun closeQuestionWrite(): Boolean = synchronized(sessionLock) {
+        val write = questionWrite ?: return@synchronized false
+        write.closed = true
+        questionWrite = null
+        write.started
+    }
+
+    private fun stop(): Boolean {
+        cancelCurveProposal()
+        if (!busy) return false
+        rememberInput()
+        val previousUnfinished = memory.unfinished?.attachments.orEmpty()
+        val sent = closeQuestionWrite()
+        streamPreview.interrupt()
         retryProgress = null
         compactionStatus = CompactionStatus.IDLE
-        cancelCurveProposal()
-        if (!busy) return
         diagnosticAttempt?.let(requestDiagnostics::cancelled); diagnosticAttempt = null
         generation++; request?.cancel(); request = null; busy = false
-        finishPendingSubmission()
+        if (sent) preserveUnfinishedSubmission() else restoreUnsentSubmission()
         memory.diagnostic = null
-        memory.notice = R.string.ai_interrupted
-        persistSession()
+        memory.notice = if (sent) R.string.ai_interrupted else R.string.ai_question_unsent
+        persistSession(previousUnfinished)
         if (::input.isInitialized) render()
+        return true
     }
     private fun curveCardAvailable(card: AiCurveCard): Boolean = runCatching {
         card.matches((application as MobileApplication).curves.find(card.id))
@@ -1015,10 +1072,29 @@ class AiChatActivity : ThemedActivity() {
         AiErrorPresentation.Semantic.LOCAL_PROCESSING -> R.string.ai_error_local_processing
         else -> R.string.ai_error_unknown
     }
-    private fun canEditDuringReply() = compactionStatus == CompactionStatus.RUNNING || compactionStatus == CompactionStatus.SAVED
+    private fun canEditDuringReply() = memory.otherDraft == null &&
+        (compactionStatus == CompactionStatus.RUNNING || compactionStatus == CompactionStatus.SAVED)
 
-    private fun AiChatPendingDraft.persistedDraft(): String =
-        pending?.let { recoverableDraft(if (::input.isInitialized) input.text.toString() else "") } ?: draft
+    private fun currentSubmission(writeStarted: Boolean): AiUnfinishedTurn? {
+        // The completion title is already the visible text; never checkpoint the wire text or shot ID.
+        val completion = pendingCompletionQuestion
+        val question = completion ?: memory.submission.pending ?: return null
+        val attachments = if (completion == null) memory.attachments.toList() else emptyList()
+        val preview = if (writeStarted) streamPreview.snapshot() else AiStreamPreview.Snapshot()
+        return AiUnfinishedTurn(question, preview.content, preview.contentTruncated, attachments, writeStarted, completion != null)
+    }
+
+    private fun preserveUnfinishedSubmission() {
+        memory.unfinished = currentSubmission(writeStarted = true) ?: return
+        if (pendingCompletionQuestion != null) pendingCompletionQuestion = null
+        else {
+            memory.submission.release()
+            memory.attachments.clear()
+            memory.attachmentGeneration++
+        }
+        // The input already contains only the new draft. Keep its exact contents and selection.
+        rememberInput()
+    }
 
     private fun render() {
         val statusText = when {
@@ -1029,6 +1105,7 @@ class AiChatActivity : ThemedActivity() {
             memory.notice != 0 -> getString(memory.notice) + if (BuildConfig.MOCK_MODE && memory.failureAttemptId != null && memory.failureNotice == memory.notice) {
                 "\n" + AiErrorPresentation.mockDetails(BuildConfig.VERSION_CODE, memory.protocol.modelId, memory.diagnostic, memory.failureAttemptId)
             } else ""
+            memory.unfinished != null -> getString(R.string.ai_interrupted)
             else -> ""
         }
         val compactionMessage = when (compactionStatus) {
@@ -1041,24 +1118,49 @@ class AiChatActivity : ThemedActivity() {
         val ocrStatus = memory.ocr.filter { record -> memory.attachments.any { it.id == record.original.id } }.joinToString("\n") {
             it.original.name + ": " + getString(ocrNotice(it.status)) + (it.pages?.let { count -> "\n" + getString(R.string.ai_ocr_reference, count, it.referenceInput ?: 0, it.referenceOutput ?: 0) } ?: "")
         }
+        val unfinished = memory.unfinished.takeUnless { busy }
         presentation.render(memory.lines, pendingCompletionQuestion ?: memory.submission.pending ?: memory.draft, busy, listOf(compactionMessage, statusText, contextStatus, ocrStatus).filter { it.isNotBlank() }.joinToString("\n"), memory.attachments, attachmentBusy, memory.protocol.modelId, memory.credentialEpoch, "${memory.credentialEpoch}:${memory.protocol.modelId}:${memory.contextGeneration}",
             allowDraftWhileBusy = canEditDuringReply(), draftCapacity = memory.submission.remainingDraftCapacity(AiChatPolicy.INPUT_CHARS),
             pendingAttachments = if (pendingCompletionQuestion != null) emptyList() else memory.attachments,
-            showResponseProgress = retryProgress == null && compactionStatus != CompactionStatus.RUNNING)
-        presentation.updateStreamPreview(streamPreview.snapshot())
+            showResponseProgress = retryProgress == null && compactionStatus != CompactionStatus.RUNNING,
+            unfinished = unfinished, otherDraftAvailable = memory.otherDraft != null)
+        presentation.updateStreamPreview(unfinished?.preview() ?: streamPreview.snapshot())
     }
-    private fun finishPendingSubmission() {
+    private fun restoreUnsentSubmission() {
         pendingCompletionQuestion = null
-        val draft = memory.submission.restore(if (::input.isInitialized) input.text.toString() else "") ?: return
+        val question = memory.submission.release() ?: return
+        if (memory.draft.isNotEmpty()) memory.otherDraft = AiSavedComposer(memory.draft, emptyList())
+        loadComposer(AiSavedComposer(question, memory.attachments.toList()))
+    }
+
+    private fun loadComposer(draft: AiSavedComposer) {
+        memory.draft = draft.text
+        memory.attachments.clear()
+        memory.attachments.addAll(draft.attachments)
+        memory.attachmentGeneration++
+        memory.selectionStart = draft.text.length
+        memory.selectionEnd = draft.text.length
         if (::input.isInitialized) {
             presentation.setDraftCapacity(AiChatPolicy.INPUT_CHARS)
-            input.setText(draft)
-            input.setSelection(memory.selectionStart.coerceIn(0, draft.length), memory.selectionEnd.coerceIn(0, draft.length))
+            input.setText(draft.text)
+            input.setSelection(draft.text.length)
         }
+    }
+
+    private fun swapDraft() {
+        if (busy || attachmentBusy) return
+        val other = memory.otherDraft ?: return
+        rememberInput()
+        memory.otherDraft = AiSavedComposer(memory.draft, memory.attachments.toList())
+            .takeIf { it.text.isNotEmpty() || it.attachments.isNotEmpty() }
+        loadComposer(other)
+        memory.notice = 0
+        persistSession()
+        render()
     }
     private fun rememberInput() {
         if (!::input.isInitialized) return
-        if (memory.submission.pending == null) {
+        if (memory.submission.pending == null || canEditDuringReply()) {
             memory.draft = input.text.toString()
             memory.selectionStart = input.selectionStart.coerceAtLeast(0)
             memory.selectionEnd = input.selectionEnd.coerceAtLeast(0)
@@ -1073,14 +1175,15 @@ class AiChatActivity : ThemedActivity() {
         super.onSaveInstanceState(outState)
     }
     override fun onPause() {
-        // Cancel before another screen can replace/delete the key. Do not clear here:
-        // a configuration recreation also pauses, and its draft belongs to the retained ViewModel.
-        rememberInput(); presentation.dismissOptions(); stop(); cancelOcr()
-        draftSave?.cancel(); persistSession()
+        // Cancel before another screen can replace/delete the key; never resume from the checkpoint.
+        rememberInput(); presentation.dismissOptions()
+        val stopped = stop()
+        cancelOcr(); draftSave?.cancel()
+        if (!stopped) persistSession()
         super.onPause()
     }
     override fun onStop() {
-        rememberInput(); presentation.dismissOptions(); stop(); attachmentDialog?.dismiss(); consentDialog?.dismiss(); linkDialog?.dismiss(); usageDialog?.dismiss(); recoveryDialog?.dismiss(); binding.stop()
+        presentation.dismissOptions(); attachmentDialog?.dismiss(); consentDialog?.dismiss(); linkDialog?.dismiss(); usageDialog?.dismiss(); recoveryDialog?.dismiss(); binding.stop()
         super.onStop()
     }
     override fun onDestroy() {
