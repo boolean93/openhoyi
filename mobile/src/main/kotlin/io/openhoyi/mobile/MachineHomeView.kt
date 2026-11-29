@@ -59,6 +59,7 @@ internal class MachineHomeView(
             gravity = Gravity.CENTER
             setPadding(dp(10), dp(2), dp(10), dp(2))
             background = style.shape(style.surface, outline = true)
+            keepOwnBackdropTreatment()
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         photo.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
