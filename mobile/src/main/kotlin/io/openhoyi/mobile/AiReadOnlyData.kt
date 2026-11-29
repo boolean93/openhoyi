@@ -72,10 +72,7 @@ internal class LocalAiReadOnlyData(
     override fun history(curveId: String?, offset: Int, limit: Int): String {
         if (!AiReadOnlyQuery.validCurveId(curveId)) return AiReadOnlyQuery.invalidArguments()
         return safe {
-            val document = readBounded(File(context.filesDir, "brew_journal_v1.json"))
-            val observations = document?.let {
-                BrewJournal.readOnlyObservations(it, readPersistedShotTimingEvidence(context))
-            }.orEmpty()
+            val observations = historyObservations()
             val selected = if (selectedHistoryId == null) observations else observations.filter { it.id == selectedHistoryId }
             AiReadOnlyQuery.history(selected, curveId, offset, limit)
         }
@@ -83,11 +80,14 @@ internal class LocalAiReadOnlyData(
 
     override fun samples(shotId: String, offset: Int, limit: Int): String =
         AiExtractionSamples.read(shotId, offset, limit,
-            observations = {
-                readBounded(File(context.filesDir, "brew_journal_v1.json"))
-                    ?.let(BrewJournal::readOnlyObservations).orEmpty()
-            }, load = ShotSamplesStore(File(context.filesDir, "shot_samples"))::load,
+            observations = ::historyObservations,
+            load = ShotSamplesStore(File(context.filesDir, "shot_samples"))::load,
             selectedHistoryId = selectedHistoryId).toString()
+
+    private fun historyObservations(): List<BrewJournal.Observation> =
+        readBounded(File(context.filesDir, "brew_journal_v1.json"))?.let { document ->
+            BrewJournal.readOnlyObservations(document, runCatching { readPersistedShotTimingEvidence(context) }.getOrNull())
+        }.orEmpty()
 
     private fun age(at: Long?, now: Long): Any =
         if (at != null && at >= 0 && now >= at) now - at else JSONObject.NULL

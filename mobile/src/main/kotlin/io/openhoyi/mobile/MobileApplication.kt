@@ -179,8 +179,9 @@ class MobileApplication : Application() {
             result.onFailure { error ->
                 runCatching { logs.record("journal.observation_unavailable", mapOf("type" to error.javaClass.simpleName)) }
             }
+            result.getOrThrow()
         }).also { recent ->
-            runCatching { journalStoreResult.getOrThrow().reconcileRecent(recent.entries.map { it.journalObservation() }) }
+            runCatching { recent.reconcileJournal(journalStoreResult.getOrThrow()) }
                 .onSuccess {
                     journalObservationFailure = null
                     recoverBeanAssociation(journalStoreResult.getOrThrow())
@@ -189,7 +190,7 @@ class MobileApplication : Application() {
                     journalObservationFailure = error
                     runCatching { logs.record("journal.reconcile_pending", mapOf("type" to error.javaClass.simpleName)) }
                 }
-            samples.prune(recent.entries.map(ShotHistory.Entry::id).toSet())
+            samples.prune(recent.retainedSampleIds())
         }
     }
     /** Called only by an attached history view on the main thread after its existing async read. */
@@ -268,7 +269,7 @@ class MobileApplication : Application() {
         get() = journalObservationFailure?.let { Result.failure(it) } ?: journalStoreResult
     internal fun reconcileJournal(): Result<BrewJournal> = runCatching {
         val journal = journalStoreResult.getOrThrow()
-        journal.reconcileRecent(history.entries.map { it.journalObservation() })
+        history.reconcileJournal(journal)
         journalObservationFailure = null
         recoverBeanAssociation(journal)
         journal

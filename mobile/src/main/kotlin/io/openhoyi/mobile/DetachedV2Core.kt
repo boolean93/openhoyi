@@ -148,7 +148,7 @@ internal class DetachedShotEffects(private val clock: DetachedCoreClock) {
     }
 
     fun reconcileBeans() {
-        journal.reconcileRecent(history.entries.map { it.journalObservation() })
+        history.reconcileJournal(journal)
         beans.associatePending(journal,inventory)
     }
 

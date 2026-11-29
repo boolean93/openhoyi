@@ -148,8 +148,9 @@ internal class ManualLiveNavigationChecks(private val test: Instrumentation) {
             val provisionalId = service.manualChartIdentity
             if (clock != null) test.runOnMainSync {
                 elapsed(1000); service.offerMockExtractionFrame(clock, frame(3))
-                elapsed(1000); service.offerMockExtractionFrame(clock, frame(4))
-                elapsed(1000); service.offerMockExtractionFrame(clock, frame(5))
+                // A delayed repeat of the 3 s timer is still the same rinse, not a 13 s cup.
+                elapsed(12000); service.offerMockExtractionFrame(clock, frame(3))
+                check(app.history.entries.map { it.id } == historyBefore)
             }
             flushEnd()
             await("short flush retains the real chart and manual identity without history") {
@@ -158,6 +159,24 @@ internal class ManualLiveNavigationChecks(private val test: Instrumentation) {
                     (clock == null || (service.manualChartIdentity == provisionalId && service.chartCurveId == "manual" &&
                         service.chartPoints.size >= 3 && service.manualTerminalOutcome == ManualShotPresentationGate.Outcome.DISCARDED &&
                         retainsManualLabel(view)))
+            }
+            if (clock != null) {
+                test.runOnMainSync {
+                    // A genuinely continuous zero timer qualifies provisionally. If it wakes
+                    // up and finishes at 3 s, both history and completion must discard it.
+                    for (second in 0..12) {
+                        elapsed(1000)
+                        service.offerMockExtractionFrame(clock, frame(0).copy(totalWaterTenthsMl = second * 10))
+                    }
+                    check(app.history.entries.size == historyBefore.size + 1)
+                    elapsed(1000); service.offerMockExtractionFrame(clock, frame(3))
+                }
+                flushEnd()
+                await("late short timer drops the provisional cup without a completion prompt") {
+                    service.manualTerminalOutcome == ManualShotPresentationGate.Outcome.DISCARDED &&
+                        app.history.entries.map { it.id } == historyBefore &&
+                        (foregroundPage() as? ExtractionFragment)?.feedbackUi?.isShowing == false
+                }
             }
             test.runOnMainSync { main.onBackPressedDispatcher.onBackPressed() }
             await("explicit Back returns to same home instance") { foregroundPage() === home }
