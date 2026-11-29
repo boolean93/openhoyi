@@ -8,40 +8,58 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Locale
 import kotlin.math.ceil
 
+/** One shared alignment and projection for every chart in the comparison. */
+internal class TwoCupComparisonData(
+    first: List<ShotPoint>, second: List<ShotPoint>,
+    alignedFirst: ExtractionReference.Timeline? = null,
+    alignedSecond: ExtractionReference.Timeline? = null,
+) {
+    val firstPoints = first.toList()
+    val secondPoints = second.toList()
+    val firstTimeline = alignedFirst ?: ExtractionReference.align(firstPoints)
+    val secondTimeline = alignedSecond ?: ExtractionReference.align(secondPoints)
+    val projection = FourMetricChartProjection.build(firstTimeline.points, secondTimeline.points)
+    val hasAlignedSamples = firstTimeline.points.isNotEmpty() || secondTimeline.points.isNotEmpty()
+
+    companion object {
+        val Empty = TwoCupComparisonData(emptyList(), emptyList())
+    }
+}
+
 /** Two saved cups, one focused physical scale. Neither source predicts the other. */
 internal class TwoCupChartView(context: Context, private val visual: ExtractionHistoryVisualStyle? = null) : FrameLayout(context) {
     private val productRenderer = visual?.let { ProductHistoryChartRenderer(context, it) }
     internal val visualEvidence get() = productRenderer?.evidence ?: org.json.JSONArray()
-    var firstPoints: List<ShotPoint> = emptyList()
-        set(value) { if (field != value) { field = value.toList(); project() } }
-    var secondPoints: List<ShotPoint> = emptyList()
-        set(value) { if (field != value) { field = value.toList(); project() } }
+    private var comparisonData = TwoCupComparisonData.Empty
+    var firstPoints: List<ShotPoint>
+        get() = comparisonData.firstPoints
+        set(value) { if (firstPoints != value) setComparisonData(TwoCupComparisonData(value, secondPoints)) }
+    var secondPoints: List<ShotPoint>
+        get() = comparisonData.secondPoints
+        set(value) { if (secondPoints != value) setComparisonData(TwoCupComparisonData(firstPoints, value)) }
     var metric: ChartMetric = ChartMetric.PRESSURE
         set(value) { if (field != value) { field = value; refreshPresentation() } }
     var comparisonMessage: String? = null
         set(value) { if (field != value) { field = value; refreshPresentation() } }
-    private var firstTimeline = ExtractionReference.align(emptyList())
-    private var secondTimeline = ExtractionReference.align(emptyList())
-    internal var projection = FourMetricChartProjection.build(emptyList(), emptyList())
-        private set
+    internal val projection get() = comparisonData.projection
     internal val focusedSeries get() = projection.series.firstOrNull { it.metric == metric }
     internal val plotBounds: RectF get() = if (plot.visibility == VISIBLE) plot.bounds() else RectF()
-    internal val firstObservedOrigin get() = firstTimeline.observedOrigin
-    internal val secondObservedOrigin get() = secondTimeline.observedOrigin
     private val plot = ComparisonPlot(context)
     private val noticeText = TextView(context).apply {
         textSize = 14f; setTextColor(context.getColor(R.color.mobile_text))
         setPadding(dp(8f).toInt(), dp(8f).toInt(), dp(8f).toInt(), dp(8f).toInt())
     }
-    private val notice = ScrollView(context).apply {
-        tag = "comparison-plot-notice"; addView(noticeText)
-    }
+    // Stacked charts already live in a ScrollView. Only the standalone chart needs its own
+    // scrolling fallback when a deliberately short viewport cannot fit the notice.
+    private val notice: View = (if (visual == null) ScrollView(context).apply { addView(noticeText) }
+        else noticeText).apply { tag = "comparison-plot-notice" }
     init {
         tag = "two-cup-chart"
         setBackgroundColor(context.getColor(R.color.mobile_surface))
@@ -49,21 +67,18 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
         visual?.palette?.let { it.apply(noticeText, TaskProductVisualStyle.auxiliary, true); setBackgroundColor(it.surface) }
         refreshPresentation()
     }
-    private fun project() {
-        firstTimeline = ExtractionReference.align(firstPoints)
-        secondTimeline = ExtractionReference.align(secondPoints)
-        projection = FourMetricChartProjection.build(firstTimeline.points, secondTimeline.points)
+    internal fun setComparisonData(data: TwoCupComparisonData) {
+        if (comparisonData === data) return
+        comparisonData = data
         refreshPresentation()
     }
     private fun refreshPresentation() {
-        val series = focusedSeries
-        plot.contentDescription = listOf(context.getString(R.string.task_comparison_scale, metric.unit),
-            "A: " + (series?.current?.flatten()?.takeIf { it.isNotEmpty() }?.joinToString { "${seconds(it.elapsedMs)} s: ${number(it.value)} ${metric.unit}" } ?: "—"),
-            "B: " + (series?.reference?.flatten()?.takeIf { it.isNotEmpty() }?.joinToString { "${seconds(it.elapsedMs)} s: ${number(it.value)} ${metric.unit}" } ?: "—")
-        ).joinToString("; ")
-        requestLayout(); plot.invalidate()
+        plot.refreshReadings()
+        requestLayout()
+        plot.invalidate()
     }
-    fun minimumChartHeight(): Int = productRenderer?.minimumComparisonHeight() ?: ceil(dp(96f) + plot.axisHeight()).toInt()
+    fun minimumChartHeight(plotMinimumDp: Float = 96f): Int = productRenderer?.minimumComparisonHeight(plotMinimumDp)
+        ?: ceil(dp(plotMinimumDp) + plot.axisHeight()).toInt()
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val height = MeasureSpec.getSize(heightMeasureSpec)
@@ -80,7 +95,30 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
     private inner class ComparisonPlot(context: Context) : View(context) {
-        init { tag = "comparison-plot" }
+        init {
+            tag = "comparison-plot"
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+        private var spokenReadings: String? = null
+
+        fun refreshReadings() { spokenReadings = null }
+
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            // Do not format every sample for all five charts while the page is loading.
+            info.contentDescription = spokenReadings ?: formatReadings().also { spokenReadings = it }
+        }
+
+        private fun formatReadings(): String {
+            val series = focusedSeries
+            fun readings(segments: List<List<ChartValue>>?) = segments?.takeIf { it.isNotEmpty() }
+                ?.asSequence()?.flatten()?.joinToString { value ->
+                    val estimate = if (value.estimated) "≈ " else ""
+                    "${seconds(value.elapsedMs)} s: $estimate${number(value.value)} ${metric.unit}"
+                } ?: "—"
+            return listOf(context.getString(R.string.task_comparison_scale, metric.unit),
+                "A: ${readings(series?.current)}", "B: ${readings(series?.reference)}").joinToString("; ")
+        }
         private val labels = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = TaskTypography.face(context)
             textSize = AppTextUnits.pixels(resources, 12.0f)

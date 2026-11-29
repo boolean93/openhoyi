@@ -18,6 +18,8 @@ import java.util.Locale
 internal class ExtractionHistoryVisualStyle(val context: Context) {
     val palette = TaskProductVisualStyle(context)
     val embeddedChartSurface = androidx.core.graphics.ColorUtils.blendARGB(palette.page, palette.surface, .72f)
+    // A contrasting dash remains visible over A's metric ink when both samples coincide.
+    val comparisonReferenceInk = palette.ink
     val focus = TaskProductVisualStyle.Type(48, 700, 72)
     val focusUnit = TaskProductVisualStyle.Type(22, 400, 34)
     private val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -437,8 +439,12 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             if (liveMode && !historic && revealThroughMs != null)
                 canvas.clipRect(box.left,box.top,px(revealThroughMs).coerceIn(box.left,box.right),box.bottom)
             stroke.reset(); stroke.isAntiAlias = true; stroke.style = Paint.Style.STROKE
-            stroke.color = if (liveMode) style.liveMetric(item.metric)
-                else if (historic && !comparison) style.palette.muted else style.metric(item.metric)
+            stroke.color = when {
+                liveMode -> style.liveMetric(item.metric)
+                comparison && historic -> style.comparisonReferenceInk
+                historic -> style.palette.muted
+                else -> style.metric(item.metric)
+            }
             stroke.alpha = if (liveMode && historic) 135 else if (liveMode && selected != null && selected != item.metric) 190
                 else if (historic && !comparison) 125 else 255
             stroke.strokeWidth = dp(if (liveMode && historic) 1.5f else if (liveMode) 2f
@@ -518,9 +524,22 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 }
                 if (!liveMode && (segment.size == 1 || !historic && !comparison && item.metric == ChartMetric.WEIGHT)) {
                     val savedEffect = stroke.pathEffect; stroke.pathEffect = null; stroke.style = Paint.Style.FILL
-                    segment.forEach { value -> canvas.drawCircle(px(value.elapsedMs), py(value.value, item.range), dp(2.5f), stroke)
-                        evidence.put(JSONObject().put("operation", "circle").put("role", "data").put("metric", item.metric.name)
-                            .put("centerPx", JSONArray(listOf(px(value.elapsedMs),py(value.value,item.range)))).put("radiusPx", dp(2.5f)).put("colorArgb",color(stroke.color))) }
+                    segment.forEach { value ->
+                        val x = px(value.elapsedMs)
+                        val y = py(value.value, item.range)
+                        val radius = dp(2.5f)
+                        val marker = JSONObject().put("role", "data").put("metric", item.metric.name)
+                            .put("colorArgb", color(stroke.color))
+                        if (comparison && historic) {
+                            val bounds = RectF(x - radius, y - radius, x + radius, y + radius)
+                            canvas.drawRect(bounds, stroke)
+                            marker.put("operation", "rect").put("boundsPx", rect(bounds))
+                        } else {
+                            canvas.drawCircle(x, y, radius, stroke)
+                            marker.put("operation", "circle").put("centerPx", JSONArray(listOf(x, y))).put("radiusPx", radius)
+                        }
+                        evidence.put(marker)
+                    }
                     stroke.style = Paint.Style.STROKE; stroke.pathEffect = savedEffect
                 }
             }
@@ -622,9 +641,14 @@ internal class HistoryToolbarRow(context: Context, private val gap: Int, private
         val available = MeasureSpec.getSize(widthMeasureSpec)
         val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         val second = getChildAt(1)
+        val first = getChildAt(0)
+        if (second.visibility == GONE) {
+            first.measure(MeasureSpec.makeMeasureSpec(available, MeasureSpec.EXACTLY), natural)
+            setMeasuredDimension(available, resolveSize(first.measuredHeight, heightMeasureSpec))
+            return
+        }
         second.measure(MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST), natural)
         inline = firstMinimum() + gap + second.measuredWidth <= available
-        val first = getChildAt(0)
         first.measure(MeasureSpec.makeMeasureSpec(if (inline) available - gap - second.measuredWidth else available, MeasureSpec.EXACTLY), natural)
         setMeasuredDimension(available, resolveSize(if (inline) maxOf(first.measuredHeight, second.measuredHeight)
             else first.measuredHeight + rowGap + second.measuredHeight, heightMeasureSpec))
@@ -636,6 +660,9 @@ internal class HistoryToolbarRow(context: Context, private val gap: Int, private
             view.layout(left, y, left + view.measuredWidth, y + view.measuredHeight)
         }
         place(first, 0, 0)
-        place(second, if (inline) first.measuredWidth + gap else 0, if (inline) (height - second.measuredHeight) / 2 else first.measuredHeight + rowGap)
+        if (second.visibility != GONE) {
+            place(second, if (inline) first.measuredWidth + gap else 0,
+                if (inline) (height - second.measuredHeight) / 2 else first.measuredHeight + rowGap)
+        }
     }
 }

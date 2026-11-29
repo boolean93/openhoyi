@@ -84,9 +84,9 @@ internal object SingleScreenPageChecks {
             }
         }
         if (activity is BrewComparisonActivity) {
-            val chart = views.filterIsInstance<TwoCupChartView>().single()
+            val chart = TwoCupComparisonPageChecks.chart(content, ChartMetric.PRESSURE)
             check(chart.firstPoints.size >= 2 && chart.secondPoints.size >= 2) { "$fixture two real comparison sources not populated" }
-            check(chart.plotBounds.height() >= HoyiUi.dp(activity, 96)) { "$fixture comparison lost its usable shared plot" }
+            check(chart.plotBounds.height() >= HoyiUi.dp(activity, 96)) { "$fixture comparison lost its usable pressure plot" }
         }
         if (activity is LegacyHistoryDetailActivity) {
             val expected=requireNotNull(expectedLegacyShot) { "$fixture exact LegacyShot fixture must be supplied by its caller" }

@@ -1,6 +1,5 @@
 <resources>
     <string name="task_comparison_swap">交换两杯</string>
-    <string name="task_comparison_metric">对比指标</string>
     <string name="task_comparison_choose_cup">选择记录</string>
     <string name="task_comparison_missing_selection">所选记录不可用，请重新选择</string>
     <string name="task_comparison_pressure">压力 · bar</string>
@@ -11,7 +10,12 @@
     <string name="task_comparison_record_origin">对齐：记录中的首个可用采样；真实萃取起点未知</string>
     <string name="task_comparison_no_aligned_samples">没有可对齐的萃取采样</string>
     <string name="task_comparison_no_weight">%1$s：没有可对齐的原始秤采样</string>
-    <string name="task_comparison_no_weight_both">没有可用于对比的原始秤采样，不生成重量曲线</string>
+    <string name="task_comparison_no_weight_both">没有可对比的原始秤采样</string>
+    <string name="task_comparison_yield">出液重 · g</string>
+    <string name="task_comparison_no_yield">%1$s：没有可对齐的出液重采样</string>
+    <string name="task_comparison_no_yield_both">没有可对比的出液重采样</string>
+    <string name="task_comparison_estimated_yield">%1$s：含估算出液重</string>
+    <string name="task_comparison_cup_sample_status">%1$s：%2$s</string>
     <string name="task_comparison_short_chart">图表空间不足，请调大窗口；记录详情仍可在下方滚动查看</string>
     <string name="task_comparison_scale">两杯共用量程 · %1$s</string>
     <string name="comparison_difference_title">双杯差异</string>
