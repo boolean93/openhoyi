@@ -2,7 +2,7 @@
 <resources>
     <string name="completion_card_review">AI 评价</string>
     <string name="completion_card_unavailable">评价暂不可用</string>
-    <string name="completion_card_request">帮我看看刚结束这杯的萃取曲线，下一杯最值得调哪里？</string>
+    <string name="completion_card_request">帮我看看刚结束这杯的萃取曲线，下一杯要不要调？</string>
     <string name="completion_card_saving">保存采样中…</string>
     <string name="completion_card_no_samples">采样不可用</string>
     <string name="completion_card_weight">液重</string>
@@ -15,5 +15,5 @@
     <string name="completion_card_one_cup_unit">杯</string>
     <string name="completion_card_measurement">%1$s，%2$s %3$s</string>
     <string name="completion_card_measurement_unavailable">%1$s，暂无数据</string>
-    <string name="history_ai_review_request">帮我看看这杯的萃取曲线，下一杯最值得调哪里？</string>
+    <string name="history_ai_review_request">帮我看看这杯的萃取曲线，下一杯要不要调？</string>
 </resources>
