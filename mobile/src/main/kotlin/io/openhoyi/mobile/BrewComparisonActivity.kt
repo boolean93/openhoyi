@@ -6,34 +6,36 @@ import android.view.View
 import android.widget.AdapterView
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import androidx.core.view.doOnLayout
 import java.util.concurrent.Executors
 
 class BrewComparisonActivity : ThemedActivity() {
     companion object {
         const val FIRST_SHOT_ID = "firstShotId"
         const val SECOND_SHOT_ID = "secondShotId"
-        private const val METRIC = "comparisonMetric"
+        private const val SCROLL_Y = "comparisonScrollY"
     }
     private data class SourceKey(val observation: BrewJournal.Observation)
     private sealed interface Samples {
         data object Loading : Samples
         data class Loaded(
             val points: List<ShotPoint>,
+            val timeline: ExtractionReference.Timeline,
             val differences: Map<ComparisonDifferences.Metric, ComparisonDifferences.Reading>,
         ) : Samples
         data object Failed : Samples
     }
     private var firstId: String? = null
     private var secondId: String? = null
-    private var selectedMetric = ChartMetric.PRESSURE
+    private var pendingScrollY: Int? = null
     private var refresh: () -> Unit = {}
     private var destroyed = false
     private val readers = Executors.newFixedThreadPool(2)
     private val samples = mutableMapOf<SourceKey, Samples>()
-    private lateinit var chart: TwoCupChartView
+    private lateinit var workspace: TaskComparisonLayout
+    private var comparisonData = TwoCupComparisonData.Empty
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,8 +48,7 @@ class BrewComparisonActivity : ThemedActivity() {
             else intent.getStringExtra(FIRST_SHOT_ID) ?: entries.getOrNull(0)?.observation?.id
         secondId = if (savedInstanceState?.containsKey(SECOND_SHOT_ID) == true) savedInstanceState.getString(SECOND_SHOT_ID)
             else intent.getStringExtra(SECOND_SHOT_ID) ?: entries.getOrNull(1)?.observation?.id
-        selectedMetric = savedInstanceState?.getString(METRIC)?.let { name -> historicalMetrics.firstOrNull { it.name == name } }
-            ?: ChartMetric.PRESSURE
+        pendingScrollY = savedInstanceState?.getInt(SCROLL_Y)?.takeIf { it > 0 }
         if (entries.size < 2) {
             HoyiUi.label(this, body, getString(R.string.journal_compare_need_two), 17)
             if (listOfNotNull(firstId, secondId).any { journal.find(it) == null })
@@ -55,7 +56,7 @@ class BrewComparisonActivity : ThemedActivity() {
             return
         }
 
-        val workspace = TaskComparisonLayout(this, visual)
+        workspace = TaskComparisonLayout(this, visual)
         body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))
         val toolbarBody = workspace.toolbar
         val support = workspace.details
@@ -63,33 +64,12 @@ class BrewComparisonActivity : ThemedActivity() {
             visibility = View.GONE; setTextColor(visual.warningInk)
             toolbarBody.addView(this)
         }
-        val metricSelector = ComparisonMetricTabs(this, selectedMetric, ::metricName, { metric ->
-            selectedMetric = metric; chart.metric = metric; refresh()
-        }, visual)
-        toolbarBody.addView(metricSelector, LinearLayout.LayoutParams(-1, -2))
-        val sourceLegend = HoyiUi.label(this, toolbarBody, "", 14).apply {
-            tag = "comparison-source-legend"
-            gravity = android.view.Gravity.END
-            setTextColor(getColor(R.color.chart_pressure))
-        }
-        val metricLine = HistoryToolbarRow(this, dp(16), dp(8)) {
-            (0 until metricSelector.childCount).sumOf { index ->
-                val child = metricSelector.getChildAt(index) as TextView
-                maxOf(dp(48), kotlin.math.ceil(child.paint.measureText(child.text.toString())).toInt() + child.compoundPaddingLeft + child.compoundPaddingRight)
-            }
-        }
-        toolbarBody.removeView(metricSelector); toolbarBody.removeView(sourceLegend)
-        metricLine.addView(metricSelector); metricLine.addView(sourceLegend)
-        toolbarBody.addView(metricLine, LinearLayout.LayoutParams(-1, -2))
-        chart = TwoCupChartView(this, visual).apply { metric = selectedMetric }
-        workspace.setChart(chart)
         val selectors = ComparisonCupSelectors(this, dp(16), dp(8)).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             isBaselineAligned = false
             toolbarBody.addView(this, 0)
         }
-        workspace.productLayoutEvidence.put("cupSelectors", selectors.productLayoutEvidence)
         val choiceIds = listOf<String?>(null) + entries.map { it.observation.id }
         val labels = listOf(getString(R.string.task_comparison_choose_cup)) + entries.map {
             getString(R.string.journal_selector_title, journalDate(it.observation.startedAtMs), journalCurve(it.observation.curveId))
@@ -161,7 +141,7 @@ class BrewComparisonActivity : ThemedActivity() {
             support.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
         val differenceSummary = ComparisonDifferenceSummary(this, style)
-        workspace.setSupplementalDetails(differenceSummary)
+        style.add(support, differenceSummary, 16)
         val sourceCards = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false
             support.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
@@ -196,8 +176,6 @@ class BrewComparisonActivity : ThemedActivity() {
             }.apply { style.button(this); HomeVisualIcon.buttonIcon(this, "info") }
         }
         style.apply(shared, TaskProductVisualStyle.auxiliary, true)
-        style.apply(sourceLegend, TaskProductVisualStyle.auxiliary)
-        sourceLegend.setTextColor(visual.metric(selectedMetric))
         sourceSummaries.forEach { style.apply(it, TaskProductVisualStyle.auxiliary, true) }
         fun ensureSamples(entry: BrewJournal.Entry?) {
             entry ?: return
@@ -207,8 +185,8 @@ class BrewComparisonActivity : ThemedActivity() {
             readers.execute {
                 val loaded = runCatching {
                     val points = (application as MobileApplication).samples.load(entry.observation.id)
-                    ExtractionReference.align(points)
-                    Samples.Loaded(points, ComparisonDifferences.summarize(entry.observation.status, points))
+                    Samples.Loaded(points, ExtractionReference.align(points),
+                        ComparisonDifferences.summarize(entry.observation.status, points))
                 }
                 runOnUiThread {
                     if (destroyed || isFinishing || isDestroyed) return@runOnUiThread
@@ -226,36 +204,52 @@ class BrewComparisonActivity : ThemedActivity() {
             val valid = first != null && second != null && !same
             val selected = listOf(first, second)
             selected.forEach(::ensureSamples)
-            val points = selected.map { entry ->
-                entry?.let { (samples[SourceKey(it.observation)] as? Samples.Loaded)?.points }.orEmpty()
+            val states = selected.map { entry -> entry?.let { samples[SourceKey(it.observation)] } }
+            val loading = valid && states.any { it == Samples.Loading }
+            val firstSamples = (states[0] as? Samples.Loaded)?.takeIf { valid && !loading }
+            val secondSamples = (states[1] as? Samples.Loaded)?.takeIf { valid && !loading }
+            val firstPoints = firstSamples?.points.orEmpty()
+            val secondPoints = secondSamples?.points.orEmpty()
+            if (firstPoints != comparisonData.firstPoints || secondPoints != comparisonData.secondPoints) {
+                comparisonData = if (firstPoints.isEmpty() && secondPoints.isEmpty()) TwoCupComparisonData.Empty else
+                    TwoCupComparisonData(firstPoints, secondPoints, firstSamples?.timeline, secondSamples?.timeline)
             }
-            fun differenceCup(entry: BrewJournal.Entry): ComparisonDifferenceSummary.Cup =
-                when (val state = samples[SourceKey(entry.observation)]) {
+            fun differenceCup(state: Samples?): ComparisonDifferenceSummary.Cup =
+                when (state) {
                     is Samples.Loaded -> ComparisonDifferenceSummary.Cup.Readings(state.differences)
                     Samples.Failed -> ComparisonDifferenceSummary.Cup.Pending(R.string.history_samples_failed)
                     else -> ComparisonDifferenceSummary.Cup.Pending(R.string.history_loading_samples)
                 }
-            if (first != null && second != null && !same)
-                differenceSummary.update(differenceCup(first), differenceCup(second))
+            if (valid) differenceSummary.update(differenceCup(states[0]), differenceCup(states[1]))
             else differenceSummary.update(null, null)
-            chart.firstPoints = if (valid) points[0] else emptyList()
-            chart.secondPoints = if (valid) points[1] else emptyList()
-            chart.comparisonMessage = when {
+            val comparisonStatus = when {
                 first == null || second == null -> getString(R.string.task_comparison_missing_selection)
                 same -> getString(R.string.journal_choose_different)
-                else -> null
+                loading -> getString(R.string.history_loading_samples)
+                else -> {
+                    val issues = states.map { state ->
+                        when {
+                            state == Samples.Failed -> R.string.history_samples_failed
+                            (state as? Samples.Loaded)?.timeline?.points?.isEmpty() == true -> R.string.task_comparison_no_aligned_samples
+                            else -> null
+                        }
+                    }
+                    val firstIssue = issues[0]
+                    if (firstIssue != null && firstIssue == issues[1]) getString(firstIssue) else
+                        issues.mapIndexedNotNull { index, issue ->
+                            issue?.let { getString(R.string.task_comparison_cup_sample_status, if (index == 0) "A" else "B", getString(it)) }
+                        }.joinToString("\n")
+                }
             }
-            sourceLegend.setTextColor(visual.metric(selectedMetric))
-            sourceLegend.setIfChanged("A ━ " + getString(R.string.journal_first) + "    B ┄ " + getString(R.string.journal_second))
-            sourceLegend.contentDescription = selected.mapIndexed { index, entry ->
-                val source = if (index == 0) "A ━ " + getString(R.string.journal_first)
-                    else "B ┄ " + getString(R.string.journal_second)
-                source + " · " + if (entry == null) getString(R.string.task_comparison_missing_selection) else
-                    journalDate(entry.observation.startedAtMs) + " · " + journalStatus(entry.observation.status)
-            }.joinToString("\n")
+            workspace.showCharts(comparisonData, comparisonStatus)
+            if (!loading && pendingScrollY != null) workspace.doOnLayout {
+                pendingScrollY?.let { y -> workspace.scrollTo(0, y) }
+                pendingScrollY = null
+            }
             val unknown = selected.any { it?.observation?.status == "UNKNOWN" }
             warning.visibility = if (unknown) View.VISIBLE else View.GONE
             warning.setIfChanged(if (unknown) getString(R.string.history_unknown_warning) else "")
+            shared.visibility = if (valid) View.VISIBLE else View.GONE
             shared.setIfChanged(if (first != null && second != null && !same) {
                 getString(when {
                     first.notes.beanId == null || second.notes.beanId == null -> R.string.journal_bean_unknown
@@ -263,7 +257,7 @@ class BrewComparisonActivity : ThemedActivity() {
                     else -> R.string.journal_different_bean
                 }) + " · " + getString(if (first.observation.curveId == second.observation.curveId)
                     R.string.journal_same_curve else R.string.journal_different_curve)
-            } else chart.comparisonMessage.orEmpty())
+            } else "")
             selected.forEachIndexed { index, entry ->
                 summaryTable.update(index, entry)
                 detailButtons[index].isEnabled = entry != null
@@ -273,7 +267,7 @@ class BrewComparisonActivity : ThemedActivity() {
                     sourceSummaries[index].setIfChanged(label + " · " + getString(R.string.task_comparison_missing_selection))
                     return@forEachIndexed
                 }
-                val state = samples[SourceKey(entry.observation)]
+                val state = states[index]
                 val stateText = when (state) {
                     is Samples.Loaded -> if (state.points.isEmpty()) getString(R.string.history_no_samples) else getString(
                         if (entry.observation.status == "ENDED") R.string.history_samples_complete else R.string.history_samples_partial,
@@ -281,7 +275,7 @@ class BrewComparisonActivity : ThemedActivity() {
                     Samples.Failed -> getString(R.string.history_samples_failed)
                     else -> getString(R.string.history_loading_samples)
                 }
-                val aligned = if (state is Samples.Loaded) ExtractionReference.align(state.points) else null
+                val aligned = (state as? Samples.Loaded)?.timeline
                 val alignment = when {
                     aligned == null -> ""
                     aligned.points.isEmpty() -> getString(R.string.task_comparison_no_aligned_samples)
@@ -307,23 +301,14 @@ class BrewComparisonActivity : ThemedActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(FIRST_SHOT_ID, firstId); outState.putString(SECOND_SHOT_ID, secondId)
-        outState.putString(METRIC, selectedMetric.name)
+        if (::workspace.isInitialized) outState.putInt(SCROLL_Y, pendingScrollY ?: workspace.scrollY)
     }
-    private fun metricName(metric: ChartMetric) = getString(when (metric) {
-        ChartMetric.PRESSURE -> R.string.task_comparison_pressure
-        ChartMetric.WATER -> R.string.task_comparison_water
-        ChartMetric.YIELD -> R.string.chart_series_yield
-        ChartMetric.WEIGHT -> R.string.task_comparison_weight
-        ChartMetric.FLOW -> R.string.task_chart_flow
-        ChartMetric.TEMPERATURE -> R.string.task_comparison_temperature
-    })
     private fun TextView.setIfChanged(value: String) { if (text.toString() != value) text = value }
     private fun dp(value: Int) = HoyiUi.dp(this, value)
 }
 
 /** Permanent A/swap/B nodes. Only actual selected text and native control chrome decide wrapping. */
 private class ComparisonCupSelectors(context: android.content.Context, private val gap: Int, private val rowGap: Int) : LinearLayout(context) {
-    val productLayoutEvidence = org.json.JSONObject()
     private var naturalWidths = emptyList<Int>()
     private fun invalidateMeasured(view: View) {
         view.forceLayout()
@@ -378,9 +363,6 @@ private class ComparisonCupSelectors(context: android.content.Context, private v
             params.bottomMargin = 0
             params.resolveLayoutDirection(this@ComparisonCupSelectors.layoutDirection)
         }
-        productLayoutEvidence.put("availableWidthPx", available).put("naturalInlineWidthPx", natural)
-            .put("childNaturalWidthsPx", org.json.JSONArray(naturalWidths)).put("inline", inline)
-            .put("groupGapPx", gap).put("rowGapPx", rowGap)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }

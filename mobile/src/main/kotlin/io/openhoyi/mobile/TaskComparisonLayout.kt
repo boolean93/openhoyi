@@ -1,155 +1,139 @@
 package io.openhoyi.mobile
 
+import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.view.View
+import androidx.core.view.ViewCompat
+import kotlin.math.ceil
 
-/** A full-width comparison plot between independently scrollable controls and cup details. */
-internal class TaskComparisonLayout(private val activity: ThemedActivity, private val visual: ExtractionHistoryVisualStyle? = null) : LinearLayout(activity) {
-    val toolbar = LinearLayout(activity).apply { orientation = VERTICAL }
-    val details = LinearLayout(activity).apply { orientation = VERTICAL }
-    private val toolbarScroll = ScrollView(activity).apply { tag = "comparison-toolbar"; addView(toolbar) }
-    private val detailsScroll = ScrollView(activity).apply { if (visual != null) tag = "comparison-details-scroll"; addView(details) }
-    private var supplementalDetails: View? = null
-    private var chart: TwoCupChartView? = null
-    internal val productLayoutEvidence = org.json.JSONObject()
+private val comparisonMetrics = listOf(
+    ChartMetric.PRESSURE,
+    ChartMetric.WATER,
+    ChartMetric.TEMPERATURE,
+    ChartMetric.WEIGHT,
+    ChartMetric.YIELD,
+)
+
+/** One scroll surface for the cup controls, individual metrics and record details. */
+internal class TaskComparisonLayout(activity: ThemedActivity, visual: ExtractionHistoryVisualStyle) : ScrollView(activity) {
+    private val style = visual.palette
+    val toolbar = style.column("product/comparison/toolbar-body")
+    val details = style.column("product/comparison/details")
+    private val message = style.text("", TaskProductVisualStyle.auxiliary, "comparison-chart-message", secondary = true)
+    private val charts = style.column("comparison-charts")
+    private val sections = comparisonMetrics.map { ComparisonChartSection(activity, visual, it) }
+
     init {
+        tag = "comparison-scroll"
+        val content = style.column("product/comparison/workspace")
+        addView(content, LayoutParams(-1, -2))
+        style.add(content, toolbar)
+        style.add(content, message)
+        style.add(content, charts)
+        sections.forEachIndexed { index, section -> style.add(charts, section, if (index == 0) 0 else 16) }
+        style.add(content, details, 16)
+    }
+
+    fun showCharts(data: TwoCupComparisonData, status: String) {
+        if (message.text.toString() != status) message.text = status
+        message.visibility = if (status.isEmpty()) GONE else VISIBLE
+        charts.visibility = if (data.hasAlignedSamples) VISIBLE else GONE
+        sections.forEach { it.show(data) }
+    }
+}
+
+private class ComparisonChartSection(
+    private val activity: ThemedActivity,
+    visual: ExtractionHistoryVisualStyle,
+    private val metric: ChartMetric,
+) : LinearLayout(activity) {
+    private val style = visual.palette
+    private val firstInk = visual.metric(metric)
+    private val secondInk = visual.comparisonReferenceInk
+    private val title = style.text(activity.getString(when (metric) {
+        ChartMetric.PRESSURE -> R.string.task_comparison_pressure
+        ChartMetric.WATER -> R.string.task_comparison_water
+        ChartMetric.TEMPERATURE -> R.string.task_comparison_temperature
+        ChartMetric.WEIGHT -> R.string.task_comparison_weight
+        ChartMetric.YIELD -> R.string.task_comparison_yield
+        ChartMetric.FLOW -> error("Flow is not a saved comparison metric")
+    }), TaskProductVisualStyle.section)
+    private val legend = style.text("", TaskProductVisualStyle.auxiliary, "comparison-source-legend-${metric.name}")
+    private val chart = TwoCupChartView(activity, visual).apply {
+        this.metric = this@ComparisonChartSection.metric
+        tag = "comparison-chart-${metric.name}"
+    }
+    private val notice = style.text("", TaskProductVisualStyle.auxiliary, "comparison-chart-notice-${metric.name}", secondary = true)
+    private var renderedData: TwoCupComparisonData? = null
+
+    init {
+        tag = "comparison-chart-section-${metric.name}"
         orientation = VERTICAL
-        addView(toolbarScroll, LayoutParams(-1, -2))
-        addView(detailsScroll, LayoutParams(-1, -2))
-        if (visual != null) { tag = "product/comparison/workspace"; toolbar.tag = "product/comparison/toolbar-body"; details.tag = "product/comparison/details" }
-    }
-    /** Extra readout scrolls with the details without claiming more of the plot budget. */
-    fun setSupplementalDetails(view: View) {
-        check(supplementalDetails == null)
-        supplementalDetails = view
-        details.addView(view, LayoutParams(-1, -2).apply { topMargin = HoyiUi.dp(activity, 16) })
-    }
-    fun setChart(value: TwoCupChartView) {
-        check(chart == null)
-        chart = value
-        addView(value, 1, LayoutParams(-1, 0, 1f))
-    }
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        if (visual != null) {
-            measureProduct(widthMeasureSpec, heightMeasureSpec, visual)
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-            return
+        val padding = style.dp(12)
+        setPadding(padding, padding, padding, padding)
+        background = style.shape(style.surface, true)
+        keepOwnBackdropTreatment()
+        ViewCompat.setAccessibilityHeading(title, true)
+        val header = HistoryToolbarRow(activity, style.dp(16), style.dp(4)) {
+            ceil(Layout.getDesiredWidth(title.text, title.paint)).toInt()
         }
-        val width = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
-        val height = (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(0)
-        val exactWidth = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY)
-        val freeHeight = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-        toolbar.measure(exactWidth, freeHeight)
-        details.measure(exactWidth, freeHeight)
-        val touch = HoyiUi.dp(activity, 48)
-        val chartMinimum = chart?.minimumChartHeight() ?: 0
-        // Cup selection and metric controls must not lose space to a scrollable summary.
-        // Reserve the plot minimum and a reachable details viewport before sizing controls.
-        val toolbarBudget = minOf(toolbar.measuredHeight, (height - chartMinimum - touch).coerceAtLeast(touch))
-        val remainingDetails = (height - chartMinimum - toolbarBudget).coerceAtLeast(touch)
-        val summaryRequired = (0 until minOf(2, details.childCount)).sumOf { index ->
-            val child = details.getChildAt(index)
-            val params = child.layoutParams as? LayoutParams
-            child.measuredHeight + (params?.topMargin ?: 0) + (params?.bottomMargin ?: 0)
-        }
-        val detailBudget = if (visual == null) minOf(details.measuredHeight, height / 3, remainingDetails)
-            else minOf(details.measuredHeight, maxOf(height / 3, summaryRequired), remainingDetails)
-        if (visual != null) {
-            productLayoutEvidence.put("availableHeightPx", height).put("toolbarNaturalPx", toolbar.measuredHeight)
-                .put("toolbarBudgetPx", toolbarBudget).put("summaryAndActionsNaturalPx", summaryRequired)
-                .put("detailsNaturalPx", details.measuredHeight).put("detailsViewportPx", detailBudget).put("chartMinimumPx", chartMinimum)
-            // Budget probes must not leave descendants measured against an obsolete spec.
-            fun invalidateMeasured(view: View) {
-                view.forceLayout()
-                if (view is android.view.ViewGroup) (0 until view.childCount).forEach { invalidateMeasured(view.getChildAt(it)) }
+        header.addView(title)
+        header.addView(legend)
+        style.add(this, header)
+        addView(chart, LayoutParams(-1, chart.minimumChartHeight(plotMinimumDp = 160f)).apply { topMargin = style.dp(4) })
+        style.add(this, notice, 4)
+    }
+
+    fun show(data: TwoCupComparisonData) {
+        if (renderedData === data) return
+        renderedData = data
+        chart.setComparisonData(data)
+        val series = chart.focusedSeries
+        val hasFirst = series?.current?.isNotEmpty() == true
+        val hasSecond = series?.reference?.isNotEmpty() == true
+        chart.visibility = if (hasFirst || hasSecond) VISIBLE else GONE
+        legend.visibility = chart.visibility
+        legend.text = SpannableStringBuilder().apply {
+            fun label(value: String, color: Int) {
+                if (isNotEmpty()) append("\u2003")
+                val start = length
+                append(value)
+                setSpan(ForegroundColorSpan(color), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
-            invalidateMeasured(toolbar); invalidateMeasured(details)
+            if (hasFirst) label("A ━ ${activity.getString(R.string.journal_first)}", firstInk)
+            if (hasSecond) label("B ┄ ${activity.getString(R.string.journal_second)}", secondInk)
         }
-        toolbarScroll.layoutParams.height = toolbarBudget
-        detailsScroll.layoutParams.height = detailBudget
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val unavailable = when (metric) {
+            ChartMetric.WEIGHT -> availability(data, hasFirst, hasSecond,
+                R.string.task_comparison_no_weight, R.string.task_comparison_no_weight_both)
+            ChartMetric.YIELD -> availability(data, hasFirst, hasSecond,
+                R.string.task_comparison_no_yield, R.string.task_comparison_no_yield_both)
+            else -> null
+        }
+        val estimates = if (metric == ChartMetric.YIELD && series != null) estimatedYield(series) else null
+        val explanation = listOfNotNull(unavailable, estimates).joinToString("\n")
+        notice.text = explanation
+        notice.visibility = if (explanation.isEmpty()) GONE else VISIBLE
     }
-    private fun measureProduct(widthMeasureSpec: Int, heightMeasureSpec: Int, style: ExtractionHistoryVisualStyle) {
-        val width = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
-        val height = (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(0)
-        val exact = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY)
-        val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-        toolbar.measure(exact, natural); details.measure(exact, natural)
-        val touch = HoyiUi.dp(activity, 48)
-        val renderer = ProductHistoryChartRenderer(activity, style)
-        val preferred = renderer.minimumComparisonHeight(160f)
-        val fallback = renderer.minimumComparisonHeight(96f)
-        val sourceHeights=org.json.JSONObject()
-        val summaryRowHeights=org.json.JSONArray()
-        fun controlMinimum(body: View, scroll: ScrollView, detailsBody: Boolean = false): Pair<Int, org.json.JSONArray> {
-            var maximum=touch
-            val sources=org.json.JSONArray()
-            fun include(view: View, kind: String) {
-                maximum=maxOf(maximum,view.measuredHeight)
-                sources.put(org.json.JSONObject().put("kind",kind).put("tag",view.tag?.toString() ?: org.json.JSONObject.NULL)
-                    .put("class",view.javaClass.name).put("isShown",view.isShown).put("naturalHeightPx",view.measuredHeight)
-                    .put("text",(view as? android.widget.TextView)?.text?.toString()?.take(96) ?: org.json.JSONObject.NULL))
-            }
-            fun visit(view: View, visible: Boolean) {
-                val shown=visible && view.visibility==View.VISIBLE
-                if(!shown)return
-                if(view.isClickable)include(view,"clickable")
-                if(detailsBody && view is android.widget.TextView && view.tag in setOf("comparison-source-1","comparison-source-2")) {
-                    include(view,"source_full_text")
-                    sourceHeights.put(view.tag.toString(),view.measuredHeight)
-                }
-                if(detailsBody && view.tag=="comparison-summary-table" && view is android.view.ViewGroup) {
-                    (0 until view.childCount).forEach { index ->
-                        val row=view.getChildAt(index)
-                        if(row is LinearLayout && row.visibility==View.VISIBLE) {
-                            include(row,"summary_individual_row")
-                            summaryRowHeights.put(org.json.JSONObject().put("tag",row.tag?.toString() ?: "comparison-summary-header")
-                                .put("naturalHeightPx",row.measuredHeight))
-                        }
-                    }
-                }
-                if(view is android.view.ViewGroup)(0 until view.childCount).forEach {visit(view.getChildAt(it),shown)}
-            }
-            visit(body,true)
-            return maximum+scroll.paddingTop+scroll.paddingBottom to sources
+
+    private fun estimatedYield(series: MetricChartSeries): String? {
+        val estimatedCups = listOfNotNull(
+            "A".takeIf { series.current.any { segment -> segment.any(ChartValue::estimated) } },
+            "B".takeIf { series.reference.any { segment -> segment.any(ChartValue::estimated) } },
+        )
+        return estimatedCups.takeIf { it.isNotEmpty() }?.let {
+            activity.getString(R.string.task_comparison_estimated_yield, it.joinToString(" / "))
         }
-        val (toolbarMinimum,toolbarSources)=controlMinimum(toolbar,toolbarScroll)
-        val (detailsMinimum,detailsSources)=controlMinimum(details,detailsScroll,true)
-        val standard = height >= preferred + toolbarMinimum + detailsMinimum
-        val minimum = if (standard) preferred else fallback
-        val toolbarBudget = minOf(maxOf(toolbar.measuredHeight,toolbarMinimum), (height - minimum - detailsMinimum).coerceAtLeast(0))
-        val supplementalHeight = supplementalDetails?.takeIf { it.visibility == View.VISIBLE }?.let {
-            val params = it.layoutParams as LayoutParams
-            it.measuredHeight + params.topMargin + params.bottomMargin
-        } ?: 0
-        val detailBudget = minOf(maxOf(details.measuredHeight - supplementalHeight,detailsMinimum), (height - toolbarBudget - minimum).coerceAtLeast(0))
-        productLayoutEvidence.put("availableHeightPx", height).put("toolbarNaturalPx", toolbar.measuredHeight)
-            .put("toolbarBudgetPx", toolbarBudget).put("toolbarLocallyScrollable", toolbar.measuredHeight > toolbarBudget)
-            .put("detailsNaturalPx", details.measuredHeight).put("detailsViewportPx", detailBudget)
-            .put("detailsMinimumPx", detailsMinimum).put("toolbarMinimumPx",toolbarMinimum)
-            .put("detailsMinimumSources",detailsSources).put("toolbarMinimumSources",toolbarSources)
-            .put("detailsSourceNaturalHeightPx",sourceHeights).put("detailsSummaryRowNaturalHeightPx",summaryRowHeights)
-            .put("minimumSource","visible_tree_clickable_source_full_text_and_individual_summary_rows_actual_natural_height_plus_scroll_padding; at_least_48dp")
-            .put("detailsMinimumSatisfiable",detailBudget>=detailsMinimum).put("toolbarMinimumSatisfiable",toolbarBudget>=toolbarMinimum)
-            .put("chartMinimumPx", minimum)
-            .put("preferredChartMinimumPx", preferred).put("fallbackChartMinimumPx", fallback)
-            .put("minimumPlotDp", if (standard) 160 else 96).put("shortHeightFallback", !standard)
-            .put("minimumViewportsSatisfiable", height >= minimum + toolbarMinimum + detailsMinimum)
-            .put("chartBudgetPx", (height - toolbarBudget - detailBudget).coerceAtLeast(0))
-        fun invalidateMeasured(view: View) {
-            view.forceLayout()
-            if (view is android.view.ViewGroup) (0 until view.childCount).forEach { invalidateMeasured(view.getChildAt(it)) }
-        }
-        invalidateMeasured(toolbarScroll); invalidateMeasured(detailsScroll)
-        toolbarScroll.layoutParams.height = toolbarBudget
-        detailsScroll.layoutParams.height = detailBudget
-        // First protect the plot and real axes, then expose as much of the real details as fits.
-        // Only space beyond the complete controls and details is added to the plot.
     }
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
-        if (visual != null) productLayoutEvidence.put("chartActualHeightPx", chart?.height ?: 0)
-            .put("toolbarActualHeightPx", toolbarScroll.height).put("detailsActualHeightPx", detailsScroll.height)
+
+    private fun availability(data: TwoCupComparisonData, hasFirst: Boolean, hasSecond: Boolean,
+        missingOne: Int, missingBoth: Int): String? = when {
+        !hasFirst && !hasSecond -> activity.getString(missingBoth)
+        !hasFirst && data.firstTimeline.points.isNotEmpty() -> activity.getString(missingOne, "A")
+        !hasSecond && data.secondTimeline.points.isNotEmpty() -> activity.getString(missingOne, "B")
+        else -> null // A cup with no matching timeline is already flagged once above the charts.
     }
 }

@@ -401,7 +401,13 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                         beverageSource = BeverageWeightSource.CONFIRMED, beverageSegmentId = 0)
                 } else points
             }
-            val second=points(31000,650,3950)
+            val second=points(31000,650,3950).let { points ->
+                // Legacy cup A has no beverage samples; only cup B supplies a real yield curve.
+                if (page == "comparison") points.map { point ->
+                    point.copy(beverageHundredthsGram = requireNotNull(point.weightHundredthsGram) * 9 / 10,
+                        beverageSource = BeverageWeightSource.CONFIRMED, beverageSegmentId = 0)
+                } else points
+            }
             sampleInputs[firstId]=first; sampleInputs[secondId]=second
             (1..37).forEach { index ->
                 val ordinary=points(30000,620,3600)
@@ -1185,6 +1191,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                 val evidence=when(chart) { is ShotChartView->chart.visualEvidence; is TwoCupChartView->chart.visualEvidence
                     is ExtractionOverlayView->chart.visualEvidence; else->error("Unrecognized chart") }
                 JSONObject().put("class",chart.javaClass.simpleName).put("rect",observation(chart,textCache)).put("canvasEvidence",evidence)
+                    .apply { if (chart is TwoCupChartView) put("metric",chart.metric.name) }
             }))
     }
     private fun start(type: Class<out Activity>, extras: (Intent)->Unit = {}): Activity {
@@ -1514,28 +1521,60 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
     private fun comparisonBusiness(initial: Activity, scope: Scope, folder: File) {
         var activity=initial; val original=scope.journal.exportJson(); val cases=JSONArray()
         val first=scope.firstId; val second=scope.secondId
-        for(metric in historicalMetrics) {
-            main {
-                val label=activity.getString(when(metric) {
-                    ChartMetric.PRESSURE->R.string.task_comparison_pressure; ChartMetric.WATER->R.string.task_comparison_water
-                    ChartMetric.YIELD->R.string.chart_series_yield; ChartMetric.WEIGHT->R.string.task_comparison_weight; ChartMetric.FLOW->R.string.task_chart_flow; ChartMetric.TEMPERATURE->R.string.task_comparison_temperature })
-                check(nodes(root(activity)).filterIsInstance<TextView>().single { it.isClickable && it.text.toString()==label }.performClick())
-                check((field(activity,"chart") as TwoCupChartView).metric==metric)
-            }
+        for(metric in TwoCupComparisonPageChecks.metrics) {
+            revealComparisonSection(activity,metric)
             capture(activity,File(folder,"states/metric-${metric.name.lowercase()}"))
-            cases.put(JSONObject().put("metric",metric.name).put("oneMetricAtATime",true))
+            main {
+                val chart=TwoCupComparisonPageChecks.chart(root(activity),metric)
+                check(chart.isShown && chart.metric==metric && historyVisibility(chart).getBoolean("complete"))
+                val series=requireNotNull(chart.focusedSeries)
+                val missingA=metric==ChartMetric.YIELD
+                check(series.metric==metric && series.current.isEmpty()==missingA && series.reference.isNotEmpty())
+                val paths=(0 until chart.visualEvidence.length()).map(chart.visualEvidence::getJSONObject)
+                    .filter { it.optString("operation")=="path" }
+                val cups=paths.map { if(it.getBoolean("reference")) "B" else "A" }.distinct().sorted()
+                val expectedCups=if(missingA) listOf("B") else listOf("A","B")
+                check(paths.all { it.getString("metric")==metric.name } && cups==expectedCups)
+                if(missingA) {
+                    val notice=root(activity).findViewWithTag<TextView>("comparison-chart-notice-YIELD")
+                    check(whole(screenObservation(notice)) && notice.text.toString()==activity.getString(R.string.task_comparison_no_yield,"A"))
+                }
+                cases.put(JSONObject().put("metric",metric.name).put("canvasCupPaths",JSONArray(cups)))
+            }
         }
-        main { check(root(activity).findViewWithTag<View>("comparison-swap").performClick()) }
+        main {
+            root(activity).findViewWithTag<ScrollView>("comparison-scroll").scrollTo(0,0)
+            check(root(activity).findViewWithTag<View>("comparison-swap").performClick())
+        }
         await("swap actual identities") { field(activity,"firstId")==second && field(activity,"secondId")==first }
+        revealComparisonSection(activity,ChartMetric.TEMPERATURE)
+        val scrollY=historyMainValue { root(activity).findViewWithTag<ScrollView>("comparison-scroll").scrollY }
+        check(scrollY>0) { "Temperature fixture did not move the chart viewport" }
         activity=recreate(activity); chartReady(activity)
-        main { check(field(activity,"firstId")==second && field(activity,"secondId")==first && field(activity,"selectedMetric")==ChartMetric.TEMPERATURE) }
+        await("comparison restores the actual chart viewport") {
+            root(activity).findViewWithTag<ScrollView>("comparison-scroll").scrollY==scrollY
+        }
+        main {
+            check(field(activity,"firstId")==second && field(activity,"secondId")==first)
+            check(TwoCupComparisonPageChecks.metrics.all { metric ->
+                val chart=TwoCupComparisonPageChecks.chart(root(activity),metric)
+                chart.firstPoints==scope.expectedSamples(second) && chart.secondPoints==scope.expectedSamples(first)
+            })
+        }
         capture(activity,File(folder,"states/swapped-recreated"))
         // Select the real placeholder; do not reflectively overwrite either identity.
-        main { root(activity).findViewWithTag<Spinner>("comparison-first").setSelection(0) }
-        await("placeholder clears cup and projection") { field(activity,"firstId")==null && (field(activity,"chart") as TwoCupChartView).firstPoints.isEmpty() }
+        main {
+            root(activity).findViewWithTag<ScrollView>("comparison-scroll").scrollTo(0,0)
+            root(activity).findViewWithTag<Spinner>("comparison-first").setSelection(0)
+        }
+        await("placeholder clears cup and all plots") {
+            field(activity,"firstId")==null && root(activity).findViewWithTag<View>("comparison-chart-message").isShown &&
+                TwoCupComparisonPageChecks.metrics.none { TwoCupComparisonPageChecks.section(root(activity),it).isShown }
+        }
         capture(activity,File(folder,"states/placeholder-clears"))
         check(scope.journal.exportJson()==original)
-        File(folder,"comparison-business.json").writeText(JSONObject().put("cases",cases).put("swapRecreateIdsAndMetric",true)
+        File(folder,"comparison-business.json").writeText(JSONObject().put("cases",cases).put("swapRecreateIdsAndCharts",true)
+            .put("recreatedScrollY",scrollY)
             .put("placeholderClearsIdentityAndProjection",true).put("journalUnchanged",true).put("completed",true).toString(2))
     }
     private fun <T> historyMainValue(block:()->T):T {
@@ -2608,28 +2647,40 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
         failure?.let {throw it}
         proof.put("actualJournalResultFailed",true).put("chooserOnlyOffNoFakeRecord",true)
     }
-    private fun comparisonReachability(activity:Activity,scope:Scope,folder:File) {
-        val toolbar=requireNotNull(root(activity).findViewWithTag<ScrollView>("comparison-toolbar"))
-        val details=requireNotNull(root(activity).findViewWithTag<ScrollView>("comparison-details-scroll"))
-        val scrolls=listOf(toolbar,details)
-        val saved=scrolls.map {it.scrollX to it.scrollY}
-        val first=field(activity,"firstId");val second=field(activity,"secondId");val metric=field(activity,"selectedMetric")
+    private fun comparisonReachability(activity:Activity,scope:Scope,folder:File): JSONObject? {
+        val scroll=requireNotNull(root(activity).findViewWithTag<ScrollView>("comparison-scroll"))
+        val saved=scroll.scrollX to scroll.scrollY
+        val first=field(activity,"firstId");val second=field(activity,"secondId")
         val journal=scope.journal.exportJson();val records=JSONArray()
+        var warningObservation: JSONObject? = null
         fun tagged(owner:View,tag:String):View = nodes(owner).filter {it.tag==tag}.single().also {
             check(it.isShown && it.isAttachedToWindow) {"M5 required comparison target missing/hidden: $tag"}
         }
         val targets=linkedMapOf<String,View>()
-        val controlTags=listOf("comparison-first","comparison-second","comparison-swap") +
-            listOf("PRESSURE","WATER","WEIGHT","TEMPERATURE").map {"comparison-metric-$it"}
-        controlTags.forEach {targets[it]=tagged(toolbar,it)}
-        targets["comparison-source-legend"]=tagged(toolbar,"comparison-source-legend")
+        val controlTags=listOf("comparison-first","comparison-second","comparison-swap")
+        controlTags.forEach {targets[it]=tagged(scroll,it)}
+        targets["comparison-source-legend"]=tagged(scroll,"comparison-source-legend-PRESSURE")
+        val sections=TwoCupComparisonPageChecks.metrics.map { metric ->
+            TwoCupComparisonPageChecks.section(scroll,metric).also {
+                check(it.isShown && it.isAttachedToWindow)
+                targets[it.tag as String]=it
+            }
+        }
+        main {
+            check(root(activity).findViewWithTag<View>("comparison-metric")==null)
+            sections.zipWithNext().forEach { (above,below) ->
+                val upper=IntArray(2);val lower=IntArray(2)
+                above.getLocationInWindow(upper);below.getLocationInWindow(lower)
+                check(upper[1]+above.height<=lower[1]) { "M5 comparison sections are not stacked in order" }
+            }
+        }
         val selectedStatuses=listOf(first,second).filterIsInstance<String>().map {requireNotNull(scope.journal.find(it)).observation.status}
         val expectedWarning=selectedStatuses.any {it=="UNKNOWN"}
-        val warning=nodes(toolbar).filter {it.tag=="product/comparison/warning"}.single()
+        val warning=nodes(scroll).filter {it.tag=="product/comparison/warning"}.single()
         check(warning.isShown==expectedWarning && warning.visibility==if(expectedWarning)View.VISIBLE else View.GONE)
         if(expectedWarning)targets["comparison-unknown-warning"]=warning
-        val sourceViews=listOf("comparison-source-1","comparison-source-2").map {tag ->tagged(details,tag).also {targets[tag]=it}}
-        val summary=tagged(details,"comparison-summary-table") as ViewGroup
+        val sourceViews=listOf("comparison-source-1","comparison-source-2").map {tag ->tagged(scroll,tag).also {targets[tag]=it}}
+        val summary=tagged(scroll,"comparison-summary-table") as ViewGroup
         val rows=(0 until summary.childCount).map(summary::getChildAt).filterIsInstance<LinearLayout>()
         check(rows.size==4 && rows.all {it.childCount==3})
         check((rows[0].getChildAt(0) as TextView).text.isEmpty())
@@ -2646,7 +2697,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
         val detailButtons=mutableListOf<Button>()
         val noteButtons=mutableListOf<Button>()
         listOf("A" to R.string.journal_first,"B" to R.string.journal_second).forEachIndexed {index,(key,label) ->
-            fun originalButton(action:Int):Button=nodes(details).filterIsInstance<Button>().single {
+            fun originalButton(action:Int):Button=nodes(scroll).filterIsInstance<Button>().single {
                 it.text.toString()==activity.getString(label)+" · "+activity.getString(action)
             }.also {check(it.isShown && it.isAttachedToWindow && it.isClickable)}
             val detail=originalButton(R.string.journal_detail)
@@ -2656,7 +2707,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
             targets["detail-$key"]=detail;targets["notes-$key"]=notes
         }
         check(detailButtons[0].parent===detailButtons[1].parent)
-        check(targets.values.distinct().size==targets.size && targets.size==if(expectedWarning)21 else 20)
+        check(targets.values.distinct().size==targets.size && targets.size==if(expectedWarning)22 else 21)
         try {
             targets.entries.forEachIndexed {index,(semanticKey,view) ->
                 main {view.requestRectangleOnScreen(Rect(0,0,view.width,view.height),true)}
@@ -2672,34 +2723,37 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                         textTargets.forEach {check(whole(screenObservation(it))) {"M5 comparison target text clipped: ${it.tag}"}}
                     }
                     if(view is TextView && isTaste)check(view.tooltipText?.toString()==view.text.toString())
+                    if(view===warning) warningObservation=observed
                     records.put(JSONObject().put("index",index).put("semanticKey",semanticKey).put("target",view.tag ?: view.javaClass.simpleName)
                         .put("tasteEllipsisRetainsFullDialogSemantics",isTaste).put("visibility",historyVisibility(view)).put("layout",observed))
                 }
             }
         } finally {
-            main {scrolls.forEachIndexed {index,scroll ->scroll.scrollTo(saved[index].first,saved[index].second)}}
+            main {scroll.scrollTo(saved.first,saved.second)}
             frames.committedFrame(root(activity))
             main {
-                check(scrolls.map {it.scrollX to it.scrollY}==saved)
-                check(field(activity,"firstId")==first && field(activity,"secondId")==second && field(activity,"selectedMetric")==metric)
+                check((scroll.scrollX to scroll.scrollY)==saved)
+                check(field(activity,"firstId")==first && field(activity,"secondId")==second)
             }
         }
         capture(activity,File(folder,"states/comparison-scrolls-restored"))
         check(scope.journal.exportJson()==journal)
         File(folder,"comparison-reachability.json").writeText(JSONObject().put("targets",records).put("expectedTargetCount",targets.size)
-            .put("initialScrollPx",JSONArray(saved.map {JSONArray(listOf(it.first,it.second))}))
-            .put("restoredScrollPx",JSONArray(scrolls.map {JSONArray(listOf(it.scrollX,it.scrollY))}))
-            .put("exactScrollRestored",true).put("idsAndMetricUnchanged",true).put("journalUnchanged",true)
+            .put("initialScrollPx",JSONArray(listOf(saved.first,saved.second)))
+            .put("restoredScrollPx",JSONArray(listOf(scroll.scrollX,scroll.scrollY)))
+            .put("exactScrollRestored",true).put("cupIdsUnchanged",true).put("journalUnchanged",true)
             .put("summaryRowCount",rows.size).put("tasteTargetCount",tastes.size).put("toolbarControlCount",controlTags.size)
             .put("selectedSourceStatuses",JSONArray(selectedStatuses)).put("expectedUnknownWarning",expectedWarning).put("requiredSemanticKeys",JSONArray(targets.keys.toList()))
             .put("originalFourActionIdentitiesAndOwnershipVerified",detailButtons.size==2 && noteButtons.size==2)
             .put("tasteBusinessDialogNotInvoked",true).put("completed",true).toString(2))
+        return warningObservation
     }
-    private fun chartMetricAction(activity: Activity, metric: ChartMetric) {
-        val label=activity.getString(when(metric) {
-            ChartMetric.PRESSURE->R.string.task_comparison_pressure; ChartMetric.WATER->R.string.task_comparison_water
-            ChartMetric.YIELD->R.string.chart_series_yield; ChartMetric.WEIGHT->R.string.task_comparison_weight; ChartMetric.FLOW->R.string.task_chart_flow; ChartMetric.TEMPERATURE->R.string.task_comparison_temperature })
-        main { check(nodes(root(activity)).filterIsInstance<TextView>().single { it.isClickable && it.text.toString()==label }.performClick()) }
+    private fun revealComparisonSection(activity: Activity, metric: ChartMetric) {
+        main {
+            val section=TwoCupComparisonPageChecks.section(root(activity),metric)
+            section.requestRectangleOnScreen(Rect(0,0,section.width,section.height),true)
+        }
+        frames.committedFrame(root(activity))
     }
     /** Additional real page states, never another contribution to the four-page/16-profile main matrix. */
     private fun historySpecialStates(scope: Scope, page: String, folder: File, parent: JSONObject): JSONObject {
@@ -2751,7 +2805,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                         }
                     }
                     val metric=if(case=="water-reset") ChartMetric.WATER else ChartMetric.PRESSURE
-                    if(page=="comparison") chartMetricAction(activity,metric)
+                    if(page=="comparison") revealComparisonSection(activity,metric)
                     // Take original full-window protocol2 evidence before mechanical assertions.
                     val captured=capture(activity,caseDirectory)
                     proof.put("frameSync",captured.proof)
@@ -2765,7 +2819,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                         val canvas: JSONArray
                         val raw: List<ShotPoint>
                         if(page=="comparison") {
-                            val chart=field(activity,"chart") as TwoCupChartView
+                            val chart=TwoCupComparisonPageChecks.chart(root(activity),metric)
                             check(field(activity,"firstId")==id && field(activity,"secondId")==scope.firstId && chart.metric==metric)
                             check(chart.secondPoints==scope.expectedSamples(scope.firstId))
                             data=chart.projection; canvas=chart.visualEvidence; raw=chart.firstPoints
@@ -2775,6 +2829,13 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                             check(sourceText.contains(status)) { "M5 comparison must disclose the actual saved sample state: $case" }
                             if(case=="sample-gap") check(sourceText.contains(activity.getString(R.string.task_chart_gap)))
                             if(case=="water-reset") check(sourceText.contains(activity.getString(R.string.task_chart_water_reset)))
+                            if(case=="missing-samples") {
+                                val yieldChart=TwoCupComparisonPageChecks.chart(root(activity),ChartMetric.YIELD)
+                                val notice=root(activity).findViewWithTag<TextView>("comparison-chart-notice-YIELD")
+                                check(!yieldChart.isShown && yieldChart.focusedSeries==null && notice.isShown &&
+                                    notice.text.toString()==activity.getString(R.string.task_comparison_no_yield_both))
+                                proof.put("bothCupsMissingYieldNoPlot",true)
+                            }
                             proof.put("firstSourceDisclosure",sourceText).put("secondShotId",scope.firstId)
                         } else {
                             val chart=nodes(root(activity)).filterIsInstance<ShotChartView>().single()
@@ -2822,7 +2883,8 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                             check(warning.text.toString()==activity.getString(R.string.history_unknown_warning) && warning.isShown &&
                                 warning.isAttachedToWindow && warning.rootView===root(activity).rootView &&
                                 (page=="comparison" || whole(observation(warning))))
-                            proof.put("unknownWarning",observation(warning)).put("unknownIsNotEnded",true)
+                            if(page!="comparison") proof.put("unknownWarning",observation(warning))
+                            proof.put("unknownIsNotEnded",true)
                         }
                         val series=requireNotNull(data.series.firstOrNull { it.metric==metric })
                         when(case) {
@@ -2849,7 +2911,10 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                     when(page) {
                         "history"->historyPreviewReachability(activity,scope,caseDirectory,source.notes,expected.isEmpty())
                         "history-detail"->detailReachability(activity,scope,caseDirectory)
-                        else->comparisonReachability(activity,scope,caseDirectory)
+                        else->{
+                            val warning=comparisonReachability(activity,scope,caseDirectory)
+                            if(case=="unknown-observation") proof.put("unknownWarning",requireNotNull(warning))
+                        }
                     }
                     scope.closeActivities()
                     check(scope.journal.exportJson()==journalBefore && scope.history.entries==historyBefore)
@@ -3372,7 +3437,10 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                 if(page=="history")requireEmbeddedHistoryInitial(activity,directory,window.getJSONObject("embeddedHistoryPreview"),active.expectedSamples(active.firstId),emptyList())
                 if(page=="history-detail")requireStandaloneHistoryPlot(activity,directory,window.getJSONObject("standaloneHistoryPlot"),false)
                 val charts=window.getJSONArray("charts")
-                check(charts.length()>0 && (0 until charts.length()).all { charts.getJSONObject(it).getJSONArray("canvasEvidence").length()>0 }) {
+                val initialCharts=(0 until charts.length()).map(charts::getJSONObject).filter {
+                    page!="comparison" || it.optString("metric")==ChartMetric.PRESSURE.name
+                }
+                check(initialCharts.isNotEmpty() && initialCharts.all { it.getJSONArray("canvasEvidence").length()>0 }) {
                     "M5 main page must retain a real readable actual-draw chart, not a short-height placeholder"
                 }
                 check(window.getDouble("fontScale").toFloat()==scale && window.getString("uiModeNightMeaning")==theme &&

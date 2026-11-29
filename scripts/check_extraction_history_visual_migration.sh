@@ -137,6 +137,7 @@ sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 manifests = sorted(root.glob('*/*/manifest.json'))
 assert len(manifests)==16, f'Expected 16 real Activity configurations, got {len(manifests)}'
 seen=set()
+comparison_metrics=['PRESSURE','WATER','TEMPERATURE','WEIGHT','YIELD']
 special_captures=0
 extraction_special_captures=0
 extraction_special_names=['STARTING','STOP_REQUESTED','UNKNOWN_live','no_scale','stale_scale',
@@ -459,11 +460,12 @@ def require_reach(folder,page,expected_warning=False,expected_review_fields=()):
         phases=[f'detail-note-{index}-reachable' for index in range(6)]+['detail-notes-restored']
     else:
         reach=json.loads((folder/'comparison-reachability.json').read_text())
-        assert reach['completed'] and reach['exactScrollRestored'] and reach['idsAndMetricUnchanged'] and reach['journalUnchanged']
+        assert reach['completed'] and reach['exactScrollRestored'] and reach['cupIdsUnchanged'] and reach['journalUnchanged']
         assert reach['initialScrollPx']==reach['restoredScrollPx'] and len(reach['initialScrollPx'])==2
-        assert reach['summaryRowCount']==4 and reach['tasteTargetCount']==2 and reach['toolbarControlCount']==7
+        assert reach['summaryRowCount']==4 and reach['tasteTargetCount']==2 and reach['toolbarControlCount']==3
+        sections=[f'comparison-chart-section-{metric}' for metric in comparison_metrics]
         expected={'comparison-first','comparison-second','comparison-swap',
-            'comparison-metric-PRESSURE','comparison-metric-WATER','comparison-metric-WEIGHT','comparison-metric-TEMPERATURE',
+            *sections,
             'comparison-source-legend','comparison-source-1','comparison-source-2',
             'summary-header','summary-duration','summary-end-scale','summary-taste','taste-A','taste-B',
             'detail-A','notes-A','detail-B','notes-B'}
@@ -473,6 +475,7 @@ def require_reach(folder,page,expected_warning=False,expected_review_fields=()):
         assert reach['originalFourActionIdentitiesAndOwnershipVerified']
         actual=[target['semanticKey'] for target in reach['targets']]
         assert set(actual)==expected and len(actual)==len(expected)==reach['expectedTargetCount']
+        assert [key for key in actual if key in sections]==sections
         assert set(reach['requiredSemanticKeys'])==expected and len(reach['requiredSemanticKeys'])==len(expected)
         assert all(x['visibility']['complete'] for x in reach['targets'])
         for target in reach['targets']:
@@ -480,7 +483,7 @@ def require_reach(folder,page,expected_warning=False,expected_review_fields=()):
         if expected_warning:
             warning=[(index,target) for index,target in enumerate(reach['targets'])
                      if target['semanticKey']=='comparison-unknown-warning']
-            assert len(warning)==1 and len(expected)==21
+            assert len(warning)==1 and len(expected)==22
             index,target=warning[0]
             require_text_layout(target['layout'])
             require_proof(folder/'states'/f'comparison-target-{index}-reachable'/'window-frame-sync.json')
@@ -787,6 +790,13 @@ for path in manifests:
             assert not isolation['historyRootSingleReadOnlyServiceObserved'] and not isolation['historyRootServiceDestroyed']
         business_name={'history':'history-business.json','history-detail':'detail-business.json','comparison':'comparison-business.json'}[m['page']]
         business=json.loads((folder/business_name).read_text()); assert business['completed']
+        if m['page']=='comparison':
+            assert business['swapRecreateIdsAndCharts'] and business['recreatedScrollY']>0
+            assert business['placeholderClearsIdentityAndProjection'] and business['journalUnchanged']
+            assert [case['metric'] for case in business['cases']]==comparison_metrics
+            for case in business['cases']:
+                assert case['canvasCupPaths']==(['B'] if case['metric']=='YIELD' else ['A','B'])
+                require_proof(folder/'states'/f"metric-{case['metric'].lower()}"/'window-frame-sync.json')
         special=json.loads((folder/'special-states/manifest.json').read_text())
         assert special['sourceSha']==m['sourceSha'] and special['profile']==m['profile'] and special['page']==m['page']
         assert special['completed'] and special['realProductActivity'] and special['synthetic']
@@ -822,7 +832,8 @@ for path in manifests:
             assert vertices==[len(segment) for segment in segments] and len(segments)==case['actualCanvasCurrentMetricPathCount']
             if case['case']=='missing-samples':
                 assert not case['actualRawSamples'] and not segments and not vertices
-                if m['page']!='comparison': assert case['displayedElapsed']=='30.0' and case['displayedWeight']=='36.00' and case['displayedLastSampleWater']=='—'
+                if m['page']=='comparison': assert case['bothCupsMissingYieldNoPlot']
+                else: assert case['displayedElapsed']=='30.0' and case['displayedWeight']=='36.00' and case['displayedLastSampleWater']=='—'
             elif case['case']=='unknown-observation':
                 fact=case['observation']; assert fact['status']=='UNKNOWN' and fact['endedAtMs'] is None and fact['elapsedMs'] is None and fact['weightHundredthsGram'] is None
                 assert case['unknownIsNotEnded'] and case['unknownWarning']['complete']
@@ -1004,7 +1015,12 @@ for path in manifests:
     history_pending=['STARTING','STOP_REQUESTED','UNKNOWN_live','no_scale','stale_scale',
         'no_service_ready','manual','historical_reference_toggle','journal_unavailable']
     assert m['pendingSpecialCases']==([] if m['page']=='extraction' else history_pending)
-    for chart in m['window']['charts']: assert chart['canvasEvidence'], path
+    charts=m['window']['charts']
+    if m['page']=='comparison':
+        assert [chart['metric'] for chart in charts]==comparison_metrics
+        # Other sections have actual Canvas evidence when scrolled into view, in the business proof.
+        charts=charts[:1]
+    for chart in charts: assert chart['canvasEvidence'], path
 
 assert seen=={(page,f'tablet-user-landscape-{theme}-font-{scale}') for page in ('extraction','history','history-detail','comparison') for theme in ('light','dark') for scale in ('1.0','1.3')}
 assert special_captures==60, f'Expected 60 separate historical special-state page captures, got {special_captures}'

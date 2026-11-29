@@ -5,8 +5,11 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.ViewGroup
 import android.view.View
 import android.widget.ListView
@@ -51,7 +54,7 @@ internal class SingleScreenWindowRun(private val test: Instrumentation) {
         val inventory = app.beanInventoryResult.getOrThrow()
         val journal = app.journalResult.getOrThrow()
         val batch = BeanBatch("single-screen-ui-batch", Bean("single-screen-ui-bean", "单屏测试豆"), 250000)
-        val shotIds = listOf("single-screen-ui-shot-v2-1", "single-screen-ui-shot-v2-2")
+        val shotIds = listOf("single-screen-ui-shot-v3-1", "single-screen-ui-shot-v3-2")
         main {
             if (inventory.batches().none { it.batch.id == batch.id }) inventory.addBatch("single-screen-ui-inbound", batch)
             shotIds.forEachIndexed { index, id ->
@@ -63,10 +66,12 @@ internal class SingleScreenWindowRun(private val test: Instrumentation) {
         shotIds.forEachIndexed { index, id ->
             val samples = (0..if (index == 0) 30 else 32).map { second ->
                 if (index == 0) ShotPoint(second * 1000L,
-                    if (second < 4) second * 20 else 90 - (second - 4), 30, second * 30, 9300, second * 120, 120, true)
+                    if (second < 4) second * 20 else 90 - (second - 4), 30, second * 30, 9300, second * 120, 120, true,
+                    beverageHundredthsGram = second * 95, beverageSource = BeverageWeightSource.CONFIRMED, beverageSegmentId = 0)
                 else ShotPoint(second * 1000L,
                     if (second < 5) second * 17 else 85 - (second - 5), 28, second * 28,
-                    9200 + minOf(second, 5) * 10, second * 110, 110, true)
+                    9200 + minOf(second, 5) * 10, second * 110, 110, true,
+                    beverageHundredthsGram = second * 85, beverageSource = BeverageWeightSource.CONFIRMED, beverageSegmentId = 0)
             }
             val existing = app.samples.load(id)
             if (existing.isEmpty()) app.samples.save(id, samples)
@@ -181,10 +186,10 @@ internal class SingleScreenWindowRun(private val test: Instrumentation) {
                     while (true) {
                         var loaded = false
                         main {
-                            val chart = activity.window.decorView.findViewWithTag<TwoCupChartView>("two-cup-chart")
-                            loaded = chart != null && chart.firstPoints.size >= 2 && chart.secondPoints.size >= 2 &&
+                            val chart = TwoCupComparisonPageChecks.chart(activity.window.decorView, ChartMetric.PRESSURE)
+                            loaded = chart.firstPoints.size >= 2 && chart.secondPoints.size >= 2 &&
                                 !activity.findViewById<ViewGroup>(android.R.id.content).isLayoutRequested && !chart.isLayoutRequested
-                            detail = chart?.let { "first=${it.firstPoints.size} second=${it.secondPoints.size} message=${it.comparisonMessage}" } ?: "chart missing"
+                            detail = "first=${chart.firstPoints.size} second=${chart.secondPoints.size} message=${chart.comparisonMessage}"
                         }
                         if (loaded) break
                         check(SystemClock.elapsedRealtime() < sampleDeadline) { "$name comparison samples timeout: $detail" }
@@ -214,16 +219,32 @@ internal class SingleScreenWindowRun(private val test: Instrumentation) {
                 main { SingleScreenPageChecks.verify(activity, expectedLegacyShot = expectedLegacyFixture(activity)) }
                 if (language == AppLanguage.CHINESE && activity is BrewComparisonActivity) {
                     val comparison = activity
-                    TwoCupComparisonPageChecks.run(test, comparison) { metric ->
+                    TwoCupComparisonPageChecks.run(test, comparison) { chart ->
                         awaitDraw(comparison)
+                        val metric = chart.metric
                         val evidence = File(directory, "comparison-metrics/$name/${metric.name.lowercase(java.util.Locale.ROOT)}")
                             .apply { check(mkdirs() || isDirectory) }
                         main {
-                            val chart = comparison.window.decorView.findViewWithTag<TwoCupChartView>("two-cup-chart")
-                            check(chart.metric == metric && chart.firstPoints.size >= 2 && chart.secondPoints.size >= 2)
+                            val paths = (0 until chart.visualEvidence.length()).map(chart.visualEvidence::getJSONObject)
+                                .filter { it.optString("operation") == "path" }
+                            check(paths.isNotEmpty() && paths.all { it.optString("metric") == metric.name } &&
+                                paths.map { it.getBoolean("reference") }.toSet() == setOf(false, true)) {
+                                "Expected only the two cups' $metric paths"
+                            }
+                            val legend = comparison.window.decorView
+                                .findViewWithTag<TextView>("comparison-source-legend-${metric.name}").text as Spanned
+                            val colors = legend.getSpans(0, legend.length, ForegroundColorSpan::class.java)
+                                .sortedBy(legend::getSpanStart)
+                                .map { it.foregroundColor }
+                            check(colors.size == 2 && colors[0] != colors[1]) { "Cup lines must remain distinguishable in $metric" }
+                            paths.forEach { path ->
+                                val isSecond = path.getBoolean("reference")
+                                check((path.optJSONArray("dashIntervalsPx") != null) == isSecond)
+                                check(Color.parseColor(path.getString("colorArgb")) == colors[if (isSecond) 1 else 0])
+                            }
                             TaskTypographyEvidence.capture(comparison, evidence)
                             File(evidence, "sources.txt").writeText(
-                                "fixture=distinct-v2 metric=$metric firstSamples=${chart.firstPoints.size} secondSamples=${chart.secondPoints.size} " +
+                                "fixture=distinct-v3 metric=$metric firstSamples=${chart.firstPoints.size} secondSamples=${chart.secondPoints.size} " +
                                     "firstEndMs=${chart.firstPoints.last().elapsedMs} secondEndMs=${chart.secondPoints.last().elapsedMs}\n")
                         }
                         val bitmap = requireNotNull(test.uiAutomation.takeScreenshot())
