@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="curve_parameters_basics">Basic parameters</string>
+    <string name="curve_parameters_category">Category: %1$s</string>
+    <string name="curve_parameters_factory_source">Legacy factory curve v3</string>
+    <string name="curve_parameters_temperature">Temperature %1$d °C</string>
+    <string name="curve_parameters_weight">Target cup weight %1$s</string>
+    <string name="curve_parameters_stages">Stage parameters</string>
+    <string name="curve_parameters_stage">Stage %1$d: %2$s · Stage water %3$s mL</string>
+    <string name="curve_parameters_raw_target">Raw target %1$d</string>
+    <string name="curve_parameters_advanced">Advanced settings</string>
+    <string name="curve_parameters_timing">Preinfusion %1$d s · First-stage duration setting %2$d s</string>
+    <string name="curve_parameters_compensation">Weight compensation %1$s g</string>
+    <string name="curve_parameters_end">End condition: %1$s</string>
+    <string name="curve_parameters_sample_proof">Start packet matches the captured sample byte for byte.</string>
+    <string name="curve_slot_named_unavailable">%1$s (unavailable)</string>
+</resources>

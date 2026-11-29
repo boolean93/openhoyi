@@ -1,6 +1,5 @@
 package io.openhoyi.mobile
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -19,7 +18,6 @@ class CurveActivity : ThemedActivity() {
     private lateinit var detailTitle: TextView
     private lateinit var previewMetrics: CurvePreviewMetrics
     private lateinit var detailCategory: TextView
-    private lateinit var details: TextView
     private lateinit var availability: TextView
     private lateinit var select: Button
     private lateinit var parameterShortcut: Button
@@ -62,7 +60,6 @@ class CurveActivity : ThemedActivity() {
     private var baseAvailabilityText = ""
     private lateinit var selectionDock: TaskActionDock
     private var detailBackCallback: android.window.OnBackInvokedCallback? = null
-    private val curveDetailsText by lazy { CurveDetailsText(this) }
     private val library get() = (application as MobileApplication).curves
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -368,8 +365,6 @@ class CurveActivity : ThemedActivity() {
         detailPane.addView(previewSpacer, LinearLayout.LayoutParams(-1, 0, 1f))
         stageCaption = HoyiUi.label(this, detailPane, getString(R.string.curve_stage_caption), 14, muted = true)
             .apply { productStyle.apply(this, TaskProductVisualStyle.auxiliary, true); setPadding(0, dp(8), 0, 0); visibility = View.GONE }
-        // Full metadata is retained, never truncated; the dedicated dialog owns its local scrolling.
-        details = productStyle.text("", TaskProductVisualStyle.body)
         val secondary = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         shareParameters = HoyiUi.button(this, secondary, getString(R.string.profiles_share)) {
             selected?.let { startActivity(Intent(this, CurveShareActivity::class.java).putExtra(CurveShareActivity.CURVE_ID, it.id)) }
@@ -386,25 +381,18 @@ class CurveActivity : ThemedActivity() {
         }
         assignPreset = HoyiUi.button(this, editing, getString(R.string.curve_assign_slot)) {
             val item = selected?.takeIf { PresetSlots.canAssign(it, library) } ?: return@button
-            AlertDialog.Builder(this).setTitle(getString(R.string.curve_choose_slot))
-                .setItems(PresetSlots.userFacing.map { getString(R.string.home_slot, PresetSlots.label(it)) }.toTypedArray()) { _, index ->
-                    if (library.find(item.id) != item || !PresetSlots.canAssign(item, library)) {
-                        Toast.makeText(this, R.string.curve_slot_unavailable, Toast.LENGTH_LONG).show()
-                        return@setItems
-                    }
-                    val slot = PresetSlots.userFacing.first + index
-                    getSharedPreferences("presets", MODE_PRIVATE).edit()
-                        .putString(PresetSlots.key(slot), PresetSlots.bind(item.id)).apply()
-                    lastAssignedCurveId = item.id
-                    lastAssignedSlot = slot
-                    updateAvailabilityFeedback()
-                    collection.requestLayout()
-                }.show()
+            val dialog = curveSlotAssignmentDialog(item, library) { slot ->
+                lastAssignedCurveId = item.id
+                lastAssignedSlot = slot
+                updateAvailabilityFeedback()
+                collection.requestLayout()
+            }
+            AppDialog.show(dialog.create())
         }.apply {
             isEnabled = false; visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6) }
         }
-        val parameterDetails = HoyiUi.button(this, secondary, getString(R.string.curve_detail_title)) { showParameterDetails() }
+        val parameterDetails = HoyiUi.button(this, secondary, getString(R.string.curve_plan_all_parameters)) { showParameterDetails() }
         directEdit = HoyiUi.button(this, detailToolbar, getString(R.string.profiles_edit)) { editDraft.performClick() }.apply {
             productStyle.button(this); HomeVisualIcon.buttonIcon(this, "edit"); visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(-2, -2)
@@ -583,7 +571,6 @@ class CurveActivity : ThemedActivity() {
         val canStart = library.canStart(item)
         detailTitle.text = item.name
         detailCategory.text = if (draft != null) getString(R.string.profiles_category) else CurveCategoryFilter.display(this, item.category)
-        details.text = if (draft != null) profileSummary(draft) else curveDetailsText.render(item, canStart)
         baseAvailabilityText = if (draft != null) profileExecutionSummary(draft) else if (canStart) getString(R.string.curve_verified) else getString(R.string.curve_unavailable)
         updateAvailabilityFeedback()
         val copyable = runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull()
@@ -686,9 +673,8 @@ class CurveActivity : ThemedActivity() {
 
     private fun showParameterDetails() {
         val item = selected ?: return
-        AlertDialog.Builder(this).setTitle(item.name)
-            .setMessage(item.name + "\n\n" + details.text.toString() + "\n\n" + availability.text.toString())
-            .setPositiveButton(android.R.string.ok, null).show()
+        val assignedSlot = lastAssignedSlot?.takeIf { lastAssignedCurveId == item.id }
+        AppDialog.show(curveParametersDialog(item, library, assignedSlot).create())
     }
 
     private fun refreshList() {
@@ -721,7 +707,6 @@ class CurveActivity : ThemedActivity() {
             detailCategory.visibility = View.VISIBLE
             detailCategory.text = getString(R.string.curve_detail_hint)
             previewMetrics.visibility = View.GONE
-            details.text = ""
             availability.visibility = View.GONE
             select.isEnabled = false
             select.visibility = View.GONE

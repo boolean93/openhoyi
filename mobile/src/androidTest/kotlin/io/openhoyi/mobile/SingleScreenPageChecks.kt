@@ -69,8 +69,8 @@ internal object SingleScreenPageChecks {
             }
             descend(content)
             // On the user's tall portrait tablet, routine tools must not sit below a local fold.
-            listOf(R.string.scale_timer_reset, R.string.scale_connect, R.string.scale_settings).forEach { id ->
-                val button = all.filterIsInstance<Button>().single { it.text.toString() == activity.getString(id) }
+            listOf("product/scale/timer/reset", "product/scale/connect", "product/scale/settings").forEach { tag ->
+                val button = all.filterIsInstance<Button>().single { it.tag == tag }
                 visibleFully(button)
                 LanguageUiLayoutChecks.textFits(button, "$fixture portrait scale tool")
             }

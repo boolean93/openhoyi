@@ -643,7 +643,7 @@
   "legacy_curve_subtitle": "Imported content is for browsing only and is not sent to the coffee machine",
   "legacy_curve_loading_initial": "Reading…",
   "legacy_curve_empty_title": "No legacy curves yet",
-  "legacy_curve_empty_message": "Export a curve file from the legacy app, then select Import above.",
+  "legacy_curve_empty_message": "Export a curve file from the legacy app, then import it here.",
   "legacy_curve_checking": "Validating legacy curve library…",
   "legacy_curve_loading": "Reading legacy curve library…",
   "legacy_curve_not_imported": "Not imported yet · Legacy curves are stored separately from native startable curves",

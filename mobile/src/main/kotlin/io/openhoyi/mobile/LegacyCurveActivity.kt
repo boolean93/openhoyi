@@ -4,11 +4,14 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
-import android.widget.FrameLayout
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
@@ -19,9 +22,12 @@ class LegacyCurveActivity : ThemedActivity() {
     private val style get() = visual.palette
     private data class RowViews(val title: TextView, val subtitle: TextView)
     private lateinit var count: TextView
+    private lateinit var toolbar: LinearLayout
+    private lateinit var importButton: Button
     private lateinit var adapter: ArrayAdapter<String>
     private lateinit var list: ListView
-    private lateinit var emptyState: LinearLayout
+    private lateinit var emptyState: ScrollView
+    private lateinit var emptyCard: LinearLayout
     private lateinit var emptyTitle: TextView
     private lateinit var emptyMessage: TextView
     private var bundle: LegacyCurveBundle? = null
@@ -50,7 +56,7 @@ class LegacyCurveActivity : ThemedActivity() {
         headerWords.addView(LegacyNaturalFlow(this, dp(16), dp(8)).apply {
             addView(headingText); addView(visual.readonly())
         })
-        val toolbar = object : LinearLayout(this) {
+        toolbar = object : LinearLayout(this) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val available = View.MeasureSpec.getSize(widthMeasureSpec)
                 getChildAt(0).measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
@@ -67,24 +73,22 @@ class LegacyCurveActivity : ThemedActivity() {
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }.apply {
-            gravity = android.view.Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
+            visibility = View.GONE
         }
         root.addView(toolbar, LinearLayout.LayoutParams(-1, -2))
         count = style.text(getString(R.string.legacy_curve_loading_initial), TaskProductVisualStyle.auxiliary, "legacy/curve/count", true)
         toolbar.addView(count, LinearLayout.LayoutParams(0, -2, 1f))
-        HoyiUi.button(this, toolbar, getString(R.string.curve_import_legacy)) {
-                @Suppress("DEPRECATION")
-                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_CURVES)
-        }.apply {
-            style.button(this, outline = true)
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { gravity = android.view.Gravity.END }
+        importButton = HoyiUi.button(this, toolbar, getString(R.string.curve_import_legacy)) {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_CURVES)
         }
-        collection = TaskCollectionLayout(this, .34f)
+        collection = TaskCollectionLayout(this, .34f).apply { visibility = View.GONE }
         root.addView(collection, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
         val back = style.button(HoyiUi.button(this, collection.detailBody, getString(R.string.curve_back)) { showList() })
-        val detailScroll = android.widget.ScrollView(this)
+        val detailScroll = ScrollView(this)
         collection.detailBody.addView(detailScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         detailContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -102,8 +106,6 @@ class LegacyCurveActivity : ThemedActivity() {
         }
         collection.detailRequested = savedInstanceState?.getBoolean("detailRequested") == true
         collection.browserBody.background = style.shape(style.surface, outline = true, radius = 16)
-        val content = FrameLayout(this)
-        collection.browserBody.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         list = ListView(this).apply { divider = android.graphics.drawable.ColorDrawable(style.border); dividerHeight = dp(1) }
         adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, mutableListOf()) {
             override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
@@ -138,16 +140,25 @@ class LegacyCurveActivity : ThemedActivity() {
             }
         }
         list.adapter = adapter
-        content.addView(list, FrameLayout.LayoutParams(-1, -1))
-        emptyState = LinearLayout(this).apply {
+        collection.browserBody.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        emptyState = ScrollView(this).apply { isFillViewport = true }
+        root.addView(emptyState, LinearLayout.LayoutParams(-1, 0, 1f))
+        val centered = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER
-            visibility = View.GONE
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        content.addView(emptyState, FrameLayout.LayoutParams(-1, -1))
-        val emptyCard = visual.panel(style.column()).also { emptyState.addView(it, LinearLayout.LayoutParams(-1, -2)) }
-        emptyTitle = style.text(getString(R.string.legacy_curve_empty_title), TaskProductVisualStyle.section).also { style.add(emptyCard, it) }
-        emptyMessage = style.text(getString(R.string.legacy_curve_empty_message), TaskProductVisualStyle.auxiliary, secondary = true).also { style.add(emptyCard, it, 8) }
+        emptyState.addView(centered)
+        emptyCard = visual.panel(style.column()).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        centered.addView(emptyCard, LinearLayout.LayoutParams(-2, -2))
+        emptyTitle = style.text(getString(R.string.legacy_curve_loading_initial), TaskProductVisualStyle.section).apply {
+            gravity = Gravity.CENTER
+        }.also { style.add(emptyCard, it) }
+        emptyMessage = style.text("", TaskProductVisualStyle.auxiliary, secondary = true).apply {
+            gravity = Gravity.CENTER
+            maxWidth = dp(400)
+        }.also { style.add(emptyCard, it, 8) }
+        importButton.visibility = View.GONE
         list.setOnItemClickListener { _, _, position, _ ->
             val curve = bundle?.curves?.getOrNull(position) ?: return@setOnItemClickListener
             rememberList()
@@ -158,6 +169,23 @@ class LegacyCurveActivity : ThemedActivity() {
         }
     }
 
+    private fun presentLibrary(populated: Boolean, ready: Boolean) {
+        toolbar.visibility = if (populated) View.VISIBLE else View.GONE
+        collection.visibility = if (populated) View.VISIBLE else View.GONE
+        list.visibility = collection.visibility
+        emptyState.visibility = if (populated) View.GONE else View.VISIBLE
+        val actions = if (populated) toolbar else emptyCard
+        if (importButton.parent !== actions) {
+            (importButton.parent as? ViewGroup)?.removeView(importButton)
+            actions.addView(importButton, LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = if (populated) Gravity.END else Gravity.CENTER_HORIZONTAL
+                topMargin = if (populated) 0 else dp(16)
+            })
+        }
+        style.button(importButton, primary = !populated, outline = populated)
+        importButton.visibility = if (ready || populated) View.VISIBLE else View.GONE
+        if (!populated) updateBack(false)
+    }
 
     private fun fingerprint(curve: LegacyCurve) = java.security.MessageDigest.getInstance("SHA-256")
         .digest(curve.rawJson.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
@@ -255,6 +283,10 @@ class LegacyCurveActivity : ThemedActivity() {
         if (requestCode != IMPORT_CURVES || resultCode != Activity.RESULT_OK) return
         val uri = data?.data ?: return
         count.text = getString(R.string.legacy_curve_checking)
+        if (emptyState.isShown) {
+            emptyTitle.text = count.text
+            emptyMessage.visibility = View.GONE
+        }
         Thread({
             val app = application as MobileApplication
             val result = runCatching {
@@ -281,8 +313,12 @@ class LegacyCurveActivity : ThemedActivity() {
         rememberList()
         val generation = ++refreshGeneration
         count.text = getString(R.string.legacy_curve_loading)
-        emptyState.visibility = View.GONE
-        list.visibility = View.GONE
+        val populated = !bundle?.curves.isNullOrEmpty()
+        if (!populated) {
+            emptyTitle.text = count.text
+            emptyMessage.visibility = View.GONE
+        }
+        presentLibrary(populated, ready = false)
         Thread({
             val result = runCatching { (application as MobileApplication).legacyCurves.load() }
             runOnUiThread {
@@ -302,12 +338,16 @@ class LegacyCurveActivity : ThemedActivity() {
                     selectedIndex = 0; selectedFingerprint = fingerprint(it)
                 }
                 showSelected()
-                emptyTitle.text = if (result.isFailure) getString(R.string.legacy_curve_failed) else getString(R.string.legacy_curve_empty_title)
-                emptyMessage.text = if (result.isFailure) getString(R.string.legacy_curve_failed_message)
-                    else getString(R.string.legacy_curve_empty_message)
-                emptyState.visibility = if (adapter.count == 0) View.VISIBLE else View.GONE
-                list.visibility = if (adapter.count == 0) View.GONE else View.VISIBLE
-                if (adapter.count > 0) list.post {
+                val populated = adapter.count > 0
+                if (!populated) {
+                    val failure = result.exceptionOrNull()
+                    emptyTitle.setText(if (failure == null) R.string.legacy_curve_empty_title else R.string.legacy_curve_failed)
+                    emptyMessage.text = if (failure == null) getString(R.string.legacy_curve_empty_message)
+                    else getString(R.string.legacy_curve_failed_message) + "\n" + (failure.message ?: failure.javaClass.simpleName)
+                    emptyMessage.visibility = View.VISIBLE
+                }
+                presentLibrary(populated, ready = true)
+                if (populated) list.post {
                     if (!isFinishing && !isDestroyed && generation == refreshGeneration)
                         listState?.let { list.onRestoreInstanceState(it) }
                 }

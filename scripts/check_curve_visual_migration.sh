@@ -474,7 +474,11 @@ def require_library_special(folder):
     for index,row in enumerate(chooser['visibleRows']):
         assert row['adapterPosition']==index and row['adapterText']==chooser['choices'][index]
         assert whole(row['child']) and whole(row['label'])
-        assert row['label']['textLineBoxes'][0]['text']==chooser['choices'][index]
+        label,=row['label']['textLineBoxes']
+        lines=row['layoutLines']
+        assert label['text']==chooser['choices'][index] and len(lines)==label['lineCount']>0
+        assert all(line['ellipsisCount']==0 for line in lines)
+        assert ''.join(line['text'] for line in lines)==chooser['choices'][index]
     assert [step['slot'] for step in preset['steps']]==[1,2,3,4]
     assert {path.name for path in (scope/'preset-eligibility-and-slots').glob('slot-*-transition.json')}=={
         f'slot-{slot}-transition.json' for slot in range(1,5)}

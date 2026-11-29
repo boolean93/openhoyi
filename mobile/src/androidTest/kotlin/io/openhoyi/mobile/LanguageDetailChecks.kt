@@ -116,6 +116,29 @@ internal class LanguageDetailChecks(private val test: Instrumentation) {
         }
         failure?.let { throw it }
     }
+    private fun verifyParameterDialog(activity: MainActivity) {
+        lateinit var dialog: android.app.AlertDialog
+        onMain {
+            val parameter = value(activity, "parameterShortcut") as Button
+            check(parameter.isShown && parameter.isEnabled && parameter.performClick())
+            dialog = (value(activity, "transientDialogs") as List<*>).last() as android.app.AlertDialog
+        }
+        try {
+            test.waitForIdleSync()
+            onMain {
+                val message = requireNotNull(dialog.findViewById<TextView>(android.R.id.message))
+                check(dialog.isShowing && message.isShown && message.layout != null)
+                val lines = message.text.lineSequence().toList()
+                val english = activity.resources.configuration.locales[0].language == "en"
+                check(lines.first() == if (english) "Basic parameters" else "基础参数")
+                check(lines.any { it == if (english) "Stage parameters" else "分段参数" })
+                check(lines.any { it == if (english) "Advanced settings" else "高级设置" })
+            }
+        } finally {
+            onMain { dialog.dismiss() }
+            test.waitForIdleSync()
+        }
+    }
     fun curves(activity: MainActivity, fixture: String, checkLayout: (String) -> Unit) {
         check(BuildConfig.MOCK_MODE && activity.packageName == "io.openhoyi.mobile.mock")
         val library = (activity.application as MobileApplication).curves
@@ -134,12 +157,10 @@ internal class LanguageDetailChecks(private val test: Instrumentation) {
             test.waitForIdleSync()
             checkLayout("$fixture detail=$kind")
             captureFailure(activity, "$fixture detail=$kind") { onMain {
-                val details = value(activity, "details") as TextView
                 val availability = value(activity, "availability") as TextView
                 val select = value(activity, "select") as Button
                 val scroll = value(activity, "detailScroll") as ScrollView
                 val allowed = library.canStart(item)
-                check(details.text.toString() == display.render(item, allowed))
                 check(availability.text.toString() == activity.getString(if (allowed) R.string.curve_verified else R.string.curve_unavailable))
                 check(select.isEnabled == allowed && select.text.toString() == activity.getString(if (allowed) R.string.curve_use else R.string.curve_cannot_start))
                 val plan = value(activity, "recipePlan") as CurveRecipePlanView
@@ -213,6 +234,9 @@ internal class LanguageDetailChecks(private val test: Instrumentation) {
                 captureFailure(activity, "$fixture detail=$kind successfulWindow") {
                     captureSuccessfulFooterWindow(activity, fixture, kind)
                 }
+            }
+            if (kind == "longFactory") {
+                captureFailure(activity, "$fixture parameter dialog") { verifyParameterDialog(activity) }
             }
         }
     }

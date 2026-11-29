@@ -1331,9 +1331,18 @@ internal class ScaleVisualMigrationChecks(private val test: Instrumentation) {
         scope.advance(134601)
         state("expired-10001") {check(scope.ownerService.scaleTrendAt(134601).isEmpty())}
         scope.offer(DeviceState.READY,null)
-        state("ready-null") {check(scope.ownerService.snapshot.scaleState==DeviceState.READY && (field(activity,"weight") as TextView).text.toString()=="—")}
+        state("ready-null") {
+            check(scope.ownerService.snapshot.scaleState == DeviceState.READY && (field(activity, "weight") as TextView).text.toString() == "—")
+            check((field(activity, "freshness") as TextView).text.toString() == activity.getString(R.string.scale_stale))
+            check((field(activity, "deviceStatus") as TextView).text.toString() == activity.getString(R.string.home_connected))
+            check((field(activity, "connectionButton") as Button).text.toString() == activity.getString(R.string.scale_connection_manager))
+        }
         scope.offer(DeviceState.DISCONNECTED,null)
-        state("disconnected") {check((field(activity,"freshness") as TextView).text.toString()==activity.getString(R.string.scale_disconnected))}
+        state("disconnected") {
+            check((field(activity, "freshness") as TextView).text.toString() == activity.getString(R.string.scale_disconnected))
+            check((field(activity, "deviceStatus") as TextView).text.toString() == activity.getString(R.string.device_state_disconnected))
+            check((field(activity, "connectionButton") as Button).text.toString() == activity.getString(R.string.scale_connect))
+        }
         scope.advance(135000);scope.offer(DeviceState.READY,sample(135000,-125,evidence=io.openhoyi.protocol.ScaleEvidence.OFFLINE_CANDIDATE))
         state("negative-offline") {check((field(activity,"weight") as TextView).text.toString()=="-1.25")}
         scope.advance(135100);scope.offer(DeviceState.READY,sample(135100,100,evidence=io.openhoyi.protocol.ScaleEvidence.OFFLINE_CANDIDATE))

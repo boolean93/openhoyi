@@ -5,11 +5,15 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import org.json.JSONObject
-import org.json.JSONArray
 import android.widget.TextView
+import io.openhoyi.session.DeviceState
+import io.openhoyi.session.StandaloneTare
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
 
 /** Explicit M6 input. Public type only so ScaleOwner's protected optional argument stays source-compatible. */
 class ScaleVisualStyle internal constructor(context: Context) {
@@ -18,24 +22,38 @@ class ScaleVisualStyle internal constructor(context: Context) {
     internal val narrowReading = TaskProductVisualStyle.Type(48, 700, 72)
     internal val unit = TaskProductVisualStyle.Type(22, 400, 34)
     internal val warning = ExtractionHistoryVisualStyle(context)
-    internal fun page(activity: ThemedActivity, title: Int, subtitle: Int): LinearLayout {
-        val body = palette.page(activity, activity.getString(title), activity.getString(subtitle))
-        decorate(activity,body,subtitle)
-        return body
+    internal fun page(activity: ThemedActivity, title: Int, subtitle: Int): LinearLayout =
+        palette.page(activity, activity.getString(title), activity.getString(subtitle))
+    internal fun fragmentPage(activity: ThemedActivity, title: Int, subtitle: Int): Pair<LinearLayout, LinearLayout> =
+        palette.fragmentPage(activity, activity.getString(title), activity.getString(subtitle))
+}
+
+/** Connection and readout freshness are separate: a connected scale can have stale weight. */
+internal fun presentScaleConnection(status: TextView, action: Button, state: DeviceState, secondaryHundredthsGram: Int?) {
+    val connected = state == DeviceState.READY
+    val context = status.context
+    val connection = context.getString(if (connected) R.string.home_connected else DeviceStatusText.resource(state))
+    val detail = secondaryHundredthsGram?.let {
+        context.getString(R.string.scale_secondary_value, String.format(Locale.getDefault(), "%.2f", it / 100.0))
     }
-    internal fun fragmentPage(activity: ThemedActivity, title: Int, subtitle: Int): Pair<LinearLayout,LinearLayout> {
-        val (root,body)=palette.fragmentPage(activity,activity.getString(title),activity.getString(subtitle))
-        decorate(activity,body,subtitle)
-        return root to body
+    val value = if (detail == null) connection else "$connection\n$detail"
+    if (status.text.toString() != value) status.text = value
+    val label = context.getString(if (connected || TaskShellDeviceStatus.connecting(state))
+        R.string.scale_connection_manager else R.string.scale_connect)
+    if (action.text.toString() != label) action.text = label
+}
+
+internal fun TextView.presentScaleTareStatus(state: StandaloneTare.State?, unsupported: Boolean) {
+    val resource = when (state) {
+        StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO -> R.string.scale_tare_waiting
+        StandaloneTare.State.CONFIRMED -> R.string.scale_tare_confirmed
+        StandaloneTare.State.FAILED -> R.string.scale_tare_failed
+        StandaloneTare.State.UNKNOWN -> R.string.scale_tare_unknown
+        else -> if (unsupported) R.string.scale_tare_unsupported else null
     }
-    private fun decorate(activity:ThemedActivity,body:LinearLayout,subtitle:Int) {
-        val header = (body.tag as BeanPageRegions).header
-        val words = (0 until header.childCount).map(header::getChildAt).filterIsInstance<LinearLayout>().first()
-        val explanation=activity.getString(subtitle)+(if(BuildConfig.MOCK_MODE) " · "+activity.getString(R.string.scale_mock_notice) else "")
-        words.addView(palette.text(explanation, TaskProductVisualStyle.auxiliary, secondary = true),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = palette.dp(8) })
-        (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = palette.dp(16)
-    }
+    val value = resource?.let(context::getString).orEmpty()
+    if (text.toString() != value) text = value
+    visibility = if (resource == null) View.GONE else View.VISIBLE
 }
 
 /** Same reading objects and baseline group; only an overflowing natural budget requests inline. */

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="curve_parameters_basics">基础参数</string>
+    <string name="curve_parameters_category">类别：%1$s</string>
+    <string name="curve_parameters_factory_source">旧版工厂曲线 v3</string>
+    <string name="curve_parameters_temperature">温度 %1$d °C</string>
+    <string name="curve_parameters_weight">目标杯重 %1$s</string>
+    <string name="curve_parameters_stages">分段参数</string>
+    <string name="curve_parameters_stage">第 %1$d 段：%2$s · 本段水量 %3$s mL</string>
+    <string name="curve_parameters_raw_target">目标原始值 %1$d</string>
+    <string name="curve_parameters_advanced">高级设置</string>
+    <string name="curve_parameters_timing">闷蒸 %1$d 秒 · 首段时长设置 %2$d 秒</string>
+    <string name="curve_parameters_compensation">重量补偿 %1$s g</string>
+    <string name="curve_parameters_end">结束条件：%1$s</string>
+    <string name="curve_parameters_sample_proof">启动报文与采集样本逐字节一致。</string>
+    <string name="curve_slot_named_unavailable">%1$s（不可用）</string>
+</resources>

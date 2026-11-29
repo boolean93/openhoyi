@@ -35,7 +35,7 @@
     <string name="scale_connection_state">连接状态：%1$s</string>
     <string name="scale_owner_required">请先在连接管理中授权蓝牙并启用蓝牙</string>
     <string name="scale_owner_failed">蓝牙会话尚未启动，请打开连接管理</string>
-    <string name="scale_connection_manager">打开连接管理</string>
+    <string name="scale_connection_manager">管理连接</string>
     <string name="scale_offline_evidence">Felicita 与 DiFluid 可按协议联动目标液重，待实机验收；其余实验协议不开放目标联动。旧 Felicita 绑定保持只读，重新选择可启用去皮与目标联动。以上协议均不开放自动去皮或称豆采集。</string>
     <string name="scale_documented_live">已有协议依据，待实机验收；无目标重量联动或称豆采集</string>
     <string name="scale_capability_documented">已有协议依据，待实机验收</string>
@@ -69,7 +69,7 @@
     <string name="scale_current_weight">当前重量</string>
     <string name="scale_device_section">设备</string>
     <string name="scale_device_battery_label">电量</string>
-    <string name="scale_device_status_label">数据状态</string>
+    <string name="scale_device_status_label">连接状态</string>
     <string name="scale_battery_value">%1$d%%</string>
     <string name="scale_display_precision">显示精度</string>
     <string name="scale_precision_short">显示到 0.1 g</string>
