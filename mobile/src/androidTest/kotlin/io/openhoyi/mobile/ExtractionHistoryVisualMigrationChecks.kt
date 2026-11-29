@@ -2417,8 +2417,12 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                 chooserIdentity();check(focusedJournalDialog(activity)===dialog)
                 list=nodes(decor).filterIsInstance<ListView>().single()
                 check(list.count==eligible.size+1 && index in 0 until list.count)
-                val labels=listOf(activity.getString(R.string.reference_off))+eligible.map {
-                    (activity as ThemedActivity).journalDate(it.observation.startedAtMs) }
+                val host = activity as ThemedActivity
+                val labels = listOf(host.getString(R.string.reference_off)) + eligible.map { entry ->
+                    val shot = entry.observation
+                    host.journalDate(shot.startedAtMs) + "\n" + host.historyCupReadings(shot)
+                }
+                check(labels.drop(1).all { it.contains(host.getString(R.string.history_end_scale)) })
                 check((0 until list.count).map {list.adapter.getItem(it).toString()}==labels)
                 route.put("itemLabels",JSONArray(labels)).put("offLabel",labels.first())
                 check(list.adapter.isEnabled(index));list.setSelection(index)
@@ -2981,7 +2985,12 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                 }
                 if(expected.isNotEmpty()) {
                     val timeTicks=operations.filter {it.optString("operation")=="text" && it.optString("role")=="time-tick"}
-                    val timeEnd=requireNotNull(operations.firstOrNull {it.optString("operation")=="plot"}).getLong("projectionTimeEndMs")
+                    val projection=requireNotNull(operations.firstOrNull {it.optString("operation")=="plot"})
+                    val timeEnd=projection.getLong("projectionTimeEndMs")
+                    check(timeEnd==FourMetricChartProjection.build(expected,emptyList()).timeEndMs) {
+                        "Standalone history must use the same complete recorded time axis as its preview"
+                    }
+                    check(projection.getLong("observedThroughMs")==expected.last().elapsedMs)
                     val endLabel=String.format(java.util.Locale.ROOT,"%.1f s",ChartAxisScale.timeAxis(timeEnd,roundUp=false).endMs/1000.0)
                     check(timeTicks.size>=2 && timeTicks.any {it.getString("text")=="0"} &&
                         timeTicks.any {it.getString("text")==endLabel}) { "History C requires real start/end time labels with seconds unit" }

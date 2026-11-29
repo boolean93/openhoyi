@@ -6,4 +6,7 @@
     <string name="task_extraction_temperature">Machine temp %1$s °C</string>
     <string name="task_extraction_supporting">Cup and tools</string>
     <string name="task_extraction_flow">Cup flow (estimated) %1$s g/s</string>
+    <string name="extraction_review_preheat_block">Cannot start\nView preheat notice</string>
+    <string name="extraction_review_machine_block">Cannot start\nView machine notice</string>
+    <string name="extraction_cafe_configuration">Operating mode: Café</string>
 </resources>

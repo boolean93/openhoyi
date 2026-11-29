@@ -11,6 +11,10 @@ internal object DeviceStatusText {
 
     fun label(context: Context, state: DeviceState): String = context.getString(resource(state))
 
+    /** Link state does not imply that the machine is allowed to start another cup. */
+    fun connectionLabel(context: Context, state: DeviceState): String =
+        if (state == DeviceState.READY) context.getString(R.string.home_connected) else label(context, state)
+
     /** Coffee status line; the failure reason only changes display text, never control eligibility. */
     fun coffeeLabel(context: Context, state: DeviceState, failure: CoffeeSessionFailure?): String =
         context.getString(coffeeResource(state, failure))

@@ -8,10 +8,16 @@ import android.text.TextWatcher
 import android.view.View
 import android.view.WindowInsets
 import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
 
 /** Library browsing and selection are local only; no BLE command is sent here. */
 class CurveActivity : ThemedActivity() {
     private val libraryDialogs = CurveLibraryDialogState()
+    private var revealSavedCurve: (String) -> Unit = {}
+    private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK)
+            result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID)?.let(revealSavedCurve)
+    }
     private data class RowViews(val title: TextView, val subtitle: TextView, val preview: CurveStageView)
     private lateinit var productStyle: TaskProductVisualStyle
     private lateinit var detailIdentity: LinearLayout
@@ -162,7 +168,7 @@ class CurveActivity : ThemedActivity() {
         val customAvailable = (application as MobileApplication).customCurvesResult.isSuccess
         val creation = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val newCurve = HoyiUi.button(this, pageHeader, getString(R.string.profiles_new)) {
-            startActivity(Intent(this, CurveEditorActivity::class.java))
+            editor.launch(Intent(this, CurveEditorActivity::class.java))
         }.apply {
             isEnabled = customAvailable; productStyle.button(this); HomeVisualIcon.buttonIcon(this, "new"); maxWidth = dp(200)
             tag = "product/curve-library/new"
@@ -376,7 +382,7 @@ class CurveActivity : ThemedActivity() {
         }
         val editing = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         editDraft = HoyiUi.button(this, secondary, getString(R.string.profiles_edit_copy)) {
-            selected?.let { startActivity(Intent(this, CurveEditorActivity::class.java).putExtra(CurveEditorActivity.CURVE_ID, it.id)) }
+            selected?.let { editor.launch(Intent(this, CurveEditorActivity::class.java).putExtra(CurveEditorActivity.CURVE_ID, it.id)) }
         }.apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6); topMargin = dp(6) }
@@ -458,6 +464,17 @@ class CurveActivity : ThemedActivity() {
             val detailRequested = savedInstanceState?.getBoolean("detailRequested",
                 savedInstanceState.getBoolean("detailVisible")) == true
             renderPreview(item, detailRequested || libraryDialogs.hasRestoreFor(item), resetDetailScroll = true)
+        }
+        revealSavedCurve = reveal@{ id ->
+            val item = library.find(id)?.takeIf { it.customDocument != null } ?: return@reveal
+            val (visibleCategory, visibleQuery) = CurveSearch.filtersToReveal(item, category, search.text.toString())
+            category = visibleCategory
+            updateFilterChips()
+            if (search.text.toString() != visibleQuery) search.setText(visibleQuery) else refreshList()
+            show(item)
+            val position = visibleItems.indexOf(item)
+            if (position >= 0 && position !in curveList.firstVisiblePosition..curveList.lastVisiblePosition)
+                curveList.setSelection(position)
         }
     }
 

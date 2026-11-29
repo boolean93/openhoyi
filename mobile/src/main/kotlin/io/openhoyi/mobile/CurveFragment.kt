@@ -1,5 +1,6 @@
 package io.openhoyi.mobile
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
@@ -8,10 +9,16 @@ import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
 
 /** Browsing stays local; machine-recipe writes require a separate explicit confirmation. */
 class CurveFragment : androidx.fragment.app.Fragment() {
     private val libraryDialogs = CurveLibraryDialogState()
+    private var revealSavedCurve: (String) -> Unit = {}
+    private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK)
+            result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID)?.let(revealSavedCurve)
+    }
     private val transientDialogs = mutableListOf<AlertDialog>()
     private fun showTransient(builder: AlertDialog.Builder) {
         transientDialogs += AppDialog.show(builder.create())
@@ -232,7 +239,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val customAvailable = (application as MobileApplication).customCurvesResult.isSuccess
         val creation = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
         val newCurve = HoyiUi.button(host, searchActions, getString(R.string.curve_new_short)) {
-            startActivity(Intent(host, CurveEditorActivity::class.java))
+            editor.launch(Intent(host, CurveEditorActivity::class.java))
         }.apply {
             isEnabled = customAvailable; iconOnly(this, "new", getString(R.string.profiles_new))
             tag = "product/curve-library/new"
@@ -355,7 +362,9 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 views.title.tag = "product/curve-library/list/${item.id}/name"
                 views.subtitle.tag = "product/curve-library/list/${item.id}/summary"
                 val preview = CurveStageParameters.preview(item)
-                views.subtitle.text = getString(previewModeLabel(preview))
+                val mode = getString(previewModeLabel(preview))
+                views.subtitle.text = if (item.customDocument == null) mode else
+                    getString(R.string.curve_row_summary, getString(R.string.profiles_category), mode)
                 views.preview.preview = preview
                 views.preview.scale = sharedSparklineScale
                 row.contentDescription = item.name + " · " + views.subtitle.text + " · " +
@@ -498,7 +507,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6) }
         }
         editDraft = HoyiUi.button(host, secondary, getString(R.string.profiles_edit_copy)) {
-            selected?.let { startActivity(Intent(host, CurveEditorActivity::class.java).putExtra(CurveEditorActivity.CURVE_ID, it.id)) }
+            selected?.let { editor.launch(Intent(host, CurveEditorActivity::class.java).putExtra(CurveEditorActivity.CURVE_ID, it.id)) }
         }.apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6); topMargin = dp(6) }
@@ -620,6 +629,17 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 savedInstanceState.getBoolean("detailVisible")) == true
             renderPreview(item, detailRequested || libraryDialogs.hasRestoreFor(item), resetDetailScroll = true)
         }
+        revealSavedCurve = reveal@{ id ->
+            val item = library.find(id)?.takeIf { it.customDocument != null } ?: return@reveal
+            val (visibleCategory, visibleQuery) = CurveSearch.filtersToReveal(item, category, search.text.toString())
+            category = visibleCategory
+            updateFilterChips()
+            if (search.text.toString() != visibleQuery) search.setText(visibleQuery) else refreshList()
+            show(item)
+            val position = visibleItems.indexOf(item)
+            if (position >= 0 && position !in curveList.firstVisiblePosition..curveList.lastVisiblePosition)
+                curveList.setSelection(position)
+        }
         // The collection already reads IME insets during resize; apply chrome changes after measure.
         collection.onImeVisibilityChanged = { visible ->
             val controlVisibility = if (visible) View.GONE else View.VISIBLE
@@ -659,6 +679,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     }
 
     override fun onDestroyView() {
+        revealSavedCurve = {}
         libraryDialogs.clear()
         super.onDestroyView()
     }

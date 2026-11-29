@@ -276,7 +276,7 @@ class HistoryCupPicker : DialogFragment() {
     }
 }
 
-private fun ThemedActivity.historyCupReadings(shot: BrewJournal.Observation): String {
+internal fun ThemedActivity.historyCupReadings(shot: BrewJournal.Observation): String {
     val timing = getString(if (shot.machineTimingInterrupted == true)
         R.string.history_pre_interruption_duration else R.string.history_duration)
     val duration = shot.observedMachineElapsedSeconds?.let { getString(R.string.history_duration_value, it.toString()) } ?: "—"

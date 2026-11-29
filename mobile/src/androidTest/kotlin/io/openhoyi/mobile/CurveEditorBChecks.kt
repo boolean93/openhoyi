@@ -149,18 +149,52 @@ internal class CurveEditorBChecks(private val test: Instrumentation) {
             check(store.find(originalDoc.id) == newer && store.list().size == original.size + 1)
 
             val factory = app.curves.items.first { it.factoryCurve != null }
-            val copyEditor = start(factory.id)
+            val page = MainPageTestHost.launch(test, TaskDestination.CURVES, timeoutMs = 15000)
+            val libraryHost = page.activity.also { opened += it }
+            val fragment = page.active("root:CURVES") as CurveFragment
+            val search = page.viewField<EditText>(fragment, "search")
+            val list = page.viewField<android.widget.ListView>(fragment, "curveList")
+            main { search.setText(factory.id) }
+            await("factory-only result") { list.adapter.count == 1 && list.getChildAt(0)?.isShown == true }
+            main { check(list.performItemClick(list.getChildAt(0), 0, list.adapter.getItemId(0))) }
+            val monitor = test.addMonitor(CurveEditorActivity::class.java.name, null, false)
+            val copyEditor = try {
+                main { check(page.viewField<View>(fragment, "directEdit").performClick()) }
+                checkNotNull(monitor.waitForActivityWithTimeout(10000) as? CurveEditorActivity).also { opened += it }
+            } finally { test.removeMonitor(monitor) }
             main {
                 check((tag(copyEditor, "save") as TextView).text == copyEditor.getString(R.string.manual_curve_save_copy))
-                field(copyEditor, "name").setText("Editor B new copy")
+                field(copyEditor, "temperature").setText("94")
                 tag(copyEditor, "save").performClick(); tag(copyEditor, "save").performClick()
             }
             await("factory copy saved") { copyEditor.isDestroyed }
             val copies = store.list().filter { it.id !in ids && original.none { old -> old.id == it.id } }
-            check(copies.size == 1 && copies.single().id != factory.id); ids += copies.single().id
+            val copy = copies.single().also { ids += it.id }
+            check(copy.id != factory.id && copy.name == factory.name && copy.temperatureC == 94)
+            await("same-name saved copy is open in the library") {
+                val selectedItem = CurveFragment::class.java.getDeclaredField("selected")
+                    .apply { isAccessible = true }.get(fragment) as? CurveLibraryItem
+                libraryHost.hasWindowFocus() && selectedItem?.id == copy.id && search.text.isEmpty() &&
+                    root(libraryHost).findViewWithTag<TextView>("product/curve-library/summary/0/number")?.text.toString() == "94"
+            }
             check(app.curves.find(factory.id) == factory && store.find(originalDoc.id) == newer)
-            val cancel = start(originalDoc.id)
-            main { field(cancel, "name").setText("Cancelled change"); tag(cancel, "cancel").performClick() }
+            val cancel = start(originalDoc.id) as CurveEditorActivity
+            val discardField = CurveEditorActivity::class.java.getDeclaredField("discardDialog").apply { isAccessible = true }
+            fun discardPrompt() = discardField.get(cancel) as? android.app.AlertDialog
+            main {
+                field(cancel, "name").setText("Cancelled change")
+                field(cancel, "compensation").setText("-")
+                cancel.onBackPressedDispatcher.onBackPressed()
+            }
+            await("unsaved back confirmation") { discardPrompt()?.isShowing == true && !cancel.isFinishing }
+            main { check(requireNotNull(discardPrompt()).getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()) }
+            await("continue editing retains partial input") {
+                cancel.hasWindowFocus() && field(cancel, "name").text.toString() == "Cancelled change" &&
+                    field(cancel, "compensation").text.toString() == "-"
+            }
+            main { check(tag(cancel, "cancel").performClick()) }
+            await("unsaved cancel confirmation") { discardPrompt()?.isShowing == true }
+            main { check(requireNotNull(discardPrompt()).getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick()) }
             await("cancelled") { cancel.isDestroyed }
             check(store.find(originalDoc.id) == newer)
             check(store.list().filter { it.id !in ids } == original)

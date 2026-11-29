@@ -562,6 +562,24 @@ class FourMetricChartProjectionTest {
             history.series(ChartMetric.PRESSURE).range.high >= 9f)
     }
 
+    @Test fun standaloneHistoryUsesRecordedTimeWithoutChangingItsMetricProjection() {
+        val points = listOf(point(0, pressure = 10, weight = 100), point(1_500, pressure = 14, weight = 104))
+        val preview = FourMetricChartProjection.build(points, emptyList())
+        val live = FourMetricChartProjection.build(points, emptyList(), liveFlow = true)
+        val fixed = FourMetricChartProjection.build(points, emptyList(), liveFlow = true,
+            fixedLiveAxes = true, fixedInitialTimeSeconds = 30)
+        val detail = FourMetricChartProjection.build(points, emptyList(), liveFlow = true, recordedTimeAxis = true)
+        val fixedDetail = FourMetricChartProjection.build(points, emptyList(), liveFlow = true,
+            fixedLiveAxes = true, fixedInitialTimeSeconds = 30, recordedTimeAxis = true)
+
+        assertEquals(1_500L, detail.observedThroughMs)
+        assertEquals(2_000L, preview.timeEndMs)
+        assertEquals(live.copy(timeEndMs = preview.timeEndMs), detail)
+        assertEquals(fixed.copy(timeEndMs = preview.timeEndMs), fixedDetail)
+        assertEquals(10_000L, live.timeEndMs)
+        assertEquals(30_000L, fixed.timeEndMs)
+    }
+
     @Test fun liveTimeAxisStartsAtTenSecondsThenFollowsTheObservedDuration() {
         fun window(ms: Long): Pair<Long, Long> {
             val data = FourMetricChartProjection.build(listOf(point(ms)), emptyList(), liveFlow = true)
