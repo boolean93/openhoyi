@@ -56,6 +56,43 @@ class ShotTimingEvidenceTest {
         series.finish()
         assertNull(series.observedMachineElapsedSeconds)
     }
+
+    @Test fun committedPassiveCupKeepsItsQualificationFrameWhenLatestTimerResets() {
+        val series = ShotSeries()
+        series.begin("provisional", 0, "manual", passive = true)
+        series.machine(frame(2), 0, null, null)
+        series.machine(frame(20), 18_000, null, null)
+        series.rebind("cup")
+        series.machine(frame(3), 19_000, null, null)
+
+        assertEquals(3, series.observedMachineElapsedSeconds)
+        assertEquals(ShotTimingEvidence("cup", 20, 19_000, true), series.timingEvidence(false))
+    }
+
+    @Test fun committedPassiveCupKeepsLatestQualifiedTimerBeforeTheReset() {
+        val series = ShotSeries()
+        series.begin("provisional", 0, "manual", passive = true)
+        series.machine(frame(0), 0, null, null)
+        series.machine(frame(12), 12_000, null, null)
+        series.rebind("cup")
+        series.machine(frame(20), 20_000, null, null)
+        assertEquals(ShotTimingEvidence("cup", 20, 20_000, false), series.timingEvidence(false))
+        series.machine(frame(3), 21_000, null, null)
+
+        assertEquals(ShotTimingEvidence("cup", 20, 21_000, true), series.timingEvidence(false))
+    }
+
+    @Test fun newerShortTimerStaysShortWithoutQualifiedMachineSeconds() {
+        val series = ShotSeries()
+        series.begin("provisional", 0, "manual", passive = true)
+        series.machine(frame(0), 0, null, null)
+        series.machine(frame(0), 12_000, null, null)
+        series.rebind("cup")
+        series.machine(frame(3), 15_000, null, null)
+
+        assertEquals(ShotTimingEvidence("cup", 3, 15_000, false), series.timingEvidence(false))
+    }
+
     @Test fun wallClockJumpCannotChangeObservedMachineTime() {
         val disk = Disk()
         var wall = 1_000_000L

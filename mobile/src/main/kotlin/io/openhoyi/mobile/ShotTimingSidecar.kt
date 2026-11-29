@@ -44,13 +44,13 @@ internal object ShotTimingSidecar {
 }
 
 /** Read-only consumers never initialize or recover the mutable application stores. */
-internal fun readPersistedShotTimingEvidence(context: android.content.Context) = runCatching {
+internal fun readPersistedShotTimingEvidence(context: android.content.Context): Map<ShotTimingSidecar.Identity, ShotTimingSidecar.Evidence> {
     val application = context.applicationContext
     val raw = if (application is MobileApplication) application.shotHistoryStorage.readTiming()
         else context.getSharedPreferences("shot_history", android.content.Context.MODE_PRIVATE)
             .getString(ShotTimingSidecar.KEY, null)
-    ShotTimingSidecar.decode(raw)
-}.getOrDefault(emptyMap())
+    return ShotTimingSidecar.decode(raw)
+}
 
 /**
  * SharedPreferences may publish a failed commit into its own process memory. Keep

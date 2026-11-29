@@ -37,24 +37,29 @@ internal class BrewJournal(private val storage: Storage,
     // A never-released transitional build may have written inline evidence. Convert
     // only once the History migration has committed matching external evidence.
     private var inlineEvidence = emptyList<Observation>()
-    private var records: LinkedHashMap<String, Entry> = storage.read()?.let { value ->
-        decode(value).also { rows ->
-            inlineEvidence = rows.values.map { it.observation }.filter { it.machineTimingInterrupted != null }
-            val evidence = timingEvidence()
-            rows.replaceAll { _, entry -> entry.copy(observation = overlayTiming(entry.observation, evidence)) }
-        }
-    } ?: linkedMapOf()
+    private val canClassifyRinses: Boolean
+    private var records: LinkedHashMap<String, Entry>
 
     init {
+        val evidence = runCatching(timingEvidence)
+        canClassifyRinses = evidence.isSuccess
+        val known = evidence.getOrDefault(emptyMap())
+        records = storage.read()?.let(::decode) ?: linkedMapOf()
+        inlineEvidence = records.values.map { it.observation }.filter { it.machineTimingInterrupted != null }
+        records.replaceAll { _, entry -> entry.copy(observation = overlayTiming(entry.observation, known)) }
         // A prior process's unresolved observation does not prove a current running or ended machine.
         val recovered = LinkedHashMap(records)
         records.forEach { (id, entry) ->
             if (entry.observation.status in setOf("STARTING", "RUNNING", "STOP_REQUESTED"))
                 recovered[id] = entry.copy(observation = entry.observation.copy(status = "UNKNOWN"))
         }
-        if (recovered != records) {
-            if (inlineEvidenceCanMigrate()) commit(recovered)
-            else records = recovered // Read-only fallback; retain the original document.
+        val recoveredStatuses = recovered != records
+        val cleaned = LinkedHashMap(recovered)
+        val removedRinses = cleaned.values.removeAll(::canRemoveRinse)
+        if (recoveredStatuses || removedRinses) when {
+            !inlineEvidenceCanMigrate() -> records = recovered // Keep the original document until inline evidence is durable.
+            recoveredStatuses -> commit(cleaned)
+            else -> runCatching { commit(cleaned) } // Rinse-only cleanup must not break a safe read.
         }
     }
 
@@ -65,8 +70,9 @@ internal class BrewJournal(private val storage: Storage,
         previous?.let { sameIdentity(it.observation, value) }
         val entry = Entry(previous?.let { mergeInterruption(value, it.observation, value) } ?: value,
             previous?.notes ?: Notes())
-        if (entry == previous) return
-        commit(LinkedHashMap(records).apply { put(value.id, entry) })
+        if (entry == previous || (previous == null && hideRinse(entry))) return
+        val next = LinkedHashMap(records).apply { retainObservation(entry) }
+        if (next != records) commit(next)
     }
 
     @Synchronized
@@ -74,14 +80,15 @@ internal class BrewJournal(private val storage: Storage,
         validate(notes)
         val previous = requireNotNull(records[id]) { "Cannot create a shot through notes" }
         if (previous.notes == notes) return
-        commit(LinkedHashMap(records).apply { put(id, previous.copy(notes = notes)) })
+        commit(LinkedHashMap(records).apply { retainObservation(previous.copy(notes = notes)) })
     }
 
     @Synchronized
-    fun find(id: String): Entry? = records[id]
+    fun find(id: String): Entry? = records[id]?.takeUnless(::hideRinse)
 
     @Synchronized
-    fun entries(): List<Entry> = records.values.sortedWith(compareByDescending<Entry> { it.observation.startedAtMs }.thenBy { it.observation.id })
+    fun entries(): List<Entry> = records.values.filterNot(::hideRinse)
+        .sortedWith(compareByDescending<Entry> { it.observation.startedAtMs }.thenBy { it.observation.id })
 
     /** Explicit migration never overwrites a newer observation or notes already in the journal. */
     @Synchronized
@@ -91,47 +98,69 @@ internal class BrewJournal(private val storage: Storage,
         values.forEach { value ->
             validate(value)
             val previous = next[value.id]
-            if (previous == null) { next[value.id] = Entry(value, Notes()); added++ }
-            else sameIdentity(previous.observation, value)
+            if (previous != null) sameIdentity(previous.observation, value)
+            else {
+                val entry = Entry(value, Notes())
+                if (!hideRinse(entry)) {
+                    next[value.id] = entry
+                    added++
+                }
+            }
         }
         if (added > 0) commit(next)
         return added
     }
 
     /** Replay the persisted recent history after a missed journal write. Keep known terminal
-     * observations and all user notes; never infer an end from interruption or a command callback. */
+     * observations and all user notes; never infer an end from interruption or a command callback.
+     * Returns false only when a best-effort retry to compact already-known rinses fails. */
     @Synchronized
-    fun reconcileRecent(values: List<Observation>) {
-        val next=LinkedHashMap(records)
-        values.forEach {value ->
+    fun reconcileRecent(values: List<Observation>): Boolean {
+        val next = LinkedHashMap(records)
+        values.forEach { value ->
             validate(value)
-            val previous=next[value.id]
-            if(previous==null) next[value.id]=Entry(value,Notes())
-            else {
-                sameIdentity(previous.observation,value)
-                if(previous.observation.status !in setOf("ENDED","NOT_STARTED") &&
-                    value.status in setOf("ENDED","NOT_STARTED"))
-                    next[value.id]=previous.copy(observation=mergeInterruption(value, previous.observation, value))
-                else {
-                    val prior = previous.observation
-                    val base = if (prior.status == value.status) prior.copy(
+            val previous = next[value.id]
+            val entry = if (previous == null) Entry(value, Notes()) else {
+                val prior = previous.observation
+                sameIdentity(prior, value)
+                val base = when {
+                    prior.status !in setOf("ENDED", "NOT_STARTED") && value.status in setOf("ENDED", "NOT_STARTED") -> value
+                    prior.status == value.status -> prior.copy(
                         observedMachineElapsedSeconds = prior.observedMachineElapsedSeconds ?: value.observedMachineElapsedSeconds,
                         timingEvidenceVersion = maxOf(prior.timingEvidenceVersion, value.timingEvidenceVersion),
                         observedSampleCoverageMs = prior.observedSampleCoverageMs ?: value.observedSampleCoverageMs)
-                    else prior
-                    next[value.id] = previous.copy(observation = mergeInterruption(base, prior, value))
+                    else -> prior
                 }
+                previous.copy(observation = mergeInterruption(base, prior, value))
             }
+            if (previous != null || !hideRinse(entry)) next.retainObservation(entry)
         }
-        if(next!=records) commit(next)
+        next.values.removeAll(::canRemoveRinse)
+        if (next == records) return true
+        val cleanupOnly = next.all { (id, entry) -> records[id] == entry } &&
+            records.all { (id, entry) -> id in next || canRemoveRinse(entry) }
+        if (cleanupOnly) return runCatching { commit(next) }.isSuccess
+        commit(next)
+        return true
     }
 
     @Synchronized
-    fun exportJson(): String = encode(records, includeInterruption = true)
+    fun exportJson(): String = encode(records.filterValues { !hideRinse(it) }, includeInterruption = true)
+
+    private fun hideRinse(entry: Entry): Boolean = canClassifyRinses && entry.isUnannotatedRinse()
+
+    private fun canRemoveRinse(entry: Entry): Boolean =
+        hideRinse(entry) && hasShortRinseCoverage(entry.observation.observedSampleCoverageMs)
+
+    private fun MutableMap<String, Entry>.retainObservation(entry: Entry) {
+        val id = entry.observation.id
+        if (canRemoveRinse(entry)) remove(id)
+        else put(id, entry)
+    }
 
     private fun inlineEvidenceCanMigrate(): Boolean {
         if (inlineEvidence.isEmpty()) return true
-        val external = timingEvidence()
+        val external = runCatching(timingEvidence).getOrNull() ?: return false
         return inlineEvidence.all { observation ->
             val stored = external[with(ShotTimingSidecar) { observation.identity() }]
             stored != null && ((stored.interrupted && (observation.machineTimingInterrupted != true ||
@@ -170,10 +199,20 @@ internal class BrewJournal(private val storage: Storage,
             readOnlyObservations(value, emptyMap())
 
         internal fun readOnlyObservations(value: String,
-            evidence: Map<ShotTimingSidecar.Identity, ShotTimingSidecar.Evidence>,
+            evidence: Map<ShotTimingSidecar.Identity, ShotTimingSidecar.Evidence>?,
         ): List<Observation> = decode(value).values
-            .map { overlayTiming(it.observation, evidence) }
+            .mapNotNull { entry ->
+                if (evidence == null) entry.observation // Unreadable sidecar does not prove uninterrupted timing.
+                else {
+                    val overlaid = entry.copy(observation = overlayTiming(entry.observation, evidence))
+                    overlaid.observation.takeUnless { overlaid.isUnannotatedRinse() }
+                }
+            }
             .sortedWith(compareByDescending<Observation> { it.startedAtMs }.thenBy { it.id })
+
+    private fun Entry.isUnannotatedRinse(): Boolean = notes == Notes() && with(observation) {
+        isShortManualRinse(curveId, status == "ENDED", observedMachineElapsedSeconds, machineTimingInterrupted)
+    }
 
     private fun overlayTiming(value: Observation,
         evidence: Map<ShotTimingSidecar.Identity, ShotTimingSidecar.Evidence>,
