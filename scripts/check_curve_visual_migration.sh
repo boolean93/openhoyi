@@ -411,7 +411,9 @@ def require_library_special(folder):
             else:
                 assert value['status']=='NOT_APPLICABLE_SHORT_FALLBACK' and name=='short-pressure'
                 assert disclosure['fallbackText'] and not value['numberShown'] and not value['unitShown']
-        assert (case/'CurveActivity-typography.json').is_file(),case
+        typography=json.loads((case/'MainActivity-typography.json').read_text())
+        assert any(view.get('tag') in {'product/curve-library/browser','product/curve-library/detail'}
+                   for view in typography['layout']),case
         assert canvas['actualTargets']==model['targets'] and canvas['chartShown']==disclosure['chartShown']
         assert canvas['drawOperations']==disclosure['actualDrawOperations']
         if not model['targets']: assert not disclosure['chartShown'] and canvas['noPressureMeansNoFakePath']

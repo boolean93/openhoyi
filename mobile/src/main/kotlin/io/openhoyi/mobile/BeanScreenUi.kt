@@ -47,10 +47,12 @@ internal fun LinearLayout.installInventorySummary(style: TaskProductVisualStyle,
                 title.measuredWidth + gap + summary.measuredWidth > MeasureSpec.getSize(widthMeasureSpec)
             orientation = if (stacked) VERTICAL else HORIZONTAL
             (title.layoutParams as LayoutParams).width = if (stacked) -1 else -2
+            val direction = layoutDirection
             (summary.layoutParams as LayoutParams).apply {
                 width = if (stacked) -1 else -2
                 marginStart = if (stacked) 0 else gap
                 topMargin = if (stacked) style.dp(4) else 0
+                resolveLayoutDirection(direction)
             }
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }

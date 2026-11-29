@@ -442,6 +442,15 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
                 val add = beans.findViewWithTag<Button>("product/inventory/add")
                 val title = beans.findViewWithTag<TextView>("product/inventory/header-title")
                 val summary = beans.findViewWithTag<TextView>("product/inventory/header-summary")
+                val heading = title.parent as LinearLayout
+                val gap = when {
+                    heading.orientation == LinearLayout.VERTICAL -> summary.top - title.bottom
+                    heading.layoutDirection == View.LAYOUT_DIRECTION_RTL -> title.left - summary.right
+                    else -> summary.left - title.right
+                }
+                check(gap >= style.dp(if (heading.orientation == LinearLayout.VERTICAL) 4 else 16)) {
+                    "Inventory title and summary touch: actual gap=$gap px"
+                }
                 val batches = (host.application as MobileApplication).beanInventoryResult.getOrThrow().batches()
                 val remaining = host.getString(R.string.beans_balance, BeanQuantity.formatGrams(batches.sumOf { it.balanceMg }))
                 check(title.isShown && title.text == host.getString(R.string.beans_title))
