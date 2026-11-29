@@ -437,7 +437,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             layoutParams = LinearLayout.LayoutParams(-1, -2)
             minHeight = dp(54)
             minimumHeight = dp(54)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(visual.warningSurface)
+            backgroundTintList = null
+            val surface = style.shape(visual.warningSurface).apply { setStroke(dp(1), visual.warningBorder) }
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(style.selected), surface, null)
+            keepOwnBackdropTreatment()
             setTextColor(visual.warningInk)
             visibility = View.GONE
         }
