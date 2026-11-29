@@ -3120,9 +3120,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             !brewPreparation.matches(profileId, selectedCurve(profileId, slot)?.temperatureC ?: -1))
             machineWriteSafetyMessage?.let { return it }
         if (shotRecovery.pending) return restartShotWarning
+        val current = hub ?: return getString(R.string.service_unavailable)
         val profile = selectedCurve(profileId, slot)
         tareStartBlock(forTargetWeight = (profile?.targetHundredthsGram ?: 0) > 0)?.let { return it }
-        val current = hub ?: return getString(R.string.service_unavailable)
         if (settingWriteUnresolved) return settingWriteUnresolvedMessage
         if (sleepNowUnresolved) return sleepNowUnresolvedMessage
         if (cupResetBusy) return getString(R.string.service_shot_cups_start_block)
