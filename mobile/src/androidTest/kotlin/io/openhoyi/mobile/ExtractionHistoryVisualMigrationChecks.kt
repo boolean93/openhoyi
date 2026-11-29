@@ -1057,7 +1057,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
         val saved=scroll.scrollY;check(saved==0) {"M5 fresh initial History preview must not start pre-scrolled"}
         val nativeBefore=scope.journal.exportJson();val reached=JSONArray()
         val review = requireNotNull(scroll.findViewWithTag<View>("product/history/personal-review"))
-        val reviewAction = requireNotNull(review.findViewWithTag<Button>("product/history/review"))
+        val reviewAction = historyMainValue { requireHistoryShotActionGroup(activity, scroll).last() }
         val expectedFields = listOfNotNull(
             sourceNotes.taste.takeIf(String::isNotBlank)?.let { "taste" to (R.string.journal_taste to it) },
             sourceNotes.nextAdjustment.takeIf(String::isNotBlank)?.let { "next" to (R.string.journal_next to it) },
@@ -1066,11 +1066,10 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
             activity.getString(R.string.journal_field_value, activity.getString(field.first), field.second)
         }
         val hasNotes = expectedSummaries.isNotEmpty()
-        val expectedAction = activity.getString(if (hasNotes) R.string.history_preview_edit_review else R.string.journal_review)
+        val expectedAction = activity.getString(if (hasNotes) R.string.history_preview_edit_review_description else R.string.journal_review)
         val notes = historyMainValue {
-            val texts = visibleTextViews(review)
-            check(texts.filterIsInstance<Button>() == listOf(reviewAction) && reviewAction.text.toString() == expectedAction)
-            val summary = texts.filterNot { it === reviewAction }
+            val summary = visibleTextViews(review)
+            check(summary.none { it is Button } && reviewAction.text.toString() == expectedAction)
             val expectedTexts = if (hasNotes) listOf(activity.getString(R.string.history_preview_personal_review)) + expectedSummaries
                 else emptyList()
             check(summary.map { it.text.toString() } == expectedTexts) {
@@ -1749,7 +1748,12 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
         val records=JSONArray();var dialog:AlertDialog?=null
         val controls=JSONArray()
         try {
-            check(root(activity).findViewWithTag<Button>("product/history/review") != null)
+            main {
+                val action = requireHistoryShotActionGroup(activity, root(activity)).last()
+                val hasNotes = fields.any { (_, value) -> !value.isNullOrBlank() }
+                check(action.text.toString() == activity.getString(if (hasNotes)
+                    R.string.history_preview_edit_review_description else R.string.journal_review))
+            }
             check(root(activity).findViewWithTag<Button>("product/history/details") != null)
             val actionButtons=listOf("review","details","compare","ai-review").map { action ->
                 val tag="product/history/$action"
@@ -3113,19 +3117,16 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
         check(samples.isNotEmpty())
         await("selected non-latest curve loaded") {chart.points==samples}
         val capture=frames.screenshot(activity,content,File(directory,"window.png")) {
+            val actions = requireHistoryShotActionGroup(activity, previewHeader)
+            val personalReviewBounds = historyVisibility(actions.last())
             val reviewBounds=historyVisibility(review)
             val compareBounds=historyVisibility(compare)
             val moreBounds=historyVisibility(more)
             check(review.isEnabled && review.text==activity.getString(R.string.completion_card_review))
             val colors=TaskProductVisualStyle(activity)
             check(review.currentTextColor==colors.onPrimary && compare.currentTextColor==colors.accent)
-            check(listOf(review,compare).all { it.background.current is android.graphics.drawable.RippleDrawable })
-            check(reviewBounds.getBoolean("complete") && compareBounds.getBoolean("complete") && moreBounds.getBoolean("complete"))
-            val reviewRect=reviewBounds.getJSONArray("rectPx")
-            val compareRect=compareBounds.getJSONArray("rectPx")
-            val moreRect=moreBounds.getJSONArray("rectPx")
-            check(reviewRect.getInt(2)<=compareRect.getInt(0) && compareRect.getInt(2)<=moreRect.getInt(0))
-            check(reviewRect.getInt(1)==compareRect.getInt(1) && reviewRect.getInt(3)==compareRect.getInt(3))
+            check(actions.all { it.background.current is android.graphics.drawable.RippleDrawable })
+            check(listOf(reviewBounds, compareBounds, personalReviewBounds, moreBounds).all { it.getBoolean("complete") })
             val legend=requireNotNull(chart.findViewWithTag<View>("product/history/chart-legend"))
             val legendButtons=nodes(legend).filterIsInstance<Button>()
             check(legendButtons.map {it.tag}==listOf("chart-metric:PRESSURE","chart-metric:WATER",
@@ -3135,7 +3136,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
             val visiblePlotDp=requireNotNull(embeddedHistoryEvidence(activity)).getDouble("initialVisiblePlotHeightDp")
             check(visiblePlotDp>=160.0)
             JSONObject().put("selectedShot",scope.firstId).put("samples",chart.points.size)
-                .put("review",reviewBounds).put("compare",compareBounds).put("more",moreBounds)
+                .put("review",reviewBounds).put("compare",compareBounds).put("personalReview",personalReviewBounds).put("more",moreBounds)
                 .put("legend",JSONArray(legendButtons.map(::historyVisibility))).put("visiblePlotDp",visiblePlotDp)
         }
         WindowProofStreamingWriter.writeStrict(capture.target,File(directory,"geometry.json"))
