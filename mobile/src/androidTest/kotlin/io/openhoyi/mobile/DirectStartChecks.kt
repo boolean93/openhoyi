@@ -66,13 +66,26 @@ internal class DirectStartChecks(private val test: Instrumentation) {
                 val notice = fragment.getString(label)
                 check(service.machineControlAttentionMessage == notice)
                 render.invoke(fragment)
-                check(start.isShown && start.isEnabled && start.text.toString() == fragment.getString(R.string.extraction_start))
-                check(start.backgroundTintList?.defaultColor == disabledColor && start.contentDescription.contains(notice))
-                // The old grey action may explain the blocker but never dispatch a start.
-                check(start.performClick())
+                val protectedStart = requireNotNull(
+                    fragment.requireView().findViewWithTag<Button>("product/extraction/start-protected"))
+                check(protectedStart.isShown && protectedStart.isEnabled && !start.isShown)
+                check(protectedStart.text.toString() == fragment.getString(R.string.extraction_start))
+                check(protectedStart.backgroundTintList?.defaultColor == disabledColor &&
+                    protectedStart.contentDescription.contains(notice))
+                check(protectedStart.performClick())
                 check(service.shotState == state && service.chartTraceIdentity == trace && recovery.kind == kind && writes == 0)
                 val notices = (noticesField.get(fragment) as List<*>).filterIsInstance<ExtractionFragment.StatusNotice>()
                 check(notices.count { it.detail == notice } == 1) { "The blocker must appear once in live status" }
+
+                // A readback may commit between receiving the touch and dispatching its click.
+                recoveryField.set(service, original)
+                check(service.machineControlAttentionMessage == null)
+                render.invoke(fragment)
+                check(start.isShown && !protectedStart.isShown && start !== protectedStart)
+                check(protectedStart.performClick())
+                check(service.shotState == state && service.chartTraceIdentity == trace && writes == 0) {
+                    "A queued tap on the previously grey Start dispatched after the blocker cleared"
+                }
             }
         } finally {
             recoveryField.set(service, original)

@@ -102,6 +102,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private var referenceId: String? = null
     private var referenceCurveId: String? = null
     private lateinit var start: Button
+    private lateinit var protectedStart: Button
+    private var protectedStartReason: String? = null
     private lateinit var stop: Button
     private lateinit var prepare: Button
     private lateinit var cancelPrepare: Button
@@ -428,8 +430,21 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         workspace.setFooter(actionDock)
         pendingRecipeLabel = PendingRecipeLabel(style)
         actionButtons.addView(pendingRecipeLabel, LinearLayout.LayoutParams(-1, -2))
-        start = HoyiUi.button(host, actionButtons, getString(R.string.extraction_start), primary = true) { startSelectedCurve() }
-        (start.layoutParams as LinearLayout.LayoutParams).setMargins(0, 0, 0, 0)
+        val actionTextSize = if (portraitLive) 18f else 21f
+        fun startControl(semanticTag: String, action: () -> Unit) =
+            HoyiUi.button(host, actionButtons, getString(R.string.extraction_start), primary = true, action = action).apply {
+                style.button(this, primary = true)
+                tag = semanticTag
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+                minHeight = dp(54)
+                minimumHeight = dp(54)
+                textSize = actionTextSize
+            }
+        start = startControl("product/extraction/start", ::startSelectedCurve)
+        // A tap on the grey control must never dispatch, even if readback clears the blocker before click delivery.
+        protectedStart = startControl("product/extraction/start-protected") {
+            protectedStartReason?.let(::toast)
+        }.apply { visibility = View.GONE }
         stop = HoyiUi.button(host, actionButtons, getString(R.string.extraction_stop), danger = true) {
             if (!taskHost.observeOnly) { service?.stopShot(); render() }
         }.apply {
@@ -446,11 +461,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             style.apply(it, TaskProductVisualStyle.auxiliary)
             it.setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        style.button(start, primary = true)
-        start.backgroundTintList=android.content.res.ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(style.disabled,visual.liveStart))
-        start.tag = "product/extraction/start"
-        listOf(start,stop).forEach { it.layoutParams=LinearLayout.LayoutParams(-1,-2); it.minHeight=dp(54); it.minimumHeight=dp(54) }
-        visual.stopButton(stop); listOf(start,stop).forEach { it.textSize=if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) 18f else 21f }; stop.tag = "product/extraction/stop"
+        stop.layoutParams = LinearLayout.LayoutParams(-1, -2)
+        visual.stopButton(stop)
+        stop.textSize = actionTextSize
+        stop.tag = "product/extraction/stop"
         actionDock.tag = "product/extraction/actions"; actionDock.setPadding(dp(8), dp(4), dp(8), dp(4))
         render()
         return root
@@ -974,12 +988,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         preparationTools.visibility = if (hideIdlePreparation || taskHost.observeOnly) View.GONE else View.VISIBLE
         cancelPrepare.show(if (preparation == BrewPreparation.State.CANCEL_WRITTEN)
             getString(R.string.extraction_cancel_prepare_again) else getString(R.string.extraction_cancel_prepare))
-        // Grey means protected, not unresponsive: tapping only explains the current reason.
-        start.isEnabled = true
-        val startProtected = blocked != null || studioBlocked != null || settingBusy || sleepBusy
-        start.backgroundTintList = android.content.res.ColorStateList.valueOf(
+        val startAction = if (attention != null) protectedStart else start
+        val startProtected = attention != null || blocked != null || studioBlocked != null || settingBusy || sleepBusy
+        startAction.backgroundTintList = android.content.res.ColorStateList.valueOf(
             if (startProtected) style.disabled else visual.liveStart)
-        start.setTextColor(if (startProtected) style.onDisabled else android.graphics.Color.WHITE)
+        startAction.setTextColor(if (startProtected) style.onDisabled else android.graphics.Color.WHITE)
         val showPreheatStatus = AutoPreheatPresentation.showStudioStatus(snapshot.settings?.flags,
             owner?.autoPreheatInitialTemperature != null && preparation != BrewPreparation.State.IDLE,
             owner?.autoPreheatMessage)
@@ -988,15 +1001,18 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             preparation, profile?.id, profile?.temperatureC,
             owner?.brewPreparationProfileId, owner?.brewPreparationTargetC,
             corrected, owner?.autoPreheatInitialTemperature))
-        AutoPreheatButton.bind(start, preheatModel, corrected, profile?.temperatureC,
+        AutoPreheatButton.bind(startAction, preheatModel, corrected, profile?.temperatureC,
             if (showPreheatStatus) owner?.autoPreheatMessage else null)
-        start.contentDescription = listOfNotNull(start.contentDescription?.toString(), readinessBlock ?: studioReadinessBlock)
+        startAction.contentDescription = listOfNotNull(startAction.contentDescription?.toString(), readinessBlock ?: studioReadinessBlock)
             .joinToString(" · ")
         val stopAction = StopActionPresentation.describe(state, snapshot.coffeeState, owner?.running == true)
         val observeOnly = owner?.manualShotActive == true || taskHost.observeOnly
         stop.isEnabled = stopAction.enabled && !observeOnly
         stop.visibility = if (stopAction.visible && !observeOnly) View.VISIBLE else View.GONE
-        start.visibility = if (stopAction.visible || observeOnly) View.GONE else View.VISIBLE
+        val showStart = !stopAction.visible && !observeOnly
+        if (showStart && attention != null) protectedStartReason = blocked ?: attention
+        start.visibility = if (showStart && attention == null) View.VISIBLE else View.GONE
+        protectedStart.visibility = if (showStart && attention != null) View.VISIBLE else View.GONE
         // Same resolved profile/slot as startSelectedCurve(); observed records never select a recipe.
         pendingRecipeLabel.bind(PendingRecipePresentation.name(observedCup, owner?.chartCurveId,
             profile?.id, profile?.name, profile?.let(library::validated) == true,
