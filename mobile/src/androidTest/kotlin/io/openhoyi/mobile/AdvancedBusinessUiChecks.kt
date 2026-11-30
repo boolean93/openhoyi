@@ -410,6 +410,8 @@ internal class AdvancedBusinessUiChecks(private val test: Instrumentation) {
                 is BeanBatchActivity -> (BeanBatchActivity::class.java.getDeclaredField("dialogs").apply { isAccessible = true }.get(activity) as List<*>)
                     .filterIsInstance<AlertDialog>().last { it.isShowing }
                 is BeanPreparationActivity -> BeanPreparationActivity::class.java.getDeclaredField("dialog").apply { isAccessible = true }.get(activity) as AlertDialog
+                is CurveEditorActivity -> CurveEditorActivity::class.java.getDeclaredField("discardDialog")
+                    .apply { isAccessible = true }.get(activity) as AlertDialog
                 else -> error("Unsupported local dialog owner")
             }
         }
@@ -1033,7 +1035,9 @@ internal class AdvancedBusinessUiChecks(private val test: Instrumentation) {
                     rejectWrites(true)
                     try { input("name","经典浓缩 调整"); error("editor-write-failed",R.string.profiles_save,R.string.profiles_save_failed) } finally { rejectWrites(false) }
                     roundTrip("editor-full-draft")
-                    click(activity,R.string.beans_cancel); awaitMain { activity.isDestroyed }
+                    click(activity,R.string.beans_cancel)
+                    dialogClick(dialog(activity), AlertDialog.BUTTON_NEGATIVE, activity.getString(R.string.curve_editor_discard))
+                    awaitMain { activity.isDestroyed }
                     check(custom.list()==curvesBefore); record("editor-cancel-no-write")
                     activity=start(CurveEditorActivity::class.java) { it.putExtra(CurveEditorActivity.CURVE_ID,id) }
                     input("name","经典浓缩 调整")

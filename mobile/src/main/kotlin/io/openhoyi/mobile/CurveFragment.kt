@@ -1,5 +1,6 @@
 package io.openhoyi.mobile
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
@@ -8,9 +9,16 @@ import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
 
 /** Browsing stays local; machine-recipe writes require a separate explicit confirmation. */
 class CurveFragment : androidx.fragment.app.Fragment() {
+    private val libraryDialogs = CurveLibraryDialogState()
+    private var revealSavedCurve: (String) -> Unit = {}
+    private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK)
+            result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID)?.let(revealSavedCurve)
+    }
     private val transientDialogs = mutableListOf<AlertDialog>()
     private fun showTransient(builder: AlertDialog.Builder) {
         transientDialogs += AppDialog.show(builder.create())
@@ -27,7 +35,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private lateinit var detailTitle: TextView
     private lateinit var previewMetrics: CurvePreviewMetrics
     private lateinit var detailCategory: TextView
-    private lateinit var details: TextView
     private lateinit var availability: TextView
     private lateinit var select: Button
     private lateinit var parameterShortcut: Button
@@ -73,7 +80,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private var baseAvailabilityText = ""
     private lateinit var selectionDock: TaskActionDock
     private var detailBackCallback: android.window.OnBackInvokedCallback? = null
-    private val curveDetailsText by lazy { CurveDetailsText(host) }
     private val library get() = (application as MobileApplication).curves
 
     private fun leverToolbarLabel(): String {
@@ -98,6 +104,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     }
 
     override fun onCreateView(inflater: android.view.LayoutInflater, container: android.view.ViewGroup?, savedInstanceState: Bundle?): View {
+        libraryDialogs.read(savedInstanceState)
         productStyle = TaskProductVisualStyle(host)
         category = CurveCategoryFilter.restore(savedInstanceState?.getString("category"))
         sortMode = CurveSortMode.restore(getSharedPreferences("curves", MODE_PRIVATE).getString("sort", null))
@@ -232,7 +239,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val customAvailable = (application as MobileApplication).customCurvesResult.isSuccess
         val creation = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
         val newCurve = HoyiUi.button(host, searchActions, getString(R.string.curve_new_short)) {
-            startActivity(Intent(host, CurveEditorActivity::class.java))
+            editor.launch(Intent(host, CurveEditorActivity::class.java))
         }.apply {
             isEnabled = customAvailable; iconOnly(this, "new", getString(R.string.profiles_new))
             tag = "product/curve-library/new"
@@ -355,7 +362,9 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 views.title.tag = "product/curve-library/list/${item.id}/name"
                 views.subtitle.tag = "product/curve-library/list/${item.id}/summary"
                 val preview = CurveStageParameters.preview(item)
-                views.subtitle.text = getString(previewModeLabel(preview))
+                val mode = getString(previewModeLabel(preview))
+                views.subtitle.text = if (item.customDocument == null) mode else
+                    getString(R.string.curve_row_summary, getString(R.string.profiles_category), mode)
                 views.preview.preview = preview
                 views.preview.scale = sharedSparklineScale
                 row.contentDescription = item.name + " · " + views.subtitle.text + " · " +
@@ -490,8 +499,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         detailPane.addView(previewSpacer, LinearLayout.LayoutParams(-1, 0, 1f))
         stageCaption = HoyiUi.label(host, detailPane, getString(R.string.curve_stage_caption), 14, muted = true)
             .apply { productStyle.apply(this, TaskProductVisualStyle.auxiliary, true); setPadding(0, dp(8), 0, 0); visibility = View.GONE }
-        // Full metadata is retained, never truncated; the dedicated dialog owns its local scrolling.
-        details = productStyle.text("", TaskProductVisualStyle.body)
         val secondary = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
         shareParameters = HoyiUi.button(host, secondary, getString(R.string.profiles_share)) {
             selected?.let { startActivity(Intent(host, CurveShareActivity::class.java).putExtra(CurveShareActivity.CURVE_ID, it.id)) }
@@ -500,27 +507,15 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6) }
         }
         editDraft = HoyiUi.button(host, secondary, getString(R.string.profiles_edit_copy)) {
-            selected?.let { startActivity(Intent(host, CurveEditorActivity::class.java).putExtra(CurveEditorActivity.CURVE_ID, it.id)) }
+            selected?.let { editor.launch(Intent(host, CurveEditorActivity::class.java).putExtra(CurveEditorActivity.CURVE_ID, it.id)) }
         }.apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6); topMargin = dp(6) }
         }
         assignPreset = HoyiUi.button(host, detailToolbar, getString(R.string.curve_assign_slot)) {
             val item = selected?.takeIf { PresetSlots.canAssign(it, library) } ?: return@button
-            AlertDialog.Builder(host).setTitle(getString(R.string.curve_choose_slot))
-                .setItems(PresetSlots.userFacing.map { getString(R.string.home_slot, PresetSlots.label(it)) }.toTypedArray()) { _, index ->
-                    if (library.find(item.id) != item || !PresetSlots.canAssign(item, library)) {
-                        Toast.makeText(host, R.string.curve_slot_unavailable, Toast.LENGTH_LONG).show()
-                        return@setItems
-                    }
-                    val slot = PresetSlots.userFacing.first + index
-                    getSharedPreferences("presets", MODE_PRIVATE).edit()
-                        .putString(PresetSlots.key(slot), PresetSlots.bind(item.id)).apply()
-                    lastAssignedCurveId = item.id
-                    lastAssignedSlot = slot
-                    updateAvailabilityFeedback()
-                    collection.requestLayout()
-                }.let(::showTransient)
+            libraryDialogs.show(host, CurveLibraryDialogState.Kind.SLOT_CHOOSER, item, library,
+                onAssigned = ::onSlotAssigned)
         }.apply {
             isEnabled = false; visibility = View.GONE
             productStyle.button(this)
@@ -630,8 +625,20 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val initialId = savedInstanceState?.getString("selected")
             ?: getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
         initialId?.let(library::find)?.takeIf { it in visibleItems }?.let { item ->
+            val detailRequested = savedInstanceState?.getBoolean("detailRequested",
+                savedInstanceState.getBoolean("detailVisible")) == true
+            renderPreview(item, detailRequested || libraryDialogs.hasRestoreFor(item), resetDetailScroll = true)
+        }
+        revealSavedCurve = reveal@{ id ->
+            val item = library.find(id)?.takeIf { it.customDocument != null } ?: return@reveal
+            val (visibleCategory, visibleQuery) = CurveSearch.filtersToReveal(item, category, search.text.toString())
+            category = visibleCategory
+            updateFilterChips()
+            if (search.text.toString() != visibleQuery) search.setText(visibleQuery) else refreshList()
             show(item)
-            if (compact && savedInstanceState?.getBoolean("detailVisible") != true) showBrowser()
+            val position = visibleItems.indexOf(item)
+            if (position >= 0 && position !in curveList.firstVisiblePosition..curveList.lastVisiblePosition)
+                curveList.setSelection(position)
         }
         // The collection already reads IME insets during resize; apply chrome changes after measure.
         collection.onImeVisibilityChanged = { visible ->
@@ -655,13 +662,33 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             if (wasVisible) renderPreview(it, requested, resetDetailScroll = false)
             else { selected = it; adapter.notifyDataSetChanged() }
         }
+        libraryDialogs.resume(host, selected, library, ::onSlotAssigned)
     }
 
     override fun onPause() {
         if (::deletionUi.isInitialized) deletionUi.pause()
+        libraryDialogs.pause()
         transientDialogs.forEach { it.dismiss() }; transientDialogs.clear()
         clearAssignmentFeedback()
         super.onPause()
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (hidden) libraryDialogs.clear()
+    }
+
+    override fun onDestroyView() {
+        revealSavedCurve = {}
+        libraryDialogs.clear()
+        super.onDestroyView()
+    }
+
+    private fun onSlotAssigned(item: CurveLibraryItem, slot: Int) {
+        lastAssignedCurveId = item.id
+        lastAssignedSlot = slot
+        updateAvailabilityFeedback()
+        collection.requestLayout()
     }
 
     private fun clearAssignmentFeedback() {
@@ -729,9 +756,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val preview = CurveStageParameters.preview(item)
         val draft = item.customDocument
         previewMetrics.present(item)
-        usageDetails.text = (application as MobileApplication).curveUsageResult.getOrNull()?.let {
-            getString(R.string.curve_usage_count, it.stats(item.id).count).removePrefix(" · ")
-        } ?: getString(R.string.curve_usage_unavailable)
+        usageDetails.text = host.curveUsageText(item.id)
         usageDetails.visibility = View.VISIBLE
         previewMetrics.visibility=View.VISIBLE
         val hasPressureSchematic = preview.stages.isNotEmpty()
@@ -754,7 +779,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val canStart = library.canStart(item)
         detailTitle.text = item.name
         detailCategory.text = if (draft != null) getString(R.string.profiles_category) else CurveCategoryFilter.display(host, item.category)
-        details.text = if (draft != null) host.profileSummary(draft) else curveDetailsText.render(item, canStart)
         baseAvailabilityText = if (draft != null) host.profileExecutionSummary(draft) else if (canStart) getString(R.string.curve_verified) else getString(R.string.curve_unavailable)
         updateAvailabilityFeedback()
         val copyable = runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull()
@@ -872,10 +896,8 @@ class CurveFragment : androidx.fragment.app.Fragment() {
 
     private fun showParameterDetails() {
         val item = selected ?: return
-        AlertDialog.Builder(host).setTitle(item.name)
-            .setMessage(item.name + "\n\n" + details.text.toString() + "\n\n" +
-                usageDetails.text.toString() + "\n\n" + availability.text.toString())
-            .setPositiveButton(android.R.string.ok, null).let(::showTransient)
+        val assignedSlot = lastAssignedSlot?.takeIf { lastAssignedCurveId == item.id }
+        libraryDialogs.show(host, CurveLibraryDialogState.Kind.PARAMETERS, item, library, assignedSlot, ::onSlotAssigned)
     }
 
     private fun refreshList() {
@@ -910,7 +932,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             usageDetails.text = ""
             usageDetails.visibility = View.GONE
             previewMetrics.visibility = View.GONE
-            details.text = ""
             availability.visibility = View.GONE
             select.isEnabled = false
             select.visibility = View.GONE
@@ -948,7 +969,8 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         outState.putString("selected", selected?.id)
         outState.putString("category", category.name)
         outState.putString("query", search.text.toString())
-        outState.putBoolean("detailVisible", compact && detailPanel.visibility == View.VISIBLE)
+        outState.putBoolean("detailRequested", collection.detailRequested)
+        if (!isHidden) libraryDialogs.save(outState)
         super.onSaveInstanceState(outState)
     }
     private fun dp(value: Int) = HoyiUi.dp(host, value)

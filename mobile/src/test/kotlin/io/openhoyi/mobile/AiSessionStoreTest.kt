@@ -62,6 +62,25 @@ class AiSessionStoreTest {
         assertTrue(restored.protocol.messages.first().getValue("content").jsonPrimitive.content.contains("shotId=first-cup"))
         assertEquals(base.draft, restored.draft)
     }
+    @Test fun unfinishedTurnRestoresSeparatelyFromDraftAndProtocolInTheOwningModel() {
+        val storage = Storage(); val keys = Keys(); val store = AiSessionStore(storage, keys)
+        val base = state("unsent second question")
+        val unfinished = AiUnfinishedTurn("already submitted question", "received answer prefix", false)
+        val session = AiSession(epoch, base.lines, base.protocol, base.draft, base.usage, unfinished = unfinished)
+        store.load(epoch)
+        assertTrue(store.save(AiModelSessions.switch(session, AiModelPolicy.PRO)))
+        assertFalse(storage.bytes!!.toString(Charsets.UTF_8).contains(unfinished.question))
+        val otherModel = (AiSessionStore(storage, keys).load(epoch) as AiSessionLoad.Ready).session
+        assertNull(otherModel.unfinished)
+        val restored = AiModelSessions.switch(otherModel, base.modelId)
+        assertEquals(base.draft, restored.draft)
+        assertEquals(base.lines, restored.lines)
+        assertEquals(base.protocol.messages, restored.protocol.messages)
+        assertEquals(unfinished, restored.unfinished)
+        val preview = requireNotNull(restored.unfinished).preview()
+        assertEquals(AiStreamPreview.Phase.INTERRUPTED, preview.phase)
+        assertFalse(preview.hasVisibleReasoning)
+    }
     @Test fun credentialChangeIsolatesSession() {
         val storage = Storage(); val keys = Keys(); val store = AiSessionStore(storage, keys)
         store.load(epoch); assertTrue(store.save(state()))

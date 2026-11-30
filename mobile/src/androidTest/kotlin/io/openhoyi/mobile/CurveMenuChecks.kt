@@ -20,7 +20,7 @@ internal object CurveMenuChecks {
                 if (all.filterIsInstance<TextView>().any { it.isShown && it.isClickable && it.text.toString() == text }) return@runOnMainSync
                 val context = root.context
                 val management = listOf(R.string.profiles_new, R.string.profiles_import, R.string.curve_legacy).map(context::getString)
-                val detail = listOf(R.string.curve_detail_title, R.string.profiles_share, R.string.profiles_edit,
+                val detail = listOf(R.string.curve_plan_all_parameters, R.string.profiles_share, R.string.profiles_edit,
                     R.string.profiles_edit_copy, R.string.curve_assign_slot).map(context::getString)
                 val tag = when (text) {
                     in management -> "curve-library-management"

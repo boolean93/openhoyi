@@ -8,6 +8,11 @@
     <string name="settings_hig_decrease">Decrease %1$s</string>
     <string name="settings_hig_increase">Increase %1$s</string>
     <string name="settings_hig_diagnostic_storage">Diagnostic storage</string>
+    <string name="settings_maintenance_no_cup_count">No reading</string>
+    <plurals name="settings_maintenance_cup_count">
+        <item quantity="one">%1$d cup</item>
+        <item quantity="other">%1$d cups</item>
+    </plurals>
     <string name="settings_hig_supply_short">Supply</string>
     <string name="settings_hig_run_short">Mode</string>
     <string name="settings_hig_brew_temp">Brew temperature</string>

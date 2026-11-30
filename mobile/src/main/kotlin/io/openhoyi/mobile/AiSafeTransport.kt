@@ -91,6 +91,7 @@ internal class AiSafeTransport(
     private val onRetry: (AiRetryProgress?) -> Unit = {},
     private val onProgress: (AiStreamDelta) -> Unit = {},
     private val sendPermit: () -> Boolean = { true },
+    private val beforeChatWrite: () -> Unit = {},
 ) : KoogHttpClient {
     init { require(errorReadTimeoutMillis in 1..2000) }
     override val clientName = "OpenHOYI-DeepSeek"
@@ -172,6 +173,10 @@ internal class AiSafeTransport(
                     socket.connect()
                     checkAvailable { pending.isActive && !cancelled.get() }
                     stage(AiStage.WRITE)
+                    if (!search) {
+                        beforeChatWrite()
+                        checkAvailable { pending.isActive && !cancelled.get() }
+                    }
                     writeBoundary.set(true) // Before the getter: obtaining an output stream can already send headers.
                     notifyRetry(null)
                     socket.outputStream.use { output ->

@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "9579e28cb1233ef90034b7b6f71a0cb22c6191f338329536ab29f7d88bbadad6",
+  "sha256": "833e9b25d60c41e94074811a17e89c9d253cb2f768385436c70a8338895c0037",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
@@ -720,7 +720,7 @@
     "legacy_curve_subtitle": "导入内容只供浏览，不发送到咖啡机",
     "legacy_curve_loading_initial": "正在读取…",
     "legacy_curve_empty_title": "尚无旧版曲线",
-    "legacy_curve_empty_message": "可从旧版 App 导出曲线文件后，在上方选择导入。",
+    "legacy_curve_empty_message": "可从旧版 App 导出曲线文件，再导入到这里。",
     "legacy_curve_checking": "正在校验旧版曲线库…",
     "legacy_curve_loading": "正在读取旧版曲线库…",
     "legacy_curve_not_imported": "尚未导入 · 旧版曲线与原生可萃取曲线分开保存",

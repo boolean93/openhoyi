@@ -411,7 +411,9 @@ def require_library_special(folder):
             else:
                 assert value['status']=='NOT_APPLICABLE_SHORT_FALLBACK' and name=='short-pressure'
                 assert disclosure['fallbackText'] and not value['numberShown'] and not value['unitShown']
-        assert (case/'CurveActivity-typography.json').is_file(),case
+        typography=json.loads((case/'MainActivity-typography.json').read_text())
+        assert any(view.get('tag') in {'product/curve-library/browser','product/curve-library/detail'}
+                   for view in typography['layout']),case
         assert canvas['actualTargets']==model['targets'] and canvas['chartShown']==disclosure['chartShown']
         assert canvas['drawOperations']==disclosure['actualDrawOperations']
         if not model['targets']: assert not disclosure['chartShown'] and canvas['noPressureMeansNoFakePath']
@@ -474,7 +476,11 @@ def require_library_special(folder):
     for index,row in enumerate(chooser['visibleRows']):
         assert row['adapterPosition']==index and row['adapterText']==chooser['choices'][index]
         assert whole(row['child']) and whole(row['label'])
-        assert row['label']['textLineBoxes'][0]['text']==chooser['choices'][index]
+        label,=row['label']['textLineBoxes']
+        lines=row['layoutLines']
+        assert label['text']==chooser['choices'][index] and len(lines)==label['lineCount']>0
+        assert all(line['ellipsisCount']==0 for line in lines)
+        assert ''.join(line['text'] for line in lines)==chooser['choices'][index]
     assert [step['slot'] for step in preset['steps']]==[1,2,3,4]
     assert {path.name for path in (scope/'preset-eligibility-and-slots').glob('slot-*-transition.json')}=={
         f'slot-{slot}-transition.json' for slot in range(1,5)}

@@ -1348,6 +1348,33 @@ internal class SettingsVisualMigrationChecks(private val test: Instrumentation) 
                 for (category in SettingsCategory.entries.filter { it != SettingsCategory.DEVICE }) {
                     main { document.navigate(category.sections.first()) }
                     frames.committedFrame(document)
+                    if ("maintenance" in category.sections) main {
+                        val cases = listOf(
+                            Triple("cups", R.string.machine_settings_cups_title, R.string.machine_settings_cups_reset),
+                            Triple("maintenance", R.string.settings_hig_diagnostic_storage, R.string.diagnostic_storage_clear),
+                        )
+                        for ((key, titleResource, actionResource) in cases) {
+                            val button = tagged(activity, "settings/details/$key/action") as Button
+                            val content = tagged(activity, "settings/details/$key/content")
+                            if (content.visibility == View.VISIBLE) check(button.performClick())
+                            val title = activity.getString(titleResource)
+                            val caption = button.contentDescription.toString()
+                            val value = caption.removePrefix("$title · ")
+                            check(caption.startsWith("$title · ") && value.isNotBlank() && title !in value)
+                            if (key == "maintenance")
+                                check(activity.getString(R.string.settings_category_diagnostics_label) !in value)
+                            check(button.performClick() && content.visibility == View.VISIBLE)
+                            check(button.contentDescription == title &&
+                                androidx.core.view.ViewCompat.getStateDescription(button) ==
+                                activity.getString(R.string.settings_category_expanded))
+                            val action = nodes(content).filterIsInstance<Button>().single {
+                                it.text.toString() == activity.getString(actionResource)
+                            }
+                            check(action.textColors.getColorForState(intArrayOf(android.R.attr.state_enabled), 0) ==
+                                activity.getColor(R.color.mobile_danger))
+                            check(button.performClick() && content.visibility == View.GONE)
+                        }
+                    }
                     reachability(activity, File(directory, "category-${category.key}-reachability"), category.key)
                 }
             }

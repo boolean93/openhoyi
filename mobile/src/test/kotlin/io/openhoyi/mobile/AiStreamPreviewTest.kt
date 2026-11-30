@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiStreamPreviewTest {
+    @Test fun progressUsesRealReasoningAndHasNoEmptyDisclosure() {
+        val preview = AiStreamPreview()
+        assertEquals(R.string.ai_stream_thinking, preview.snapshot().progressLabel(true))
+        assertFalse(preview.snapshot().hasVisibleReasoning)
+        preview.append(AiStreamDelta.Content("answer"))
+        assertNull(preview.snapshot().progressLabel(true))
+        preview.toolStarted()
+        assertEquals(R.string.ai_stream_tool, preview.snapshot().progressLabel(true))
+        preview.append(AiStreamDelta.Reasoning("actual thought"))
+        assertTrue(preview.snapshot().hasVisibleReasoning)
+        assertEquals(R.string.ai_stream_thinking, preview.snapshot().progressLabel(true))
+        preview.finish()
+        assertEquals(R.string.ai_stream_thoughts, preview.snapshot().progressLabel(false))
+    }
+
     @Test fun realThinkingOnlyAndEphemeralCompletion() {
         val state = AiStreamPreview()
         assertEquals("", state.snapshot().reasoning)

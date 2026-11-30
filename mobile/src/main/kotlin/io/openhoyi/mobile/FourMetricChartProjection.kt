@@ -91,6 +91,8 @@ internal object FourMetricChartProjection {
         includeLiveWeight: Boolean = false,
         fixedLiveAxes: Boolean = false,
         fixedInitialTimeSeconds: Int = FixedChartAxes.DEFAULT_INITIAL_TIME_SECONDS,
+        /** A completed history detail may retain live-styled metrics without inheriting live time. */
+        recordedTimeAxis: Boolean = false,
     ): FourMetricChartData {
         validate(points)
         validate(reference)
@@ -121,16 +123,17 @@ internal object FourMetricChartProjection {
                 expandAll = expandAllLiveAxes && current.isNotEmpty())
             MetricChartSeries(metric, current, historic, axis.range, axis.step)
         }
-        val referenceEnd = if (!liveFlow || referenceDrivesLiveAxes)
+        val wholeRecordedTime = !liveFlow || recordedTimeAxis
+        val referenceEnd = if (wholeRecordedTime || referenceDrivesLiveAxes)
             reference.lastOrNull()?.elapsedMs ?: 0L else 0L
         val observedThrough = points.lastOrNull()?.elapsedMs
         val timeEnd = when {
+            wholeRecordedTime -> ChartAxisScale.timeAxis(
+                maxOf(1_000L, observedThrough ?: 0L, referenceEnd), roundUp = true).endMs
             // In fixed mode, only the current cup can extend the initial time range.
-            liveFlow && fixedLiveAxes -> maxOf(FixedChartAxes.initialTimeSeconds(fixedInitialTimeSeconds) * 1_000L,
+            fixedLiveAxes -> maxOf(FixedChartAxes.initialTimeSeconds(fixedInitialTimeSeconds) * 1_000L,
                 observedThrough ?: 0L)
-            liveFlow -> maxOf(10_000L, observedThrough ?: referenceEnd)
-            // Historical/comparison charts snap the whole-cup end to a readable time step.
-            else -> ChartAxisScale.timeAxis(maxOf(1000L, observedThrough ?: 0L, referenceEnd), roundUp = true).endMs
+            else -> maxOf(10_000L, observedThrough ?: referenceEnd)
         }
         return FourMetricChartData(
             series,

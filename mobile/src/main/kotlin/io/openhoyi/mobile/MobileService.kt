@@ -208,9 +208,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return ShotSafetyAlert.recoveryResource(shotRecovery, shotState, snapshot.coffeeState,
             appOwner, passiveRecoveryOwner, newManualRecord = manualShotActive && passiveArmedRecovery)
     }
-    internal val machineControlAttentionMessage: String? get() =
-        SafetyNotificationPresentation.leverAttention(leverStore, leverInFlight)?.let { getString(it) }
-            ?: shotRecoveryAttentionResource?.let { getString(it) } ?: machineAttentionMessage
+    internal val machineControlAttentionResource: Int? get() =
+        SafetyNotificationPresentation.leverAttention(leverStore, leverInFlight)
+            ?: shotRecoveryAttentionResource ?: machineAttentionResource
+    internal val machineControlAttentionMessage: String? get() = machineControlAttentionResource?.let { getString(it) }
     private val ongoingMachineWrite: Boolean get() = when (machineWriteRecovery.kind) {
         MachineWriteRecoveryState.Kind.SETTING -> ongoingSettingsWrite
         MachineWriteRecoveryState.Kind.CUP_RESET -> cupResetBusy && machineWriteRecovery.owns(cupRecoveryOwner)

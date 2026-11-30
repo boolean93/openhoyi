@@ -725,7 +725,7 @@
     <string name="legacy_curve_subtitle">"导入内容只供浏览，不发送到咖啡机"</string>
     <string name="legacy_curve_loading_initial">"正在读取…"</string>
     <string name="legacy_curve_empty_title">"尚无旧版曲线"</string>
-    <string name="legacy_curve_empty_message">"可从旧版 App 导出曲线文件后，在上方选择导入。"</string>
+    <string name="legacy_curve_empty_message">"可从旧版 App 导出曲线文件，再导入到这里。"</string>
     <string name="legacy_curve_checking">"正在校验旧版曲线库…"</string>
     <string name="legacy_curve_loading">"正在读取旧版曲线库…"</string>
     <string name="legacy_curve_not_imported">"尚未导入 · 旧版曲线与原生可萃取曲线分开保存"</string>

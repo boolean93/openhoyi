@@ -962,7 +962,6 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
         val title=field(activity,"detailTitle") as TextView
         val source=field(activity,"detailCategory") as TextView
         val availability=field(activity,"availability") as TextView
-        val details=field(activity,"details") as TextView
         val plan=field(activity,"recipePlan") as CurveRecipePlanView
         val fallback=field(activity,"previewFallback") as TextView
         val fallbackScroll=field(activity,"previewFallbackScroll") as ScrollView
@@ -991,6 +990,7 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
         val stageCards=JSONArray()
         preview.stages.forEachIndexed { index, stage ->
             val card=requireNotNull(plan.findViewWithTag<ViewGroup>("product/curve-library/stage/${index+1}"))
+            check(card.background!=null) { "Library stage ${index+1} lost its stable reading surface" }
             val lines=nodes(card).filterIsInstance<TextView>().joinToString(" ") { it.text.toString() }
             val target=if(stage.unit==CurveStageParameters.Unit.RAW_UNKNOWN) stage.target.toString()
                 else String.format(java.util.Locale.ROOT,"%.1f",stage.target/10.0)
@@ -1007,6 +1007,8 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
             stageCards.put(JSONObject().put("index",index+1).put("targetTenths",stage.target)
                 .put("unit",unit).put("waterTenthsMl",water ?: JSONObject.NULL).put("shown",card.isShown))
         }
+        val settings=requireNotNull(plan.findViewWithTag<ViewGroup>("product/curve-library/settings"))
+        check(nodes(settings).none { it.background!=null }) { "Secondary settings must not draw separate cards" }
         val allocation=plan.findViewWithTag<View>("product/curve-library/water-allocation")
         check((allocation!=null)==(recipe.assignedWaterTenthsMl>0 &&
             recipe.stageWaterTenthsMl.size==preview.stages.size)) {
@@ -1057,14 +1059,11 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
         }
         val expectedAvailability=baseAvailability+(expectedAssignedSlot?.let {
             " · "+activity.getString(R.string.curve_slot_assigned_latest,PresetSlots.label(it)) } ?: "")
-        val expectedDetails=if(item.customDocument!=null) (activity as ThemedActivity).profileSummary(item.customDocument)
-            else CurveDetailsText(activity).render(item,scope.curves.canStart(item))
         check(title.text.toString()==item.name) { "Wrong detail title for ${item.id}" }
         check(source.text.toString()==expectedSource) { "Wrong detail source for ${item.id}" }
         check(availability.text.toString()==expectedAvailability) {
             "Wrong availability for ${item.id}: expected $expectedAvailability, observed ${availability.text}"
         }
-        check(details.text.toString()==expectedDetails) { "Wrong detail parameters for ${item.id}" }
         check((field(activity,"selected") as CurveLibraryItem)==item) { "Wrong selected detail for ${item.id}" }
         check((field(activity,"select") as Button).isEnabled==scope.curves.canStart(item))
         check((field(activity,"assignPreset") as Button).isEnabled==PresetSlots.canAssign(item, scope.curves))
@@ -1089,7 +1088,8 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
             .put("source",observation(source)).put("availability",observation(availability))
             .put("baseAvailability",baseAvailability).put("visibleFeedbackOwner",feedbackOwner)
             .put("latestAssignedSlot",expectedAssignedSlot ?: JSONObject.NULL)
-            .put("details",details.text.toString()).put("common",required)
+            .put("details",activity.curveParameterSections(item,scope.curves,expectedAssignedSlot).joinToString("\n\n"))
+            .put("common",required)
             .put("metricValues",fixture.getJSONArray("metricValues")).put("metricUnits",fixture.getJSONArray("metricUnits"))
             .put("actualStageCards",stageCards).put("chartShown",plan.isShown && preview.renderable)
             .put("stageCardsShown",plan.isShown).put("fallbackShown",fallback.isShown)
@@ -1106,20 +1106,23 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
     private fun libraryDetails(activity: Activity, item: CurveLibraryItem, scope: Scope, folder: File): JSONObject {
         val selectedBefore=field(activity,"selected") as CurveLibraryItem
         val listBefore=listState(activity).toString()
-        val details=field(activity,"details") as TextView
-        val availability=field(activity,"availability") as TextView
         val usage=field(activity,"usageDetails") as TextView
         check(usage.text.isNotBlank()) { "Library details lost usage information: ${item.id}" }
-        val expected=item.name+"\n\n"+details.text.toString()+"\n\n"+usage.text.toString()+"\n\n"+availability.text.toString()
-        val formatter=if(item.customDocument!=null) (activity as ThemedActivity).profileSummary(item.customDocument)
-            else CurveDetailsText(activity).render(item,scope.curves.canStart(item))
-        check(details.text.toString()==formatter && selectedBefore==item)
+        val sections=activity.curveParameterSections(item,scope.curves,null)
+        val expected=sections.joinToString("\n\n")
+        val formatter=CurveDetailsText(activity).render(item,scope.curves.canStart(item))
+        check(expected.lineSequence().any { it==usage.text.toString() } && selectedBefore==item)
+        check(expected.lineSequence().none { it==item.name })
         main { val button=field(activity,"parameterShortcut") as Button
             check(button.isShown && button.isEnabled && button.performClick()) }
         var dialog:AlertDialog?=null
         await("original Library parameter AlertDialog") { dialog=libraryWindowDialog(activity); dialog!=null }
         val owner=requireNotNull(dialog); val window=requireNotNull(owner.window); val decor=window.decorView
         val message=requireNotNull(owner.findViewById<TextView>(android.R.id.message))
+        val messageSpans=message.text as android.text.Spanned
+        val headings=messageSpans.getSpans(0,messageSpans.length,android.text.style.StyleSpan::class.java)
+            .map { messageSpans.subSequence(messageSpans.getSpanStart(it),messageSpans.getSpanEnd(it)).toString() }
+        check(headings==sections.mapNotNull { it.heading })
         val positive=requireNotNull(owner.getButton(AlertDialog.BUTTON_POSITIVE))
         val scroll=nodes(decor).filterIsInstance<ScrollView>().single { nodes(it).any { node -> node===message } }
         val originalX=scroll.scrollX; val originalY=scroll.scrollY
@@ -1703,7 +1706,17 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
                     .put("chooserDecorIdentity",System.identityHashCode(decor))
                     .put("chooserTokenIdentity",System.identityHashCode(requireNotNull(decor.windowToken)))
                 transitionFile.writeText(transition.toString(2))
-                val labels=listOf("A", "B", "C", "D").map { page.getString(R.string.home_slot,it) }
+                val labels=PresetSlots.userFacing.map { choice ->
+                    val id=PresetSlots.curveId(choice,prefs.getString(PresetSlots.key(choice),null),scope.curves)
+                    val binding=scope.curves.find(id)
+                    val name=when {
+                        id==PresetSlots.EMPTY -> page.getString(R.string.home_slot_unconfigured)
+                        binding==null -> page.getString(R.string.curve_slot_invalid)
+                        !scope.curves.canStart(binding) -> page.getString(R.string.curve_slot_named_unavailable,binding.name)
+                        else -> binding.name
+                    }
+                    page.getString(R.string.home_slot_curve,PresetSlots.label(choice),name)
+                }
                 val list=requireNotNull(chooser.listView)
                 main { check(list.adapter.count==4 && (0 until 4).map { list.adapter.getItem(it).toString() }==labels) }
                 if(slot==1) {
@@ -1719,8 +1732,13 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
                             val text=requireNotNull(nodes(child).filterIsInstance<TextView>()
                                 .singleOrNull { it.text.toString()==labels[index] })
                             check(child.isShown && text.isShown)
+                            val layout=requireNotNull(text.layout)
+                            val layoutLines=JSONArray((0 until layout.lineCount).map { line ->
+                                JSONObject().put("text",text.text.subSequence(layout.getLineStart(line),layout.getLineEnd(line)).toString())
+                                    .put("ellipsisCount",layout.getEllipsisCount(line))
+                            })
                             JSONObject().put("adapterPosition",index).put("adapterText",list.adapter.getItem(index).toString())
-                                .put("child",observation(child)).put("label",observation(text))
+                                .put("child",observation(child)).put("label",observation(text)).put("layoutLines",layoutLines)
                         })
                         check(whole(observation(title)) && (0 until rows.length()).all { index ->
                             val row=rows.getJSONObject(index); whole(row.getJSONObject("child")) && whole(row.getJSONObject("label")) })

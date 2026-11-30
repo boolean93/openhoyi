@@ -35,7 +35,7 @@
     <string name="scale_connection_state">Connection state: %1$s</string>
     <string name="scale_owner_required">Grant Bluetooth permission and turn Bluetooth on in connection management first</string>
     <string name="scale_owner_failed">The Bluetooth session has not started. Open connection management.</string>
-    <string name="scale_connection_manager">Open connection management</string>
+    <string name="scale_connection_manager">Manage connection</string>
     <string name="scale_offline_evidence">Felicita and DiFluid support protocol-based target weight, pending hardware acceptance. Other experimental protocols do not. Saved read-only Felicita selections stay read-only; reselect to enable tare and target weight. These protocols do not enable automatic tare or bean capture.</string>
     <string name="scale_documented_live">Documented protocol, pending hardware acceptance; no weight-target control or bean capture</string>
     <string name="scale_capability_documented">Documented protocol, pending hardware acceptance</string>
@@ -70,7 +70,7 @@
     <string name="scale_current_weight">Current weight</string>
     <string name="scale_device_section">Device</string>
     <string name="scale_device_battery_label">Battery</string>
-    <string name="scale_device_status_label">Data status</string>
+    <string name="scale_device_status_label">Connection status</string>
     <string name="scale_battery_value">%1$d%%</string>
     <string name="scale_display_precision">Display precision</string>
     <string name="scale_precision_short">Show 0.1 g</string>

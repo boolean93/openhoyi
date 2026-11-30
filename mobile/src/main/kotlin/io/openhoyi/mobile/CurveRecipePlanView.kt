@@ -41,7 +41,7 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                     orientation = VERTICAL; tag = "product/curve-library/stage/${index + 1}"
                     setPadding(dp(12), dp(10), dp(12), dp(10))
                     background = style.shape(if (dark) if (flow) 0xFF193431.toInt() else 0xFF1D2D40.toInt()
-                        else if (flow) 0xFFEAF8F5.toInt() else 0xFFEAF2FE.toInt(), true)
+                        else if (flow) 0xFFEAF8F5.toInt() else 0xFFEAF2FE.toInt())
                 }
                 row.addView(card, LayoutParams(0, -2, 1f).apply { if (columnIndex > 0) marginStart = dp(12) })
                 card.addView(label(String.format(Locale.ROOT, "%02d", index + 1) + "  " +
@@ -97,43 +97,43 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                 }
             }
             val bar = LinearLayout(context).apply { orientation = HORIZONTAL; tag = "product/curve-library/water-allocation" }
-            addView(bar, LayoutParams(-1, dp(16)).apply { topMargin = dp(8) })
+            addView(bar, LayoutParams(-1, dp(10)).apply { topMargin = dp(8) })
             plan.stageWaterTenthsMl.forEachIndexed { index, water ->
                 if (water > 0) bar.addView(View(context).apply {
-                    background = style.shape(when (stages[index].unit) {
+                    setBackgroundColor(when (stages[index].unit) {
                         CurveStageParameters.Unit.PRESSURE_BAR -> style.pressure
                         CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> style.flowMetric
                         CurveStageParameters.Unit.RAW_UNKNOWN -> style.muted
-                    }, true, 0)
-                }, LayoutParams(0, -1, water.toFloat()))
+                    })
+                }, LayoutParams(0, -1, water.toFloat()).apply { if (bar.childCount > 0) marginStart = dp(1) })
             }
         } else {
             addView(label(context.getString(R.string.curve_plan_allocation_unavailable), color = style.muted),
                 LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
-        val info = LinearLayout(context).apply { orientation = HORIZONTAL; isBaselineAligned = false }
-        addView(info, LayoutParams(-1, -2).apply { topMargin = dp(16) })
-        fun fact(title: Int, value: String) {
-            val cell = LinearLayout(context).apply {
-                orientation = VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8))
-                background = style.shape(style.surface, true)
-            }
-            info.addView(cell, LayoutParams(0, -2, 1f).apply { if (info.childCount > 0) marginStart = dp(8) })
+        style.divider(this, 16, 8)
+        val info = style.column("product/curve-library/settings")
+        addView(info, LayoutParams(-1, -2))
+        val shortFacts = style.row()
+        info.addView(shortFacts, LayoutParams(-1, -2))
+        fun fact(parent: LinearLayout, title: Int, value: String, params: LayoutParams) {
+            val cell = style.column()
+            parent.addView(cell, params)
             cell.addView(label(context.getString(title), color = style.muted))
-            cell.addView(label(value, TaskProductVisualStyle.action), LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            cell.addView(label(value), LayoutParams(-1, -2))
         }
-        fact(R.string.curve_plan_preinfusion, plan.preinfusionSeconds?.let {
-            context.getString(R.string.curve_plan_seconds_setting, it) } ?: "—")
-        fact(R.string.curve_plan_end_condition, plan.endMode ?: when {
+        fact(shortFacts, R.string.curve_plan_preinfusion, plan.preinfusionSeconds?.let {
+            context.getString(R.string.curve_plan_seconds_setting, it) } ?: "—", LayoutParams(0, -2, 1f))
+        fact(shortFacts, R.string.curve_plan_weight, plan.targetWeightHundredthsGram?.let {
+            if (it == 0) context.getString(R.string.curve_details_no_weight)
+            else String.format(Locale.ROOT, "%.2f g", it / 100.0)
+        } ?: "—", LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
+        fact(info, R.string.curve_plan_end_condition, plan.endMode ?: when {
             item.factoryCurve?.weightTenthsGram == 0 -> context.getString(R.string.curve_plan_end_water)
             item.factoryCurve != null -> context.getString(R.string.curve_plan_end_weight_conditional)
             else -> context.getString(R.string.curve_plan_end_unknown)
-        })
-        fact(R.string.curve_plan_weight, plan.targetWeightHundredthsGram?.let {
-            if (it == 0) context.getString(R.string.curve_details_no_weight)
-            else String.format(Locale.ROOT, "%.2f g", it / 100.0)
-        } ?: "—")
-        addView(label(context.getString(R.string.curve_plan_first_stage_setting) + "  " +
+        }, LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        info.addView(label(context.getString(R.string.curve_plan_first_stage_setting) + "  " +
             (plan.firstStageDurationSettingSeconds?.let { context.getString(R.string.curve_plan_seconds_setting, it) } ?: "—")),
             LayoutParams(-1, -2).apply { topMargin = dp(8) })
         plan.advice?.takeIf { it.isNotBlank() }?.let { advice ->

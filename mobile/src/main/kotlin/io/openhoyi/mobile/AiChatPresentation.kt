@@ -61,6 +61,7 @@ internal class AiChatPresentation(
     private val onViewCurve: ((AiCurveCard) -> Unit)? = null,
     private val curveLibraryAvailable: (AiCurveCard) -> Boolean = { false },
     private val onChooseAttachment: ((Boolean) -> Unit)? = null,
+    private val onSwapDraft: (() -> Unit)? = null,
 ) {
     private val style = visual.palette
     private val assistantTextInset = style.dp(14)
@@ -70,6 +71,7 @@ internal class AiChatPresentation(
     val send: Button
     private var attachmentButton: Button? = null
     private lateinit var draftFiles: LinearLayout
+    private var swapDraftButton: Button? = null
     private lateinit var draftImages: LinearLayout
     private lateinit var draftImageScroll: HorizontalScrollView
     private var imagePreviews: AiImagePreviews? = null
@@ -226,12 +228,12 @@ internal class AiChatPresentation(
         root.addView(conversation, LinearLayout.LayoutParams(-1, 0, 1f))
         // Transcript alone scrolls. The composer never follows the growing message history.
         val composer = style.row("ai/chat/composer").apply {
-            protectBackdropContent()
             gravity = Gravity.CENTER_VERTICAL
             setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
         }
         val inputFrame = style.row("ai/chat/input-frame").apply {
             gravity = Gravity.CENTER_VERTICAL
+            keepOwnBackdropTreatment()
             setPadding(style.dp(2), 0, style.dp(2), 0)
             background = StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_activated), style.shape(style.surface, radius = 24).apply {
@@ -320,7 +322,6 @@ internal class AiChatPresentation(
             setOnClickListener { onSendOrStop() }
         }
         inputFrame.addView(send, LinearLayout.LayoutParams(style.dp(48), style.dp(48)))
-        root.addView(View(context).apply { setBackgroundColor(style.border) }, LinearLayout.LayoutParams(-1, style.dp(1)))
         val composerFrame = object : FrameLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val width = View.MeasureSpec.getSize(widthMeasureSpec)
@@ -340,6 +341,14 @@ internal class AiChatPresentation(
         }
         root.addView(draftImageScroll, LinearLayout.LayoutParams(-1, -2))
         root.addView(draftFiles, LinearLayout.LayoutParams(-1, -2))
+        onSwapDraft?.let { swap ->
+            swapDraftButton = style.button(Button(context)).apply {
+                text = context.getString(R.string.ai_swap_draft)
+                visibility = View.GONE
+                setOnClickListener { swap() }
+                root.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(16) })
+            }
+        }
         root.addView(composerFrame, LinearLayout.LayoutParams(-1, -2))
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) = Unit
@@ -370,32 +379,19 @@ internal class AiChatPresentation(
     private val waitingDots = object : Runnable {
         override fun run() {
             val text = waitingStatus ?: return
-            if (!status.isAttachedToWindow || status.windowVisibility != View.VISIBLE) {
+            if (!thinkingToggle.isAttachedToWindow || thinkingToggle.windowVisibility != View.VISIBLE) {
                 stopWaitingDots()
                 return
             }
             waitingDotsFrame = (waitingDotsFrame + 1) % 3
-            status.text = AiWaitingDots.frame(text, waitingDotsFrame)
-            status.postDelayed(this, 500L)
+            thinkingToggle.text = AiWaitingDots.frame(text, waitingDotsFrame)
+            thinkingToggle.postDelayed(this, 500L)
         }
     }
     private fun stopWaitingDots() {
+        if (waitingStatus == null) return
         waitingStatus = null
-        status.removeCallbacks(waitingDots)
-    }
-    private fun updateStatus(text: String, busy: Boolean) {
-        stopWaitingDots()
-        val waiting = busy && text.lineSequence().firstOrNull() == context.getString(R.string.ai_waiting)
-        // Keep assistive output semantic and stable, never announce decorative ticks.
-        status.accessibilityLiveRegion = if (waiting) View.ACCESSIBILITY_LIVE_REGION_NONE else View.ACCESSIBILITY_LIVE_REGION_POLITE
-        status.contentDescription = if (waiting) text else null
-        status.text = if (waiting) AiWaitingDots.frame(text, 0) else text
-        status.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
-        if (waiting) {
-            waitingStatus = text
-            waitingDotsFrame = 0
-            status.postDelayed(waitingDots, 500L)
-        }
+        thinkingToggle.removeCallbacks(waitingDots)
     }
     fun closeImagePreviews() {
         dismissMessageCopy()
@@ -608,9 +604,10 @@ internal class AiChatPresentation(
             tag = if (user) "ai/chat/user" else "ai/chat/assistant"
             gravity = if (user) Gravity.END else Gravity.START
         }
-        val fill = if (user) style.primary else style.surface
+        // Keep long user turns distinct without giving a paragraph the weight of the Send button.
+        val fill = if (user) androidx.core.graphics.ColorUtils.blendARGB(style.selected, style.primary, .32f) else style.surface
         val message = style.text(text, TaskProductVisualStyle.body).apply {
-            setTextColor(if (user) Color.WHITE else style.ink)
+            setTextColor(style.ink)
             visibility = if (text.isBlank()) View.GONE else View.VISIBLE
             if (!user) {
                 val document = AiMarkdown.parse(text)
@@ -656,11 +653,12 @@ internal class AiChatPresentation(
             }, LinearLayout.LayoutParams(-2, style.dp(180)).apply { if (text.isNotBlank()) topMargin = style.dp(8) })
         }
         row.addView(content, LinearLayout.LayoutParams(-2, -2))
-        style.add(transcript, row, 10)
+        style.add(transcript, row, if (user && transcript.childCount > 0) 16 else 10)
     }
-    private var streamBaseStatus = ""
+    private var responseProgress = false
     private var streamExpanded = false
     private var streamSnapshot = AiStreamPreview.Snapshot()
+    private var completedAnswerPosition = -1
     private val streamHost by lazy {
         style.column("ai/chat/stream-preview").apply {
             setPadding(assistantTextInset, 0, assistantTextInset, 0)
@@ -670,16 +668,24 @@ internal class AiChatPresentation(
         style.text("", TaskProductVisualStyle.auxiliary, "ai/chat/thinking-text", true).apply {
             // Untrusted provider text: no Markdown, URL spans, movement method or actions.
             setTextIsSelectable(true)
+            maxWidth = style.dp(520)
+            setPadding(style.dp(10), style.dp(8), style.dp(10), style.dp(8))
+            background = style.shape(style.surface, radius = 12)
+            keepOwnBackdropTreatment()
         }
     }
     private val thinkingToggle by lazy {
-        style.button(Button(context), outline = false).apply {
-            tag = "ai/chat/thinking-toggle"
-            minHeight = style.dp(48); minimumHeight = style.dp(48)
-            // The host supplies the same text inset as assistant bubbles.
-            setPadding(0, style.dp(8), 0, style.dp(8))
+        style.text("", TaskProductVisualStyle.auxiliary, "ai/chat/thinking-toggle", true).apply {
+            style.clickable(this)
+            setPadding(style.dp(8), style.dp(6), style.dp(8), style.dp(6))
+            protectPhotoSection(style)
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setOnClickListener { streamExpanded = !streamExpanded; updateStreamPreview(streamSnapshot) }
+            setOnClickListener {
+                if (streamSnapshot.hasVisibleReasoning) {
+                    streamExpanded = !streamExpanded
+                    updateStreamPreview(streamSnapshot)
+                }
+            }
         }
     }
     private val partialAnswer by lazy {
@@ -688,41 +694,63 @@ internal class AiChatPresentation(
             bindMessageCopy(this) { streamSnapshot.content }
         }
     }
-    private val toolProgress by lazy { style.text(context.getString(R.string.ai_stream_tool), TaskProductVisualStyle.auxiliary, secondary = true) }
-    fun resetStreamPreview() { streamExpanded = false; updateStreamPreview(AiStreamPreview.Snapshot()) }
+    fun resetStreamPreview() {
+        responseProgress = false
+        streamExpanded = false
+        updateStreamPreview(AiStreamPreview.Snapshot())
+    }
     fun updateStreamPreview(snapshot: AiStreamPreview.Snapshot) {
         streamSnapshot = snapshot
         if (thinkingToggle.parent == null) {
-            style.add(streamHost, thinkingToggle)
-            style.add(streamHost, thinkingBody)
-            style.add(streamHost, toolProgress)
+            streamHost.addView(thinkingToggle, LinearLayout.LayoutParams(-2, -2))
+            streamHost.addView(thinkingBody, LinearLayout.LayoutParams(-2, -2))
             style.add(streamHost, partialAnswer)
         }
-        val hasThinking = snapshot.reasoning.isNotBlank()
-        thinkingToggle.visibility = if (hasThinking) View.VISIBLE else View.GONE
-        thinkingToggle.text = context.getString(if (streamExpanded) R.string.ai_stream_thinking_hide else R.string.ai_stream_thinking_show)
-        thinkingBody.text = snapshot.reasoning
-        thinkingBody.visibility = if (hasThinking && streamExpanded) View.VISIBLE else View.GONE
-        toolProgress.visibility = View.GONE
+        val thinkingLabel = snapshot.progressLabel(responseProgress)
+        bindThinkingRow(thinkingLabel, snapshot.hasVisibleReasoning, snapshot.phase == AiStreamPreview.Phase.WAITING)
+        val thinkingText = snapshot.reasoning.takeIf { snapshot.hasVisibleReasoning && streamExpanded }.orEmpty()
+        if (thinkingBody.text.toString() != thinkingText) thinkingBody.text = thinkingText
+        thinkingBody.visibility = if (thinkingText.isNotEmpty()) View.VISIBLE else View.GONE
         val interrupted = snapshot.phase == AiStreamPreview.Phase.INTERRUPTED
         val showContent = (busy || interrupted) && snapshot.content.isNotBlank()
-        partialAnswer.text = if (showContent) snapshot.content +
+        val answerText = if (showContent) snapshot.content +
             (if (snapshot.contentTruncated) "\n\n" + context.getString(R.string.ai_stream_preview_truncated) else "") +
             (if (interrupted) "\n\n" + context.getString(R.string.ai_stream_incomplete) else "") else ""
+        if (partialAnswer.text.toString() != answerText) partialAnswer.text = answerText
         partialAnswer.visibility = if (showContent) View.VISIBLE else View.GONE
         if (!showContent && messageCopyAnchor === partialAnswer) dismissMessageCopy()
-        streamHost.visibility = if (hasThinking || showContent || (busy && snapshot.toolStarted)) View.VISIBLE else View.GONE
-        val phase = when {
-            snapshot.phase == AiStreamPreview.Phase.TOOL -> R.string.ai_stream_tool
-            snapshot.phase == AiStreamPreview.Phase.CONTENT -> R.string.ai_stream_answering
-            snapshot.phase == AiStreamPreview.Phase.REASONING -> R.string.ai_stream_thinking
-            else -> null
+        streamHost.visibility = if (thinkingLabel != null || showContent) View.VISIBLE else View.GONE
+        if (snapshot.phase == AiStreamPreview.Phase.COMPLETE && thinkingLabel != null &&
+            completedAnswerPosition >= 0 && transcript.indexOfChild(streamHost) > completedAnswerPosition) {
+            val layout = streamHost.layoutParams
+            transcript.removeView(streamHost)
+            transcript.addView(streamHost, completedAnswerPosition, layout)
         }
-        val text = if (busy && phase != null && streamBaseStatus.substringBefore('\n') == context.getString(R.string.ai_waiting)) {
-            context.getString(phase) + streamBaseStatus.indexOf('\n').let { if (it < 0) "" else streamBaseStatus.substring(it) }
-        } else streamBaseStatus
-        updateStatus(text, busy)
-
+    }
+    private fun bindThinkingRow(label: Int?, hasThinking: Boolean, waiting: Boolean) {
+        val title = label?.let(context::getString).orEmpty()
+        val animate = label != null && waiting && !hasThinking
+        thinkingToggle.visibility = if (label == null) View.GONE else View.VISIBLE
+        thinkingToggle.isClickable = hasThinking
+        thinkingToggle.isFocusable = hasThinking
+        // Decorative dots must not be read as changing progress or cancel a focused disclosure.
+        thinkingToggle.accessibilityLiveRegion = if (animate) View.ACCESSIBILITY_LIVE_REGION_NONE else View.ACCESSIBILITY_LIVE_REGION_POLITE
+        val action = if (hasThinking) context.getString(if (streamExpanded)
+            R.string.ai_stream_thinking_hide else R.string.ai_stream_thinking_show) else null
+        val description = if (action == null) title else "$title · $action"
+        if (thinkingToggle.contentDescription?.toString() != description) thinkingToggle.contentDescription = description
+        if (animate) {
+            if (waitingStatus == title) return
+            stopWaitingDots()
+            waitingStatus = title
+            waitingDotsFrame = 0
+            thinkingToggle.text = AiWaitingDots.frame(title, 0)
+            thinkingToggle.postDelayed(waitingDots, 500L)
+        } else {
+            stopWaitingDots()
+            val text = if (hasThinking) "$title  ${if (streamExpanded) "▾" else "▸"}" else title
+            if (thinkingToggle.text.toString() != text) thinkingToggle.text = text
+        }
     }
     private fun imagePreview(item: AiAttachment, draft: Boolean): FrameLayout {
         val frame = FrameLayout(context).apply {
@@ -772,6 +800,7 @@ internal class AiChatPresentation(
         val ownerEpoch: String?,
         val previewSession: String?,
         val cardActions: List<CardActions>,
+        val unfinished: AiUnfinishedTurn?,
     )
 
     private var renderedContent: ContentRender? = null
@@ -781,14 +810,17 @@ internal class AiChatPresentation(
         val cardActions = state.cardActions.iterator()
         // Synthetic offline shells pass no owner, so they never open storage or create a loader.
         if (ownerEpoch != null && imagePreviews == null) imagePreviews = AiImagePreviews(context, root)
-        imagePreviews?.begin(ownerEpoch, previewSession, lines.flatMap { it.attachments } + attachments)
+        val unfinished = state.unfinished
+        imagePreviews?.begin(ownerEpoch, previewSession, lines.flatMap { it.attachments } + attachments + unfinished?.attachments.orEmpty())
         transcript.removeAllViews()
-        if (lines.isEmpty() && !busy) style.add(transcript, style.text(context.getString(R.string.ai_empty), TaskProductVisualStyle.body, secondary = true).apply {
+        completedAnswerPosition = -1
+        if (lines.isEmpty() && !busy && unfinished == null) style.add(transcript, style.text(context.getString(R.string.ai_empty), TaskProductVisualStyle.body, secondary = true).apply {
             tag = "ai/chat/welcome"
             protectRoundedBackdropContent(style.surface, style.dp(16))
             gravity = Gravity.CENTER; setPadding(style.dp(12), style.dp(32), style.dp(12), style.dp(16))
         })
-        lines.forEach { line ->
+        lines.forEachIndexed { index, line ->
+            if (!busy && !line.user && index == lines.lastIndex) completedAnswerPosition = transcript.childCount
             bubble(AiImagePreviewPolicy.visibleText(line.text, line.attachments), line.user,
                 line.attachments.filter { it.kind == AiAttachmentKind.IMAGE })
             if (!line.user) line.curveCards.forEach { card ->
@@ -815,6 +847,8 @@ internal class AiChatPresentation(
         }
         if (busy) bubble(AiImagePreviewPolicy.visibleText(requireNotNull(draft), pendingAttachments), true,
             pendingAttachments.filter { it.kind == AiAttachmentKind.IMAGE })
+        if (unfinished != null) bubble(AiImagePreviewPolicy.visibleText(unfinished.question, unfinished.attachments), true,
+            unfinished.attachments.filter { it.kind == AiAttachmentKind.IMAGE })
         style.add(transcript, streamHost, 8)
         style.add(transcript, status, 12)
         renderDraftImages(if (busy) emptyList() else attachments, draftImagesEnabled)
@@ -827,16 +861,17 @@ internal class AiChatPresentation(
         input.filters = arrayOf(InputFilter.LengthFilter(capacity))
     }
 
-    fun render(lines: List<AiChatLine>, draft: String, busy: Boolean, statusText: String, attachments: List<AiAttachment> = emptyList(), attachmentBusy: Boolean = false, modelId: String = AiModelPolicy.FLASH, ownerEpoch: String? = null, previewSession: String? = null, allowDraftWhileBusy: Boolean = false, draftCapacity: Int = AiChatPolicy.INPUT_CHARS, pendingAttachments: List<AiAttachment> = attachments) {
+    fun render(lines: List<AiChatLine>, draft: String, busy: Boolean, statusText: String, attachments: List<AiAttachment> = emptyList(), attachmentBusy: Boolean = false, modelId: String = AiModelPolicy.FLASH, ownerEpoch: String? = null, previewSession: String? = null, allowDraftWhileBusy: Boolean = false, draftCapacity: Int = AiChatPolicy.INPUT_CHARS, pendingAttachments: List<AiAttachment> = attachments, showResponseProgress: Boolean = false, unfinished: AiUnfinishedTurn? = null, otherDraftAvailable: Boolean = false) {
         currentModelId = AiModelPolicy.known(modelId).id
         this.busy = busy
+        responseProgress = busy && showResponseProgress
         val cardActions = lines.filterNot { it.user }.flatMap { line ->
             line.curveCards.map { CardActions(curveAvailable(it), !busy && curveReviewable(it), curveLibraryAvailable(it)) }
         }
         // A status refresh must not detach the view that owns an in-flight long press.
         // Snapshot the mutable host lists; actual content, ownership or card action changes still rebuild.
         val content = ContentRender(lines.toList(), busy, draft.takeIf { busy }, pendingAttachments.takeIf { busy }.orEmpty().toList(), attachments.toList(),
-            !busy && !attachmentBusy, ownerEpoch, previewSession, cardActions)
+            !busy && !attachmentBusy, ownerEpoch, previewSession, cardActions, unfinished)
         if (content != renderedContent) {
             dismissMessageCopy()
             renderContent(content)
@@ -858,8 +893,11 @@ internal class AiChatPresentation(
             draftFiles.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
         draftFiles.visibility = if (files.isEmpty()) View.GONE else View.VISIBLE
+        swapDraftButton?.visibility = if (otherDraftAvailable && !busy) View.VISIBLE else View.GONE
+        swapDraftButton?.isEnabled = !attachmentBusy
         attachmentButton?.isEnabled = !busy && !attachmentBusy
-        streamBaseStatus = statusText
+        if (status.text.toString() != statusText) status.text = statusText
+        status.visibility = if (statusText.isBlank()) View.GONE else View.VISIBLE
         updateStreamPreview(streamSnapshot)
         setDraftCapacity(draftCapacity)
         input.isEnabled = (!busy || allowDraftWhileBusy) && !attachmentBusy

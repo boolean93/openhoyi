@@ -842,7 +842,7 @@ internal class LegacyVisualMigrationChecks(private val test: Instrumentation) {
 
     private fun ready(activity: Activity) = activity.hasWindowFocus() && root(activity).isLaidOut && !root(activity).isLayoutRequested &&
         when(activity) {
-            is LegacyCurveActivity -> (field(activity,"list") as ListView).visibility==View.VISIBLE || (field(activity,"emptyState") as View).visibility==View.VISIBLE
+            is LegacyCurveActivity -> (field(activity, "importButton") as View).isShown
             is LegacyHistoryActivity -> (field(activity,"list") as ListView).visibility==View.VISIBLE || (field(activity,"emptyState") as View).visibility==View.VISIBLE
             is LegacyHistoryDetailActivity -> nodes(root(activity)).any { it is LegacyShotChartView } ||
                 nodes(root(activity)).filterIsInstance<TextView>().any { it.tag=="legacy/detail/status" && it.text.toString()!=activity.getString(R.string.legacy_history_detail_loading) }
@@ -1818,7 +1818,15 @@ internal class LegacyVisualMigrationChecks(private val test: Instrumentation) {
             cases.put(shortWindow(activity,directory,scope)); close(activity)
             check(scope.curveFile.delete())
             activity=start(LegacyCurveActivity::class.java); captureState(activity,directory,"not-imported")
-            main { check((field(activity,"emptyState") as View).isShown && (field(activity,"adapter") as android.widget.ArrayAdapter<*>).count==0) }
+            main {
+                val empty = field(activity, "emptyState") as View
+                val collection = field(activity, "collection") as View
+                check(empty.isShown && !collection.isShown)
+                check((field(activity,"adapter") as android.widget.ArrayAdapter<*>).count == 0)
+                val import = action(activity, R.string.curve_import_legacy)
+                check(generateSequence<View>(import) { it.parent as? View }.any { it === empty })
+                LanguageUiLayoutChecks.textFits(field(activity, "emptyMessage") as TextView, "legacy curve empty-state description")
+            }
             cases.put(JSONObject().put("case","not-imported").put("emptyDistinctFromReadFailure",true)); close(activity)
             scope.curveFile.writeBytes(byteArrayOf(0xc3.toByte(),0x28))
             activity=start(LegacyCurveActivity::class.java); captureState(activity,directory,"bad-file-read-failure")

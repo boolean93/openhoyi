@@ -1,17 +1,26 @@
 package io.openhoyi.mobile
 
+import android.app.AlertDialog
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
+import androidx.activity.OnBackPressedCallback
 
 class CurveEditorActivity : ThemedActivity() {
     private class FieldFailure(val key: String, val label: Int) : IllegalArgumentException()
-    companion object { const val CURVE_ID = "curveId"; internal const val AI_DRAFT = "io.openhoyi.mobile.ai_curve_draft" }
+    companion object {
+        const val CURVE_ID = "curveId"
+        internal const val AI_DRAFT = "io.openhoyi.mobile.ai_curve_draft"
+        internal const val SAVED_CURVE_ID = "io.openhoyi.mobile.saved_curve_id"
+    }
     private var aiDraftToken: String? = null
     private var aiDraftKind: AiCurveCard.Kind? = null
     private var form: TaskCurveEditorForm? = null
     private val fields = linkedMapOf<String, EditText>()
+    private val originalInput = mutableMapOf<String, String>()
+    private var discardDialog: AlertDialog? = null
     private var draftId = CustomCurveDocument.newId()
     private var stageCount = 2
     private var flowMode = false
@@ -26,6 +35,10 @@ class CurveEditorActivity : ThemedActivity() {
         val style = TaskProductFormStyle(this)
         val colors = CurveEditorColors(this)
         val body = style.visual.page(this, getString(R.string.curve_editor_title), getString(R.string.flow_editor_subtitle))
+        (body.tag as BeanPageRegions).header.getChildAt(0).setOnClickListener { requestExit() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = requestExit()
+        })
         val store = profileStore(body) ?: return
         val aiRequested = intent.hasExtra(AI_DRAFT)
         aiDraftToken = intent.getStringExtra(AI_DRAFT)
@@ -99,6 +112,7 @@ class CurveEditorActivity : ThemedActivity() {
             input.contentDescription = getString(label)
             input.tooltipText = getString(label)
             fields[key] = input
+            originalInput[key] = initial
             input.setText(savedInstanceState?.getString(key) ?: initial)
             return input
         }
@@ -515,7 +529,7 @@ class CurveEditorActivity : ThemedActivity() {
                 super.onMeasure(w, h)
             }
         }
-        style.visual.action(actionRow, getString(R.string.beans_cancel), "product/form/curve-editor/cancel", top = 0) { finish() }
+        style.visual.action(actionRow, getString(R.string.beans_cancel), "product/form/curve-editor/cancel", top = 0) { requestExit() }
             .apply {
                 protectPhotoSection(style.visual)
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
@@ -549,7 +563,7 @@ class CurveEditorActivity : ThemedActivity() {
                         (application as MobileApplication).curveDeletionGuards.values.none { it(doc.id) }
                     }
                 }.getOrNull()
-                if (result == CustomCurveStore.ManualSave.SAVED) finish()
+                if (result == CustomCurveStore.ManualSave.SAVED) finishSaved(doc.id)
                 else {
                     error.setText(when (result) {
                         CustomCurveStore.ManualSave.STALE -> R.string.manual_curve_stale
@@ -560,20 +574,52 @@ class CurveEditorActivity : ThemedActivity() {
                 }
                 return@setOnClickListener
             }
-            if (runCatching {
+            val saved = runCatching {
                 if (aiRequested) requireNotNull(aiDraft).saveFromEditor(doc, available) { id ->
                     (application as MobileApplication).curveDeletionGuards.values.none { it(id) }
-                } else if (sourceId == null) available.save(doc) else available.saveCopy(doc)
-            }.isSuccess) finish()
+                } else if (sourceId == null) doc.also { available.save(it) } else available.saveCopy(doc)
+            }.getOrNull()
+            if (saved != null) finishSaved(saved.id)
             else { error.setText(if (aiRequested) R.string.ai_curve_editor_expired else R.string.profiles_save_failed); save.isEnabled = !aiRequested }
         }
+        if (savedInstanceState?.getBoolean("confirmDiscard") == true) requestExit()
     }
+
+    private fun finishSaved(id: String) {
+        setResult(RESULT_OK, Intent().putExtra(SAVED_CURVE_ID, id))
+        finish()
+    }
+
+    private fun hasUnsavedChanges(): Boolean {
+        val source = sourceDocument?.takeIf { it.isEditable } ?: return false
+        return stageCount != source.stages.size ||
+            flowMode != (source.controlMode == CustomCurveDocument.ControlMode.FLOW) ||
+            (flowMode && firstFlow) != (source.configuration?.firstSegmentFlowMode == true) ||
+            pressureLogic != (source.configuration?.pressureLogic == true) ||
+            fields.any { (key, field) -> field.text.toString() != originalInput.getValue(key) }
+    }
+
+    private fun requestExit() {
+        if (isFinishing || discardDialog?.isShowing == true) return
+        if (!hasUnsavedChanges()) {
+            finish()
+            return
+        }
+        discardDialog = AppDialog.show(AlertDialog.Builder(this)
+            .setTitle(R.string.curve_editor_unsaved)
+            .setNegativeButton(R.string.curve_editor_discard) { _, _ -> finish() }
+            .setPositiveButton(R.string.curve_editor_continue, null)
+            .create())
+    }
+
     override fun onDestroy() {
+        discardDialog?.dismiss()
         if (isFinishing && !isChangingConfigurations) AiCurveEditorDrafts.remove(aiDraftToken)
         super.onDestroy()
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean("confirmDiscard", discardDialog?.isShowing == true)
         aiDraftKind?.let { outState.putString("aiDraftKind", it.name) }
         outState.putString("draftId", draftId); outState.putInt("stageCount", stageCount)
         sourceDocument?.let { outState.putString("sourceDocument", it.encode()) }

@@ -1,6 +1,5 @@
 package io.openhoyi.mobile
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -9,9 +8,16 @@ import android.text.TextWatcher
 import android.view.View
 import android.view.WindowInsets
 import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
 
 /** Library browsing and selection are local only; no BLE command is sent here. */
 class CurveActivity : ThemedActivity() {
+    private val libraryDialogs = CurveLibraryDialogState()
+    private var revealSavedCurve: (String) -> Unit = {}
+    private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK)
+            result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID)?.let(revealSavedCurve)
+    }
     private data class RowViews(val title: TextView, val subtitle: TextView, val preview: CurveStageView)
     private lateinit var productStyle: TaskProductVisualStyle
     private lateinit var detailIdentity: LinearLayout
@@ -19,7 +25,6 @@ class CurveActivity : ThemedActivity() {
     private lateinit var detailTitle: TextView
     private lateinit var previewMetrics: CurvePreviewMetrics
     private lateinit var detailCategory: TextView
-    private lateinit var details: TextView
     private lateinit var availability: TextView
     private lateinit var select: Button
     private lateinit var parameterShortcut: Button
@@ -62,12 +67,12 @@ class CurveActivity : ThemedActivity() {
     private var baseAvailabilityText = ""
     private lateinit var selectionDock: TaskActionDock
     private var detailBackCallback: android.window.OnBackInvokedCallback? = null
-    private val curveDetailsText by lazy { CurveDetailsText(this) }
     private val library get() = (application as MobileApplication).curves
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (redirectRoot(TaskDestination.CURVES)) return
+        libraryDialogs.read(savedInstanceState)
         productStyle = TaskProductVisualStyle(this)
         category = CurveCategoryFilter.restore(savedInstanceState?.getString("category"))
         sortMode = CurveSortMode.restore(getSharedPreferences("curves", MODE_PRIVATE).getString("sort", null))
@@ -163,7 +168,7 @@ class CurveActivity : ThemedActivity() {
         val customAvailable = (application as MobileApplication).customCurvesResult.isSuccess
         val creation = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val newCurve = HoyiUi.button(this, pageHeader, getString(R.string.profiles_new)) {
-            startActivity(Intent(this, CurveEditorActivity::class.java))
+            editor.launch(Intent(this, CurveEditorActivity::class.java))
         }.apply {
             isEnabled = customAvailable; productStyle.button(this); HomeVisualIcon.buttonIcon(this, "new"); maxWidth = dp(200)
             tag = "product/curve-library/new"
@@ -368,8 +373,6 @@ class CurveActivity : ThemedActivity() {
         detailPane.addView(previewSpacer, LinearLayout.LayoutParams(-1, 0, 1f))
         stageCaption = HoyiUi.label(this, detailPane, getString(R.string.curve_stage_caption), 14, muted = true)
             .apply { productStyle.apply(this, TaskProductVisualStyle.auxiliary, true); setPadding(0, dp(8), 0, 0); visibility = View.GONE }
-        // Full metadata is retained, never truncated; the dedicated dialog owns its local scrolling.
-        details = productStyle.text("", TaskProductVisualStyle.body)
         val secondary = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         shareParameters = HoyiUi.button(this, secondary, getString(R.string.profiles_share)) {
             selected?.let { startActivity(Intent(this, CurveShareActivity::class.java).putExtra(CurveShareActivity.CURVE_ID, it.id)) }
@@ -379,32 +382,20 @@ class CurveActivity : ThemedActivity() {
         }
         val editing = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         editDraft = HoyiUi.button(this, secondary, getString(R.string.profiles_edit_copy)) {
-            selected?.let { startActivity(Intent(this, CurveEditorActivity::class.java).putExtra(CurveEditorActivity.CURVE_ID, it.id)) }
+            selected?.let { editor.launch(Intent(this, CurveEditorActivity::class.java).putExtra(CurveEditorActivity.CURVE_ID, it.id)) }
         }.apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6); topMargin = dp(6) }
         }
         assignPreset = HoyiUi.button(this, editing, getString(R.string.curve_assign_slot)) {
             val item = selected?.takeIf { PresetSlots.canAssign(it, library) } ?: return@button
-            AlertDialog.Builder(this).setTitle(getString(R.string.curve_choose_slot))
-                .setItems(PresetSlots.userFacing.map { getString(R.string.home_slot, PresetSlots.label(it)) }.toTypedArray()) { _, index ->
-                    if (library.find(item.id) != item || !PresetSlots.canAssign(item, library)) {
-                        Toast.makeText(this, R.string.curve_slot_unavailable, Toast.LENGTH_LONG).show()
-                        return@setItems
-                    }
-                    val slot = PresetSlots.userFacing.first + index
-                    getSharedPreferences("presets", MODE_PRIVATE).edit()
-                        .putString(PresetSlots.key(slot), PresetSlots.bind(item.id)).apply()
-                    lastAssignedCurveId = item.id
-                    lastAssignedSlot = slot
-                    updateAvailabilityFeedback()
-                    collection.requestLayout()
-                }.show()
+            libraryDialogs.show(this, CurveLibraryDialogState.Kind.SLOT_CHOOSER, item, library,
+                onAssigned = ::onSlotAssigned)
         }.apply {
             isEnabled = false; visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6) }
         }
-        val parameterDetails = HoyiUi.button(this, secondary, getString(R.string.curve_detail_title)) { showParameterDetails() }
+        val parameterDetails = HoyiUi.button(this, secondary, getString(R.string.curve_plan_all_parameters)) { showParameterDetails() }
         directEdit = HoyiUi.button(this, detailToolbar, getString(R.string.profiles_edit)) { editDraft.performClick() }.apply {
             productStyle.button(this); HomeVisualIcon.buttonIcon(this, "edit"); visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(-2, -2)
@@ -470,8 +461,20 @@ class CurveActivity : ThemedActivity() {
         val initialId = savedInstanceState?.getString("selected")
             ?: getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
         initialId?.let(library::find)?.takeIf { it in visibleItems }?.let { item ->
+            val detailRequested = savedInstanceState?.getBoolean("detailRequested",
+                savedInstanceState.getBoolean("detailVisible")) == true
+            renderPreview(item, detailRequested || libraryDialogs.hasRestoreFor(item), resetDetailScroll = true)
+        }
+        revealSavedCurve = reveal@{ id ->
+            val item = library.find(id)?.takeIf { it.customDocument != null } ?: return@reveal
+            val (visibleCategory, visibleQuery) = CurveSearch.filtersToReveal(item, category, search.text.toString())
+            category = visibleCategory
+            updateFilterChips()
+            if (search.text.toString() != visibleQuery) search.setText(visibleQuery) else refreshList()
             show(item)
-            if (compact && savedInstanceState?.getBoolean("detailVisible") != true) showBrowser()
+            val position = visibleItems.indexOf(item)
+            if (position >= 0 && position !in curveList.firstVisiblePosition..curveList.lastVisiblePosition)
+                curveList.setSelection(position)
         }
     }
 
@@ -492,9 +495,11 @@ class CurveActivity : ThemedActivity() {
     override fun onResume() {
         super.onResume()
         if (::deletionUi.isInitialized) { refreshList(); deletionUi.refresh() }
+        if (!redirectedRoot) libraryDialogs.resume(this, selected, library, ::onSlotAssigned)
     }
     override fun onPause() {
         if (::deletionUi.isInitialized) deletionUi.pause()
+        libraryDialogs.pause()
         super.onPause()
     }
     override fun onStop() {
@@ -510,6 +515,13 @@ class CurveActivity : ThemedActivity() {
             updateAvailabilityFeedback()
             if (::collection.isInitialized) collection.requestLayout()
         }
+    }
+
+    private fun onSlotAssigned(item: CurveLibraryItem, slot: Int) {
+        lastAssignedCurveId = item.id
+        lastAssignedSlot = slot
+        updateAvailabilityFeedback()
+        collection.requestLayout()
     }
 
     private fun updateAvailabilityFeedback() {
@@ -545,6 +557,7 @@ class CurveActivity : ThemedActivity() {
 
     override fun onDestroy() {
         if (redirectedRoot) { super.onDestroy(); return }
+        libraryDialogs.clear()
         unregisterDetailBack()
         super.onDestroy()
     }
@@ -583,7 +596,6 @@ class CurveActivity : ThemedActivity() {
         val canStart = library.canStart(item)
         detailTitle.text = item.name
         detailCategory.text = if (draft != null) getString(R.string.profiles_category) else CurveCategoryFilter.display(this, item.category)
-        details.text = if (draft != null) profileSummary(draft) else curveDetailsText.render(item, canStart)
         baseAvailabilityText = if (draft != null) profileExecutionSummary(draft) else if (canStart) getString(R.string.curve_verified) else getString(R.string.curve_unavailable)
         updateAvailabilityFeedback()
         val copyable = runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull()
@@ -686,9 +698,8 @@ class CurveActivity : ThemedActivity() {
 
     private fun showParameterDetails() {
         val item = selected ?: return
-        AlertDialog.Builder(this).setTitle(item.name)
-            .setMessage(item.name + "\n\n" + details.text.toString() + "\n\n" + availability.text.toString())
-            .setPositiveButton(android.R.string.ok, null).show()
+        val assignedSlot = lastAssignedSlot?.takeIf { lastAssignedCurveId == item.id }
+        libraryDialogs.show(this, CurveLibraryDialogState.Kind.PARAMETERS, item, library, assignedSlot, ::onSlotAssigned)
     }
 
     private fun refreshList() {
@@ -721,7 +732,6 @@ class CurveActivity : ThemedActivity() {
             detailCategory.visibility = View.VISIBLE
             detailCategory.text = getString(R.string.curve_detail_hint)
             previewMetrics.visibility = View.GONE
-            details.text = ""
             availability.visibility = View.GONE
             select.isEnabled = false
             select.visibility = View.GONE
@@ -739,7 +749,8 @@ class CurveActivity : ThemedActivity() {
         outState.putString("selected", selected?.id)
         outState.putString("category", category.name)
         outState.putString("query", search.text.toString())
-        outState.putBoolean("detailVisible", compact && detailPanel.visibility == View.VISIBLE)
+        outState.putBoolean("detailRequested", collection.detailRequested)
+        libraryDialogs.save(outState)
         super.onSaveInstanceState(outState)
     }
     private fun dp(value: Int) = HoyiUi.dp(this, value)

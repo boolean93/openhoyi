@@ -56,17 +56,20 @@ internal class CustomShortcutWindowChecks(private val test: Instrumentation) {
         val shortcutPrefs = context.getSharedPreferences("shortcut_start", Context.MODE_PRIVATE)
         val shortcutDirect = shortcutPrefs.all["direct_start"] as? Boolean
         val selected = curvePrefs.getString("selected", null)
-        val stored = slotPrefs.getString(PresetSlots.key(4), null)
+        val beforeBindings = (1..5).map(PresetSlots::key).associateWith { slotPrefs.getString(it, null) }
         val fifthKey = PresetSlots.key(5)
-        val priorFifth = slotPrefs.getString(fifthKey, null)
         val fifthBinding = "factory-v3-005"
         val oldHistory = app.history.entries
         val file = File(context.filesDir, "custom_curves_v1.json")
         val originalBytes = if (file.exists()) file.readBytes() else null
         var activity: Activity? = null
-        val document = CustomCurveDocument(CustomCurveDocument.newId(), "Shortcut QA", 92, 3600,
+        val name = if (pickerOnly) "Shortcut QA long title for a washed coffee with a lighter roast for Saturday mornings"
+            else "Shortcut QA"
+        val document = CustomCurveDocument(CustomCurveDocument.newId(), name, 92, 3600,
             CustomCurveDocument.ControlMode.PRESSURE,
             listOf(CustomCurveDocument.Stage(30, 150), CustomCurveDocument.Stage(90, 400)))
+        val missingId = CustomCurveDocument.newId()
+        val factoryId = "factory-v3-004"
         fun put(doc: CustomCurveDocument?) {
             curveFixture.replace(doc)
         }
@@ -78,17 +81,17 @@ internal class CustomShortcutWindowChecks(private val test: Instrumentation) {
             finally { bitmap.recycle() }
         }
         fun verifyPicker(owner: Activity) {
-            val choices = listOf("A", "B", "C", "D").map { owner.getString(R.string.home_slot, it) }
+            val names = listOf(document.name, owner.getString(R.string.home_slot_unconfigured),
+                owner.getString(R.string.curve_slot_invalid), requireNotNull(app.curves.find(factoryId)).name)
+            val choices = names.mapIndexed { index, recipe ->
+                owner.getString(R.string.home_slot_curve, PresetSlots.label(index + 1), recipe)
+            }
             val until = SystemClock.elapsedRealtime() + 10000
             while (true) {
                 val window = test.uiAutomation.rootInActiveWindow
                 if (window?.packageName?.toString() == context.packageName && choices.all { label ->
                     window.findAccessibilityNodeInfosByText(label).any { it.text?.toString() == label && it.isVisibleToUser }
                 }) {
-                    check(listOf("E", "5").none { suffix ->
-                        val label = owner.getString(R.string.home_slot, suffix)
-                        window.findAccessibilityNodeInfosByText(label).any { it.text?.toString() == label && it.isVisibleToUser }
-                    })
                     break
                 }
                 check(SystemClock.elapsedRealtime() < until) { "Curve picker did not show A–D" }
@@ -102,6 +105,9 @@ internal class CustomShortcutWindowChecks(private val test: Instrumentation) {
             lateinit var capturedDialog: View
             main {
                 capturedDialog = checkNotNull(focusedDialog()) { "Focused picker must contain exactly A–D in order" }
+                val first = views(capturedDialog).filterIsInstance<TextView>().single { it.text.toString() == choices.first() }
+                val layout = requireNotNull(first.layout)
+                check((0 until layout.lineCount).all { layout.getEllipsisCount(it) == 0 })
             }
             capture(if (legacyRoute) "legacy-route-assignment-ad" else "assignment-ad", waitForTransition = false)
             lateinit var target: android.graphics.Point
@@ -149,7 +155,13 @@ internal class CustomShortcutWindowChecks(private val test: Instrumentation) {
         }
         try {
             check(shortcutPrefs.edit().putBoolean("direct_start", false).commit())
-            check(slotPrefs.edit().putString(fifthKey, fifthBinding).commit())
+            check(slotPrefs.edit()
+                .putString(PresetSlots.key(1), PresetSlots.bind(document.id))
+                .putString(PresetSlots.key(2), PresetSlots.EMPTY)
+                .putString(PresetSlots.key(3), PresetSlots.bind(missingId))
+                .putString(PresetSlots.key(4), factoryId)
+                .putString(fifthKey, fifthBinding)
+                .commit())
             main { put(document) }
             val page = if (legacyRoute) {
                 val monitor = test.addMonitor(MainActivity::class.java.name, null, false)
@@ -184,9 +196,57 @@ internal class CustomShortcutWindowChecks(private val test: Instrumentation) {
                 check(list.adapter.count == 1)
                 check(list.performItemClick(list.getChildAt(0), 0, list.adapter.getItemId(0)))
             }
-            await("direct slot action") { page.active("root:CURVES").requireView().findViewWithTag<View>("curve-assign-slot")?.isShown == true }
-            main { check(page.active("root:CURVES").requireView().findViewWithTag<View>("curve-assign-slot").performClick()) }
-            verifyPicker(host)
+            var pickerHost = host
+            fun curvePage(owner: MainActivity) =
+                owner.supportFragmentManager.primaryNavigationFragment as? CurveFragment
+            fun selectedCurveVisible(owner: MainActivity): Boolean {
+                val fragment = curvePage(owner)
+                val title = fragment?.view?.findViewWithTag<TextView>("full-text-details")
+                return fragment?.isResumed == true && title?.isShown == true && title.text.toString() == document.name
+            }
+            fun recreateCurvePage(owner: MainActivity): MainActivity {
+                val beforeRecreate = slotPrefs.all.toMap()
+                val monitor = test.addMonitor(MainActivity::class.java.name, null, false)
+                try {
+                    main { owner.recreate() }
+                    val recreated = checkNotNull(monitor.waitForActivityWithTimeout(10000) as? MainActivity)
+                    check(recreated !== owner)
+                    activity = recreated
+                    await("selected curve after recreation") { selectedCurveVisible(recreated) }
+                    check(slotPrefs.all == beforeRecreate)
+                    check(curvePrefs.getString("selected", null) == selected)
+                    return recreated
+                } finally { test.removeMonitor(monitor) }
+            }
+            if (pickerOnly && !legacyRoute) {
+                val actionTag = "product/curve-library/full-parameters"
+                await("full parameters action") {
+                    curvePage(pickerHost)?.view?.findViewWithTag<View>(actionTag)?.isShown == true
+                }
+                main { check(requireNotNull(curvePage(pickerHost)?.view?.findViewWithTag<View>(actionTag)).performClick()) }
+                pickerHost = recreateCurvePage(pickerHost)
+                lateinit var dialog: android.app.AlertDialog
+                await("restored parameters window") {
+                    val fragment = curvePage(pickerHost) ?: return@await false
+                    val state = CurveFragment::class.java.getDeclaredField("libraryDialogs").apply { isAccessible = true }
+                        .get(fragment) as CurveLibraryDialogState
+                    val window = state.window ?: return@await false
+                    val message = window.findViewById<TextView>(android.R.id.message)
+                    if (window.window?.decorView?.hasWindowFocus() != true || message?.isShown != true) return@await false
+                    check(message.text.contains(pickerHost.getString(R.string.curve_parameters_stages)))
+                    dialog = window
+                    true
+                }
+                main { check(dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()) }
+                await("parameters close returns to the same detail") {
+                    pickerHost.hasWindowFocus() && selectedCurveVisible(pickerHost)
+                }
+            }
+            val slotTag = "curve-assign-slot"
+            await("direct slot action") { curvePage(pickerHost)?.view?.findViewWithTag<View>(slotTag)?.isShown == true }
+            main { check(requireNotNull(curvePage(pickerHost)?.view?.findViewWithTag<View>(slotTag)).performClick()) }
+            if (pickerOnly) pickerHost = recreateCurvePage(pickerHost)
+            verifyPicker(pickerHost)
             check(curvePrefs.getString("selected", null) == selected)
             noShot()
             if (pickerOnly) return
@@ -236,12 +296,12 @@ internal class CustomShortcutWindowChecks(private val test: Instrumentation) {
                 }.commit())
                 check(curvePrefs.edit().apply { if (selected == null) remove("selected") else putString("selected", selected) }.commit())
                 check(slotPrefs.edit().apply {
-                    if (stored == null) remove(PresetSlots.key(4)) else putString(PresetSlots.key(4), stored)
-                    if (priorFifth == null) remove(fifthKey) else putString(fifthKey, priorFifth)
+                    beforeBindings.forEach { (key, binding) ->
+                        if (binding == null) remove(key) else putString(key, binding)
+                    }
                 }.commit())
-                check(slotPrefs.getString(fifthKey, null) == priorFifth)
+                check(beforeBindings.all { (key, binding) -> slotPrefs.getString(key, null) == binding })
                 check(curvePrefs.getString("selected", null) == selected)
-                check(slotPrefs.getString(PresetSlots.key(4), null) == stored)
                 check(if (originalBytes == null) !file.exists() else file.readBytes().contentEquals(originalBytes))
                 check(app.history.entries == oldHistory)
             }

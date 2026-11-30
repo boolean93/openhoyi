@@ -101,6 +101,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var stageTargets: TextView
     private var referenceId: String? = null
     private var referenceCurveId: String? = null
+    private lateinit var reviewStartBlock: Button
     private lateinit var start: Button
     private lateinit var stop: Button
     private lateinit var prepare: Button
@@ -379,8 +380,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         sidePanel.addView(preparationTools, LinearLayout.LayoutParams(-1, -2))
         referenceChoice = compact(referenceTools, getString(R.string.reference_choose)) { chooseReference() }
         detailsButton = compact(referenceTools, getString(R.string.extraction_overview)) {
-            val info = listOf(curveSummary, deviceSummary, preparationSummary, readiness, shotSummary, live, flowValue, weightTarget, traceCurve, stageTargets, referenceStatus)
-                .map { it.text.toString() }.filter { it.isNotBlank() }.joinToString("\n\n") +
+            val blocker = taskHost.visibleService(service)?.machineControlAttentionMessage
+            val info = (listOfNotNull(blocker) + listOf(curveSummary, deviceSummary, preparationSummary, readiness,
+                shotSummary, live, flowValue, weightTarget, traceCurve, stageTargets, referenceStatus).map { it.text.toString() })
+                .filter { it.isNotBlank() }.distinct().joinToString("\n\n") +
                 "\n\n" + recipeSummary.text + "\n\n" + chart.overviewExplanation() +
                 "\n\n" + getString(R.string.live_cup_flow_source)
             AlertDialog.Builder(host).setTitle(getString(R.string.extraction_overview)).setMessage(info)
@@ -427,6 +430,21 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         pendingRecipeLabel = PendingRecipeLabel(style)
         actionButtons.addView(pendingRecipeLabel, LinearLayout.LayoutParams(-1, -2))
         start = HoyiUi.button(host, actionButtons, getString(R.string.extraction_start), primary = true) { startSelectedCurve() }
+        // Separate controls: tapping a displayed warning never becomes a start command on a fresh readback.
+        reviewStartBlock = HoyiUi.button(host, actionButtons, "") { showStatusDetails() }.apply {
+            tag = "product/extraction/review-start-block"
+            style.button(this)
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+            minHeight = dp(54)
+            minimumHeight = dp(54)
+            backgroundTintList = null
+            val surface = style.shape(visual.warningSurface).apply { setStroke(dp(1), visual.warningBorder) }
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(style.selected), surface, null)
+            keepOwnBackdropTreatment()
+            setTextColor(visual.warningInk)
+            visibility = View.GONE
+        }
         (start.layoutParams as LinearLayout.LayoutParams).setMargins(0, 0, 0, 0)
         stop = HoyiUi.button(host, actionButtons, getString(R.string.extraction_stop), danger = true) {
             if (!taskHost.observeOnly) { service?.stopShot(); render() }
@@ -745,7 +763,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val studioBlocked = if (owner != null && profile != null) owner.studioStartBlock(profile) else null
         val quietSettingsSync = owner?.machineSettingsSyncPending == true
         val studioReadinessBlock = studioBlocked.takeUnless { quietSettingsSync && owner?.machineBrewSettingsAvailable == false }
-        val attention = owner?.machineControlAttentionMessage
+        val attentionResource = owner?.machineControlAttentionResource
+        val attention = attentionResource?.let { getString(it) }
         val readinessBlock = if (owner == null) blocked
             else owner.extractionReadinessMessage(profile, item != null && profile == null)
         val settingBusy = owner?.blockingSettingWriteState in setOf(
@@ -776,7 +795,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             R.string.journal_bean to cupNotes?.beanName?.takeIf { it.isNotBlank() },
             R.string.task_recipe_dose to cupNotes?.doseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
         ))
-        deviceSummary.show(getString(R.string.extraction_device_summary, DeviceStatusText.label(host, snapshot.coffeeState), DeviceStatusText.label(host, snapshot.scaleState)))
+        deviceSummary.show(getString(R.string.extraction_device_summary, DeviceStatusText.connectionLabel(host, snapshot.coffeeState), DeviceStatusText.connectionLabel(host, snapshot.scaleState)))
         val manualOutcome = owner?.manualTerminalOutcome
         val shownShotLabel = when {
             owner?.manualShotActive == true -> getString(R.string.extraction_manual_label)
@@ -860,7 +879,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             coffeeMissing -> getString(R.string.extraction_connect_coffee)
             else -> getString(R.string.extraction_connect_scale)
         })
-        preparationStatus.show(if (snapshot.settings == null) getString(R.string.extraction_mode_missing) else if (!studio) getString(R.string.extraction_cafe_mode) else
+        preparationStatus.show(if (snapshot.settings == null) getString(R.string.extraction_mode_missing) else if (!studio) getString(R.string.extraction_cafe_configuration) else
             getString(R.string.extraction_studio_summary, corrected?.let(::number) ?: "—", (profile?.temperatureC ?: "—").toString()) +
                 when (preparation) {
                     BrewPreparation.State.IDLE -> if (temperatureReady) getString(R.string.extraction_temperature_ready) else getString(R.string.extraction_temperature_not_ready)
@@ -994,7 +1013,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val observeOnly = owner?.manualShotActive == true || taskHost.observeOnly
         stop.isEnabled = stopAction.enabled && !observeOnly
         stop.visibility = if (stopAction.visible && !observeOnly) View.VISIBLE else View.GONE
-        start.visibility = if (stopAction.visible || observeOnly) View.GONE else View.VISIBLE
+        val showStartDock = !stopAction.visible && !observeOnly
+        val reviewLabel = ExtractionStatusPresentation.reviewStartLabel(attentionResource)
+        start.visibility = if (showStartDock && reviewLabel == null) View.VISIBLE else View.GONE
+        reviewStartBlock.visibility = if (showStartDock && reviewLabel != null) View.VISIBLE else View.GONE
+        if (reviewLabel != null) reviewStartBlock.show(getString(reviewLabel))
         // Same resolved profile/slot as startSelectedCurve(); observed records never select a recipe.
         pendingRecipeLabel.bind(PendingRecipePresentation.name(observedCup, owner?.chartCurveId,
             profile?.id, profile?.name, profile?.let(library::validated) == true,
@@ -1004,9 +1027,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val settingNeedsAttention = owner?.blockingSettingWriteState == SettingsWriteTracker.State.UNKNOWN
         val sleepNeedsAttention = owner?.sleepNowState == SleepNowTracker.State.UNKNOWN
         val noticeState = if (outcomeUnknown) ExtractionState.OUTCOME_UNKNOWN else displayState
+        // Café mode is configuration, never a notice saying it is safe to start.
+        val preparationNeedsNotice = !normalPreparation &&
+            (preparation != BrewPreparation.State.IDLE || studio || snapshot.settings == null)
         val facts=ExtractionStatusPresentation.Facts(noticeState,active,owner?.running==true,
             !taskHost.observeOnly && (readinessBlock!=null || studioReadinessBlock!=null),
-            owner?.manualShotActive==true,owner?.scalePreflight==true,preparation,!normalPreparation,
+            owner?.manualShotActive==true,owner?.scalePreflight==true,preparation,preparationNeedsNotice,
             snapshot.alarmBits,snapshot.alarmAt,now,!attention.isNullOrBlank(),!owner?.manualSafetyMessage.isNullOrBlank(),
             settingNeedsAttention || sleepNeedsAttention, settingNeedsAttention || sleepNeedsAttention,
             notificationStatus.text.isNotBlank(),frame!=null,
@@ -1029,7 +1055,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 ExtractionStatusPresentation.Kind.SCALE_DATA -> getString(R.string.extraction_stop_scale)
             }
             StatusNotice(signal,detail)
-        }.filter { it.detail.isNotBlank() }
+        }.filter { it.detail.isNotBlank() }.distinctBy { it.detail }
         presentStatusNotices(notices)
         listOf(readiness,preparationStatus,notificationStatus,alarmStatus).forEach { it.visibility=View.GONE }
         val feedback=if(visible && owner?.running==true) statusTransitions.observe(state,notices.map { it.signal }) else ExtractionStatusPresentation.Transitions.Feedback(false,false)
@@ -1040,7 +1066,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private fun statusMenuTitle() = getString(R.string.home_live_status) + " (" + statusNotices.size + ")"
     private fun statusSummary() = if(statusNotices.isEmpty()) getString(R.string.task_tools) else
         getString(R.string.task_tools) + " · " + statusMenuTitle() + " · " + statusNotices.first().detail.lineSequence().first()
-    private fun statusDetails() = if(statusNotices.isEmpty()) alarmStatus.text.toString() else statusNotices.mapIndexed { i,notice -> "${i+1}. ${notice.detail}" }.joinToString("\n\n")
+    private fun statusDetails() = if(statusNotices.size == 1) statusNotices.single().detail
+        else if(statusNotices.isEmpty()) alarmStatus.text.toString() else statusNotices.mapIndexed { i,notice -> "${i+1}. ${notice.detail}" }.joinToString("\n\n")
     private fun presentStatusNotices(notices: List<StatusNotice>) {
         val badgeChanged=statusNotices.isEmpty()!=notices.isEmpty() || statusNotices.firstOrNull()?.signal?.severity!=notices.firstOrNull()?.signal?.severity
         statusNotices=notices
@@ -1084,9 +1111,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val records=app.journalResult.getOrNull()?.entries().orEmpty().filter {
             it.observation.curveId==curveId && it.observation.status=="ENDED"
         }.take(20)
-        val labels=listOf(getString(R.string.reference_off))+records.map {host.journalDate(it.observation.startedAtMs)}
+        val labels = listOf(getString(R.string.reference_off)) + records.map { entry ->
+            val shot = entry.observation
+            host.journalDate(shot.startedAtMs) + "\n" + host.historyCupReadings(shot)
+        }
         AlertDialog.Builder(host).setTitle(R.string.reference_choose)
-            .setItems(labels.toTypedArray()) {_,index ->
+            .setAdapter(visual.choiceAdapter(host, labels)) { _, index ->
                 render()
                 if (referenceCurveId == curveId) loadReference(if(index==0) null else records[index-1].observation.id,curveId)
             }

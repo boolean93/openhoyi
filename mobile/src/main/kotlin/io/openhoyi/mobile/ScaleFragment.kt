@@ -59,13 +59,7 @@ class ScaleFragment : Fragment() {
         val (root,body)=visual.fragmentPage(host,R.string.scale_title,R.string.scale_subtitle)
         val header = (body.tag as BeanPageRegions).header
         val headerWords = header.getChildAt(0) as? LinearLayout
-        headerWords?.let { words ->
-            words.removeAllViews()
-            if (BuildConfig.MOCK_MODE) words.addView(style.text(getString(R.string.scale_mock_notice),
-                TaskProductVisualStyle.auxiliary, secondary = true), LinearLayout.LayoutParams(-1, -2))
-        }
         header.protectRoundedBackdropContent(style.surface, style.dp(12), photoFill = photoTint)
-        header.gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
         (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = 0
         guard=style.text("",TaskProductVisualStyle.auxiliary,"product/scale/guard",true).also {
             it.protectRoundedBackdropContent(style.surface, style.dp(10)); style.add(body,it)
@@ -111,6 +105,7 @@ class ScaleFragment : Fragment() {
         trend=ScaleTrendPanel(host,primary,secondary,visual)
         workspace.onPrimarySpaceAvailable={width,height->
             fun natural(view:android.view.View):Int {
+                if (view.visibility == View.GONE) return 0
                 view.measure(android.view.View.MeasureSpec.makeMeasureSpec(width,android.view.View.MeasureSpec.EXACTLY),
                     android.view.View.MeasureSpec.makeMeasureSpec(0,android.view.View.MeasureSpec.UNSPECIFIED))
                 val params=view.layoutParams as LinearLayout.LayoutParams
@@ -137,14 +132,15 @@ class ScaleFragment : Fragment() {
                 .put("trendInline",trendHeight>0).put("trendBudget",trend.productLayoutEvidence)
             required+trendHeight
         }
+        val supportGroups = ScaleSupportGroups(host, style)
+        style.add(secondary, supportGroups)
         val timerCard=style.column("product/scale/timer")
-        style.add(secondary,timerCard)
+        style.add(supportGroups,timerCard)
         val timerReadout = style.column().apply { protectRoundedBackdropContent(style.surface, style.dp(12)) }
         style.add(timerCard,timerReadout)
         style.add(timerReadout,style.text(getString(R.string.scale_timer_title),TaskProductVisualStyle.section))
         timerValue=style.text("",TaskProductVisualStyle.largeValue,"product/scale/timer/value")
         style.add(timerReadout,timerValue,16)
-        style.add(timerReadout,style.text(getString(R.string.m6_app_timer),TaskProductVisualStyle.auxiliary,secondary=true),8)
         style.add(timerReadout,style.text(getString(R.string.scale_timer_help),TaskProductVisualStyle.auxiliary,secondary=true),8)
         // Keep the existing 16dp gap visible between the readout and these controls.
         val timerActions=style.row("product/scale/timer/actions").apply {
@@ -160,7 +156,7 @@ class ScaleFragment : Fragment() {
         val device=style.column("product/scale/device").apply {
             protectRoundedBackdropContent(style.surface, style.dp(12), photoFill = photoTint)
         }
-        style.add(secondary,device,24)
+        style.add(supportGroups,device)
         style.add(device,style.text(getString(R.string.scale_device_section),TaskProductVisualStyle.section))
         var firstDeviceRow=true
         fun deviceRow(label:Int,id:String):TextView {
@@ -175,8 +171,8 @@ class ScaleFragment : Fragment() {
                 row.addView(this,LinearLayout.LayoutParams(0,-2,.65f))
             }
         }
-        battery=deviceRow(R.string.scale_device_battery_label,"product/scale/battery")
         deviceStatus=deviceRow(R.string.scale_device_status_label,"product/scale/device-status")
+        battery=deviceRow(R.string.scale_device_battery_label,"product/scale/battery")
         connectionButton=toolLink(device,getString(R.string.scale_connect)) {host.openSettingsSection("devices")}.apply {
             style.button(this);HomeVisualIcon.buttonIcon(this,"chevron",atEnd=true);tag="product/scale/connect"
             layoutParams=LinearLayout.LayoutParams(-1,-2).apply {topMargin=style.dp(16)}
@@ -246,9 +242,8 @@ class ScaleFragment : Fragment() {
             live.evidence==ScaleEvidence.DOCUMENTED_TRANSPORT->R.string.scale_documented_live
             else->R.string.scale_live
         }))
-        deviceStatus.setIfChanged(freshness.text.toString()+live?.secondaryHundredthsGram?.let {
-            "\n"+getString(R.string.scale_secondary_value,String.format(Locale.getDefault(),"%.2f",it/100.0))
-        }.orEmpty())
+        presentScaleConnection(deviceStatus, connectionButton, snapshot?.scaleState ?: DeviceState.DISCONNECTED,
+            live?.secondaryHundredthsGram)
         if (::trend.isInitialized) trend.present(service?.scaleTrendAt(now).orEmpty(), now, freshness.text.toString())
         battery.setIfChanged(live?.batteryPercent?.takeIf {live.capabilities.battery && it in 0..100}
             ?.let {getString(R.string.scale_battery_value,it)} ?: getString(R.string.scale_battery_unavailable))
@@ -259,14 +254,8 @@ class ScaleFragment : Fragment() {
             R.string.scale_tare_retry else R.string.scale_tare))
         tare.isEnabled=!BuildConfig.MOCK_MODE && allowed && snapshot?.scaleState==DeviceState.READY && snapshot.scaleCapabilities?.tare==true &&
             service?.tareState !in setOf(StandaloneTare.State.WRITING,StandaloneTare.State.WAITING_ZERO)
-        tareStatus.setIfChanged(getString(when {
-            service?.tareState == StandaloneTare.State.WRITING || service?.tareState == StandaloneTare.State.WAITING_ZERO -> R.string.scale_tare_waiting
-            service?.tareState == StandaloneTare.State.CONFIRMED -> R.string.scale_tare_confirmed
-            service?.tareState == StandaloneTare.State.FAILED -> R.string.scale_tare_failed
-            service?.tareState == StandaloneTare.State.UNKNOWN -> R.string.scale_tare_unknown
-            snapshot?.scaleState == DeviceState.READY && snapshot.scaleCapabilities?.tare == false -> R.string.scale_tare_unsupported
-            else -> R.string.scale_tare_idle
-        }))
+        tareStatus.presentScaleTareStatus(service?.tareState,
+            unsupported = snapshot?.scaleState == DeviceState.READY && snapshot.scaleCapabilities?.tare == false)
         val tenths=timer.elapsedMs(now)/100
         timerValue.setIfChanged(getString(R.string.scale_timer_format,tenths/600,(tenths/10)%60,tenths%10))
         timerToggle.setIfChanged(getString(if(timer.running)R.string.scale_timer_pause else R.string.scale_timer_start))

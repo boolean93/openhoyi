@@ -3,14 +3,14 @@ package io.openhoyi.mobile
 import android.content.Context
 import android.view.Gravity
 import android.view.View
+import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 
-/** Pure home layout: the machine image never contains telemetry or controls. */
+/** Pure home layout: live controls and readings stay outside the machine illustration. */
 internal class MachineHomeView(
     context: Context, private val spacious: Boolean, private val onOpenAi: (() -> Unit)? = null,
 ) : LinearLayout(context) {
-    private var machineImage: ImageView? = null
     private var landscapeHeightBudget: Int? = null
 
     fun setLandscapeHeightBudget(height: Int) {
@@ -23,6 +23,7 @@ internal class MachineHomeView(
     private val density = resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).toInt()
     private val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+    private val machineHero = if (portrait || spacious) createMachineHero() else null
     private val boilers = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -31,39 +32,55 @@ internal class MachineHomeView(
     init {
         orientation = if(portrait) VERTICAL else HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        if(portrait) {
-            addView(ImageView(context).apply {
-                machineImage=this
-                tag="product/home/machine-hero"; setImageResource(R.drawable.hoyi_machine)
-                scaleType=ImageView.ScaleType.FIT_CENTER
-                contentDescription=context.getString(R.string.home_machine_description)
-                configureAiEntry(this)
-            },LayoutParams(-1,dp(156)).apply {bottomMargin=dp(12)})
-        }
         if (spacious) setPadding(dp(40),0,dp(40),0)
-        if (spacious) {
-            addView(ImageView(context).apply {
-                machineImage=this
-                tag = "product/home/machine-hero"
-                setImageResource(R.drawable.hoyi_machine)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                adjustViewBounds = true
-                contentDescription = context.getString(R.string.home_machine_description)
-                configureAiEntry(this)
-            }, LayoutParams(0, -1, 39f).apply { marginEnd = dp(16) })
+        machineHero?.let { hero ->
+            val params = if (portrait) LayoutParams(-1, dp(156)).apply { bottomMargin = dp(12) }
+                else LayoutParams(0, -1, 39f).apply { marginEnd = dp(16) }
+            addView(hero, params)
         }
         addView(boilers, LayoutParams(if (spacious) 0 else -1, if (spacious) -1 else -2,
             if (spacious) 61f else 0f))
     }
 
-    private fun configureAiEntry(image: ImageView) {
-        val open = onOpenAi ?: return
-        image.minimumWidth = dp(48)
-        image.minimumHeight = dp(48)
-        image.isFocusable = true
-        image.contentDescription = context.getString(R.string.home_machine_description) + " · " + context.getString(R.string.ai_title)
-        image.tooltipText = context.getString(R.string.ai_title)
-        image.setOnClickListener { open() }
+    private fun createMachineHero(): View {
+        val description = context.getString(R.string.home_machine_description)
+        val heroTag = "product/home/machine-hero"
+        val photo = ImageView(context).apply {
+            setImageResource(R.drawable.hoyi_machine)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        val open = onOpenAi ?: return photo.apply {
+            tag = heroTag
+            contentDescription = description
+        }
+        val title = context.getString(R.string.ai_title)
+        val style = TaskProductVisualStyle(context)
+        val hint = style.text("$title ↗", TaskProductVisualStyle.Type(14, 500, 20)).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+            background = style.shape(style.surface, outline = true)
+            keepOwnBackdropTreatment()
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        photo.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        return object : LinearLayout(context) {
+            override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+        }.apply {
+            tag = heroTag
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+            contentDescription = "$description · $title"
+            tooltipText = title
+            style.clickable(this)
+            // Give the caption its natural height; only the illustration yields space.
+            addView(photo, LayoutParams(-1, 0, 1f))
+            addView(hint, LayoutParams(-2, -2).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            })
+            setOnClickListener { open() }
+        }
     }
 
     fun portraitDialLimit(): Int? = if (inlinePortrait)
@@ -71,7 +88,7 @@ internal class MachineHomeView(
 
     fun setPortraitHeroHeight(height: Int) {
         if (!portrait || inlinePortrait) return
-        machineImage?.let { image ->
+        machineHero?.let { image ->
             if (image.layoutParams.height != height) {
                 image.layoutParams = image.layoutParams.apply { this.height = height }
             }
@@ -95,7 +112,7 @@ internal class MachineHomeView(
                 }
             }
             orientation = if (inlinePortrait) HORIZONTAL else VERTICAL
-            machineImage?.let { image ->
+            machineHero?.let { image ->
                 (image.layoutParams as LayoutParams).apply {
                     this.width = if (inlinePortrait) dp(HomePortraitBudget.machineWidth(contentWidthDp)) else -1
                     gravity = if (inlinePortrait) Gravity.TOP else -1
@@ -128,7 +145,7 @@ internal class MachineHomeView(
         val minimumCardWidth = dp((180 * resources.configuration.fontScale.coerceAtLeast(1f)).toInt() + 2 * budget.cardPadding + 4)
         val stackCards = budget.stacked && innerWidth < 2 * minimumCardWidth + dp(budget.cardGap)
         boilers.orientation = if (stackCards) VERTICAL else HORIZONTAL
-        machineImage?.let { image ->
+        machineHero?.let { image ->
             (image.layoutParams as LayoutParams).apply {
                 this.width = if (budget.stacked) innerWidth else dp(budget.image)
                 height = if (budget.stacked) dp(180) else -1
@@ -166,7 +183,7 @@ internal class MachineHomeView(
         val stackedImageHeight = if (budget.stacked) dp(188) else 0
         val desiredHeight = maxOf(landscapeHeightBudget ?: dp(340), naturalCardHeight + stackedImageHeight + paddingTop + paddingBottom)
         val measuredHeight = resolveSize(desiredHeight, heightMeasureSpec)
-        machineImage?.apply {
+        machineHero?.apply {
             layoutParams.height = if (budget.stacked) dp(180) else (minOf(measuredHeight,dp(340))*.99f).toInt()
             scaleX=1f
             scaleY=1f

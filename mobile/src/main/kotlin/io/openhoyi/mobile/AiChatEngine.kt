@@ -51,6 +51,7 @@ internal class AiChatEngine(private val context: Context, private val data: AiRe
         onToolStarted: () -> Unit = {},
         onCompactionStarted: () -> Unit = {},
         expectedKeyRevision: Long? = null,
+        beforeQuestionWrite: () -> Unit = {},
         onCompacted: (AiProtocolHistory) -> Boolean = { false }): AiChatReply {
         val replyScope = AiReplyScope()
         return replyScope.run {
@@ -70,7 +71,7 @@ internal class AiChatEngine(private val context: Context, private val data: AiRe
             val retries = AiRetryState()
             val transport = AiSafeTransport({ credentials.readForRequest(revision) }, { credentials.revision() == revision }, budget, diagnostics = diagnostics, usage = usage, retryState = retries, onRetry = onRetry, onProgress = { delta ->
                 if (credentials.revision() == revision) runCatching { onProgress(delta) }
-            })
+            }, beforeChatWrite = beforeQuestionWrite)
             // Constructing descriptors executes no tools and reads no local data.
             val schemaTokens = AiChatSession(data, transport, budget).toolSchemaTokens()
             val stopObserving = credentials.observeMutation(transport::close)

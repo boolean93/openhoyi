@@ -472,7 +472,7 @@
     <string name="legacy_curve_checking">"Validating legacy curve library…"</string>
     <string name="legacy_curve_count">"%1$s legacy curves · Read-only, no machine control"</string>
     <string name="legacy_curve_detail">"%1$s\nCategory: %2$s · Original position %3$d\nSource: legacy %4$s curve\nTemperature: %5$s · Water volume: %6$s\nTarget weight: %7$s · Stages: %8$s\n\nFor comparison only. The start packet has not yet been compared byte for byte; this curve cannot be set as the current curve."</string>
-    <string name="legacy_curve_empty_message">"Export a curve file from the legacy app, then select Import above."</string>
+    <string name="legacy_curve_empty_message">"Export a curve file from the legacy app, then import it here."</string>
     <string name="legacy_curve_empty_title">"No legacy curves yet"</string>
     <string name="legacy_curve_factory">"Factory"</string>
     <string name="legacy_curve_factory_row">"%1$s · Legacy factory curve · Browse only"</string>

@@ -361,11 +361,15 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             if (dayGrid == null && days.size < scheduleColumns)
                 row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         }
-        val cupCard = card(maintenanceSection, getString(R.string.machine_settings_cups_title))
-        cupCountValue = text(cupCard, settingsPresentation.cupCount(null, false), 16)
+        val cupCard = if (documentMode) maintenanceSection else
+            card(maintenanceSection, getString(R.string.machine_settings_cups_title))
+        cupCountValue = text(cupCard, if (documentMode) getString(R.string.settings_maintenance_no_cup_count)
+            else settingsPresentation.cupCount(null, false), 16)
         cupCountValue.tag = "product/settings/machine/cup-count"
         cupResetStatus = text(cupCard, getString(R.string.machine_settings_cups_initial), 14)
-        cupResetButton = action(cupCard, getString(R.string.machine_settings_cups_reset)) { confirmCupReset() }
+        cupResetButton = action(cupCard, getString(R.string.machine_settings_cups_reset)) { confirmCupReset() }.also {
+            if (documentMode) visual.maintenanceAction(it, danger = true)
+        }
         listOf(brewInput, compensationInput, steamInput, standbyTemperatureInput).forEachIndexed { index, input ->
             savedInstanceState?.getString("machineDraft$index")?.let { input.setText(it) }
             input.tag = savedInstanceState?.getString("machineReadback$index")
@@ -669,7 +673,11 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         scheduleWriteStatus.update(scheduleFeedback?.let {
             getString(R.string.machine_settings_schedule_status_prefix) + getString(it)
         }.orEmpty())
-        val cups = settingsPresentation.cupCount(reported, ready && owner?.machineSettingsFresh == true)
+        val cupCountFresh = ready && owner?.machineSettingsFresh == true
+        val cups = if (documentMode) reported?.cupCount?.takeIf { cupCountFresh }?.let {
+            resources.getQuantityString(R.plurals.settings_maintenance_cup_count, it, it)
+        } ?: getString(R.string.settings_maintenance_no_cup_count)
+        else settingsPresentation.cupCount(reported, cupCountFresh)
         cupCountValue.update(cups)
         cupCountChanged(cups)
         val cupState = owner?.cupResetState
