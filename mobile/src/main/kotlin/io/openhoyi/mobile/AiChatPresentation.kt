@@ -704,7 +704,8 @@ internal class AiChatPresentation(
     }
     private val thinkingToggle by lazy {
         style.text("", TaskProductVisualStyle.auxiliary, "ai/chat/thinking-toggle", true).apply {
-            minHeight = style.dp(48)
+            // TextView's single-line mode replaces minHeight with a line count.
+            minimumHeight = style.dp(48)
             minimumWidth = style.dp(48)
             keepOwnBackdropTreatment()
             setSingleLine()

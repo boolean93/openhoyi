@@ -291,9 +291,13 @@ internal object AiMessageCopyChecks {
             test.runOnMainSync {
                 val row = target("ai/chat/thinking-toggle") as TextView
                 val visibleBounds = Rect()
+                val minimumTouchSize = style.dp(48)
                 check(row.lineCount == 1 && row.layout.getEllipsisCount(0) == 0)
                 check(row.getGlobalVisibleRect(visibleBounds) && visibleBounds.width() == row.width &&
-                    visibleBounds.height() == row.height && row.width >= style.dp(48) && row.height >= style.dp(48))
+                    visibleBounds.height() == row.height && row.width >= minimumTouchSize && row.height >= minimumTouchSize) {
+                    "Thinking toggle needs a fully visible ${minimumTouchSize}px minimum touch target; " +
+                        "laid out ${row.width}×${row.height}px, visible $visibleBounds"
+                }
             }
             press(point(target("ai/chat/thinking-toggle")))
             test.runOnMainSync {
