@@ -1,6 +1,7 @@
 package io.openhoyi.mobile
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.ContextThemeWrapper
 import android.view.WindowManager
@@ -53,7 +54,8 @@ open class AiChatPreviewActivity : Activity() {
                 return
             }
             if (intent.getBooleanExtra("streamFixture", false)) {
-                streamFixture = AiStreamPreviewFixtureHost(this, previewContext)
+                streamFixture = AiStreamPreviewFixtureHost(this, previewContext, dark,
+                    photo = intent.getBooleanExtra("previewPhoto", false))
                 setContentView(streamFixture!!.root)
                 return
             }
@@ -326,7 +328,12 @@ private class AiNavigationPreviewFixtureHost(
 }
 
 /** Timed synthetic deltas only, using the same ephemeral state and display as real streaming. */
-private class AiStreamPreviewFixtureHost(private val activity: Activity, private val themed: android.content.Context) {
+private class AiStreamPreviewFixtureHost(
+    private val activity: Activity,
+    private val themed: android.content.Context,
+    dark: Boolean,
+    photo: Boolean,
+) {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var preview = AiStreamPreview()
     private var generation = 0L
@@ -340,9 +347,26 @@ private class AiStreamPreviewFixtureHost(private val activity: Activity, private
     val root get() = presentation.root
     init {
         check(BuildConfig.MOCK_MODE && (activity.application as MobileApplication).offlinePreviewProcessReady)
-        presentation = AiChatPresentation(themed, SettingsVisualStyle(themed), "", 0, 0,
+        val visual = SettingsVisualStyle(themed)
+        presentation = AiChatPresentation(themed, visual, "", 0, 0,
             onBack = { activity.finish() }, onNewChat = { start() }, onKey = {}, keyEnabled = false,
             onSendOrStop = { if (busy) stop() else start() })
+        if (photo) {
+            // Only the page preview owns these pixels. No wallpaper store, preferences or files.
+            val width = 320
+            val height = 240
+            val tones = intArrayOf(0xff101821.toInt(), 0xff3b2920.toInt(), 0xfff6ebd4.toInt(), 0xffbacccc.toInt())
+            val pixels = IntArray(width * height) { index ->
+                val x = index % width
+                val y = index / width
+                tones[((x + y * 2) / 48 + (y / 12) % 2) % tones.size]
+            }
+            val config = AppBackgroundConfig(AppBackground.Photo("00000000-0000-0000-0000-000000000000"),
+                AppBackgroundConfig.MAX_STRENGTH)
+            val sample = BackgroundSnapshot(config, Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888))
+            PageBackdropBinding(root, visual.palette.page, dark, preview = { sample })
+            presentation.setThinkingWallpaperActive(true)
+        }
         start()
     }
     private fun start() {

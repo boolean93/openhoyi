@@ -6,12 +6,6 @@ import io.openhoyi.session.ExtractionState
 
 /** Presentation only. Never grants control, clears recovery, or changes machine state. */
 internal object ExtractionStatusPresentation {
-    fun reviewStartLabel(attention: Int?): Int? = when (attention) {
-        null -> null
-        R.string.machine_recovery_brew_wait -> R.string.extraction_review_preheat_block
-        else -> R.string.extraction_review_machine_block
-    }
-
     enum class Severity { CRITICAL, ADVICE, PROGRESS }
     enum class Kind { GUIDANCE, PREPARATION, ALARM, MACHINE_SAFETY, MANUAL_SAFETY, WRITE, NOTIFICATION, MACHINE_DATA, SCALE_DATA }
     data class Signal(val kind: Kind, val severity: Severity, val identity: String = kind.name)

@@ -101,7 +101,6 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var stageTargets: TextView
     private var referenceId: String? = null
     private var referenceCurveId: String? = null
-    private lateinit var reviewStartBlock: Button
     private lateinit var start: Button
     private lateinit var stop: Button
     private lateinit var prepare: Button
@@ -430,21 +429,6 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         pendingRecipeLabel = PendingRecipeLabel(style)
         actionButtons.addView(pendingRecipeLabel, LinearLayout.LayoutParams(-1, -2))
         start = HoyiUi.button(host, actionButtons, getString(R.string.extraction_start), primary = true) { startSelectedCurve() }
-        // Separate controls: tapping a displayed warning never becomes a start command on a fresh readback.
-        reviewStartBlock = HoyiUi.button(host, actionButtons, "") { showStatusDetails() }.apply {
-            tag = "product/extraction/review-start-block"
-            style.button(this)
-            layoutParams = LinearLayout.LayoutParams(-1, -2)
-            minHeight = dp(54)
-            minimumHeight = dp(54)
-            backgroundTintList = null
-            val surface = style.shape(visual.warningSurface).apply { setStroke(dp(1), visual.warningBorder) }
-            background = android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(style.selected), surface, null)
-            keepOwnBackdropTreatment()
-            setTextColor(visual.warningInk)
-            visibility = View.GONE
-        }
         (start.layoutParams as LinearLayout.LayoutParams).setMargins(0, 0, 0, 0)
         stop = HoyiUi.button(host, actionButtons, getString(R.string.extraction_stop), danger = true) {
             if (!taskHost.observeOnly) { service?.stopShot(); render() }
@@ -763,8 +747,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val studioBlocked = if (owner != null && profile != null) owner.studioStartBlock(profile) else null
         val quietSettingsSync = owner?.machineSettingsSyncPending == true
         val studioReadinessBlock = studioBlocked.takeUnless { quietSettingsSync && owner?.machineBrewSettingsAvailable == false }
-        val attentionResource = owner?.machineControlAttentionResource
-        val attention = attentionResource?.let { getString(it) }
+        val attention = owner?.machineControlAttentionMessage
         val readinessBlock = if (owner == null) blocked
             else owner.extractionReadinessMessage(profile, item != null && profile == null)
         val settingBusy = owner?.blockingSettingWriteState in setOf(
@@ -1013,11 +996,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val observeOnly = owner?.manualShotActive == true || taskHost.observeOnly
         stop.isEnabled = stopAction.enabled && !observeOnly
         stop.visibility = if (stopAction.visible && !observeOnly) View.VISIBLE else View.GONE
-        val showStartDock = !stopAction.visible && !observeOnly
-        val reviewLabel = ExtractionStatusPresentation.reviewStartLabel(attentionResource)
-        start.visibility = if (showStartDock && reviewLabel == null) View.VISIBLE else View.GONE
-        reviewStartBlock.visibility = if (showStartDock && reviewLabel != null) View.VISIBLE else View.GONE
-        if (reviewLabel != null) reviewStartBlock.show(getString(reviewLabel))
+        start.visibility = if (stopAction.visible || observeOnly) View.GONE else View.VISIBLE
         // Same resolved profile/slot as startSelectedCurve(); observed records never select a recipe.
         pendingRecipeLabel.bind(PendingRecipePresentation.name(observedCup, owner?.chartCurveId,
             profile?.id, profile?.name, profile?.let(library::validated) == true,

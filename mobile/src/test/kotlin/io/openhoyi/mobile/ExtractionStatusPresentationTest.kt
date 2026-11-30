@@ -7,13 +7,6 @@ import org.junit.Test
 
 class ExtractionStatusPresentationTest {
     private val normal=ExtractionStatusPresentation.Facts()
-    @Test fun onlyUnresolvedMachineNoticesReplaceTheStartControl() {
-        assertNull(ExtractionStatusPresentation.reviewStartLabel(null))
-        assertEquals(R.string.extraction_review_preheat_block,
-            ExtractionStatusPresentation.reviewStartLabel(R.string.machine_recovery_brew_wait))
-        assertEquals(R.string.extraction_review_machine_block,
-            ExtractionStatusPresentation.reviewStartLabel(R.string.lever_unresolved))
-    }
     @Test fun freshAllClearNeverReservesAStatusForIdleRunningOrEnded() {
         for(state in listOf(ExtractionState.IDLE,ExtractionState.RUNNING,ExtractionState.ENDED_OBSERVED))
             assertTrue(ExtractionStatusPresentation.signals(normal.copy(state=state,active=state==ExtractionState.RUNNING)).isEmpty())

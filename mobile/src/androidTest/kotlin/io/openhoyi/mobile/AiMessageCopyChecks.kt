@@ -5,7 +5,10 @@ import android.content.ClipboardManager
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
 import android.text.Spanned
 import android.text.style.ClickableSpan
@@ -19,6 +22,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 
 /** Uses real window input on an isolated Mock, not performClick/performLongClick. */
@@ -106,6 +110,7 @@ internal object AiMessageCopyChecks {
             fun target(tag: String) = requireNotNull(chat.root.findViewWithTag<View>(tag))
             fun bubble(tag: String) = (target(tag) as ViewGroup).getChildAt(0) as ViewGroup
             fun body(tag: String) = bubble(tag).getChildAt(0) as TextView
+            val style = TaskProductVisualStyle(chat.root.context)
             fun point(view: View): Pair<Float, Float> {
                 var result = 0f to 0f
                 test.runOnMainSync {
@@ -256,21 +261,50 @@ internal object AiMessageCopyChecks {
             assertNoMenu("A menu from the previous session remained actionable")
             assertClip(seedClip, "Replacing the session copied its old text")
 
+            stage("restored-conversation-style")
+            test.runOnMainSync {
+                chat.render(lines + lines, "", false, "")
+                check((bubble("ai/chat/user").background as GradientDrawable).color?.defaultColor == style.primary)
+                check(body("ai/chat/user").currentTextColor == Color.WHITE)
+                val secondQuestion = chat.transcript.getChildAt(2)
+                check(secondQuestion.tag == "ai/chat/user")
+                check((secondQuestion.layoutParams as LinearLayout.LayoutParams).topMargin == style.dp(10))
+                val divider = target("ai/chat/composer-divider")
+                check((divider.background as ColorDrawable).color == style.border && divider.layoutParams.height == style.dp(1))
+                check(chat.root.indexOfChild(divider) == chat.root.indexOfChild(target("ai/chat/conversation-overlay")) + 1)
+            }
+
             stage("unified-thinking")
             test.runOnMainSync {
                 chat.resetStreamPreview()
                 chat.render(emptyList(), "Pending question", true, "", showResponseProgress = true)
-                val row = target("ai/chat/thinking-toggle")
+                val row = target("ai/chat/thinking-toggle") as TextView
                 check(row.isShown && !row.isClickable && !chat.status.isShown)
+                check(row.contentDescription == row.context.getString(R.string.ai_stream_thinking) && !row.text.contains('▸'))
                 chat.updateStreamPreview(AiStreamPreview.Snapshot(reasoning = "First thought", phase = AiStreamPreview.Phase.REASONING))
                 check(target("ai/chat/thinking-toggle") === row && row.isClickable && !chat.status.isShown)
+                check(row.background == null && row.text.endsWith("▸"))
+                check(row.contentDescription?.endsWith(row.context.getString(R.string.ai_stream_thinking_show)) == true)
                 check(!target("ai/chat/thinking-text").isShown)
             }
             test.waitForIdleSync()
+            test.runOnMainSync {
+                val row = target("ai/chat/thinking-toggle") as TextView
+                val visibleBounds = Rect()
+                check(row.lineCount == 1 && row.layout.getEllipsisCount(0) == 0)
+                check(row.getGlobalVisibleRect(visibleBounds) && visibleBounds.width() == row.width &&
+                    visibleBounds.height() == row.height && row.width >= style.dp(48) && row.height >= style.dp(48))
+            }
             press(point(target("ai/chat/thinking-toggle")))
             test.runOnMainSync {
                 val body = target("ai/chat/thinking-text") as TextView
-                check(body.isShown)
+                val details = body.parent as ViewGroup
+                val rule = target("ai/chat/thinking-rule")
+                val row = target("ai/chat/thinking-toggle") as TextView
+                check(row.text.endsWith("▾"))
+                check(row.contentDescription?.endsWith(row.context.getString(R.string.ai_stream_thinking_hide)) == true)
+                check(body.isShown && body.background == null && details.background == null)
+                check(rule.isShown && rule.parent === details && rule.layoutParams.width == style.dp(1).coerceAtLeast(1))
                 chat.updateStreamPreview(AiStreamPreview.Snapshot(reasoning = "More thought", phase = AiStreamPreview.Phase.REASONING))
                 check(body.isShown && body.text.toString() == "More thought")
                 chat.updateStreamPreview(AiStreamPreview.Snapshot(reasoning = "More thought", phase = AiStreamPreview.Phase.TOOL))

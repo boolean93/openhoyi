@@ -15,7 +15,11 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.Selection
 import android.text.Spannable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.TextUtils
 import android.text.method.LinkMovementMethod
+import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -62,6 +66,7 @@ internal class AiChatPresentation(
     private val curveLibraryAvailable: (AiCurveCard) -> Boolean = { false },
     private val onChooseAttachment: ((Boolean) -> Unit)? = null,
     private val onSwapDraft: (() -> Unit)? = null,
+    private val pageBackgrounds: AppBackgroundStore? = null,
 ) {
     private val style = visual.palette
     private val assistantTextInset = style.dp(14)
@@ -228,12 +233,12 @@ internal class AiChatPresentation(
         root.addView(conversation, LinearLayout.LayoutParams(-1, 0, 1f))
         // Transcript alone scrolls. The composer never follows the growing message history.
         val composer = style.row("ai/chat/composer").apply {
+            protectBackdropContent()
             gravity = Gravity.CENTER_VERTICAL
             setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
         }
         val inputFrame = style.row("ai/chat/input-frame").apply {
             gravity = Gravity.CENTER_VERTICAL
-            keepOwnBackdropTreatment()
             setPadding(style.dp(2), 0, style.dp(2), 0)
             background = StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_activated), style.shape(style.surface, radius = 24).apply {
@@ -322,6 +327,10 @@ internal class AiChatPresentation(
             setOnClickListener { onSendOrStop() }
         }
         inputFrame.addView(send, LinearLayout.LayoutParams(style.dp(48), style.dp(48)))
+        root.addView(View(context).apply {
+            tag = "ai/chat/composer-divider"
+            setBackgroundColor(style.border)
+        }, LinearLayout.LayoutParams(-1, style.dp(1)))
         val composerFrame = object : FrameLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val width = View.MeasureSpec.getSize(widthMeasureSpec)
@@ -604,10 +613,9 @@ internal class AiChatPresentation(
             tag = if (user) "ai/chat/user" else "ai/chat/assistant"
             gravity = if (user) Gravity.END else Gravity.START
         }
-        // Keep long user turns distinct without giving a paragraph the weight of the Send button.
-        val fill = if (user) androidx.core.graphics.ColorUtils.blendARGB(style.selected, style.primary, .32f) else style.surface
+        val fill = if (user) style.primary else style.surface
         val message = style.text(text, TaskProductVisualStyle.body).apply {
-            setTextColor(style.ink)
+            setTextColor(if (user) Color.WHITE else style.ink)
             visibility = if (text.isBlank()) View.GONE else View.VISIBLE
             if (!user) {
                 val document = AiMarkdown.parse(text)
@@ -653,7 +661,7 @@ internal class AiChatPresentation(
             }, LinearLayout.LayoutParams(-2, style.dp(180)).apply { if (text.isNotBlank()) topMargin = style.dp(8) })
         }
         row.addView(content, LinearLayout.LayoutParams(-2, -2))
-        style.add(transcript, row, if (user && transcript.childCount > 0) 16 else 10)
+        style.add(transcript, row, 10)
     }
     private var responseProgress = false
     private var streamExpanded = false
@@ -662,24 +670,50 @@ internal class AiChatPresentation(
     private val streamHost by lazy {
         style.column("ai/chat/stream-preview").apply {
             setPadding(assistantTextInset, 0, assistantTextInset, 0)
+            pageBackgrounds?.let { store ->
+                root.observeActiveWallpaper(store, ::setThinkingWallpaperActive)
+            }
         }
     }
+
+    fun setThinkingWallpaperActive(photo: Boolean) {
+        // Use stronger ink over photos instead of adding a panel behind thinking text.
+        val ink = if (photo) style.ink else style.muted
+        thinkingToggle.setTextColor(ink)
+        thinkingBody.setTextColor(ink)
+    }
+
     private val thinkingBody by lazy {
         style.text("", TaskProductVisualStyle.auxiliary, "ai/chat/thinking-text", true).apply {
             // Untrusted provider text: no Markdown, URL spans, movement method or actions.
             setTextIsSelectable(true)
             maxWidth = style.dp(520)
-            setPadding(style.dp(10), style.dp(8), style.dp(10), style.dp(8))
-            background = style.shape(style.surface, radius = 12)
+            setPaddingRelative(style.dp(10), style.dp(2), 0, style.dp(2))
+        }
+    }
+    private val thinkingDetails by lazy {
+        style.row().apply {
             keepOwnBackdropTreatment()
+            addView(View(context).apply {
+                tag = "ai/chat/thinking-rule"
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                setBackgroundColor(wallpaperTint(style.muted, 128))
+            }, LinearLayout.LayoutParams(style.dp(1).coerceAtLeast(1), -1))
+            addView(thinkingBody, LinearLayout.LayoutParams(-2, -2))
         }
     }
     private val thinkingToggle by lazy {
         style.text("", TaskProductVisualStyle.auxiliary, "ai/chat/thinking-toggle", true).apply {
-            style.clickable(this)
-            setPadding(style.dp(8), style.dp(6), style.dp(8), style.dp(6))
-            protectPhotoSection(style)
+            minHeight = style.dp(48)
+            minimumWidth = style.dp(48)
+            keepOwnBackdropTreatment()
+            setSingleLine()
+            ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setOnFocusChangeListener { _, focused ->
+                paint.isUnderlineText = focused
+                invalidate()
+            }
             setOnClickListener {
                 if (streamSnapshot.hasVisibleReasoning) {
                     streamExpanded = !streamExpanded
@@ -703,14 +737,14 @@ internal class AiChatPresentation(
         streamSnapshot = snapshot
         if (thinkingToggle.parent == null) {
             streamHost.addView(thinkingToggle, LinearLayout.LayoutParams(-2, -2))
-            streamHost.addView(thinkingBody, LinearLayout.LayoutParams(-2, -2))
+            streamHost.addView(thinkingDetails, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = style.dp(8) })
             style.add(streamHost, partialAnswer)
         }
         val thinkingLabel = snapshot.progressLabel(responseProgress)
         bindThinkingRow(thinkingLabel, snapshot.hasVisibleReasoning, snapshot.phase == AiStreamPreview.Phase.WAITING)
         val thinkingText = snapshot.reasoning.takeIf { snapshot.hasVisibleReasoning && streamExpanded }.orEmpty()
         if (thinkingBody.text.toString() != thinkingText) thinkingBody.text = thinkingText
-        thinkingBody.visibility = if (thinkingText.isNotEmpty()) View.VISIBLE else View.GONE
+        thinkingDetails.visibility = if (thinkingText.isNotEmpty()) View.VISIBLE else View.GONE
         val interrupted = snapshot.phase == AiStreamPreview.Phase.INTERRUPTED
         val showContent = (busy || interrupted) && snapshot.content.isNotBlank()
         val answerText = if (showContent) snapshot.content +
@@ -749,7 +783,11 @@ internal class AiChatPresentation(
         } else {
             stopWaitingDots()
             val text = if (hasThinking) "$title  ${if (streamExpanded) "▾" else "▸"}" else title
-            if (thinkingToggle.text.toString() != text) thinkingToggle.text = text
+            if (thinkingToggle.text.toString() != text) {
+                thinkingToggle.text = if (hasThinking) SpannableString(text).apply {
+                    setSpan(RelativeSizeSpan(.7f), length - 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                } else text
+            }
         }
     }
     private fun imagePreview(item: AiAttachment, draft: Boolean): FrameLayout {

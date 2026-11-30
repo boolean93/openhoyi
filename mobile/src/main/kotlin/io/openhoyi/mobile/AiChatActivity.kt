@@ -179,7 +179,7 @@ class AiChatActivity : ThemedActivity() {
             onOpenCurve = ::openCurveCard, curveAvailable = ::curveCardAvailable,
             onReviewCurve = ::reviewCurveCard, curveReviewable = ::curveCardReviewable,
             onViewCurve = ::viewCurveInLibrary, curveLibraryAvailable = ::curveLibraryAvailable,
-            onSwapDraft = ::swapDraft)
+            onSwapDraft = ::swapDraft, pageBackgrounds = (application as MobileApplication).pageBackgrounds)
         transcript = presentation.transcript
         input = presentation.input
         send = presentation.send

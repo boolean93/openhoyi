@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.app.Instrumentation
 import android.widget.Button
 import io.openhoyi.session.ExtractionState
+import io.openhoyi.session.MachineWriteRecoveryState
 
 /** Uses the existing navigation fixture's Mock-only cup; its caller owns stop/preferences cleanup. */
 internal class DirectStartChecks(private val test: Instrumentation) {
@@ -18,6 +19,7 @@ internal class DirectStartChecks(private val test: Instrumentation) {
                 .get(service) is MockDeviceRuntime)
             val before = service.chartTraceIdentity
             val start = requireNotNull(fragment.requireView().findViewWithTag<Button>("product/extraction/start"))
+            verifyProtectedStart(fragment, service, start)
             check(start.isShown && start.isEnabled && start.performClick())
             // A generic confirmation must not be dismissed to get a cup: start is synchronous.
             check(service.shotState == ExtractionState.RUNNING)
@@ -35,5 +37,46 @@ internal class DirectStartChecks(private val test: Instrumentation) {
                 service.snapshot.message === message && dialogs.none { it.isShowing })
         } catch (error: Throwable) { failure = error } }
         failure?.let { throw it }
+    }
+
+    private fun verifyProtectedStart(fragment: ExtractionFragment, service: MobileService, start: Button) {
+        val recoveryField = service.javaClass.getDeclaredField("machineWriteRecovery\$delegate").apply { isAccessible = true }
+        val original = recoveryField.get(service)
+        val render = fragment.javaClass.getDeclaredMethod("render").apply { isAccessible = true }
+        val noticesField = fragment.javaClass.getDeclaredField("statusNotices").apply { isAccessible = true }
+        val disabledColor = ExtractionHistoryVisualStyle(fragment.requireContext()).palette.disabled
+        val state = service.shotState
+        val trace = service.chartTraceIdentity
+        val cases = mapOf(
+            MachineWriteRecoveryState.Kind.BREW_WAIT to R.string.machine_recovery_brew_wait,
+            MachineWriteRecoveryState.Kind.SETTING to R.string.machine_recovery_setting,
+        )
+        try {
+            cases.forEach { (kind, label) ->
+                // Seed only an in-memory readback fence; no application record is replaced or cleared.
+                var writes = 0
+                val recovery = MachineWriteRecoveryState(object : MachineWriteRecoveryState.Storage {
+                    override fun read() = MachineWriteRecoveryState.Record(kind, "12:34:56:78:90:AB")
+                    override fun write(record: MachineWriteRecoveryState.Record): Boolean {
+                        writes++
+                        return false
+                    }
+                })
+                recoveryField.set(service, lazyOf(recovery))
+                val notice = fragment.getString(label)
+                check(service.machineControlAttentionMessage == notice)
+                render.invoke(fragment)
+                check(start.isShown && start.isEnabled && start.text.toString() == fragment.getString(R.string.extraction_start))
+                check(start.backgroundTintList?.defaultColor == disabledColor && start.contentDescription.contains(notice))
+                // The old grey action may explain the blocker but never dispatch a start.
+                check(start.performClick())
+                check(service.shotState == state && service.chartTraceIdentity == trace && recovery.kind == kind && writes == 0)
+                val notices = (noticesField.get(fragment) as List<*>).filterIsInstance<ExtractionFragment.StatusNotice>()
+                check(notices.count { it.detail == notice } == 1) { "The blocker must appear once in live status" }
+            }
+        } finally {
+            recoveryField.set(service, original)
+            render.invoke(fragment)
+        }
     }
 }
