@@ -361,7 +361,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
             override fun onActivityStopped(activity: Activity) {}
             override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
         }
-        fun prepare(includeHistoryYield: Boolean = false) {
+        fun prepare(includeHistoryYield: Boolean = false, shortUnknownSamples: Boolean = false) {
             check(!::logs.isInitialized && !::samples.isInitialized)
             logs=TraceStore(File(ownedDirectory,"traces"))
             samples=ShotSamplesRepository(File(ownedDirectory,"samples")) { sampleFailures.add(it); logs.record("fixture.samples_error",mapOf("type" to it.javaClass.simpleName)) }
@@ -412,6 +412,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
             (1..37).forEach { index ->
                 val ordinary=points(30000,620,3600)
                 sampleInputs["m5-history-extra-$index"]=when(index) {
+                    7 -> if (shortUnknownSamples) points(1500, 35, 160) else ordinary
                     8 -> ordinary.filter { it.elapsedMs !in 4000L..7000L } // Real missing observations, not a fabricated connecting path.
                     9 -> ordinary.map { point -> if(point.elapsedMs>=15000L) point.copy(waterTenthsMl=point.waterTenthsMl-300) else point }
                     else -> ordinary
@@ -2964,18 +2965,20 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
         var scope:Scope?=null;var failure:Throwable?=null
         try {
             main {check(app.fontSizePreferences.select(font)!=AppFontSizePreference.Selection.SAVE_FAILED)}
-            val active=Scope(directory,"history-detail");scope=active;active.prepare();active.install(theme=="dark")
+            val active=Scope(directory,"history-detail");scope=active
+            active.prepare(shortUnknownSamples=arguments.getString("checkSpecial")=="true")
+            active.install(theme=="dark")
             File(directory,"fixture.json").writeText(active.fixture.toString(2))
             fun verify(id:String,label:String) {
                 val expected=active.expectedSamples(id)
-                fun checkLayout(page:Activity,folder:File) {
+                fun checkLayout(page:Activity,folder:File, expectedSamples:List<ShotPoint> = expected) {
                 val chart=requireNotNull(root(page).findViewWithTag<ShotChartView>("product/history/chart"))
                 val plot=requireNotNull(chart.findViewWithTag<View>("chart-plot"))
                 val operations=(0 until chart.visualEvidence.length()).map {chart.visualEvidence.getJSONObject(it)}
                 val axis=operations.filter {it.optString("operation")=="text" && it.optString("role")=="axis-unit"}
                 val names=mapOf(ChartMetric.TEMPERATURE to R.string.task_chart_temperature, ChartMetric.PRESSURE to R.string.task_chart_pressure,
                     ChartMetric.FLOW to R.string.task_chart_flow,ChartMetric.WATER to R.string.task_chart_water)
-                if(expected.isNotEmpty()) for((metric,name) in names) {
+                if(expectedSamples.isNotEmpty()) for((metric,name) in names) {
                     val expectedTitle=page.getString(name)+" · "+if(metric==ChartMetric.WATER) "mL" else metric.unit
                     check(axis.filter {it.optString("metric")==metric.name}.joinToString("") {it.getString("text")}==expectedTitle)
                 }
@@ -2983,14 +2986,18 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                     val box=text.getJSONArray("glyphBoundsPx")
                     check(box.getDouble(0)>=0 && box.getDouble(1)>=0 && box.getDouble(2)<=plot.width && box.getDouble(3)<=plot.height)
                 }
-                if(expected.isNotEmpty()) {
+                if(expectedSamples.isNotEmpty()) {
                     val timeTicks=operations.filter {it.optString("operation")=="text" && it.optString("role")=="time-tick"}
                     val projection=requireNotNull(operations.firstOrNull {it.optString("operation")=="plot"})
                     val timeEnd=projection.getLong("projectionTimeEndMs")
-                    check(timeEnd==FourMetricChartProjection.build(expected,emptyList()).timeEndMs) {
-                        "Standalone history must use the same complete recorded time axis as its preview"
+                    val observedThrough=expectedSamples.last().elapsedMs
+                    val overlay=chart.getChildAt(0) as ExtractionOverlayView
+                    val initialTime=if(field(overlay,"fixedAxes")==true)
+                        (field(overlay,"fixedInitialTimeSeconds") as Int)*1_000L else 10_000L
+                    check(timeEnd==maxOf(initialTime,observedThrough)) {
+                        "Standalone history must retain its original timeline, including the 10 s adaptive minimum"
                     }
-                    check(projection.getLong("observedThroughMs")==expected.last().elapsedMs)
+                    check(projection.getLong("observedThroughMs")==observedThrough)
                     val endLabel=String.format(java.util.Locale.ROOT,"%.1f s",ChartAxisScale.timeAxis(timeEnd,roundUp=false).endMs/1000.0)
                     check(timeTicks.size>=2 && timeTicks.any {it.getString("text")=="0"} &&
                         timeTicks.any {it.getString("text")==endLabel}) { "History C requires real start/end time labels with seconds unit" }
@@ -3018,8 +3025,8 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                         kotlin.math.ceil(box.getDouble(1)+160*page.resources.displayMetrics.density).toInt()),true)}
                     frames.committedFrame(root(page))
                     val focused=capture(page,File(folder,"plot-reachable"))
-                    main {requireStandaloneHistoryPlot(page,File(folder,"plot-reachable"),focused.target.getJSONObject("standaloneHistoryPlot"),expected.isEmpty())}
-                } else check(expected.isEmpty())
+                    main {requireStandaloneHistoryPlot(page,File(folder,"plot-reachable"),focused.target.getJSONObject("standaloneHistoryPlot"),expectedSamples.isEmpty())}
+                } else check(expectedSamples.isEmpty())
                 val controls=liveMetrics.map {requireNotNull(chart.findViewWithTag<Button>("chart-metric:$it"))}+
                     listOfNotNull(root(page).findViewWithTag<Button>("product/history/review"),root(page).findViewWithTag<Button>("product/history/details"),root(page).findViewWithTag<Button>("product/history/compare"))
                 controls.forEachIndexed {index,button ->
@@ -3078,13 +3085,13 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
                     val chart=requireNotNull(root(page).findViewWithTag<ShotChartView>("product/history/chart"))
                     val overlay=chart.getChildAt(0) as ExtractionOverlayView
                     val oldFixed=field(overlay,"fixedAxes") as Boolean
+                    val overflowSamples=expected+expected.last().copy(elapsedMs=expected.last().elapsedMs+1000,
+                        pressureTenthsBar=160, brewing=true)
                     try {
-                        main {write(overlay,"fixedAxes",true)
-                            chart.points=expected+expected.last().copy(elapsedMs=expected.last().elapsedMs+1000,
-                                pressureTenthsBar=160, brewing=true)}
+                        main {write(overlay,"fixedAxes",true);chart.points=overflowSamples}
                         frames.committedFrame(root(page))
                         requireNotice("product/extraction/fixed-axis-notice",page.getString(R.string.task_chart_pressure),"fixed-overflow-visible")
-                        checkLayout(page,File(folder,"fixed-overflow-visible"))
+                        checkLayout(page,File(folder,"fixed-overflow-visible"),overflowSamples)
                     } finally { main {write(overlay,"fixedAxes",oldFixed);chart.points=expected}; frames.committedFrame(root(page)) }
                 }
                 if(label=="main" && arguments.getString("checkDetails")=="true") detailReachability(page,active,File(folder,"details").apply {mkdirs()},coordinateTap=true)

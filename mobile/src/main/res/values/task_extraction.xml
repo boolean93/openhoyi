@@ -6,7 +6,5 @@
     <string name="task_extraction_temperature">机器温度 %1$s °C</string>
     <string name="task_extraction_supporting">本杯与工具</string>
     <string name="task_extraction_flow">杯流速（估算）%1$s g/s</string>
-    <string name="extraction_review_preheat_block">暂不能萃取\n查看预热提醒</string>
-    <string name="extraction_review_machine_block">暂不能萃取\n查看机器提醒</string>
     <string name="extraction_cafe_configuration">运行模式：咖啡馆</string>
 </resources>
