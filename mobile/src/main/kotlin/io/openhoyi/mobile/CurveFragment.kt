@@ -45,7 +45,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private lateinit var adapter: ArrayAdapter<String>
     private lateinit var curveList: ListView
     private lateinit var search: EditText
-    private lateinit var resultCount: TextView
     private lateinit var recipePlan: CurveRecipePlanView
     private lateinit var usageDetails: TextView
     private lateinit var stageCaption: TextView
@@ -73,6 +72,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private var sortMode = CurveSortMode.RECENT
     private var customOnly = false
     private var visibleItems = emptyList<CurveLibraryItem>()
+    private var usageCounts: Map<String, Long> = emptyMap()
     private var sharedSparklineScale = CurveStageParameters.SharedScale(12f, 6f)
     private var selected: CurveLibraryItem? = null
     private var lastAssignedCurveId: String? = null
@@ -316,11 +316,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             iconOnly(this, "manage", getString(R.string.task_curve_library_manage))
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         }
-        resultCount = HoyiUi.label(host, browser, "", 14, muted = true).apply {
-            productStyle.apply(this, TaskProductVisualStyle.auxiliary, true)
-            tag = "product/curve-library/count"; setPadding(0, dp(8), 0, 0)
-            protectBrowserTools()
-        }
         val list = ListView(host).apply {
             tag = "product/curve-library/results"
             protectRoundedBackdropContent(productStyle.surface, shieldRadius, clipContent = true, photoContentEnd = {
@@ -362,15 +357,18 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 views.title.tag = "product/curve-library/list/${item.id}/name"
                 views.subtitle.tag = "product/curve-library/list/${item.id}/summary"
                 val preview = CurveStageParameters.preview(item)
-                val mode = getString(previewModeLabel(preview))
-                views.subtitle.text = if (item.customDocument == null) mode else
-                    getString(R.string.curve_row_summary, getString(R.string.profiles_category), mode)
+                val summary = CurveListRowSummary.format(host, item, usageCounts[item.id], preview)
+                views.subtitle.text = summary
+                views.subtitle.visibility = if (summary.isEmpty()) View.GONE else View.VISIBLE
                 views.preview.preview = preview
                 views.preview.scale = sharedSparklineScale
-                row.contentDescription = item.name + " · " + views.subtitle.text + " · " +
+                row.contentDescription = listOfNotNull(
+                    item.name,
+                    summary.takeIf { it.isNotEmpty() },
                     getString(R.string.curve_row_summary,
                         if (item.customDocument != null) getString(R.string.profiles_category) else CurveCategoryFilter.display(host, item.category),
-                        if (library.canStart(item)) getString(R.string.home_curve_startable) else getString(R.string.curve_browse_only))
+                        if (library.canStart(item)) getString(R.string.home_curve_startable) else getString(R.string.curve_browse_only)),
+                ).joinToString(" · ")
                 row.isSelected = item.id == selected?.id
                 row.background = android.graphics.drawable.ColorDrawable(if (row.isSelected) productStyle.selected else android.graphics.Color.TRANSPARENT)
                 row.foreground = if (!row.isSelected) null else object : android.graphics.drawable.Drawable() {
@@ -645,7 +643,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             val controlVisibility = if (visible) View.GONE else View.VISIBLE
             sort.visibility = controlVisibility
             filter.visibility = controlVisibility
-            resultCount.visibility = controlVisibility
         }
         return root
     }
@@ -907,8 +904,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val filtered = CurveSearch.filter(library.items, category, search.text.toString(), customOnly)
         val ledger = (application as MobileApplication).curveUsageResult.getOrNull()
         visibleItems = if (ledger == null) filtered else CurveOrdering.sort(filtered, sortMode, ledger)
-        resultCount.text = if (visibleItems.isEmpty()) getString(R.string.curve_filter_empty)
-            else getString(R.string.curve_result_count, visibleItems.size.toString())
+        usageCounts = ledger?.let { usage -> visibleItems.associate { it.id to usage.stats(it.id).count } } ?: emptyMap()
         adapter.clear()
         adapter.addAll(visibleItems.map { it.id })
         viewport?.let { curveList.onRestoreInstanceState(it) }
@@ -942,12 +938,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             editDraft.visibility = View.GONE
             shareParameters.visibility = View.GONE
         }
-    }
-    private fun previewModeLabel(preview: CurveStageParameters.Preview): Int = when {
-        preview.stages.any { it.unit == CurveStageParameters.Unit.RAW_UNKNOWN } -> R.string.curve_control_mode_raw
-        preview.mixed -> R.string.curve_control_mode_mixed
-        preview.hasFlow -> R.string.curve_control_mode_flow
-        else -> R.string.curve_control_mode_pressure
     }
     private fun stageDescription(index: Int, stage: CurveStageParameters.Stage): String {
         val value = when (stage.unit) {

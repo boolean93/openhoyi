@@ -684,8 +684,9 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
                 if (list.childCount > 0 && list.lastVisiblePosition == list.count - 1) {
                     expectedClip.bottom = minOf(listBounds.bottom, checkNotNull(localRect(root, list.getChildAt(list.childCount - 1))).bottom)
                 }
-                val countBounds = checkNotNull(localRect(root, root.findViewWithTag("product/curve-library/count")))
-                val tools = checkNotNull(paper.roundedAreas.singleOrNull { it.clip.contains(toolBounds) && it.clip.contains(countBounds) })
+                val sortBounds = checkNotNull(localRect(root, root.findViewWithTag("product/curve-library/sort")))
+                check(root.findViewWithTag<View>("product/curve-library/count") == null)
+                val tools = checkNotNull(paper.roundedAreas.singleOrNull { it.clip.contains(sortBounds) && it.clip.contains(toolBounds) })
                 val results = checkNotNull(paper.roundedAreas.singleOrNull { it.clip == expectedClip })
                 check(tools != results && tools.bounds.bottom < results.bounds.top && list.clipToOutline)
                 check(tools.fill == wallpaperTint(style.surface) && results.fill == style.surface)

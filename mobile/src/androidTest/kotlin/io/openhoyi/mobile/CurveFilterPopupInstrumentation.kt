@@ -141,7 +141,7 @@ class CurveFilterPopupInstrumentation : Instrumentation() {
                         check((field(owner, "visibleItems") as List<*>).isEmpty())
                         (field(owner, "search") as EditText).setText("no-such-curve-for-filter")
                         check((field(owner, "visibleItems") as List<*>).isEmpty())
-                        check((field(owner, "resultCount") as TextView).text.toString() == activity.getString(R.string.curve_filter_empty))
+                        check(activity.window.decorView.findViewWithTag<View>("product/curve-library/count") == null)
                     }
                     await {
                         var ready = false
