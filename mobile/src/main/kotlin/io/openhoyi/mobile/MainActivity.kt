@@ -167,12 +167,9 @@ class MainActivity : ThemedActivity() {
             this@MainActivity.openLiveShortcut(fragment,session,choice)
         override fun extractionDockAllowed(fragment: ExtractionFragment) =
             isLiveShortcutContext(fragment) && !observeOnly
-        override fun extractionDockLever() = this@MainActivity.extractionDockLever()
         override fun openExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
                                             choice: LiveShortcutChoice) =
             this@MainActivity.openLiveShortcut(fragment, session, choice, fromDock = true)
-        override fun openExtractionDockLever(fragment: ExtractionFragment, shown: ExtractionDockLever) =
-            this@MainActivity.openExtractionDockLever(fragment, shown)
     }
 
     private val manualGate get() = (application as MobileApplication).manualShotPresentation
@@ -742,21 +739,6 @@ class MainActivity : ThemedActivity() {
         if (!canChooseLiveShortcut(fragment, session) || shown.slot !in LiveShortcutChoice.slots) return null
         return shown.route?.takeIf { liveShortcutChoice(shown.slot) == shown }
             ?: run { Toast.makeText(this, R.string.curve_slot_unavailable, Toast.LENGTH_LONG).show(); null }
-    }
-
-    private fun extractionDockLever(): ExtractionDockLever? {
-        val owner = service ?: return null
-        val address = owner.leverDeviceAddress ?: return null
-        val store = (application as MobileApplication).leverRecipes
-        val record = store.recordFor(address) ?: return null
-        return ExtractionDockLever(address, record, store.attemptFor(address), owner.shortcutDeviceIdentity, liveServiceRevision)
-    }
-
-    private fun openExtractionDockLever(fragment: ExtractionFragment, shown: ExtractionDockLever) {
-        if (!extractionPageHost.extractionDockAllowed(fragment) || service?.let(::liveShortcutBusy) != false) return
-        if (extractionDockLever() != shown) return
-        // View the local journal. This never treats SENT as machine readback or resends UNKNOWN.
-        MachineLeverRecipeUi.details(this)
     }
 
     /** Local selection only; the service still owns the current trace and all machine actions. */

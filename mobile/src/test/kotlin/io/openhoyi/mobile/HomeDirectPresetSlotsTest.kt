@@ -4,9 +4,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomeDirectPresetSlotsTest {
-    @Test fun extractionListsExactlyTheRecipeSlotsAndAnOptionalLever() {
-        assertEquals(listOf(1, 2, 3, 4), HomeDirectPresetSlots.visible(false, includeLast = false))
-        assertEquals(listOf(0, 1, 2, 3, 4), HomeDirectPresetSlots.visible(true, includeLast = false))
+    @Test fun extractionListsOnlyTheFourRecipeSlots() {
+        assertEquals(listOf(1, 2, 3, 4), HomeDirectPresetSlots.visible(false, includeLever = false, includeLast = false))
+        assertEquals(listOf(1, 2, 3, 4), HomeDirectPresetSlots.visible(true, includeLever = false, includeLast = false))
     }
 
     @Test fun onlySameDeviceSentMakesLeverCardVisible() {

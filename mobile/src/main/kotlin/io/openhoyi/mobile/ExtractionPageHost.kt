@@ -15,16 +15,5 @@ internal interface ExtractionPageHost {
     fun liveShortcutBlock(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>? = null): String? = null
     fun openLiveShortcut(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, choice: LiveShortcutChoice) {}
     fun extractionDockAllowed(fragment: ExtractionFragment): Boolean = false
-    fun extractionDockLever(): ExtractionDockLever? = null
     fun openExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, choice: LiveShortcutChoice) {}
-    fun openExtractionDockLever(fragment: ExtractionFragment, shown: ExtractionDockLever) {}
 }
-
-/** Read-only local transmission record, scoped to the device session that supplied it. */
-internal data class ExtractionDockLever(
-    val address: String,
-    val record: MachineLeverRecipeStore.Record,
-    val attempt: MachineLeverRecipeStore.Record?,
-    private val deviceIdentity: Any?,
-    private val serviceRevision: Long,
-)
