@@ -2,6 +2,8 @@ package io.openhoyi.mobile
 
 /** Spend decorative space before shrinking the instrument; overflow remains scrollable. */
 internal object HomeLandscapeBudget {
+    private const val MAX_COMPACT_STOP_SHRINK_DP = 12
+
     data class Presets(val minimumHeight: Int, val textSp: Int, val previewHeight: Int)
 
     // Only enforce the touch floor. Preview and text determine natural card height;
@@ -38,9 +40,14 @@ internal object HomeLandscapeBudget {
         return reduced.copy(image = minOf(reduced.image, ((contentWidth - 96).coerceAtLeast(0) * .39f).toInt()))
     }
 
-    fun dial(cardWidth: Int, machineHeight: Int, supportingHeight: Int, fontScale: Float): Int {
+    fun dial(cardWidth: Int, machineHeight: Int, supportingHeight: Int, fontScale: Float,
+        compactWithStop: Boolean = false): Int {
         val minimum = minimumDial(fontScale)
-        val preferred = (machineHeight - supportingHeight).coerceIn(minimum, maxOf(216, minimum))
+        val available = machineHeight - supportingHeight
+        // On compact Home only, spend a little of the dial face to fit the mode row
+        // above the fixed stop. If that still won't fit, keep the regular scroll size.
+        val preferred = if (compactWithStop && available in (minimum - MAX_COMPACT_STOP_SHRINK_DP) until minimum) available
+            else available.coerceIn(minimum, maxOf(216, minimum))
         return minOf(cardWidth.coerceAtLeast(0), preferred)
     }
 }
