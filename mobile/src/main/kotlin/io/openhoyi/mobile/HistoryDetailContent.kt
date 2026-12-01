@@ -188,6 +188,9 @@ internal fun ThemedActivity.renderHistoryDetail(body: LinearLayout, shotId: Stri
     action(getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title)) {
         showDetails(entry, curve, chart.points)
     }
+    action(getString(R.string.shot_print_entry)) {
+        startActivity(ShotPrintActivity.intent(this, entry.id))
+    }
     if (permanent != null) {
         action(getString(R.string.journal_review), primary = true) {
             startActivity(Intent(this, BrewReviewActivity::class.java).putExtra(BrewReviewActivity.SHOT_ID, entry.id))
@@ -520,9 +523,13 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
         protectRoundedBackdropContent(style.surface, style.dp(12))
         background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected), null, style.shape(android.graphics.Color.WHITE))
         setOnClickListener {
-            val choices = listOf(getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title))
-            val dialog = AppDialog.choices(this@renderEmbeddedHistoryPreview, contentDescription.toString(), choices) {
-                this@renderEmbeddedHistoryPreview.showDetails(entry, curve, chart.points)
+            val choices = listOf(
+                getString(R.string.shot_print_entry),
+                getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title),
+            )
+            val dialog = AppDialog.choices(this@renderEmbeddedHistoryPreview, contentDescription.toString(), choices) { index ->
+                if (index == 0) startActivity(ShotPrintActivity.intent(this@renderEmbeddedHistoryPreview, entry.id))
+                else this@renderEmbeddedHistoryPreview.showDetails(entry, curve, chart.points)
             }
             (this@renderEmbeddedHistoryPreview as? MainActivity)?.trackDialog(dialog)
         }
@@ -578,12 +585,26 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
             chartTitle.measuredWidth
         }.apply {
             addView(chartTitle)
-            addView(style.button(android.widget.Button(context)).apply {
+            val trailing = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+            }
+            if (resources.configuration.screenWidthDp >= 520) {
+                trailing.addView(style.button(android.widget.Button(context)).apply {
+                    setText(R.string.shot_print_entry)
+                    tag = "product/history/preview-print"
+                    HomeVisualIcon.buttonIcon(this, "print")
+                    setOnClickListener { startActivity(ShotPrintActivity.intent(this@renderEmbeddedHistoryPreview, entry.id)) }
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(4) })
+            }
+            trailing.addView(style.button(android.widget.Button(context)).apply {
                 setText(R.string.ui_full_details)
                 tag = "product/history/full-page"
                 HomeVisualIcon.buttonIcon(this, "expand")
                 setOnClickListener { open() }
             })
+            addView(trailing)
         }
     } ?: chartTitle
     fun chartEdge(top: Boolean) = style.shape(visual.embeddedChartSurface).apply {
@@ -1080,6 +1101,9 @@ private fun ThemedActivity.showDetails(original: ShotHistory.Entry, curve: Strin
     HoyiUi.label(this, content, entry.reason?.let(::reasonLabel) ?: getString(R.string.history_no_reason), 15, true)
     if (permanent != null) journalNotes(HoyiUi.card(this, content, getString(R.string.journal_notes_title)), permanent.notes)
     else HoyiUi.label(this, content, getString(if (journal.isFailure) R.string.journal_unavailable else R.string.journal_migrate_hint), 14)
+    HoyiUi.button(this, content, getString(R.string.shot_print_entry)) {
+        startActivity(ShotPrintActivity.intent(this, entry.id))
+    }
     HoyiUi.button(this, content, getString(R.string.task_history_flow_details)) {
         val rows = points.joinToString("\n") { point ->
             "%.2f s · %.1f ml/s · %s".format(Locale.ROOT, point.elapsedMs / 1000.0,
