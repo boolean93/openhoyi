@@ -1089,7 +1089,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             preparation == BrewPreparation.State.IDLE && !quietSettingsSync &&
             !settingBusy && !sleepBusy && attention == null && shortcutBlock == null &&
             owner.manualSafetyMessage == null
-        extractionWorkspace.presetDockRequested = recipeDock.present(dockAvailable, item?.id, presetSlot, traceId)
+        extractionWorkspace.presetDockRequested = recipeDock.present(dockAvailable, item?.id, presetSlot)
         listOf(readiness,preparationStatus,notificationStatus,alarmStatus).forEach { it.visibility=View.GONE }
         val feedback=if(visible && owner?.running==true) statusTransitions.observe(cupState,notices.map { it.signal }) else ExtractionStatusPresentation.Transitions.Feedback(false,false)
         if(visible && feedback.announceCritical) chartToolsButton.announceForAccessibility(statusSummary())

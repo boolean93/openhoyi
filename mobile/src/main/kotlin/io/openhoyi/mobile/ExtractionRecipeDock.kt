@@ -20,11 +20,8 @@ internal class ExtractionRecipeDock(
     private data class SlotCard(val choice: LiveShortcutChoice, val display: HomePresetBinding.Slot)
     private var slotVersion: SlotVersion? = null
     private var cards = emptyList<SlotCard>()
-    private var scale: CurveStageParameters.SharedScale? = null
-    private var lastTrace: String? = null
     private var activeSlot: Int? = null
     private var slotsEnabled = false
-    private var last: ExtractionDockLast? = null
     private var lever: ExtractionDockLever? = null
     private var session: LiveShortcutSession<MobileService>? = null
     private val portrait = context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
@@ -32,19 +29,17 @@ internal class ExtractionRecipeDock(
     val grid = HomePresetGrid(context, style, portrait,
         TaskLayoutPolicy.compactHome(context.resources.configuration.screenHeightDp, portrait),
         tagPrefix = "product/extraction/dock",
-        onSlotClick = ::selectSlot, onNameLongClick = showFullName, onLastClick = ::selectLast,
+        onSlotClick = ::selectSlot, onNameLongClick = showFullName,
     ).apply { tag = "product/extraction/preset-dock" }
 
     fun invalidate() {
         slotVersion = null
-        last = null
         session = null
     }
 
-    fun present(available: Boolean, selectedId: String?, selectedSlot: Int, traceId: String?): Boolean {
+    fun present(available: Boolean, selectedId: String?, selectedSlot: Int): Boolean {
         if (!available || !preference.enabled || !host.extractionDockAllowed(fragment)) {
             session = null
-            last = null
             return false
         }
 
@@ -57,15 +52,6 @@ internal class ExtractionRecipeDock(
                 SlotCard(choice, binding.describeSlot(choice.slot, choice.curveId, choice.item, library, freshScale))
             }
             slotVersion = version
-            scale = freshScale
-            last = null
-        }
-
-        if (last == null || lastTrace != traceId) {
-            val shown = host.extractionDockLast()
-            binding.bindPrevious(grid.last, shown.state, requireNotNull(scale))
-            last = shown
-            lastTrace = traceId
         }
 
         val currentLever = host.extractionDockLever()
@@ -89,7 +75,6 @@ internal class ExtractionRecipeDock(
                 binding.bindSlot(grid.visuals[choice.slot], card.display, activeSlot == choice.slot, enabled && choice.route != null)
             }
         }
-        grid.last.button.isEnabled = enabled && last?.state is HomeLastCurve.Ready
         return true
     }
 
@@ -102,12 +87,5 @@ internal class ExtractionRecipeDock(
         val shownSession = session ?: return
         val shownCard = cards.firstOrNull { it.choice.slot == slot } ?: return
         host.selectExtractionDockSlot(fragment, shownSession, shownCard.choice)
-    }
-
-    private fun selectLast() {
-        if (!grid.isShown) return
-        val shownSession = session ?: return
-        val shown = last ?: return
-        host.selectExtractionDockLast(fragment, shownSession, shown)
     }
 }

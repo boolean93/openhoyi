@@ -162,14 +162,10 @@ class MainActivity : ThemedActivity() {
             this@MainActivity.openLiveShortcut(fragment,session,choice)
         override fun extractionDockAllowed(fragment: ExtractionFragment) =
             isLiveShortcutContext(fragment) && !observeOnly
-        override fun extractionDockLast() = this@MainActivity.extractionDockLast()
         override fun extractionDockLever() = this@MainActivity.extractionDockLever()
         override fun selectExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
                                               choice: LiveShortcutChoice) =
             this@MainActivity.selectExtractionDockSlot(fragment, session, choice)
-        override fun selectExtractionDockLast(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
-                                              shown: ExtractionDockLast) =
-            this@MainActivity.selectExtractionDockLast(fragment, session, shown)
         override fun openExtractionDockLever(fragment: ExtractionFragment, shown: ExtractionDockLever) =
             this@MainActivity.openExtractionDockLever(fragment, shown)
     }
@@ -733,11 +729,6 @@ class MainActivity : ThemedActivity() {
             ?: run { Toast.makeText(this, R.string.curve_slot_unavailable, Toast.LENGTH_LONG).show(); null }
     }
 
-    private fun extractionDockLast(): ExtractionDockLast {
-        val reference = lastCurveReference()
-        return ExtractionDockLast(resolveLastCurve(reference), reference)
-    }
-
     private fun extractionDockLever(): ExtractionDockLever? {
         val owner = service ?: return null
         val address = owner.leverDeviceAddress ?: return null
@@ -754,15 +745,6 @@ class MainActivity : ThemedActivity() {
         selectLiveShortcutRecipe(fragment, route)
     }
 
-    private fun selectExtractionDockLast(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
-                                         shown: ExtractionDockLast) {
-        if (!extractionPageHost.extractionDockAllowed(fragment) || !canChooseLiveShortcut(fragment, session)) return
-        val ready = shown.state as? HomeLastCurve.Ready ?: return
-        if (shown.reference == null || extractionDockLast() != shown) return
-        selectLiveShortcutRecipe(fragment, PresetSlots.Route.Ready(ready.item.id, 7, true),
-            R.string.task_brew_usage_unavailable)
-    }
-
     private fun openExtractionDockLever(fragment: ExtractionFragment, shown: ExtractionDockLever) {
         if (!extractionPageHost.extractionDockAllowed(fragment) || service?.let(::liveShortcutBusy) != false) return
         if (extractionDockLever() != shown) return
@@ -771,12 +753,11 @@ class MainActivity : ThemedActivity() {
     }
 
     /** Local selection only; the service still owns the current trace and all machine actions. */
-    private fun selectLiveShortcutRecipe(fragment: ExtractionFragment, route: PresetSlots.Route.Ready,
-                                         unavailableMessage: Int = R.string.curve_slot_unavailable): Boolean {
+    private fun selectLiveShortcutRecipe(fragment: ExtractionFragment, route: PresetSlots.Route.Ready): Boolean {
         revokeShortcutStart()
         if (route.selectCurve && !getSharedPreferences("curves", MODE_PRIVATE).edit()
                 .putString("selected", route.curveId).commit()) {
-            Toast.makeText(this, unavailableMessage, Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.curve_slot_unavailable, Toast.LENGTH_LONG).show()
             return false
         }
         extractionSlot = route.wireSlot

@@ -15,15 +15,10 @@ internal interface ExtractionPageHost {
     fun liveShortcutBlock(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>? = null): String? = null
     fun openLiveShortcut(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, choice: LiveShortcutChoice) {}
     fun extractionDockAllowed(fragment: ExtractionFragment): Boolean = false
-    fun extractionDockLast(): ExtractionDockLast = ExtractionDockLast(HomeLastCurve.DataUnavailable, null)
     fun extractionDockLever(): ExtractionDockLever? = null
     fun selectExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, choice: LiveShortcutChoice) {}
-    fun selectExtractionDockLast(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, shown: ExtractionDockLast) {}
     fun openExtractionDockLever(fragment: ExtractionFragment, shown: ExtractionDockLever) {}
 }
-
-/** Displayed history state and the exact ledger/history identities used to resolve it. */
-internal data class ExtractionDockLast(val state: HomeLastCurve, val reference: HomeLastCurve.Reference?)
 
 /** Read-only local transmission record, scoped to the device session that supplied it. */
 internal data class ExtractionDockLever(

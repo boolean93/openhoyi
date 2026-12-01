@@ -30,7 +30,7 @@ internal class HomePresetGrid(
     private val tagPrefix: String = "product/home",
     private val onSlotClick: (Int) -> Unit,
     private val onNameLongClick: ((String) -> Unit)? = null,
-    onLastClick: () -> Unit,
+    onLastClick: (() -> Unit)? = null,
 ) : LinearLayout(context) {
     data class Visual(val button: Button, val name: TextView, val sparkline: CurveLibrarySparklineView, val label: TextView)
     private val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
@@ -56,10 +56,12 @@ internal class HomePresetGrid(
             onSlotClick(slot)
         }
     }
-    private val previous = Tile("$tagPrefix/last-curve", context.getString(R.string.home_shortcut_previous),
-        Glyph.CLOCK, "$tagPrefix/quick-launch", "$tagPrefix/quick-recipe", onLastClick)
+    private val previous = onLastClick?.let { click ->
+        Tile("$tagPrefix/last-curve", context.getString(R.string.home_shortcut_previous),
+            Glyph.CLOCK, "$tagPrefix/quick-launch", "$tagPrefix/quick-recipe", click)
+    }
     val visuals = slots.map(Tile::visual)
-    val last = previous.visual
+    val last get() = requireNotNull(previous).visual
     private var hasLever = false
     private var arranged: List<Int> = emptyList()
     private var columns = 0
@@ -193,10 +195,10 @@ internal class HomePresetGrid(
         clipChildren = false
         clipToPadding = false
     }
-    private fun tile(slot: Int) = if (slot == HomeDirectPresetSlots.LAST) previous else slots[slot]
+    private fun tile(slot: Int) = if (slot == HomeDirectPresetSlots.LAST) requireNotNull(previous) else slots[slot]
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val visible = HomeDirectPresetSlots.visible(hasLever)
+        val visible = HomeDirectPresetSlots.visible(hasLever, includeLast = previous != null)
         val widthPx = MeasureSpec.getSize(widthMeasureSpec)
         // Keep the established column breakpoints when the page reduces its side
         // padding; tiles and previews still get the full width after picking a layout.
@@ -213,7 +215,9 @@ internal class HomePresetGrid(
 
     private fun sizeWideTiles(visible: List<Int>, widthPx: Int) {
         val dividers = dp(1) * 3
-        val usable = (widthPx - dividers - dp(endGap) * (if (hasLever) 2 else 1)).coerceAtLeast(0)
+        // Only actual standalone tiles (the lever and/or Home history) reserve an end gap.
+        val standaloneTiles = visible.size - PresetSlots.userFacing.count()
+        val usable = (widthPx - dividers - dp(endGap) * standaloneTiles).coerceAtLeast(0)
         val weights = visible.map { when (it) {
             0 -> 1.02f
             3 -> 1.15f
@@ -251,7 +255,7 @@ internal class HomePresetGrid(
     }
 
     private fun arrange(visible: List<Int>, fit: Int) {
-        (slots + previous).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        (slots + listOfNotNull(previous)).forEach { (it.parent as? ViewGroup)?.removeView(it) }
         // Removing the old strip from this grid does not detach its children from the strip.
         (group.parent as? android.view.ViewGroup)?.removeView(group)
         group.removeAllViews()
@@ -269,8 +273,10 @@ internal class HomePresetGrid(
                 slots[index].standalone(false)
                 group.addView(slots[index], LayoutParams(0, -1))
             }
-            previous.standalone(true)
-            strip.addView(previous, LayoutParams(0, -1).withStart(endGap))
+            previous?.let {
+                it.standalone(true)
+                strip.addView(it, LayoutParams(0, -1).withStart(endGap))
+            }
         } else {
             visible.chunked(fit).forEachIndexed { rowIndex, entries ->
                 val strip = row()
@@ -283,8 +289,8 @@ internal class HomePresetGrid(
                     tile(index).standalone(true)
                     strip.addView(tile(index), LayoutParams(0, tileHeight, 1f).withStart(if (column == 0) 0 else 7))
                 }
-                // Preserve the existing sparse layout outside narrow portrait.
-                if (!spanLast && entries.size < fit) repeat(fit - entries.size) {
+                // Preserve Home's sparse layout. Extraction has no empty column beside the final slot.
+                if (previous != null && !spanLast && entries.size < fit) repeat(fit - entries.size) {
                     strip.addView(Space(context), if (entries.last() == HomeDirectPresetSlots.LAST) 0 else strip.childCount,
                         LayoutParams(0, 1, 1f).withStart(7))
                 }
