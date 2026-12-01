@@ -5,6 +5,7 @@ internal interface ExtractionPageHost {
     val observeOnly: Boolean
     val allowAutomaticPermissionPrompt: Boolean get() = !observeOnly
     fun visibleService(candidate: MobileService?): MobileService? = candidate
+    fun hidesRetainedCup(owner: MobileService?): Boolean = false
     fun observeService(observer: (MobileService?) -> Unit)
     fun removeServiceObserver(observer: (MobileService?) -> Unit)
     fun select(destination: TaskDestination) {}
