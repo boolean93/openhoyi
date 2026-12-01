@@ -24,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import io.openhoyi.session.BrewPreparation
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
+import io.openhoyi.session.PreheatGate
 
 /** One window owns task navigation and the existing process-wide device service connection. */
 class MainActivity : ThemedActivity() {
@@ -814,13 +815,32 @@ class MainActivity : ThemedActivity() {
         val fromDock = entry is ShortcutEntry.Live && entry.fromDock
         fun dockTemperatureReady(actual: Int?) =
             actual != null && BrewPreparation.isAtTarget(actual, expected.temperatureC)
+        fun requestContextValid() =
+            isLiveShortcutContext(fragment) && service === owner && owner.running &&
+                device != null && owner.shortcutDeviceIdentity == device && owner.snapshot.settings == settings &&
+                owner.shortcutConfigurationRevision == configurationRevision &&
+                app.customCurvesResult.getOrNull()?.revision == curveRevision &&
+                preference.startsOnTap && shortcutPreferences.read() == preference &&
+                shortcutPreferences.revision == preferenceRevision && sourceValid() &&
+                (route.wireSlot != 7 || getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null) == route.curveId) &&
+                library.resolve(route.curveId, owner.snapshot.scaleState == DeviceState.READY, route.wireSlot) == expected &&
+                library.find(route.curveId) == expectedItem && library.validated(expected)
 
         if (entry is ShortcutEntry.Live) {
             owner.extractionStartBlock(expected)?.let {
                 Toast.makeText(this, it, Toast.LENGTH_LONG).show(); return
             }
             owner.studioStartBlock(expected)?.let { message ->
-                if (DirectExtractionStart.offerPreheat(owner.studioStartReason(expected),
+                val reason = owner.studioStartReason(expected)
+                if (fromDock && reason == PreheatGate.StartBlock.TEMPERATURE_NOT_READY) {
+                    // Only this tap may queue preparation. Reaching the target never schedules a shot.
+                    val permit = ShortcutStartPermit(requestedAt, MobileMonotonicClock::elapsedRealtime) {
+                        requestContextValid() && extractionSlot == route.wireSlot
+                    }
+                    shortcutStart = permit
+                    owner.useCurveForPreheat(expected.id, expected.scaleMode, route.wireSlot, permit::allows)
+                        ?.let { permit.revoke(); PreheatToast.show(this, it) }
+                } else if (!fromDock && DirectExtractionStart.offerPreheat(reason,
                         owner.currentCorrectedBrewTemperature(), expected.temperatureC)) {
                     fragment.confirmLiveShortcutPreheat(expected) {
                         liveShortcutBlock(fragment) == null && service === owner && device != null &&
@@ -843,20 +863,7 @@ class MainActivity : ThemedActivity() {
             }
         }
         val permit = ShortcutStartPermit(requestedAt, MobileMonotonicClock::elapsedRealtime) {
-            foreground && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                !supportFragmentManager.isStateSaved && extractionVisible &&
-                supportFragmentManager.primaryNavigationFragment === fragment && fragment.shortcutStartVisible &&
-                service === owner && owner.running && owner.shortcutDeviceIdentity == device &&
-                device != null && owner.snapshot.settings == settings &&
-                owner.shortcutConfigurationRevision == configurationRevision &&
-                app.customCurvesResult.getOrNull()?.revision == curveRevision &&
-                preference.startsOnTap && shortcutPreferences.read() == preference &&
-                shortcutPreferences.revision == preferenceRevision &&
-                sourceValid() &&
-                (route.wireSlot != 7 || getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null) == route.curveId) &&
-                library.resolve(route.curveId, owner.snapshot.scaleState == DeviceState.READY, route.wireSlot) == expected &&
-                library.find(route.curveId) == expectedItem && library.validated(expected) &&
-                owner.studioStartBlock(expected) == null &&
+            requestContextValid() && owner.studioStartBlock(expected) == null &&
                 (!fromDock || dockTemperatureReady(owner.currentCorrectedBrewTemperature()))
         }
         shortcutStart = permit

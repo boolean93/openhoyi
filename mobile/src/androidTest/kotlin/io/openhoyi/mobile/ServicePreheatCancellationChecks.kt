@@ -54,7 +54,7 @@ internal class ServicePreheatCancellationChecks(private val test: Instrumentatio
         var fakeWrites=0
         var blockedCancels=0
         var fakeBarriers=0
-        for (ready in if(checkMode==CheckMode.AUTO) listOf(false) else listOf(false,true)) for (mode in if(checkMode==CheckMode.AUTO)(0..9).toList() else if(checkMode==CheckMode.OUTCOMES)(0..4).toList() else if(checkMode==CheckMode.TIMEOUT_OWNER)(0..2).toList() else listOf(0)) {
+        for (ready in if(checkMode==CheckMode.AUTO) listOf(false) else listOf(false,true)) for (mode in if(checkMode==CheckMode.AUTO)(0..10).toList() else if(checkMode==CheckMode.OUTCOMES)(0..4).toList() else if(checkMode==CheckMode.TIMEOUT_OWNER)(0..2).toList() else listOf(0)) {
             val kind=MachineWriteRecoveryState.Kind.BREW_WAIT
             val id = UUID.randomUUID().toString()
             val fixtures = names.associateWith { "service_preheat_cancel_${id}_$it" }
@@ -178,6 +178,27 @@ internal class ServicePreheatCancellationChecks(private val test: Instrumentatio
                             val initial=instance.snapshot
                             configuration.observe(listOf(initial.settings,initial.coffeeState,initial.scaleState,initial.scaleCapabilities))
                             check(instance.shortcutDeviceIdentity != null)
+                            if (mode == 10) {
+                                var sourceValid = false
+                                fun prepare() = instance.useCurveForPreheat(selected.id, selected.scaleMode, 7) { sourceValid }
+                                check(prepare() == instance.getString(R.string.shortcut_start_cancelled))
+                                check(preparation.state == BrewPreparation.State.IDLE && calls.isEmpty() && prefs.all.isEmpty())
+                                sourceValid = true
+                                queues[0].enqueue(GattOperation.Discover, 5000) { check(it is OperationResult.Success) }
+                                val barrier = calls.single()
+                                check(prepare() == null)
+                                check(preparation.state == BrewPreparation.State.WRITING && calls.size == 1 && prefs.all == saved)
+                                sourceValid = false
+                                session.onComplete(barrier.first, barrier.second, OperationResult.Success())
+                                check(preparation.state == BrewPreparation.State.FAILED && calls.size == 1)
+                                check(recovery(instance).pending && prefs.all == saved)
+                                sourceValid = true
+                                session.tick()
+                                check(calls.size == 1 && scheduledPreheat.isEmpty())
+                                check(systemLookups == 0 && permissionChecks == 0 && componentCalls == 0 && scaleExecutions == 0)
+                                checkedFixtures++
+                                return@runOnMainSync
+                            }
                             fun diagnostics() = "auto mode=$mode calls=${calls.size} state=${preparation.state} " +
                                 "message=${instance.autoPreheatMessage} actual=${instance.currentCorrectedBrewTemperature()} " +
                                 "target=${selected.temperatureC} revision=${instance.shortcutConfigurationRevision} " +
@@ -544,7 +565,7 @@ internal class ServicePreheatCancellationChecks(private val test: Instrumentatio
                 cleanupFailure?.let { throw it }
             }
         }
-        if(checkMode==CheckMode.AUTO)check(checkedFixtures==10 && fakeWrites==12)
+        if(checkMode==CheckMode.AUTO)check(checkedFixtures==11 && fakeWrites==12)
         else if(checkMode==CheckMode.TIMEOUT_OWNER)check(checkedFixtures==6 && fakeWrites==8 && fakeBarriers==0 && blockedEntries==0)
         else if(checkMode==CheckMode.QUEUED_PREP)check(checkedFixtures==2 && fakeWrites==0 && fakeBarriers==2 && blockedEntries==0)
         else if(checkMode in setOf(CheckMode.QUEUED_MANUAL,CheckMode.QUEUED_OWNER))check(checkedFixtures==2 && blockedEntries==24 && fakeWrites==2 && fakeBarriers==2 &&

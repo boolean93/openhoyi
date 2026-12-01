@@ -18,7 +18,7 @@
     <string name="settings_category_preview">Preview</string>
     <string name="settings_category_shortcut_hint">Studio mode requires target temperature.</string>
     <string name="settings_category_extraction_dock">Between-shot recipe dock</string>
-    <string name="settings_category_extraction_dock_hint">With one-tap brew on, tap a slot at target temperature to start. Hides during brewing, returns when it ends, and stays hidden if the window is too short.</string>
+    <string name="settings_category_extraction_dock_hint">With one-tap brew on, tap a slot at target temperature to start. In Studio mode, wait for any temperature adjustment, then tap Start. Hidden during brewing and in short windows.</string>
     <string name="settings_category_axes_hint">The vertical scales stay fixed. The time axis starts at zero and expands when the shot exceeds the initial duration.</string>
     <string name="settings_category_feedback_hint">Show feedback and play a prompt at completion.</string>
     <string name="settings_category_diagnostics_label">Diagnostic log</string>

@@ -252,7 +252,7 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
             }
             if (roomForDock) {
                 main {
-                    // A cold studio would ask for preparation through the ordinary one-tap route.
+                    // A cold studio must not prepare while one-tap brew is off.
                     val runtime = checkNotNull(mock)
                     val settings = checkNotNull(originalSettings)
                     settingsField.set(runtime, settings.copy(flags = settings.flags or 0x04))
@@ -300,18 +300,46 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                     }
                 }
                 await("Dock visible after restoring the layout") { dock().isShown }
+                fun start() = fragment.requireView().findViewWithTag<Button>("product/extraction/start")
                 main {
                     direct(true)
                     check(dockSlot()?.performClick() == true)
-                    val confirm = checkNotNull((prepDialogs.get(fragment) as List<*>)
-                        .filterIsInstance<AlertDialog>().lastOrNull { it.isShowing })
-                    check(confirm.getButton(AlertDialog.BUTTON_NEGATIVE).performClick())
-                    check(owner.brewPreparationState == BrewPreparation.State.IDLE && owner.chartTraceIdentity == ownedShot)
-
+                    ownsPreparation = owner.brewPreparationState != BrewPreparation.State.IDLE
+                    check(owner.brewPreparationState == BrewPreparation.State.WAITING_TEMP &&
+                        owner.brewPreparationProfileId == draft.id) { "A cold Studio Dock tap did not begin preheat" }
+                    check((prepDialogs.get(fragment) as List<*>).filterIsInstance<AlertDialog>().none { it.isShowing })
+                    check(owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot)
+                }
+                await("Dock preheat shows progress on the existing Start action") {
+                    !dock().isShown && start().isShown && start().foreground != null &&
+                        start().text.toString().contains(host.getString(R.string.task_shell_machine_preheating))
+                }
+                main {
+                    val permit = MainActivity::class.java.getDeclaredField("shortcutStart").apply { isAccessible = true }
+                        .get(host) as ShortcutStartPermit
+                    check(permit.allows()) { "Hiding the Dock revoked its own preheat permit" }
+                    host.revokeShortcutStart()
+                    check(!permit.allows())
+                }
+                await("Dock reaches target without starting another cup") {
+                    owner.brewPreparationState == BrewPreparation.State.READY &&
+                        start().text.toString() == host.getString(R.string.extraction_start)
+                }
+                main {
+                    check(owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot)
+                    owner.leaveAutoPreheat()
+                    check(owner.brewPreparationState == BrewPreparation.State.IDLE)
+                    ownsPreparation = false
                     val runtime = checkNotNull(mock)
                     val settings = checkNotNull(originalSettings)
                     settingsField.set(runtime, settings.copy(flags = settings.flags and 0x04.inv()))
+                    tempField.setInt(runtime, 7500)
                     refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
+                }
+                await("Cafe Dock visible after ending Studio preheat") { dock().isShown }
+                main {
+                    val runtime = checkNotNull(mock)
+                    val settings = checkNotNull(originalSettings)
                     check(dockSlot()?.performClick() == true)
                     check(owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot) {
                         "A cold Dock tap started a cup in normal mode"
