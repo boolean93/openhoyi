@@ -1,6 +1,6 @@
 # 优化曲线列表行展示并移除“找到 N 条曲线”文案
 
-- **需求与范围：** 用户反馈曲线列表页内容空洞（每行副标题重复显示 `压力 bar / 流量 mL/s`），且“找到 100 条曲线”文案没有必要。本轮移除曲线列表顶部的计数文案（空筛选仍由列表空状态承接），并将列表行副标题改为展示每条曲线的实际配方参数与使用次数（温度 · 水量上限，有使用记录时附带 `使用 N 次`，自定义曲线保留 `自定义` 标识，未确认单位曲线保留 `目标单位未确认`；无摘要内容时隐藏副标题退回单行）。
+- **需求与范围：** 用户反馈曲线列表页内容空洞（每行副标题重复显示 `压力 bar / 流量 mL/s`），且“找到 100 条曲线”文案没有必要；后续平板截图复核中确认列表副标题不需要“本地草稿”前缀。本轮移除曲线列表顶部的计数文案（空筛选仍由列表空状态承接），并将列表行副标题统一改为展示每条曲线的实际配方参数与使用次数（温度 · 水量上限，有使用记录时附带 `使用 N 次`，未确认单位曲线保留 `目标单位未确认`；无摘要内容时隐藏副标题退回单行）。
 - **来源分支/基线提交：** `origin/develop`（`9f252d16`）。
 - **工作分支：** `fix/curve-list-summary`，PR 目标为 `develop`，遵循 [Git 工作流](../git-workflow.md)。
 - **改动文件与步骤：**
@@ -15,6 +15,6 @@
 
 ## 验证记录
 
-- `./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs="-Xmx3g" :mobile:testDebugUnitTest --tests "io.openhoyi.mobile.CurveListRowSummaryTest" :mobile:assembleMockAndroidTest` — 通过（5 项单测及 AndroidTest 编译均成功）。
-- `./scripts/verify-pr-checks full` — 全部通过（策略/本地化脚本全绿、所有模块单测与 Debug/Mock APK 构建、`lintDebug`、资源回读校验及 release 夹具检查均通过）。
-- 未执行项：实机/平板安装与肉眼截图验收未执行（未获覆盖安装授权，待合并或用户确认后再验证）。
+- `./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs="-Xmx3g" :mobile:testDebugUnitTest --tests "io.openhoyi.mobile.CurveListRowSummaryTest" :mobile:testMockUnitTest --tests "io.openhoyi.mobile.CurveListRowSummaryTest"` — 通过（5 项单测在 Debug 与 Mock 均通过）。
+- `./scripts/verify-pr-checks full` 与 `:mobile:assembleMockAndroidTest` — 全部通过。
+- 平板 Mock 实拍验收（小米平板 `elish`，`io.openhoyi.mobile.mock`，`versionCode=170`，`0.2.0-local.170-curve-list-summary`，APK SHA-256 `01d505e1412b139f8b901817a19a9642d41c52c94a64582f12be56869577a22c`）：确认无“找到 100 条曲线”文案，工厂与自定义曲线均整齐单行展示温度、水量上限及正数使用次数，无“本地草稿”前缀与多余换行。真实包 `io.openhoyi.mobile`（`0.2.0-dev.204`，前台连接服务运行中）未改动。

@@ -13,7 +13,6 @@ internal object CurveListRowSummary {
         item = item,
         usageCount = usageCount,
         preview = preview,
-        customLabel = context.getString(R.string.profiles_category),
         rawUnitLabel = context.getString(R.string.curve_control_mode_raw),
         formatUsage = { count -> context.getString(R.string.curve_usage_count, count).removePrefix(" · ") },
     ).joinToString(" · ")
@@ -22,7 +21,6 @@ internal object CurveListRowSummary {
         item: CurveLibraryItem,
         usageCount: Long?,
         preview: CurveStageParameters.Preview,
-        customLabel: String,
         rawUnitLabel: String,
         formatUsage: (Long) -> String,
     ): List<String> {
@@ -32,7 +30,6 @@ internal object CurveListRowSummary {
             ?: item.controlProfile?.temperatureC
         val hasRawUnknown = preview.stages.any { it.unit == CurveStageParameters.Unit.RAW_UNKNOWN }
         return buildList {
-            if (item.customDocument != null) add(customLabel)
             if (hasRawUnknown) {
                 add(rawUnitLabel)
             } else {

@@ -47,7 +47,6 @@ class CurveListRowSummaryTest {
             item = item,
             usageCount = usageCount,
             preview = CurveStageParameters.preview(item),
-            customLabel = "自定义",
             rawUnitLabel = "目标单位未确认",
             formatUsage = { "使用 $it 次" },
         ).joinToString(" · ")
@@ -64,17 +63,17 @@ class CurveListRowSummaryTest {
     }
 
     @Test
-    fun customEditableCurveShowsCustomLabelRecipeSummaryAndUsage() {
+    fun customEditableCurveOmitsDraftPrefixAndShowsRecipeSummaryAndUsage() {
         val item = customItem(CustomCurveDocument.ControlMode.PRESSURE)
-        assertEquals("自定义 · 93 °C · 75 mL · 使用 2 次", format(item, 2L))
-        assertEquals("自定义 · 93 °C · 75 mL", format(item, 0L))
+        assertEquals("93 °C · 75 mL · 使用 2 次", format(item, 2L))
+        assertEquals("93 °C · 75 mL", format(item, 0L))
     }
 
     @Test
-    fun customRawUnconfirmedCurveRetainsRawUnitWarning() {
+    fun customRawUnconfirmedCurveRetainsRawUnitWarningWithoutDraftPrefix() {
         val item = customItem(CustomCurveDocument.ControlMode.FLOW_RAW)
-        assertEquals("自定义 · 目标单位未确认", format(item, 0L))
-        assertEquals("自定义 · 目标单位未确认 · 使用 1 次", format(item, 1L))
+        assertEquals("目标单位未确认", format(item, 0L))
+        assertEquals("目标单位未确认 · 使用 1 次", format(item, 1L))
     }
 
     @Test
