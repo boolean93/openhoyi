@@ -274,7 +274,7 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                     val endedHistory = app.history.entries
                     val preheatDialogs = (prepDialogs.get(fragment) as List<*>).size
                     check(points.isNotEmpty() && chart.traceIdentity == ownedShot)
-                    check(ShortcutStartPreferences(host).read().startsOnTap)
+                    direct(false)
                     check(dockSlot()?.performClick() == true)
                     val pending = originalView.findViewWithTag<TextView>("product/extraction/pending-recipe")
                     check(pending.isShown && pending.text.toString() == host.getString(R.string.extraction_pending_recipe, draft.name))
@@ -298,6 +298,47 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                         workspace.measure(width, height)
                         workspace.requestLayout()
                     }
+                }
+                await("Dock visible after restoring the layout") { dock().isShown }
+                main {
+                    direct(true)
+                    check(dockSlot()?.performClick() == true)
+                    val confirm = checkNotNull((prepDialogs.get(fragment) as List<*>)
+                        .filterIsInstance<AlertDialog>().lastOrNull { it.isShowing })
+                    check(confirm.getButton(AlertDialog.BUTTON_NEGATIVE).performClick())
+                    check(owner.brewPreparationState == BrewPreparation.State.IDLE && owner.chartTraceIdentity == ownedShot)
+
+                    val runtime = checkNotNull(mock)
+                    val settings = checkNotNull(originalSettings)
+                    settingsField.set(runtime, settings.copy(flags = settings.flags and 0x04.inv()))
+                    refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
+                    check(dockSlot()?.performClick() == true)
+                    check(owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot) {
+                        "A cold Dock tap started a cup in normal mode"
+                    }
+                    check(owner.brewPreparationState == BrewPreparation.State.IDLE)
+                    tempField.setInt(runtime, draft.temperatureC * 100 + settings.brewCompensationTenthsC * 10)
+                    refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
+                    check(owner.currentCorrectedBrewTemperature() == draft.temperatureC * 100)
+                    check(dockSlot()?.performClick() == true)
+                    val started = owner.chartTraceIdentity
+                    check(started != null && started != ownedShot && started !in existingShots) {
+                        "A ready Dock tap with one-tap brew enabled did not start a Mock cup"
+                    }
+                    ownedShot = started
+                }
+                await("Started Mock cup hides Dock") { !dock().isShown && owner.chartPoints.isNotEmpty() }
+                main {
+                    check(fragment.requireView().findViewWithTag<Button>("product/extraction/stop").performClick())
+                }
+                await("Dock cup reaches a confirmed stop") {
+                    owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot &&
+                        app.history.entries.any { it.id == ownedShot && it.status == ShotHistory.Status.ENDED }
+                }
+                main {
+                    val shot = app.history.entries.single { it.id == ownedShot }
+                    check(shot.curveId == draft.id && shot.slot == 7)
+                    noBle(owner)
                 }
             } else if (shortWindow) {
                 await("short window considers Dock after the cup ends") {

@@ -29,7 +29,7 @@ internal class ExtractionRecipeDock(
     val grid = HomePresetGrid(context, style, portrait,
         TaskLayoutPolicy.compactHome(context.resources.configuration.screenHeightDp, portrait),
         tagPrefix = "product/extraction/dock",
-        onSlotClick = ::selectSlot, onNameLongClick = showFullName,
+        onSlotClick = ::openSlot, onNameLongClick = showFullName,
     ).apply { tag = "product/extraction/preset-dock" }
 
     fun invalidate() {
@@ -78,7 +78,7 @@ internal class ExtractionRecipeDock(
         return true
     }
 
-    private fun selectSlot(slot: Int) {
+    private fun openSlot(slot: Int) {
         if (!grid.isShown) return
         if (slot == 0) {
             lever?.let { host.openExtractionDockLever(fragment, it) }
@@ -86,6 +86,6 @@ internal class ExtractionRecipeDock(
         }
         val shownSession = session ?: return
         val shownCard = cards.firstOrNull { it.choice.slot == slot } ?: return
-        host.selectExtractionDockSlot(fragment, shownSession, shownCard.choice)
+        host.openExtractionDockSlot(fragment, shownSession, shownCard.choice)
     }
 }

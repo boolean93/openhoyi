@@ -16,7 +16,7 @@ internal interface ExtractionPageHost {
     fun openLiveShortcut(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, choice: LiveShortcutChoice) {}
     fun extractionDockAllowed(fragment: ExtractionFragment): Boolean = false
     fun extractionDockLever(): ExtractionDockLever? = null
-    fun selectExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, choice: LiveShortcutChoice) {}
+    fun openExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, choice: LiveShortcutChoice) {}
     fun openExtractionDockLever(fragment: ExtractionFragment, shown: ExtractionDockLever) {}
 }
 
