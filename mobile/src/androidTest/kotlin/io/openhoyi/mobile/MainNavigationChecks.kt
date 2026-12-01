@@ -169,6 +169,13 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
             val modeGroup = requireNotNull(root.findViewWithTag<View>("product/home/compact-mode-group"))
             val quickRow = requireNotNull(root.findViewWithTag<View>("product/home/quick-extraction"))
             check(modeGroup.isShown && quickRow.isShown == !activeCup)
+            if (!activeCup) {
+                val quickBounds = Rect()
+                check(quickRow.getGlobalVisibleRect(quickBounds) &&
+                    viewport.bottom - quickBounds.bottom in 0..HoyiUi.dp(activity, 2)) {
+                    "Idle phone shortcuts left unused space below them: $quickBounds in $viewport"
+                }
+            }
             val isolatedModes = MachineModeControls(activity) { error("No writes in label stability check") }
             isolatedModes.render(null)
             isolatedModes.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.AT_MOST),

@@ -14,7 +14,7 @@ internal class MachineHomeView(
     private var landscapeHeightBudget: Int? = null
 
     fun setLandscapeHeightBudget(height: Int) {
-        if (portrait || compactLandscape || landscapeHeightBudget == height) return
+        if (portrait || landscapeHeightBudget == height) return
         landscapeHeightBudget = height
         requestLayout()
     }
@@ -168,12 +168,14 @@ internal class MachineHomeView(
         }
         val stackedImageHeight = if (budget.stacked) dp(188) else 0
         val naturalHeight = naturalCardHeight + stackedImageHeight + paddingTop + paddingBottom
-        // Short windows keep the tools together. If they do not fit, let the
-        // page scroll rather than dropping instruments or inserting empty space.
-        val desiredHeight = if (compactLandscape) naturalHeight else
-            maxOf(landscapeHeightBudget ?: dp(340), naturalHeight)
+        // Center the tools above the bottom shortcuts when there is room.
+        // If the instruments need more than the viewport, keep their natural
+        // height and let the page scroll.
+        val availableHeight = landscapeHeightBudget ?: if (compactLandscape) 0 else dp(340)
+        val desiredHeight = maxOf(availableHeight, naturalHeight)
         val measuredHeight = resolveSize(desiredHeight, heightMeasureSpec)
-        machineHero.layoutParams.height = if (budget.stacked) dp(180) else (minOf(measuredHeight, dp(340)) * .99f).toInt()
+        val heroHeight = if (compactLandscape) minOf(naturalCardHeight, measuredHeight) else measuredHeight
+        machineHero.layoutParams.height = if (budget.stacked) dp(180) else (minOf(heroHeight, dp(340)) * .99f).toInt()
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
     }
 
