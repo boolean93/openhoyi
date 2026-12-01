@@ -82,6 +82,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var notificationStatus: TextView
     private lateinit var alarmStatus: TextView
     private lateinit var chart: ExtractionOverlayView
+    private lateinit var extractionWorkspace: TaskExtractionWorkspace
+    private lateinit var recipeDock: ExtractionRecipeDock
+    private var axisSeedTrace: Pair<String, ShotRecipeSnapshot?>? = null
+    private var axisSeedRanges: Map<ChartMetric, ChartRange> = emptyMap()
     internal data class StatusNotice(val signal: ExtractionStatusPresentation.Signal,val detail: String)
     private var statusNotices: List<StatusNotice> = emptyList()
     private val statusTransitions = ExtractionStatusPresentation.Transitions()
@@ -213,7 +217,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         readiness = text(content, getString(R.string.extraction_waiting_service), 14, true).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val workspace = TaskExtractionWorkspace(host, visual)
+        val workspace = TaskExtractionWorkspace(host, visual).also { extractionWorkspace = it }
         content.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 0 })
         val plotColumn = workspace.primaryBody
         val sidePanel = workspace.secondaryBody.apply {
@@ -277,7 +281,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         // One natural identity row (at least 56dp); live metrics share the footer actions.
         content.removeView(pageHeader)
         chartHost.addView(pageHeader, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.TOP).apply { marginEnd = 0 })
-        pageHeader.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> chart.liveHeaderHeightPx = pageHeader.height }
+        pageHeader.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val previous = chart.liveHeaderHeightPx
+            chart.liveHeaderHeightPx = pageHeader.height
+            if (chart.liveHeaderHeightPx != previous) workspace.requestLayout()
+        }
         seriesSelector = ChartSeriesSelector(chart)
         val chartControlsRow = portraitIdentityRow ?: pageHeader
         chartControlsRow.addView(seriesSelector!!.button,
@@ -432,6 +440,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         controls.addView(actionButtons, if (compactPortrait) LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) }
             else LinearLayout.LayoutParams(if(portraitLive) -1 else dp(190), -2).apply { if(portraitLive) topMargin=dp(12) else marginStart=dp(12) })
         workspace.setFooter(actionDock)
+        recipeDock = ExtractionRecipeDock(this, host, style, application as MobileApplication, taskHost) { fullName ->
+            AlertDialog.Builder(host).setTitle(R.string.home_preset_full_name).setMessage(fullName)
+                .setPositiveButton(android.R.string.ok, null).let(::showTransient)
+        }
+        workspace.setPresetDock(recipeDock.grid, chart::minimumLiveHeight)
         pendingRecipeLabel = PendingRecipeLabel(style)
         actionButtons.addView(pendingRecipeLabel, LinearLayout.LayoutParams(-1, -2))
         val actionTextSize = if (portraitLive) 18f else 21f
@@ -475,6 +488,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     }
     override fun onResume() {
         super.onResume();feedbackUi.start();visible=true
+        recipeDock.invalidate()
         taskHost.observeService(serviceObserver);handler.post(refresh)
         if (!BuildConfig.MOCK_MODE && taskHost.allowAutomaticPermissionPrompt && service?.manualShotActive != true)
             requestSafetyNotificationsOnce()
@@ -484,6 +498,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         taskHost.revokeShortcutStart()
         feedbackUi.leave(host.isChangingConfigurations)
         visible=false;handler.removeCallbacks(refresh)
+        recipeDock.invalidate()
+        extractionWorkspace.presetDockRequested = false
         closeLiveShortcuts()
         seriesSelector?.close()
         if (::chart.isInitialized) chart.dismissInspection()
@@ -779,7 +795,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val sleepBusy = owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,
             SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN)
         val slotLabel = if (presetSlot == 7) "" else getString(R.string.extraction_slot_suffix, presetSlot.toString())
-        val hasCupTrace = rawPoints.isNotEmpty() || active || cupState == ExtractionState.OUTCOME_UNKNOWN
+        val hasCupTrace = rawPoints.isNotEmpty() || active ||
+            cupState == ExtractionState.ENDED_OBSERVED || cupState == ExtractionState.OUTCOME_UNKNOWN
         val observedCup = taskHost.observeOnly || hasCupTrace
         val displayCurve = if (observedCup) cupOwner?.chartCurveId?.let(library::find) else item
         val recipe = if (observedCup) cupOwner?.activeShotRecipe?.forTrace(cupOwner.chartTraceIdentity)
@@ -942,7 +959,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         temperatureValue.show(getString(R.string.task_extraction_temperature, rawTemperature))
         live.show(getString(R.string.extraction_live_temperature, rawTemperature))
-        val target = if (cupState != ExtractionState.IDLE) cupOwner?.activeShotTargetHundredthsGram
+        val target = if (observedCup) cupOwner?.activeShotTargetHundredthsGram
             else profile?.targetHundredthsGram
         // Keep detailed target/stop guidance available in Overview, not below the action.
         weightTarget.visibility = View.GONE
@@ -959,10 +976,15 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }
             "$progress\n$advice"
         } else if (target == 0 && profile != null) getString(R.string.extraction_no_weight_advice) else "")
-        chart.traceIdentity = cupOwner?.manualChartIdentity ?: cupOwner?.chartTraceIdentity
-        // The selected recipe defines the final Y scale; manual/unknown cups keep the margin policy.
-        chart.expectedRanges = if (taskHost.observeOnly || cupOwner?.manualShotActive == true || cupOwner?.chartCurveId == "manual")
-            emptyMap() else ChartAxisSeed.from(profile)
+        val traceId = cupOwner?.manualChartIdentity ?: cupOwner?.chartTraceIdentity
+        chart.traceIdentity = traceId
+        chart.expectedRanges = when {
+            taskHost.observeOnly || cupOwner?.manualShotActive == true || cupOwner?.chartCurveId == "manual" -> emptyMap()
+            traceId != null && observedCup -> observedAxisSeed(traceId, recipe, displayCurve, library,
+                snapshot.scaleState == DeviceState.READY)
+            !observedCup || active -> ChartAxisSeed.from(profile)
+            else -> emptyMap()
+        }
         val points = ExtractionReference.align(rawPoints).points
         if (chart.points != points) chart.points = points
         val plottedItem = if (hasCupTrace) displayCurve else item
@@ -1061,12 +1083,45 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             StatusNotice(signal,detail)
         }.filter { it.detail.isNotBlank() }.distinctBy { it.detail }
         presentStatusNotices(notices)
+        val dockAvailable = visible && owner?.running == true && frame is IdleTelemetry &&
+            (state == ExtractionState.IDLE || state == ExtractionState.ENDED_OBSERVED) &&
+            !active && !outcomeUnknown && !owner.scalePreflight &&
+            preparation == BrewPreparation.State.IDLE && !quietSettingsSync &&
+            !settingBusy && !sleepBusy && attention == null && shortcutBlock == null &&
+            owner.manualSafetyMessage == null
+        extractionWorkspace.presetDockRequested = recipeDock.present(dockAvailable, item?.id, presetSlot, traceId)
         listOf(readiness,preparationStatus,notificationStatus,alarmStatus).forEach { it.visibility=View.GONE }
         val feedback=if(visible && owner?.running==true) statusTransitions.observe(cupState,notices.map { it.signal }) else ExtractionStatusPresentation.Transitions.Feedback(false,false)
         if(visible && feedback.announceCritical) chartToolsButton.announceForAccessibility(statusSummary())
         if(visible && feedback.completed) toast(getString(R.string.extraction_ended_guidance))
         syncToolsMenu()
     }
+    private fun observedAxisSeed(
+        traceId: String,
+        recipe: ShotRecipeSnapshot?,
+        curve: CurveLibraryItem?,
+        library: CurveLibrary,
+        scaleAvailable: Boolean,
+    ): Map<ChartMetric, ChartRange> {
+        val source = traceId to recipe
+        if (source == axisSeedTrace) return axisSeedRanges
+        // Only immutable factory data or the matching captured draft may seed this cup.
+        // The next selection must not reproject the retained trace on different axes.
+        val knownCurve = curve?.takeIf {
+            it.factoryCurve != null || it.customDocument?.let { draft ->
+                recipe?.draftFingerprint?.let { fingerprint ->
+                    runCatching { CustomCurveFingerprint.of(draft) }.getOrNull() == fingerprint
+                }
+            } == true
+        }
+        val usedScale = recipe?.let { it.targetHundredthsGram > 0 } ?: scaleAvailable
+        val observedProfile = knownCurve?.let { library.resolve(it.id, usedScale) }
+        axisSeedRanges = if (observedProfile != null) ChartAxisSeed.from(observedProfile)
+            else recipe?.let { ChartAxisSeed.ranges(null, it.targetHundredthsGram, it.temperatureC) }.orEmpty()
+        axisSeedTrace = source
+        return axisSeedRanges
+    }
+
     private fun statusMenuTitle() = getString(R.string.home_live_status) + " (" + statusNotices.size + ")"
     private fun statusSummary() = if(statusNotices.isEmpty()) getString(R.string.task_tools) else
         getString(R.string.task_tools) + " · " + statusMenuTitle() + " · " + statusNotices.first().detail.lineSequence().first()

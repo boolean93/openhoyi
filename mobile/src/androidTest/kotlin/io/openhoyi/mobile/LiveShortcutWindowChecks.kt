@@ -6,6 +6,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.view.View
 import android.widget.Button
+import android.widget.TextView
+import io.openhoyi.session.BrewPreparation
 import io.openhoyi.session.ExtractionState
 
 /** Disposable Mock app only; never connect, select or operate an appliance. */
@@ -29,9 +31,12 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
         val presets = context.getSharedPreferences("presets", Context.MODE_PRIVATE)
         val selection = context.getSharedPreferences("curves", Context.MODE_PRIVATE)
         val options = context.getSharedPreferences(ShortcutStartPolicy.PREFERENCES, Context.MODE_PRIVATE)
+        val dockPreferences = context.getSharedPreferences("extraction_dock", Context.MODE_PRIVATE)
         val original = (1..4).associateWith { presets.getString(PresetSlots.key(it), null) }
         val oldSelection = selection.getString("selected", null)
         val oldOption = options.all[ShortcutStartPolicy.DIRECT_START] as? Boolean
+        val oldDockOption = dockPreferences.all["enabled"] as? Boolean
+        val oldFeedback = app.feedbackPreferences.enabled
         val existingShots = app.history.entries.map { it.id }.toSet()
         val draft = CustomCurveDocument(CustomCurveDocument.newId(),
             "超长的自定义曲线名称：浅焙豆低压浸润｜慢升压到峰值｜流量收束用于不同粉量对照与手动记录",
@@ -74,6 +79,8 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
             main {
                 check(app.beanPreparationResult.getOrThrow().current() == null)
                 check(selection.edit().putString("selected", "factory-v3-001").commit())
+                check(dockPreferences.edit().putBoolean("enabled", true).commit())
+                if (oldFeedback) check(app.feedbackPreferences.setEnabled(false))
                 direct(false)
                 bind(1, "factory-v3-001")
                 bind(2, PresetSlots.EMPTY)
@@ -91,11 +98,15 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
             service = owner
             val fragment = page.active("extraction") as ExtractionFragment
             val configuration = host.resources.configuration
+            val roomForDock = configuration.screenWidthDp >= 900 && configuration.screenHeightDp >= 600
+            val shortWindow = configuration.screenHeightDp <= 330
             val evidence = java.io.File(context.getExternalFilesDir(null),
                 "live-shortcut-checks/${configuration.screenWidthDp}x${configuration.screenHeightDp}-font${configuration.fontScale}")
                 .apply { mkdirs() }
             fun shortcutButton() = fragment.requireView().findViewWithTag<Button>("product/extraction/shortcuts")
             fun identity() = fragment.requireView().findViewWithTag<android.widget.TextView>("product/extraction/identity").text.toString()
+            fun dock() = fragment.requireView().findViewWithTag<HomePresetGrid>("product/extraction/preset-dock")
+            fun dockSlot(): Button? = dock().findViewWithTag("product/extraction/dock/direct-preset/1")
             fun open() = checkNotNull(dialogField.get(fragment)) as AlertDialog
             fun row(slot: Int) = checkNotNull(open().window?.decorView)
                 .findViewWithTag<Button>("product/extraction/shortcut/$slot")
@@ -224,6 +235,7 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                 check(owner.chartTraceIdentity == ownedShot)
                 check(!shortcutButton().isEnabled)
             }
+            if (roomForDock) await("retained trace fixture has samples") { owner.chartPoints.isNotEmpty() }
             screenshot(java.io.File(evidence, "running-stop-visible.png"))
             main {
                 val stop = fragment.requireView().findViewWithTag<Button>("product/extraction/stop")
@@ -237,6 +249,62 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                 noBle(owner)
                 val shot = app.history.entries.filter { it.id !in existingShots }.single()
                 check(shot.curveId == "factory-v3-002" && shot.slot == 4)
+            }
+            if (roomForDock) {
+                main {
+                    // A cold studio would ask for preparation through the ordinary one-tap route.
+                    val runtime = checkNotNull(mock)
+                    val settings = checkNotNull(originalSettings)
+                    settingsField.set(runtime, settings.copy(flags = settings.flags or 0x04))
+                    tempField.setInt(runtime, 7500)
+                    refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
+                }
+                await("ended cup exposes Draft A in Dock") {
+                    val card = dockSlot() ?: return@await false
+                    val bounds = android.graphics.Rect()
+                    card.isEnabled && card.getGlobalVisibleRect(bounds) &&
+                        bounds.width() >= card.width && bounds.height() >= card.height
+                }
+                main {
+                    val originalView = fragment.requireView()
+                    val chart = page.viewField<ExtractionOverlayView>(fragment, "chart")
+                    val points = chart.points.toList()
+                    val ranges = chart.expectedRanges.toMap()
+                    val heading = identity()
+                    val endedHistory = app.history.entries
+                    val preheatDialogs = (prepDialogs.get(fragment) as List<*>).size
+                    check(points.isNotEmpty() && chart.traceIdentity == ownedShot)
+                    check(ShortcutStartPreferences(host).read().startsOnTap)
+                    check(dockSlot()?.performClick() == true)
+                    val pending = originalView.findViewWithTag<TextView>("product/extraction/pending-recipe")
+                    check(pending.isShown && pending.text.toString() == host.getString(R.string.extraction_pending_recipe, draft.name))
+                    check(selection.getString("selected", null) == draft.id)
+                    check(page.active("extraction") === fragment && fragment.requireView() === originalView)
+                    check(owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot)
+                    check(chart.traceIdentity == ownedShot && chart.points == points && chart.expectedRanges == ranges && identity() == heading)
+                    check(app.history.entries == endedHistory && owner.brewPreparationState == BrewPreparation.State.IDLE)
+                    check((prepDialogs.get(fragment) as List<*>).size == preheatDialogs)
+                    noBle(owner)
+
+                    // Re-measure the attached production layout at a short height without changing the device.
+                    val workspace = originalView.findViewWithTag<TaskExtractionWorkspace>("task-workspace")
+                    val width = View.MeasureSpec.makeMeasureSpec(workspace.width, View.MeasureSpec.EXACTLY)
+                    val height = View.MeasureSpec.makeMeasureSpec(workspace.height, View.MeasureSpec.EXACTLY)
+                    try {
+                        check(workspace.presetDockRequested && dock().isShown)
+                        workspace.measure(width, View.MeasureSpec.makeMeasureSpec(HoyiUi.dp(host, 200), View.MeasureSpec.EXACTLY))
+                        check(dock().visibility == View.GONE)
+                    } finally {
+                        workspace.measure(width, height)
+                        workspace.requestLayout()
+                    }
+                }
+            } else if (shortWindow) {
+                await("short window considers Dock after the cup ends") {
+                    fragment.requireView().findViewWithTag<TaskExtractionWorkspace>("task-workspace").presetDockRequested
+                }
+                test.waitForIdleSync()
+                main { check(!dock().isShown) }
             }
         } finally {
             main {
@@ -259,6 +327,11 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                     if (oldOption == null) edit.remove(ShortcutStartPolicy.DIRECT_START)
                     else edit.putBoolean(ShortcutStartPolicy.DIRECT_START, oldOption)
                 }.commit())
+                check(dockPreferences.edit().also { edit ->
+                    if (oldDockOption == null) edit.remove("enabled")
+                    else edit.putBoolean("enabled", oldDockOption)
+                }.commit())
+                if (oldFeedback) check(app.feedbackPreferences.setEnabled(true))
             }
         }
     }

@@ -367,7 +367,7 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
         }
         brewingRows.forEach { (key, row) ->
             val height = when (key) {
-                "shortcuts" -> if (rail) 64 else 72
+                "shortcuts", "recipe-dock" -> if (rail) 64 else 72
                 "chart" -> if (rail) 64 else 70
                 "feedback" -> if (rail) 56 else 50
                 else -> if (rail) 52 else 58

@@ -27,6 +27,7 @@ internal class HomePresetGrid(
     private val portrait: Boolean,
     private val short: Boolean,
     private val columnInsetPx: Int = 0,
+    private val tagPrefix: String = "product/home",
     private val onSlotClick: (Int) -> Unit,
     private val onNameLongClick: ((String) -> Unit)? = null,
     onLastClick: () -> Unit,
@@ -51,26 +52,26 @@ internal class HomePresetGrid(
     private val slots = (listOf(0) + PresetSlots.userFacing).map { slot ->
         val title = if (slot == 0) context.getString(R.string.lever_title)
             else context.getString(R.string.home_shortcut_preset, PresetSlots.label(slot))
-        Tile("product/home/direct-preset/$slot", title, if (slot == 0) Glyph.LEVER else Glyph.BOOKMARK) {
+        Tile("$tagPrefix/direct-preset/$slot", title, if (slot == 0) Glyph.LEVER else Glyph.BOOKMARK) {
             onSlotClick(slot)
         }
     }
-    private val previous = Tile("product/home/last-curve", context.getString(R.string.home_shortcut_previous),
-        Glyph.CLOCK, "product/home/quick-launch", "product/home/quick-recipe", onLastClick)
+    private val previous = Tile("$tagPrefix/last-curve", context.getString(R.string.home_shortcut_previous),
+        Glyph.CLOCK, "$tagPrefix/quick-launch", "$tagPrefix/quick-recipe", onLastClick)
     val visuals = slots.map(Tile::visual)
     val last = previous.visual
     private var hasLever = false
     private var arranged: List<Int> = emptyList()
     private var columns = 0
     private val group = row().apply {
-        tag = "product/home/preset-group"
+        tag = "$tagPrefix/preset-group"
         background = cardSurface()
         clipToOutline = true
         elevation = if (dark) dp(3).toFloat() else 0f
     }
 
     init {
-        tag = "product/home/direct-presets"
+        tag = "$tagPrefix/direct-presets"
         orientation = VERTICAL
         clipChildren = false
         clipToPadding = false

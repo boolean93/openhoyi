@@ -17,6 +17,14 @@ internal class TaskExtractionWorkspace(context: Context, private val visual: Ext
         addView(tools, LayoutParams(-1, 0, 1f))
     }
     private var footer: View? = null
+    private var presetDock: View? = null
+    private var minimumChartHeight: ((Int) -> Int)? = null
+    var presetDockRequested: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            requestLayout()
+        }
     var onPrimarySpaceAvailable: ((width: Int, height: Int) -> Int)? = null
 
     init {
@@ -34,6 +42,34 @@ internal class TaskExtractionWorkspace(context: Context, private val visual: Ext
         footer = view
         supporting.addView(view, LayoutParams(-1, -2))
     }
+    fun setPresetDock(view: View, minimumChartHeight: (Int) -> Int) {
+        check(visual != null && presetDock == null)
+        presetDock = view
+        this.minimumChartHeight = minimumChartHeight
+        view.visibility = View.GONE
+        addView(view, LayoutParams(-1, -2))
+    }
+
+    private fun measurePresetDock(width: Int, chartBudget: Int): Int {
+        val dock = presetDock ?: return 0
+        if (!presetDockRequested || width <= 0) {
+            dock.visibility = View.GONE
+            return 0
+        }
+        val minimum = minimumChartHeight?.invoke(width) ?: return 0
+        if (chartBudget <= minimum) {
+            dock.visibility = View.GONE
+            return 0
+        }
+        // Budget the grid at its actual wrapped height, outside the original action footer.
+        // If it does not fit, the page keeps the entire original height.
+        dock.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val fits = dock.measuredHeight > 0 && dock.measuredHeight <= chartBudget - minimum
+        dock.visibility = if (fits) View.VISIBLE else View.GONE
+        return if (fits) dock.measuredHeight else 0
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
@@ -63,7 +99,8 @@ internal class TaskExtractionWorkspace(context: Context, private val visual: Ext
                 supportingPrimaryHeight += child.measuredHeight + (margins?.topMargin ?: 0) + (margins?.bottomMargin ?: 0)
             }
             val availableChartHeight = (freeHeight - supportingPrimaryHeight).coerceAtLeast(0)
-            val chartHeight=onPrimarySpaceAvailable?.invoke(width,availableChartHeight) ?: dp(320)
+            val dockHeight = measurePresetDock(width, availableChartHeight)
+            val chartHeight=onPrimarySpaceAvailable?.invoke(width, availableChartHeight - dockHeight) ?: dp(320)
             primaryBody.getChildAt(0)?.let {chart ->
                 val params=chart.layoutParams as LayoutParams
                 if(params.height!=chartHeight || params.weight!=0f) chart.layoutParams=LayoutParams(-1,chartHeight)
@@ -76,7 +113,8 @@ internal class TaskExtractionWorkspace(context: Context, private val visual: Ext
             return
         }
         val toolsMinimum = if (visual != null || wide) 0 else minOf(dp(48), freeHeight)
-        val primaryRequired = onPrimarySpaceAvailable?.invoke(primaryWidth, freeHeight - toolsMinimum) ?: 0
+        val dockHeight = measurePresetDock(primaryWidth, freeHeight - toolsMinimum)
+        val primaryRequired = onPrimarySpaceAvailable?.invoke(primaryWidth, freeHeight - toolsMinimum - dockHeight) ?: 0
         val toolsHeight = if (visual != null) 0 else
             minOf(dp(160), freeHeight / 3, (freeHeight - primaryRequired).coerceAtLeast(0)).coerceAtLeast(toolsMinimum)
         // The visual chart exposes these actions through its fixed tools button.

@@ -160,6 +160,18 @@ class MainActivity : ThemedActivity() {
             this@MainActivity.liveShortcutBlock(fragment,session)
         override fun openLiveShortcut(fragment:ExtractionFragment,session:LiveShortcutSession<MobileService>,choice:LiveShortcutChoice) =
             this@MainActivity.openLiveShortcut(fragment,session,choice)
+        override fun extractionDockAllowed(fragment: ExtractionFragment) =
+            isLiveShortcutContext(fragment) && !observeOnly
+        override fun extractionDockLast() = this@MainActivity.extractionDockLast()
+        override fun extractionDockLever() = this@MainActivity.extractionDockLever()
+        override fun selectExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
+                                              choice: LiveShortcutChoice) =
+            this@MainActivity.selectExtractionDockSlot(fragment, session, choice)
+        override fun selectExtractionDockLast(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
+                                              shown: ExtractionDockLast) =
+            this@MainActivity.selectExtractionDockLast(fragment, session, shown)
+        override fun openExtractionDockLever(fragment: ExtractionFragment, shown: ExtractionDockLever) =
+            this@MainActivity.openExtractionDockLever(fragment, shown)
     }
 
     private val manualGate get() = (application as MobileApplication).manualShotPresentation
@@ -696,21 +708,80 @@ class MainActivity : ThemedActivity() {
             supportFragmentManager.primaryNavigationFragment === fragment && fragment.shortcutStartVisible
 
     internal fun openLiveShortcut(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, shown: LiveShortcutChoice) {
-        if (!isLiveShortcutContext(fragment)) return
-        // A chooser race during an active shot is inert. Do not cover the now-primary STOP
-        // with a queued toast about starting; the button itself is already disabled.
-        service?.let { owner ->
-            if (ShotGate.active(owner.shotState) || owner.manualShotActive || owner.scalePreflight) return
-        }
-        liveShortcutBlock(fragment, session)?.let {
-            Toast.makeText(this, it, Toast.LENGTH_LONG).show(); return
-        }
-        if (shown.slot !in LiveShortcutChoice.slots) return
-        val route = shown.route?.takeIf { liveShortcutChoice(shown.slot) == shown }
-            ?: run { Toast.makeText(this, R.string.curve_slot_unavailable, Toast.LENGTH_LONG).show(); return }
+        val route = revalidateLiveShortcut(fragment, session, shown) ?: return
         launchShortcut(ShortcutEntry.Live(fragment), route) {
             matchesLiveShortcutSession(session) && liveShortcutChoice(shown.slot) == shown
         }
+    }
+
+    private fun canChooseLiveShortcut(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>): Boolean {
+        if (!isLiveShortcutContext(fragment)) return false
+        // A stale tap during an active shot is inert and must not cover the STOP action.
+        if (service?.let(::liveShortcutBusy) == true) return false
+        val reason = liveShortcutBlock(fragment, session) ?: return true
+        Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+        return false
+    }
+
+    private fun liveShortcutBusy(owner: MobileService): Boolean =
+        ShotGate.active(owner.shotState) || owner.manualShotActive || owner.scalePreflight
+
+    private fun revalidateLiveShortcut(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
+                                       shown: LiveShortcutChoice): PresetSlots.Route.Ready? {
+        if (!canChooseLiveShortcut(fragment, session) || shown.slot !in LiveShortcutChoice.slots) return null
+        return shown.route?.takeIf { liveShortcutChoice(shown.slot) == shown }
+            ?: run { Toast.makeText(this, R.string.curve_slot_unavailable, Toast.LENGTH_LONG).show(); null }
+    }
+
+    private fun extractionDockLast(): ExtractionDockLast {
+        val reference = lastCurveReference()
+        return ExtractionDockLast(resolveLastCurve(reference), reference)
+    }
+
+    private fun extractionDockLever(): ExtractionDockLever? {
+        val owner = service ?: return null
+        val address = owner.leverDeviceAddress ?: return null
+        val store = (application as MobileApplication).leverRecipes
+        val record = store.recordFor(address) ?: return null
+        return ExtractionDockLever(address, record, store.attemptFor(address), owner.shortcutDeviceIdentity, liveServiceRevision)
+    }
+
+    private fun selectExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
+                                         shown: LiveShortcutChoice) {
+        if (!extractionPageHost.extractionDockAllowed(fragment)) return
+        val route = revalidateLiveShortcut(fragment, session, shown) ?: return
+        // The Dock selects the next cup only, regardless of the shortcut direct-start preference.
+        selectLiveShortcutRecipe(fragment, route)
+    }
+
+    private fun selectExtractionDockLast(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
+                                         shown: ExtractionDockLast) {
+        if (!extractionPageHost.extractionDockAllowed(fragment) || !canChooseLiveShortcut(fragment, session)) return
+        val ready = shown.state as? HomeLastCurve.Ready ?: return
+        if (shown.reference == null || extractionDockLast() != shown) return
+        selectLiveShortcutRecipe(fragment, PresetSlots.Route.Ready(ready.item.id, 7, true),
+            R.string.task_brew_usage_unavailable)
+    }
+
+    private fun openExtractionDockLever(fragment: ExtractionFragment, shown: ExtractionDockLever) {
+        if (!extractionPageHost.extractionDockAllowed(fragment) || service?.let(::liveShortcutBusy) != false) return
+        if (extractionDockLever() != shown) return
+        // View the local journal. This never treats SENT as machine readback or resends UNKNOWN.
+        MachineLeverRecipeUi.details(this)
+    }
+
+    /** Local selection only; the service still owns the current trace and all machine actions. */
+    private fun selectLiveShortcutRecipe(fragment: ExtractionFragment, route: PresetSlots.Route.Ready,
+                                         unavailableMessage: Int = R.string.curve_slot_unavailable): Boolean {
+        revokeShortcutStart()
+        if (route.selectCurve && !getSharedPreferences("curves", MODE_PRIVATE).edit()
+                .putString("selected", route.curveId).commit()) {
+            Toast.makeText(this, unavailableMessage, Toast.LENGTH_LONG).show()
+            return false
+        }
+        extractionSlot = route.wireSlot
+        fragment.setPresetSlot(extractionSlot, refresh = true)
+        return true
     }
 
     private fun launchHomeCurve(sourceSlot: Int, route: PresetSlots.Route.Ready, sourceValid: () -> Boolean) =
@@ -744,14 +815,7 @@ class MainActivity : ThemedActivity() {
             }
             is ShortcutEntry.Live -> {
                 // Do not re-route via Home/navigation. The displayed choice was revalidated.
-                revokeShortcutStart()
-                if (route.selectCurve && !getSharedPreferences("curves", MODE_PRIVATE).edit()
-                        .putString("selected", route.curveId).commit()) {
-                    Toast.makeText(this, R.string.curve_slot_unavailable, Toast.LENGTH_LONG).show()
-                    return
-                }
-                extractionSlot = route.wireSlot
-                entry.fragment.setPresetSlot(extractionSlot, refresh = true)
+                if (!selectLiveShortcutRecipe(entry.fragment, route)) return
                 if (!preference.startsOnTap) return
                 entry.fragment
             }

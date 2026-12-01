@@ -131,6 +131,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
     private lateinit var doseUnit: TextView
     private val homeAccent get() = productStyle.homeAccent
     private val productStyle by lazy { TaskProductVisualStyle(host) }
+    private val presetBinding by lazy { HomePresetBinding(productStyle) }
     private lateinit var temperatureSummary: TextView
     private lateinit var usageSummary: TextView
     private lateinit var recentCurves: HomeRecentCurves
@@ -1115,23 +1116,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val leverAttempt = leverAddress?.let(leverStore::attemptFor)
         val leverRecord = leverAddress?.let(leverStore::recordFor)
         directPresets.showSlots(leverRecord != null)
-        val leverUnknown = leverAttempt?.state == MachineLeverRecipeStore.State.UNKNOWN
-        val leverName = when {
-            leverUnknown -> getString(R.string.lever_unknown_short)
-            leverRecord != null -> leverRecord.snapshot.name
-            else -> getString(R.string.lever_empty)
-        }
-        directPresets.visuals.first().apply {
-            name.show(leverName)
-            val description = "${getString(R.string.lever_title)} · ${getString(R.string.lever_recent)} · $leverName"
-            if (button.contentDescription?.toString() != description) button.contentDescription = description
-            val preview = if (leverUnknown) null else leverRecord?.snapshot?.frameHex?.let(MachineLeverRecipePreview::from)
-            val visibility = if (preview == null) View.GONE else View.VISIBLE
-            if (sparkline.visibility != visibility) sparkline.visibility = visibility
-            // Clear old-device/uncertain previews as well; no cached machine identity is trusted.
-            val desiredPreview = preview ?: CurveStageParameters.Preview(emptyList())
-            if (sparkline.preview != desiredPreview) sparkline.preview = desiredPreview
-        }
+        presetBinding.bindLever(directPresets.visuals.first(), leverRecord, leverAttempt)
         if (presetVisualsDirty) {
             val presetPrefs = getSharedPreferences("presets", MODE_PRIVATE)
             val presetScale = CurveStageParameters.SharedScale.from(library.items)
@@ -1139,24 +1124,10 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 val slot = index + 1
                 val id = PresetSlots.curveId(slot, presetPrefs.getString(PresetSlots.key(slot), null), library)
                 val item = library.find(id)
-                val empty = id == PresetSlots.EMPTY
-                val unavailable = id.startsWith("draft-") && (item == null || !library.canStart(item))
-                val label = getString(R.string.home_slot_curve, PresetSlots.label(slot),
-                    if (empty) getString(R.string.curve_slot_choose) else if (unavailable) getString(R.string.curve_slot_invalid) else item?.name ?: id)
-                if (button.text.toString() != label) button.text = label
-                val visual = directPresets.visuals[index + 1]
-                val homeName = if (empty) getString(R.string.curve_slot_choose) else if (unavailable) getString(R.string.curve_slot_invalid) else HomePresetName.resolve(item?.customDocument?.name, item?.name, getString(R.string.home_slot_unconfigured))
-                visual.button.contentDescription = "${visual.label.text} · $homeName"
-                visual.button.isSelected = item != null && item.id == selected?.id
-                visual.button.isEnabled = empty || unavailable || item?.let(library::canStart) == true
-                visual.name.show(homeName)
-                visual.name.setTextColor(if (!unavailable && visual.button.isEnabled) productStyle.ink else productStyle.muted)
-                val thumbnail = HomePresetPreview.from(item, presetScale)
-                visual.sparkline.visibility = if (thumbnail == null) View.GONE else View.VISIBLE
-                if (thumbnail != null) {
-                    if (visual.sparkline.preview != thumbnail.preview) visual.sparkline.preview = thumbnail.preview
-                    if (visual.sparkline.scale != thumbnail.scale) visual.sparkline.scale = thumbnail.scale
-                }
+                val presentation = presetBinding.describeSlot(slot, id, item, library, presetScale)
+                if (button.text.toString() != presentation.listLabel) button.text = presentation.listLabel
+                presetBinding.bindSlot(directPresets.visuals[slot], presentation,
+                    selected = item != null && item.id == selected?.id, enabled = presentation.homeEnabled)
             }
             presetVisualsDirty = false
         }
@@ -1182,27 +1153,10 @@ class HomeFragment : androidx.fragment.app.Fragment() {
     private fun showLastCurve(state: HomeLastCurve) {
         lastCurveState = state
         lastCurveReference = host.lastCurveReference()
-        val ready = state as? HomeLastCurve.Ready
-        val nameText = when (state) {
-            HomeLastCurve.Empty -> getString(R.string.task_brew_usage_empty)
-            HomeLastCurve.DataUnavailable -> getString(R.string.task_brew_usage_unavailable)
-            is HomeLastCurve.Unavailable -> getString(if (state.reason == HomeLastCurve.Reason.MUTABLE_DRAFT)
-                R.string.home_last_draft_changed else R.string.home_last_unavailable)
-            is HomeLastCurve.Ready -> state.item.name
+        val scale = (state as? HomeLastCurve.Ready)?.preview?.let {
+            CurveStageParameters.SharedScale.from((application as MobileApplication).curves.items)
         }
-        directPresets.last.apply {
-            this.label.show(getString(if (ready == null) R.string.home_shortcut_last else R.string.home_shortcut_previous))
-            name.show(nameText)
-            name.setTextColor(if (ready == null) productStyle.muted else productStyle.ink)
-            val preview = ready?.preview
-            sparkline.visibility = if (preview == null) View.GONE else View.VISIBLE
-            if (preview != null) {
-                sparkline.preview = preview
-                sparkline.scale = CurveStageParameters.SharedScale.from((application as MobileApplication).curves.items)
-            }
-            val action = getString(if (ready == null) R.string.home_curve_select else R.string.home_last_reuse)
-            button.contentDescription = "${this.label.text} · $nameText · $action"
-        }
+        presetBinding.bindPrevious(directPresets.last, state, scale)
     }
     private fun useLastCurve() {
         val reference = host.lastCurveReference()
