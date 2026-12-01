@@ -273,7 +273,7 @@ internal class HomePresetGrid(
                 val spanLast = portrait && resources.configuration.screenWidthDp in 1 until 600 &&
                     fit == 2 && visible.size == 5 && entries.singleOrNull() == HomeDirectPresetSlots.LAST
                 // A sole weighted MATCH_PARENT tile has no intrinsic row height.
-                val tileHeight = if (spanLast) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
+                val tileHeight = if (entries.size == 1) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
                 entries.forEachIndexed { column, index ->
                     tile(index).standalone(true)
                     strip.addView(tile(index), LayoutParams(0, tileHeight, 1f).withStart(if (column == 0) 0 else 7))

@@ -62,12 +62,14 @@ internal object HomePresetRowChecks {
 
     fun verify(base: Context) {
         for ((widthDp, portrait, scale) in listOf(Triple(980, false, 1f), Triple(684, false, 1f),
-            Triple(276, false, 1.1f), Triple(322, true, 1f), Triple(280, true, 1.1f))) {
+            Triple(452, false, 1.1f), Triple(276, false, 1.1f), Triple(322, true, 1f), Triple(280, true, 1.1f))) {
+            // Actual shortcut width in the 640x600 dp English large-font window.
+            val constrainedEnglish = widthDp == 452
             val config = Configuration(base.resources.configuration).apply {
                 fontScale = scale
                 orientation = if (portrait) Configuration.ORIENTATION_PORTRAIT else Configuration.ORIENTATION_LANDSCAPE
-                screenWidthDp = widthDp
-                setLocale(java.util.Locale.SIMPLIFIED_CHINESE)
+                screenWidthDp = if (constrainedEnglish) 640 else widthDp
+                setLocale(if (constrainedEnglish) java.util.Locale.US else java.util.Locale.SIMPLIFIED_CHINESE)
             }
             val context = base.createConfigurationContext(config)
             val density = context.resources.displayMetrics.density
@@ -103,14 +105,35 @@ internal object HomePresetRowChecks {
                 }
             }
             val long = "HOYI Limit Extraction"
+            val observedNames = mapOf(1 to "Espresso深烘", 2 to "SOE浅烘", 3 to "HOYI Turbo Shot",
+                4 to long, HomeDirectPresetSlots.LAST to "No recorded uses")
+            if (constrainedEnglish) grid.last.label.setText(R.string.home_shortcut_last)
             for (lever in listOf(false, true, false)) {
                 grid.showSlots(lever)
                 visuals.forEach { (index, visual) ->
-                    visual.name.text = if (index == 3 || index == HomeDirectPresetSlots.LAST) long else "Espresso"
-                    visual.sparkline.visibility = View.VISIBLE
+                    visual.name.text = when {
+                        constrainedEnglish -> observedNames[index] ?: "Espresso"
+                        index == 3 || index == HomeDirectPresetSlots.LAST -> long
+                        else -> "Espresso"
+                    }
+                    visual.sparkline.visibility = if (constrainedEnglish && index == HomeDirectPresetSlots.LAST)
+                        View.GONE else View.VISIBLE
                 }
                 measure()
                 verifyRows(lever)
+                if (constrainedEnglish && !lever) {
+                    check(grid.findViewWithTag<View>("product/home/preset-group") == null)
+                    for (index in 1..4) {
+                        val visual = visuals.getValue(index)
+                        check(visual.label.lineCount == 1 && visual.name.lineCount == 1 && visual.sparkline.width > 0) {
+                            "Narrow landscape preset $index wraps factory text or lost its preview"
+                        }
+                    }
+                    check(grid.last.label.lineCount == 1 && grid.last.name.lineCount == 1)
+                    measure(View.MeasureSpec.UNSPECIFIED)
+                    verifyRows(lever)
+                    measure()
+                }
                 if (widthDp in listOf(980, 322) && scale == 1f) {
                     check(visuals.getValue(3).name.lineCount == 1 && grid.last.name.lineCount == 1) {
                         "Longest factory curve should fit the approved widths"
@@ -134,11 +157,12 @@ internal object HomePresetRowChecks {
                     measure()
                 }
                 val shortHeight = grid.height
+                val previousName = grid.visuals[4].name.text
                 grid.visuals[4].name.text = "Morning espresso 完整的自定义配方 ".repeat(4)
                 measure()
                 verifyRows(lever)
                 check(grid.visuals[4].name.lineCount > 1 && grid.height > shortHeight)
-                grid.visuals[4].name.text = "Espresso"
+                grid.visuals[4].name.text = previousName
                 measure()
                 check(grid.height == shortHeight) { "Stale row height after shorter text" }
                 val visible = HomeDirectPresetSlots.visible(lever)

@@ -161,11 +161,11 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         // Very short landscapes keep the existing one-dp inset so the entire
         // 48dp shortcut target remains reachable without compulsory scrolling.
         val shortcutBottomBreathingRoom = if (!shortHome) 8 else 0
+        val pageSide = dp(22)
         val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             val inset = if (shortHome) 1 else 4
-            val side = dp(if (compactLandscape) 12 else 22)
-            setPadding(side, dp(inset), side, dp(inset + shortcutBottomBreathingRoom))
+            setPadding(pageSide, dp(inset), pageSide, dp(inset + shortcutBottomBreathingRoom))
             clipToPadding = false
             // A light card's native elevation can extend outside the final row,
             // but the ScrollView still clips to the actual app viewport.
@@ -278,7 +278,14 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             // Navigation only: never selects a recipe or invokes a machine command.
             startActivity(Intent(host, AiChatActivity::class.java))
         }).apply { tag = "product/home/boilers" }
-        content.addView(boilerRow, LinearLayout.LayoutParams(-1, -2).apply { if(spaciousHome) topMargin=dp(8) })
+        content.addView(boilerRow, LinearLayout.LayoutParams(-1, -2).apply {
+            if (spaciousHome) topMargin = dp(8)
+            if (compactLandscape) {
+                // Keep the existing shortcut breakpoints; only the instruments borrow side space.
+                marginStart = dp(12) - pageSide
+                marginEnd = marginStart
+            }
+        })
         fun boiler(boiler: BoilerTargetSteps.Boiler, tagName: String, change: (Boolean) -> MachineSettingChange): List<View> {
             val steam = boiler == BoilerTargetSteps.Boiler.STEAM
             val card = productStyle.column("product/home/$tagName").apply {
