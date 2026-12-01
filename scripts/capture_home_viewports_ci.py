@@ -18,7 +18,9 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "io.openhoyi.mobile.mock"
 SERIAL = "emulator-5554"
-PHONE_LANDSCAPE = ("phone-landscape-medium", 980, 430, "medium")  # 784 × 344dp before system bars
+# The hosted phone's status and three-button bars take 95px at 200dpi.
+# Match the reported application's usable window (~780 × 305dp), not just the photo's aspect ratio.
+PHONE_LANDSCAPE = ("phone-landscape-medium", 980, 476, "medium")
 CASES = (
     PHONE_LANDSCAPE,
     ("landscape-16x10-medium", 1600, 1000, "medium"),
@@ -114,6 +116,11 @@ def main(cases):
             if not (texts & {"冲泡锅炉", "Brew boiler"} and texts & {"蒸汽锅炉", "Steam boiler"} and
                     any(n.get("clickable") == "true" and "HOYI.AI" in n.get("content-desc", "") for n in home_nodes)):
                 raise RuntimeError("Short landscape Home is missing a boiler or the machine's AI entry")
+            for labels in (("设置", "Settings"), ("上一杯", "Last cup")):
+                targets = [bounds(n) for n in home_nodes if n.get("clickable") == "true" and
+                           n.get("content-desc", "").split(" · ")[0] in labels]
+                if len(targets) != 1 or targets[0][3] - targets[0][1] < 60:  # 48dp at 200dpi
+                    raise RuntimeError(f"Short landscape Home clipped the {labels[0]} touch target: {targets}")
         resumed = adb("shell", "dumpsys", "activity", "activities")
         if not any("ResumedActivity" in line and PACKAGE in line and "MainActivity" in line
                    for line in resumed.splitlines()):
