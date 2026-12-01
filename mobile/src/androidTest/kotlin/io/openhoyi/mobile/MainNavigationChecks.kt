@@ -366,7 +366,7 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
         frame.installShellStatus(status)
         val draft = EditText(activity).apply { setText("unsent draft"); setSelection(3) }
         frame.pageContent.addView(draft)
-        for ((widthDp, heightDp) in listOf(1137 to 668, 1137 to 240, 360 to 640, 1137 to 668)) {
+        for ((widthDp, heightDp) in listOf(1137 to 668, 780 to 300, 1137 to 240, 360 to 640, 1137 to 668)) {
             val width = HoyiUi.dp(activity, widthDp)
             val height = HoyiUi.dp(activity, heightDp)
             frame.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -401,6 +401,12 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
                 check(status.top >= frame.navigation.bottom && scroll.right <= frame.pageContent.left)
                 if (heightDp == 668) check(column.height <= scroll.height) { "Tablet rail should fit without scrolling" }
                 else check(column.height > scroll.height) { "Short rail must scroll as a whole" }
+                if (heightDp == 300) {
+                    val settings = frame.navigation.findViewWithTag<View>("task-nav:SETTINGS")
+                    check(frame.navigation.top + settings.bottom <= scroll.height) {
+                        "Phone rail spent space on gaps before fitting the sixth 48dp destination"
+                    }
+                }
                 val targets = descendants(column).filter {
                     it.tag?.toString()?.startsWith("task-nav:") == true ||
                         it.tag in setOf("task-shell-coffee-facts", "task-shell-scale-facts", "task-shell-sleep",
@@ -438,7 +444,7 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
                     var selected = TaskDestination.BREW
                     val nav = TaskNavigationView(activity, TaskProductVisualStyle(activity),
                         destinationProvider = { selected }, onDestination = { selected = it })
-                    nav.render(mode, includeTools = true, compactRail = compact)
+                    nav.render(mode, includeTools = true, compactRailGapDp = if (compact) 8 else null)
                     val width = HoyiUi.dp(activity, widthDp)
                     nav.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                         View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))

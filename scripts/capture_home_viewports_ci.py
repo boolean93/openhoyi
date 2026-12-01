@@ -4,6 +4,7 @@
 No user device, user data, BLE action or slot click. Geometry is evidence for
 human review, not an assertion that every viewport fits without scrolling.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -17,7 +18,9 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "io.openhoyi.mobile.mock"
 SERIAL = "emulator-5554"
+PHONE_LANDSCAPE = ("phone-landscape-medium", 980, 430, "medium")  # 784 × 344dp before system bars
 CASES = (
+    PHONE_LANDSCAPE,
     ("landscape-16x10-medium", 1600, 1000, "medium"),
     ("landscape-16x10-small", 1600, 1000, "small"),
     ("landscape-16x10-large", 1600, 1000, "large"),
@@ -63,7 +66,7 @@ def home_scroll(nodes, width):
     return bounds(candidates[0])
 
 
-def main():
+def main(cases):
     require_environment()  # All guards precede installation or display changes.
     out = Path("build/home-viewports")
     out.mkdir(parents=True, exist_ok=True)
@@ -76,7 +79,7 @@ def main():
     result = adb("install", str(apk))
     if "Success" not in result:
         raise RuntimeError(result)
-    for name, width, height, font in CASES:
+    for name, width, height, font in cases:
         folder = out / name
         folder.mkdir(exist_ok=True)
         adb("shell", "am", "force-stop", PACKAGE)
@@ -106,6 +109,11 @@ def main():
         home_nodes = [n for n in nodes if n.get("package") == PACKAGE]
         if not any(n.get("text") in ("冲泡锅炉", "蒸汽锅炉", "Brew boiler", "Steam boiler") for n in home_nodes):
             raise RuntimeError("Screenshot is not a rendered Home boiler window")
+        if name == PHONE_LANDSCAPE[0]:
+            texts = {n.get("text") for n in home_nodes}
+            if not (texts & {"冲泡锅炉", "Brew boiler"} and texts & {"蒸汽锅炉", "Steam boiler"} and
+                    any(n.get("clickable") == "true" and "HOYI.AI" in n.get("content-desc", "") for n in home_nodes)):
+                raise RuntimeError("Short landscape Home is missing a boiler or the machine's AI entry")
         resumed = adb("shell", "dumpsys", "activity", "activities")
         if not any("ResumedActivity" in line and PACKAGE in line and "MainActivity" in line
                    for line in resumed.splitlines()):
@@ -155,8 +163,10 @@ def main():
                 "scrollViewport": [left, top, right, bottom],
                 "allFiveReachable": True, "minimumVisibleTouchDp": 48,
                 "oneScreenFit": False, "slotActionsPerformed": False}, indent=2) + "\n")
-    print(f"HOME_VIEWPORT_CAPTURES_COMPLETE cases={len(CASES)} humanReviewRequired=true")
+    print(f"HOME_VIEWPORT_CAPTURES_COMPLETE cases={len(cases)} humanReviewRequired=true")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--phone-landscape", action="store_true")
+    main((PHONE_LANDSCAPE,) if parser.parse_args().phone_landscape else CASES)

@@ -18,23 +18,28 @@ internal object HomeLandscapeBudget {
     data class Widths(val outer: Int, val cardPadding: Int, val cardGap: Int,
         val imageGap: Int, val image: Int, val stacked: Boolean)
 
-    fun widths(contentWidth: Int, fontScale: Float): Widths {
-        val minimumDial = (180 * fontScale.coerceAtLeast(1f)).toInt()
-        fun fit(outer: Int, padding: Int, gap: Int, imageGap: Int): Widths {
+    fun minimumDial(fontScale: Float): Int = (180 * fontScale.coerceAtLeast(1f)).toInt()
+
+    fun widths(contentWidth: Int, fontScale: Float, compact: Boolean = false): Widths {
+        val minimumDial = minimumDial(fontScale)
+        fun fit(outer: Int, padding: Int, gap: Int, imageGap: Int, minimumImage: Int): Widths {
             val available = (contentWidth - 2 * outer - imageGap).coerceAtLeast(0)
             val boilerMinimum = 2 * (minimumDial + 2 * padding + 4) + gap
             val preferredImage = (available * .39f).toInt()
             val image = minOf(preferredImage, available - boilerMinimum)
-            return Widths(outer, padding, gap, imageGap, image.coerceAtLeast(0), image < 160)
+            return Widths(outer, padding, gap, imageGap, image.coerceAtLeast(0), image < minimumImage)
         }
-        val roomy = fit(40, 16, 24, 16)
+        // The page already has an inset. Spend the rest on the illustration and
+        // controls before stacking them in short and narrow landscape windows.
+        if (compact) return fit(0, 8, 8, 8, minimumImage = 128)
+        val roomy = fit(40, 16, 24, 16, minimumImage = 160)
         if (!roomy.stacked && roomy.image == ((contentWidth - 96) * .39f).toInt()) return roomy
-        val compact = fit(8, 8, 12, 12)
-        return compact.copy(image = minOf(compact.image, ((contentWidth - 96).coerceAtLeast(0) * .39f).toInt()))
+        val reduced = fit(8, 8, 12, 12, minimumImage = 160)
+        return reduced.copy(image = minOf(reduced.image, ((contentWidth - 96).coerceAtLeast(0) * .39f).toInt()))
     }
 
     fun dial(cardWidth: Int, machineHeight: Int, supportingHeight: Int, fontScale: Float): Int {
-        val minimum = (180 * fontScale.coerceAtLeast(1f)).toInt()
+        val minimum = minimumDial(fontScale)
         val preferred = (machineHeight - supportingHeight).coerceIn(minimum, maxOf(216, minimum))
         return minOf(cardWidth.coerceAtLeast(0), preferred)
     }

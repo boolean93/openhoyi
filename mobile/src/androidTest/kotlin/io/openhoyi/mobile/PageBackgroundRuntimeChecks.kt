@@ -782,9 +782,12 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
             }
             val home = go(TaskDestination.BREW)
             await("short landscape home keeps boiler power and temperature actions distinct") {
+                val machine = home.findViewWithTag<View>("product/home/machine-hero") ?: return@await false
+                if (!machine.isClickable || localRect(home, machine) == null) return@await false
                 listOf("brew", "steam").all { boiler ->
                     val key = "product/home/$boiler-boiler"
                     val power = home.findViewWithTag<HoyiSwitch>("$key/toggle") ?: return@all false
+                    if (power.parent !is BoilerTemperatureDial) return@all false
                     val target = home.findViewWithTag<View>("$key/target") ?: return@all false
                     val touch = HoyiUi.dp(host, 48)
                     val hit = localRect(home, power) ?: return@all false
