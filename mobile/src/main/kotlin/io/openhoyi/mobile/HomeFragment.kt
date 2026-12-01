@@ -354,7 +354,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             MachineSettingChange.SteamHeating(it)
         }.let { (value, pressure, target, toggle) -> steamBoilerTemperature=value as TextView; steamBoilerPressure=pressure as TextView;
             steamBoilerTarget=target as TextView; steamBoilerToggle=toggle as HoyiSwitch }
-        HomeViewportBudget.install(root, content, boilerRow, boilerDials, phoneHome, compactType)
+        HomeViewportBudget.install(root, content, boilerRow, boilerDials, phoneHome, compactType,
+            compactLandscapeStop = emergencyStop.takeIf { compactLandscape })
         // FillViewport supplies an exact height only when the natural stack fits.
         // Weighted empty space then absorbs the spare room, without moving the header.
         // For an overflowing window the spacer measures zero; all controls scroll normally.

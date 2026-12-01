@@ -59,6 +59,15 @@ class HomeLandscapeBudgetTest {
         assertEquals(180, HomeLandscapeBudget.dial(250, 100, 90, .9f))
         assertEquals(160, HomeLandscapeBudget.dial(160, 100, 90, 1.1f))
     }
+    @Test fun compactRunningHomeMakesRoomForTheWholeMachineModeRow() {
+        // 720x360dp fixture: fixed stop leaves 220dp; the mode row and page insets use 50dp.
+        val available = HomeLandscapeBudget.remainingHeight(220, 50)
+        assertEquals(170, HomeLandscapeBudget.dial(200, available, 0, 1f, compactWithStop = true))
+        assertEquals(180, HomeLandscapeBudget.dial(200, available, 0, 1f))
+        // When even the compact face cannot fit, retain the readable scroll fallback.
+        assertEquals(180, HomeLandscapeBudget.dial(200, 140, 0, 1f, compactWithStop = true))
+        assertEquals(198, HomeLandscapeBudget.dial(200, available, 0, 1.1f, compactWithStop = true))
+    }
     @Test fun representativeHeightsAndAppFontSizesRespectReadabilityAndWidth() {
         for (scale in listOf(.9f, 1f, 1.1f)) for (height in listOf(284, 400, 520, 700)) {
             val supporting = (90 * scale).toInt()

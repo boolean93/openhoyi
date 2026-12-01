@@ -7,7 +7,8 @@ import android.widget.ScrollView
 /** Exact production rebudgeting, shared with the isolated component container. No storage or actions. */
 internal object HomeViewportBudget {
     fun install(root: View, content: LinearLayout, boilerRow: MachineHomeView,
-        boilerDials: List<BoilerTemperatureDial>, phoneHome: Boolean, compactType: Boolean) {
+        boilerDials: List<BoilerTemperatureDial>, phoneHome: Boolean, compactType: Boolean,
+        compactLandscapeStop: View?) {
         val resources = root.resources
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
         run {
@@ -37,6 +38,8 @@ internal object HomeViewportBudget {
                         } + (boilerRow.layoutParams as LinearLayout.LayoutParams).let { it.topMargin + it.bottomMargin }
                     val machineHeight = HomeLandscapeBudget.remainingHeight(available, otherHeight)
                     if (!phoneHome) boilerRow.setLandscapeHeightBudget(machineHeight)
+                    val compactWithStop = compactLandscapeStop?.visibility == View.VISIBLE &&
+                        boilerRow.orientation == LinearLayout.HORIZONTAL
                     boilerDials.forEach { dial ->
                         val parent=dial.parent as View
                         val cardWidth=(parent.width-parent.paddingLeft-parent.paddingRight-dp(4)).coerceAtLeast(0)
@@ -48,7 +51,8 @@ internal object HomeViewportBudget {
                                     (cardWidth / resources.displayMetrics.density).toInt(),
                                     (machineHeight / resources.displayMetrics.density).toInt(),
                                     (supportingHeight / resources.displayMetrics.density).toInt(),
-                                    resources.configuration.fontScale))
+                                    resources.configuration.fontScale,
+                                    compactWithStop = compactWithStop))
                             } else minOf(dp(216), cardWidth.coerceAtLeast(dp(112)))
                         if(dial.layoutParams.width!=diameter) dial.layoutParams=(dial.layoutParams as LinearLayout.LayoutParams).apply {width=diameter;height=diameter}
                     }
