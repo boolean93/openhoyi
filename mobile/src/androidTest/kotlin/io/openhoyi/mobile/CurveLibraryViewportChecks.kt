@@ -31,7 +31,7 @@ internal class CurveLibraryViewportChecks(private val test: Instrumentation) {
         val list = field("curveList") as android.widget.ListView
         val sort = activity.window.decorView.findViewWithTag<View>("product/curve-library/sort")
         val filter = activity.window.decorView.findViewWithTag<View>("product/curve-library/filter")
-        val count = activity.window.decorView.findViewWithTag<View>("product/curve-library/count")
+        check(activity.window.decorView.findViewWithTag<View>("product/curve-library/count") == null)
         val original = field("selected") as CurveLibraryItem?
         val originalQuery = search.text.toString()
         val selected = app.curves.items.first { it.factoryCurve != null && it.name.length >= 5 }
@@ -59,7 +59,7 @@ internal class CurveLibraryViewportChecks(private val test: Instrumentation) {
             main {
                 val fullResult = (0 until list.childCount).mapNotNull(list::getChildAt)
                     .any { it.top >= 0 && it.bottom <= list.height && it.isShown }
-                check(sort.visibility == View.GONE && filter.visibility == View.GONE && count.visibility == View.GONE &&
+                check(sort.visibility == View.GONE && filter.visibility == View.GONE &&
                     list.height >= HoyiUi.dp(activity, 64) && fullResult) {
                     "IME search did not leave a complete curve result visible" }
             }
@@ -77,7 +77,7 @@ internal class CurveLibraryViewportChecks(private val test: Instrumentation) {
             main { input.hideSoftInputFromWindow(search.windowToken, 0) }
             ime(false)
             test.waitForIdleSync()
-            main { check(sort.visibility == View.VISIBLE && filter.visibility == View.VISIBLE && count.visibility == View.VISIBLE) }
+            main { check(sort.visibility == View.VISIBLE && filter.visibility == View.VISIBLE) }
             main { input.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT) }
             ime(true)
             main {

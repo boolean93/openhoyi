@@ -18,7 +18,7 @@ class CurveActivity : ThemedActivity() {
         if (result.resultCode == RESULT_OK)
             result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID)?.let(revealSavedCurve)
     }
-    private data class RowViews(val title: TextView, val subtitle: TextView, val preview: CurveStageView)
+    private data class RowViews(val title: TextView, val usage: TextView, val subtitle: TextView, val preview: CurveStageView)
     private lateinit var productStyle: TaskProductVisualStyle
     private lateinit var detailIdentity: LinearLayout
     val productLayoutEvidence = org.json.JSONObject()
@@ -34,7 +34,6 @@ class CurveActivity : ThemedActivity() {
     private lateinit var adapter: ArrayAdapter<String>
     private lateinit var curveList: ListView
     private lateinit var search: EditText
-    private lateinit var resultCount: TextView
     private lateinit var stageChart: CurveStageView
     private lateinit var stageCaption: TextView
     private lateinit var browserPane: LinearLayout
@@ -61,6 +60,7 @@ class CurveActivity : ThemedActivity() {
     private var sortMode = CurveSortMode.RECENT
     private var customOnly = false
     private var visibleItems = emptyList<CurveLibraryItem>()
+    private var usageCounts: Map<String, Long> = emptyMap()
     private var selected: CurveLibraryItem? = null
     private var lastAssignedCurveId: String? = null
     private var lastAssignedSlot: Int? = null
@@ -233,10 +233,6 @@ class CurveActivity : ThemedActivity() {
             productStyle.button(this)
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) }
         }
-        resultCount = HoyiUi.label(this, browser, "", 14, muted = true).apply {
-            productStyle.apply(this, TaskProductVisualStyle.auxiliary, true)
-            tag = "product/curve-library/count"; setPadding(0, dp(8), 0, 0)
-        }
         val list = ListView(this).apply {
             divider = android.graphics.drawable.ColorDrawable(productStyle.border)
             dividerHeight = dp(1)
@@ -258,10 +254,21 @@ class CurveActivity : ThemedActivity() {
                     addView(thumbnail, LinearLayout.LayoutParams(dp(78), dp(48)).apply { marginEnd = dp(8) })
                     val words = LinearLayout(this@CurveActivity).apply { orientation = LinearLayout.VERTICAL }
                     addView(words, LinearLayout.LayoutParams(0, -2, 1f))
-                    val title = HoyiUi.label(this@CurveActivity, words, "", 16, true).apply {
+                    val topRow = LinearLayout(this@CurveActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                        isBaselineAligned = false
+                    }
+                    words.addView(topRow, LinearLayout.LayoutParams(-1, -2))
+                    val title = HoyiUi.label(this@CurveActivity, topRow, "", 16, true).apply {
                         productStyle.apply(this, TaskProductVisualStyle.action)
                         maxLines = 2
                         ellipsize = android.text.TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                    }
+                    val usage = HoyiUi.label(this@CurveActivity, topRow, "", 12, muted = true).apply {
+                        productStyle.apply(this, TaskProductVisualStyle.Type(12, 400, 18), true)
+                        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) }
                     }
                     val subtitle = HoyiUi.label(this@CurveActivity, words, "", 14, muted = true).apply {
                         productStyle.apply(this, TaskProductVisualStyle.auxiliary, true)
@@ -269,17 +276,19 @@ class CurveActivity : ThemedActivity() {
                     }
                     addView(HomeVisualIcon(this@CurveActivity, "chevron", productStyle.muted),
                         LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(8) })
-                    tag = RowViews(title, subtitle, thumbnail)
+                    tag = RowViews(title, usage, subtitle, thumbnail)
                 }
                 val item = visibleItems[position]
                 val views = row.tag as RowViews
                 views.title.text = item.name
                 views.title.tag = "product/curve-library/list/${item.id}/name"
+                views.usage.tag = "product/curve-library/list/${item.id}/usage"
                 views.subtitle.tag = "product/curve-library/list/${item.id}/summary"
-                views.subtitle.text = getString(R.string.curve_row_summary, if (item.customDocument != null) getString(R.string.profiles_category) else CurveCategoryFilter.display(this@CurveActivity, item.category), if (library.canStart(item)) getString(R.string.home_curve_startable) else getString(R.string.curve_browse_only))
-                (application as MobileApplication).curveUsageResult.getOrNull()?.let { ledger ->
-                    views.subtitle.append(getString(R.string.curve_usage_count, ledger.stats(item.id).count))
-                }
+                val rowText = CurveListRowSummary.format(this@CurveActivity, item, usageCounts[item.id])
+                views.usage.text = rowText.usageBadge?.let { CurveListRowSummary.styleUsageBadge(this@CurveActivity, it) } ?: ""
+                views.usage.visibility = if (rowText.usageBadge == null) View.GONE else View.VISIBLE
+                views.subtitle.text = rowText.subtitle
+                views.subtitle.visibility = if (rowText.subtitle.isEmpty()) View.GONE else View.VISIBLE
                 views.preview.targets = stageTargets(item)
                 row.isSelected = item.id == selected?.id
                 row.background = android.graphics.drawable.ColorDrawable(if (row.isSelected) productStyle.selected else android.graphics.Color.TRANSPARENT)
@@ -708,8 +717,7 @@ class CurveActivity : ThemedActivity() {
         val filtered = CurveSearch.filter(library.items, category, search.text.toString(), customOnly)
         val ledger = (application as MobileApplication).curveUsageResult.getOrNull()
         visibleItems = if (ledger == null) filtered else CurveOrdering.sort(filtered, sortMode, ledger)
-        resultCount.text = if (visibleItems.isEmpty()) getString(R.string.curve_filter_empty)
-            else getString(R.string.curve_result_count, visibleItems.size.toString())
+        usageCounts = ledger?.let { usage -> visibleItems.associate { it.id to usage.stats(it.id).count } } ?: emptyMap()
         adapter.clear()
         adapter.addAll(visibleItems.map { it.id })
         viewport?.let { curveList.onRestoreInstanceState(it) }

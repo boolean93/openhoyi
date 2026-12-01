@@ -28,7 +28,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private fun getColor(id:Int)=requireContext().getColor(id)
     private fun getSharedPreferences(name:String,mode:Int)=host.getSharedPreferences(name,mode)
     private val MODE_PRIVATE=android.content.Context.MODE_PRIVATE
-    private data class RowViews(val title: TextView, val subtitle: TextView, val preview: CurveLibrarySparklineView)
+    private data class RowViews(val title: TextView, val usage: TextView, val subtitle: TextView, val preview: CurveLibrarySparklineView)
     private lateinit var productStyle: TaskProductVisualStyle
     private lateinit var detailIdentity: LinearLayout
     val productLayoutEvidence = org.json.JSONObject()
@@ -45,7 +45,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private lateinit var adapter: ArrayAdapter<String>
     private lateinit var curveList: ListView
     private lateinit var search: EditText
-    private lateinit var resultCount: TextView
     private lateinit var recipePlan: CurveRecipePlanView
     private lateinit var usageDetails: TextView
     private lateinit var stageCaption: TextView
@@ -73,6 +72,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private var sortMode = CurveSortMode.RECENT
     private var customOnly = false
     private var visibleItems = emptyList<CurveLibraryItem>()
+    private var usageCounts: Map<String, Long> = emptyMap()
     private var sharedSparklineScale = CurveStageParameters.SharedScale(12f, 6f)
     private var selected: CurveLibraryItem? = null
     private var lastAssignedCurveId: String? = null
@@ -316,11 +316,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             iconOnly(this, "manage", getString(R.string.task_curve_library_manage))
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         }
-        resultCount = HoyiUi.label(host, browser, "", 14, muted = true).apply {
-            productStyle.apply(this, TaskProductVisualStyle.auxiliary, true)
-            tag = "product/curve-library/count"; setPadding(0, dp(8), 0, 0)
-            protectBrowserTools()
-        }
         val list = ListView(host).apply {
             tag = "product/curve-library/results"
             protectRoundedBackdropContent(productStyle.surface, shieldRadius, clipContent = true, photoContentEnd = {
@@ -343,10 +338,21 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                     addView(thumbnail, LinearLayout.LayoutParams(dp(96), dp(40)).apply { marginEnd = dp(8) })
                     val words = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
                     addView(words, LinearLayout.LayoutParams(0, -2, 1f))
-                    val title = HoyiUi.label(host, words, "", 16, true).apply {
+                    val topRow = LinearLayout(host).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                        isBaselineAligned = false
+                    }
+                    words.addView(topRow, LinearLayout.LayoutParams(-1, -2))
+                    val title = HoyiUi.label(host, topRow, "", 16, true).apply {
                         productStyle.apply(this, TaskProductVisualStyle.action)
                         maxLines = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) Int.MAX_VALUE else 2
                         ellipsize = if (maxLines == 2) android.text.TextUtils.TruncateAt.END else null
+                        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                    }
+                    val usage = HoyiUi.label(host, topRow, "", 12, muted = true).apply {
+                        productStyle.apply(this, TaskProductVisualStyle.Type(12, 400, 18), true)
+                        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) }
                     }
                     val subtitle = HoyiUi.label(host, words, "", 14, muted = true).apply {
                         productStyle.apply(this, TaskProductVisualStyle.auxiliary, true)
@@ -354,23 +360,30 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                     }
                     addView(HomeVisualIcon(host, "chevron", productStyle.muted),
                         LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(8) })
-                    tag = RowViews(title, subtitle, thumbnail)
+                    tag = RowViews(title, usage, subtitle, thumbnail)
                 }
                 val item = visibleItems[position]
                 val views = row.tag as RowViews
                 views.title.text = item.name
                 views.title.tag = "product/curve-library/list/${item.id}/name"
+                views.usage.tag = "product/curve-library/list/${item.id}/usage"
                 views.subtitle.tag = "product/curve-library/list/${item.id}/summary"
                 val preview = CurveStageParameters.preview(item)
-                val mode = getString(previewModeLabel(preview))
-                views.subtitle.text = if (item.customDocument == null) mode else
-                    getString(R.string.curve_row_summary, getString(R.string.profiles_category), mode)
+                val rowText = CurveListRowSummary.format(host, item, usageCounts[item.id], preview)
+                views.usage.text = rowText.usageBadge?.let { CurveListRowSummary.styleUsageBadge(host, it) } ?: ""
+                views.usage.visibility = if (rowText.usageBadge == null) View.GONE else View.VISIBLE
+                views.subtitle.text = rowText.subtitle
+                views.subtitle.visibility = if (rowText.subtitle.isEmpty()) View.GONE else View.VISIBLE
                 views.preview.preview = preview
                 views.preview.scale = sharedSparklineScale
-                row.contentDescription = item.name + " · " + views.subtitle.text + " · " +
+                row.contentDescription = listOfNotNull(
+                    item.name,
+                    rowText.subtitle.takeIf { it.isNotEmpty() },
+                    rowText.usageBadge,
                     getString(R.string.curve_row_summary,
                         if (item.customDocument != null) getString(R.string.profiles_category) else CurveCategoryFilter.display(host, item.category),
-                        if (library.canStart(item)) getString(R.string.home_curve_startable) else getString(R.string.curve_browse_only))
+                        if (library.canStart(item)) getString(R.string.home_curve_startable) else getString(R.string.curve_browse_only)),
+                ).joinToString(" · ")
                 row.isSelected = item.id == selected?.id
                 row.background = android.graphics.drawable.ColorDrawable(if (row.isSelected) productStyle.selected else android.graphics.Color.TRANSPARENT)
                 row.foreground = if (!row.isSelected) null else object : android.graphics.drawable.Drawable() {
@@ -645,7 +658,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             val controlVisibility = if (visible) View.GONE else View.VISIBLE
             sort.visibility = controlVisibility
             filter.visibility = controlVisibility
-            resultCount.visibility = controlVisibility
         }
         return root
     }
@@ -907,8 +919,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val filtered = CurveSearch.filter(library.items, category, search.text.toString(), customOnly)
         val ledger = (application as MobileApplication).curveUsageResult.getOrNull()
         visibleItems = if (ledger == null) filtered else CurveOrdering.sort(filtered, sortMode, ledger)
-        resultCount.text = if (visibleItems.isEmpty()) getString(R.string.curve_filter_empty)
-            else getString(R.string.curve_result_count, visibleItems.size.toString())
+        usageCounts = ledger?.let { usage -> visibleItems.associate { it.id to usage.stats(it.id).count } } ?: emptyMap()
         adapter.clear()
         adapter.addAll(visibleItems.map { it.id })
         viewport?.let { curveList.onRestoreInstanceState(it) }
@@ -942,12 +953,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             editDraft.visibility = View.GONE
             shareParameters.visibility = View.GONE
         }
-    }
-    private fun previewModeLabel(preview: CurveStageParameters.Preview): Int = when {
-        preview.stages.any { it.unit == CurveStageParameters.Unit.RAW_UNKNOWN } -> R.string.curve_control_mode_raw
-        preview.mixed -> R.string.curve_control_mode_mixed
-        preview.hasFlow -> R.string.curve_control_mode_flow
-        else -> R.string.curve_control_mode_pressure
     }
     private fun stageDescription(index: Int, stage: CurveStageParameters.Stage): String {
         val value = when (stage.unit) {
