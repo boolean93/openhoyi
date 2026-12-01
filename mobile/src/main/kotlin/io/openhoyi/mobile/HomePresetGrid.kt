@@ -26,6 +26,7 @@ internal class HomePresetGrid(
     private val style: TaskProductVisualStyle,
     private val portrait: Boolean,
     private val short: Boolean,
+    private val columnInsetPx: Int = 0,
     private val onSlotClick: (Int) -> Unit,
     private val onNameLongClick: ((String) -> Unit)? = null,
     onLastClick: () -> Unit,
@@ -195,14 +196,17 @@ internal class HomePresetGrid(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val visible = HomeDirectPresetSlots.visible(hasLever)
-        val availableDp = (MeasureSpec.getSize(widthMeasureSpec) / resources.displayMetrics.density).toInt()
-        val fit = HomeDirectPresetSlots.columns(availableDp, visible.size, portrait, resources.configuration.fontScale)
+        val widthPx = MeasureSpec.getSize(widthMeasureSpec)
+        // Keep the established column breakpoints when the page reduces its side
+        // padding; tiles and previews still get the full width after picking a layout.
+        val columnWidthDp = ((widthPx - columnInsetPx).coerceAtLeast(0) / resources.displayMetrics.density).toInt()
+        val fit = HomeDirectPresetSlots.columns(columnWidthDp, visible.size, portrait, resources.configuration.fontScale)
         if (arranged != visible || columns != fit) {
             arrange(visible, fit)
             arranged = visible
             columns = fit
         }
-        if (!portrait && fit == visible.size) sizeWideTiles(visible, MeasureSpec.getSize(widthMeasureSpec))
+        if (!portrait && fit == visible.size) sizeWideTiles(visible, widthPx)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 

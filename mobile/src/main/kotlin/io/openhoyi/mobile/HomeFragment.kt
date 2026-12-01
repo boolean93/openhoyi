@@ -161,7 +161,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         // Very short landscapes keep the existing one-dp inset so the entire
         // 48dp shortcut target remains reachable without compulsory scrolling.
         val shortcutBottomBreathingRoom = if (!shortHome) 8 else 0
-        val pageSide = dp(22)
+        val pageSide = dp(if (compactLandscape) 12 else 22)
         val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             val inset = if (shortHome) 1 else 4
@@ -280,11 +280,6 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         }).apply { tag = "product/home/boilers" }
         content.addView(boilerRow, LinearLayout.LayoutParams(-1, -2).apply {
             if (spaciousHome) topMargin = dp(8)
-            if (compactLandscape) {
-                // Keep the existing shortcut breakpoints; only the instruments borrow side space.
-                marginStart = dp(12) - pageSide
-                marginEnd = marginStart
-            }
         })
         fun boiler(boiler: BoilerTargetSteps.Boiler, tagName: String, change: (Boolean) -> MachineSettingChange): List<View> {
             val steam = boiler == BoilerTargetSteps.Boiler.STEAM
@@ -383,7 +378,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 marginStart = -shortcutOutset; marginEnd = -shortcutOutset
             })
         }
-        directPresets = HomePresetGrid(host, productStyle, phoneHome, shortHome, onSlotClick = { slot ->
+        directPresets = HomePresetGrid(host, productStyle, phoneHome, shortHome,
+            columnInsetPx = 2 * (dp(22) - pageSide), onSlotClick = { slot ->
             if (slot == 0) MachineLeverRecipeUi.details(host) else host.openShortcut(slot)
         }, onNameLongClick = { fullName ->
             AlertDialog.Builder(host).setTitle(R.string.home_preset_full_name)

@@ -62,20 +62,29 @@ internal object HomePresetRowChecks {
 
     fun verify(base: Context) {
         for ((widthDp, portrait, scale) in listOf(Triple(980, false, 1f), Triple(684, false, 1f),
-            Triple(452, false, 1.1f), Triple(276, false, 1.1f), Triple(322, true, 1f), Triple(280, true, 1.1f))) {
-            // Actual shortcut width in the 640x600 dp English large-font window.
-            val constrainedEnglish = widthDp == 452
+            Triple(472, false, 1.1f), Triple(592, false, 1f), Triple(276, false, 1.1f),
+            Triple(322, true, 1f), Triple(280, true, 1.1f))) {
+            // Actual shortcut widths in the 640x600 English large-font and 720x312 Chinese windows.
+            val constrainedEnglish = widthDp == 472
+            val shortChinese = widthDp == 592
+            val compactFixture = constrainedEnglish || shortChinese
             val config = Configuration(base.resources.configuration).apply {
                 fontScale = scale
                 orientation = if (portrait) Configuration.ORIENTATION_PORTRAIT else Configuration.ORIENTATION_LANDSCAPE
-                screenWidthDp = if (constrainedEnglish) 640 else widthDp
+                when {
+                    constrainedEnglish -> { screenWidthDp = 640; screenHeightDp = 600 }
+                    shortChinese -> { screenWidthDp = 720; screenHeightDp = 312 }
+                    else -> screenWidthDp = widthDp
+                }
                 setLocale(if (constrainedEnglish) java.util.Locale.US else java.util.Locale.SIMPLIFIED_CHINESE)
             }
             val context = base.createConfigurationContext(config)
             val density = context.resources.displayMetrics.density
             val width = (widthDp * density).toInt()
+            val columnInsetPx = if (compactFixture) 2 * ((22 * density).toInt() - (12 * density).toInt()) else 0
             val calls = mutableListOf<Int>()
-            val grid = HomePresetGrid(context, TaskProductVisualStyle(context), portrait, short = false,
+            val grid = HomePresetGrid(context, TaskProductVisualStyle(context), portrait, short = shortChinese,
+                columnInsetPx = columnInsetPx,
                 onSlotClick = { calls += it }, onLastClick = { calls += HomeDirectPresetSlots.LAST })
             val visuals = (grid.visuals.mapIndexed { slot, visual -> slot to visual } +
                 (HomeDirectPresetSlots.LAST to grid.last)).toMap()
@@ -106,17 +115,17 @@ internal object HomePresetRowChecks {
             }
             val long = "HOYI Limit Extraction"
             val observedNames = mapOf(1 to "Espresso深烘", 2 to "SOE浅烘", 3 to "HOYI Turbo Shot",
-                4 to long, HomeDirectPresetSlots.LAST to "No recorded uses")
-            if (constrainedEnglish) grid.last.label.setText(R.string.home_shortcut_last)
+                4 to long, HomeDirectPresetSlots.LAST to context.getString(R.string.task_brew_usage_empty))
+            if (compactFixture) grid.last.label.setText(R.string.home_shortcut_last)
             for (lever in listOf(false, true, false)) {
                 grid.showSlots(lever)
                 visuals.forEach { (index, visual) ->
                     visual.name.text = when {
-                        constrainedEnglish -> observedNames[index] ?: "Espresso"
+                        compactFixture -> observedNames[index] ?: "Espresso"
                         index == 3 || index == HomeDirectPresetSlots.LAST -> long
                         else -> "Espresso"
                     }
-                    visual.sparkline.visibility = if (constrainedEnglish && index == HomeDirectPresetSlots.LAST)
+                    visual.sparkline.visibility = if (compactFixture && index == HomeDirectPresetSlots.LAST)
                         View.GONE else View.VISIBLE
                 }
                 measure()
@@ -133,6 +142,10 @@ internal object HomePresetRowChecks {
                     measure(View.MeasureSpec.UNSPECIFIED)
                     verifyRows(lever)
                     measure()
+                }
+                if (shortChinese && !lever) {
+                    check(grid.findViewWithTag<View>("product/home/preset-group") != null)
+                    check(visuals.getValue(2).sparkline.width > 0) { "Short landscape lost the preset B preview" }
                 }
                 if (widthDp in listOf(980, 322) && scale == 1f) {
                     check(visuals.getValue(3).name.lineCount == 1 && grid.last.name.lineCount == 1) {
@@ -169,9 +182,9 @@ internal object HomePresetRowChecks {
                 calls.clear()
                 visible.forEach { check(visuals.getValue(it).button.performClick()) }
                 check(calls == visible) { "Shortcut callbacks changed order or identity" }
+                val columnWidthDp = ((width - columnInsetPx) / density).toInt()
                 check((grid.findViewWithTag<View>("product/home/preset-group") != null) == (!portrait &&
-                    HomeDirectPresetSlots.columns(widthDp, HomeDirectPresetSlots.visible(lever).size, portrait, scale) ==
-                    HomeDirectPresetSlots.visible(lever).size))
+                    HomeDirectPresetSlots.columns(columnWidthDp, visible.size, portrait, scale) == visible.size))
             }
         }
     }
