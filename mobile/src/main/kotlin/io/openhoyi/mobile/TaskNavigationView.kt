@@ -15,7 +15,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         setBackgroundColor(chrome.surface)
         (activity as? ThemedActivity)?.installPageBackdrop(this, chrome.surface, navigation = true)
     }
-    private var rendered: Triple<TaskNavigationMode, Boolean, Boolean>? = null
+    private var rendered: Triple<TaskNavigationMode, Boolean, Int?>? = null
     /** Keep translated labels intact at the selected app text size, without shrinking text. */
     fun requiredRailWidth(): Int {
         val paint = android.text.TextPaint().apply {
@@ -30,8 +30,8 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         return kotlin.math.ceil(widest + HoyiUi.dp(activity, 24 + 8 + 16)).toInt()
     }
     fun refreshSelection() { rendered = null; requestLayout() }
-    fun render(mode: TaskNavigationMode, includeTools: Boolean, compactRail: Boolean = false) {
-        val next = Triple(mode, includeTools, compactRail)
+    fun render(mode: TaskNavigationMode, includeTools: Boolean, compactRailGapDp: Int? = null) {
+        val next = Triple(mode, includeTools, compactRailGapDp)
         if (rendered == next) return
         rendered = next
         removeAllViews()
@@ -39,11 +39,12 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         gravity = Gravity.CENTER
         val styledRail = productVisualStyle != null && mode == TaskNavigationMode.RAIL
         val shellRail = styledRail && activity is MainActivity
-        val shortRail = shellRail && compactRail
+        val shortRail = shellRail && compactRailGapDp != null
+        val railGap = HoyiUi.dp(activity, compactRailGapDp ?: 8)
         setPadding(if (styledRail) HoyiUi.dp(activity, 8) else 0,
-            if (styledRail) HoyiUi.dp(activity, if (shellRail) 8 else 16) else 0,
+            if (shellRail) railGap else if (styledRail) HoyiUi.dp(activity, 16) else 0,
             if (styledRail) HoyiUi.dp(activity, 8) else 0,
-            if (styledRail) HoyiUi.dp(activity, 8) else 0)
+            if (styledRail) railGap else 0)
         if (styledRail && !shellRail) addView(productVisualStyle!!.text("HOYI", TaskProductVisualStyle.action, "product/nav/brand").apply {
             gravity = Gravity.CENTER; minimumHeight = HoyiUi.dp(activity, 32)
         }, LayoutParams(-1, -2).apply { bottomMargin = HoyiUi.dp(activity, 16) })
@@ -52,7 +53,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             val labelId = if (activity is MainActivity && destination == TaskDestination.BREW)
                 R.string.task_home_tab else label(destination)
             if (mode == TaskNavigationMode.RAIL && destination == TaskDestination.SCALE) {
-                addView(View(activity), LayoutParams(-1, HoyiUi.dp(activity, 8)))
+                addView(View(activity), LayoutParams(-1, railGap))
                 addView(View(activity), LayoutParams(-1, 0, 1f))
             }
             val active = destinationProvider() == destination
@@ -106,7 +107,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 if (mode == TaskNavigationMode.RAIL) marginStart = HoyiUi.dp(activity, 8)
             })
             addView(item, if (mode == TaskNavigationMode.RAIL) LayoutParams(-1, -2).apply {
-                if (styledRail && destination != items.first() && destination != TaskDestination.SCALE) topMargin = HoyiUi.dp(activity, 8)
+                if (styledRail && destination != items.first() && destination != TaskDestination.SCALE) topMargin = railGap
             } else LayoutParams(0, -2, 1f))
         }
     }

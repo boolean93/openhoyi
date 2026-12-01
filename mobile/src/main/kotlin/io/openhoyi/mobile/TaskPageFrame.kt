@@ -91,8 +91,14 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
             railScroll.setPadding(railInset, 0, railInset, 0)
         val statusHeight = if (mode == TaskNavigationMode.RAIL)
             (shellStatus as? TaskShellStatusView)?.requiredRailHeight(HoyiUi.dp(activity, railWidthDp)) ?: 0 else 0
+        val compactRailGapDp = if (allDestinations && mode == TaskNavigationMode.RAIL && fullRailHeight + statusHeight > height) {
+            // Fit the six page destinations before spending space on their gutters.
+            // The device section stays in the same scrollable column.
+            val count = TaskNavigationModel.primary.size + TaskNavigationModel.tools.size
+            (((height / density).toInt() - count * 48) / (count + 1)).coerceIn(0, 8)
+        } else null
         navigation.render(mode, allDestinations || mode == TaskNavigationMode.RAIL && !compactTools,
-            compactRail = allDestinations && mode == TaskNavigationMode.RAIL && fullRailHeight + statusHeight > height)
+            compactRailGapDp = compactRailGapDp)
         navigation.visibility = if (secondaryPage) GONE else VISIBLE
         railScroll.visibility = if (secondaryPage) GONE else VISIBLE
         if (configuredMode != mode) {

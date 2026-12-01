@@ -33,7 +33,7 @@ import kotlin.math.sin
 internal class BoilerTemperatureDial(context: Context, private val heading: TextView,
     private val value: TextView, private val target: TextView, private val pressure: TextView,
     private val power: HoyiSwitch, private val steam: Boolean,
-    decrease: View? = null, increase: View? = null,
+    decrease: View? = null, increase: View? = null, private val compactLandscape: Boolean = false,
 ) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private val style = TaskProductVisualStyle(context)
@@ -57,6 +57,8 @@ internal class BoilerTemperatureDial(context: Context, private val heading: Text
     private var presented = false
     private var targetTemperature: Float? = null
     private val touch = (48 * density).roundToInt()
+    private val decreaseCenter = if (compactLandscape) .17f else .232f
+    private val increaseCenter = 1f - decreaseCenter
 
     init {
         setWillNotDraw(false)
@@ -185,14 +187,22 @@ internal class BoilerTemperatureDial(context: Context, private val heading: Text
             val px = AppTextUnits.pixels(resources, maxOf(diameter * fraction / density, minimumSp))
             if (field.textSize != px) field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px)
         }
-        fun measureField(field: TextView, width: Float, fraction: Float, minimumSp: Float) {
+        fun measureField(field: TextView, width: Int, fraction: Float, minimumSp: Float) {
             setTextSize(field, fraction, minimumSp)
-            field.measure(exact((diameter * width).roundToInt()), MeasureSpec.UNSPECIFIED)
+            field.measure(exact(width), MeasureSpec.UNSPECIFIED)
         }
-        measureField(heading, .35f, .060f, 9f)
-        measureField(value, .81f, .181f, 19f)
-        measureField(target, if (steps.isEmpty()) .66f else .43f, .058f, 9f)
-        measureField(pressure, .64f, .066f, 9f)
+        measureField(heading, (diameter * .35f).roundToInt(), .060f, 9f)
+        measureField(value, (diameter * .81f).roundToInt(), .181f, 19f)
+        val targetWidth = if (compactLandscape && steps.isNotEmpty()) {
+            // Center the readback between the true 48dp hit rectangles, not
+            // just between the narrower visible glyphs. Leave room to wrap.
+            val left = horizontalOffset(diameter, touch, decreaseCenter) + touch
+            val right = horizontalOffset(diameter, touch, increaseCenter)
+            val inset = (2 * density).roundToInt()
+            (diameter - 2 * (maxOf(left, diameter - right) + inset)).coerceAtLeast(0)
+        } else (diameter * if (steps.isEmpty()) .66f else .43f).roundToInt()
+        measureField(target, targetWidth, .058f, 9f)
+        measureField(pressure, (diameter * .64f).roundToInt(), .066f, 9f)
         power.setDialDiameter(diameter)
         // Native Switch lays its ink against END even without a label. Keep the small
         // artwork centered within a full 48dp keyboard, touch and accessibility target.
@@ -206,10 +216,12 @@ internal class BoilerTemperatureDial(context: Context, private val heading: Text
     }
 
     private fun exact(size: Int) = MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY)
+    private fun horizontalOffset(diameter: Int, childWidth: Int, center: Float): Int =
+        (diameter * center - childWidth / 2f).roundToInt().coerceIn(0, (diameter - childWidth).coerceAtLeast(0))
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         fun at(view: View, y: Float, x: Float = .5f) {
-            val offset = (width * x - view.measuredWidth / 2f).roundToInt()
-                .coerceIn(0, (width - view.measuredWidth).coerceAtLeast(0))
+            val offset = horizontalOffset(width, view.measuredWidth, x)
             val t = (height * y - view.measuredHeight / 2f).roundToInt()
             view.layout(offset, t, offset + view.measuredWidth, t + view.measuredHeight)
         }
@@ -221,8 +233,8 @@ internal class BoilerTemperatureDial(context: Context, private val heading: Text
             .coerceAtLeast(touch / 2f / height.coerceAtLeast(1)), .725f)
         at(value, .427f)
         at(target, actionY)
-        decrease?.let { at(it, actionY, .232f) }
-        increase?.let { at(it, actionY, .768f) }
+        decrease?.let { at(it, actionY, decreaseCenter) }
+        increase?.let { at(it, actionY, increaseCenter) }
         at(pressure, .832f)
     }
 
@@ -266,7 +278,8 @@ internal class BoilerTemperatureDial(context: Context, private val heading: Text
         paint.color = stripFill
         // Keep a wrapped target comfortably inside the strip at small diameters.
         val halfStrip = maxOf(d * .071f, target.measuredHeight / 2f + density)
-        canvas.drawRoundRect(d * .143f, d * .65f - halfStrip, d * .857f, d * .65f + halfStrip,
+        val stripInset = if (compactLandscape) .12f else .143f
+        canvas.drawRoundRect(d * stripInset, d * .65f - halfStrip, d * (1f - stripInset), d * .65f + halfStrip,
             halfStrip, halfStrip, paint)
 
         paint.style = Paint.Style.STROKE
@@ -276,8 +289,10 @@ internal class BoilerTemperatureDial(context: Context, private val heading: Text
         canvas.drawLine(d * .202f, d * .762f, d * .798f, d * .762f, paint)
         canvas.drawLine(d * .615f, d * .216f, d * .615f, d * .282f, paint)
         if (steps.isNotEmpty()) {
-            canvas.drawLine(d * .309f, d * .61f, d * .309f, d * .69f, paint)
-            canvas.drawLine(d * .691f, d * .61f, d * .691f, d * .69f, paint)
+            val left = if (compactLandscape) horizontalOffset(width, touch, decreaseCenter) + touch else d * .309f
+            val right = if (compactLandscape) horizontalOffset(width, touch, increaseCenter) else d * .691f
+            canvas.drawLine(left.toFloat(), d * .61f, left.toFloat(), d * .69f, paint)
+            canvas.drawLine(right.toFloat(), d * .61f, right.toFloat(), d * .69f, paint)
         }
         canvas.save()
         canvas.translate(d * .225f, d * .218f)

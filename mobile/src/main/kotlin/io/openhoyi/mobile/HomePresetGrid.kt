@@ -26,6 +26,7 @@ internal class HomePresetGrid(
     private val style: TaskProductVisualStyle,
     private val portrait: Boolean,
     private val short: Boolean,
+    private val columnInsetPx: Int = 0,
     private val onSlotClick: (Int) -> Unit,
     private val onNameLongClick: ((String) -> Unit)? = null,
     onLastClick: () -> Unit,
@@ -195,14 +196,17 @@ internal class HomePresetGrid(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val visible = HomeDirectPresetSlots.visible(hasLever)
-        val availableDp = (MeasureSpec.getSize(widthMeasureSpec) / resources.displayMetrics.density).toInt()
-        val fit = HomeDirectPresetSlots.columns(availableDp, visible.size, portrait, resources.configuration.fontScale)
+        val widthPx = MeasureSpec.getSize(widthMeasureSpec)
+        // Keep the established column breakpoints when the page reduces its side
+        // padding; tiles and previews still get the full width after picking a layout.
+        val columnWidthDp = ((widthPx - columnInsetPx).coerceAtLeast(0) / resources.displayMetrics.density).toInt()
+        val fit = HomeDirectPresetSlots.columns(columnWidthDp, visible.size, portrait, resources.configuration.fontScale)
         if (arranged != visible || columns != fit) {
             arrange(visible, fit)
             arranged = visible
             columns = fit
         }
-        if (!portrait && fit == visible.size) sizeWideTiles(visible, MeasureSpec.getSize(widthMeasureSpec))
+        if (!portrait && fit == visible.size) sizeWideTiles(visible, widthPx)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
@@ -273,7 +277,7 @@ internal class HomePresetGrid(
                 val spanLast = portrait && resources.configuration.screenWidthDp in 1 until 600 &&
                     fit == 2 && visible.size == 5 && entries.singleOrNull() == HomeDirectPresetSlots.LAST
                 // A sole weighted MATCH_PARENT tile has no intrinsic row height.
-                val tileHeight = if (spanLast) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
+                val tileHeight = if (entries.size == 1) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
                 entries.forEachIndexed { column, index ->
                     tile(index).standalone(true)
                     strip.addView(tile(index), LayoutParams(0, tileHeight, 1f).withStart(if (column == 0) 0 else 7))

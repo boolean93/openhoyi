@@ -71,10 +71,9 @@ internal class HomeWorkbenchChecks(private val test: Instrumentation) {
                     val root = home.requireView()
                     check((root.background as android.graphics.drawable.ColorDrawable).color == style.homePage)
                     val dials = descendants(root).filterIsInstance<BoilerTemperatureDial>()
-                    val homeConfig = activity.resources.configuration
-                    val compact = TaskLayoutPolicy.compactHome(homeConfig.screenHeightDp,
-                        homeConfig.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT)
-                    check(dials.size == if (compact) 0 else 2)
+                    check(dials.size == 2) { "Home lost a boiler dial" }
+                    val machine = checkNotNull(root.findViewWithTag<View>("product/home/machine-hero"))
+                    check(machine.isShown && machine.isClickable) { "Home lost the machine's AI entry" }
                     dials.forEach { dial ->
                         check((dial.background as android.graphics.drawable.GradientDrawable).color?.defaultColor == dial.faceFill)
                         val live = descendants(dial).filterIsInstance<TextView>().single { it.tag.toString().endsWith("/temperature") }

@@ -153,17 +153,19 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val compactType = HomePortraitBudget.compactTypography(
             resources.configuration.screenWidthDp, resources.configuration.screenHeightDp)
         val shortHome = TaskLayoutPolicy.compactHome(resources.configuration.screenHeightDp, phoneHome)
-        val shortWideHome = shortHome && resources.configuration.screenWidthDp >= 600
+        val compactLandscape = !phoneHome && (shortHome || resources.configuration.screenWidthDp < 800)
+        val spaciousHome = !phoneHome && !compactLandscape
         val anchorPhoneShortcuts = phoneHome && resources.configuration.screenWidthDp in 1 until 600
         // Redistribute the roomy landscape lead-in; keep the compact row budget
         // and portrait header unchanged. Portrait can scroll into its trailing inset.
         // Very short landscapes keep the existing one-dp inset so the entire
         // 48dp shortcut target remains reachable without compulsory scrolling.
         val shortcutBottomBreathingRoom = if (!shortHome) 8 else 0
+        val pageSide = dp(if (compactLandscape) 12 else 22)
         val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             val inset = if (shortHome) 1 else 4
-            setPadding(dp(22), dp(inset), dp(22), dp(inset + shortcutBottomBreathingRoom))
+            setPadding(pageSide, dp(inset), pageSide, dp(inset + shortcutBottomBreathingRoom))
             clipToPadding = false
             // A light card's native elevation can extend outside the final row,
             // but the ScrollView still clips to the actual app viewport.
@@ -270,30 +272,20 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val machineRow = if (!phoneHome) machineHeading.apply {
             tag = "product/home/machine-status"
         } else MachineModeHeader(host, machineHeading, machineModes)
-        val compactTopRow = if (shortWideHome) productStyle.row("product/home/compact-top").also {
-            it.gravity = android.view.Gravity.CENTER_VERTICAL
-            content.addView(it, LinearLayout.LayoutParams(-1, -2))
-        } else null
-        (compactTopRow ?: content).addView(machineRow, if (compactTopRow != null)
-            LinearLayout.LayoutParams(0, -2, 2f) else LinearLayout.LayoutParams(-1, -2))
+        content.addView(machineRow, LinearLayout.LayoutParams(-1, -2))
         machineHeading.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
-        val spaciousHome = !phoneHome && resources.configuration.screenWidthDp >= 800 && !shortHome
-        val boilerRow = MachineHomeView(host, spaciousHome, onOpenAi = {
+        val boilerRow = MachineHomeView(host, compactLandscape, onOpenAi = {
             // Navigation only: never selects a recipe or invokes a machine command.
             startActivity(Intent(host, AiChatActivity::class.java))
         }).apply { tag = "product/home/boilers" }
-        content.addView(boilerRow, LinearLayout.LayoutParams(-1, -2).apply { if(spaciousHome) topMargin=dp(8) })
+        content.addView(boilerRow, LinearLayout.LayoutParams(-1, -2).apply {
+            if (spaciousHome) topMargin = dp(8)
+        })
         fun boiler(boiler: BoilerTargetSteps.Boiler, tagName: String, change: (Boolean) -> MachineSettingChange): List<View> {
             val steam = boiler == BoilerTargetSteps.Boiler.STEAM
             val card = productStyle.column("product/home/$tagName").apply {
                 setPadding(dp(if (spaciousHome) 16 else 8), dp(if (spaciousHome) 0 else if (shortHome) 0 else 4),
                     dp(if (spaciousHome) 16 else 8), dp(if (spaciousHome) 0 else if (shortHome) 0 else 4))
-                background = productStyle.shape(productStyle.surface, true)
-                if (shortHome) {
-                    keepOwnBackdropTreatment()
-                    tintPanelForWallpaper((host.application as MobileApplication).pageBackgrounds,
-                        productStyle.shape(wallpaperTint(productStyle.surface), true))
-                }
             }
             boilerRow.addBoiler(card)
             val heading = productStyle.text(getString(if (steam) R.string.home_steam_boiler else R.string.home_brew_boiler),
@@ -333,42 +325,15 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 }
             val decrease = stepButton(-1, "−", R.string.home_boiler_target_decrease, "decrease")
             val increase = stepButton(1, "+", R.string.home_boiler_target_increase, "increase")
-            if (shortHome) {
-                // Readings and controls run side-by-side so the new 48dp switch
-                // does not consume a full extra row in short landscape windows.
-                val compact = productStyle.row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
-                val readings = productStyle.column()
-                productStyle.apply(pressure, TaskProductVisualStyle.Type(14, 400, 20))
-                productStyle.add(readings, heading)
-                productStyle.add(readings, value)
-                productStyle.add(readings, pressure)
-                compact.addView(readings, LinearLayout.LayoutParams(0, -2, 1f))
-                val targetControls = productStyle.row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
-                targetControls.addView(decrease, LinearLayout.LayoutParams(dp(48), dp(48)))
-                target.gravity = android.view.Gravity.CENTER
-                if (shortWideHome) {
-                    val controls = productStyle.column()
-                    productStyle.add(controls, target)
-                    productStyle.add(controls, targetControls)
-                    compact.addView(toggle, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
-                        marginStart = dp(6)
-                        gravity = android.view.Gravity.BOTTOM
-                    })
-                    compact.addView(controls, LinearLayout.LayoutParams(dp(96), -2).apply { marginStart = dp(6) })
-                } else {
-                    compact.addView(toggle, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
-                    targetControls.addView(target, LinearLayout.LayoutParams(0, -2, 1f))
-                }
-                targetControls.addView(increase, LinearLayout.LayoutParams(dp(48), dp(48)))
-                productStyle.add(card, compact)
-                if (!shortWideHome) productStyle.add(card, targetControls)
-            } else {
-                val dial = BoilerTemperatureDial(host, heading, value, target, pressure, toggle,
-                    steam = steam, decrease = decrease, increase = increase).apply { keepOwnBackdropTreatment() }
-                boilerDials += dial
-                card.background = null
-                card.addView(dial, LinearLayout.LayoutParams(dp(if (spaciousHome) 200 else 176), dp(if (spaciousHome) 200 else 176)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL })
-            }
+            val dial = BoilerTemperatureDial(host, heading, value, target, pressure, toggle,
+                steam = steam, decrease = decrease, increase = increase,
+                compactLandscape = compactLandscape).apply { keepOwnBackdropTreatment() }
+            boilerDials += dial
+            val initialDiameter = dp(if (spaciousHome) 200 else if (compactLandscape)
+                HomeLandscapeBudget.minimumDial(resources.configuration.fontScale) else 176)
+            card.addView(dial, LinearLayout.LayoutParams(initialDiameter, initialDiameter).apply {
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+            })
             boilerExceptions[toggle] = button(card, "") {
                 val retry = toggle.readbackRetry
                 if (retry != null) retry() else refreshBoilerSettings()
@@ -388,7 +353,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             MachineSettingChange.SteamHeating(it)
         }.let { (value, pressure, target, toggle) -> steamBoilerTemperature=value as TextView; steamBoilerPressure=pressure as TextView;
             steamBoilerTarget=target as TextView; steamBoilerToggle=toggle as HoyiSwitch }
-        HomeViewportBudget.install(root, content, boilerRow, boilerDials, phoneHome, compactType, spaciousHome)
+        HomeViewportBudget.install(root, content, boilerRow, boilerDials, phoneHome, compactType)
         // FillViewport supplies an exact height only when the natural stack fits.
         // Weighted empty space then absorbs the spare room, without moving the header.
         // For an overflowing window the spacer measures zero; all controls scroll normally.
@@ -413,7 +378,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 marginStart = -shortcutOutset; marginEnd = -shortcutOutset
             })
         }
-        directPresets = HomePresetGrid(host, productStyle, phoneHome, shortHome, onSlotClick = { slot ->
+        directPresets = HomePresetGrid(host, productStyle, phoneHome, shortHome,
+            columnInsetPx = 2 * (dp(22) - pageSide), onSlotClick = { slot ->
             if (slot == 0) MachineLeverRecipeUi.details(host) else host.openShortcut(slot)
         }, onNameLongClick = { fullName ->
             AlertDialog.Builder(host).setTitle(R.string.home_preset_full_name)

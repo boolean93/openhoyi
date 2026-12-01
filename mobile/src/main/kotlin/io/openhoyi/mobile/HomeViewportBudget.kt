@@ -7,8 +7,7 @@ import android.widget.ScrollView
 /** Exact production rebudgeting, shared with the isolated component container. No storage or actions. */
 internal object HomeViewportBudget {
     fun install(root: View, content: LinearLayout, boilerRow: MachineHomeView,
-        boilerDials: List<BoilerTemperatureDial>, phoneHome: Boolean, compactType: Boolean,
-        spaciousHome: Boolean) {
+        boilerDials: List<BoilerTemperatureDial>, phoneHome: Boolean, compactType: Boolean) {
         val resources = root.resources
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
         run {
@@ -43,7 +42,7 @@ internal object HomeViewportBudget {
                         val cardWidth=(parent.width-parent.paddingLeft-parent.paddingRight-dp(4)).coerceAtLeast(0)
                         if (cardWidth == 0) return@forEach
                         val diameter = portraitBudget?.let { minOf(dp(it.dial), boilerRow.portraitDialLimit() ?: Int.MAX_VALUE) }
-                            ?: if (spaciousHome) {
+                            ?: if (!phoneHome) {
                                 val supportingHeight = (parent.height - dial.height).coerceAtLeast(0)
                                 dp(HomeLandscapeBudget.dial(
                                     (cardWidth / resources.displayMetrics.density).toInt(),

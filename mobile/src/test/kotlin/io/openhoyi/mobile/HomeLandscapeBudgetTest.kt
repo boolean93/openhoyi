@@ -95,6 +95,16 @@ class HomeLandscapeBudgetTest {
         assertTrue(HomeLandscapeBudget.widths(320, 1.1f).stacked)
         assertTrue(TaskLayoutPolicy.compactHome(360, portrait = false))
     }
+    @Test fun phoneLandscapeFitsTheMachineAndBothReadableDialsBeforeStacking() {
+        // Width of the home content after the side rail and page padding.
+        val width = 604
+        val budget = HomeLandscapeBudget.widths(width, 1.1f, compact = true)
+        assertFalse(budget.stacked)
+        assertTrue(budget.image >= 128)
+        val boilerWidth = width - 2 * budget.outer - budget.imageGap - budget.image
+        assertTrue((boilerWidth - budget.cardGap) / 2 - 2 * budget.cardPadding - 4 >= 198)
+        assertTrue(HomeLandscapeBudget.widths(500, 1.1f, compact = true).stacked)
+    }
     @Test fun roomyWindowsKeepTheirOriginalMachineProportion() {
         val content = 1280 - TaskLayoutPolicy.RAIL_WIDTH_DP - 44
         val budget = HomeLandscapeBudget.widths(content, 1.1f)
