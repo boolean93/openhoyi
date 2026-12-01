@@ -2798,8 +2798,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     fun studioStartBlock(profile: CurveProfile): String? = if (!machineBrewSettingsAvailable)
         getString(R.string.studio_settings_stale) else studioStartGate.block(
         snapshot.settings, currentCorrectedBrewTemperature(), profile, brewPreparation)
-    /** Explicit use only. No retry on service binding, render, settings refresh or reconnect. */
-    fun useCurveForPreheat(profileId: String, expectedScaleMode: Boolean?, slot: Int): String? {
+    /** Explicit use only. A caller permit gates the positive write, never its cancellation. */
+    fun useCurveForPreheat(profileId: String, expectedScaleMode: Boolean?, slot: Int,
+        sourcePermit: (() -> Boolean)? = null): String? {
+        fun sourceValid() = sourcePermit == null || runCatching(sourcePermit).getOrDefault(false)
+        if (!sourceValid()) return getString(R.string.shortcut_start_cancelled)
         val old = autoPreheatIntent
         if (old != null && old.profileId == profileId && old.targetC == selectedCurve(profileId, slot)?.temperatureC &&
             old.slot == slot && old.requestId == brewPreparation.requestId &&
@@ -2827,7 +2830,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         autoPreheatIntent = intent
         autoPreheatInitialTemperature = actual
         val blocked = prepareBrewRequest(profileId, expectedScaleMode, slot) {
-            autoPreheatIntent === intent && intent.permitsStart(shortcutDeviceIdentity, shortcutConfigurationRevision)
+            autoPreheatIntent === intent && intent.permitsStart(shortcutDeviceIdentity, shortcutConfigurationRevision) &&
+                sourceValid()
         }
         if (blocked != null) {
             intent.invalidate()
@@ -2943,6 +2947,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         refreshSafetyNotification()
         event(ResourceMessage(R.string.service_shot_preheat_queued, profile.temperatureC.toString()), "brew_wait.requested",
             display = !v2SettingEvidence || BuildConfig.BLE_SAME_ID_QA)
+        val automatic = automaticPermit != null
         current.setBrewWait(profile.temperatureC, {
             holdsMachineWriter() && (automaticPermit?.invoke() != false) && BrewWriteDispatchPermit.allows(token,brewPreparation,profile.temperatureC,
                 BrewWriteDispatchPermit.Context(machineWriteRecovery,recoveryOwner,coffeeAddress,current.coffeeAddress,
@@ -2957,7 +2962,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     event(ResourceMessage(R.string.service_shot_preheat_written), "brew_wait.written",
                         display = !v2SettingEvidence || BuildConfig.BLE_SAME_ID_QA)
                     preheatTimeoutScheduler(BrewPreparationWatchdog.TIMEOUT_MS) timeout@{
-                        if (automaticPermit != null) {
+                        if (automatic) {
                             if (brewPreparation.isActive(token)) {
                                 leaveAutoPreheat()
                                 if (brewPreparation.timedOut(token)) {
@@ -2968,7 +2973,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                             return@timeout
                         }
                         val expiry = BrewPreparationWatchdog.expire(brewPreparation,token,{
-                            (automaticPermit?.invoke() != false) && hub === current && machineWriteRecovery.owns(recoveryOwner) &&
+                            hub === current && machineWriteRecovery.owns(recoveryOwner) &&
                                 current.coffeeAddress?.equals(coffeeAddress,ignoreCase=true)==true
                         },ResourceMessage(R.string.service_shot_cancel_original_device),::cancelBrewPreparationMessage)
                         when(expiry?.outcome) {

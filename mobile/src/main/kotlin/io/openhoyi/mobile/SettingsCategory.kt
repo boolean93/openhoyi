@@ -3,7 +3,7 @@ package io.openhoyi.mobile
 internal enum class SettingsCategory(val key: String, val sections: List<String>) {
     DEVICE("device", listOf("devices", "scale")),
     MACHINE("machine", listOf("machine", "schedule")),
-    BREWING("brewing", listOf("shortcuts", "chart", "feedback")),
+    BREWING("brewing", listOf("shortcuts", "recipe-dock", "chart", "feedback")),
     APPEARANCE("appearance", listOf("appearance")),
     AI("ai", listOf("ai")),
     MAINTENANCE("maintenance", listOf("about", "maintenance"));

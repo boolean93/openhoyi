@@ -146,6 +146,7 @@ class AppSettingsFragment : Fragment() {
             "schedule" to root.section("schedule", getString(R.string.settings_section_schedule)),
             "scale" to root.section("scale", getString(R.string.scale_title)),
             "shortcuts" to root.section("shortcuts", getString(R.string.shortcut_start_settings_title)),
+            "recipe-dock" to root.section("recipe-dock", getString(R.string.settings_category_extraction_dock)),
             "chart" to root.section("chart", getString(R.string.fixed_chart_section)),
             "appearance" to root.section("appearance", getString(R.string.settings_appearance_language)),
             "feedback" to root.section("feedback", getString(R.string.settings_section_feedback)),
@@ -238,6 +239,15 @@ class AppSettingsFragment : Fragment() {
             refreshShortcutChoice()
         }.apply { tag = "product/settings/shortcuts/retry"; visibility = View.GONE }
         root.brewingRow("shortcuts", R.string.shortcut_start_setting, R.string.settings_category_shortcut_hint, requireNotNull(shortcutToggle))
+        val dockPreference = ExtractionDockPreference(activity)
+        val dockToggle = HoyiSwitch(activity).apply {
+            isChecked = dockPreference.enabled
+            tag = "product/settings/recipe-dock/enabled"
+            visual.switch(this, 52)
+            setOnCheckedChangeListener { _, checked -> dockPreference.enabled = checked }
+        }.also { sections.getValue("recipe-dock").addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        root.brewingRow("recipe-dock", R.string.settings_category_extraction_dock,
+            R.string.settings_category_extraction_dock_hint, dockToggle)
         val chartSection = sections.getValue("chart")
         val chartPreferences = activity.getSharedPreferences(FixedChartAxes.PREFERENCES, android.content.Context.MODE_PRIVATE)
         val chartTime = visual.action(Button(activity), icon = "chevron", atEnd = true).apply {

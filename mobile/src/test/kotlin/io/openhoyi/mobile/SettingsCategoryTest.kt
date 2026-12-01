@@ -4,11 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SettingsCategoryTest {
-    @Test fun everyLegacyDeepLinkHasOneCategoryWithoutAliases() {
+    @Test fun everySectionHasOneCategoryWithoutAliases() {
         val expected = mapOf(
             "devices" to SettingsCategory.DEVICE, "scale" to SettingsCategory.DEVICE,
             "machine" to SettingsCategory.MACHINE, "schedule" to SettingsCategory.MACHINE,
-            "shortcuts" to SettingsCategory.BREWING, "chart" to SettingsCategory.BREWING, "feedback" to SettingsCategory.BREWING,
+            "shortcuts" to SettingsCategory.BREWING, "recipe-dock" to SettingsCategory.BREWING,
+            "chart" to SettingsCategory.BREWING, "feedback" to SettingsCategory.BREWING,
             "appearance" to SettingsCategory.APPEARANCE, "ai" to SettingsCategory.AI,
             "maintenance" to SettingsCategory.MAINTENANCE, "about" to SettingsCategory.MAINTENANCE)
         assertEquals(expected, SettingsCategory.entries.flatMap { category -> category.sections.map { it to category } }.toMap())

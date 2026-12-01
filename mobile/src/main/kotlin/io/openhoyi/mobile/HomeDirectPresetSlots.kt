@@ -3,7 +3,11 @@ package io.openhoyi.mobile
 /** Layout identities only. Slot zero is the per-device journal; LAST is not a brew wire slot. */
 internal object HomeDirectPresetSlots {
     const val LAST = 6
-    fun visible(hasSentRecord: Boolean): List<Int> = (if (hasSentRecord) listOf(0) else emptyList()) + PresetSlots.userFacing + LAST
+    fun visible(hasSentRecord: Boolean, includeLast: Boolean = true): List<Int> = buildList {
+        if (hasSentRecord) add(0)
+        addAll(PresetSlots.userFacing)
+        if (includeLast) add(LAST)
+    }
 
     fun columns(availableWidthDp: Int, count: Int, portrait: Boolean, fontScale: Float): Int {
         // Under constrained windows labels can reflow, preserving both font and touch size.
