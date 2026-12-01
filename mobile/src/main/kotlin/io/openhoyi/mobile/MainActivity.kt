@@ -31,6 +31,7 @@ class MainActivity : ThemedActivity() {
     private var destination = TaskDestination.BREW
     private var extractionVisible = false
     private var extractionSlot = 7
+    private var libraryPreview: ExtractionLibraryPreview? = null
     private var pendingShow = false
     private var pendingAiCurveReference: String? = null
     private var aiCurveReturnToChat = false
@@ -140,6 +141,15 @@ class MainActivity : ThemedActivity() {
         override val observeOnly get() = isAutomaticManualExtraction &&
             (service?.manualShotActive == true || service?.manualTerminalOutcome == ManualShotPresentationGate.Outcome.UNKNOWN)
         override val allowAutomaticPermissionPrompt get() = !isAutomaticManualExtraction
+        override fun hidesRetainedCup(owner: MobileService?): Boolean {
+            val preview = libraryPreview ?: return false
+            val liveOrUnresolved = owner != null && (ShotGate.active(owner.shotState) || owner.manualShotActive ||
+                owner.manualTerminalOutcome == ManualShotPresentationGate.Outcome.UNKNOWN)
+            val current = owner?.let { ExtractionLibraryPreview.Trace(it.chartTraceIdentity) }
+            if (preview.hidesRetainedCup(current, liveOrUnresolved)) return true
+            libraryPreview = null
+            return false
+        }
         override fun observeService(observer:(MobileService?)->Unit) = this@MainActivity.observeService(observer)
         override fun removeServiceObserver(observer:(MobileService?)->Unit) = this@MainActivity.removeServiceObserver(observer)
         override fun select(destination:TaskDestination) = this@MainActivity.select(destination)
@@ -193,6 +203,7 @@ class MainActivity : ThemedActivity() {
         revokeShortcutStart()
         extractionOrigin = destination
         extractionVisible = true
+        libraryPreview = null
         manualEntryId = shot
         extractionSlot = 7
         manualEntryUntouched = true
@@ -438,6 +449,12 @@ class MainActivity : ThemedActivity() {
         }
         extractionSlot = savedInstanceState?.getInt(STATE_EXTRACTION_SLOT)
             ?: intent.getIntExtra(PresetSlots.EXTRA_SLOT, 7)
+        libraryPreview = savedInstanceState?.getBundle(STATE_LIBRARY_PREVIEW)?.let { preview ->
+            val baseline = if (preview.containsKey(STATE_LIBRARY_PREVIEW_TRACE)) {
+                ExtractionLibraryPreview.Trace(preview.getString(STATE_LIBRARY_PREVIEW_TRACE))
+            } else null
+            ExtractionLibraryPreview(baseline)
+        }
         scaleSettingsReturn = savedInstanceState?.getBoolean("settingsScaleReturn") ?: false
         settingsOrigin=savedInstanceState?.getString("settingsOrigin")?.let { runCatching {TaskDestination.valueOf(it)}.getOrNull() }
         val style = TaskProductVisualStyle(this)
@@ -783,7 +800,7 @@ class MainActivity : ThemedActivity() {
     }
 
     internal fun useCurve(profileId: String, slot: Int = 7) {
-        showExtraction(slot)
+        showExtraction(slot, fromLibrary = true)
         val owner = service ?: return
         val profile = (application as MobileApplication).curves.resolve(profileId,
             owner.snapshot.scaleState == DeviceState.READY, extractionSlot) ?: return
@@ -794,7 +811,9 @@ class MainActivity : ThemedActivity() {
         service?.leaveAutoPreheat()?.let { PreheatToast.show(this, it) }
     }
 
-    fun showExtraction(slot: Int = 7) {
+    fun showExtraction(slot: Int = 7) = showExtraction(slot, fromLibrary = false)
+
+    private fun showExtraction(slot: Int, fromLibrary: Boolean) {
         revokeShortcutStart()
         val wireSlot = routeShortcut(slot) ?: return
         manualEntryId = null
@@ -804,6 +823,13 @@ class MainActivity : ThemedActivity() {
         destination = TaskDestination.BREW
         extractionSlot = wireSlot
         extractionVisible = true
+        val owner = service
+        libraryPreview = if (fromLibrary) {
+            ExtractionLibraryPreview(owner?.let { ExtractionLibraryPreview.Trace(it.chartTraceIdentity) })
+        } else null
+        if (extractionPageHost.hidesRetainedCup(owner)) {
+            (supportFragmentManager.findFragmentByTag("extraction") as? ExtractionFragment)?.clearReference()
+        }
         showCurrent()
     }
 
@@ -811,6 +837,7 @@ class MainActivity : ThemedActivity() {
         (application as MobileApplication).releaseUpdates.interruptInstallLease()
         if (supportFragmentManager.isStateSaved) { pendingShow = true; return }
         pendingShow = false
+        if (!extractionVisible) libraryPreview = null
         val chosen = if (extractionVisible) "extraction" else tag(destination)
         val transaction = supportFragmentManager.beginTransaction()
         val selected = supportFragmentManager.findFragmentByTag(chosen)
@@ -843,6 +870,11 @@ class MainActivity : ThemedActivity() {
         outState.putInt(STATE_PAGE_ID, pageId)
         outState.putBoolean(STATE_EXTRACTION, extractionVisible)
         outState.putInt(STATE_EXTRACTION_SLOT, extractionSlot)
+        libraryPreview?.let { preview ->
+            outState.putBundle(STATE_LIBRARY_PREVIEW, Bundle().apply {
+                preview.baseline?.let { putString(STATE_LIBRARY_PREVIEW_TRACE, it.id) }
+            })
+        }
         outState.putString("manualExtractionEntry", manualEntryId)
         outState.putBoolean("manualExtractionUntouched", manualEntryUntouched)
         super.onSaveInstanceState(outState)
@@ -959,5 +991,7 @@ class MainActivity : ThemedActivity() {
         private const val STATE_PAGE_ID = "task.page_id"
         private const val STATE_EXTRACTION = "task.extraction"
         private const val STATE_EXTRACTION_SLOT = "task.extraction_slot"
+        private const val STATE_LIBRARY_PREVIEW = "task.library_preview"
+        private const val STATE_LIBRARY_PREVIEW_TRACE = "traceId"
     }
 }
