@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import android.widget.ListView
 import android.widget.TextView
 
+import io.openhoyi.session.DeviceState
 import io.openhoyi.session.ExtractionState
 
 /** Exercises the rendered six-tab host, never the redirect Activities. */
@@ -83,6 +84,18 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
         step("steam-boiler", -steamDelta, brew, steam)
     }
 
+    private fun captureNavigationWindow(root: View, name: String): File {
+        val directory = File(requireNotNull(test.targetContext.getExternalFilesDir(null)), "compact-home-navigation")
+            .apply { check(mkdirs() || isDirectory) }
+        val committedFrame = NativeWindowFrameEvidence(test).committedFrame(root)
+        File(directory, "$name-frame.json").writeText(committedFrame.toString(2))
+        val screenshot = requireNotNull(test.uiAutomation.takeScreenshot())
+        try {
+            File(directory, "$name.png").outputStream().use { check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally { screenshot.recycle() }
+        return directory
+    }
+
     private fun compactHomeGeometry(host: MainPageTestHost, activeCup: Boolean, lastCurveRecorded: Boolean = false) {
         val activity = host.activity
         val real = android.graphics.Point()
@@ -110,14 +123,8 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
             }
             check(ready) { "Observed Mock use did not render the last-curve preview" }
         }
-        val directory = File(requireNotNull(test.targetContext.getExternalFilesDir(null)), "compact-home-navigation")
-            .apply { check(mkdirs() || isDirectory) }
         val fixture = if (lastCurveRecorded) "idle-last-curve" else state
-        val committedFrame = NativeWindowFrameEvidence(test).committedFrame(requireNotNull(home.view))
-        File(directory, "$fixture-frame.json").writeText(committedFrame.toString(2))
-        val screenshot = requireNotNull(test.uiAutomation.takeScreenshot())
-        try { File(directory, "$fixture.png").outputStream().use { check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
-        finally { screenshot.recycle() }
+        val directory = captureNavigationWindow(home.requireView(), fixture)
         var geometryFailure: Throwable? = null
         test.runOnMainSync { try {
             val root = requireNotNull(home.view)
@@ -758,6 +765,85 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
         test.sendStatus(0, Bundle().apply { putString("stream", "SETTINGS_IDLE_LABELS_PASSED sameValueWrites=0 contentEvents=${contentEvents.get()} globalLayouts=$layouts windowMs=1200\n") })
     }
 
+    private fun checkLibraryPreparationAfterCompletedCup(host: MainPageTestHost, service: MobileService) {
+        val activity = host.activity
+        val curves = (activity.application as MobileApplication).curves
+        val preferences = activity.getSharedPreferences("curves", android.content.Context.MODE_PRIVATE)
+        val previousSelection = preferences.getString("selected", null)
+        val completed = host.active("extraction") as ExtractionFragment
+        test.waitForIdleSync()
+        val (completedId, completedCurve, completedPoints) = BoundedInstrumentationMain.run("Finished Mock cup") {
+            check(service.shotState == ExtractionState.ENDED_OBSERVED)
+            check(host.viewField<ExtractionOverlayView>(completed, "chart").points.isNotEmpty()) {
+                "The finished Mock cup needs a displayed trace before changing curves"
+            }
+            Triple(requireNotNull(service.chartTraceIdentity), requireNotNull(service.chartCurveId),
+                service.chartPoints.toList())
+        }
+        captureNavigationWindow(completed.requireView(), "curve-library-completed-cup")
+
+        val library = host.select(TaskDestination.CURVES)
+        val libraryRoot = library.requireView()
+        val search = descendants(libraryRoot).filterIsInstance<EditText>().single()
+        val results = requireNotNull(libraryRoot.findViewWithTag<ListView>("product/curve-library/results"))
+        val originalQuery = search.text.toString()
+        try {
+            val differentCurve = "factory-v3-001"
+            check(differentCurve != completedCurve)
+            for (curveId in listOf(differentCurve, completedCurve)) {
+                host.select(TaskDestination.CURVES)
+                val chosen = requireNotNull(curves.find(curveId))
+                BoundedInstrumentationMain.run("Search the real curve library") {
+                    if (!results.isShown) check(host.viewField<Button>(library, "detailBack").performClick())
+                    search.setText(chosen.id)
+                    results.setSelection(0)
+                }
+                test.waitForIdleSync()
+                BoundedInstrumentationMain.run("Select the rendered curve row") {
+                    check(results.count == 1 && results.getItemAtPosition(0) == chosen.id)
+                    val row = requireNotNull(results.getChildAt(0))
+                    check(row.isShown && results.performItemClick(row, 0, results.adapter.getItemId(0)))
+                }
+                test.waitForIdleSync()
+                BoundedInstrumentationMain.run("Use the selected curve") {
+                    val use = requireNotNull(libraryRoot.findViewWithTag<Button>("product/curve-library/use"))
+                    check(use.isShown && use.isEnabled && use.performClick())
+                }
+                test.waitForIdleSync()
+                val preparation = host.active("extraction") as ExtractionFragment
+                BoundedInstrumentationMain.run("Verify the new preparation") {
+                    check(host.viewField<ExtractionOverlayView>(preparation, "chart").points.isEmpty()) {
+                        "Using $curveId still displays completed cup $completedId instead of preparation"
+                    }
+                    val profile = requireNotNull(curves.resolve(curveId, service.snapshot.scaleState == DeviceState.READY, 7))
+                    val name = host.viewField<TextView>(preparation, "curveSummary")
+                    val temperature = requireNotNull(preparation.requireView().findViewWithTag<TextView>(
+                        "recipe-value-${R.string.task_recipe_temperature}"))
+                    check(name.text.toString() == activity.getString(R.string.extraction_curve_summary, profile.name, "") &&
+                        temperature.contentDescription?.toString() == "${profile.temperatureC} °C") {
+                        "Preparation does not show the selected recipe name and target temperature"
+                    }
+                    check(activity.currentService === service && service.shotState == ExtractionState.ENDED_OBSERVED &&
+                        service.chartTraceIdentity == completedId && service.chartPoints == completedPoints) {
+                        "Using a library curve started a shot or changed the completed trace"
+                    }
+                }
+                if (curveId == differentCurve) {
+                    captureNavigationWindow(preparation.requireView(), "curve-library-fresh-preparation")
+                }
+            }
+        } finally {
+            BoundedInstrumentationMain.run("Restore the navigation fixture's library state") {
+                search.setText(originalQuery)
+                if (previousSelection == null) preferences.edit().remove("selected").apply()
+                else preferences.edit().putString("selected", previousSelection).apply()
+            }
+        }
+        test.sendStatus(0, Bundle().apply {
+            putString("stream", "LIBRARY_PREPARATION_AFTER_CUP_PASSED changedRecipe=true sameRecipe=true completedTracePreserved=true noStart=true\n")
+        })
+    }
+
     fun run() {
         check(BuildConfig.MOCK_MODE && test.targetContext.packageName == "io.openhoyi.mobile.mock")
         startupAndRestore(TaskDestination.BREW)
@@ -822,9 +908,12 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
                 check(curvePrefs.edit().putString("selected", "factory-v3-002").commit())
                 DirectStartChecks(test).startOnce(host, service)
                 val shotDeadline = SystemClock.elapsedRealtime() + 5000
-                while (service.shotState != ExtractionState.RUNNING && SystemClock.elapsedRealtime() < shotDeadline)
+                while ((service.shotState != ExtractionState.RUNNING || service.chartPoints.isEmpty()) &&
+                    SystemClock.elapsedRealtime() < shotDeadline)
                     SystemClock.sleep(50)
-                check(service.shotState == ExtractionState.RUNNING) { "Mock extraction did not start" }
+                check(service.shotState == ExtractionState.RUNNING && service.chartPoints.isNotEmpty()) {
+                    "Mock extraction did not produce a sample"
+                }
                 val trace = requireNotNull(service.chartTraceIdentity)
                 val points = service.chartPoints.size
                 compactHomeGeometry(host, activeCup = true)
@@ -848,6 +937,7 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
             while (ShotGate.active(service.shotState) && SystemClock.elapsedRealtime() < idleDeadline)
                 SystemClock.sleep(50)
             check(!ShotGate.active(service.shotState)) { "Mock stop did not return to idle" }
+            checkLibraryPreparationAfterCompletedCup(host, service)
             compactHomeGeometry(host, activeCup = false, lastCurveRecorded = true)
             host.select(TaskDestination.CURVES)
             check(search?.text?.toString() == "navigation-state") { "Curve filter state was lost" }

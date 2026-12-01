@@ -45,6 +45,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val next=slot.takeIf { it in 1..5 } ?: 7
         if (presetSlot != next || refresh) { presetSlot = next; if (::readiness.isInitialized) render() }
     }
+    internal fun clearReference() {
+        referenceId = null
+        if (view != null) loadReference(null, referenceCurveId)
+    }
     private var service: MobileService? = null
     private var visible = false
     private val handler = Handler(Looper.getMainLooper())
@@ -706,16 +710,21 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
 
     private fun render() {
         if (!::readiness.isInitialized) return
-        feedbackUi.update(service, visible && !taskHost.observeOnly)
         val owner = taskHost.visibleService(service)
+        val hideRetainedCup = taskHost.hidesRetainedCup(owner)
+        feedbackUi.update(service, visible && !taskHost.observeOnly && !hideRetainedCup)
         val snapshot = owner?.snapshot ?: MobileSnapshot()
         val state = owner?.shotState ?: ExtractionState.IDLE
-        val startObservation = owner?.shotStartObservation.takeIf {
-            state == ExtractionState.STARTING || state == ExtractionState.RUNNING
+        // A library preview changes presentation, never the service state used by controls.
+        val cupOwner = owner.takeUnless { hideRetainedCup }
+        val cupState = cupOwner?.shotState ?: ExtractionState.IDLE
+        val rawPoints = cupOwner?.chartPoints.orEmpty()
+        val startObservation = cupOwner?.shotStartObservation.takeIf {
+            cupState == ExtractionState.STARTING || cupState == ExtractionState.RUNNING
         }
         val now = MobileMonotonicClock.elapsedRealtime()
         val frame = LiveTelemetry.machine(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt, now)
-        val displayState = ExtractionStartObservationPresentation.displayState(state, startObservation,
+        val displayState = ExtractionStartObservationPresentation.displayState(cupState, startObservation,
             requiresStartObservation = owner?.usesAutomaticBoilerSettingsSync == true,
             legacyFlowObserved = owner?.hasObservedExtractionFlow == true)
         val statusLabel = shotLabel(displayState)
@@ -770,18 +779,19 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val sleepBusy = owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,
             SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN)
         val slotLabel = if (presetSlot == 7) "" else getString(R.string.extraction_slot_suffix, presetSlot.toString())
-        val observedCup = taskHost.observeOnly || owner?.chartPoints?.isNotEmpty() == true || active || state == ExtractionState.OUTCOME_UNKNOWN
-        val displayCurve = if (observedCup) owner?.chartCurveId?.let(library::find) else item
-        val recipe = if (observedCup) owner?.activeShotRecipe?.forTrace(owner.chartTraceIdentity)
+        val hasCupTrace = rawPoints.isNotEmpty() || active || cupState == ExtractionState.OUTCOME_UNKNOWN
+        val observedCup = taskHost.observeOnly || hasCupTrace
+        val displayCurve = if (observedCup) cupOwner?.chartCurveId?.let(library::find) else item
+        val recipe = if (observedCup) cupOwner?.activeShotRecipe?.forTrace(cupOwner.chartTraceIdentity)
             else profile?.let { ShotRecipeSnapshot.capture("preview", it) }
         val displayCurveName = recipe?.name ?: displayCurve?.name ?: getString(if (observedCup) {
-            if (owner?.chartCurveId == "manual") R.string.extraction_manual_label else R.string.profiles_missing
+            if (cupOwner?.chartCurveId == "manual") R.string.extraction_manual_label else R.string.profiles_missing
         } else R.string.extraction_unselected)
-        val elapsed = owner?.extractionElapsedSeconds(now)
+        val elapsed = cupOwner?.extractionElapsedSeconds(now)
         val elapsedText = elapsed?.let { String.format(Locale.ROOT, "%02d:%02d", it / 60, it % 60) } ?: "—"
         curveSummary.show(getString(R.string.extraction_curve_summary, displayCurveName,
             if (observedCup) "" else slotLabel))
-        val cupNotes = if (observedCup) owner?.chartTraceIdentity?.let {
+        val cupNotes = if (observedCup) cupOwner?.chartTraceIdentity?.let {
             (application as MobileApplication).journalResult.getOrNull()?.find(it)?.notes
         } else null
         recipeSummary.present(linkedMapOf(
@@ -793,7 +803,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             R.string.task_recipe_dose to cupNotes?.doseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
         ))
         deviceSummary.show(getString(R.string.extraction_device_summary, DeviceStatusText.connectionLabel(host, snapshot.coffeeState), DeviceStatusText.connectionLabel(host, snapshot.scaleState)))
-        val manualOutcome = owner?.manualTerminalOutcome
+        val manualOutcome = cupOwner?.manualTerminalOutcome
         val shownShotLabel = when {
             owner?.manualShotActive == true -> getString(R.string.extraction_manual_label)
             manualOutcome == ManualShotPresentationGate.Outcome.ENDED -> shotLabel(ExtractionState.ENDED_OBSERVED)
@@ -802,7 +812,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             owner?.scalePreflight == true -> getString(R.string.extraction_preflight_label)
             else -> statusLabel
         }
-        val stopSuffix = owner?.stopReason?.takeUnless { owner.chartCurveId == "manual" }
+        val stopSuffix = cupOwner?.stopReason?.takeUnless { cupOwner.chartCurveId == "manual" }
             ?.let { getString(R.string.extraction_stop_reason_suffix, stopLabel(it)) }.orEmpty()
         shotSummary.show(getString(R.string.extraction_shot_summary, shownShotLabel, stopSuffix))
         val guidance = when {
@@ -814,12 +824,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             startObservation == io.openhoyi.session.ShotStartObservation.NOT_CONFIRMED -> getString(R.string.extraction_start_no_observation_guidance)
             displayState == ExtractionState.STARTING -> getString(R.string.extraction_starting_guidance)
             displayState == ExtractionState.RUNNING -> getString(R.string.extraction_running_guidance)
-            state == ExtractionState.STOP_REQUESTED -> getString(R.string.extraction_stopping_guidance)
-            state == ExtractionState.OUTCOME_UNKNOWN -> getString(R.string.extraction_unknown_guidance)
-            state == ExtractionState.ENDED_OBSERVED -> getString(R.string.extraction_ended_guidance)
+            cupState == ExtractionState.STOP_REQUESTED -> getString(R.string.extraction_stopping_guidance)
+            cupState == ExtractionState.OUTCOME_UNKNOWN -> getString(R.string.extraction_unknown_guidance)
+            cupState == ExtractionState.ENDED_OBSERVED -> getString(R.string.extraction_ended_guidance)
             else -> attention ?: readinessBlock ?: studioReadinessBlock ?: getString(R.string.extraction_ready_guidance)
         }
-        val reviewId = owner?.chartTraceIdentity?.takeIf { observedCup && !active && owner.manualShotActive != true }
+        val reviewId = cupOwner?.chartTraceIdentity?.takeIf { observedCup && !active && !cupOwner.manualShotActive }
         if (reviewId != automaticReviewId) {
             automaticReviewDialog?.dismiss()
             automaticReviewDialog = null
@@ -834,8 +844,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val inlineGuidance = owner?.manualShotActive != true && owner?.scalePreflight != true &&
             unknownAdvice.isEmpty() && attention == null &&
             preparation == BrewPreparation.State.IDLE && !sleepBusy &&
-            (displayState == ExtractionState.RUNNING || state == ExtractionState.ENDED_OBSERVED ||
-                state == ExtractionState.IDLE && readinessBlock == null && studioReadinessBlock == null)
+            (displayState == ExtractionState.RUNNING || cupState == ExtractionState.ENDED_OBSERVED ||
+                cupState == ExtractionState.IDLE && readinessBlock == null && studioReadinessBlock == null)
         compactIdentity.show(displayCurveName)
         compactIdentity.contentDescription = displayCurveName
         compactClock.show(shownShotLabel)
@@ -855,13 +865,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val outcomeUnknown = manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN ||
             displayState == ExtractionState.OUTCOME_UNKNOWN
         readiness.setTextColor(getColor(if (outcomeUnknown ||
-            (state == ExtractionState.IDLE && (readinessBlock != null || studioReadinessBlock != null)))
+            (cupState == ExtractionState.IDLE && (readinessBlock != null || studioReadinessBlock != null)))
             R.color.mobile_danger else R.color.mobile_text))
         chooseCurve.visibility = if (!taskHost.observeOnly && presetSlot == 7 && (item == null || profile == null || !library.canStart(item)) &&
             !ShotGate.active(state) && owner?.manualShotActive != true) View.VISIBLE else View.GONE
         chooseCurve.show(if (item == null) getString(R.string.extraction_choose_curve) else getString(R.string.home_curve_replace))
         readiness.setTextColor(if (outcomeUnknown) visual.warningInk
-            else if (state == ExtractionState.IDLE && (readinessBlock != null || studioReadinessBlock != null)) visual.stop else style.ink)
+            else if (cupState == ExtractionState.IDLE && (readinessBlock != null || studioReadinessBlock != null)) visual.stop else style.ink)
         readiness.background = if (outcomeUnknown) android.graphics.drawable.GradientDrawable().apply {
             setColor(visual.warningSurface); setStroke(dp(1), visual.warningBorder); cornerRadius = dp(12).toFloat()
         } else null
@@ -905,7 +915,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             is IdleTelemetry -> String.format(Locale.ROOT, "%.1f", frame.brewPressureTenthsBar / 10.0)
             else -> "—"
         }))
-        scaleReadout.present(owner?.extractionScaleValue(now)
+        scaleReadout.present(cupOwner?.extractionScaleValue(now)
             ?: ExtractionScaleReadout.live(snapshot.scaleObservation, snapshot.scaleState, now))
         val scale = LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now)?.hundredthsGram
         chart.unavailableLiveMetrics = buildSet {
@@ -916,13 +926,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         // Connected but stale scales stay explicitly unknown; no cup/tare evidence is inferred.
         val scaleQuantity = scale != null || snapshot.scaleState == DeviceState.READY
         quantityLabel.show(getString(if (scaleQuantity) R.string.task_extraction_scale else R.string.task_extraction_water))
-        val water = (frame as? ExtractionTelemetry)?.takeUnless { it.brewWait }?.totalWaterTenthsMl
+        val water = (frame as? ExtractionTelemetry)?.takeUnless { it.brewWait || hideRetainedCup }?.totalWaterTenthsMl
         val waterText = "${water?.let { String.format(Locale.ROOT, "%.1f", it / 10.0) } ?: "—"} ml"
         weightValue.show(if (scaleQuantity) "${scale?.let(::number) ?: "—"} g" else waterText)
         waterValue.show(getString(R.string.task_extraction_water) + " " + waterText)
         (waterValue.parent.parent as View).visibility = if (scaleQuantity) View.VISIBLE else View.GONE
         val cupFlow = if (scale != null && frame is ExtractionTelemetry && !frame.brewWait)
-            CupFlowProjection.values(owner?.chartPoints.orEmpty()).lastOrNull() else null
+            CupFlowProjection.values(rawPoints).lastOrNull() else null
         flowValue.show(getString(R.string.task_extraction_flow,
             cupFlow?.let { String.format(Locale.ROOT, "%.1f", it) } ?: "—"))
         val rawTemperature = when (frame) {
@@ -932,7 +942,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         temperatureValue.show(getString(R.string.task_extraction_temperature, rawTemperature))
         live.show(getString(R.string.extraction_live_temperature, rawTemperature))
-        val target = if (state != ExtractionState.IDLE) owner?.activeShotTargetHundredthsGram
+        val target = if (cupState != ExtractionState.IDLE) cupOwner?.activeShotTargetHundredthsGram
             else profile?.targetHundredthsGram
         // Keep detailed target/stop guidance available in Overview, not below the action.
         weightTarget.visibility = View.GONE
@@ -940,25 +950,24 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             val progress = getString(R.string.extraction_weight_progress, scale?.let(::number) ?: "—", number(target))
             val advice = when {
                 owner?.scalePreflight == true -> getString(R.string.extraction_preflight_weight_advice)
-                owner?.stopReason == StopReason.TARGET_WEIGHT.name -> getString(R.string.extraction_target_stop_advice)
-                owner?.stopReason == StopReason.MANUAL.name -> getString(R.string.extraction_manual_stop_advice)
-                owner?.stopReason == StopReason.SCALE_UNAVAILABLE.name -> getString(R.string.extraction_scale_stop_advice)
+                cupOwner?.stopReason == StopReason.TARGET_WEIGHT.name -> getString(R.string.extraction_target_stop_advice)
+                cupOwner?.stopReason == StopReason.MANUAL.name -> getString(R.string.extraction_manual_stop_advice)
+                cupOwner?.stopReason == StopReason.SCALE_UNAVAILABLE.name -> getString(R.string.extraction_scale_stop_advice)
                 displayState == ExtractionState.RUNNING -> getString(R.string.extraction_auto_stop_advice)
                 state == ExtractionState.STOP_REQUESTED -> getString(R.string.extraction_pending_stop_advice)
                 else -> getString(R.string.extraction_weight_control_advice)
             }
             "$progress\n$advice"
         } else if (target == 0 && profile != null) getString(R.string.extraction_no_weight_advice) else "")
-        chart.traceIdentity = owner?.manualChartIdentity ?: owner?.chartTraceIdentity
+        chart.traceIdentity = cupOwner?.manualChartIdentity ?: cupOwner?.chartTraceIdentity
         // The selected recipe defines the final Y scale; manual/unknown cups keep the margin policy.
-        chart.expectedRanges = if (taskHost.observeOnly || owner?.manualShotActive == true || owner?.chartCurveId == "manual")
+        chart.expectedRanges = if (taskHost.observeOnly || cupOwner?.manualShotActive == true || cupOwner?.chartCurveId == "manual")
             emptyMap() else ChartAxisSeed.from(profile)
-        val rawPoints=owner?.chartPoints ?: emptyList()
         val points = ExtractionReference.align(rawPoints).points
         if (chart.points != points) chart.points = points
-        val plottedItem=if(rawPoints.isNotEmpty() || active || state == ExtractionState.OUTCOME_UNKNOWN) owner?.chartCurveId?.let(library::find) else item
+        val plottedItem = if (hasCupTrace) displayCurve else item
         traceCurve.show(if(rawPoints.isNotEmpty()) getString(R.string.reference_trace_curve,
-            plottedItem?.name ?: getString(if(owner?.chartCurveId=="manual") R.string.extraction_manual_label
+            plottedItem?.name ?: getString(if(cupOwner?.chartCurveId=="manual") R.string.extraction_manual_label
                 else R.string.profiles_missing)) else "")
         val referenceCurve = plottedItem?.id?.takeIf { owner?.manualShotActive != true }
         referenceChoice.isEnabled = referenceCurve != null
@@ -1014,7 +1023,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         start.visibility = if (showStart && attention == null) View.VISIBLE else View.GONE
         protectedStart.visibility = if (showStart && attention != null) View.VISIBLE else View.GONE
         // Same resolved profile/slot as startSelectedCurve(); observed records never select a recipe.
-        pendingRecipeLabel.bind(PendingRecipePresentation.name(observedCup, owner?.chartCurveId,
+        pendingRecipeLabel.bind(PendingRecipePresentation.name(observedCup, cupOwner?.chartCurveId,
             profile?.id, profile?.name, profile?.let(library::validated) == true,
             startVisible = !stopAction.visible && !observeOnly))
         stop.show(if (owner?.scalePreflight == true) getString(R.string.home_start_cancel) else getString(stopAction.labelResource))
@@ -1053,7 +1062,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }.filter { it.detail.isNotBlank() }.distinctBy { it.detail }
         presentStatusNotices(notices)
         listOf(readiness,preparationStatus,notificationStatus,alarmStatus).forEach { it.visibility=View.GONE }
-        val feedback=if(visible && owner?.running==true) statusTransitions.observe(state,notices.map { it.signal }) else ExtractionStatusPresentation.Transitions.Feedback(false,false)
+        val feedback=if(visible && owner?.running==true) statusTransitions.observe(cupState,notices.map { it.signal }) else ExtractionStatusPresentation.Transitions.Feedback(false,false)
         if(visible && feedback.announceCritical) chartToolsButton.announceForAccessibility(statusSummary())
         if(visible && feedback.completed) toast(getString(R.string.extraction_ended_guidance))
         syncToolsMenu()
