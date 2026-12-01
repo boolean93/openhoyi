@@ -22,13 +22,13 @@ internal class ExtractionRecipeDock(
     private var cards = emptyList<SlotCard>()
     private var activeSlot: Int? = null
     private var slotsEnabled = false
-    private var lever: ExtractionDockLever? = null
     private var session: LiveShortcutSession<MobileService>? = null
     private val portrait = context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
     val grid = HomePresetGrid(context, style, portrait,
         TaskLayoutPolicy.compactHome(context.resources.configuration.screenHeightDp, portrait),
         tagPrefix = "product/extraction/dock",
+        includeLever = false,
         onSlotClick = ::openSlot, onNameLongClick = showFullName,
     ).apply { tag = "product/extraction/preset-dock" }
 
@@ -54,13 +54,6 @@ internal class ExtractionRecipeDock(
             slotVersion = version
         }
 
-        val currentLever = host.extractionDockLever()
-        if (currentLever != lever) {
-            grid.showSlots(currentLever != null)
-            binding.bindLever(grid.visuals.first(), currentLever?.record, currentLever?.attempt)
-            lever = currentLever
-        }
-
         session = host.liveShortcutSession(fragment)
         val enabled = session != null
         val nextActiveSlot = selectedId?.let { id ->
@@ -79,11 +72,7 @@ internal class ExtractionRecipeDock(
     }
 
     private fun openSlot(slot: Int) {
-        if (!grid.isShown) return
-        if (slot == 0) {
-            lever?.let { host.openExtractionDockLever(fragment, it) }
-            return
-        }
+        if (!grid.isShown || slot == 0) return
         val shownSession = session ?: return
         val shownCard = cards.firstOrNull { it.choice.slot == slot } ?: return
         host.openExtractionDockSlot(fragment, shownSession, shownCard.choice)

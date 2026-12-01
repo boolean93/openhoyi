@@ -147,6 +147,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(4), dp(10), dp(4))
+            clipToPadding = false
         }
         pageBody = content
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))

@@ -29,7 +29,12 @@ internal class TaskExtractionWorkspace(context: Context, private val visual: Ext
 
     init {
         tag = "task-workspace"
-        if (visual != null) { primaryBody.tag = "product/extraction/main"; secondaryBody.tag = "product/extraction/support" }
+        if (visual != null) {
+            primaryBody.tag = "product/extraction/main"
+            secondaryBody.tag = "product/extraction/support"
+            clipChildren = false
+            clipToPadding = false
+        }
         if(portraitChart) {
             primaryBody.setPadding(0,0,0,(8*resources.displayMetrics.density).toInt())
             chartScroll.addView(primaryBody,android.widget.FrameLayout.LayoutParams(-1,-2))
@@ -47,7 +52,8 @@ internal class TaskExtractionWorkspace(context: Context, private val visual: Ext
         presetDock = view
         this.minimumChartHeight = minimumChartHeight
         view.visibility = View.GONE
-        addView(view, LayoutParams(-1, -2))
+        val gap = ((if (portraitChart) 8 else 10) * resources.displayMetrics.density).toInt()
+        addView(view, LayoutParams(-1, -2).apply { topMargin = gap })
     }
 
     private fun measurePresetDock(width: Int, chartBudget: Int): Int {
@@ -61,13 +67,16 @@ internal class TaskExtractionWorkspace(context: Context, private val visual: Ext
             dock.visibility = View.GONE
             return 0
         }
-        // Budget the grid at its actual wrapped height, outside the original action footer.
+        // Budget the grid and its top gap outside the original action footer.
         // If it does not fit, the page keeps the entire original height.
         dock.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        val fits = dock.measuredHeight > 0 && dock.measuredHeight <= chartBudget - minimum
+        val margins = dock.layoutParams as? MarginLayoutParams
+        val verticalMargins = (margins?.topMargin ?: 0) + (margins?.bottomMargin ?: 0)
+        val totalHeight = dock.measuredHeight + verticalMargins
+        val fits = dock.measuredHeight > 0 && totalHeight <= chartBudget - minimum
         dock.visibility = if (fits) View.VISIBLE else View.GONE
-        return if (fits) dock.measuredHeight else 0
+        return if (fits) totalHeight else 0
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
