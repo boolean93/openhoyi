@@ -3,8 +3,8 @@ package io.openhoyi.mobile
 /** Layout identities only. Slot zero is the per-device journal; LAST is not a brew wire slot. */
 internal object HomeDirectPresetSlots {
     const val LAST = 6
-    fun visible(hasSentRecord: Boolean, includeLast: Boolean = true): List<Int> = buildList {
-        if (hasSentRecord) add(0)
+    fun visible(hasSentRecord: Boolean, includeLever: Boolean = true, includeLast: Boolean = true): List<Int> = buildList {
+        if (hasSentRecord && includeLever) add(0)
         addAll(PresetSlots.userFacing)
         if (includeLast) add(LAST)
     }

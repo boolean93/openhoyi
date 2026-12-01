@@ -28,6 +28,7 @@ internal class HomePresetGrid(
     private val short: Boolean,
     private val columnInsetPx: Int = 0,
     private val tagPrefix: String = "product/home",
+    private val includeLever: Boolean = true,
     private val onSlotClick: (Int) -> Unit,
     private val onNameLongClick: ((String) -> Unit)? = null,
     onLastClick: (() -> Unit)? = null,
@@ -81,8 +82,9 @@ internal class HomePresetGrid(
     }
 
     fun showSlots(lever: Boolean) {
-        if (hasLever == lever) return
-        hasLever = lever
+        val next = lever && includeLever
+        if (hasLever == next) return
+        hasLever = next
         requestLayout()
     }
 
@@ -198,7 +200,7 @@ internal class HomePresetGrid(
     private fun tile(slot: Int) = if (slot == HomeDirectPresetSlots.LAST) requireNotNull(previous) else slots[slot]
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val visible = HomeDirectPresetSlots.visible(hasLever, includeLast = previous != null)
+        val visible = HomeDirectPresetSlots.visible(hasLever, includeLever = includeLever, includeLast = previous != null)
         val widthPx = MeasureSpec.getSize(widthMeasureSpec)
         // Keep the established column breakpoints when the page reduces its side
         // padding; tiles and previews still get the full width after picking a layout.

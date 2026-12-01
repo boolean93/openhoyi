@@ -267,6 +267,12 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                 }
                 main {
                     val originalView = fragment.requireView()
+                    val actions = originalView.findViewWithTag<View>("product/extraction/actions")
+                    val dockPos = IntArray(2).also(dock()::getLocationOnScreen)
+                    val actionsPos = IntArray(2).also(actions::getLocationOnScreen)
+                    check(dock().findViewWithTag<View>("product/extraction/dock/direct-preset/0") == null)
+                    check(dock().findViewWithTag<View>("product/extraction/dock/last-curve") == null)
+                    check(dockPos[1] - (actionsPos[1] + actions.height) >= HoyiUi.dp(host, 8))
                     val chart = page.viewField<ExtractionOverlayView>(fragment, "chart")
                     val points = chart.points.toList()
                     val ranges = chart.expectedRanges.toMap()
