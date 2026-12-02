@@ -236,6 +236,43 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                     owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot && dock().isShown
                 }
 
+                // Tapping a Dock slot after a finished cup when temperature is not ready (or without
+                // starting) clears the retained curve into a fresh preparation view while keeping history.
+                main {
+                    val chart = page.viewField<ExtractionOverlayView>(fragment, "chart")
+                    val retainedPoints = owner.chartPoints.toList()
+                    check(chart.points.isNotEmpty() && chart.traceIdentity == ownedShot) {
+                        "Completed cup must display its own curve before choosing another slot"
+                    }
+                    val runtime = checkNotNull(mock)
+                    val settings = checkNotNull(originalSettings)
+                    settingsField.set(runtime, settings.copy(flags = settings.flags or 0x04))
+                    tempField.setInt(runtime, 7500)
+                    refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
+                    direct(true)
+                    check(dockSlot(4)?.performClick() == true)
+                    ownsPreparation = owner.brewPreparationState != BrewPreparation.State.IDLE
+                    val chosenName = checkNotNull(app.curves.find("factory-v3-002")).name
+                    check(owner.brewPreparationState == BrewPreparation.State.WAITING_TEMP) {
+                        "Cold Studio Dock tap after a cup did not begin preheat"
+                    }
+                    check(chart.points.isEmpty() && chart.traceIdentity == null) {
+                        "Cold Dock tap left the previous cup's residual curve on screen"
+                    }
+                    check(identity().contains(chosenName))
+                    check(!fragment.requireView().findViewWithTag<View>("product/extraction/pending-recipe").isShown)
+                    check(owner.shotState == ExtractionState.ENDED_OBSERVED &&
+                        owner.chartTraceIdentity == ownedShot && owner.chartPoints == retainedPoints) {
+                        "Clearing the displayed residual curve mutated the completed service trace"
+                    }
+                    owner.leaveAutoPreheat()
+                    ownsPreparation = false
+                    // Re-selecting the same recipe with one-tap off also stays on the clean preparation view.
+                    direct(false)
+                    check(dockSlot(1)?.performClick() == true)
+                    check(chart.points.isEmpty() && chart.traceIdentity == null && identity().contains(draft.name))
+                }
+
                 // Cafe mode + one-tap ON: starts immediately regardless of cold or hot temperature.
                 main {
                     val runtime = checkNotNull(mock)

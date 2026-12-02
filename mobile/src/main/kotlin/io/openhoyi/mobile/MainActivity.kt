@@ -744,8 +744,19 @@ class MainActivity : ThemedActivity() {
             return false
         }
         extractionSlot = route.wireSlot
+        beginRecipePreparation(fragment)
         fragment.setPresetSlot(extractionSlot, refresh = true)
         return true
+    }
+
+    private fun beginRecipePreparation(
+        fragment: ExtractionFragment? = supportFragmentManager.findFragmentByTag("extraction") as? ExtractionFragment,
+    ) {
+        val owner = service
+        libraryPreview = ExtractionLibraryPreview(owner?.let { ExtractionLibraryPreview.Trace(it.chartTraceIdentity) })
+        if (extractionPageHost.hidesRetainedCup(owner)) {
+            fragment?.clearReference()
+        }
     }
 
     private fun launchHomeCurve(sourceSlot: Int, route: PresetSlots.Route.Ready, sourceValid: () -> Boolean) =
@@ -771,14 +782,20 @@ class MainActivity : ThemedActivity() {
             owner.brewPreparationTargetC == expected.temperatureC &&
             extractionSlot == route.wireSlot &&
             (route.wireSlot != 7 || getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null) == route.curveId)
-        if (entry is ShortcutEntry.Live && alreadyPreparingThisRecipe) return
+        if (entry is ShortcutEntry.Live && alreadyPreparingThisRecipe) {
+            if (!extractionPageHost.hidesRetainedCup(owner)) {
+                beginRecipePreparation(entry.fragment)
+                entry.fragment.setPresetSlot(extractionSlot, refresh = true)
+            }
+            return
+        }
         val hadReadyPreparation = owner != null && expected != null &&
             owner.brewPreparationState == BrewPreparation.State.READY &&
             owner.brewPreparationProfileId == expected.id &&
             owner.brewPreparationTargetC == expected.temperatureC
         val fragment = when (entry) {
             is ShortcutEntry.Home -> {
-                showExtraction(entry.sourceSlot)
+                showExtraction(entry.sourceSlot, freshPreparation = true)
                 supportFragmentManager.primaryNavigationFragment as? ExtractionFragment ?: return
             }
             is ShortcutEntry.Live -> {
@@ -846,7 +863,7 @@ class MainActivity : ThemedActivity() {
     }
 
     internal fun useCurve(profileId: String, slot: Int = 7) {
-        showExtraction(slot, fromLibrary = true)
+        showExtraction(slot, freshPreparation = true)
         val owner = service ?: return
         val profile = (application as MobileApplication).curves.resolve(profileId,
             owner.snapshot.scaleState == DeviceState.READY, extractionSlot) ?: return
@@ -857,9 +874,9 @@ class MainActivity : ThemedActivity() {
         service?.leaveAutoPreheat()?.let { PreheatToast.show(this, it) }
     }
 
-    fun showExtraction(slot: Int = 7) = showExtraction(slot, fromLibrary = false)
+    fun showExtraction(slot: Int = 7) = showExtraction(slot, freshPreparation = false)
 
-    private fun showExtraction(slot: Int, fromLibrary: Boolean) {
+    private fun showExtraction(slot: Int, freshPreparation: Boolean) {
         revokeShortcutStart()
         val wireSlot = routeShortcut(slot) ?: return
         manualEntryId = null
@@ -869,13 +886,7 @@ class MainActivity : ThemedActivity() {
         destination = TaskDestination.BREW
         extractionSlot = wireSlot
         extractionVisible = true
-        val owner = service
-        libraryPreview = if (fromLibrary) {
-            ExtractionLibraryPreview(owner?.let { ExtractionLibraryPreview.Trace(it.chartTraceIdentity) })
-        } else null
-        if (extractionPageHost.hidesRetainedCup(owner)) {
-            (supportFragmentManager.findFragmentByTag("extraction") as? ExtractionFragment)?.clearReference()
-        }
+        if (freshPreparation) beginRecipePreparation() else libraryPreview = null
         showCurrent()
     }
 
