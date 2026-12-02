@@ -1064,7 +1064,10 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
         val saved=scroll.scrollY;check(saved==0) {"M5 fresh initial History preview must not start pre-scrolled"}
         val nativeBefore=scope.journal.exportJson();val reached=JSONArray()
         val review = requireNotNull(scroll.findViewWithTag<View>("product/history/personal-review"))
-        val reviewAction = historyMainValue { requireHistoryShotActionGroup(activity, scroll).last() }
+        val reviewAction = historyMainValue {
+            requireHistoryShotActionGroup(activity, scroll)
+            requireNotNull(scroll.findViewWithTag<Button>("product/history/review"))
+        }
         val expectedFields = listOfNotNull(
             sourceNotes.taste.takeIf(String::isNotBlank)?.let { "taste" to (R.string.journal_taste to it) },
             sourceNotes.nextAdjustment.takeIf(String::isNotBlank)?.let { "next" to (R.string.journal_next to it) },
@@ -1073,7 +1076,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
             activity.getString(R.string.journal_field_value, activity.getString(field.first), field.second)
         }
         val hasNotes = expectedSummaries.isNotEmpty()
-        val expectedAction = activity.getString(if (hasNotes) R.string.history_preview_edit_review_description else R.string.journal_review)
+        val expectedAction = activity.getString(R.string.history_preview_edit_review)
         val notes = historyMainValue {
             val summary = visibleTextViews(review)
             check(summary.none { it is Button } && reviewAction.text.toString() == expectedAction)
@@ -1789,10 +1792,9 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
         val controls=JSONArray()
         try {
             main {
-                val action = requireHistoryShotActionGroup(activity, root(activity)).last()
-                val hasNotes = fields.any { (_, value) -> !value.isNullOrBlank() }
-                check(action.text.toString() == activity.getString(if (hasNotes)
-                    R.string.history_preview_edit_review_description else R.string.journal_review))
+                requireHistoryShotActionGroup(activity, root(activity))
+                val action = requireNotNull(root(activity).findViewWithTag<Button>("product/history/review"))
+                check(action.text.toString() == activity.getString(R.string.history_preview_edit_review))
             }
             check(root(activity).findViewWithTag<Button>("product/history/details") != null)
             val actionButtons=listOf("review","details","compare","ai-review").map { action ->
@@ -3199,7 +3201,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
         await("selected non-latest curve loaded") {chart.points==samples}
         val capture=frames.screenshot(activity,content,File(directory,"window.png")) {
             val actions = requireHistoryShotActionGroup(activity, previewHeader)
-            val personalReviewBounds = historyVisibility(actions.last())
+            val personalReviewBounds = historyVisibility(requireNotNull(previewHeader.findViewWithTag<Button>("product/history/review")))
             val reviewBounds=historyVisibility(review)
             val compareBounds=historyVisibility(compare)
             val moreBounds=historyVisibility(more)

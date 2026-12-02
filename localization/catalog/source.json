@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "0ab959688cf7a97907a09def37ad05b48e34ea17afb3d1602e74fa9f771bf81f",
+  "sha256": "76dbc845e45ae0c5a733ffbf9b01bda4410619e2729de7d16deaaa2c10d3d94f",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
@@ -1091,7 +1091,7 @@
     "extraction_shortcuts_unavailable_name": "%1$s（不可用）",
     "extraction_shortcuts_choice": "%1$s · %2$s",
     "extraction_shortcuts_busy": "正在萃取或准备，请结束后再切换快捷槽位。",
-    "shot_print_entry": "打印曲线",
+    "shot_print_entry": "打印",
     "shot_print_title": "曲线打印",
     "shot_print_preview_desc": "热敏出杯曲线小票预览",
     "shot_print_format_heading": "票面设置",

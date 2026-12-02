@@ -4,13 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HistoryActionsBudgetTest {
-    @Test fun widestLabelDeterminesAllThreeEqualSlots() {
-        val measuredFullLabels = listOf(260, 220, 400)
-        val required = historyActionsNaturalWidth(measuredFullLabels, 20)
-        assertEquals(1240, required)
-        assertFalse(required <= 1239)
-        assertTrue(required <= 1240)
-        assertTrue(required <= 1560)
+    @Test fun compactInlineRowSumsEachActionNaturalWidthAndGaps() {
+        val measuredLabels = listOf(226, 252, 180, 180)
+        val required = historyActionsNaturalWidth(measuredLabels, 18)
+        assertEquals(892, required)
+        assertFalse(required <= 891)
+        assertTrue(required <= 892)
+        assertTrue(required <= 1384)
     }
     @Test fun longNarrowLabelsKeepVerticalFallbackAndRtlDoesNotChangeBudget() {
         val longLabels = listOf(420, 260, 640)

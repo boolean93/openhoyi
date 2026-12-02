@@ -10,7 +10,7 @@
   - 新增 `ShotReceiptRenderer.kt`：203dpi 热敏黑白画布渲染器与自适应比例预览控件 `ShotReceiptPreviewView`（针对门店 58mm/80mm 热敏实测放大票面字号，正文与刻度采用 400 字重、标题控制在 500 字重避免热敏晕墨发黑）。
   - 新增 `ShotPrintTransport.kt`：经典蓝牙 SPP 热敏打印机枚举与发送、`PrintManager` 矢量 PDF 文档适配器、`MediaStore`/SAF 小票 PNG 分享导出。
   - 新增 `ShotPrintActivity.kt`：复用 `TaskWorkspaceLayout` 与 `PageBackdrop` 的双栏/竖屏自适应打印工作台（左栏内嵌票纸衬框保留背景留白，右栏置顶打印与分享主次操作并精简票面设置），注册到 `mobile/src/main/AndroidManifest.xml`。
-  - 更新 `HomeVisualIcon.kt`、`HistoryDetailContent.kt` 及中英文资源目录：历史预览保持曲线卡头纯净并通过右上角更多菜单提供「打印曲线」，萃取详情页在底部读数右侧辅助栏并列提供「打印曲线」，并补充针对性单测。
+  - 更新 `HomeVisualIcon.kt`、`HistoryDetailContent.kt` 及中英文资源目录：将历史操作栏的复盘与打印按钮精简为两字（「编辑」「打印」），统一外置于历史预览与独立萃取详情页顶部操作栏，并补充针对性单测。
 - 推送与合并：检查工作树 → 本地全量验证（`scripts/verify-pr-checks full` 及针对性单测）→ 平板标准 Mock 真机深浅色与照片背景截图取证 → 用户确认后推送 `feature/shot-curve-print` 并通过 `./scripts/create-pr` 创建 PR 合入 `develop`。
 - 验证证据：本地运行 `EscPosThermalEncoderTest`、`ShotPrintReceiptTest`、本地化校验、Lint 与 APK 编译校验；在已连接平板（`io.openhoyi.mobile.mock`）验证历史预览入口、萃取详情入口、80mm/58mm 票面切换、门店署名、深浅色与照片背景留白可读性及导出样张。
 - 协议与设备风险：完全不触碰咖啡机与蓝牙电子秤的 BLE GATT 协议、连接门禁、写入队列、停机逻辑或未知记录恢复规则。热敏打印仅在用户主动点击「蓝牙热敏打印」时通过一次性经典蓝牙 RFCOMM（SPP UUID `00001101-0000-1000-8000-00805F9B34FB`）短连接发送 ESC/POS 光栅流，发送失败如实提示，不将未完成的套接字写入视为出纸成功。

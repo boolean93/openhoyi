@@ -986,7 +986,7 @@
     <string name="shot_print_bt_permission_needed">"Nearby devices Bluetooth permission is required to connect to a thermal printer"</string>
     <string name="shot_print_bt_unavailable">"Bluetooth printing is unavailable on this device"</string>
     <string name="shot_print_clear_signature">"Clear"</string>
-    <string name="shot_print_entry">"Print Curve"</string>
+    <string name="shot_print_entry">"Print"</string>
     <string name="shot_print_field_coverage">"Sampled"</string>
     <string name="shot_print_field_dose">"Dose"</string>
     <string name="shot_print_field_duration">"Time"</string>

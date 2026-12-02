@@ -304,28 +304,13 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
         plot.metricCells.sumOf { it.inlineNaturalWidth() } + style.dp(24) * (plot.metricCells.size - 1)
     }.apply { tag = "product/history/summary-actions" }
     footer.addView(summary)
-    val footerUtilities = HistoryFooterUtilities(this, style.dp(8)).apply {
-        tag = "product/history/footer-utilities"
-        addView(style.button(Button(this@renderProductHistoryDetail), outline = true).apply {
-            setText(R.string.shot_print_entry)
-            tag = "product/history/print"
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            HomeVisualIcon.buttonIcon(this, "print")
-            protectRoundedBackdropContent(style.surface, style.dp(12))
-            setOnClickListener { startActivity(ShotPrintActivity.intent(this@renderProductHistoryDetail, entry.id)) }
-        }, LinearLayout.LayoutParams(-2, -2))
-        addView(style.button(Button(this@renderProductHistoryDetail), outline = true).apply {
-            text = getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title)
-            tag = "product/history/details"
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            HomeVisualIcon.buttonIcon(this, "chevron")
-            protectRoundedBackdropContent(style.surface, style.dp(12))
-            setOnClickListener { showDetails(entry, curve, chart.points) }
-        }, LinearLayout.LayoutParams(-2, -2))
-    }
-    footer.addView(footerUtilities)
+    footer.addView(style.button(Button(this), outline = true).apply {
+        text = getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title)
+        tag = "product/history/details"
+        HomeVisualIcon.buttonIcon(this, "chevron")
+        protectRoundedBackdropContent(style.surface, style.dp(12))
+        setOnClickListener { showDetails(entry, curve, chart.points) }
+    })
     style.add(plot, footer, 4)
     if (permanent == null) style.add(summary, style.text(
         getString(if (app.journalResult.isFailure) R.string.journal_unavailable else R.string.journal_migrate_hint),
@@ -404,7 +389,10 @@ private fun ThemedActivity.historyReviewFields(notes: BrewJournal.Notes): Map<In
 }
 
 private fun Button.showHistoryReviewLabel(hasNotes: Boolean) {
-    setText(if (hasNotes) R.string.history_preview_edit_review_description else R.string.journal_review)
+    setText(R.string.history_preview_edit_review)
+    contentDescription = context.getString(
+        if (hasNotes) R.string.history_preview_edit_review_description else R.string.journal_review,
+    )
 }
 
 private fun ThemedActivity.historyShotActions(
@@ -431,6 +419,12 @@ private fun ThemedActivity.historyShotActions(
             startActivity(Intent(this@historyShotActions, BrewReviewActivity::class.java)
                 .putExtra(BrewReviewActivity.SHOT_ID, shotId))
         }
+    })
+    addAction(style.button(Button(context), outline = true).apply {
+        setText(R.string.shot_print_entry)
+        tag = "product/history/print"
+        HomeVisualIcon.buttonIcon(this, "print")
+        setOnClickListener { startActivity(ShotPrintActivity.intent(this@historyShotActions, shotId)) }
     })
 }
 
@@ -538,13 +532,9 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
         protectRoundedBackdropContent(style.surface, style.dp(12))
         background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected), null, style.shape(android.graphics.Color.WHITE))
         setOnClickListener {
-            val choices = listOf(
-                getString(R.string.shot_print_entry),
-                getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title),
-            )
-            val dialog = AppDialog.choices(this@renderEmbeddedHistoryPreview, contentDescription.toString(), choices) { index ->
-                if (index == 0) startActivity(ShotPrintActivity.intent(this@renderEmbeddedHistoryPreview, entry.id))
-                else this@renderEmbeddedHistoryPreview.showDetails(entry, curve, chart.points)
+            val choices = listOf(getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title))
+            val dialog = AppDialog.choices(this@renderEmbeddedHistoryPreview, contentDescription.toString(), choices) {
+                this@renderEmbeddedHistoryPreview.showDetails(entry, curve, chart.points)
             }
             (this@renderEmbeddedHistoryPreview as? MainActivity)?.trackDialog(dialog)
         }
@@ -988,9 +978,9 @@ private class EmbeddedHistoryContent(context: android.content.Context) : LinearL
     }
 }
 
-/** In a row, every action needs as much width as the widest measured label and icon. */
+/** In a row, compact action buttons occupy their natural measured widths plus inter-button gaps. */
 internal fun historyActionsNaturalWidth(widths: List<Int>, gap: Int): Int =
-    (widths.maxOrNull() ?: 0) * widths.size + gap * (widths.size - 1).coerceAtLeast(0)
+    widths.sum() + gap * (widths.size - 1).coerceAtLeast(0)
 
 /** Keep the same controls and order when the available width or app font size changes. */
 private class HistoryShotActionGroup(context: android.content.Context, style: TaskProductVisualStyle) : LinearLayout(context) {
@@ -1012,67 +1002,24 @@ private class HistoryShotActionGroup(context: android.content.Context, style: Ta
         val available = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
             required else MeasureSpec.getSize(widthMeasureSpec)
         val inline = required <= available
-        val buttonWidth = if (inline) widths.maxOrNull() ?: 0 else available
-        val exact = MeasureSpec.makeMeasureSpec(buttonWidth, MeasureSpec.EXACTLY)
-        val buttonHeight = buttons.maxOfOrNull { button ->
-            button.measure(exact, free)
+        val buttonHeight = buttons.withIndex().maxOfOrNull { (index, button) ->
+            val w = if (inline) widths[index] else available
+            button.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), free)
             button.measuredHeight
         } ?: 0
         orientation = if (inline) HORIZONTAL else VERTICAL
         buttons.forEachIndexed { index, button ->
+            val w = if (inline) widths[index] else available
             (button.layoutParams as LayoutParams).apply {
-                width = buttonWidth
+                width = w
                 height = buttonHeight
                 marginStart = if (inline && index > 0) gap else 0
                 topMargin = if (!inline && index > 0) gap else 0
                 resolveLayoutDirection(this@HistoryShotActionGroup.layoutDirection)
             }
         }
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-    }
-}
-
-/** Keeps secondary footer utilities side-by-side when natural widths fit, or wraps cleanly on narrow screens. */
-private class HistoryFooterUtilities(context: android.content.Context, private val gap: Int) : LinearLayout(context) {
-    init {
-        isBaselineAligned = false
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-        val buttons = List(childCount, ::getChildAt).filter { it.visibility != GONE }
-        val naturalWidths = buttons.map { button ->
-            button.measure(free, free)
-            button.measuredWidth
-        }
-        val required = naturalWidths.sum() + gap * (buttons.size - 1).coerceAtLeast(0)
-        val available = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) {
-            required
-        } else {
-            MeasureSpec.getSize(widthMeasureSpec)
-        }
-        val inline = required <= available
-        orientation = if (inline) HORIZONTAL else VERTICAL
-        val buttonHeight = buttons.maxOfOrNull { button ->
-            val wSpec = MeasureSpec.makeMeasureSpec(
-                if (inline) button.measuredWidth else available,
-                MeasureSpec.EXACTLY,
-            )
-            button.measure(wSpec, free)
-            button.measuredHeight
-        } ?: 0
-        buttons.forEachIndexed { index, button ->
-            (button.layoutParams as LayoutParams).apply {
-                width = if (inline) button.measuredWidth else available
-                height = buttonHeight
-                marginStart = if (inline && index > 0) gap else 0
-                topMargin = if (!inline && index > 0) gap else 0
-                resolveLayoutDirection(this@HistoryFooterUtilities.layoutDirection)
-            }
-        }
         super.onMeasure(
-            if (inline) MeasureSpec.makeMeasureSpec(required, MeasureSpec.EXACTLY)
-            else MeasureSpec.makeMeasureSpec(available, MeasureSpec.EXACTLY),
+            if (inline) MeasureSpec.makeMeasureSpec(required, MeasureSpec.EXACTLY) else widthMeasureSpec,
             heightMeasureSpec,
         )
     }
@@ -1148,7 +1095,7 @@ private fun ThemedActivity.showDetails(original: ShotHistory.Entry, curve: Strin
     HoyiUi.label(this, content, entry.reason?.let(::reasonLabel) ?: getString(R.string.history_no_reason), 15, true)
     if (permanent != null) journalNotes(HoyiUi.card(this, content, getString(R.string.journal_notes_title)), permanent.notes)
     else HoyiUi.label(this, content, getString(if (journal.isFailure) R.string.journal_unavailable else R.string.journal_migrate_hint), 14)
-    HoyiUi.button(this, content, getString(R.string.shot_print_entry)) {
+    HoyiUi.button(this, content, getString(R.string.shot_print_title)) {
         startActivity(ShotPrintActivity.intent(this, entry.id))
     }
     HoyiUi.button(this, content, getString(R.string.task_history_flow_details)) {

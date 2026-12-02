@@ -1117,7 +1117,7 @@
     <string name="extraction_shortcuts_unavailable_name">%1$s（不可用）</string>
     <string name="extraction_shortcuts_choice">%1$s · %2$s</string>
     <string name="extraction_shortcuts_busy">正在萃取或准备，请结束后再切换快捷槽位。</string>
-    <string name="shot_print_entry">打印曲线</string>
+    <string name="shot_print_entry">打印</string>
     <string name="shot_print_title">曲线打印</string>
     <string name="shot_print_preview_desc">热敏出杯曲线小票预览</string>
     <string name="shot_print_format_heading">票面设置</string>
