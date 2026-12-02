@@ -76,9 +76,14 @@ class ScaleSessionControl(private val session:DeviceSession,private val tareStat
 }
 enum class ExtractionState { IDLE, STARTING, RUNNING, STOP_REQUESTED, ENDED_OBSERVED, OUTCOME_UNKNOWN }
 private const val STOP_CONFIRMATION_TIMEOUT_MS=5_000L
+private const val STOP_RESEND_ACTIVE_FLOW_DELAY_MS=200L
+private const val STOP_RESEND_WINDOW_MS=2_000L
+private const val MAX_AUTOMATIC_STOP_RESENDS=3
+/** Read-only diagnostic observation when fresh active extraction telemetry persists after a stop write. */
+data class StopResendEvent(val resendNumber:Int,val reason:StopReason,val elapsedSinceWriteMs:Long)
 /** Caller forwards fresh decoded weights and explicit machine-state observations; no Activity timers. */
 class ExtractionController(private val coffee:CoffeeControl,private val scale:ScaleControl,private val clock:()->Long,
-    private val observationSerial:()->Long?) {
+    private val observationSerial:()->Long?,private val onStopResend:(StopResendEvent)->Unit={}) {
     constructor(coffee:CoffeeControl,scale:ScaleControl,clock:()->Long):this(coffee,scale,clock,{null})
     var state=ExtractionState.IDLE
         private set(value) {
@@ -105,7 +110,9 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
     private var lastActiveFrame:Long?=null
     private var startNotSubmitted=false
     private var stopWrittenAt:Long?=null
+    private var firstStopWrittenAt:Long?=null
     private var stopAttempt=0L
+    private var automaticStopResends=0
     private var stopIdleSince:Long?=null
     private var lastStopIdleAt:Long?=null
     private fun clearStopIdleEvidence(){stopIdleSince=null;lastStopIdleAt=null}
@@ -140,7 +147,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         displayOutcomeWasUnknown = false
         clearDisplayBaseline()
         clearStopIdleEvidence()
-        started=now;lastActiveFrame=null;startNotSubmitted=false;stopWrittenAt=null;target=targetHundredthsGram;postStartTareSent=false;stopReason=null
+        started=now;lastActiveFrame=null;startNotSubmitted=false;stopWrittenAt=null;firstStopWrittenAt=null;automaticStopResends=0;target=targetHundredthsGram;postStartTareSent=false;stopReason=null
         state=ExtractionState.STARTING
         if(targetHundredthsGram>0){
             pendingStart=PendingStart(parameters,targetHundredthsGram,compensationHundredthsGram,now+5000,beforeDispatch)
@@ -264,16 +271,49 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
     }
     private fun requestStop(reason:StopReason,explicitRetry:Boolean=false){
         if(state==ExtractionState.STOP_REQUESTED||(state==ExtractionState.OUTCOME_UNKNOWN&&!explicitRetry))return
+        dispatchStop(reason,automaticResend=false)
+    }
+    private fun dispatchStop(reason:StopReason,automaticResend:Boolean){
         clearStopIdleEvidence()
-        stopReason=reason;stopWrittenAt=null;state=ExtractionState.STOP_REQUESTED
+        stopReason=reason;stopWrittenAt=null
+        if(!automaticResend){firstStopWrittenAt=null;automaticStopResends=0}
+        state=ExtractionState.STOP_REQUESTED
         val id=serial
         val attempt=++stopAttempt
         coffee.stop { result->
             if(id==serial&&attempt==stopAttempt&&state==ExtractionState.STOP_REQUESTED){
-                if(result is OperationResult.Success){clearStopIdleEvidence();stopWrittenAt=clock()}
+                if(result is OperationResult.Success){
+                    clearStopIdleEvidence()
+                    val completedAt=clock()
+                    if(firstStopWrittenAt==null)firstStopWrittenAt=completedAt
+                    stopWrittenAt=completedAt
+                }
                 else {clearDisplayBaseline();state=ExtractionState.OUTCOME_UNKNOWN}
             }
         }
+    }
+    private fun maybeResendStopOnActiveFlow(frame:ExtractionTelemetry,receivedAtMs:Long,previousActive:Long?){
+        if(state!=ExtractionState.STOP_REQUESTED||!coffee.ready)return
+        if(!frame.valveOpen)return
+        if(previousActive!=null&&receivedAtMs<=previousActive)return
+        val writtenAt=stopWrittenAt ?: return
+        val firstWrittenAt=firstStopWrittenAt ?: return
+        if(automaticStopResends>=MAX_AUTOMATIC_STOP_RESENDS)return
+        val now=clock()
+        if(now<writtenAt||now<firstWrittenAt||
+            now-writtenAt>=STOP_CONFIRMATION_TIMEOUT_MS||now-firstWrittenAt>=STOP_RESEND_WINDOW_MS)return
+        val elapsedSinceWriteMs=receivedAtMs-writtenAt
+        if(elapsedSinceWriteMs<STOP_RESEND_ACTIVE_FLOW_DELAY_MS)return
+        val reason=stopReason ?: return
+        val resendNumber=automaticStopResends+1
+        val id=serial
+        val attempt=stopAttempt
+        runCatching { onStopResend(StopResendEvent(resendNumber,reason,elapsedSinceWriteMs)) }
+        if(id!=serial||attempt!=stopAttempt||state!=ExtractionState.STOP_REQUESTED||!coffee.ready||
+            stopWrittenAt!=writtenAt||firstStopWrittenAt!=firstWrittenAt||
+            automaticStopResends!=resendNumber-1||stopReason!=reason)return
+        automaticStopResends=resendNumber
+        dispatchStop(reason,automaticResend=true)
     }
     private fun observeManualStopIdle(receivedAtMs:Long):Boolean {
         val written=stopWrittenAt ?: return false
@@ -297,9 +337,11 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         if(frame is ExtractionTelemetry){
             clearStopIdleEvidence()
             policy.observeMachineElapsed(serial,frame.elapsedSeconds,receivedAtMs)
+            val previousActive=lastActiveFrame
             // Freshness alone does not establish ordering: delayed activity must not
             // move the idle-completion boundary earlier than newer observed activity.
-            if(frame.valveOpen)lastActiveFrame=maxOf(lastActiveFrame ?: receivedAtMs,receivedAtMs)
+            if(frame.valveOpen)lastActiveFrame=maxOf(previousActive ?: receivedAtMs,receivedAtMs)
+            maybeResendStopOnActiveFlow(frame,receivedAtMs,previousActive)
         }
         val active=lastActiveFrame
         val stoppedUnsentStart=active==null&&startNotSubmitted&&stopWrittenAt?.let{receivedAtMs>it}==true
@@ -311,6 +353,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
     fun machineIdle(){
         if(state in listOf(ExtractionState.RUNNING,ExtractionState.STOP_REQUESTED,ExtractionState.OUTCOME_UNKNOWN)){
             clearStopIdleEvidence()
+            firstStopWrittenAt=null;automaticStopResends=0
             policy.end(serial);state=ExtractionState.ENDED_OBSERVED
         }
     }

@@ -9,12 +9,11 @@ class LiveShortcutChoiceTest {
     }
 
     @Test fun everyConflictingOperationIndependentlyBlocksSwitching() {
-        assertNull(LiveShortcutChoice.operationBlock("busy", false, false, false, false, false, null, null))
-        assertEquals("tare", LiveShortcutChoice.operationBlock("busy", false, false, false, false, false, "tare", null))
-        assertEquals("unknown tare", LiveShortcutChoice.operationBlock("busy", false, false, false, false, false, "unknown tare", null))
-        for (i in 0..4) {
-            val s = List(5) { it == i }
-            assertEquals("busy", LiveShortcutChoice.operationBlock("busy", s[0], s[1], s[2], s[3], s[4], null, null))
+        assertNull(LiveShortcutChoice.operationBlock("busy", false, false, false, false, null))
+        assertEquals("recovery", LiveShortcutChoice.operationBlock("busy", false, false, false, false, "recovery"))
+        for (i in 0..3) {
+            val s = List(4) { it == i }
+            assertEquals("busy", LiveShortcutChoice.operationBlock("busy", s[0], s[1], s[2], s[3], null))
         }
     }
 

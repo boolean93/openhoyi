@@ -1277,6 +1277,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 },
                 onState = ::onDeviceState,
                 onCoffeeTimed = ::onCoffeeFrame,
+                onStopResend = { resend ->
+                    logs.record("shot.stop_resend", mapOf(
+                        "ownerId" to ownerId,
+                        "attempt" to resend.resendNumber.toString(),
+                        "reason" to resend.reason.name,
+                        "elapsedSinceWriteMs" to resend.elapsedSinceWriteMs.toString(),
+                    ))
+                },
                 onScaleObservation = ::onScaleObservation,
                 diagnostic = { detail ->
                     if(detail.startsWith("coffee.auto_reconnect.trigger=") || detail.startsWith("coffee.auto_reconnect.blocked="))

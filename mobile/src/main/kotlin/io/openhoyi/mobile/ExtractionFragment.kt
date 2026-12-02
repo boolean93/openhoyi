@@ -93,9 +93,6 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private var statusDetailsDialog: AlertDialog? = null
     private var statusMenuButton: Button? = null
     private lateinit var chartToolsButton: Button
-    private lateinit var liveShortcutsButton: Button
-    private var liveShortcutsDialog: AlertDialog? = null
-    private var liveShortcutsSession: LiveShortcutSession<MobileService>? = null
     private var seriesSelector: ChartSeriesSelector? = null
     private var toolsDialog: AlertDialog? = null
     private val toolsMenuButtons = linkedMapOf<Button, Button>()
@@ -317,16 +314,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         automaticReview = ShotReviewToolEntry(host, chartTools, style)
         chartToolsButton=chartTools
         chartControlsRow.addView(chartTools, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
-        liveShortcutsButton = Button(host).apply {
-            text = getString(R.string.extraction_shortcuts)
-            tag = "product/extraction/shortcuts"
-            style.button(this)
-            minimumWidth = dp(48); minimumHeight = dp(48)
-            setOnClickListener { showLiveShortcuts() }
-        }
-        chartControlsRow.addView(liveShortcutsButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
-        // On a narrow window give the recipe + Quick Slots the full first row. Put the
-        // two display-only controls next to elapsed metadata; STOP remains in its own footer.
+        // On a narrow window move the two display-only controls next to elapsed metadata;
+        // STOP remains in its own footer.
         val seriesButton = requireNotNull(seriesSelector).button
         var controlsInMetadata = false
         fun compactChartControls(width: Int) {
@@ -340,8 +329,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                     val params = LinearLayout.LayoutParams(if (compact) dp(48) else -2, -2).apply {
                         marginStart = dp(if (index == 0) 4 else 8)
                     }
-                    if (compact) target.addView(button, params)
-                    else target.addView(button, target.indexOfChild(liveShortcutsButton), params)
+                    target.addView(button, params)
                 }
             }
             seriesSelector?.setCompactButton(compact)
@@ -464,7 +452,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             protectedStartReason?.let(::toast)
         }.apply { visibility = View.GONE }
         stop = HoyiUi.button(host, actionButtons, getString(R.string.extraction_stop), danger = true) {
-            if (!taskHost.observeOnly) { service?.stopShot(); render() }
+            if (!taskHost.observeOnly) { taskHost.revokeShortcutStart(); service?.stopShot(); render() }
         }.apply {
             setTextColor(getColor(android.R.color.white))
             background = HoyiUi.shape(host, R.color.mobile_stop_button, 10)
@@ -501,7 +489,6 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         visible=false;handler.removeCallbacks(refresh)
         recipeDock.invalidate()
         extractionWorkspace.presetDockRequested = false
-        closeLiveShortcuts()
         seriesSelector?.close()
         if (::chart.isInitialized) chart.dismissInspection()
         toolsDialog?.dismiss();toolsDialog=null
@@ -611,61 +598,6 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         render()
     }
 
-    private fun closeLiveShortcuts() {
-        liveShortcutsDialog?.dismiss()
-        liveShortcutsDialog = null
-        liveShortcutsSession = null
-    }
-
-    private fun showLiveShortcuts() {
-        taskHost.liveShortcutBlock(this)?.let { toast(it); return }
-        closeLiveShortcuts()
-        val session = taskHost.liveShortcutSession(this)
-            ?: run { toast(getString(R.string.service_unavailable)); return }
-        liveShortcutsSession = session
-        val rows = style.column().apply { setPadding(dp(16), dp(4), dp(16), dp(4)) }
-        taskHost.liveShortcutChoices().forEach { choice ->
-            val name = choice.item?.name ?: getString(if (choice.curveId == PresetSlots.EMPTY)
-                R.string.extraction_shortcuts_empty else R.string.curve_slot_unavailable)
-            val label = ('A' + (choice.slot - 1)).toString()
-            val title = if (choice.item != null && choice.route == null)
-                getString(R.string.extraction_shortcuts_unavailable_name, name) else name
-            rows.addView(Button(host).apply {
-                text = getString(R.string.extraction_shortcuts_choice, label, title)
-                tag = "product/extraction/shortcut/${choice.slot}"
-                style.button(this)
-                isAllCaps = false
-                setSingleLine(false)
-                maxLines = Int.MAX_VALUE
-                ellipsize = null
-                gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-                minimumHeight = dp(48)
-                isEnabled = choice.route != null
-                setOnClickListener {
-                    if (liveShortcutsSession === session && liveShortcutsDialog?.isShowing == true) {
-                        closeLiveShortcuts()
-                        taskHost.openLiveShortcut(this@ExtractionFragment, session, choice)
-                    }
-                }
-            }, LinearLayout.LayoutParams(-1, -2))
-        }
-        val scroll = android.widget.ScrollView(host).apply { addView(rows) }
-        liveShortcutsDialog = AppDialog.show(AlertDialog.Builder(host)
-            .setTitle(R.string.extraction_shortcuts)
-            .setView(scroll)
-            .setNegativeButton(R.string.machine_settings_cancel, null).create().apply {
-                setOnDismissListener {
-                    if (liveShortcutsSession === session) {
-                        liveShortcutsDialog = null
-                        liveShortcutsSession = null
-                    }
-                }
-            })
-    }
-
-    internal fun confirmLiveShortcutPreheat(expected: CurveProfile, stillValid: () -> Boolean) =
-        confirmPrepare(expected, stillValid)
-
     private fun startSelectedCurve() {
         if (taskHost.observeOnly) return
         taskHost.revokeShortcutStart()
@@ -747,17 +679,6 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val statusLabel = shotLabel(displayState)
         val active=owner?.manualShotActive==true || state in setOf(ExtractionState.STARTING,
             ExtractionState.RUNNING,ExtractionState.STOP_REQUESTED)
-        val shortcutBlock = taskHost.liveShortcutBlock(this)
-        if (shortcutBlock != null ||
-            (liveShortcutsSession?.let { taskHost.liveShortcutBlock(this, it) } != null)) closeLiveShortcuts()
-        val shortcutEnabled = shortcutBlock == null && !taskHost.observeOnly
-        if (liveShortcutsButton.isEnabled != shortcutEnabled) liveShortcutsButton.isEnabled = shortcutEnabled
-        liveShortcutsButton.visibility = if (taskHost.observeOnly) View.GONE else View.VISIBLE
-        val shortcutAttention = shortcutBlock.takeUnless {
-            it == owner?.machineControlSafetyMessage && owner?.machineControlAttentionMessage == null
-        }
-        val shortcutDescription = listOfNotNull(getString(R.string.extraction_shortcuts), shortcutAttention).joinToString(". ")
-        if (liveShortcutsButton.contentDescription != shortcutDescription) liveShortcutsButton.contentDescription = shortcutDescription
         chart.compactRunningExplanation = active
         pageHeader.visibility = View.VISIBLE
         val edge = dp(4)
@@ -1084,12 +1005,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             StatusNotice(signal,detail)
         }.filter { it.detail.isNotBlank() }.distinctBy { it.detail }
         presentStatusNotices(notices)
-        val dockAvailable = visible && owner?.running == true && frame is IdleTelemetry &&
-            (state == ExtractionState.IDLE || state == ExtractionState.ENDED_OBSERVED) &&
-            !active && !outcomeUnknown && !owner.scalePreflight &&
-            preparation == BrewPreparation.State.IDLE && !quietSettingsSync &&
-            !settingBusy && !sleepBusy && attention == null && shortcutBlock == null &&
-            owner.manualSafetyMessage == null
+        val dockAvailable = visible && !active && !outcomeUnknown && owner?.scalePreflight != true
         extractionWorkspace.presetDockRequested = recipeDock.present(dockAvailable, item?.id, presetSlot)
         listOf(readiness,preparationStatus,notificationStatus,alarmStatus).forEach { it.visibility=View.GONE }
         val feedback=if(visible && owner?.running==true) statusTransitions.observe(cupState,notices.map { it.signal }) else ExtractionStatusPresentation.Transitions.Feedback(false,false)
