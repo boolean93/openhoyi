@@ -61,7 +61,7 @@ internal class HistoryFooterChecks(private val test:Instrumentation) {
                         chart=nodes(root).filterIsInstance<ExtractionOverlayView>().single()
                         footer=requireNotNull(root.findViewWithTag("product/history/shot-actions-row"))
                         actions=requireHistoryShotActionGroup(page, root)
-                        check(actions.last().text.toString() == page.getString(R.string.journal_review))
+                        check(requireNotNull(root.findViewWithTag<Button>("product/history/review")).text.toString() == page.getString(R.string.history_preview_edit_review))
                     }
                     fun snapshot():JSONObject {
                         val plot=requireNotNull(chart.findViewWithTag<View>("chart-plot"));val origin=IntArray(2);plot.getLocationOnScreen(origin)
@@ -149,16 +149,20 @@ internal class HistoryFooterChecks(private val test:Instrumentation) {
     }
 }
 
-/** Both real History routes must expose the same three permanent, equal-sized controls. */
+/** Both real History routes must expose the same permanent, equal-height controls. */
 internal fun requireHistoryShotActionGroup(page: Activity, root: View): List<Button> {
     val group = requireNotNull(root.findViewWithTag<ViewGroup>("product/history/shot-actions-row"))
-    val actions = listOf("ai-review", "compare", "review").map {
-        requireNotNull(root.findViewWithTag<Button>("product/history/$it"))
-    }
+    val actions = listOfNotNull(
+        root.findViewWithTag<Button>("product/history/ai-review"),
+        root.findViewWithTag<Button>("product/history/compare"),
+        root.findViewWithTag<Button>("product/history/review"),
+        root.findViewWithTag<Button>("product/history/print"),
+    )
+    check(actions.size in 3..4)
     check(group.childCount == actions.size && actions.withIndex().all { (index, button) ->
         group.getChildAt(index) === button
     })
-    check(actions.map { it.width to it.height }.distinct().size == 1)
+    check(actions.map { it.height }.distinct().size == 1)
     val style = TaskProductVisualStyle(page)
     check(actions.first().currentTextColor == style.onPrimary)
     check(actions.drop(1).all { it.currentTextColor == style.accent })

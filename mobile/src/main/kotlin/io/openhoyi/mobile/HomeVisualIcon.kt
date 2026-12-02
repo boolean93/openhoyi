@@ -173,6 +173,12 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
             "share" -> { canvas.drawCircle(5f,12f,3f,paint); canvas.drawCircle(19f,5f,3f,paint); canvas.drawCircle(19f,19f,3f,paint); line(8f,10.5f,16f,6.5f); line(8f,13.5f,16f,17.5f) }
             "copy" -> { canvas.drawRoundRect(RectF(8f,3f,21f,17f),2f,2f,paint); canvas.drawRoundRect(RectF(3f,8f,16f,22f),2f,2f,paint) }
             "export" -> { line(12f,2f,12f,15f); line(7f,10f,12f,15f); line(12f,15f,17f,10f); line(3f,16f,3f,22f); line(3f,22f,21f,22f); line(21f,22f,21f,16f) }
+            "print" -> {
+                line(7f,3f,17f,3f); line(7f,3f,7f,8f); line(17f,3f,17f,8f)
+                canvas.drawRoundRect(RectF(3f,8f,21f,16f),2f,2f,paint)
+                canvas.drawRect(RectF(7f,14f,17f,21f),paint)
+                line(9f,18f,12f,16.5f); line(12f,16.5f,15f,18.5f)
+            }
             "back" -> { line(12f,4f,4f,12f); line(4f,12f,12f,20f); line(4f,12f,22f,12f) }
             "play" -> {
                 paint.style = Paint.Style.FILL

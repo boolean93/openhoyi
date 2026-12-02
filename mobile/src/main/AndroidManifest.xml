@@ -33,6 +33,7 @@
         <activity android:name=".BeanEntryActivity" android:exported="false" />
         <activity android:name=".BeanLedgerActivity" android:exported="false" />
         <activity android:name=".HistoryDetailActivity" android:exported="false" />
+        <activity android:name=".ShotPrintActivity" android:exported="false" />
         <activity android:name=".BrewReviewActivity" android:exported="false" />
         <activity android:name=".BrewComparisonActivity" android:exported="false" />
         <activity android:name=".LegacyHistoryActivity" android:exported="false" />
