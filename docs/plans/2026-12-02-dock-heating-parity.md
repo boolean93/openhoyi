@@ -13,6 +13,7 @@
   - `ExtractionFragment.kt`：移除右上角 `liveShortcutsButton` 及弹窗代码；手动停止时同步撤销 `shortcutStart`；`dockAvailable` 改为 `visible && !active && !outcomeUnknown && owner?.scalePreflight != true`，使预热与达温未萃阶段均展示 Dock。
   - `custom_shortcuts.xml`、`settings_categories.xml`（中/英）：移除已废弃的 `shortcut_dock_temperature_outside_target`，更新 Dock 设置说明文案。
   - `LiveShortcutChoiceTest.kt`、`LiveShortcutWindowChecks.kt`、`ExtractionHistoryVisualMigrationChecks.kt`：更新单测与 Mock 窗口检查。
+  - `AGENTS.md`（同步本机父目录 `/Users/boolean93/workspace/hoyi_app/AGENTS.md`）：移除 Astra 与 Sol 角色分工说明，保留通用体验优先与交付规范。
 - 推送与合并：检查工作树 → 本地验证 → 推送工作分支并通过 `./scripts/create-pr` 创建 PR → 等待 `branch-policy` 与 `verify` 必需检查通过后合并。
 - 验证证据：
   - `git diff --check`、`python3 scripts/git_policy.py branch`：通过（`GIT_POLICY_CHECKS_PASSED`）。
