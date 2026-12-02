@@ -24,7 +24,6 @@ import androidx.lifecycle.Lifecycle
 import io.openhoyi.session.BrewPreparation
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
-import io.openhoyi.session.PreheatGate
 
 /** One window owns task navigation and the existing process-wide device service connection. */
 class MainActivity : ThemedActivity() {
@@ -163,13 +162,11 @@ class MainActivity : ThemedActivity() {
         override fun liveShortcutSession(fragment:ExtractionFragment) = this@MainActivity.liveShortcutSession(fragment)
         override fun liveShortcutBlock(fragment:ExtractionFragment,session:LiveShortcutSession<MobileService>?) =
             this@MainActivity.liveShortcutBlock(fragment,session)
-        override fun openLiveShortcut(fragment:ExtractionFragment,session:LiveShortcutSession<MobileService>,choice:LiveShortcutChoice) =
-            this@MainActivity.openLiveShortcut(fragment,session,choice)
         override fun extractionDockAllowed(fragment: ExtractionFragment) =
             isLiveShortcutContext(fragment) && !observeOnly
         override fun openExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
                                             choice: LiveShortcutChoice) =
-            this@MainActivity.openLiveShortcut(fragment, session, choice, fromDock = true)
+            this@MainActivity.openExtractionDockSlot(fragment, session, choice)
     }
 
     private val manualGate get() = (application as MobileApplication).manualShotPresentation
@@ -660,7 +657,7 @@ class MainActivity : ThemedActivity() {
 
     private sealed interface ShortcutEntry {
         data class Home(val sourceSlot: Int) : ShortcutEntry
-        data class Live(val fragment: ExtractionFragment, val fromDock: Boolean) : ShortcutEntry
+        data class Live(val fragment: ExtractionFragment) : ShortcutEntry
     }
 
     internal fun liveShortcutChoices(): List<LiveShortcutChoice> =
@@ -695,11 +692,10 @@ class MainActivity : ThemedActivity() {
         if (!owner.running || owner.snapshot.coffeeState != DeviceState.READY || owner.shortcutDeviceIdentity == null)
             return getString(R.string.service_unavailable)
         if (session != null && !matchesLiveShortcutSession(session)) return getString(R.string.shortcut_start_cancelled)
-        // The chooser can offer weight curves; launchShortcut checks the selected curve before dispatch.
+        // Only active extraction, scale preflight and recovery block Dock taps; preheat stays switchable.
         return LiveShortcutChoice.operationBlock(getString(R.string.extraction_shortcuts_busy),
             ShotGate.active(owner.shotState), owner.manualShotActive, owner.scalePreflight,
-            owner.brewPreparationState != BrewPreparation.State.IDLE,
-            shortcutStart?.pending() == true, owner.tareStartBlock(forTargetWeight = true), owner.machineControlSafetyMessage)
+            shortcutStart?.pending() == true, owner.machineControlSafetyMessage)
     }
 
     private fun isLiveShortcutContext(fragment: ExtractionFragment): Boolean =
@@ -707,17 +703,15 @@ class MainActivity : ThemedActivity() {
             !supportFragmentManager.isStateSaved && extractionVisible &&
             supportFragmentManager.primaryNavigationFragment === fragment && fragment.shortcutStartVisible
 
-    internal fun openLiveShortcut(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
-                                  shown: LiveShortcutChoice, fromDock: Boolean = false) {
-        val dockRevision = if (fromDock) {
-            if (!extractionPageHost.extractionDockAllowed(fragment) || !extractionDockPreference.enabled) return
-            extractionDockRevision
-        } else null
+    internal fun openExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
+                                        shown: LiveShortcutChoice) {
+        if (!extractionPageHost.extractionDockAllowed(fragment) || !extractionDockPreference.enabled) return
+        val dockRevision = extractionDockRevision
         val route = revalidateLiveShortcut(fragment, session, shown) ?: return
-        launchShortcut(ShortcutEntry.Live(fragment, fromDock), route) {
+        launchShortcut(ShortcutEntry.Live(fragment), route) {
             // The Dock collapses during this request's own preflight; its visibility isn't authorization.
-            (dockRevision == null || (!extractionPageHost.observeOnly && extractionDockPreference.enabled &&
-                extractionDockRevision == dockRevision)) &&
+            !extractionPageHost.observeOnly && extractionDockPreference.enabled &&
+                extractionDockRevision == dockRevision &&
                 matchesLiveShortcutSession(session) && liveShortcutChoice(shown.slot) == shown
         }
     }
@@ -771,82 +765,81 @@ class MainActivity : ThemedActivity() {
         val device = owner?.shortcutDeviceIdentity
         val preference = shortcutPreferences.read()
         val preferenceRevision = shortcutPreferences.revision
+        val alreadyPreparingThisRecipe = owner != null && expected != null &&
+            owner.brewPreparationState in setOf(BrewPreparation.State.WRITING, BrewPreparation.State.WAITING_TEMP) &&
+            owner.brewPreparationProfileId == expected.id &&
+            owner.brewPreparationTargetC == expected.temperatureC &&
+            extractionSlot == route.wireSlot &&
+            (route.wireSlot != 7 || getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null) == route.curveId)
+        if (entry is ShortcutEntry.Live && alreadyPreparingThisRecipe) return
+        val hadReadyPreparation = owner != null && expected != null &&
+            owner.brewPreparationState == BrewPreparation.State.READY &&
+            owner.brewPreparationProfileId == expected.id &&
+            owner.brewPreparationTargetC == expected.temperatureC
         val fragment = when (entry) {
             is ShortcutEntry.Home -> {
                 showExtraction(entry.sourceSlot)
-                if (owner != null && expected != null) {
-                    owner.useCurveForPreheat(expected.id, expected.scaleMode, route.wireSlot)
-                        ?.let { PreheatToast.show(this, it) }
-                    if (owner.brewPreparationState != BrewPreparation.State.IDLE ||
-                        owner.studioStartBlock(expected) != null) return
-                }
-                if (!preference.startsOnTap) return
                 supportFragmentManager.primaryNavigationFragment as? ExtractionFragment ?: return
             }
             is ShortcutEntry.Live -> {
                 // Do not re-route via Home/navigation. The displayed choice was revalidated.
                 if (!selectLiveShortcutRecipe(entry.fragment, route)) return
-                if (!preference.startsOnTap) return
                 entry.fragment
             }
         }
         if (owner == null || expected == null) {
-            Toast.makeText(this, if (owner == null) R.string.service_unavailable else R.string.extraction_choose_startable, Toast.LENGTH_LONG).show()
+            if (preference.startsOnTap) {
+                Toast.makeText(this, if (owner == null) R.string.service_unavailable else R.string.extraction_choose_startable, Toast.LENGTH_LONG).show()
+            }
             return
         }
-        val fromDock = entry is ShortcutEntry.Live && entry.fromDock
-        fun dockTemperatureReady(actual: Int?) =
-            actual != null && BrewPreparation.isAtTarget(actual, expected.temperatureC)
-        fun requestContextValid() =
+        fun preparationContextValid() =
             isLiveShortcutContext(fragment) && service === owner && owner.running &&
                 device != null && owner.shortcutDeviceIdentity == device && owner.snapshot.settings == settings &&
                 owner.shortcutConfigurationRevision == configurationRevision &&
                 app.customCurvesResult.getOrNull()?.revision == curveRevision &&
-                preference.startsOnTap && shortcutPreferences.read() == preference &&
-                shortcutPreferences.revision == preferenceRevision && sourceValid() &&
+                extractionSlot == route.wireSlot && sourceValid() &&
                 (route.wireSlot != 7 || getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null) == route.curveId) &&
                 library.resolve(route.curveId, owner.snapshot.scaleState == DeviceState.READY, route.wireSlot) == expected &&
                 library.find(route.curveId) == expectedItem && library.validated(expected)
+        fun startContextValid() =
+            preparationContextValid() &&
+                preference.startsOnTap && shortcutPreferences.read() == preference &&
+                shortcutPreferences.revision == preferenceRevision
 
-        if (entry is ShortcutEntry.Live) {
-            owner.extractionStartBlock(expected)?.let {
-                Toast.makeText(this, it, Toast.LENGTH_LONG).show(); return
-            }
-            owner.studioStartBlock(expected)?.let { message ->
-                val reason = owner.studioStartReason(expected)
-                if (fromDock && reason == PreheatGate.StartBlock.TEMPERATURE_NOT_READY) {
-                    // Only this tap may queue preparation. Reaching the target never schedules a shot.
-                    val permit = ShortcutStartPermit(requestedAt, MobileMonotonicClock::elapsedRealtime) {
-                        requestContextValid() && extractionSlot == route.wireSlot
-                    }
-                    shortcutStart = permit
-                    owner.useCurveForPreheat(expected.id, expected.scaleMode, route.wireSlot, permit::allows)
-                        ?.let { permit.revoke(); PreheatToast.show(this, it) }
-                } else if (!fromDock && DirectExtractionStart.offerPreheat(reason,
-                        owner.currentCorrectedBrewTemperature(), expected.temperatureC)) {
-                    fragment.confirmLiveShortcutPreheat(expected) {
-                        liveShortcutBlock(fragment) == null && service === owner && device != null &&
-                            owner.shortcutDeviceIdentity == device && sourceValid() &&
-                            app.customCurvesResult.getOrNull()?.revision == curveRevision &&
-                            owner.shortcutConfigurationRevision == configurationRevision &&
-                            shortcutPreferences.revision == preferenceRevision &&
-                            shortcutPreferences.read() == preference
-                    }
-                } else Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                return
-            }
-            if (fromDock) {
-                val temperature = owner.currentCorrectedBrewTemperature()
-                if (!dockTemperatureReady(temperature)) {
-                    Toast.makeText(this, if (temperature == null) R.string.service_shot_temperature_waiting
-                        else R.string.shortcut_dock_temperature_outside_target, Toast.LENGTH_LONG).show()
-                    return
+        // Home Dock and Extraction Dock share one heating rule:
+        // Cafe mode ignores recipe temperature; Studio mode prepares temperature whenever needed.
+        val preheatPermit = if (device != null) {
+            ShortcutStartPermit(requestedAt, MobileMonotonicClock::elapsedRealtime, ::preparationContextValid)
+        } else null
+        if (preheatPermit != null) shortcutStart = preheatPermit
+        val preheatMessage = owner.useCurveForPreheat(expected.id, expected.scaleMode, route.wireSlot,
+            preheatPermit?.let { it::allows })
+        if (preheatMessage != null) {
+            preheatPermit?.revoke()
+            if (shortcutStart === preheatPermit) shortcutStart = null
+            PreheatToast.show(this, preheatMessage)
+            fragment.setPresetSlot(extractionSlot, refresh = true)
+            return
+        }
+        val activeNonMatchingPrep = owner.brewPreparationState != BrewPreparation.State.IDLE && !hadReadyPreparation
+        val studioBlock = owner.studioStartBlock(expected)
+        if (activeNonMatchingPrep || studioBlock != null) {
+            if (owner.brewPreparationState !in setOf(BrewPreparation.State.WRITING, BrewPreparation.State.WAITING_TEMP)) {
+                preheatPermit?.revoke()
+                if (shortcutStart === preheatPermit) shortcutStart = null
+                if (owner.brewPreparationState == BrewPreparation.State.IDLE && preference.startsOnTap && studioBlock != null) {
+                    Toast.makeText(this, studioBlock, Toast.LENGTH_LONG).show()
                 }
             }
+            fragment.setPresetSlot(extractionSlot, refresh = true)
+            return
         }
+        preheatPermit?.revoke()
+        if (shortcutStart === preheatPermit) shortcutStart = null
+        if (!preference.startsOnTap) return
         val permit = ShortcutStartPermit(requestedAt, MobileMonotonicClock::elapsedRealtime) {
-            requestContextValid() && owner.studioStartBlock(expected) == null &&
-                (!fromDock || dockTemperatureReady(owner.currentCorrectedBrewTemperature()))
+            startContextValid() && owner.studioStartBlock(expected) == null
         }
         shortcutStart = permit
         fragment.tryShortcutStart(expected, permit)

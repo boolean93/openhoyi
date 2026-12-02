@@ -11,12 +11,11 @@ internal data class LiveShortcutChoice(
     companion object {
         val slots = PresetSlots.userFacing
 
-        /** Entry gate only; the shot's own start/tare transitions are permitted after claiming. */
+        /** Entry gate only; brewing, scale preflight and recovery block Dock taps while preheat stays switchable. */
         fun operationBlock(busyReason: String, automatic: Boolean, manual: Boolean, scalePreflight: Boolean,
-                           preparing: Boolean, startAlreadyIssued: Boolean, tareBlock: String?,
-                           recoveryBlock: String?): String? =
-            if (automatic || manual || scalePreflight || preparing || startAlreadyIssued) busyReason
-            else tareBlock ?: recoveryBlock
+                           startAlreadyIssued: Boolean, recoveryBlock: String?): String? =
+            if (automatic || manual || scalePreflight || startAlreadyIssued) busyReason
+            else recoveryBlock
     }
 }
 
