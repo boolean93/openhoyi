@@ -13,7 +13,6 @@ internal interface ExtractionPageHost {
     fun liveShortcutChoices(): List<LiveShortcutChoice> = emptyList()
     fun liveShortcutSession(fragment: ExtractionFragment): LiveShortcutSession<MobileService>? = null
     fun liveShortcutBlock(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>? = null): String? = null
-    fun openLiveShortcut(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, choice: LiveShortcutChoice) {}
     fun extractionDockAllowed(fragment: ExtractionFragment): Boolean = false
     fun openExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, choice: LiveShortcutChoice) {}
 }

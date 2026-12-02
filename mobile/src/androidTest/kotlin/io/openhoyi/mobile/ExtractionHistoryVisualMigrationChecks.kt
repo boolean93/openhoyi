@@ -3292,7 +3292,7 @@ internal class ExtractionHistoryVisualMigrationChecks(private val test: Instrume
             val fragment = activity.supportFragmentManager.findFragmentByTag("extraction") as ExtractionFragment
             val liveTags = listOf("product/extraction/header", "product/extraction/chart-host",
                 "product/extraction/chart", "product/extraction/scale-readout",
-                "product/extraction/start", "product/extraction/chart-tools", "product/extraction/shortcuts")
+                "product/extraction/start", "product/extraction/chart-tools")
             await("same real shown ended Mock shot") {
                 owner.shotState == ExtractionState.ENDED_OBSERVED &&
                     field(owner, "lastShotState") == ExtractionState.ENDED_OBSERVED &&

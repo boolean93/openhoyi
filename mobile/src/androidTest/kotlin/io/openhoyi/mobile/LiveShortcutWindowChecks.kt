@@ -56,7 +56,6 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
         val refreshMock = MobileService::class.java.getDeclaredMethod("refreshMock", MockDeviceRuntime::class.java,
             java.lang.Long.TYPE).apply { isAccessible = true }
         val prepDialogs = ExtractionFragment::class.java.getDeclaredField("transientDialogs").apply { isAccessible = true }
-        val dialogField = ExtractionFragment::class.java.getDeclaredField("liveShortcutsDialog").apply { isAccessible = true }
         fun await(label: String, condition: () -> Boolean) {
             val deadline = SystemClock.elapsedRealtime() + 12000
             while (true) {
@@ -82,7 +81,7 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                 check(dockPreferences.edit().putBoolean("enabled", true).commit())
                 if (oldFeedback) check(app.feedbackPreferences.setEnabled(false))
                 direct(false)
-                bind(1, "factory-v3-001")
+                bind(1, PresetSlots.bind(draft.id))
                 bind(2, PresetSlots.EMPTY)
                 bind(3, "draft-test-missing")
                 bind(4, "factory-v3-002")
@@ -103,197 +102,68 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
             val evidence = java.io.File(context.getExternalFilesDir(null),
                 "live-shortcut-checks/${configuration.screenWidthDp}x${configuration.screenHeightDp}-font${configuration.fontScale}")
                 .apply { mkdirs() }
-            fun shortcutButton() = fragment.requireView().findViewWithTag<Button>("product/extraction/shortcuts")
-            fun identity() = fragment.requireView().findViewWithTag<android.widget.TextView>("product/extraction/identity").text.toString()
+            fun identity() = fragment.requireView().findViewWithTag<TextView>("product/extraction/identity").text.toString()
+            fun startButton() = fragment.requireView().findViewWithTag<Button>("product/extraction/start")
             fun dock() = fragment.requireView().findViewWithTag<HomePresetGrid>("product/extraction/preset-dock")
-            fun dockSlot(): Button? = dock().findViewWithTag("product/extraction/dock/direct-preset/1")
-            fun open() = checkNotNull(dialogField.get(fragment)) as AlertDialog
-            fun row(slot: Int) = checkNotNull(open().window?.decorView)
-                .findViewWithTag<Button>("product/extraction/shortcut/$slot")
+            fun dockSlot(slot: Int): Button? = dock().findViewWithTag("product/extraction/dock/direct-preset/$slot")
             fun noShot() {
                 check(!ShotGate.active(owner.shotState))
                 check(app.history.entries.map { it.id }.toSet() == existingShots)
                 noBle(owner)
             }
-            await("visible Quick slots action") {
-                val bounds = android.graphics.Rect()
-                val shortcut = shortcutButton()
-                shortcut.isEnabled && shortcut.getGlobalVisibleRect(bounds) &&
-                    bounds.width() >= shortcut.width && bounds.height() >= shortcut.height
-            }
-            screenshot(java.io.File(evidence, "idle.png"))
             main {
-                noShot()
-                check(shortcutButton().performClick())
-                check(row(1).isEnabled && !row(2).isEnabled && !row(3).isEnabled && row(4).isEnabled)
-                val displayed = checkNotNull(app.curves.find("factory-v3-002")).name
-                check(row(4).text.toString().endsWith(displayed) && row(4).ellipsize == null)
-                val initial = identity()
-                // A row that was shown before the preset changed must never select the replacement.
-                val stale = row(4)
-                bind(4, "factory-v3-003")
-                check(stale.performClick())
-                check(identity() == initial)
-                noShot()
-                bind(4, "factory-v3-002")
-                check(shortcutButton().performClick())
-                open().dismiss()
-                noShot()
-                check(shortcutButton().performClick())
-                check(row(4).performClick())
-                check(identity().contains(displayed))
-                noShot()
-                val activeConnection = MainActivity::class.java.getDeclaredField("connection").apply { isAccessible = true }
-                    .get(host) as android.content.ServiceConnection
-                val component = android.content.ComponentName(host, MobileService::class.java)
-                check(shortcutButton().performClick())
-                val staleSession = checkNotNull(host.liveShortcutSession(fragment))
-                val unchanged = identity()
-                val oldChoice = host.liveShortcutChoices().first()
-                activeConnection.onServiceDisconnected(component)
-                check(dialogField.get(fragment) == null)
-                activeConnection.onServiceConnected(component, owner.LocalBinder())
-                host.openLiveShortcut(fragment, staleSession, oldChoice)
-                check(identity() == unchanged)
-                noShot()
-
-                bind(1, PresetSlots.bind(draft.id))
-                check(shortcutButton().performClick())
-                val long = row(1)
-                check(long.text.toString().endsWith(draft.name) && long.ellipsize == null)
-            }
-            screenshot(java.io.File(evidence, "expanded-long-name.png"))
-            main {
-                check(row(1).performClick())
-                check(selection.getString("selected", null) == draft.id)
-                check((ExtractionFragment::class.java.getDeclaredField("presetSlot").apply { isAccessible = true }
-                    .get(fragment) as Int) == 7)
-                noShot()
-
-                // Synthetic manual detection on the Mock owner; no telemetry/device injected externally.
-                check(shortcutButton().performClick())
-                val passive = MobileService::class.java.getDeclaredField("passiveShot").apply { isAccessible = true }.get(owner)
-                val manualActive = passive.javaClass.getDeclaredField("active").apply { isAccessible = true }
-                val render = ExtractionFragment::class.java.getDeclaredMethod("render").apply { isAccessible = true }
-                try {
-                    manualActive.setBoolean(passive, true)
-                    render.invoke(fragment)
-                    check(dialogField.get(fragment) == null && !shortcutButton().isEnabled)
-                    noShot()
-                } finally {
-                    manualActive.setBoolean(passive, false)
-                    render.invoke(fragment)
-                }
-
-                direct(true)
+                // Top-right quick slots button has been replaced by the Extraction Dock.
+                check(fragment.requireView().findViewWithTag<View>("product/extraction/shortcuts") == null)
                 val runtime = checkNotNull(runtimeField.get(owner) as? MockDeviceRuntime)
                 mock = runtime
                 val settings = settingsField.get(runtime) as io.openhoyi.protocol.Settings
                 originalSettings = settings
                 originalTemperature = tempField.getInt(runtime)
-                settingsField.set(runtime, settings.copy(flags = settings.flags or 0x04))
+                settingsField.set(runtime, settings.copy(flags = settings.flags and 0x04.inv()))
                 tempField.setInt(runtime, 7500)
                 refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
-                fun requestPreheat(): AlertDialog {
-                    check(shortcutButton().performClick())
-                    check(row(4).performClick())
-                    val dialog = (prepDialogs.get(fragment) as List<*>).lastOrNull() as? AlertDialog
-                    return checkNotNull(dialog).also { check(it.isShowing) }
-                }
-                val cancel = requestPreheat().getButton(AlertDialog.BUTTON_NEGATIVE)
-                check(cancel.performClick())
-                check(owner.brewPreparationState == io.openhoyi.session.BrewPreparation.State.IDLE)
-                noShot()
-                val prepare = requestPreheat().getButton(AlertDialog.BUTTON_POSITIVE)
-                check(prepare.performClick())
-                ownsPreparation = owner.brewPreparationState != io.openhoyi.session.BrewPreparation.State.IDLE
-                check(ownsPreparation)
-                noShot()
-                check(!shortcutButton().isEnabled)
-            }
-            await("target reached without a deferred start") {
-                owner.brewPreparationState == io.openhoyi.session.BrewPreparation.State.READY
-            }
-            main {
-                noShot()
-                check(owner.cancelBrewPreparation() == null)
-                ownsPreparation = false
-                val runtime = checkNotNull(mock)
-                settingsField.set(runtime, checkNotNull(originalSettings))
-                tempField.setInt(runtime, checkNotNull(originalTemperature))
-                refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
-            }
-            await("explicit selection available again") { shortcutButton().isEnabled }
-            main {
-                check(shortcutButton().performClick())
-                val alreadyDisplayed = host.liveShortcutChoices().first()
-                val session = checkNotNull(host.liveShortcutSession(fragment))
-                check(row(4).performClick())
-                ownedShot = owner.chartTraceIdentity
-                check(ownedShot != null && ownedShot !in existingShots) { "One explicit tap did not start a Mock shot" }
-                host.openLiveShortcut(fragment, session, alreadyDisplayed)
-                check(owner.chartTraceIdentity == ownedShot)
-                check(!shortcutButton().isEnabled)
-            }
-            if (roomForDock) await("retained trace fixture has samples") { owner.chartPoints.isNotEmpty() }
-            screenshot(java.io.File(evidence, "running-stop-visible.png"))
-            main {
-                val stop = fragment.requireView().findViewWithTag<Button>("product/extraction/stop")
-                val bounds = android.graphics.Rect()
-                check(stop.isShown && stop.isEnabled && stop.getGlobalVisibleRect(bounds) &&
-                    bounds.width() >= stop.width && bounds.height() >= stop.height && stop.performClick())
-            }
-            await("Mock stop; no queued next cup") { owner.shotState == ExtractionState.ENDED_OBSERVED &&
-                owner.chartTraceIdentity == ownedShot }
-            main {
-                noBle(owner)
-                val shot = app.history.entries.filter { it.id !in existingShots }.single()
-                check(shot.curveId == "factory-v3-002" && shot.slot == 4)
             }
             if (roomForDock) {
-                main {
-                    // A cold studio must not prepare while one-tap brew is off.
-                    val runtime = checkNotNull(mock)
-                    val settings = checkNotNull(originalSettings)
-                    settingsField.set(runtime, settings.copy(flags = settings.flags or 0x04))
-                    tempField.setInt(runtime, 7500)
-                    refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
-                }
-                await("ended cup exposes Draft A in Dock") {
-                    val card = dockSlot() ?: return@await false
+                await("Extraction Dock visible while idle") {
+                    val slot1 = dockSlot(1) ?: return@await false
                     val bounds = android.graphics.Rect()
-                    card.isEnabled && card.getGlobalVisibleRect(bounds) &&
-                        bounds.width() >= card.width && bounds.height() >= card.height
+                    slot1.isEnabled && slot1.getGlobalVisibleRect(bounds) &&
+                        bounds.width() >= slot1.width && bounds.height() >= slot1.height
                 }
+                screenshot(java.io.File(evidence, "idle.png"))
                 main {
-                    val originalView = fragment.requireView()
-                    val actions = originalView.findViewWithTag<View>("product/extraction/actions")
-                    val dockPos = IntArray(2).also(dock()::getLocationOnScreen)
-                    val actionsPos = IntArray(2).also(actions::getLocationOnScreen)
+                    noShot()
                     check(dock().findViewWithTag<View>("product/extraction/dock/direct-preset/0") == null)
                     check(dock().findViewWithTag<View>("product/extraction/dock/last-curve") == null)
+                    check(dockSlot(1)?.isEnabled == true && dockSlot(2)?.isEnabled == false &&
+                        dockSlot(3)?.isEnabled == false && dockSlot(4)?.isEnabled == true)
+                    val actions = fragment.requireView().findViewWithTag<View>("product/extraction/actions")
+                    val dockPos = IntArray(2).also(dock()::getLocationOnScreen)
+                    val actionsPos = IntArray(2).also(actions::getLocationOnScreen)
                     check(dockPos[1] - (actionsPos[1] + actions.height) >= HoyiUi.dp(host, 8))
-                    val chart = page.viewField<ExtractionOverlayView>(fragment, "chart")
-                    val points = chart.points.toList()
-                    val ranges = chart.expectedRanges.toMap()
-                    val heading = identity()
-                    val endedHistory = app.history.entries
-                    val preheatDialogs = (prepDialogs.get(fragment) as List<*>).size
-                    check(points.isNotEmpty() && chart.traceIdentity == ownedShot)
-                    direct(false)
-                    check(dockSlot()?.performClick() == true)
-                    val pending = originalView.findViewWithTag<TextView>("product/extraction/pending-recipe")
-                    check(pending.isShown && pending.text.toString() == host.getString(R.string.extraction_pending_recipe, draft.name))
-                    check(selection.getString("selected", null) == draft.id)
-                    check(page.active("extraction") === fragment && fragment.requireView() === originalView)
-                    check(owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot)
-                    check(chart.traceIdentity == ownedShot && chart.points == points && chart.expectedRanges == ranges && identity() == heading)
-                    check(app.history.entries == endedHistory && owner.brewPreparationState == BrewPreparation.State.IDLE)
-                    check((prepDialogs.get(fragment) as List<*>).size == preheatDialogs)
-                    noBle(owner)
 
-                    // Re-measure the attached production layout at a short height without changing the device.
-                    val workspace = originalView.findViewWithTag<TaskExtractionWorkspace>("task-workspace")
+                    // Stale session after service reconnect must not select or start.
+                    val staleSession = checkNotNull(host.liveShortcutSession(fragment))
+                    val oldChoice = host.liveShortcutChoices().first { it.slot == 4 }
+                    val activeConnection = MainActivity::class.java.getDeclaredField("connection").apply { isAccessible = true }
+                        .get(host) as android.content.ServiceConnection
+                    val component = android.content.ComponentName(host, MobileService::class.java)
+                    val unchanged = identity()
+                    activeConnection.onServiceDisconnected(component)
+                    activeConnection.onServiceConnected(component, owner.LocalBinder())
+                    host.openExtractionDockSlot(fragment, staleSession, oldChoice)
+                    check(identity() == unchanged)
+                    noShot()
+
+                    // Cafe mode + one-tap OFF: selects recipe without starting or preheating.
+                    check(dockSlot(4)?.performClick() == true)
+                    val displayed = checkNotNull(app.curves.find("factory-v3-002")).name
+                    check(identity().contains(displayed))
+                    check(owner.brewPreparationState == BrewPreparation.State.IDLE)
+                    noShot()
+
+                    // Re-measure at short height hides Dock cleanly.
+                    val workspace = fragment.requireView().findViewWithTag<TaskExtractionWorkspace>("task-workspace")
                     val width = View.MeasureSpec.makeMeasureSpec(workspace.width, View.MeasureSpec.EXACTLY)
                     val height = View.MeasureSpec.makeMeasureSpec(workspace.height, View.MeasureSpec.EXACTLY)
                     try {
@@ -305,77 +175,96 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                         workspace.requestLayout()
                     }
                 }
-                await("Dock visible after restoring the layout") { dock().isShown }
-                fun start() = fragment.requireView().findViewWithTag<Button>("product/extraction/start")
+                await("Dock visible after restoring layout") { dock().isShown }
+
+                // Studio mode + one-tap OFF + cold: matches Home Dock and preheats automatically,
+                // while keeping the Dock visible during WAITING_TEMP and READY.
                 main {
-                    direct(true)
-                    check(dockSlot()?.performClick() == true)
+                    val runtime = checkNotNull(mock)
+                    val settings = checkNotNull(originalSettings)
+                    settingsField.set(runtime, settings.copy(flags = settings.flags or 0x04))
+                    tempField.setInt(runtime, 7500)
+                    refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
+                    direct(false)
+                    check(dockSlot(1)?.performClick() == true)
                     ownsPreparation = owner.brewPreparationState != BrewPreparation.State.IDLE
                     check(owner.brewPreparationState == BrewPreparation.State.WAITING_TEMP &&
-                        owner.brewPreparationProfileId == draft.id) { "A cold Studio Dock tap did not begin preheat" }
+                        owner.brewPreparationProfileId == draft.id) {
+                        "Studio Dock tap with one-tap off did not begin preheat"
+                    }
                     check((prepDialogs.get(fragment) as List<*>).filterIsInstance<AlertDialog>().none { it.isShowing })
-                    check(owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot)
+                    noShot()
                 }
-                await("Dock preheat shows progress on the existing Start action") {
-                    !dock().isShown && start().isShown && start().foreground != null &&
-                        start().text.toString().contains(host.getString(R.string.task_shell_machine_preheating))
+                await("Dock remains visible while Studio preheats") {
+                    dock().isShown && startButton().isShown && startButton().foreground != null &&
+                        startButton().text.toString().contains(host.getString(R.string.task_shell_machine_preheating))
                 }
                 main {
                     val permit = MainActivity::class.java.getDeclaredField("shortcutStart").apply { isAccessible = true }
                         .get(host) as ShortcutStartPermit
-                    check(permit.allows()) { "Hiding the Dock revoked its own preheat permit" }
+                    check(permit.allows()) { "Dock preheat permit was unexpectedly revoked" }
                     host.revokeShortcutStart()
                     check(!permit.allows())
                 }
-                await("Dock reaches target without starting another cup") {
+                await("Studio reaches target with Dock still visible and no deferred start") {
                     owner.brewPreparationState == BrewPreparation.State.READY &&
-                        start().text.toString() == host.getString(R.string.extraction_start)
+                        dock().isShown && startButton().text.toString() == host.getString(R.string.extraction_start)
                 }
                 main {
-                    check(owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot)
-                    owner.leaveAutoPreheat()
-                    check(owner.brewPreparationState == BrewPreparation.State.IDLE)
+                    noShot()
+                    // Switching to another slot while READY cancels old preheat and adapts to the new recipe.
+                    direct(true)
+                    check(dockSlot(1)?.performClick() == true)
+                    val started = owner.chartTraceIdentity
+                    check(started != null && started !in existingShots) {
+                        "Tapping the ready Studio Dock slot with one-tap on did not start a Mock cup"
+                    }
+                    ownedShot = started
                     ownsPreparation = false
+                }
+                await("Started Studio cup hides Dock") { !dock().isShown && owner.chartPoints.isNotEmpty() }
+                screenshot(java.io.File(evidence, "running-stop-visible.png"))
+                main {
+                    val stop = fragment.requireView().findViewWithTag<Button>("product/extraction/stop")
+                    val bounds = android.graphics.Rect()
+                    check(stop.isShown && stop.isEnabled && stop.getGlobalVisibleRect(bounds) &&
+                        bounds.width() >= stop.width && bounds.height() >= stop.height && stop.performClick())
+                }
+                await("Mock stop restores Dock") {
+                    owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot && dock().isShown
+                }
+
+                // Cafe mode + one-tap ON: starts immediately regardless of cold or hot temperature.
+                main {
                     val runtime = checkNotNull(mock)
                     val settings = checkNotNull(originalSettings)
                     settingsField.set(runtime, settings.copy(flags = settings.flags and 0x04.inv()))
-                    tempField.setInt(runtime, 7500)
+                    tempField.setInt(runtime, 9450) // Above 93C + 1C overshoot, matching real Cafe PID drift.
                     refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
-                }
-                await("Cafe Dock visible after ending Studio preheat") { dock().isShown }
-                main {
-                    val runtime = checkNotNull(mock)
-                    val settings = checkNotNull(originalSettings)
-                    check(dockSlot()?.performClick() == true)
-                    check(owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot) {
-                        "A cold Dock tap started a cup in normal mode"
-                    }
-                    check(owner.brewPreparationState == BrewPreparation.State.IDLE)
-                    tempField.setInt(runtime, draft.temperatureC * 100 + settings.brewCompensationTenthsC * 10)
-                    refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
-                    check(owner.currentCorrectedBrewTemperature() == draft.temperatureC * 100)
-                    check(dockSlot()?.performClick() == true)
+                    direct(true)
+                    check(dockSlot(4)?.performClick() == true)
                     val started = owner.chartTraceIdentity
                     check(started != null && started != ownedShot && started !in existingShots) {
-                        "A ready Dock tap with one-tap brew enabled did not start a Mock cup"
+                        "Cafe Dock tap with one-tap on did not start when boiler was above recipe target"
                     }
                     ownedShot = started
+                    check(owner.brewPreparationState == BrewPreparation.State.IDLE)
                 }
-                await("Started Mock cup hides Dock") { !dock().isShown && owner.chartPoints.isNotEmpty() }
+                await("Cafe cup hides Dock") { !dock().isShown && owner.chartPoints.isNotEmpty() }
                 main {
                     check(fragment.requireView().findViewWithTag<Button>("product/extraction/stop").performClick())
                 }
-                await("Dock cup reaches a confirmed stop") {
+                await("Cafe cup reaches confirmed stop") {
                     owner.shotState == ExtractionState.ENDED_OBSERVED && owner.chartTraceIdentity == ownedShot &&
                         app.history.entries.any { it.id == ownedShot && it.status == ShotHistory.Status.ENDED }
                 }
                 main {
                     val shot = app.history.entries.single { it.id == ownedShot }
-                    check(shot.curveId == draft.id && shot.slot == 7)
+                    check(shot.curveId == "factory-v3-002" && shot.slot == 4)
                     noBle(owner)
                 }
             } else if (shortWindow) {
-                await("short window considers Dock after the cup ends") {
+                await("short window requests Dock when idle") {
                     fragment.requireView().findViewWithTag<TaskExtractionWorkspace>("task-workspace").presetDockRequested
                 }
                 test.waitForIdleSync()
