@@ -30,7 +30,8 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
     private val automaticAllowed:(DeviceRole)->Boolean={true},
     trackCoffeeDelivery:Boolean=false,
     private val detachedDrivers:DetachedNativeDrivers?=null,
-    private val onCoffeeTimed:((HoyiMessage,Long)->Unit)?=null) : AutoCloseable {
+    private val onCoffeeTimed:((HoyiMessage,Long)->Unit)?=null,
+    private val onStopResend:(StopResendEvent)->Unit={}) : AutoCloseable {
     init {check(Looper.myLooper()==Looper.getMainLooper())}
     private val handler=Handler(Looper.getMainLooper())
     private var remembered=ScaleSelectionPolicy.remembered(rememberedScaleAddress,rememberedScaleProtocolId)
@@ -95,7 +96,7 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
     private val coffeeControl=CoffeeSessionControl(coffee.session)
     private val scaleControl=DynamicScaleControl({scaleSlot.current?.owner?.control},{standaloneTare.unresolved})
     val extraction:ExtractionController=ExtractionController(coffeeControl,scaleControl,
-        detachedDrivers?.clock ?: {SystemClock.elapsedRealtime()},{scaleSampleSerial})
+        detachedDrivers?.clock ?: {SystemClock.elapsedRealtime()},{scaleSampleSerial},onStopResend)
     // Retain the current-device reflection contract used by lifecycle diagnostics.
     private var scale:AndroidDevice=scaleSlot.replace(ScaleSelection("",BookooScaleProtocolAdapter.id)) {
         createScaleOwner(it,BookooScaleProtocolAdapter)
