@@ -199,6 +199,7 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                     dock().isShown && startButton().isShown && startButton().foreground != null &&
                         startButton().text.toString().contains(host.getString(R.string.task_shell_machine_preheating))
                 }
+                screenshot(java.io.File(evidence, "studio-preheating-dock.png"))
                 main {
                     val permit = MainActivity::class.java.getDeclaredField("shortcutStart").apply { isAccessible = true }
                         .get(host) as ShortcutStartPermit
@@ -210,6 +211,7 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                     owner.brewPreparationState == BrewPreparation.State.READY &&
                         dock().isShown && startButton().text.toString() == host.getString(R.string.extraction_start)
                 }
+                screenshot(java.io.File(evidence, "studio-ready-dock.png"))
                 main {
                     noShot()
                     // Switching to another slot while READY cancels old preheat and adapts to the new recipe.

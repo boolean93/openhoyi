@@ -19,9 +19,11 @@
   - `git diff --check`、`python3 scripts/git_policy.py branch`：通过（`GIT_POLICY_CHECKS_PASSED`）。
   - `python3 localization/android_resources.py --check`（1088 项、0 drift）与 `python3 localization/validate_catalog.py`（1089 键全部有效）：通过。
   - `./gradlew --no-daemon --console=plain --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" :mobile:testMockUnitTest --tests '*LiveShortcutChoiceTest*' --tests '*ShortcutStart*' --tests '*HomeDirectPresetSlotsTest*' --tests '*SettingsCategoryTest*' --tests '*LanguageCatalogTest*' --tests '*AutoPreheatPresentationTest*' --tests '*StudioStartGate*' --tests '*DirectExtractionStart*' :mobile:assembleDebug :mobile:assembleMock :mobile:assembleMockAndroidTest :mobile:lintDebug`：通过（37/37 单测通过，Debug / Mock / MockAndroidTest 三包构建与 `lintDebug` 全部成功）。
+  - 平板标准 Mock 覆盖验证（`192.168.31.201:5555`，`M2105K81AC`）：按同版本 `versionCode=170`（`0.2.0-local.170-dock-heating-parity`）构建并 `adb install -r` 覆盖安装 `io.openhoyi.mobile.mock` 与测试包，安装后设备 APK SHA-256 与本地一致（`e09abae50493a4f075143d34731e100cb7fb68993b0c694927d72c84273ac320`）。实机 `1137x668dp` 深色截图确认右上角「快捷槽位」按钮已移除、底部杯间 A–D Dock 正常展示且留白清晰；平板主用户既有 `machine_write_safety.xml`（`94:C9:60:CD:7C:A4` / `BREW_WAIT`）未清除并正常拦截写入，未操作真实咖啡机。
+  - 完整交互仪表测试（含咖啡馆超温一键开萃、工作室关一键自动预热、预热/达温展示 Dock、达温一键开萃与停杯恢复）：交由 GitHub Actions `mock-lifecycle.yml`（`preheat_checks=true`）在干净云端模拟器运行并核查截图。
 - 协议与设备风险：不新增 BLE 协议报文、不改变自动预热取消/超时与未知记录门禁、不以 Mock 代替真实硬件验收。咖啡馆模式与既有首页快捷键和主开始按钮门禁一致；工作室模式继续由 `PreheatGate`/`MobileService.useCurveForPreheat` 与 `ShortcutStartPermit` 保护，达温不自动补发萃取。
 - 发布：不发版、不修改默认版本号与正式签名。
 - 回退：回退本分支 PR 即可恢复原行为；无历史数据迁移，不清除设备未知记录。
-- 未完成与阻塞：真实设备硬件验收需在实机上验证；本次仅做本地 JVM 单测、静态检查与编译验证（未连接本地设备运行真机仪表测试）。
+- 未完成与阻塞：真实咖啡机硬件验收需在实机上验证；平板主用户保留既有未确认预热记录（不清除），完整交互仪表检查由 GitHub Actions `mock-lifecycle.yml`（`preheat_checks=true`）在干净模拟器执行。
 
 具体规则以 [Git工作流](../git-workflow.md) 为准。
