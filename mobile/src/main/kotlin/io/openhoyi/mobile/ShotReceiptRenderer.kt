@@ -112,7 +112,6 @@ internal object ShotReceiptRenderer {
 
         val regularFace = TaskTypography.face(context, 400)
         val mediumFace = TaskTypography.face(context, 500)
-        val boldFace = TaskTypography.face(context, 700)
 
         val axisPaint = Paint(if (antiAlias) Paint.ANTI_ALIAS_FLAG else 0).apply {
             color = Color.BLACK
@@ -139,34 +138,34 @@ internal object ShotReceiptRenderer {
 
         val tickText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            typeface = mediumFace
-            textSize = if (compact) 13.5f else 16f
+            typeface = regularFace
+            textSize = if (compact) 15.5f else 17.5f
         }
         val axisLabelText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            typeface = mediumFace
-            textSize = if (compact) 13f else 15.5f
+            typeface = regularFace
+            textSize = if (compact) 15f else 17f
         }
         val legendText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            typeface = mediumFace
-            textSize = if (compact) 12.5f else 15f
+            typeface = regularFace
+            textSize = if (compact) 14.5f else 16.5f
         }
         val brandText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            typeface = boldFace
-            textSize = if (compact) 12.5f else 14.5f
+            typeface = mediumFace
+            textSize = if (compact) 14.5f else 16.5f
             letterSpacing = 0.04f
         }
 
         // Geometry constants scaled per paper roll width
-        val plotLeft = if (compact) 60f else 82f
+        val plotLeft = if (compact) 64f else 86f
         val plotTop = if (compact) 28f else 38f
-        val plotRight = if (compact) 500f else 686f
-        val plotBottom = if (compact) 276f else 426f
+        val plotRight = if (compact) 492f else 678f
+        val plotBottom = if (compact) 270f else 420f
         val dividerX = if (compact) 578f else 780f
-        val legendY = if (compact) 326f else 494f
-        val brandY = if (compact) 364f else 544f
+        val legendY = if (compact) 324f else 492f
+        val brandY = if (compact) 362f else 544f
 
         val plotRect = RectF(plotLeft, plotTop, plotRight, plotBottom)
 
@@ -228,7 +227,7 @@ internal object ShotReceiptRenderer {
         )
         canvas.restore()
 
-        val rightTitleX = dividerX - (if (compact) 16f else 20f)
+        val rightTitleX = dividerX - (if (compact) 18f else 22f)
         canvas.save()
         canvas.rotate(-90f, rightTitleX, axisCenterY)
         val rightTitleW = axisLabelText.measureText(labels.rightAxisTitle)
@@ -300,8 +299,8 @@ internal object ShotReceiptRenderer {
         model.statusBadge?.let { status ->
             val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.BLACK
-                typeface = boldFace
-                textSize = if (compact) 12f else 14f
+                typeface = mediumFace
+                textSize = if (compact) 14f else 16f
             }
             val bw = badgePaint.measureText(status)
             val padH = 8f
@@ -328,9 +327,16 @@ internal object ShotReceiptRenderer {
             }
             add(tempPaint to labels.legendTemp)
         }
-        val sampleLen = if (compact) 22f else 30f
-        val sampleGap = if (compact) 5f else 7f
-        val itemGap = if (compact) 12f else 20f
+        val baseSampleLen = if (compact) 20f else 28f
+        val sampleGap = if (compact) 5f else 6f
+        val baseItemGap = if (compact) 10f else 16f
+        val maxLegendSpan = (dividerX - plotLeft - 10f).coerceAtLeast(120f)
+        val rawTextWidth = legendItems.sumOf { (_, text) -> legendText.measureText(text).toDouble() }.toFloat()
+        val rawTotalWidth = rawTextWidth + legendItems.size * (baseSampleLen + sampleGap) +
+            (legendItems.size - 1).coerceAtLeast(0) * baseItemGap
+        val compactFactor = if (rawTotalWidth > maxLegendSpan) (maxLegendSpan / rawTotalWidth).coerceIn(0.75f, 1f) else 1f
+        val sampleLen = baseSampleLen * compactFactor
+        val itemGap = baseItemGap * compactFactor
         var legendCursorX = plotLeft
         for ((paint, text) in legendItems) {
             val path = Path().apply {
@@ -365,7 +371,7 @@ internal object ShotReceiptRenderer {
                 top = metaTop,
                 bottom = metaBottom,
                 regularFace = regularFace,
-                boldFace = boldFace,
+                mediumFace = mediumFace,
             )
         } else {
             drawWideMetadata(
@@ -377,7 +383,7 @@ internal object ShotReceiptRenderer {
                 top = metaTop,
                 bottom = metaBottom,
                 regularFace = regularFace,
-                boldFace = boldFace,
+                mediumFace = mediumFace,
                 subDividerPaint = subDividerPaint,
             )
         }
@@ -392,23 +398,24 @@ internal object ShotReceiptRenderer {
         top: Float,
         bottom: Float,
         regularFace: android.graphics.Typeface,
-        boldFace: android.graphics.Typeface,
+        mediumFace: android.graphics.Typeface,
         subDividerPaint: Paint,
     ) {
         val headingPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            typeface = boldFace
-            textSize = 17.5f
+            typeface = mediumFace
+            textSize = 19.5f
+            letterSpacing = 0.02f
         }
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             typeface = regularFace
-            textSize = 15.5f
+            textSize = 17.5f
         }
         val storyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             typeface = regularFace
-            textSize = 14.5f
+            textSize = 16.5f
         }
 
         val hasStoryColumn = model.beanName != null || model.recipeHeadline != null ||
@@ -498,17 +505,18 @@ internal object ShotReceiptRenderer {
         top: Float,
         bottom: Float,
         regularFace: android.graphics.Typeface,
-        boldFace: android.graphics.Typeface,
+        mediumFace: android.graphics.Typeface,
     ) {
         val headingPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            typeface = boldFace
-            textSize = 15f
+            typeface = mediumFace
+            textSize = 18.5f
+            letterSpacing = 0.02f
         }
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             typeface = regularFace
-            textSize = 13.5f
+            textSize = 16.8f
         }
         val width = (right - left).coerceAtLeast(80f)
         var y = top
@@ -534,15 +542,15 @@ internal object ShotReceiptRenderer {
         }.joinToString("\n")
         y = drawSectionBlock(
             canvas, labels.sectionMetrics, specs,
-            left, y + 8f, width, bottom, headingPaint, bodyPaint, maxLines = 4,
+            left, y + 12f, width, bottom, headingPaint, bodyPaint, maxLines = 4,
         )
 
         val note = model.tastingNote ?: model.recipeAdvice ?: model.recipeHeadline
-        if (!note.isNullOrBlank() && y + 36f <= bottom) {
+        if (!note.isNullOrBlank() && y + 40f <= bottom) {
             val sectionTitle = if (model.tastingNote != null) labels.sectionTaste else labels.sectionRecipeInfo
             drawSectionBlock(
                 canvas, sectionTitle, note,
-                left, y + 8f, width, bottom, headingPaint, bodyPaint, maxLines = 4,
+                left, y + 12f, width, bottom, headingPaint, bodyPaint, maxLines = 4,
             )
         }
     }

@@ -6,15 +6,20 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputFilter
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -43,6 +48,7 @@ class ShotPrintActivity : ThemedActivity() {
     private var statusBadge: String? = null
     private var loadedPoints: List<ShotPoint> = emptyList()
     private var samplesLoading = true
+    private var sampleReadFailed = false
     private var printingInProgress = false
     private var pendingBtActionAfterPermission: (() -> Unit)? = null
 
@@ -54,6 +60,7 @@ class ShotPrintActivity : ThemedActivity() {
     private var feedbackStatusView: TextView? = null
     private var btPrintButton: Button? = null
     private var paperChoiceView: SettingsBinaryChoice? = null
+    private var activeStyle: TaskProductVisualStyle? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,6 +80,7 @@ class ShotPrintActivity : ThemedActivity() {
         }
 
         val style = TaskProductVisualStyle(this)
+        activeStyle = style
         val body = style.page(this, getString(R.string.shot_print_title))
         val header = (body.tag as BeanPageRegions).header
         header.protectPhotoSection(style)
@@ -113,11 +121,12 @@ class ShotPrintActivity : ThemedActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 samplesLoading = false
                 result.onSuccess { pts ->
+                    sampleReadFailed = false
                     shotEntry = app.recoverViewedSampleCoverage(entry, pts)
                     loadedPoints = pts
                     refreshModel()
                 }.onFailure {
-                    sampleHintView?.text = getString(R.string.history_samples_failed)
+                    sampleReadFailed = true
                     refreshModel()
                 }
             }
@@ -139,7 +148,7 @@ class ShotPrintActivity : ThemedActivity() {
         )
         body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Left / Primary: Thermal receipt card stage over open backdrop
+        // Left / Primary: Framed receipt stage card over open backdrop
         val previewColumn = style.column("product/shot-print/preview-column")
         if (workspace.portraitScroll) {
             workspace.primaryBody.addView(previewColumn, LinearLayout.LayoutParams(-1, -2))
@@ -154,18 +163,23 @@ class ShotPrintActivity : ThemedActivity() {
             )
         }
 
+        val stageCard = style.column("product/shot-print/preview-stage").apply {
+            background = style.shape(style.surface, outline = true, radius = 16)
+            keepOwnBackdropTreatment()
+            setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(16))
+        }
+        previewColumn.addView(stageCard, LinearLayout.LayoutParams(-1, -2))
+
         val metaBar = style.row("product/shot-print/meta-bar").apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(style.dp(4), style.dp(4), style.dp(4), style.dp(4))
-            protectPhotoSection(style)
         }
         val subtitle = style.text(
-            "$curveTitle",
+            curveTitle,
             TaskProductVisualStyle.section,
             "product/shot-print/curve-title",
         ).apply {
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            ellipsize = TextUtils.TruncateAt.END
         }
         val specBadge = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-print/spec-badge").apply {
             setTextColor(style.accent)
@@ -176,27 +190,33 @@ class ShotPrintActivity : ThemedActivity() {
         specBadgeView = specBadge
         metaBar.addView(subtitle, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
         metaBar.addView(specBadge, LinearLayout.LayoutParams(-2, -2))
-        style.add(previewColumn, metaBar)
+        style.add(stageCard, metaBar)
 
+        val paperWell = style.column("product/shot-print/paper-well").apply {
+            background = style.shape(style.page, outline = true, radius = 12)
+            keepOwnBackdropTreatment()
+            setPadding(style.dp(12), style.dp(12), style.dp(12), style.dp(12))
+        }
         val previewCard = ShotReceiptPreviewView(this).apply {
             paper = options.paper
             contentDescription = getString(R.string.shot_print_preview_desc)
         }
         receiptPreview = previewCard
-        previewColumn.addView(previewCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        paperWell.addView(previewCard, LinearLayout.LayoutParams(-1, -2))
+        stageCard.addView(paperWell, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
 
         val sampleHint = style.text(
-            getString(R.string.shot_print_thermal_hint),
+            "",
             TaskProductVisualStyle.auxiliary,
             "product/shot-print/hint",
             secondary = true,
         ).apply {
-            protectPhotoSection(style)
+            visibility = View.GONE
         }
         sampleHintView = sampleHint
-        style.add(previewColumn, sampleHint, 8)
+        style.add(stageCard, sampleHint, 8)
 
-        // Right / Secondary: Two crisp surface cards separated by backdrop breathing space
+        // Right / Secondary: Action-first card + calm options card separated by open backdrop
         val controls = workspace.secondaryBody.apply {
             tag = "product/shot-print/controls"
             if (workspace.portraitScroll) {
@@ -204,13 +224,84 @@ class ShotPrintActivity : ThemedActivity() {
             }
         }
 
-        // Card 1: Format & Content settings
+        // Card 1: Print & Share (primary workflow at top)
+        val outputCard = style.column("product/shot-print/output-card").apply {
+            background = style.shape(style.surface, outline = true, radius = 16)
+            keepOwnBackdropTreatment()
+            setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(14))
+        }
+        controls.addView(outputCard, LinearLayout.LayoutParams(-1, -2))
+
+        style.add(outputCard, style.text(getString(R.string.shot_print_output_heading), TaskProductVisualStyle.action))
+
+        val printerVal = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-print/printer-value").apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.END
+        }
+        printerValueView = printerVal
+        val printerRow = buildInteractiveValueRow(
+            style = style,
+            label = getString(R.string.shot_print_bt_device_label),
+            valueView = printerVal,
+            rowTag = "product/shot-print/select-printer",
+        ) {
+            requestBluetoothThen(::showPrinterPickerDialog)
+        }
+        style.add(outputCard, printerRow, 4)
+
+        val btBtn = style.action(
+            outputCard,
+            getString(R.string.shot_print_action_bluetooth),
+            "product/shot-print/action-bluetooth",
+            primary = true,
+            top = 8,
+        ) {
+            requestBluetoothThen(::performBluetoothPrint)
+        }.apply {
+            HomeVisualIcon.buttonIcon(this, "print")
+        }
+        btPrintButton = btBtn
+
+        val secondaryActions = EqualPairButtonRow(this, style.dp(8)).apply {
+            tag = "product/shot-print/secondary-actions"
+            addView(style.button(Button(this@ShotPrintActivity), outline = true).apply {
+                text = getString(R.string.shot_print_action_share_image)
+                tag = "product/shot-print/action-share"
+                minHeight = style.dp(48)
+                minimumHeight = style.dp(48)
+                HomeVisualIcon.buttonIcon(this, "share")
+                setOnClickListener { shareReceiptImage() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(style.button(Button(this@ShotPrintActivity), outline = true).apply {
+                text = getString(R.string.shot_print_action_system_pdf)
+                tag = "product/shot-print/action-system"
+                minHeight = style.dp(48)
+                minimumHeight = style.dp(48)
+                HomeVisualIcon.buttonIcon(this, "export")
+                setOnClickListener {
+                    val current = receiptPreview?.model ?: return@setOnClickListener
+                    if (!ShotPrintTransport.startSystemPrint(this@ShotPrintActivity, current, options.paper)) {
+                        showStatus(getString(R.string.shot_print_system_unavailable))
+                    }
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        outputCard.addView(secondaryActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+
+        val statusLabel = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-print/status", secondary = true).apply {
+            visibility = View.GONE
+        }
+        feedbackStatusView = statusLabel
+        style.add(outputCard, statusLabel, 10)
+
+        // Card 2: Ticket format & content preferences
         val formatCard = style.column("product/shot-print/format-card").apply {
             background = style.shape(style.surface, outline = true, radius = 16)
             keepOwnBackdropTreatment()
             setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(12))
         }
-        controls.addView(formatCard, LinearLayout.LayoutParams(-1, -2))
+        controls.addView(formatCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
 
         style.add(formatCard, style.text(getString(R.string.shot_print_format_heading), TaskProductVisualStyle.action))
 
@@ -235,34 +326,25 @@ class ShotPrintActivity : ThemedActivity() {
         paperRow.addView(paperChoice, LinearLayout.LayoutParams(-2, -2))
         style.add(formatCard, paperRow, 6)
 
-        style.divider(formatCard, top = 8, bottom = 4)
+        style.divider(formatCard, top = 8, bottom = 2)
 
-        // Store signature clickable row
-        val sigRow = style.row("product/shot-print/signature-row").apply {
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = style.dp(48)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { showSignatureDialog(style) }
+        val sigVal = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-print/signature-value").apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.END
         }
-        val sigTextCol = style.column()
-        style.add(sigTextCol, style.text(getString(R.string.shot_print_shop_signature), TaskProductVisualStyle.body))
-        val sigVal = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-print/signature-value", secondary = true)
         signatureValueView = sigVal
-        style.add(sigTextCol, sigVal, 2)
-        val sigEditBtn = style.button(Button(this), outline = true).apply {
-            text = getString(R.string.shot_print_edit_signature)
-            tag = "product/shot-print/edit-signature"
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            HomeVisualIcon.buttonIcon(this, "edit")
-            setOnClickListener { showSignatureDialog(style) }
+        val sigRow = buildInteractiveValueRow(
+            style = style,
+            label = getString(R.string.shot_print_shop_signature),
+            valueView = sigVal,
+            rowTag = "product/shot-print/edit-signature",
+        ) {
+            showSignatureDialog(style)
         }
-        sigRow.addView(sigTextCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
-        sigRow.addView(sigEditBtn, LinearLayout.LayoutParams(-2, -2))
-        style.add(formatCard, sigRow, 2)
+        style.add(formatCard, sigRow, 0)
 
-        style.divider(formatCard, top = 6, bottom = 4)
+        style.divider(formatCard, top = 2, bottom = 4)
         addSwitchRow(
             parent = formatCard,
             style = style,
@@ -278,85 +360,37 @@ class ShotPrintActivity : ThemedActivity() {
             tag = "product/shot-print/toggle-cut",
             initial = options.autoCut,
         ) { checked -> updateOptions(options.copy(autoCut = checked)) }
+    }
 
-        // Card 2: Printer & Export actions
-        val outputCard = style.column("product/shot-print/output-card").apply {
-            background = style.shape(style.surface, outline = true, radius = 16)
-            keepOwnBackdropTreatment()
-            setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(14))
-        }
-        controls.addView(outputCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
-
-        style.add(outputCard, style.text(getString(R.string.shot_print_output_heading), TaskProductVisualStyle.action))
-
-        val printerRow = style.row("product/shot-print/printer-row").apply {
+    private fun buildInteractiveValueRow(
+        style: TaskProductVisualStyle,
+        label: String,
+        valueView: TextView,
+        rowTag: String,
+        onClick: () -> Unit,
+    ): LinearLayout {
+        val row = style.row(rowTag).apply {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = style.dp(48)
+            isClickable = true
+            isFocusable = true
+            background = RippleDrawable(
+                ColorStateList.valueOf(style.selected),
+                null,
+                style.shape(Color.WHITE, outline = false, radius = 10),
+            )
+            setPadding(style.dp(4), style.dp(6), style.dp(2), style.dp(6))
+            setOnClickListener { onClick() }
         }
-        val printerInfoCol = style.column()
-        style.add(printerInfoCol, style.text(getString(R.string.shot_print_bt_device_label), TaskProductVisualStyle.auxiliary, secondary = true))
-        val printerVal = style.text("", TaskProductVisualStyle.body, "product/shot-print/printer-value").apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+        val labelView = style.text(label, TaskProductVisualStyle.body)
+        val chevron = ImageView(this).apply {
+            setImageDrawable(HomeVisualIcon.drawable(this@ShotPrintActivity, "chevron", style.muted))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        printerValueView = printerVal
-        style.add(printerInfoCol, printerVal, 2)
-        val choosePrinterBtn = style.button(Button(this), outline = true).apply {
-            text = getString(R.string.shot_print_select_printer)
-            tag = "product/shot-print/select-printer"
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            setOnClickListener { requestBluetoothThen(::showPrinterPickerDialog) }
-        }
-        printerRow.addView(printerInfoCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
-        printerRow.addView(choosePrinterBtn, LinearLayout.LayoutParams(-2, -2))
-        style.add(outputCard, printerRow, 8)
-
-        val btBtn = style.action(
-            outputCard,
-            getString(R.string.shot_print_action_bluetooth),
-            "product/shot-print/action-bluetooth",
-            primary = true,
-            top = 12,
-        ) {
-            requestBluetoothThen(::performBluetoothPrint)
-        }.apply {
-            HomeVisualIcon.buttonIcon(this, "print")
-        }
-        btPrintButton = btBtn
-
-        style.action(
-            outputCard,
-            getString(R.string.shot_print_action_system_pdf),
-            "product/shot-print/action-system",
-            outline = true,
-            top = 8,
-        ) {
-            val current = receiptPreview?.model ?: return@action
-            if (!ShotPrintTransport.startSystemPrint(this, current, options.paper)) {
-                showStatus(getString(R.string.shot_print_system_unavailable))
-            }
-        }.apply {
-            HomeVisualIcon.buttonIcon(this, "export")
-        }
-
-        style.action(
-            outputCard,
-            getString(R.string.shot_print_action_share_image),
-            "product/shot-print/action-share",
-            outline = true,
-            top = 8,
-        ) {
-            shareReceiptImage()
-        }.apply {
-            HomeVisualIcon.buttonIcon(this, "share")
-        }
-
-        val statusLabel = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-print/status", secondary = true).apply {
-            visibility = View.GONE
-        }
-        feedbackStatusView = statusLabel
-        style.add(outputCard, statusLabel, 10)
+        row.addView(labelView, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(12) })
+        row.addView(valueView, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(chevron, LinearLayout.LayoutParams(style.dp(18), style.dp(18)).apply { marginStart = style.dp(4) })
+        return row
     }
 
     private fun addSwitchRow(
@@ -382,7 +416,7 @@ class ShotPrintActivity : ThemedActivity() {
         }
         row.addView(text, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
         row.addView(toggle, LinearLayout.LayoutParams(-2, -2))
-        style.add(parent, row, 4)
+        style.add(parent, row, 2)
     }
 
     private fun updateOptions(next: ShotPrintOptions) {
@@ -394,6 +428,7 @@ class ShotPrintActivity : ThemedActivity() {
 
     private fun refreshModel() {
         val entry = shotEntry ?: return
+        val style = activeStyle
         val model = ShotPrintReceiptBuilder.build(
             entry = entry,
             curveTitle = curveTitle,
@@ -407,18 +442,32 @@ class ShotPrintActivity : ThemedActivity() {
         receiptPreview?.paper = options.paper
         receiptPreview?.model = model
         specBadgeView?.text = getString(
-            R.string.shot_print_spec_badge,
-            options.paper.rollWidthMm,
-            options.paper.printableDots,
+            if (options.paper == ThermalPaperSpec.PAPER_58MM) R.string.shot_print_paper_58
+            else R.string.shot_print_paper_80
         )
-        signatureValueView?.text = options.shopSignature.takeIf(String::isNotBlank)
-            ?: getString(R.string.shot_print_shop_signature_empty)
-        printerValueView?.text = options.printerName ?: getString(R.string.shot_print_printer_none)
-        if (!samplesLoading) {
-            sampleHintView?.text = if (loadedPoints.isEmpty()) {
-                getString(R.string.history_no_samples)
-            } else {
-                getString(R.string.shot_print_thermal_hint)
+        val hasSignature = options.shopSignature.isNotBlank()
+        signatureValueView?.apply {
+            text = if (hasSignature) options.shopSignature else getString(R.string.shot_print_shop_signature_empty)
+            if (style != null) setTextColor(if (hasSignature) style.ink else style.muted)
+        }
+        val hasPrinter = !options.printerName.isNullOrBlank()
+        printerValueView?.apply {
+            text = options.printerName ?: getString(R.string.shot_print_printer_none)
+            if (style != null) setTextColor(if (hasPrinter) style.accent else style.muted)
+        }
+        sampleHintView?.apply {
+            when {
+                sampleReadFailed -> {
+                    text = getString(R.string.history_samples_failed)
+                    visibility = View.VISIBLE
+                }
+                !samplesLoading && loadedPoints.isEmpty() -> {
+                    text = getString(R.string.history_no_samples)
+                    visibility = View.VISIBLE
+                }
+                else -> {
+                    visibility = View.GONE
+                }
             }
         }
     }
@@ -610,5 +659,46 @@ class ShotPrintActivity : ThemedActivity() {
         ShotHistory.Status.ENDED -> getString(R.string.history_status_ended)
         ShotHistory.Status.UNKNOWN -> getString(R.string.extraction_state_unknown)
         ShotHistory.Status.NOT_STARTED -> getString(R.string.history_status_not_started)
+    }
+}
+
+/** Places two secondary buttons side-by-side with equal widths when both fit, or stacks vertically on narrow screens. */
+private class EqualPairButtonRow(context: Context, private val gap: Int) : LinearLayout(context) {
+    init {
+        isBaselineAligned = false
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        val buttons = List(childCount, ::getChildAt).filter { it.visibility != GONE }
+        val maxNatural = buttons.maxOfOrNull { btn ->
+            btn.measure(free, free)
+            btn.measuredWidth
+        } ?: 0
+        val required = maxNatural * buttons.size + gap * (buttons.size - 1).coerceAtLeast(0)
+        val available = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+            required
+        } else {
+            MeasureSpec.getSize(widthMeasureSpec)
+        }
+        val inline = required <= available && buttons.isNotEmpty()
+        orientation = if (inline) HORIZONTAL else VERTICAL
+        val eachWidth = if (inline) (available - gap * (buttons.size - 1).coerceAtLeast(0)) / buttons.size else available
+        val exact = MeasureSpec.makeMeasureSpec(eachWidth.coerceAtLeast(0), MeasureSpec.EXACTLY)
+        val buttonHeight = buttons.maxOfOrNull { btn ->
+            btn.measure(exact, free)
+            btn.measuredHeight
+        } ?: 0
+        buttons.forEachIndexed { index, btn ->
+            (btn.layoutParams as LayoutParams).apply {
+                width = eachWidth
+                height = buttonHeight
+                weight = 0f
+                marginStart = if (inline && index > 0) gap else 0
+                topMargin = if (!inline && index > 0) gap else 0
+                resolveLayoutDirection(this@EqualPairButtonRow.layoutDirection)
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }
