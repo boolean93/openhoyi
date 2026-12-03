@@ -22,8 +22,6 @@ body {
   margin: 0;
   min-height: 100vh;
   background-color: var(--canvas);
-  background-image: radial-gradient(rgba(11, 12, 14, 0.13) 1px, transparent 1px);
-  background-size: 14px 14px;
   color: var(--ink);
   font-family: var(--font);
   font-size: 16px;
