@@ -9,13 +9,9 @@
     <string name="curve_share_card_temp">萃取水温</string>
     <string name="curve_share_card_weight">目标液重</string>
     <string name="curve_share_card_water_limit">总水量上限</string>
-    <string name="curve_share_card_water_auto">自动 %1$s ml</string>
     <string name="curve_share_card_chart_title">阶段目标预览</string>
     <string name="curve_share_card_legend_pressure">压力 bar</string>
     <string name="curve_share_card_legend_flow">流速 ml/s</string>
-    <string name="curve_share_card_stage_heading">阶段</string>
-    <string name="curve_share_card_target_heading">目标值</string>
-    <string name="curve_share_card_water_heading">水量 / 时长</string>
     <string name="curve_share_card_stage_label">阶段 %1$d</string>
     <string name="curve_share_card_meta_stages">%1$d 段配方</string>
     <string name="curve_share_card_meta_preinfusion">预浸 %1$ds</string>
@@ -31,6 +27,9 @@
     <string name="curve_import_qr_not_found">未在图片中识别到有效的 OpenHOYI 曲线二维码。</string>
     <string name="curve_import_qr_unrecognized">此二维码不是有效的 OpenHOYI 曲线分享码。</string>
     <string name="curve_import_qr_reading">正在识别二维码…</string>
+    <string name="curve_import_version_too_new_title">需要更新 OpenHOYI</string>
+    <string name="curve_import_version_too_new_body">该曲线使用了较新的分享协议（v%1$d），当前版本最高支持 v%2$d。请更新到最新版 OpenHOYI 后再导入。</string>
+    <string name="curve_import_check_updates">前往设置检查更新</string>
     <string name="curve_scanner_title">扫描曲线二维码</string>
     <string name="curve_scanner_hint">将配方卡片二维码对准取景框</string>
     <string name="curve_scanner_permission_needed">需要相机权限才能扫码，也可以直接从相册选择配方卡片图。</string>

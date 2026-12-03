@@ -2,12 +2,19 @@ package io.openhoyi.mobile
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
@@ -16,7 +23,7 @@ import io.nayuki.qrcodegen.QrCode
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Dedicated FileProvider isolating exported recipe card PNGs in cacheDir/curve_share/. */
 class CurveShareFileProvider : androidx.core.content.FileProvider()
@@ -39,53 +46,75 @@ internal data class CurveQrMatrix(val size: Int, val modules: BooleanArray) {
 }
 
 /**
- * Renders a fixed light-porcelain recipe card PNG (1080px wide) with stage curve chart,
- * compact parameter table, and a crisp scannable QR code pointing to the Pages landing URL.
+ * Renders a monochrome ticket-style recipe card PNG (1080px wide) with precision dot-grid frame,
+ * dark A1 hero carrying the Open/HOYI geometric wordmark ghost, borderless stage profile chart,
+ * clean stage list, perforated divider, and solid-white scannable QR code.
  */
 internal object CurveShareCardRenderer {
     private const val WIDTH = 1080
-    private const val PAD = 56f
-    private const val CARD_RADIUS = 36f
-    private const val COLOR_BG = 0xFFF6F4F0.toInt()
+    private const val OUTER_PAD = 44f
+    private const val INNER_PAD = 52f
+    private const val TICKET_RADIUS = 44f
+    private const val PERF_HEIGHT = 48f
+    private const val NOTCH_RADIUS = 22f
+
+    private const val COLOR_CANVAS = 0xFFEAECEF.toInt()
+    private const val COLOR_DOT = 0x240B0C0E
     private const val COLOR_SURFACE = 0xFFFFFFFF.toInt()
-    private const val COLOR_INK = 0xFF1C2631.toInt()
-    private const val COLOR_MUTED = 0xFF647183.toInt()
-    private const val COLOR_BORDER = 0xFFE3E7EC.toInt()
-    private const val COLOR_GRID = 0xFFECEEEB.toInt()
-    private const val COLOR_ACCENT = 0xFF006B64.toInt()
-    private const val COLOR_ACCENT_SOFT = 0xFFE6F2EF.toInt()
-    private const val COLOR_PRESSURE = 0xFF3066D1.toInt()
-    private const val COLOR_FLOW = 0xFF006B64.toInt()
-    private const val COLOR_FOOTER = 0xFFEFECE6.toInt()
-    private val STAGE_COLORS = intArrayOf(
-        0xFF006B64.toInt(),
-        0xFF3066D1.toInt(),
-        0xFFA34B00.toInt(),
-        0xFF7941A5.toInt(),
+    private const val COLOR_FOOTER = 0xFFF5F6F8.toInt()
+    private const val COLOR_HERO_TOP = 0xFF13151A.toInt()
+    private const val COLOR_HERO_BOTTOM = 0xFF08090B.toInt()
+    private const val COLOR_INK = 0xFF0B0C0E.toInt()
+    private const val COLOR_INK_SOFT = 0xFF1C1F24.toInt()
+    private const val COLOR_SUBTLE = 0xFF525862.toInt()
+    private const val COLOR_MUTED = 0xFF757B85.toInt()
+    private const val COLOR_LIGHT_MUTED = 0xFF8E949E.toInt()
+    private const val COLOR_HERO_META = 0xFF9BA1AA.toInt()
+    private const val COLOR_HERO_UNIT = 0xFFA6ACB5.toInt()
+    private const val COLOR_RULE = 0xFFF0F1F4.toInt()
+    private const val COLOR_RULE_STRONG = 0xFFE2E5EA.toInt()
+    private const val COLOR_PERF_DASH = 0xFFD2D6DE.toInt()
+    private const val COLOR_PRESSURE = 0xFF2563EB.toInt()
+    private const val COLOR_FLOW = 0xFF111315.toInt()
+
+    private val FLOW_STAGE_SHADES = intArrayOf(
+        0xFF111315.toInt(),
+        0xFF3E444D.toInt(),
+        0xFF6B7280.toInt(),
+        0xFF9CA3AF.toInt(),
     )
+
+    // Normalized wordmark crop inside mipmap/ic_mobile_foreground.png (432x432 alpha bbox 103,150..329,272).
+    private const val LOGO_CROP_LEFT = 0.238f
+    private const val LOGO_CROP_TOP = 0.347f
+    private const val LOGO_CROP_RIGHT = 0.762f
+    private const val LOGO_CROP_BOTTOM = 0.630f
+    private const val LOGO_ASPECT = 226f / 122f
 
     fun render(context: Context, doc: CustomCurveDocument): Bitmap {
         val shareUrl = CurveShareCodec.encodeShareUrl(doc)
         val qr = CurveQrMatrix.encode(shareUrl)
         val preview = CurveStageParameters.preview(doc)
-        val contentWidth = WIDTH - PAD * 2f
+        val ticketLeft = OUTER_PAD
+        val ticketRight = WIDTH - OUTER_PAD
+        val ticketWidth = ticketRight - ticketLeft
+        val innerWidth = ticketWidth - INNER_PAD * 2f
 
-        val modeLabel = profileModeText(context, doc)
+        val modeLabel = context.profileModeLabel(doc)
         val modePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_ACCENT
-            textSize = 30f
+            color = Color.WHITE
+            textSize = 28f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val pillWidth = modePaint.measureText(modeLabel) + 48f
-        val pillHeight = 56f
+        val pillWidth = modePaint.measureText(modeLabel) + 46f
+        val pillHeight = 52f
 
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_INK
-            textSize = 52f
+            color = Color.WHITE
+            textSize = 54f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val titleMaxWidth = (contentWidth - pillWidth - 28f).toInt().coerceAtLeast(320)
-        val titleLayout = StaticLayout.Builder.obtain(doc.name, 0, doc.name.length, titlePaint, titleMaxWidth)
+        val titleLayout = StaticLayout.Builder.obtain(doc.name, 0, doc.name.length, titlePaint, innerWidth.toInt().coerceAtLeast(320))
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(6f, 1f)
             .setMaxLines(3)
@@ -93,52 +122,273 @@ internal object CurveShareCardRenderer {
             .build()
 
         val metaLine = buildMetaLine(context, doc)
-        val headerHeight = max(titleLayout.height.toFloat() + 44f, pillHeight + 20f)
-        val kpiHeight = 148f
-        val chartHeight = if (preview.renderable) 336f else 0f
-        val rowHeight = 76f
-        val tableHeaderHeight = 62f
-        val tableHeight = tableHeaderHeight + doc.stages.size * rowHeight
-        val footerHeight = 286f
+        val heroTopPad = 48f
+        val eyebrowRowHeight = 56f
+        val heroKpiTopGap = 36f
+        val heroKpiHeight = 114f
+        val heroBottomPad = 42f
+        val heroHeight = heroTopPad + eyebrowRowHeight + 22f + titleLayout.height + 42f + heroKpiTopGap + heroKpiHeight + heroBottomPad
 
-        val totalHeight = (
-            PAD + headerHeight + 28f + kpiHeight +
-                (if (chartHeight > 0f) 28f + chartHeight else 0f) +
-                28f + tableHeight + 42f + footerHeight
-            ).toInt()
+        val bodyTopPad = 44f
+        val secHeaderHeight = 42f
+        val chartHeight = if (preview.renderable) 276f else 0f
+        val stageRowHeight = 76f
+        val stagesHeight = doc.stages.size * stageRowHeight
+        val bodyBottomPad = 24f
+        val bodyHeight = bodyTopPad + secHeaderHeight + (if (chartHeight > 0f) 14f + chartHeight + 18f else 18f) + stagesHeight + bodyBottomPad
+
+        val footerHeight = 276f
+        val ticketHeight = heroHeight + bodyHeight + PERF_HEIGHT + footerHeight
+        val totalHeight = (OUTER_PAD * 2f + ticketHeight).roundToInt()
 
         val bitmap = Bitmap.createBitmap(WIDTH, totalHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(COLOR_BG)
-
-        var y = PAD
-
-        // 1. Header: curve title + mode pill + metadata line
-        canvas.save()
-        canvas.translate(PAD, y)
-        titleLayout.draw(canvas)
-        canvas.restore()
-
-        val pillLeft = WIDTH - PAD - pillWidth
-        val pillRect = RectF(pillLeft, y + 6f, WIDTH - PAD, y + 6f + pillHeight)
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
-        fillPaint.color = COLOR_ACCENT_SOFT
-        canvas.drawRoundRect(pillRect, pillHeight / 2f, pillHeight / 2f, fillPaint)
-        modePaint.textAlign = Paint.Align.CENTER
-        canvas.drawText(modeLabel, pillRect.centerX(), pillRect.centerY() + 11f, modePaint)
+        // 0. Outer canvas with subtle engineering dot-matrix texture
+        canvas.drawColor(COLOR_CANVAS)
+        drawDotMatrix(canvas, WIDTH.toFloat(), totalHeight.toFloat(), fillPaint)
 
-        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_MUTED
-            textSize = 29f
+        // Subtle soft layered drop shadow under the ticket
+        val ticketRect = RectF(ticketLeft, OUTER_PAD, ticketRight, OUTER_PAD + ticketHeight)
+        fillPaint.color = 0x0A000000
+        canvas.drawRoundRect(
+            RectF(ticketRect.left - 4f, ticketRect.top + 10f, ticketRect.right + 4f, ticketRect.bottom + 18f),
+            TICKET_RADIUS + 4f,
+            TICKET_RADIUS + 4f,
+            fillPaint,
+        )
+        fillPaint.color = 0x10000000
+        canvas.drawRoundRect(
+            RectF(ticketRect.left, ticketRect.top + 5f, ticketRect.right, ticketRect.bottom + 9f),
+            TICKET_RADIUS,
+            TICKET_RADIUS,
+            fillPaint,
+        )
+
+        val wordmarkBitmap = loadWordmarkBitmap(context)
+        try {
+            val clipPath = Path().apply { addRoundRect(ticketRect, TICKET_RADIUS, TICKET_RADIUS, Path.Direction.CW) }
+            canvas.save()
+            canvas.clipPath(clipPath)
+
+            var y = OUTER_PAD
+
+            // 1. Dark A1 Hero with official Open/HOYI geometric wordmark ghost
+            val heroRect = RectF(ticketLeft, y, ticketRight, y + heroHeight)
+            drawHero(
+                context = context,
+                canvas = canvas,
+                rect = heroRect,
+                doc = doc,
+                titleLayout = titleLayout,
+                metaLine = metaLine,
+                modeLabel = modeLabel,
+                modePaint = modePaint,
+                pillWidth = pillWidth,
+                pillHeight = pillHeight,
+                wordmark = wordmarkBitmap,
+                fill = fillPaint,
+                stroke = strokePaint,
+            )
+            y += heroHeight
+
+            // 2. White body: borderless step profile chart + clean thin-divider stage rows
+            val bodyRect = RectF(ticketLeft, y, ticketRight, y + bodyHeight)
+            fillPaint.color = COLOR_SURFACE
+            canvas.drawRect(bodyRect, fillPaint)
+            drawBody(
+                context = context,
+                canvas = canvas,
+                rect = bodyRect,
+                doc = doc,
+                preview = preview,
+                chartHeight = chartHeight,
+                stageRowHeight = stageRowHeight,
+                fill = fillPaint,
+                stroke = strokePaint,
+            )
+            y += bodyHeight
+
+            // 3. Ticket perforation strip (split white / footer tone + dashed line)
+            val perfMid = y + PERF_HEIGHT / 2f
+            fillPaint.color = COLOR_SURFACE
+            canvas.drawRect(ticketLeft, y, ticketRight, perfMid, fillPaint)
+            fillPaint.color = COLOR_FOOTER
+            canvas.drawRect(ticketLeft, perfMid, ticketRight, y + PERF_HEIGHT, fillPaint)
+            strokePaint.color = COLOR_PERF_DASH
+            strokePaint.strokeWidth = 3f
+            strokePaint.pathEffect = DashPathEffect(floatArrayOf(14f, 12f), 0f)
+            canvas.drawLine(ticketLeft + 36f, perfMid, ticketRight - 36f, perfMid, strokePaint)
+            strokePaint.pathEffect = null
+            y += PERF_HEIGHT
+
+            // 4. Ticket footer: real OpenHOYI icon + brand copy + solid-white QR box
+            val footerRect = RectF(ticketLeft, y, ticketRight, y + footerHeight)
+            drawFooter(context, canvas, footerRect, qr, wordmarkBitmap, fillPaint, strokePaint)
+
+            canvas.restore()
+
+            // Perforation side notches punched into the outer canvas tone
+            fillPaint.color = COLOR_CANVAS
+            canvas.drawCircle(ticketLeft, perfMid, NOTCH_RADIUS, fillPaint)
+            canvas.drawCircle(ticketRight, perfMid, NOTCH_RADIUS, fillPaint)
+        } finally {
+            wordmarkBitmap?.recycle()
         }
-        canvas.drawText(metaLine, PAD, y + titleLayout.height + 34f, metaPaint)
-        y += headerHeight + 28f
 
-        // 2. KPI row (3 cards)
-        val gap = 22f
-        val kpiWidth = (contentWidth - gap * 2f) / 3f
+        return bitmap
+    }
+
+    fun writeSharedPng(context: Context, doc: CustomCurveDocument): File {
+        val dir = File(context.cacheDir, "curve_share").apply { mkdirs() }
+        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(8)?.forEach { runCatching { it.delete() } }
+        val file = File(dir, "openhoyi-curve-${System.currentTimeMillis()}.png")
+        val bitmap = render(context, doc)
+        try {
+            FileOutputStream(file).use { out ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) { "PNG compression failed" }
+            }
+        } finally {
+            bitmap.recycle()
+        }
+        return file
+    }
+
+    private fun drawDotMatrix(canvas: Canvas, width: Float, height: Float, fill: Paint) {
+        fill.color = COLOR_DOT
+        val step = 30f
+        val radius = 2.2f
+        var cy = step / 2f
+        while (cy < height) {
+            var cx = step / 2f
+            while (cx < width) {
+                canvas.drawCircle(cx, cy, radius, fill)
+                cx += step
+            }
+            cy += step
+        }
+    }
+
+    private fun loadWordmarkBitmap(context: Context): Bitmap? = runCatching {
+        BitmapFactory.decodeResource(context.resources, R.mipmap.ic_mobile_foreground)
+    }.getOrNull()
+
+    private fun wordmarkSrcRect(bitmap: Bitmap): Rect = Rect(
+        (bitmap.width * LOGO_CROP_LEFT).roundToInt(),
+        (bitmap.height * LOGO_CROP_TOP).roundToInt(),
+        (bitmap.width * LOGO_CROP_RIGHT).roundToInt(),
+        (bitmap.height * LOGO_CROP_BOTTOM).roundToInt(),
+    )
+
+    private fun drawHero(
+        context: Context,
+        canvas: Canvas,
+        rect: RectF,
+        doc: CustomCurveDocument,
+        titleLayout: StaticLayout,
+        metaLine: String,
+        modeLabel: String,
+        modePaint: Paint,
+        pillWidth: Float,
+        pillHeight: Float,
+        wordmark: Bitmap?,
+        fill: Paint,
+        stroke: Paint,
+    ) {
+        canvas.save()
+        canvas.clipRect(rect)
+
+        // Base matte black gradient
+        fill.shader = LinearGradient(
+            rect.left, rect.top, rect.right, rect.bottom,
+            COLOR_HERO_TOP, COLOR_HERO_BOTTOM, Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(rect, fill)
+
+        // Soft top-right radial sheen
+        fill.shader = RadialGradient(
+            rect.right - rect.width() * 0.12f,
+            rect.top + rect.height() * 0.12f,
+            rect.width() * 0.56f,
+            0x18FFFFFF,
+            0x00FFFFFF,
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(rect, fill)
+        fill.shader = null
+
+        // A1 Brand Ghost: official Open/HOYI geometric wordmark scaled & cropped on the right
+        if (wordmark != null) {
+            val src = wordmarkSrcRect(wordmark)
+            val ghostWidth = rect.width() * 0.62f
+            val ghostHeight = ghostWidth / LOGO_ASPECT
+            val ghostRight = rect.right + 44f
+            val ghostTop = rect.top + (rect.height() - ghostHeight) * 0.50f
+            val dst = RectF(ghostRight - ghostWidth, ghostTop, ghostRight, ghostTop + ghostHeight)
+            val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = 32
+                colorFilter = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+            }
+            canvas.drawBitmap(wordmark, src, dst, ghostPaint)
+
+            // Smooth horizontal fade so left-hand title & KPIs keep maximum contrast
+            fill.shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.top,
+                intArrayOf(0xD8090A0C.toInt(), 0x38090A0C, 0x00090A0C),
+                floatArrayOf(0f, 0.48f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(rect, fill)
+            fill.shader = null
+        }
+
+        val left = rect.left + INNER_PAD
+        val right = rect.right - INNER_PAD
+        var y = rect.top + 48f
+
+        // Eyebrow + mode pill
+        val eyebrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_LIGHT_MUTED
+            textSize = 25f
+            letterSpacing = 0.15f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        canvas.drawText("OPENHOYI RECIPE", left, y + 34f, eyebrowPaint)
+
+        val pillRect = RectF(right - pillWidth, y, right, y + pillHeight)
+        fill.color = 0x22FFFFFF
+        canvas.drawRoundRect(pillRect, pillHeight / 2f, pillHeight / 2f, fill)
+        stroke.color = 0x3AFFFFFF
+        stroke.strokeWidth = 2f
+        canvas.drawRoundRect(pillRect, pillHeight / 2f, pillHeight / 2f, stroke)
+        modePaint.textAlign = Paint.Align.CENTER
+        canvas.drawText(modeLabel, pillRect.centerX(), pillRect.centerY() + 10f, modePaint)
+        y += 56f + 22f
+
+        // Title
+        canvas.save()
+        canvas.translate(left, y)
+        titleLayout.draw(canvas)
+        canvas.restore()
+        y += titleLayout.height
+
+        // Meta line
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_HERO_META
+            textSize = 28f
+        }
+        canvas.drawText(metaLine, left, y + 36f, metaPaint)
+        y += 42f + 36f
+
+        // Hairline divider above KPI bar
+        stroke.color = 0x24FFFFFF
+        stroke.strokeWidth = 2f
+        canvas.drawLine(left, y, right, y, stroke)
+
+        // 3-column inline KPI bar
+        val colWidth = (right - left) / 3f
         val kpis = listOf(
             Triple(context.getString(R.string.curve_share_card_temp), doc.temperatureC.toString(), "°C"),
             Triple(
@@ -154,135 +404,184 @@ internal object CurveShareCardRenderer {
                 if (doc.totalWaterLimitMl != null) "ml" else "ml*",
             ),
         )
-        val kpiLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_MUTED; textSize = 27f }
+        val kpiLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_LIGHT_MUTED; textSize = 24f }
         val kpiValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_INK
-            textSize = 46f
+            color = Color.WHITE
+            textSize = 48f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val kpiUnitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_MUTED; textSize = 28f }
+        val kpiUnitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_HERO_UNIT; textSize = 27f }
+
         kpis.forEachIndexed { idx, (label, value, unit) ->
-            val left = PAD + idx * (kpiWidth + gap)
-            val rect = RectF(left, y, left + kpiWidth, y + kpiHeight)
-            drawSurfaceCard(canvas, rect, 28f, fillPaint, strokePaint)
-            canvas.drawText(label, left + 26f, y + 48f, kpiLabelPaint)
-            val valY = y + 114f
-            canvas.drawText(value, left + 26f, valY, kpiValPaint)
+            val colLeft = left + idx * colWidth
+            val textX = if (idx == 0) colLeft else colLeft + 24f
+            if (idx > 0) {
+                stroke.color = 0x24FFFFFF
+                stroke.strokeWidth = 2f
+                canvas.drawLine(colLeft, y + 28f, colLeft, y + 104f, stroke)
+            }
+            canvas.drawText(label, textX, y + 48f, kpiLabelPaint)
+            val valY = y + 106f
+            canvas.drawText(value, textX, valY, kpiValPaint)
             if (unit.isNotEmpty()) {
                 val valW = kpiValPaint.measureText(value)
-                canvas.drawText(unit, left + 26f + valW + 8f, valY, kpiUnitPaint)
+                canvas.drawText(unit, textX + valW + 8f, valY, kpiUnitPaint)
             }
         }
-        y += kpiHeight + 28f
 
-        // 3. Stage step chart
-        if (preview.renderable) {
-            val chartRect = RectF(PAD, y, WIDTH - PAD, y + chartHeight)
-            drawSurfaceCard(canvas, chartRect, CARD_RADIUS, fillPaint, strokePaint)
-            drawStageChart(context, canvas, chartRect, preview, fillPaint, strokePaint)
-            y += chartHeight + 28f
-        }
-
-        // 4. Compact stage table
-        val tableRect = RectF(PAD, y, WIDTH - PAD, y + tableHeight)
-        drawSurfaceCard(canvas, tableRect, 28f, fillPaint, strokePaint)
-        drawStageTable(context, canvas, tableRect, doc, preview, tableHeaderHeight, rowHeight, fillPaint, strokePaint)
-        y += tableHeight + 42f
-
-        // 5. Footer band with brand + QR
-        drawFooter(context, canvas, y, footerHeight, qr, fillPaint, strokePaint)
-        return bitmap
+        canvas.restore()
     }
 
-    fun writeSharedPng(context: Context, doc: CustomCurveDocument): File {
-        val dir = File(context.cacheDir, "curve_share").apply { mkdirs() }
-        // Clean stale temporary PNGs beyond the last few shares so cache stays bounded.
-        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(8)?.forEach { runCatching { it.delete() } }
-        val file = File(dir, "openhoyi-curve-${System.currentTimeMillis()}.png")
-        val bitmap = render(context, doc)
-        try {
-            FileOutputStream(file).use { out ->
-                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) { "PNG compression failed" }
+    private fun drawBody(
+        context: Context,
+        canvas: Canvas,
+        rect: RectF,
+        doc: CustomCurveDocument,
+        preview: CurveStageParameters.Preview,
+        chartHeight: Float,
+        stageRowHeight: Float,
+        fill: Paint,
+        stroke: Paint,
+    ) {
+        val left = rect.left + INNER_PAD
+        val right = rect.right - INNER_PAD
+        var y = rect.top + 44f
+
+        // Section header + compact legend
+        val secPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_MUTED
+            textSize = 26f
+            letterSpacing = 0.05f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        canvas.drawText(context.getString(R.string.curve_share_card_chart_title), left, y + 28f, secPaint)
+
+        val legendPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_MUTED; textSize = 24f }
+        var rx = right
+        if (preview.hasFlow) {
+            val flowText = context.getString(R.string.curve_share_card_legend_flow)
+            val tw = legendPaint.measureText(flowText)
+            canvas.drawText(flowText, rx - tw, y + 27f, legendPaint)
+            rx -= tw + 12f
+            fill.color = COLOR_FLOW
+            canvas.drawRoundRect(RectF(rx - 26f, y + 15f, rx, y + 22f), 3.5f, 3.5f, fill)
+            rx -= 48f
+        }
+        if (preview.hasPressure) {
+            val pText = context.getString(R.string.curve_share_card_legend_pressure)
+            val tw = legendPaint.measureText(pText)
+            canvas.drawText(pText, rx - tw, y + 27f, legendPaint)
+            rx -= tw + 12f
+            fill.color = COLOR_PRESSURE
+            canvas.drawRoundRect(RectF(rx - 26f, y + 15f, rx, y + 22f), 3.5f, 3.5f, fill)
+        }
+        y += 42f
+
+        // Borderless step profile chart
+        if (chartHeight > 0f) {
+            y += 14f
+            drawStageChart(canvas, RectF(left, y, right, y + chartHeight), preview, fill, stroke)
+            y += chartHeight + 18f
+        } else {
+            y += 18f
+        }
+
+        // Clean thin-divider stage list
+        val stageNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_INK_SOFT
+            textSize = 31f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val targetValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_INK
+            textSize = 33f
+            textAlign = Paint.Align.RIGHT
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val targetUnitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_MUTED
+            textSize = 26f
+            textAlign = Paint.Align.RIGHT
+        }
+        val waterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = COLOR_SUBTLE
+            textSize = 29f
+            textAlign = Paint.Align.RIGHT
+        }
+        val col2Right = left + (right - left) * 0.65f
+
+        var flowOrdinal = 0
+        doc.stages.forEachIndexed { index, stage ->
+            val rowTop = y + index * stageRowHeight
+            stroke.color = if (index == 0) COLOR_RULE_STRONG else COLOR_RULE
+            stroke.strokeWidth = 2f
+            canvas.drawLine(left, rowTop, right, rowTop, stroke)
+
+            val stageUnit = preview.stages.getOrNull(index)?.unit ?: CurveStageParameters.Unit.RAW_UNKNOWN
+            val accent = stageAccentColor(stageUnit, flowOrdinal)
+            if (stageUnit != CurveStageParameters.Unit.PRESSURE_BAR) flowOrdinal++
+
+            val cy = rowTop + stageRowHeight / 2f
+            val baseline = cy + 11f
+
+            // Vertical accent bar + stage name
+            fill.color = accent
+            canvas.drawRoundRect(RectF(left, cy - 17f, left + 9f, cy + 17f), 4.5f, 4.5f, fill)
+            canvas.drawText(context.getString(R.string.curve_share_card_stage_label, index + 1), left + 26f, baseline, stageNamePaint)
+
+            // Target value + unit
+            val targetValue = if (stageUnit == CurveStageParameters.Unit.RAW_UNKNOWN) stage.target.toString()
+            else CurveDraftNumber.format(stage.target, 1)
+            val unitText = when (stageUnit) {
+                CurveStageParameters.Unit.PRESSURE_BAR -> " bar"
+                CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> " ml/s"
+                CurveStageParameters.Unit.RAW_UNKNOWN -> ""
             }
-        } finally {
-            bitmap.recycle()
+            val unitW = targetUnitPaint.measureText(unitText)
+            canvas.drawText(targetValue, col2Right - unitW, baseline, targetValPaint)
+            if (unitText.isNotEmpty()) {
+                canvas.drawText(unitText, col2Right, baseline, targetUnitPaint)
+            }
+
+            // Water (+ stage 1 duration if present)
+            val waterText = buildString {
+                append(CurveDraftNumber.format(stage.waterTenthsMl, 1)).append(" ml")
+                val dur = doc.configuration?.firstDurationSeconds ?: 0
+                if (index == 0 && dur > 0) append(" · ").append(dur).append("s")
+            }
+            canvas.drawText(waterText, right, baseline, waterPaint)
         }
-        return file
     }
 
-    private fun drawSurfaceCard(canvas: Canvas, rect: RectF, radius: Float, fill: Paint, stroke: Paint) {
-        fill.color = COLOR_SURFACE
-        canvas.drawRoundRect(rect, radius, radius, fill)
-        stroke.color = COLOR_BORDER
-        stroke.strokeWidth = 2f
-        stroke.pathEffect = null
-        canvas.drawRoundRect(rect, radius, radius, stroke)
+    private fun stageAccentColor(unit: CurveStageParameters.Unit, flowOrdinal: Int): Int = when (unit) {
+        CurveStageParameters.Unit.PRESSURE_BAR -> COLOR_PRESSURE
+        CurveStageParameters.Unit.FLOW_ML_PER_SECOND,
+        CurveStageParameters.Unit.RAW_UNKNOWN,
+        -> FLOW_STAGE_SHADES[flowOrdinal.coerceIn(0, FLOW_STAGE_SHADES.lastIndex)]
     }
 
     private fun drawStageChart(
-        context: Context,
         canvas: Canvas,
         rect: RectF,
         preview: CurveStageParameters.Preview,
         fill: Paint,
         stroke: Paint,
     ) {
-        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_MUTED
-            textSize = 27f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        canvas.drawText(context.getString(R.string.curve_share_card_chart_title), rect.left + 30f, rect.top + 48f, headPaint)
-
-        // Legend
-        val legendPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_MUTED; textSize = 24f }
-        var rx = rect.right - 30f
-        if (preview.hasFlow) {
-            val flowText = context.getString(R.string.curve_share_card_legend_flow)
-            val tw = legendPaint.measureText(flowText)
-            canvas.drawText(flowText, rx - tw, rect.top + 46f, legendPaint)
-            rx -= tw + 12f
-            stroke.color = COLOR_FLOW
-            stroke.strokeWidth = 6f
-            stroke.strokeCap = Paint.Cap.ROUND
-            canvas.drawLine(rx - 28f, rect.top + 38f, rx, rect.top + 38f, stroke)
-            rx -= 52f
-        }
-        if (preview.hasPressure) {
-            val pText = context.getString(R.string.curve_share_card_legend_pressure)
-            val tw = legendPaint.measureText(pText)
-            canvas.drawText(pText, rx - tw, rect.top + 46f, legendPaint)
-            rx -= tw + 12f
-            stroke.color = COLOR_PRESSURE
-            stroke.strokeWidth = 6f
-            stroke.strokeCap = Paint.Cap.ROUND
-            canvas.drawLine(rx - 28f, rect.top + 38f, rx, rect.top + 38f, stroke)
-        }
-
-        val left = rect.left + 32f
-        val right = rect.right - 32f
-        val top = rect.top + 96f
-        val bottom = rect.bottom - 58f
+        val left = rect.left + 8f
+        val right = rect.right - 8f
+        val top = rect.top + 48f
+        val bottom = rect.bottom - 48f
         val stages = preview.stages
         val step = (right - left) / stages.size
 
-        // Horizontal grid lines
-        stroke.color = COLOR_GRID
+        // Clean horizontal guide lines
+        stroke.color = COLOR_RULE
         stroke.strokeWidth = 2f
         stroke.pathEffect = null
-        canvas.drawLine(left, top + 16f, right, top + 16f, stroke)
+        canvas.drawLine(left, top + 10f, right, top + 10f, stroke)
         canvas.drawLine(left, (top + bottom) / 2f, right, (top + bottom) / 2f, stroke)
-        stroke.color = COLOR_BORDER
+        stroke.color = COLOR_RULE_STRONG
         canvas.drawLine(left, bottom, right, bottom, stroke)
-
-        // Vertical dashed dividers between stages
-        stroke.color = COLOR_GRID
-        stroke.pathEffect = DashPathEffect(floatArrayOf(8f, 8f), 0f)
-        for (i in 1 until stages.size) {
-            val x = left + step * i
-            canvas.drawLine(x, top - 6f, x, bottom, stroke)
-        }
-        stroke.pathEffect = null
 
         val pressureMax = max(12f, stages.filter { it.unit == CurveStageParameters.Unit.PRESSURE_BAR }
             .maxOfOrNull { it.target / 10f } ?: 12f)
@@ -292,42 +591,51 @@ internal object CurveShareCardRenderer {
         fun stageY(stage: CurveStageParameters.Stage): Float {
             val limit = if (stage.unit == CurveStageParameters.Unit.PRESSURE_BAR) pressureMax else flowMax
             val ratio = (stage.target / 10f / limit).coerceIn(0f, 1f)
-            return bottom - (bottom - top) * (0.08f + ratio * 0.86f)
+            return bottom - (bottom - top) * (0.10f + ratio * 0.84f)
         }
 
-        fun unitColor(unit: CurveStageParameters.Unit): Int = when (unit) {
+        fun lineColor(unit: CurveStageParameters.Unit): Int = when (unit) {
             CurveStageParameters.Unit.PRESSURE_BAR -> COLOR_PRESSURE
             CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> COLOR_FLOW
             CurveStageParameters.Unit.RAW_UNKNOWN -> COLOR_MUTED
         }
 
-        val gapAtUnitChange = 12f
+        val gapAtUnitChange = 14f
         val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 25f
+            textSize = 26f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val xLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_MUTED
-            textSize = 24f
+            color = COLOR_LIGHT_MUTED
+            textSize = 23f
             textAlign = Paint.Align.CENTER
         }
 
+        var flowOrdinal = 0
         stages.forEachIndexed { index, stage ->
             val rawX1 = left + step * index
             val rawX2 = rawX1 + step
             val x1 = if (index > 0 && stages[index - 1].unit != stage.unit) rawX1 + gapAtUnitChange else rawX1
             val x2 = if (index < stages.lastIndex && stages[index + 1].unit != stage.unit) rawX2 - gapAtUnitChange else rawX2
             val yVal = stageY(stage)
-            val color = unitColor(stage.unit)
+            val color = lineColor(stage.unit)
+            val dotColor = stageAccentColor(stage.unit, flowOrdinal)
+            if (stage.unit != CurveStageParameters.Unit.PRESSURE_BAR) flowOrdinal++
 
-            // Soft area tint under the step
-            fill.color = (color and 0x00FFFFFF) or 0x18000000
+            // Vertical soft gradient wash beneath the step
+            fill.shader = LinearGradient(
+                0f, yVal, 0f, bottom,
+                (color and 0x00FFFFFF) or 0x2C000000,
+                (color and 0x00FFFFFF) or 0x03000000,
+                Shader.TileMode.CLAMP,
+            )
             canvas.drawRect(x1, yVal, x2, bottom, fill)
+            fill.shader = null
 
-            // Step horizontal & vertical connector
+            // Step line + connector
             stroke.color = color
-            stroke.strokeWidth = 7f
+            stroke.strokeWidth = 7.5f
             stroke.strokeCap = Paint.Cap.ROUND
             canvas.drawLine(x1, yVal, x2, yVal, stroke)
             if (index > 0 && stages[index - 1].unit == stage.unit) {
@@ -335,140 +643,65 @@ internal object CurveShareCardRenderer {
             }
 
             val cx = (x1 + x2) / 2f
-            // Stage ordinal dot
             fill.color = COLOR_SURFACE
-            canvas.drawCircle(cx, yVal, 11f, fill)
-            fill.color = STAGE_COLORS[index.coerceIn(0, STAGE_COLORS.lastIndex)]
+            canvas.drawCircle(cx, yVal, 11.5f, fill)
+            fill.color = dotColor
             canvas.drawCircle(cx, yVal, 7.5f, fill)
 
-            // Value label above segment
             val unitSuffix = when (stage.unit) {
                 CurveStageParameters.Unit.PRESSURE_BAR -> " bar"
                 CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> " ml/s"
                 CurveStageParameters.Unit.RAW_UNKNOWN -> ""
             }
-            val labelText = CurveDraftNumber.format(stage.target, 1) + unitSuffix
             valuePaint.color = color
-            canvas.drawText(labelText, cx, (yVal - 18f).coerceAtLeast(rect.top + 82f), valuePaint)
-
-            // Bottom stage index
-            canvas.drawText(context.getString(R.string.curve_share_card_stage_label, index + 1), cx, rect.bottom - 18f, xLabelPaint)
-        }
-    }
-
-    private fun drawStageTable(
-        context: Context,
-        canvas: Canvas,
-        rect: RectF,
-        doc: CustomCurveDocument,
-        preview: CurveStageParameters.Preview,
-        headerHeight: Float,
-        rowHeight: Float,
-        fill: Paint,
-        stroke: Paint,
-    ) {
-        // Header strip
-        val headClip = Path().apply {
-            addRoundRect(RectF(rect.left, rect.top, rect.right, rect.top + headerHeight),
-                floatArrayOf(28f, 28f, 28f, 28f, 0f, 0f, 0f, 0f), Path.Direction.CW)
-        }
-        fill.color = COLOR_BG
-        canvas.drawPath(headClip, fill)
-
-        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_MUTED
-            textSize = 25f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val col1 = rect.left + 32f
-        val col2Right = rect.left + rect.width() * 0.64f
-        val col3Right = rect.right - 32f
-        val headBaseline = rect.top + 40f
-        headPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(context.getString(R.string.curve_share_card_stage_heading), col1, headBaseline, headPaint)
-        headPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(context.getString(R.string.curve_share_card_target_heading), col2Right, headBaseline, headPaint)
-        canvas.drawText(context.getString(R.string.curve_share_card_water_heading), col3Right, headBaseline, headPaint)
-
-        val rowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_INK; textSize = 29f }
-        val rowMutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_MUTED; textSize = 27f }
-        val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_INK
-            textSize = 29f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-
-        doc.stages.forEachIndexed { index, stage ->
-            val top = rect.top + headerHeight + index * rowHeight
-            stroke.color = COLOR_BORDER
-            stroke.strokeWidth = 2f
-            canvas.drawLine(rect.left, top, rect.right, top, stroke)
-
-            val cy = top + rowHeight / 2f
-            val baseline = cy + 10f
-
-            // Stage color dot + name
-            fill.color = STAGE_COLORS[index.coerceIn(0, STAGE_COLORS.lastIndex)]
-            canvas.drawCircle(col1 + 10f, cy, 9f, fill)
-            boldPaint.textAlign = Paint.Align.LEFT
-            canvas.drawText(context.getString(R.string.curve_share_card_stage_label, index + 1), col1 + 32f, baseline, boldPaint)
-
-            // Target value + unit
-            val stageUnit = preview.stages.getOrNull(index)?.unit ?: CurveStageParameters.Unit.RAW_UNKNOWN
-            val targetValue = if (stageUnit == CurveStageParameters.Unit.RAW_UNKNOWN) stage.target.toString()
-            else CurveDraftNumber.format(stage.target, 1)
-            val unitText = when (stageUnit) {
-                CurveStageParameters.Unit.PRESSURE_BAR -> " bar"
-                CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> " ml/s"
-                CurveStageParameters.Unit.RAW_UNKNOWN -> ""
-            }
-            val unitW = rowMutedPaint.measureText(unitText)
-            rowPaint.textAlign = Paint.Align.RIGHT
-            canvas.drawText(targetValue, col2Right - unitW, baseline, rowPaint)
-            if (unitText.isNotEmpty()) {
-                rowMutedPaint.textAlign = Paint.Align.RIGHT
-                canvas.drawText(unitText, col2Right, baseline, rowMutedPaint)
-            }
-
-            // Water (+ stage 1 duration if present)
-            val waterText = buildString {
-                append(CurveDraftNumber.format(stage.waterTenthsMl, 1)).append(" ml")
-                val dur = doc.configuration?.firstDurationSeconds ?: 0
-                if (index == 0 && dur > 0) append(" · ").append(dur).append("s")
-            }
-            rowPaint.textAlign = Paint.Align.RIGHT
-            canvas.drawText(waterText, col3Right, baseline, rowPaint)
+            canvas.drawText(
+                CurveDraftNumber.format(stage.target, 1) + unitSuffix,
+                cx,
+                (yVal - 20f).coerceAtLeast(rect.top + 28f),
+                valuePaint,
+            )
+            canvas.drawText(String.format(java.util.Locale.US, "%02d", index + 1), cx, rect.bottom - 10f, xLabelPaint)
         }
     }
 
     private fun drawFooter(
         context: Context,
         canvas: Canvas,
-        top: Float,
-        height: Float,
+        rect: RectF,
         qr: CurveQrMatrix,
+        wordmark: Bitmap?,
         fill: Paint,
         stroke: Paint,
     ) {
+        canvas.save()
+        canvas.clipRect(rect)
+
         fill.color = COLOR_FOOTER
-        canvas.drawRect(0f, top, WIDTH.toFloat(), top + height, fill)
+        canvas.drawRect(rect, fill)
 
-        stroke.color = COLOR_BORDER
-        stroke.strokeWidth = 2.5f
-        stroke.pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
-        canvas.drawLine(0f, top, WIDTH.toFloat(), top, stroke)
-        stroke.pathEffect = null
+        // Ultra-subtle cropped Open/HOYI brand mark hugging bottom-left of ticket stub
+        if (wordmark != null) {
+            val src = wordmarkSrcRect(wordmark)
+            val ghostW = rect.width() * 0.56f
+            val ghostH = ghostW / LOGO_ASPECT
+            val dst = RectF(rect.left - 12f, rect.bottom - ghostH * 0.72f, rect.left - 12f + ghostW, rect.bottom + ghostH * 0.28f)
+            val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = 11
+                colorFilter = PorterDuffColorFilter(COLOR_INK, PorterDuff.Mode.SRC_IN)
+            }
+            canvas.drawBitmap(wordmark, src, dst, ghostPaint)
+        }
 
-        // QR container on right (crisp integer module scaling + quiet zone)
-        val qrBoxSize = 216f
-        val qrLeft = WIDTH - PAD - qrBoxSize
-        val qrTop = top + (height - qrBoxSize) / 2f
+        // Solid-white QR code box on right (100% isolated quiet zone)
+        val qrBoxSize = 208f
+        val qrLeft = rect.right - INNER_PAD - qrBoxSize
+        val qrTop = rect.top + (rect.height() - qrBoxSize) / 2f
         val qrBoxRect = RectF(qrLeft, qrTop, qrLeft + qrBoxSize, qrTop + qrBoxSize)
         fill.color = Color.WHITE
-        canvas.drawRoundRect(qrBoxRect, 22f, 22f, fill)
-        stroke.color = 0x1A000000
+        canvas.drawRoundRect(qrBoxRect, 24f, 24f, fill)
+        stroke.color = COLOR_RULE_STRONG
         stroke.strokeWidth = 2f
-        canvas.drawRoundRect(qrBoxRect, 22f, 22f, stroke)
+        canvas.drawRoundRect(qrBoxRect, 24f, 24f, stroke)
 
         val quietPad = 14f
         val innerArea = qrBoxSize - quietPad * 2f
@@ -487,34 +720,45 @@ internal object CurveShareCardRenderer {
             }
         }
 
-        // Brand badge + copy on left
-        val markSize = 86f
-        val markTop = top + (height - markSize) / 2f
-        val markRect = RectF(PAD, markTop, PAD + markSize, markTop + markSize)
-        fill.color = COLOR_ACCENT
-        canvas.drawRoundRect(markRect, 24f, 24f, fill)
+        // Real OpenHOYI app icon on left
+        val iconSize = 112f
+        val iconLeft = rect.left + INNER_PAD
+        val iconTop = rect.top + (rect.height() - iconSize) / 2f
+        val iconRect = RectF(iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize)
+        fill.color = 0x1E000000
+        canvas.drawRoundRect(
+            RectF(iconRect.left, iconRect.top + 5f, iconRect.right, iconRect.bottom + 7f),
+            28f,
+            28f,
+            fill,
+        )
+        fill.color = COLOR_INK
+        canvas.drawRoundRect(iconRect, 28f, 28f, fill)
 
-        // Crisp step-curve emblem inside mark
-        stroke.color = Color.WHITE
-        stroke.strokeWidth = 6.5f
-        stroke.strokeCap = Paint.Cap.ROUND
-        stroke.strokeJoin = Paint.Join.ROUND
-        val emblem = Path().apply {
-            val l = markRect.left
-            val t = markRect.top
-            moveTo(l + 18f, t + 56f)
-            lineTo(l + 32f, t + 56f)
-            lineTo(l + 32f, t + 31f)
-            lineTo(l + 52f, t + 31f)
-            lineTo(l + 52f, t + 45f)
-            lineTo(l + 68f, t + 45f)
+        if (wordmark != null) {
+            val src = wordmarkSrcRect(wordmark)
+            val logoW = iconSize * 0.78f
+            val logoH = logoW / LOGO_ASPECT
+            val dst = RectF(
+                iconRect.centerX() - logoW / 2f,
+                iconRect.centerY() - logoH / 2f,
+                iconRect.centerX() + logoW / 2f,
+                iconRect.centerY() + logoH / 2f,
+            )
+            val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(wordmark, src, dst, logoPaint)
+        } else {
+            val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 26f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            canvas.drawText("HOYI", iconRect.centerX(), iconRect.centerY() + 10f, fallbackPaint)
         }
-        canvas.drawPath(emblem, stroke)
-        fill.color = 0xFFA5E4D6.toInt()
-        canvas.drawCircle(markRect.left + 32f, markRect.top + 31f, 5.5f, fill)
-        canvas.drawCircle(markRect.left + 52f, markRect.top + 45f, 5.5f, fill)
 
-        val textLeft = markRect.right + 28f
+        // Brand title & scan prompt
+        val textLeft = iconRect.right + 28f
         val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK
             textSize = 38f
@@ -522,16 +766,15 @@ internal object CurveShareCardRenderer {
         }
         val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_MUTED
-            textSize = 27f
+            textSize = 26f
         }
-        val centerY = top + height / 2f
+        val centerY = rect.centerY()
         canvas.drawText("OpenHOYI", textLeft, centerY - 22f, brandPaint)
         canvas.drawText(context.getString(R.string.curve_share_card_footer_line1), textLeft, centerY + 18f, hintPaint)
         canvas.drawText(context.getString(R.string.curve_share_card_footer_line2), textLeft, centerY + 54f, hintPaint)
-    }
 
-    private fun profileModeText(context: Context, doc: CustomCurveDocument): String =
-        context.profileModeLabel(doc)
+        canvas.restore()
+    }
 
     private fun buildMetaLine(context: Context, doc: CustomCurveDocument): String {
         val parts = mutableListOf(context.getString(R.string.curve_share_card_meta_stages, doc.stages.size))

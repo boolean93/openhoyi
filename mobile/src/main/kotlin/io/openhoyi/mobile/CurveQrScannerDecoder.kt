@@ -9,6 +9,7 @@ import zxingcpp.BarcodeReader
 
 internal sealed interface QrCurveDecodeOutcome {
     data class CurveFound(val rawLink: String, val document: CustomCurveDocument) : QrCurveDecodeOutcome
+    data class UnsupportedVersion(val rawLink: String, val foundVersion: Int, val maxSupportedVersion: Int) : QrCurveDecodeOutcome
     data class NonCurveQrFound(val rawText: String) : QrCurveDecodeOutcome
     data object NoQrFound : QrCurveDecodeOutcome
 }
@@ -42,16 +43,24 @@ internal object CurveQrDecoder {
     }
 
     private fun classify(results: List<BarcodeReader.Result>): QrCurveDecodeOutcome {
+        var unsupported: QrCurveDecodeOutcome.UnsupportedVersion? = null
         var nonCurveText: String? = null
         for (result in results) {
             val text = result.text?.trim().orEmpty()
             if (text.isEmpty()) continue
-            val doc = runCatching { CurveShareCodec.decodeImportInput(text) }.getOrNull()
+            val attempt = runCatching { CurveShareCodec.decodeImportInput(text) }
+            val doc = attempt.getOrNull()
             if (doc != null) return QrCurveDecodeOutcome.CurveFound(text, doc)
-            if (nonCurveText == null) nonCurveText = text
+            val err = attempt.exceptionOrNull()
+            if (err is UnsupportedCurveShareVersionException && unsupported == null) {
+                unsupported = QrCurveDecodeOutcome.UnsupportedVersion(text, err.foundVersion, err.maxSupportedVersion)
+            } else if (nonCurveText == null) {
+                nonCurveText = text
+            }
         }
-        return if (nonCurveText != null) QrCurveDecodeOutcome.NonCurveQrFound(nonCurveText)
-        else QrCurveDecodeOutcome.NoQrFound
+        return unsupported
+            ?: nonCurveText?.let { QrCurveDecodeOutcome.NonCurveQrFound(it) }
+            ?: QrCurveDecodeOutcome.NoQrFound
     }
 
     private fun decodeBoundedBitmap(contentResolver: ContentResolver, uri: Uri): Bitmap? {
