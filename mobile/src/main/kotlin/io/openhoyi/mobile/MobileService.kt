@@ -3406,12 +3406,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 mock.endSequenceMode()
             }
         }
-        if (seq.phase == SequenceExecutionController.Phase.RESTING) {
-            (snapshot.coffee as? IdleTelemetry)?.let { idle ->
-                seq.projectRestFrame(idle, now)?.let { restFrame ->
+        if (seq.active) {
+            val freshIdle = (snapshot.coffee as? IdleTelemetry)?.takeIf {
+                mock != null || io.openhoyi.session.TelemetryFreshness.isFresh(snapshot.coffeeAt, now)
+            }
+            if (freshIdle != null) {
+                seq.projectRestFrame(freshIdle, now)?.let { restFrame ->
                     recordProjectedSequencePoint(restFrame, now)
                 }
             }
+        }
+        if (seq.phase == SequenceExecutionController.Phase.RESTING) {
             val studio = snapshot.settings?.let { it.flags and 0x04 != 0 } == true
             when (val action = seq.evaluateRestTick(
                 nowMs = now,

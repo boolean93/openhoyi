@@ -257,4 +257,65 @@ class CurveSequenceTest {
             history.begin(userSeqId, slot = 2)
         }
     }
+
+    @Test
+    fun idleBridgeKeepsAllFiveChartSeriesUnbrokenAcrossPourEndConfirmationAndRest() {
+        val doc = sampleAutoPour(pours = 2, waterPerPourMl = 45, everySec = 10, startTempC = 93, laterTempC = 93, changeAtPour = 2)
+        val runs = doc.buildRuns()
+        val controller = SequenceExecutionController(doc, runs, "shot-bridge-1", scaleMode = true, totalTargetHundredthsGram = 0, startedAtMs = 1_000L)
+        val series = ShotSeries()
+        series.begin("shot-bridge-1", 1_000L, doc.id)
+        val empty = ByteFrame(byteArrayOf())
+
+        // Pour 1 active telemetry from t=1.2s..3.0s
+        for (step in 1..10) {
+            val atMs = 1_000L + step * 200L
+            val frame = controller.projectExtractionFrame(
+                ExtractionTelemetry(8, step / 5, 0, step * 45, 9300 - step * 3, 40, 65, 0, empty),
+                nowMs = atMs,
+            )
+            series.machine(frame, atMs, step * 200, atMs, 350, step * 200, 1L)
+        }
+
+        // Pour 1 finishes on hardware at t=3.0s; ExtractionController waits 3s (t=3.0s..6.0s) in POURING while IdleTelemetry arrives!
+        for (tick in 1..8) {
+            val atMs = 3_000L + tick * 400L
+            val idle = IdleTelemetry(9240 - tick * 5, 12000, 0, 8, 0, 0, 10, 0, empty)
+            val bridged = requireNotNull(controller.projectRestFrame(idle, atMs))
+            assertEquals(450, bridged.totalWaterTenthsMl)
+            assertEquals(64, bridged.statusBits)
+            series.machine(bridged, atMs, 2000 + tick * 80, atMs, 100, 2000 + tick * 80, 1L)
+        }
+
+        // ExtractionController confirms ENDED_OBSERVED at t=6.2s -> enters RESTING, continues bridging until t=11.0s
+        controller.onUnderlyingState(ExtractionState.ENDED_OBSERVED, 6_200L)
+        assertEquals(SequenceExecutionController.Phase.RESTING, controller.phase)
+        for (tick in 1..11) {
+            val atMs = 6_200L + tick * 400L
+            val idle = IdleTelemetry(9180 + tick * 8, 12000, 0, 8, 0, 0, 10, 0, empty)
+            val bridged = requireNotNull(controller.projectRestFrame(idle, atMs))
+            assertEquals(450, bridged.totalWaterTenthsMl)
+            series.machine(bridged, atMs, 2640 + tick * 10, atMs, 10, 2640 + tick * 10, 1L)
+        }
+
+        // Pour 2 dispatches and sends live ExtractionTelemetry at t=11.0s..12.2s
+        controller.markNextRunDispatched(1, 11_000L)
+        for (step in 1..6) {
+            val atMs = 11_000L + step * 200L
+            val frame = controller.projectExtractionFrame(
+                ExtractionTelemetry(8, step / 5, 0, step * 45, 9270, 40, 65, 0, empty),
+                nowMs = atMs,
+            )
+            series.machine(frame, atMs, 2750 + step * 150, atMs, 400, 2750 + step * 150, 1L)
+        }
+
+        val chart = FourMetricChartProjection.build(series.points, emptyList(), livePauseBaseline = true, liveFlow = true, includeLiveWeight = true)
+        for (metricSeries in chart.series) {
+            assertEquals(
+                "Expected unbroken single segment for ${metricSeries.metric}",
+                1,
+                metricSeries.current.size,
+            )
+        }
+    }
 }

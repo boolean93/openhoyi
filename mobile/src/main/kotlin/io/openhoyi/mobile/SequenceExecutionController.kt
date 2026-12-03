@@ -62,6 +62,7 @@ internal class SequenceExecutionController(
     private var completedWaterTenthsMl: Int = 0
     private var currentSubCurveWaterTenthsMl: Int = 0
     private var nextRunAtMs: Long = 0L
+    private var lastExtractionFrameAtMs: Long = 0L
     private var lastRestPointAtMs: Long = 0L
     private var waitingTemperatureC: Int? = null
     private var steppedBoilerTargetC: Int? = null
@@ -107,10 +108,11 @@ internal class SequenceExecutionController(
 
     /** Projects a sub-curve [ExtractionTelemetry] onto the unified cumulative timeline. */
     fun projectExtractionFrame(frame: ExtractionTelemetry, nowMs: Long): ExtractionTelemetry {
+        lastExtractionFrameAtMs = nowMs
         if (frame.totalWaterTenthsMl > currentSubCurveWaterTenthsMl) {
             currentSubCurveWaterTenthsMl = frame.totalWaterTenthsMl
         }
-        val cumulativeWater = (completedWaterTenthsMl + frame.totalWaterTenthsMl).coerceIn(0, 65535)
+        val cumulativeWater = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceIn(0, 65535)
         val cumulativeElapsed = ((nowMs - sequenceStartedAtMs).coerceAtLeast(0L) / 1000L).toInt().coerceIn(0, 65535)
         return frame.copy(
             elapsedSeconds = cumulativeElapsed,
@@ -119,22 +121,29 @@ internal class SequenceExecutionController(
     }
 
     /**
-     * During drawdown [Phase.RESTING], converts fresh [IdleTelemetry] into a closed-valve rest
-     * point at ~500ms cadence so [ShotSeries] plots flat zero-flow drawdown & live dripping weight.
+     * Bridges live [IdleTelemetry] across the ~3s pour-end confirmation window, drawdown [Phase.RESTING],
+     * and inter-pour start transitions so all 5 curves (water, yield, flow, temperature, pressure) stay
+     * continuous without hitting the chart's 1.5s gap break.
+     *
+     * Uses `statusBits = 64` (active cup / open-dripper drawdown, distinct from live pump `65`) with
+     * `flowTenthsMlPerSecond = 0` and `pressureTenthsBar = 0` so cup scale-derived flow and pressure
+     * remain continuous while coffee drips into the server.
      */
     fun projectRestFrame(idle: IdleTelemetry, nowMs: Long): ExtractionTelemetry? {
-        if (phase != Phase.RESTING) return null
-        if (lastRestPointAtMs != 0L && nowMs - lastRestPointAtMs < 450L) return null
+        if (!active || lastExtractionFrameAtMs == 0L) return null
+        if (nowMs - lastExtractionFrameAtMs < 350L) return null
+        if (lastRestPointAtMs != 0L && nowMs - lastRestPointAtMs < 350L) return null
         lastRestPointAtMs = nowMs
+        val cumulativeWater = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceIn(0, 65535)
         val cumulativeElapsed = ((nowMs - sequenceStartedAtMs).coerceAtLeast(0L) / 1000L).toInt().coerceIn(0, 65535)
         return ExtractionTelemetry(
             slotOrPhase = 8,
             elapsedSeconds = cumulativeElapsed,
             pressureTenthsBar = 0,
-            totalWaterTenthsMl = completedWaterTenthsMl.coerceIn(0, 65535),
+            totalWaterTenthsMl = cumulativeWater,
             brewTemperatureHundredthsC = idle.brewTemperatureHundredthsC,
             flowTenthsMlPerSecond = 0,
-            statusBits = 0,
+            statusBits = 64,
             manualStageRaw = 0,
             raw = idle.raw,
         )
