@@ -45,9 +45,9 @@ internal class ReleaseDownloadProgressPrompt(private val activity: Activity,
     fun render(state: ReleaseDownloadController.State, limited: Boolean) {
         val total = state.target?.apkSize ?: 1
         progress.visibility = if (state.phase == ReleaseDownloadController.Phase.DOWNLOADING) View.VISIBLE else View.GONE
-        progress.progress = (state.received * 1000 / total.coerceAtLeast(1)).toInt()
+        progress.progress = (state.received * 1000 / total.coerceAtLeast(1)).toInt().coerceIn(0, 1000)
         text.text = when (state.phase) {
-            ReleaseDownloadController.Phase.DOWNLOADING -> activity.getString(R.string.update_download_progress, state.received, total)
+            ReleaseDownloadController.Phase.DOWNLOADING -> formatReleaseDownloadProgressText(activity, state)
             ReleaseDownloadController.Phase.VERIFYING -> activity.getString(R.string.update_verifying)
             ReleaseDownloadController.Phase.FAILED -> activity.getString(if (limited) R.string.update_rate_limited else R.string.update_download_failed)
             ReleaseDownloadController.Phase.INTERRUPTED -> activity.getString(R.string.update_download_interrupted)

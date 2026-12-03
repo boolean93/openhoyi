@@ -1054,7 +1054,14 @@
     <string name="update_verifying">正在校验安装包…</string>
     <string name="update_install">安装更新</string>
     <string name="update_ready">安装包已就绪，可继续安装。</string>
-    <string name="update_download_progress">已下载 %1$d / %2$d 字节</string>
+    <string name="update_download_progress">已下载 %1$s / %2$s MB</string>
+    <string name="update_download_progress_speed">已下载 %1$s / %2$s MB · %3$s</string>
+    <string name="update_download_progress_speed_eta">已下载 %1$s / %2$s MB · %3$s · 预计剩余 %4$s</string>
+    <string name="update_eta_seconds">%1$d 秒</string>
+    <string name="update_eta_minutes">%1$d 分钟</string>
+    <string name="update_eta_minutes_seconds">%1$d 分 %2$d 秒</string>
+    <string name="update_eta_hours">%1$d 小时</string>
+    <string name="update_eta_hours_minutes">%1$d 小时 %2$d 分</string>
     <string name="update_retry_download">重新下载</string>
     <string name="update_download_failed">下载或校验失败，请重试。</string>
     <string name="update_download_interrupted">下载已中断，可重新下载。</string>

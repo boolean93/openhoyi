@@ -78,9 +78,9 @@ internal class ReleaseUpdateCard(private val activity: Activity, parent: LinearL
             ReleaseDownloadController.Phase.DOWNLOADING -> {
                 val total = transfer.target?.apkSize ?: 1
                 progress.visibility = View.VISIBLE
-                progress.progress = (transfer.received * 1000 / total.coerceAtLeast(1)).toInt()
+                progress.progress = (transfer.received * 1000 / total.coerceAtLeast(1)).toInt().coerceIn(0, 1000)
                 action.visibility = View.VISIBLE; action.setText(R.string.update_cancel_download)
-                activity.getString(R.string.update_download_progress, transfer.received, total)
+                formatReleaseDownloadProgressText(activity, transfer)
             }
             ReleaseDownloadController.Phase.VERIFYING -> {
                 action.visibility = View.VISIBLE; action.setText(R.string.update_cancel_download)

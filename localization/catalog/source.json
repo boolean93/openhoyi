@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "e0c0427cb38eef42c0556be50a5250fd95443313b6dab1923b57c63b5325b309",
+  "sha256": "d636028c06a28356a2c0d237fcda5c379e95c967f7fd648cae1f41695ad52a58",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
@@ -1029,7 +1029,14 @@
     "update_verifying": "正在校验安装包…",
     "update_install": "安装更新",
     "update_ready": "安装包已就绪，可继续安装。",
-    "update_download_progress": "已下载 %1$d / %2$d 字节",
+    "update_download_progress": "已下载 %1$s / %2$s MB",
+    "update_download_progress_speed": "已下载 %1$s / %2$s MB · %3$s",
+    "update_download_progress_speed_eta": "已下载 %1$s / %2$s MB · %3$s · 预计剩余 %4$s",
+    "update_eta_seconds": "%1$d 秒",
+    "update_eta_minutes": "%1$d 分钟",
+    "update_eta_minutes_seconds": "%1$d 分 %2$d 秒",
+    "update_eta_hours": "%1$d 小时",
+    "update_eta_hours_minutes": "%1$d 小时 %2$d 分",
     "update_retry_download": "重新下载",
     "update_download_failed": "下载或校验失败，请重试。",
     "update_download_interrupted": "下载已中断，可重新下载。",
