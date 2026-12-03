@@ -1,0 +1,383 @@
+package io.openhoyi.mobile
+
+import io.openhoyi.protocol.ExtractionTelemetry
+import io.openhoyi.protocol.IdleTelemetry
+import io.openhoyi.protocol.StartParameters
+import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.ExtractionState
+import io.openhoyi.session.StopReason
+import kotlin.math.max
+
+/**
+ * Orchestrates a [CurveSequenceDocument] across multiple sequential sub-curves and drawdown rests
+ * as one unified cup in [MobileService], [ShotSeries], and [ShotHistory].
+ *
+ * Safety invariants:
+ * - Never fabricates BLE acknowledgements or retries an `OUTCOME_UNKNOWN` sub-curve.
+ * - Any transport disconnect, failed dispatch, or `OUTCOME_UNKNOWN` immediately halts remaining steps.
+ * - Scale tare runs at most once before Step 1; subsequent pours preserve cumulative beverage weight.
+ */
+internal class SequenceExecutionController(
+    val document: CurveSequenceDocument,
+    val runs: List<CurveSequenceDocument.PlannedRun>,
+    val shotId: String,
+    val scaleMode: Boolean,
+    val totalTargetHundredthsGram: Int,
+    startedAtMs: Long,
+) {
+    enum class Phase {
+        POURING,
+        RESTING,
+        STOPPING,
+        ABORTED_IDLE,
+        ENDED_OBSERVED,
+        OUTCOME_UNKNOWN,
+    }
+
+    data class LiveStatus(
+        val sequenceId: String,
+        val sequenceName: String,
+        val phase: Phase,
+        val currentRunIndex: Int,
+        val totalRuns: Int,
+        val currentRunWaterMl: Int,
+        val currentFlowTenths: Int,
+        val remainingRestSeconds: Int?,
+        val waitingTemperatureC: Int?,
+        val steppedBoilerTargetC: Int?,
+        val plannedTotalWaterMl: Int,
+        val cumulativeWaterTenthsMl: Int = 0,
+        val stageStartElapsedMs: List<Long> = emptyList(),
+    )
+
+    var phase: Phase = Phase.POURING
+        private set
+
+    var sequenceStartedAtMs: Long = startedAtMs
+        private set
+
+    var currentRunIndex: Int = 0
+        private set
+
+    var currentPourStartedAtMs: Long = startedAtMs
+        private set
+
+    private val pourStartElapsedMs = mutableListOf(0L)
+    private var completedWaterTenthsMl: Int = 0
+    private var currentSubCurveWaterTenthsMl: Int = 0
+    private var nextRunAtMs: Long = 0L
+    private var lastExtractionFrameAtMs: Long = 0L
+    private var lastRestPointAtMs: Long = 0L
+    private var waitingTemperatureC: Int? = null
+    private var steppedBoilerTargetC: Int? = null
+    private var pendingBoilerTargetC: Int? = null
+    private var boilerChangeScheduledForRun: Int = -1
+    var terminalReason: String? = null
+        private set
+
+    val active: Boolean
+        get() = phase in setOf(Phase.POURING, Phase.RESTING, Phase.STOPPING)
+
+    val effectiveExtractionState: ExtractionState
+        get() = when (phase) {
+            Phase.POURING, Phase.RESTING -> ExtractionState.RUNNING
+            Phase.STOPPING -> ExtractionState.STOP_REQUESTED
+            Phase.ABORTED_IDLE -> ExtractionState.IDLE
+            Phase.ENDED_OBSERVED -> ExtractionState.ENDED_OBSERVED
+            Phase.OUTCOME_UNKNOWN -> ExtractionState.OUTCOME_UNKNOWN
+        }
+
+    fun referencedCurveIds(): Set<String> = buildSet {
+        add(document.id)
+        document.customGroup?.steps?.mapNotNull { it.sourceCurveId }?.let(::addAll)
+    }
+
+    fun liveStatus(nowMs: Long): LiveStatus {
+        val run = runs[currentRunIndex.coerceIn(0, runs.lastIndex)]
+        val remainingSec = if (phase == Phase.RESTING) {
+            max(0, ((nextRunAtMs - nowMs + 999L) / 1000L).toInt())
+        } else null
+        val cumulativeWater = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceIn(0, 65535)
+        return LiveStatus(
+            sequenceId = document.id,
+            sequenceName = document.name,
+            phase = phase,
+            currentRunIndex = currentRunIndex,
+            totalRuns = runs.size,
+            currentRunWaterMl = run.plannedWaterMl,
+            currentFlowTenths = run.parameters.target1,
+            remainingRestSeconds = remainingSec,
+            waitingTemperatureC = waitingTemperatureC,
+            steppedBoilerTargetC = steppedBoilerTargetC,
+            plannedTotalWaterMl = document.totalPlannedWaterMl,
+            cumulativeWaterTenthsMl = cumulativeWater,
+            stageStartElapsedMs = pourStartElapsedMs.toList(),
+        )
+    }
+
+    /** Projects a sub-curve [ExtractionTelemetry] onto the unified cumulative timeline. */
+    fun projectExtractionFrame(frame: ExtractionTelemetry, nowMs: Long): ExtractionTelemetry {
+        lastExtractionFrameAtMs = nowMs
+        if (frame.totalWaterTenthsMl > currentSubCurveWaterTenthsMl) {
+            currentSubCurveWaterTenthsMl = frame.totalWaterTenthsMl
+        }
+        val cumulativeWater = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceIn(0, 65535)
+        val cumulativeElapsed = ((nowMs - sequenceStartedAtMs).coerceAtLeast(0L) / 1000L).toInt().coerceIn(0, 65535)
+        return frame.copy(
+            elapsedSeconds = cumulativeElapsed,
+            totalWaterTenthsMl = cumulativeWater,
+        )
+    }
+
+    /**
+     * Bridges live [IdleTelemetry] across the ~3s pour-end confirmation window, drawdown [Phase.RESTING],
+     * and inter-pour start transitions so all 5 curves (water, yield, flow, temperature, pressure) stay
+     * continuous without hitting the chart's 1.5s gap break.
+     *
+     * Uses `statusBits = 64` (active cup / open-dripper drawdown, distinct from live pump `65`) with
+     * `flowTenthsMlPerSecond = 0` and `pressureTenthsBar = 0` so cup scale-derived flow and pressure
+     * remain continuous while coffee drips into the server.
+     */
+    fun projectRestFrame(idle: IdleTelemetry, nowMs: Long): ExtractionTelemetry? {
+        if (!active || lastExtractionFrameAtMs == 0L) return null
+        if (nowMs - lastExtractionFrameAtMs < 350L) return null
+        if (lastRestPointAtMs != 0L && nowMs - lastRestPointAtMs < 350L) return null
+        lastRestPointAtMs = nowMs
+        val cumulativeWater = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceIn(0, 65535)
+        val cumulativeElapsed = ((nowMs - sequenceStartedAtMs).coerceAtLeast(0L) / 1000L).toInt().coerceIn(0, 65535)
+        return ExtractionTelemetry(
+            slotOrPhase = 8,
+            elapsedSeconds = cumulativeElapsed,
+            pressureTenthsBar = 0,
+            totalWaterTenthsMl = cumulativeWater,
+            brewTemperatureHundredthsC = idle.brewTemperatureHundredthsC,
+            flowTenthsMlPerSecond = 0,
+            statusBits = 64,
+            manualStageRaw = 0,
+            raw = idle.raw,
+        )
+    }
+
+    /** Returns true if total beverage/scale weight has reached the sequence cutoff. */
+    fun checkTotalWeightReached(currentBeverageOrWeightHundredths: Int?): Boolean {
+        if (!scaleMode || totalTargetHundredthsGram <= 0 || currentBeverageOrWeightHundredths == null) return false
+        return currentBeverageOrWeightHundredths >= totalTargetHundredthsGram
+    }
+
+    /** Pending inter-pour boiler setpoint change waiting for an idle dispatch slot during [Phase.RESTING]. */
+    fun pendingBoilerTemperatureTarget(): Int? = if (phase == Phase.RESTING) pendingBoilerTargetC else null
+
+    /** Records that the pending inter-pour boiler setpoint change was dispatched (or already matched). */
+    fun markBoilerTemperatureDispatched(targetC: Int) {
+        if (pendingBoilerTargetC == targetC) {
+            pendingBoilerTargetC = null
+            steppedBoilerTargetC = targetC
+        }
+    }
+
+    /**
+     * Called when the underlying single-curve engine transitions while [Phase.POURING] or [Phase.STOPPING].
+     * Returns an optional boiler temperature target (°C) to apply upon entering idle rest.
+     */
+    fun onUnderlyingState(underlying: ExtractionState, nowMs: Long): Int? {
+        when (phase) {
+            Phase.POURING -> when (underlying) {
+                ExtractionState.OUTCOME_UNKNOWN -> {
+                    phase = Phase.OUTCOME_UNKNOWN
+                    terminalReason = "子段状态未知"
+                    return null
+                }
+                ExtractionState.IDLE -> {
+                    // Underlying IDLE during POURING means preflight tare or start failed/aborted
+                    // before brewing began — never treat an aborted start as a completed pour!
+                    pendingBoilerTargetC = null
+                    waitingTemperatureC = null
+                    if (currentRunIndex == 0 && lastExtractionFrameAtMs == 0L) {
+                        phase = Phase.ABORTED_IDLE
+                        terminalReason = null
+                    } else {
+                        completedWaterTenthsMl = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceAtMost(65535)
+                        currentSubCurveWaterTenthsMl = 0
+                        phase = Phase.ENDED_OBSERVED
+                        terminalReason = "后续段未启动"
+                    }
+                    return null
+                }
+                ExtractionState.ENDED_OBSERVED -> {
+                    completedWaterTenthsMl = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceAtMost(65535)
+                    currentSubCurveWaterTenthsMl = 0
+                    if (currentRunIndex >= runs.lastIndex) {
+                        phase = Phase.ENDED_OBSERVED
+                        terminalReason = "编排完成"
+                        return null
+                    }
+                    val finishedRun = runs[currentRunIndex]
+                    val minTarget = nowMs + finishedRun.minRestAfterSeconds * 1000L
+                    val cycleTarget = finishedRun.cyclePeriodSeconds?.let { currentPourStartedAtMs + it * 1000L } ?: minTarget
+                    nextRunAtMs = maxOf(minTarget, cycleTarget)
+                    phase = Phase.RESTING
+                    waitingTemperatureC = null
+                    val nextRun = runs[currentRunIndex + 1]
+                    if (nextRun.stepBoilerTemperatureTo != null && boilerChangeScheduledForRun != currentRunIndex + 1) {
+                        boilerChangeScheduledForRun = currentRunIndex + 1
+                        pendingBoilerTargetC = nextRun.stepBoilerTemperatureTo
+                        return nextRun.stepBoilerTemperatureTo
+                    }
+                    return null
+                }
+                else -> return null
+            }
+            Phase.STOPPING -> when (underlying) {
+                ExtractionState.ENDED_OBSERVED, ExtractionState.IDLE -> {
+                    completedWaterTenthsMl = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceAtMost(65535)
+                    currentSubCurveWaterTenthsMl = 0
+                    pendingBoilerTargetC = null
+                    phase = Phase.ENDED_OBSERVED
+                    if (terminalReason == null) terminalReason = StopReason.MANUAL.name
+                }
+                ExtractionState.OUTCOME_UNKNOWN -> {
+                    pendingBoilerTargetC = null
+                    phase = Phase.OUTCOME_UNKNOWN
+                }
+                else -> Unit
+            }
+            else -> Unit
+        }
+        return null
+    }
+
+    sealed interface RestTickAction {
+        data object KeepWaiting : RestTickAction
+        data class DispatchNextRun(val run: CurveSequenceDocument.PlannedRun, val effectiveParameters: StartParameters) : RestTickAction
+        data class AbortFailed(val reason: String) : RestTickAction
+    }
+
+    /**
+     * Evaluates whether [Phase.RESTING] is ready to launch the next pour.
+     */
+    fun evaluateRestTick(
+        nowMs: Long,
+        coffeeReady: Boolean,
+        studioMode: Boolean,
+        correctedHundredthsC: Int?,
+    ): RestTickAction {
+        if (phase != Phase.RESTING) return RestTickAction.KeepWaiting
+        if (!coffeeReady) {
+            phase = Phase.OUTCOME_UNKNOWN
+            terminalReason = "段间连接中断"
+            return RestTickAction.AbortFailed("段间连接中断")
+        }
+        if (nowMs < nextRunAtMs) return RestTickAction.KeepWaiting
+
+        val nextIndex = currentRunIndex + 1
+        val nextRun = runs[nextIndex]
+        val initialTempC = runs.first().desiredTemperatureC
+        val isIntentionalCooling = nextRun.desiredTemperatureC < initialTempC
+
+        if (studioMode) {
+            if (correctedHundredthsC == null) {
+                waitingTemperatureC = nextRun.desiredTemperatureC
+                return RestTickAction.KeepWaiting
+            }
+            if (!BrewPreparation.isAtTarget(correctedHundredthsC, nextRun.desiredTemperatureC)) {
+                val actualWholeC = (correctedHundredthsC + 50) / 100
+                if (isIntentionalCooling && actualWholeC in nextRun.desiredTemperatureC..(initialTempC + 2)) {
+                    // Boiler target was lowered; dispatch rhythmically at current cooling temperature
+                    // so Studio Mode's ±1°C start check passes without blocking for minutes of passive cooling.
+                    waitingTemperatureC = null
+                    val aligned = nextRun.parameters.copy(temperatureC = actualWholeC.coerceIn(75, 105))
+                    return RestTickAction.DispatchNextRun(nextRun, aligned)
+                }
+                if (nowMs - nextRunAtMs > 90_000L) {
+                    phase = Phase.ENDED_OBSERVED
+                    terminalReason = "段间等待温度超时"
+                    return RestTickAction.AbortFailed("段间等待温度超时")
+                }
+                waitingTemperatureC = nextRun.desiredTemperatureC
+                return RestTickAction.KeepWaiting
+            }
+        }
+
+        waitingTemperatureC = null
+        return RestTickAction.DispatchNextRun(nextRun, nextRun.parameters)
+    }
+
+    fun markNextRunDispatched(runIndex: Int, nowMs: Long) {
+        currentRunIndex = runIndex
+        currentPourStartedAtMs = nowMs
+        currentSubCurveWaterTenthsMl = 0
+        pendingBoilerTargetC = null
+        waitingTemperatureC = null
+        val elapsedMs = (nowMs - sequenceStartedAtMs).coerceAtLeast(0L)
+        if (pourStartElapsedMs.size <= runIndex) {
+            pourStartElapsedMs += elapsedMs
+        } else {
+            pourStartElapsedMs[runIndex] = elapsedMs
+        }
+        phase = Phase.POURING
+    }
+
+    fun markDispatchFailed(reason: String, unknown: Boolean = false) {
+        terminalReason = reason
+        phase = if (unknown) Phase.OUTCOME_UNKNOWN else Phase.ENDED_OBSERVED
+    }
+
+    /**
+     * Requests stopping the entire sequence.
+     * Returns `true` if the underlying machine is currently pouring and must receive a `stop` command;
+     * returns `false` if the machine is already idle in [Phase.RESTING] (stopped immediately!).
+     */
+    fun requestStop(reason: String = StopReason.MANUAL.name): Boolean {
+        terminalReason = reason
+        return when (phase) {
+            Phase.RESTING -> {
+                waitingTemperatureC = null
+                phase = Phase.ENDED_OBSERVED
+                false
+            }
+            Phase.POURING -> {
+                phase = Phase.STOPPING
+                true
+            }
+            else -> false
+        }
+    }
+}
+
+/**
+ * Extracts per-pour start timestamps (`#1`, `#2`, ...) from recorded sequence [ShotPoint] timelines
+ * for subtle vertical stage markers on completed and historical multi-pour charts.
+ */
+internal object SequenceStageMarkers {
+    fun fromPoints(points: List<ShotPoint>): List<Long> {
+        if (points.isEmpty()) return emptyList()
+        fun isRestFrame(point: ShotPoint): Boolean =
+            point.statusBits == 64 && point.machineFlowTenthsMlPerSecond == 0
+        fun isPourFrame(point: ShotPoint): Boolean =
+            point.machineFlowTenthsMlPerSecond > 0 ||
+                (point.statusBits != null && point.statusBits != 64 && point.statusBits != 0 && point.brewing != false)
+
+        val markers = mutableListOf<Long>()
+        var sawRestOrGap = false
+        var previous: ShotPoint? = null
+        for (point in points) {
+            val prev = previous
+            if (prev != null && point.elapsedMs - prev.elapsedMs > 2_000L) {
+                sawRestOrGap = true
+            }
+            if (isRestFrame(point)) {
+                sawRestOrGap = true
+            } else if (isPourFrame(point)) {
+                if (markers.isEmpty()) {
+                    markers += point.elapsedMs
+                    sawRestOrGap = false
+                } else if (sawRestOrGap && point.elapsedMs - markers.last() >= 2_000L) {
+                    markers += point.elapsedMs
+                    sawRestOrGap = false
+                }
+            }
+            previous = point
+        }
+        return markers
+    }
+}

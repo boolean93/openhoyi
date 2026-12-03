@@ -26,6 +26,10 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
 
     fun present(item: CurveLibraryItem) {
         removeAllViews()
+        item.sequenceDocument?.let { sequence ->
+            presentSequence(sequence)
+            return
+        }
         val plan = CurveRecipePlan.from(item)
         addView(label(context.getString(R.string.curve_plan_title), TaskProductVisualStyle.section), LayoutParams(-1, -2))
         val stages = plan.preview.stages
@@ -141,5 +145,60 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                 LayoutParams(-1, -2).apply { topMargin = dp(12) })
             addView(label(advice, TaskProductVisualStyle.body), LayoutParams(-1, -2))
         }
+    }
+
+    private fun presentSequence(sequence: CurveSequenceDocument) {
+        addView(label(CurveSequencePresentation.modeLabel(context, sequence), TaskProductVisualStyle.section), LayoutParams(-1, -2))
+        addView(SequenceWaveformView(context, style).apply {
+            this.sequence = sequence
+        }, LayoutParams(-1, dp(164)).apply { topMargin = dp(8) })
+
+        val runs = sequence.buildRuns()
+        addView(label(context.getString(R.string.sequence_plan_runs_heading, runs.size), TaskProductVisualStyle.section),
+            LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        runs.chunked(2).forEach { pair ->
+            val row = LinearLayout(context).apply { orientation = HORIZONTAL; isBaselineAligned = false }
+            addView(row, LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            pair.forEachIndexed { colIndex, run ->
+                val flow = run.parameters.variableFlowLogic
+                val color = if (run.maxPressureTenthsBar > CurveSequenceDocument.HIGH_PRESSURE_WARNING_TENTHS_BAR) {
+                    if (dark) 0xFFF59E0B.toInt() else 0xFFD97706.toInt()
+                } else if (flow) style.flowMetric else style.pressure
+                val card = LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    background = style.shape(if (dark) if (flow) 0xFF193431.toInt() else 0xFF1D2D40.toInt()
+                        else if (flow) 0xFFEAF8F5.toInt() else 0xFFEAF2FE.toInt())
+                }
+                row.addView(card, LayoutParams(0, -2, 1f).apply { if (colIndex > 0) marginStart = dp(10) })
+                card.addView(label(String.format(Locale.ROOT, "#%d  %d °C", run.index + 1, run.desiredTemperatureC),
+                    TaskProductVisualStyle.action, color))
+                val mainTarget = if (flow) {
+                    String.format(Locale.ROOT, "%.1f mL/s", run.parameters.target1 / 10.0)
+                } else {
+                    String.format(Locale.ROOT, "%.1f bar", run.parameters.target1 / 10.0)
+                }
+                val restSuffix = if (run.minRestAfterSeconds > 0) " · +${run.minRestAfterSeconds}s" else ""
+                card.addView(label("${run.plannedWaterMl} mL · $mainTarget$restSuffix", TaskProductVisualStyle.auxiliary, style.ink),
+                    LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            }
+        }
+
+        style.divider(this, 14, 8)
+        addView(label(context.getString(R.string.sequence_how_heading), TaskProductVisualStyle.section), LayoutParams(-1, -2))
+        addView(
+            label(CurveSequencePresentation.howItRunsLines(context, sequence).joinToString("\n• ", prefix = "• "), TaskProductVisualStyle.body),
+            LayoutParams(-1, -2).apply { topMargin = dp(4) },
+        )
+        val risky = sequence.hasHighPressureChannelingRisk
+        addView(label(CurveSequencePresentation.decompressionNotice(context, sequence), TaskProductVisualStyle.auxiliary,
+            if (risky) context.getColor(R.color.mobile_danger) else style.muted).apply {
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = if (risky) android.graphics.drawable.GradientDrawable().apply {
+                setColor(context.getColor(R.color.mobile_warning_surface))
+                setStroke(dp(1), context.getColor(R.color.mobile_warning_border))
+                cornerRadius = dp(12).toFloat()
+            } else style.shape(style.selected, radius = 12)
+        }, LayoutParams(-1, -2).apply { topMargin = dp(10) })
     }
 }

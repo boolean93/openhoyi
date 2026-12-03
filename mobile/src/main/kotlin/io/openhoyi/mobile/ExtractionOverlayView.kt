@@ -103,6 +103,8 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         }
     var referenceLabel: String? = null
         set(value) { if (field != value) { field = value; updateDescription() } }
+    var stageMarkersMs: List<Long> = emptyList()
+        set(value) { if (field != value) { field = value; plot.invalidate() } }
     var compactRunningExplanation = false
         set(value) { if (field != value) { field = value; updateDescription() } }
     private var fullExplanation = ""
@@ -1206,7 +1208,8 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                     displayedData(data.copy(timeStartMs = renderTimeStart, timeEndMs = renderTimeEnd.coerceAtLeast(1)))
                 else data
                 plotBounds.set(it.draw(canvas, width, height, rendered, focusMetric, selected, false, inspectedTime,
-                    if (liveChart) revealThroughMs else null, if (liveChart) unavailableLiveMetrics else emptySet(), simpleLivePresentation=liveCompactChrome))
+                    if (liveChart) revealThroughMs else null, if (liveChart) unavailableLiveMetrics else emptySet(),
+                    simpleLivePresentation = liveCompactChrome, stageMarkersMs = stageMarkersMs))
                 if (liveChart && liveCompactChrome &&
                     endpointLabels.draw(canvas, plotBounds, rendered, revealThroughMs, unavailableLiveMetrics, traceIdentity)) {
                     postInvalidateOnAnimation()

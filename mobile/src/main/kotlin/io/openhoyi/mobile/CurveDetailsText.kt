@@ -21,6 +21,26 @@ internal class CurveDetailsText(private val resolve: (Int, Array<out Any>) -> St
         draftConfiguration: String? = null,
         notes: List<String> = emptyList(),
     ): List<Section> = buildList {
+        val sequence = item.sequenceDocument
+        if (sequence != null) {
+            val runs = sequence.buildRuns()
+            add(Section(text(R.string.curve_parameters_basics),
+                text(R.string.curve_parameters_category, category) + "\n" +
+                    "${sequence.initialTemperatureC}→${sequence.finalTemperatureC} °C · ${sequence.totalPlannedWaterMl} mL · ${sequence.estimatedTotalSeconds} s"))
+            add(Section(text(R.string.curve_parameters_stages),
+                runs.joinToString("\n") { run ->
+                    val target = if (run.parameters.variableFlowLogic) {
+                        String.format(Locale.ROOT, "%.1f mL/s", run.parameters.target1 / 10.0)
+                    } else {
+                        String.format(Locale.ROOT, "%.1f bar", run.parameters.target1 / 10.0)
+                    }
+                    "#${run.index + 1}: $target · ${run.plannedWaterMl} mL · ${run.desiredTemperatureC} °C" +
+                        if (run.minRestAfterSeconds > 0) " (+${run.minRestAfterSeconds}s)" else ""
+                }))
+            val status = notes.filter(String::isNotBlank).distinct()
+            if (status.isNotEmpty()) add(Section(null, status.joinToString("\n")))
+            return@buildList
+        }
         val factory = item.factoryCurve
         val captured = item.controlProfile
         val draft = item.customDocument

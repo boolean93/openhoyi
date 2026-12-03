@@ -14,6 +14,7 @@
         <activity android:name=".AiChatActivity" android:exported="false" />
         <activity android:name=".AiKeyActivity" android:exported="false" />
         <activity android:name=".CurveEditorActivity" android:exported="false" />
+        <activity android:name=".CurveSequenceEditorActivity" android:exported="false" />
         <activity android:name=".CurveShareActivity" android:exported="false" />
         <activity android:name=".CurveQrScannerActivity" android:exported="false" />
         <activity android:name=".CurveImportActivity" android:exported="true">

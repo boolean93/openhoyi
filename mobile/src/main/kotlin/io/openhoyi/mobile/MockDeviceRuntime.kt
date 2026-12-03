@@ -49,9 +49,16 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
     private var startedAtMs = 0L
     private var lastShotElapsedMs = 0L
     private var activeSlot = 1
+    private var sequencePourParameters: io.openhoyi.protocol.StartParameters? = null
+    private var sequenceModeActive = false
+    private var sequenceCompletedWaterTenths = 0
+    private var sequenceLastSampleMs = 0L
+    private var sequenceDrippedHundredths = 0
 
     fun start(now: Long, slot: Int = 1) {
         require(slot in 1..8)
+        sequencePourParameters = null
+        sequenceModeActive = false
         // Captured temporary slot 7 starts report telemetry phase 8.
         activeSlot = if (slot == 7) 8 else slot
         shotState = ExtractionState.RUNNING
@@ -60,7 +67,40 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
         idleWeightHundredths = 0
     }
 
+    fun startSequencePour(now: Long, parameters: io.openhoyi.protocol.StartParameters, firstPour: Boolean) {
+        activeSlot = 8
+        sequencePourParameters = parameters
+        sequenceModeActive = true
+        shotState = ExtractionState.RUNNING
+        startedAtMs = now
+        lastShotElapsedMs = 0L
+        sequenceLastSampleMs = now
+        if (firstPour) {
+            sequenceCompletedWaterTenths = 0
+            sequenceDrippedHundredths = 0
+            idleWeightHundredths = 0
+            brewTemperatureHundredths = parameters.temperatureC * 100 + settings.brewCompensationTenthsC * 10
+        }
+    }
+
+    fun endSequenceMode() {
+        sequencePourParameters = null
+        sequenceModeActive = false
+    }
+
     fun stop() {
+        if (sequenceModeActive) {
+            val params = sequencePourParameters
+            if (params != null && shotState == ExtractionState.RUNNING) {
+                val flowTenths = params.target1.coerceAtLeast(10)
+                val durationMs = (params.maximumWaterMl * 10_000L / flowTenths).coerceAtLeast(1_500L)
+                val subWater = (lastShotElapsedMs.coerceIn(0L, durationMs) * params.maximumWaterMl * 10L / durationMs).toInt()
+                sequenceCompletedWaterTenths += subWater
+            }
+            idleWeightHundredths = sequenceDrippedHundredths
+            shotState = ExtractionState.ENDED_OBSERVED
+            return
+        }
         idleWeightHundredths = (lastShotElapsedMs * 70 / 1000).toInt()
         shotState = ExtractionState.ENDED_OBSERVED
     }
@@ -161,6 +201,85 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
 
     fun sample(now: Long): MobileSnapshot {
         advanceTemperature(now)
+        if (sequenceModeActive) {
+            val dtMs = if (sequenceLastSampleMs > 0L) (now - sequenceLastSampleMs).coerceIn(0L, 2_000L) else 250L
+            sequenceLastSampleMs = now
+            if (!preheatActive) {
+                val boilerGoal = settings.brewTemperatureC * 100 + settings.brewCompensationTenthsC * 10
+                val diff = boilerGoal - brewTemperatureHundredths
+                if (diff != 0) {
+                    val maxStep = (dtMs * 30 / 1000).toInt().coerceAtLeast(1)
+                    brewTemperatureHundredths += diff.coerceIn(-maxStep, maxStep)
+                }
+            }
+            val params = sequencePourParameters
+            val extracting = shotState == ExtractionState.RUNNING && params != null
+            var activeSubWaterTenths = 0
+            val coffee = if (extracting) {
+                val p = requireNotNull(params)
+                val flowTenths = p.target1.coerceAtLeast(10)
+                val durationMs = (p.maximumWaterMl * 10_000L / flowTenths).coerceAtLeast(1_500L)
+                val elapsedMs = (now - startedAtMs).coerceIn(0L, durationMs)
+                lastShotElapsedMs = elapsedMs
+                activeSubWaterTenths = (elapsedMs * p.maximumWaterMl * 10L / durationMs).toInt()
+                    .coerceIn(0, p.maximumWaterMl * 10)
+                val pressureTenths = if (p.variableFlowLogic) 3 else p.target1.coerceAtMost(90)
+                if (elapsedMs >= durationMs) {
+                    sequenceCompletedWaterTenths += p.maximumWaterMl * 10
+                    activeSubWaterTenths = 0
+                    shotState = ExtractionState.ENDED_OBSERVED
+                }
+                ExtractionTelemetry(
+                    slotOrPhase = activeSlot,
+                    elapsedSeconds = (elapsedMs / 1000L).toInt(),
+                    pressureTenthsBar = pressureTenths,
+                    totalWaterTenthsMl = if (shotState == ExtractionState.RUNNING) activeSubWaterTenths else p.maximumWaterMl * 10,
+                    brewTemperatureHundredthsC = brewTemperatureHundredths,
+                    flowTenthsMlPerSecond = flowTenths,
+                    statusBits = 64,
+                    manualStageRaw = 0,
+                    raw = emptyFrame,
+                )
+            } else {
+                IdleTelemetry(
+                    brewTemperatureHundredthsC = brewTemperatureHundredths,
+                    steamTemperatureHundredthsC = 12000,
+                    brewPressureTenthsBar = 0,
+                    steamPressureTenthsBar = 8,
+                    sleepStateRaw = if (sleeping) 1 else 0,
+                    alarmBits = 0,
+                    cupCount = settings.cupCount,
+                    extraSensorRaw = 0,
+                    raw = emptyFrame,
+                )
+            }
+            val cumulativeWaterTenths = sequenceCompletedWaterTenths + activeSubWaterTenths
+            val equilibriumYieldHundredths = cumulativeWaterTenths * 9 // ~90% yield into server after bed absorption
+            val remainingToDrip = (equilibriumYieldHundredths - sequenceDrippedHundredths).coerceAtLeast(0)
+            val dripDelta = if (extracting) {
+                (remainingToDrip * dtMs / 2_200L).toInt().coerceAtLeast(if (remainingToDrip > 0) 1 else 0)
+            } else {
+                (remainingToDrip * dtMs / 3_500L).toInt().coerceAtLeast(if (remainingToDrip > 8) 1 else 0)
+            }
+            sequenceDrippedHundredths = (sequenceDrippedHundredths + dripDelta).coerceAtMost(equilibriumYieldHundredths)
+            idleWeightHundredths = sequenceDrippedHundredths
+            val instantFlowHundredths = if (dtMs > 0L) (dripDelta * 1000L / dtMs).toInt() else 0
+            return MobileSnapshot(
+                coffeeState = DeviceState.READY,
+                scaleState = if (scaleConnected) DeviceState.READY else DeviceState.DISCONNECTED,
+                scaleCapabilities = if (scaleConnected) ScaleCapabilities(weight = true, deviceFlow = true) else null,
+                coffee = coffee, coffeeAt = now, alarmBits = 0, alarmAt = now,
+                settings = settings, settingsAt = now, sleepFirstAt = now, sleepSecondAt = now,
+                sleepFirst = SleepPart(0, schedule.days.foldIndexed(0) { index, bits, day ->
+                    bits or if (day.enabled) (0x80 shr index) else 0
+                }, schedule.days.take(4).map(WeeklySleepDay::time), emptyFrame),
+                sleepSecond = SleepPart(4, null, schedule.days.drop(4).map(WeeklySleepDay::time), emptyFrame),
+                scaleObservation = if (scaleConnected) ScaleObservation(
+                    sequenceDrippedHundredths, now, ScaleCapabilities(weight = true, deviceFlow = true),
+                    ScaleEvidence.OFFLINE_CANDIDATE, instantFlowHundredths, raw = emptyFrame) else null,
+                message = SnapshotMessage.resource(ResourceMessage(R.string.mock_runtime_sample_notice)) { id, _ -> text(id) },
+            )
+        }
         // Synthetic value progress follows milliseconds; only the wire's elapsed-seconds field is integral.
         // Keep the existing 250ms Mock callback schedule and protocol-unit quantization.
         val elapsedMs = if (shotState == ExtractionState.RUNNING) (now - startedAtMs).coerceIn(0L, 32_000L) else 0L

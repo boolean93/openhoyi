@@ -93,9 +93,10 @@ class ShotHistory(
 
     fun begin(curveId: String, atMs: Long = now(), slot: Int = 7): String {
         require(activeId == null) { "Previous shot has not been resolved in the history" }
+        val customOrSequence = canonicalDraftId(curveId) || CurveSequenceDocument.isSequenceId(curveId)
         require(curveId == "manual" || CurveCatalog.find(curveId) != null ||
-            curveId.matches(Regex("factory-v3-(00[1-9]|0[1-9][0-9]|100)")) || canonicalDraftId(curveId))
-        require(if (curveId == "manual") slot == 6 else if (canonicalDraftId(curveId)) slot == 7 else slot in 1..5 || slot == 7)
+            curveId.matches(Regex("factory-v3-(00[1-9]|0[1-9][0-9]|100)")) || customOrSequence)
+        require(if (curveId == "manual") slot == 6 else if (customOrSequence) slot == 7 else slot in 1..5 || slot == 7)
         val id = newId()
         require(id.isNotBlank() && records.none { it.id == id })
         val next = records.toMutableList().apply {

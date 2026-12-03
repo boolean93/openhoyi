@@ -168,6 +168,11 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
             "statusDot" -> { paint.style = Paint.Style.FILL; canvas.drawCircle(12f, 12f, 11f, paint) }
             "temperature" -> { canvas.drawRoundRect(RectF(8f, 2f, 14f, 16f), 3f, 3f, paint); canvas.drawCircle(11f, 18f, 4f, paint); line(11f, 7f, 11f, 18f); line(17f, 6f, 21f, 6f); line(17f, 10f, 20f, 10f) }
             "stages" -> { line(2f, 20f, 8f, 20f); line(8f, 20f, 8f, 14f); line(8f, 14f, 14f, 14f); line(14f, 14f, 14f, 8f); line(14f, 8f, 21f, 8f); line(21f, 8f, 21f, 2f) }
+            "sequence" -> {
+                line(2f, 18f, 4f, 18f); line(4f, 18f, 4f, 7f); line(4f, 7f, 8f, 7f); line(8f, 7f, 8f, 18f)
+                line(8f, 18f, 11f, 18f); line(11f, 18f, 11f, 7f); line(11f, 7f, 15f, 7f); line(15f, 7f, 15f, 18f)
+                line(15f, 18f, 18f, 18f); line(18f, 18f, 18f, 7f); line(18f, 7f, 22f, 7f); line(22f, 7f, 22f, 18f)
+            }
             "coffeeMachine" -> { canvas.drawRoundRect(RectF(3f, 2f, 21f, 22f), 2f, 2f, paint); line(4f, 7f, 20f, 7f); line(8f, 11f, 16f, 11f); line(12f, 11f, 12f, 14f); canvas.drawRect(RectF(8f, 16f, 16f, 20f), paint); canvas.drawCircle(17f, 4.5f, .8f, paint) }
             "info" -> { canvas.drawCircle(12f, 12f, 9f, paint); line(12f, 10f, 12f, 17f); line(12f, 6f, 12f, 7f) }
             "share" -> { canvas.drawCircle(5f,12f,3f,paint); canvas.drawCircle(19f,5f,3f,paint); canvas.drawCircle(19f,19f,3f,paint); line(8f,10.5f,16f,6.5f); line(8f,13.5f,16f,17.5f) }
@@ -243,6 +248,9 @@ internal data class HomeRecipePresentation(val temperatureC: Int?, val weightHun
         context.getString(R.string.home_visual_stage_count, stages?.toString() ?: "—")).joinToString(" · ")
     companion object {
         fun from(item: CurveLibraryItem): HomeRecipePresentation {
+            item.sequenceDocument?.let { seq ->
+                return HomeRecipePresentation(seq.initialTemperatureC, seq.targetHundredthsGram, seq.totalRunsCount, false)
+            }
             val draft = item.customDocument; val factory = item.factoryCurve; val captured = item.controlProfile
             return HomeRecipePresentation(draft?.temperatureC ?: factory?.temperatureC ?: captured?.temperatureC,
                 draft?.targetHundredthsGram ?: factory?.weightTenthsGram?.times(10) ?: captured?.targetHundredthsGram,

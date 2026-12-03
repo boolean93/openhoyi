@@ -25,6 +25,23 @@ internal object ChartAxisSeed {
         )
     }
 
+    fun fromSequence(sequence: CurveSequenceDocument, scaleConnected: Boolean): Map<ChartMetric, ChartRange> {
+        val runs = sequence.buildRuns()
+        val peakFlow = runs.filter { it.parameters.variableFlowLogic }.maxOfOrNull { it.parameters.target1 }
+        val peakPressure = sequence.maxPressureTenthsBar.takeIf { it > 0 }
+        val base = ranges(
+            peakPressureTenthsBar = peakPressure,
+            targetWeightHundredthsGram = sequence.targetHundredthsGram.takeIf { scaleConnected && it > 0 },
+            temperatureC = sequence.initialTemperatureC,
+            maximumWaterMl = sequence.totalPlannedWaterMl,
+            flowTargetTenthsMlPerSecond = peakFlow,
+        ).toMutableMap()
+        val minTemp = minOf(sequence.initialTemperatureC, sequence.finalTemperatureC)
+        val maxTemp = maxOf(sequence.initialTemperatureC, sequence.finalTemperatureC)
+        base[ChartMetric.TEMPERATURE] = ChartRange((minTemp - 2).toFloat(), (maxTemp + 2).toFloat())
+        return base
+    }
+
     /** Pure target rules shared with unit tests; missing inputs simply omit that metric. */
     fun ranges(
         peakPressureTenthsBar: Int?,

@@ -18,6 +18,10 @@ class ShotChartView(context: Context) : FrameLayout(context) {
     internal val embeddedExplanationView get() = chart.embeddedExplanationView
     private var revision = 0L
 
+    var stageMarkersMs: List<Long>
+        get() = chart.stageMarkersMs
+        set(value) { chart.stageMarkersMs = value }
+
     var points: List<ShotPoint> = emptyList()
         set(value) {
             field = value

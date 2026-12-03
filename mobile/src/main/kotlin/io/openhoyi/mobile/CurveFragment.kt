@@ -14,10 +14,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 /** Browsing stays local; machine-recipe writes require a separate explicit confirmation. */
 class CurveFragment : androidx.fragment.app.Fragment() {
     private val libraryDialogs = CurveLibraryDialogState()
-    private var revealSavedCurve: (String) -> Unit = {}
+    private var revealSavedCurve: (String, Boolean) -> Unit = { _, _ -> }
     private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK)
-            result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID)?.let(revealSavedCurve)
+        if (result.resultCode == Activity.RESULT_OK) {
+            val savedId = result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID) ?: return@registerForActivityResult
+            val useAfterSave = result.data?.getBooleanExtra(CurveSequenceEditorActivity.USE_AFTER_SAVE, false) == true
+            revealSavedCurve(savedId, useAfterSave)
+        }
     }
     private val transientDialogs = mutableListOf<AlertDialog>()
     private fun showTransient(builder: AlertDialog.Builder) {
@@ -237,12 +240,20 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         }
         searchTools.addView(searchActions, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         val customAvailable = (application as MobileApplication).customCurvesResult.isSuccess
+        val sequencesAvailable = (application as MobileApplication).curveSequencesResult.isSuccess
         val creation = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
         val newCurve = HoyiUi.button(host, searchActions, getString(R.string.curve_new_short)) {
             editor.launch(Intent(host, CurveEditorActivity::class.java))
         }.apply {
             isEnabled = customAvailable; iconOnly(this, "new", getString(R.string.profiles_new))
             tag = "product/curve-library/new"
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) }
+        }
+        val newSequence = HoyiUi.button(host, searchActions, getString(R.string.sequence_new_action)) {
+            editor.launch(Intent(host, CurveSequenceEditorActivity::class.java))
+        }.apply {
+            isEnabled = sequencesAvailable; iconOnly(this, "sequence", getString(R.string.sequence_new_action))
+            tag = "product/curve-library/new-sequence"
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) }
         }
         val importCurve = HoyiUi.button(host, creation, getString(R.string.profiles_import)) {
@@ -310,7 +321,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             startActivity(Intent(host, LegacyCurveActivity::class.java))
         }.apply { productStyle.button(this); contentDescription = getString(R.string.curve_legacy_description) }
         HoyiUi.button(host, searchActions, getString(R.string.task_curve_library_manage)) {
-            showActions(searchActions.findViewWithTag("curve-library-management"), listOf(newCurve, importCurve, legacy))
+            showActions(searchActions.findViewWithTag("curve-library-management"), listOf(newCurve, newSequence, importCurve, legacy))
         }.apply {
             tag = "curve-library-management"
             iconOnly(this, "manage", getString(R.string.task_curve_library_manage))
@@ -520,7 +531,13 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6) }
         }
         editDraft = HoyiUi.button(host, secondary, getString(R.string.profiles_edit_copy)) {
-            selected?.let { editor.launch(Intent(host, CurveEditorActivity::class.java).putExtra(CurveEditorActivity.CURVE_ID, it.id)) }
+            selected?.let { item ->
+                if (item.sequenceDocument != null) {
+                    editor.launch(Intent(host, CurveSequenceEditorActivity::class.java).putExtra(CurveSequenceEditorActivity.SEQUENCE_ID, item.id))
+                } else {
+                    editor.launch(Intent(host, CurveEditorActivity::class.java).putExtra(CurveEditorActivity.CURVE_ID, item.id))
+                }
+            }
         }.apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6); topMargin = dp(6) }
@@ -575,7 +592,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             setOnClickListener { selected?.let(deletionUi::confirm) }
         }
         detailActions = HoyiUi.button(host, detailToolbar, getString(R.string.task_curve_library_actions)) {
-            deleteCurve.visibility = if (selected?.customDocument != null) View.VISIBLE else View.GONE
+            deleteCurve.visibility = if (selected?.customDocument != null || selected?.sequenceDocument?.isUserEditable == true) View.VISIBLE else View.GONE
             showActions(detailActions, listOf(parameterDetails, shareParameters, editDraft, deleteCurve))
         }.apply {
             iconOnly(this, "more", getString(R.string.task_curve_library_actions))
@@ -642,8 +659,8 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 savedInstanceState.getBoolean("detailVisible")) == true
             renderPreview(item, detailRequested || libraryDialogs.hasRestoreFor(item), resetDetailScroll = true)
         }
-        revealSavedCurve = reveal@{ id ->
-            val item = library.find(id)?.takeIf { it.customDocument != null } ?: return@reveal
+        revealSavedCurve = reveal@{ id, useAfterSave ->
+            val item = library.find(id)?.takeIf { it.customDocument != null || it.sequenceDocument != null } ?: return@reveal
             val (visibleCategory, visibleQuery) = CurveSearch.filtersToReveal(item, category, search.text.toString())
             category = visibleCategory
             updateFilterChips()
@@ -652,6 +669,10 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             val position = visibleItems.indexOf(item)
             if (position >= 0 && position !in curveList.firstVisiblePosition..curveList.lastVisiblePosition)
                 curveList.setSelection(position)
+            if (useAfterSave && library.canStart(item)) {
+                getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", item.id).apply()
+                host.useCurve(item.id, slot = 7)
+            }
         }
         // The collection already reads IME insets during resize; apply chrome changes after measure.
         collection.onImeVisibilityChanged = { visible ->
@@ -691,7 +712,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     }
 
     override fun onDestroyView() {
-        revealSavedCurve = {}
+        revealSavedCurve = { _, _ -> }
         libraryDialogs.clear()
         super.onDestroyView()
     }
@@ -767,11 +788,12 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         recipePlan.present(item)
         val preview = CurveStageParameters.preview(item)
         val draft = item.customDocument
+        val sequence = item.sequenceDocument
         previewMetrics.present(item)
         usageDetails.text = host.curveUsageText(item.id)
         usageDetails.visibility = View.VISIBLE
         previewMetrics.visibility=View.VISIBLE
-        val hasPressureSchematic = preview.stages.isNotEmpty()
+        val hasPressureSchematic = preview.stages.isNotEmpty() || sequence != null
         shortPreview = false
         detailScroll.visibility = if (hasPressureSchematic) View.VISIBLE else View.GONE
         previewFallbackScroll.visibility = if (hasPressureSchematic) View.GONE else View.VISIBLE
@@ -790,30 +812,53 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         if (resetDetailScroll) detailScroll.scrollTo(0, 0)
         val canStart = library.canStart(item)
         detailTitle.text = item.name
-        detailCategory.text = if (draft != null) getString(R.string.profiles_category) else CurveCategoryFilter.display(host, item.category)
-        baseAvailabilityText = if (draft != null) host.profileExecutionSummary(draft) else if (canStart) getString(R.string.curve_verified) else getString(R.string.curve_unavailable)
+        detailCategory.text = when {
+            sequence != null -> "${CurveSequencePresentation.modeLabel(host, sequence)} · " +
+                getString(if (sequence.isPreset) R.string.sequence_source_builtin else R.string.sequence_source_local)
+            draft != null -> getString(R.string.profiles_category)
+            else -> CurveCategoryFilter.display(host, item.category)
+        }
+        baseAvailabilityText = when {
+            sequence != null -> getString(
+                if (sequence.hasHighPressureChannelingRisk) R.string.sequence_availability_risky
+                else R.string.sequence_availability_ready
+            )
+            draft != null -> host.profileExecutionSummary(draft)
+            canStart -> getString(R.string.curve_verified)
+            else -> getString(R.string.curve_unavailable)
+        }
         updateAvailabilityFeedback()
-        val copyable = runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull()
-        editDraft.text = getString(if (draft != null) R.string.profiles_edit else R.string.profiles_edit_copy)
+        val copyable = if (sequence == null) runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull() else null
+        editDraft.text = getString(
+            if (draft != null || sequence?.isUserEditable == true) R.string.profiles_edit
+            else R.string.profiles_edit_copy
+        )
         editDraft.visibility = View.VISIBLE
-        editDraft.isEnabled = (application as MobileApplication).customCurvesResult.isSuccess && copyable?.isEditable == true
+        editDraft.isEnabled = if (sequence != null) {
+            (application as MobileApplication).curveSequencesResult.isSuccess
+        } else {
+            (application as MobileApplication).customCurvesResult.isSuccess && copyable?.isEditable == true
+        }
         shareParameters.visibility = View.VISIBLE
-        shareParameters.isEnabled = copyable != null
+        shareParameters.isEnabled = copyable != null || sequence != null
         directEdit.contentDescription = editDraft.text
         directEdit.tooltipText = editDraft.text
         directEdit.isEnabled = editDraft.isEnabled
         directShare.isEnabled = shareParameters.isEnabled
-        availability.setTextColor(if (canStart) productStyle.accent else productStyle.muted)
+        availability.setTextColor(
+            if (sequence?.hasHighPressureChannelingRisk == true) getColor(R.color.mobile_danger)
+            else if (canStart) productStyle.accent else productStyle.muted
+        )
         availability.visibility = View.VISIBLE
         detailActions.visibility = View.VISIBLE
         select.isEnabled = canStart
         select.visibility = View.VISIBLE
         parameterShortcut.visibility = View.VISIBLE
         select.text = if (canStart) getString(R.string.curve_use) else getString(R.string.curve_cannot_start)
-        assignPreset.visibility = if (item.factoryCurve != null || item.customDocument != null) View.VISIBLE else View.GONE
+        assignPreset.visibility = if (item.factoryCurve != null || item.customDocument != null || sequence != null) View.VISIBLE else View.GONE
         assignPreset.isEnabled = PresetSlots.canAssign(item, library)
-        setLeverRecipe.visibility = if (canStart) View.VISIBLE else View.GONE
-        setLeverRecipe.isEnabled = canStart
+        setLeverRecipe.visibility = if (canStart && sequence == null) View.VISIBLE else View.GONE
+        setLeverRecipe.isEnabled = canStart && sequence == null
         adapter.notifyDataSetChanged()
         viewport?.let { curveList.onRestoreInstanceState(it) }
     }
@@ -822,7 +867,11 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private fun showActions(anchor: View, actions: List<Button>) {
         val visible = actions.filter { it.visibility != View.GONE }
         transientDialogs += AppDialog.choices(host, getString(R.string.task_tools), visible.map {
-            if (it.tag == "product/curve-library/new") getString(R.string.profiles_new) else it.text
+            when (it.tag) {
+                "product/curve-library/new" -> getString(R.string.profiles_new)
+                "product/curve-library/new-sequence" -> getString(R.string.sequence_new_action)
+                else -> it.text
+            }
         }) { index ->
             visible.getOrNull(index)?.takeIf { it.isEnabled }?.performClick()
         }

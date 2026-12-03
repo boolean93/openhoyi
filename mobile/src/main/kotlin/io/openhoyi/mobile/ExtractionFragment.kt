@@ -737,33 +737,104 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val cupNotes = if (observedCup) cupOwner?.chartTraceIdentity?.let {
             (application as MobileApplication).journalResult.getOrNull()?.find(it)?.notes
         } else null
+        val selectedSequence = (if (observedCup) displayCurve else item)?.sequenceDocument
+        val seqLive = cupOwner?.activeSequenceStatus(now)
+        val tempText = if (selectedSequence != null && selectedSequence.initialTemperatureC != selectedSequence.finalTemperatureC) {
+            "${selectedSequence.initialTemperatureC} → ${selectedSequence.finalTemperatureC} °C"
+        } else recipe?.temperatureC?.let { "$it °C" }
         recipeSummary.present(linkedMapOf(
-            R.string.task_recipe_temperature to recipe?.temperatureC?.let { "$it °C" },
-            R.string.task_recipe_target to recipe?.let {
+            R.string.task_recipe_temperature to tempText,
+            R.string.task_recipe_target to (if (selectedSequence != null) {
+                val cutoff = if (selectedSequence.targetHundredthsGram > 0) " · ${number(selectedSequence.targetHundredthsGram)} g" else ""
+                "${selectedSequence.totalRunsCount}× · ${selectedSequence.totalPlannedWaterMl} mL$cutoff"
+            } else recipe?.let {
                 if (it.targetHundredthsGram > 0) "${number(it.targetHundredthsGram)} g" else getString(R.string.extraction_no_weight_target)
-            },
+            }),
             R.string.journal_bean to cupNotes?.beanName?.takeIf { it.isNotBlank() },
             R.string.task_recipe_dose to cupNotes?.doseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
         ))
         deviceSummary.show(getString(R.string.extraction_device_summary, DeviceStatusText.connectionLabel(host, snapshot.coffeeState), DeviceStatusText.connectionLabel(host, snapshot.scaleState)))
         val manualOutcome = cupOwner?.manualTerminalOutcome
+        val seqClockLabel = seqLive?.let { liveStatus ->
+            when (liveStatus.phase) {
+                SequenceExecutionController.Phase.POURING ->
+                    getString(R.string.sequence_live_pouring_short, liveStatus.currentRunIndex + 1, liveStatus.totalRuns)
+                SequenceExecutionController.Phase.RESTING -> when {
+                    liveStatus.waitingTemperatureC != null -> getString(
+                        R.string.sequence_live_reheating_short,
+                        liveStatus.currentRunIndex + 1,
+                        liveStatus.totalRuns,
+                        liveStatus.waitingTemperatureC,
+                    )
+                    (liveStatus.remainingRestSeconds ?: 0) > 0 -> getString(
+                        R.string.sequence_live_resting_short,
+                        liveStatus.currentRunIndex + 1,
+                        liveStatus.totalRuns,
+                        liveStatus.remainingRestSeconds ?: 0,
+                    )
+                    else -> getString(
+                        R.string.sequence_live_preparing_next_short,
+                        (liveStatus.currentRunIndex + 2).coerceAtMost(liveStatus.totalRuns),
+                        liveStatus.totalRuns,
+                    )
+                }
+                else -> null
+            }
+        }
         val shownShotLabel = when {
             owner?.manualShotActive == true -> getString(R.string.extraction_manual_label)
             manualOutcome == ManualShotPresentationGate.Outcome.ENDED -> shotLabel(ExtractionState.ENDED_OBSERVED)
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN -> shotLabel(ExtractionState.OUTCOME_UNKNOWN)
             manualOutcome == ManualShotPresentationGate.Outcome.DISCARDED -> getString(R.string.extraction_manual_label)
             owner?.scalePreflight == true -> getString(R.string.extraction_preflight_label)
+            seqClockLabel != null -> seqClockLabel
             else -> statusLabel
         }
         val stopSuffix = cupOwner?.stopReason?.takeUnless { cupOwner.chartCurveId == "manual" }
             ?.let { getString(R.string.extraction_stop_reason_suffix, stopLabel(it)) }.orEmpty()
         shotSummary.show(getString(R.string.extraction_shot_summary, shownShotLabel, stopSuffix))
+        val seqGuidance = seqLive?.let { liveStatus ->
+            when (liveStatus.phase) {
+                SequenceExecutionController.Phase.POURING -> getString(
+                    R.string.sequence_live_pouring_guidance,
+                    liveStatus.currentRunIndex + 1,
+                    liveStatus.totalRuns,
+                    liveStatus.currentRunWaterMl,
+                    String.format(Locale.ROOT, "%.1f", liveStatus.currentFlowTenths / 10.0),
+                )
+                SequenceExecutionController.Phase.RESTING -> {
+                    val base = when {
+                        liveStatus.waitingTemperatureC != null -> getString(
+                            R.string.sequence_live_reheating_guidance,
+                            liveStatus.currentRunIndex + 1,
+                            liveStatus.totalRuns,
+                            liveStatus.waitingTemperatureC,
+                        )
+                        (liveStatus.remainingRestSeconds ?: 0) > 0 -> getString(
+                            R.string.sequence_live_resting_guidance,
+                            liveStatus.currentRunIndex + 1,
+                            liveStatus.totalRuns,
+                            liveStatus.remainingRestSeconds ?: 0,
+                        )
+                        else -> getString(
+                            R.string.sequence_live_preparing_next_guidance,
+                            (liveStatus.currentRunIndex + 2).coerceAtMost(liveStatus.totalRuns),
+                            liveStatus.totalRuns,
+                        )
+                    }
+                    val tempStep = liveStatus.steppedBoilerTargetC?.let { " · " + getString(R.string.sequence_live_boiler_stepped, it) }.orEmpty()
+                    base + tempStep
+                }
+                else -> null
+            }
+        }
         val guidance = when {
             owner?.manualShotActive == true -> getString(R.string.extraction_manual_guidance)
             manualOutcome == ManualShotPresentationGate.Outcome.ENDED -> getString(R.string.extraction_ended_guidance)
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN -> getString(R.string.extraction_unknown_guidance)
             manualOutcome == ManualShotPresentationGate.Outcome.DISCARDED -> ""
             owner?.scalePreflight == true -> getString(R.string.extraction_preflight_guidance)
+            seqGuidance != null -> seqGuidance
             startObservation == io.openhoyi.session.ShotStartObservation.NOT_CONFIRMED -> getString(R.string.extraction_start_no_observation_guidance)
             displayState == ExtractionState.STARTING -> getString(R.string.extraction_starting_guidance)
             displayState == ExtractionState.RUNNING -> getString(R.string.extraction_running_guidance)
@@ -792,13 +863,17 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         compactIdentity.show(displayCurveName)
         compactIdentity.contentDescription = displayCurveName
         compactClock.show(shownShotLabel)
-        compactClock.setTextColor(getColor(when {
+        compactClock.setTextColor(when {
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN || displayState == ExtractionState.OUTCOME_UNKNOWN ->
-                R.color.mobile_danger
+                getColor(R.color.mobile_danger)
+            seqLive?.phase == SequenceExecutionController.Phase.RESTING && seqLive.waitingTemperatureC != null ->
+                visual.warningInk
+            seqLive?.phase == SequenceExecutionController.Phase.RESTING ->
+                style.accent
             owner?.manualShotActive != true && manualOutcome == null && displayState == ExtractionState.RUNNING ->
-                R.color.mobile_success
-            else -> R.color.mobile_text
-        }))
+                getColor(R.color.mobile_success)
+            else -> getColor(R.color.mobile_text)
+        })
         compactElapsed.show(elapsedText)
         compactElapsed.contentDescription=elapsedText + if(BuildConfig.MOCK_MODE) " · Mock · " + getString(R.string.extraction_mock_subtitle) else ""
         compactMode.contentDescription=if(BuildConfig.MOCK_MODE) getString(R.string.extraction_mock_subtitle) else ""
@@ -870,6 +945,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val scaleQuantity = scale != null || snapshot.scaleState == DeviceState.READY
         quantityLabel.show(getString(if (scaleQuantity) R.string.task_extraction_scale else R.string.task_extraction_water))
         val water = (frame as? ExtractionTelemetry)?.takeUnless { it.brewWait || hideRetainedCup }?.totalWaterTenthsMl
+            ?: seqLive?.takeIf { !hideRetainedCup }?.cumulativeWaterTenthsMl
         val waterText = "${water?.let { String.format(Locale.ROOT, "%.1f", it / 10.0) } ?: "—"} ml"
         weightValue.show(if (scaleQuantity) "${scale?.let(::number) ?: "—"} g" else waterText)
         waterValue.show(getString(R.string.task_extraction_water) + " " + waterText)
@@ -908,10 +984,25 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             taskHost.observeOnly || cupOwner?.manualShotActive == true || cupOwner?.chartCurveId == "manual" -> emptyMap()
             traceId != null && observedCup -> observedAxisSeed(traceId, recipe, displayCurve, library,
                 snapshot.scaleState == DeviceState.READY)
+            (!observedCup || active) && item?.sequenceDocument != null ->
+                ChartAxisSeed.fromSequence(item.sequenceDocument, snapshot.scaleState == DeviceState.READY)
             !observedCup || active -> ChartAxisSeed.from(profile)
             else -> emptyMap()
         }
         val points = ExtractionReference.align(rawPoints).points
+        val isSequenceChart = seqLive != null || (hasCupTrace &&
+            (displayCurve?.sequenceDocument != null || cupOwner?.chartCurveId?.let(CurveSequenceDocument::isSequenceId) == true))
+        val alignedStageMarkers = when {
+            seqLive != null -> {
+                val offset = rawPoints.firstOrNull()?.elapsedMs ?: 0L
+                seqLive.stageStartElapsedMs.mapIndexed { idx, ms ->
+                    if (idx == 0) 0L else (ms - offset).coerceAtLeast(0L)
+                }
+            }
+            isSequenceChart -> SequenceStageMarkers.fromPoints(points)
+            else -> emptyList()
+        }
+        if (chart.stageMarkersMs != alignedStageMarkers) chart.stageMarkersMs = alignedStageMarkers
         if (chart.points != points) chart.points = points
         val plottedItem = if (hasCupTrace) displayCurve else item
         traceCurve.show(if(rawPoints.isNotEmpty()) getString(R.string.reference_trace_curve,
@@ -1028,6 +1119,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         if (source == axisSeedTrace) return axisSeedRanges
         // Only immutable factory data or the matching captured draft may seed this cup.
         // The next selection must not reproject the retained trace on different axes.
+        val knownSequence = curve?.sequenceDocument?.takeIf { seq ->
+            seq.isPreset || recipe?.draftFingerprint?.let { fingerprint ->
+                runCatching { CurveSequenceDocument.fingerprint(seq) }.getOrNull() == fingerprint
+            } == true
+        }
         val knownCurve = curve?.takeIf {
             it.factoryCurve != null || it.customDocument?.let { draft ->
                 recipe?.draftFingerprint?.let { fingerprint ->
@@ -1037,8 +1133,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         val usedScale = recipe?.let { it.targetHundredthsGram > 0 } ?: scaleAvailable
         val observedProfile = knownCurve?.let { library.resolve(it.id, usedScale) }
-        axisSeedRanges = if (observedProfile != null) ChartAxisSeed.from(observedProfile)
-            else recipe?.let { ChartAxisSeed.ranges(null, it.targetHundredthsGram, it.temperatureC) }.orEmpty()
+        axisSeedRanges = when {
+            knownSequence != null -> ChartAxisSeed.fromSequence(knownSequence, usedScale)
+            observedProfile != null -> ChartAxisSeed.from(observedProfile)
+            else -> recipe?.let { ChartAxisSeed.ranges(null, it.targetHundredthsGram, it.temperatureC) }.orEmpty()
+        }
         axisSeedTrace = source
         return axisSeedRanges
     }

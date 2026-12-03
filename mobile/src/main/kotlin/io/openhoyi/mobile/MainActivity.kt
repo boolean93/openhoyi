@@ -789,7 +789,7 @@ class MainActivity : ThemedActivity() {
         return LiveShortcutSession(owner, device, liveServiceRevision, livePresetRevision, liveShortcutLibraryRevision())
     }
 
-    private fun liveShortcutLibraryRevision() = (application as MobileApplication).customCurvesResult.getOrNull()?.revision
+    private fun liveShortcutLibraryRevision() = (application as MobileApplication).libraryRevision
 
     private fun matchesLiveShortcutSession(session: LiveShortcutSession<MobileService>): Boolean =
         session.matches(service, service?.shortcutDeviceIdentity, liveServiceRevision, livePresetRevision, liveShortcutLibraryRevision())
@@ -878,7 +878,7 @@ class MainActivity : ThemedActivity() {
         val expected = owner?.let { library.resolve(route.curveId, it.snapshot.scaleState == DeviceState.READY, route.wireSlot) }
         val expectedItem = library.find(route.curveId)
         val app = application as MobileApplication
-        val curveRevision = app.customCurvesResult.getOrNull()?.revision
+        val curveRevision = app.libraryRevision
         val configurationRevision = owner?.shortcutConfigurationRevision
         val settings = owner?.snapshot?.settings
         val device = owner?.shortcutDeviceIdentity
@@ -922,7 +922,7 @@ class MainActivity : ThemedActivity() {
             isLiveShortcutContext(fragment) && service === owner && owner.running &&
                 device != null && owner.shortcutDeviceIdentity == device && owner.snapshot.settings == settings &&
                 owner.shortcutConfigurationRevision == configurationRevision &&
-                app.customCurvesResult.getOrNull()?.revision == curveRevision &&
+                app.libraryRevision == curveRevision &&
                 extractionSlot == route.wireSlot && sourceValid() &&
                 (route.wireSlot != 7 || getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null) == route.curveId) &&
                 library.resolve(route.curveId, owner.snapshot.scaleState == DeviceState.READY, route.wireSlot) == expected &&

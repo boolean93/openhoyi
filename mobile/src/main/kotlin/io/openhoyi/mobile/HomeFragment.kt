@@ -1041,7 +1041,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             "  ·  ${liveDeviceFlow?.let(::number) ?: "—"} g/s")
         val app = application as MobileApplication
         val library = app.curves
-        val revision = app.customCurvesResult.getOrNull()?.revision ?: -1L
+        val revision = app.libraryRevision ?: -1L
         if (customCurveRevision != revision) {
             customCurveRevision = revision
             presetVisualsDirty = true

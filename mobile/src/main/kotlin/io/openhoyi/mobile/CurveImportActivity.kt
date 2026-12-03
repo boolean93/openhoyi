@@ -105,7 +105,7 @@ class CurveImportActivity : ThemedActivity() {
                 (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.itemCount > 0 }
                     ?.getItemAt(0)?.coerceToText(this)?.toString()
             }.getOrNull()
-            if (value == null || value.toByteArray(Charsets.UTF_8).size > CustomCurveDocument.MAX_BYTES) error.setText(R.string.profiles_import_invalid)
+            if (value == null || value.toByteArray(Charsets.UTF_8).size > CurveSequenceDocument.MAX_BYTES) error.setText(R.string.profiles_import_invalid)
             else { text.setText(value); error.text = "" }
         }.apply {
             style.visual.button(this, outline = true); HomeVisualIcon.buttonIcon(this, "copy"); tag = "product/curve-import/paste"
@@ -233,10 +233,17 @@ class CurveImportActivity : ThemedActivity() {
 
     private fun preview(value: String) {
         val decoded = runCatching { CurveShareCodec.decodeImportInput(value) }.getOrNull()
-        if (decoded == null) { error.setText(R.string.profiles_import_invalid); return }
+        if (decoded != null) {
+            error.text = ""
+            startActivity(Intent(this, CurveImportPreviewActivity::class.java)
+                .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encode()))
+            return
+        }
+        val validSequence = runCatching { CurveSequenceDocument.decode(value) }.isSuccess
+        if (!validSequence) { error.setText(R.string.profiles_import_invalid); return }
         error.text = ""
         startActivity(Intent(this, CurveImportPreviewActivity::class.java)
-            .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encode()))
+            .putExtra(CurveImportPreviewActivity.DOCUMENT, value))
     }
     @Deprecated("Platform activity results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -279,7 +286,7 @@ class CurveImportActivity : ThemedActivity() {
                             while (true) {
                                 val count = stream.read(buffer)
                                 if (count < 0) break
-                                require(bytes.size() + count <= CustomCurveDocument.MAX_BYTES)
+                                require(bytes.size() + count <= CurveSequenceDocument.MAX_BYTES)
                                 bytes.write(buffer, 0, count)
                             }
                         }

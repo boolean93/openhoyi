@@ -111,20 +111,39 @@ class MobileApplication : Application() {
             .onFailure { logs.record("factory.wire_proof_failed", mapOf("type" to it.javaClass.simpleName)) }
             .getOrNull()
         CurveLibrary(factory, proof, draftsProvider = { customCurvesResult.getOrNull()?.items().orEmpty() }, enableCustomPressureExecution = true,
-            presetBinding = { slot, stored -> customCurvesResult.getOrNull()?.presetBinding(slot, stored) ?: stored })
+            presetBinding = { slot, stored ->
+                val afterDraft = customCurvesResult.getOrNull()?.presetBinding(slot, stored) ?: stored
+                curveSequencesResult.getOrNull()?.presetBinding(slot, afterDraft) ?: afterDraft
+            },
+            sequencesProvider = {
+                CurveSequenceCatalog.builtInItems(this) + curveSequencesResult.getOrNull()?.items().orEmpty()
+            })
     }
     internal val curveDeletionGuards = mutableMapOf<String, (String) -> Boolean>()
     internal var pendingCurveDeletion: CustomCurveStore.Deletion? = null
+    internal var pendingSequenceDeletion: CurveSequenceStore.Deletion? = null
     internal fun deleteCurve(item: CurveLibraryItem): CustomCurveStore.Deletion {
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
         val prefs = getSharedPreferences("presets", MODE_PRIVATE)
         val bindings = (1..5).mapNotNull { slot -> prefs.getString(PresetSlots.key(slot), null)?.let { slot to it } }.toMap()
+        pendingSequenceDeletion = null
         return customCurvesResult.getOrThrow().delete(item.id, bindings, item.customDocument) {
             curveDeletionGuards.values.none { it(item.id) }
         }.also { pendingCurveDeletion = it }
     }
+    internal fun deleteSequence(item: CurveLibraryItem): CurveSequenceStore.Deletion {
+        check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+        val prefs = getSharedPreferences("presets", MODE_PRIVATE)
+        val bindings = (1..5).mapNotNull { slot -> prefs.getString(PresetSlots.key(slot), null)?.let { slot to it } }.toMap()
+        pendingCurveDeletion = null
+        return curveSequencesResult.getOrThrow().delete(item.id, bindings, item.sequenceDocument) {
+            curveDeletionGuards.values.none { it(item.id) }
+        }.also { pendingSequenceDeletion = it }
+    }
     internal fun historicalCurveName(id: String): String? =
-        runCatching { curves.find(id)?.name }.getOrNull() ?: customCurvesResult.getOrNull()?.historicalName(id)
+        runCatching { curves.find(id)?.name }.getOrNull()
+            ?: customCurvesResult.getOrNull()?.historicalName(id)
+            ?: curveSequencesResult.getOrNull()?.historicalName(id)
 
     internal val completionShotReview = CompletionShotReview()
     internal val completionShotReviewAccess by lazy { CompletionShotReviewAccess(this, completionShotReview) }
@@ -228,6 +247,22 @@ class MobileApplication : Application() {
             })
         }
     }
+    internal val curveSequencesResult by lazy {
+        runCatching {
+            val atomic = AtomicDocumentStorage(File(filesDir, "curve_sequences_v1.json").toPath())
+            CurveSequenceStore(object : CurveSequenceStore.Storage {
+                override fun read(): String? = atomic.read()?.toString(Charsets.UTF_8)
+                override fun write(value: String) = atomic.write(value.toByteArray(Charsets.UTF_8))
+            })
+        }
+    }
+    internal val libraryRevision: Long?
+        get() {
+            val custom = customCurvesResult.getOrNull()?.revision
+            val sequences = curveSequencesResult.getOrNull()?.revision
+            if (custom == null && sequences == null) return null
+            return (custom ?: 0L) * 1_000_003L + (sequences ?: 0L)
+        }
     internal val curveUsageResult by lazy {
         runCatching {
             val atomic = AtomicDocumentStorage(File(filesDir, "curve_usage_v1.tsv").toPath())
