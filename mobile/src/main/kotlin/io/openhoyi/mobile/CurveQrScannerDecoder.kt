@@ -8,7 +8,7 @@ import androidx.camera.core.ImageProxy
 import zxingcpp.BarcodeReader
 
 internal sealed interface QrCurveDecodeOutcome {
-    data class CurveFound(val rawLink: String, val document: CustomCurveDocument) : QrCurveDecodeOutcome
+    data class CurveFound(val rawLink: String, val share: DecodedCurveShare) : QrCurveDecodeOutcome
     data class UnsupportedVersion(val rawLink: String, val foundVersion: Int, val maxSupportedVersion: Int) : QrCurveDecodeOutcome
     data class NonCurveQrFound(val rawText: String) : QrCurveDecodeOutcome
     data object NoQrFound : QrCurveDecodeOutcome
@@ -48,9 +48,9 @@ internal object CurveQrDecoder {
         for (result in results) {
             val text = result.text?.trim().orEmpty()
             if (text.isEmpty()) continue
-            val attempt = runCatching { CurveShareCodec.decodeImportInput(text) }
-            val doc = attempt.getOrNull()
-            if (doc != null) return QrCurveDecodeOutcome.CurveFound(text, doc)
+            val attempt = runCatching { CurveShareCodec.decodeAnyImportInput(text) }
+            val share = attempt.getOrNull()
+            if (share != null) return QrCurveDecodeOutcome.CurveFound(text, share)
             val err = attempt.exceptionOrNull()
             if (err is UnsupportedCurveShareVersionException && unsupported == null) {
                 unsupported = QrCurveDecodeOutcome.UnsupportedVersion(text, err.foundVersion, err.maxSupportedVersion)

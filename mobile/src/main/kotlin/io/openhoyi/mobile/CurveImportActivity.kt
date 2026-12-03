@@ -220,11 +220,11 @@ class CurveImportActivity : ThemedActivity() {
         if (incoming?.action != Intent.ACTION_VIEW) return
         val raw = incoming.dataString?.trim().orEmpty()
         if (raw.isEmpty()) return
-        val attempt = runCatching { CurveShareCodec.decodeImportInput(raw) }
+        val attempt = runCatching { CurveShareCodec.decodeAnyImportInput(raw) }
         val decoded = attempt.getOrNull()
         if (decoded != null) {
             startActivity(Intent(this, CurveImportPreviewActivity::class.java)
-                .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encode()))
+                .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encodeAsJson()))
             finish()
         } else {
             text.setText(raw)
@@ -238,12 +238,12 @@ class CurveImportActivity : ThemedActivity() {
     }
 
     private fun preview(value: String) {
-        val attempt = runCatching { CurveShareCodec.decodeImportInput(value) }
+        val attempt = runCatching { CurveShareCodec.decodeAnyImportInput(value) }
         val decoded = attempt.getOrNull()
         if (decoded != null) {
             error.text = ""
             startActivity(Intent(this, CurveImportPreviewActivity::class.java)
-                .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encode()))
+                .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encodeAsJson()))
             return
         }
         val err = attempt.exceptionOrNull()
@@ -251,11 +251,7 @@ class CurveImportActivity : ThemedActivity() {
             showUnsupportedVersionNotice(err)
             return
         }
-        val validSequence = runCatching { CurveSequenceDocument.decode(value) }.isSuccess
-        if (!validSequence) { error.setText(R.string.profiles_import_invalid); return }
-        error.text = ""
-        startActivity(Intent(this, CurveImportPreviewActivity::class.java)
-            .putExtra(CurveImportPreviewActivity.DOCUMENT, value))
+        error.setText(R.string.profiles_import_invalid)
     }
 
     private fun showUnsupportedVersionNotice(err: UnsupportedCurveShareVersionException) {

@@ -137,6 +137,124 @@ class CurveShareCodecTest {
         )
     }
 
+    @Test fun roundTripV2AutoPourSequenceAndQrCapacity() {
+        val autoPour = CurveSequenceDocument(
+            id = "seq-11111111-2222-3333-4444-555555555555",
+            name = "四六法 · 浅烘手冲",
+            targetHundredthsGram = 22500,
+            mode = CurveSequenceDocument.Mode.AUTO_POUR,
+            autoPour = CurveSequenceDocument.AutoPourConfig(
+                pours = 5,
+                waterPerPourMl = 45,
+                firstPourMl = 50,
+                flowTenthsMlPerSecond = 40,
+                cycleEverySeconds = 30,
+                firstCycleSeconds = 40,
+                startTemperatureC = 93,
+                laterTemperatureC = 88,
+                changeAtPour = 4,
+                doseTenthsGram = 150,
+            ),
+        )
+        val payload = CurveShareCodec.encodePayload(autoPour)
+        assertEquals("AgBX5AAZ5Zub5YWt5rOVIMK3IOa1heeDmOaJi-WGsgcFLTIoHihdWAQAli0K", payload)
+        val url = CurveShareCodec.encodeShareUrl(autoPour)
+        assertTrue("Expected compact auto-pour URL <= 140 chars, got ${url.length}: $url", url.length <= 140)
+        val decoded = CurveShareCodec.decodeAnyImportInput(url)
+        assertTrue(decoded is DecodedCurveShare.Sequence)
+        val seq = (decoded as DecodedCurveShare.Sequence).document
+        assertEquals(autoPour.copy(id = seq.id), seq)
+        assertEquals(seq.id, (CurveShareCodec.decodeAnyImportInput(CurveShareCodec.encodeDeepLink(autoPour)) as DecodedCurveShare.Sequence).document.id)
+        val qr = CurveQrMatrix.encode(url)
+        assertTrue("Expected compact auto-pour QR <= 45 modules, got ${qr.size}", qr.size <= 45)
+    }
+
+    @Test fun roundTripV2CustomGroupSequenceAndJsonFallback() {
+        val bloomCurve = CustomCurveDocument(
+            id = "draft-11111111-2222-3333-4444-555555555556",
+            name = "轻柔闷蒸",
+            temperatureC = 94,
+            targetHundredthsGram = 0,
+            controlMode = CustomCurveDocument.ControlMode.FLOW,
+            stages = listOf(
+                CustomCurveDocument.Stage(30, 200),
+                CustomCurveDocument.Stage(30, 200),
+            ),
+            totalWaterLimitMl = 40,
+            configuration = CustomCurveDocument.Configuration(
+                pressureLogic = false,
+                variableFlowLogic = true,
+                firstSegmentFlowMode = true,
+                preinfusionSeconds = 0,
+                firstDurationSeconds = 0,
+                compensationHundredthsGram = 0,
+                inactiveStages = listOf(
+                    CustomCurveDocument.Stage(0, 0),
+                    CustomCurveDocument.Stage(0, 0),
+                ),
+            ),
+        )
+        val pourCurve = bloomCurve.copy(
+            id = "draft-11111111-2222-3333-4444-555555555557",
+            name = "恒流主注",
+            temperatureC = 90,
+            stages = listOf(
+                CustomCurveDocument.Stage(45, 300),
+                CustomCurveDocument.Stage(45, 300),
+            ),
+            totalWaterLimitMl = 60,
+        )
+        val group = CurveSequenceDocument(
+            id = "seq-22222222-3333-4444-5555-666666666666",
+            name = "两段变温编排",
+            targetHundredthsGram = 0,
+            mode = CurveSequenceDocument.Mode.CUSTOM_GROUP,
+            customGroup = CurveSequenceDocument.CustomGroupConfig(
+                groupRepeatCount = 1,
+                steps = listOf(
+                    CurveSequenceDocument.GroupStep(
+                        sourceCurveId = "local-lib-id",
+                        stepName = "高温闷蒸",
+                        curve = bloomCurve,
+                        repeatCount = 1,
+                        restAfterSeconds = 25,
+                    ),
+                    CurveSequenceDocument.GroupStep(
+                        sourceCurveId = null,
+                        stepName = "低温分段",
+                        curve = pourCurve,
+                        repeatCount = 3,
+                        restAfterSeconds = 18,
+                    ),
+                ),
+            ),
+        )
+        val url = CurveShareCodec.encodeShareUrl(group)
+        val share = CurveShareCodec.decodeAnyImportInput(url)
+        assertTrue(share is DecodedCurveShare.Sequence)
+        val decoded = (share as DecodedCurveShare.Sequence).document
+        assertEquals(group.name, decoded.name)
+        assertEquals(group.mode, decoded.mode)
+        assertEquals(group.targetHundredthsGram, decoded.targetHundredthsGram)
+        val decodedGroup = requireNotNull(decoded.customGroup)
+        assertEquals(2, decodedGroup.steps.size)
+        assertEquals("高温闷蒸", decodedGroup.steps[0].stepName)
+        assertNull(decodedGroup.steps[0].sourceCurveId)
+        assertEquals(25, decodedGroup.steps[0].restAfterSeconds)
+        assertEquals(3, decodedGroup.steps[1].repeatCount)
+        assertEquals(90, decodedGroup.steps[1].curve.temperatureC)
+        assertEquals(60, decodedGroup.steps[1].curve.totalWaterLimitMl)
+
+        // JSON fallback still decodes sequences directly
+        val fromJson = CurveShareCodec.decodeAnyImportInput(group.encode())
+        assertTrue(fromJson is DecodedCurveShare.Sequence)
+        assertEquals(group, (fromJson as DecodedCurveShare.Sequence).document)
+
+        // QR encoding stays compact
+        val qr = CurveQrMatrix.encode(url)
+        assertTrue("Expected custom-group QR <= 73 modules, got ${qr.size}", qr.size <= 73)
+    }
+
     @Test fun detectsFutureProtocolVersionOnlyWhenChecksumMatches() {
         fun frame(version: Int, body: ByteArray, corruptCrc: Boolean = false): String {
             val raw = ByteArray(1 + body.size + 2)
@@ -148,25 +266,25 @@ class CurveShareCodecTest {
             return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw)
         }
 
-        val futureV2 = frame(version = 2, body = byteArrayOf(0x01, 0x02, 0x03))
+        val futureV3 = frame(version = 3, body = byteArrayOf(0x01, 0x02, 0x03))
         for (input in listOf(
-            CurveShareCodec.PAGES_BASE_URL + futureV2,
-            CurveShareCodec.DEEP_LINK_PREFIX + futureV2,
+            CurveShareCodec.PAGES_BASE_URL + futureV3,
+            CurveShareCodec.DEEP_LINK_PREFIX + futureV3,
         )) {
-            val error = runCatching { CurveShareCodec.decodeImportInput(input) }.exceptionOrNull()
+            val error = runCatching { CurveShareCodec.decodeAnyImportInput(input) }.exceptionOrNull()
             assertTrue("Expected UnsupportedCurveShareVersionException for $input, got $error",
                 error is UnsupportedCurveShareVersionException)
             val versionError = error as UnsupportedCurveShareVersionException
-            assertEquals(2, versionError.foundVersion)
+            assertEquals(3, versionError.foundVersion)
             assertEquals(CurveShareCodec.MAX_SUPPORTED_VERSION, versionError.maxSupportedVersion)
         }
 
-        val corruptedV2 = frame(version = 2, body = byteArrayOf(0x01, 0x02, 0x03), corruptCrc = true)
-        val corruptedError = runCatching { CurveShareCodec.decodePayload(corruptedV2) }.exceptionOrNull()
+        val corruptedV3 = frame(version = 3, body = byteArrayOf(0x01, 0x02, 0x03), corruptCrc = true)
+        val corruptedError = runCatching { CurveShareCodec.decodeSharePayload(corruptedV3) }.exceptionOrNull()
         assertTrue(corruptedError is IllegalArgumentException && corruptedError !is UnsupportedCurveShareVersionException)
 
         val zeroVersion = frame(version = 0, body = byteArrayOf(0x01, 0x02, 0x03))
-        val zeroError = runCatching { CurveShareCodec.decodePayload(zeroVersion) }.exceptionOrNull()
+        val zeroError = runCatching { CurveShareCodec.decodeSharePayload(zeroVersion) }.exceptionOrNull()
         assertTrue(zeroError is IllegalArgumentException && zeroError !is UnsupportedCurveShareVersionException)
     }
 }

@@ -526,33 +526,79 @@ class ProductPagesTest(unittest.TestCase):
         self.assertIn("MicroMessenger", js)
         self.assertIn("UNSUPPORTED_VERSION", js)
         self.assertIn("配方数据仅存本地链接片段（#），不会上传到任何服务器", html)
-        # Cross-platform binary golden vector + future protocol version check against Kotlin CurveShareCodecTest.
+        # Cross-platform binary golden vector (v1) + v2 sequence codecs + future v3 check against Kotlin CurveShareCodecTest.
         import shutil, subprocess
         node = shutil.which("node")
         if node:
             vector = "AXddDtgAZAIECP-DHgCWIAD6GAD6EADIABzmtYXng5joirHpppkgwrcg5Y-Y5rWB5riQ6ZmNnIA"
             probe = (
                 "const c = require(process.argv[1]);"
+                "const b64u = (u8) => Buffer.from(u8).toString('base64').replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');"
+                "const fromB64u = (s) => { let p = s.replace(/-/g,'+').replace(/_/g,'/'); while (p.length % 4) p += '='; return new Uint8Array(Buffer.from(p, 'base64')); };"
+                "const frame = (body) => {"
+                "  const out = new Uint8Array(body.length + 2);"
+                "  out.set(body, 0);"
+                "  const crc = c.crc16(out, body.length);"
+                "  out[body.length] = (crc >> 8) & 0xff; out[body.length + 1] = crc & 0xff;"
+                "  return out;"
+                "};"
                 "const d = c.decodePayload(process.argv[2]);"
-                "console.log(JSON.stringify(d));"
+                "if (d.kind !== 'curve' || d.version !== 1) process.exit(1);"
                 "let bad = false;"
                 "try { c.decodePayload(process.argv[2].slice(0, -1) + 'B'); } catch (_) { bad = true; }"
                 "if (!bad) process.exit(2);"
-                "const v2 = new Uint8Array([2, 1, 2, 3, 0, 0]);"
-                "const crc = c.crc16(v2, 4);"
-                "v2[4] = (crc >> 8) & 0xff; v2[5] = crc & 0xff;"
-                "const b64 = Buffer.from(v2).toString('base64').replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');"
+                # 1. v2 auto-pour payload matching CurveShareCodec.kt wire format
+                "const apName = Buffer.from('浅烘五段变温', 'utf8');"
+                "const apBody = new Uint8Array(["
+                "  2, 0, 0x4e, 0x20, (apName.length >> 8) & 0xff, apName.length & 0xff, ...apName,"
+                "  0x07, 5, 45, 50, 40, 30, 35, 96, 90, 3, 0x00, 0x96"
+                "]);"
+                "const apDecoded = c.decodePayload(b64u(frame(apBody)));"
+                "const apSummary = c.summarizeSequence(apDecoded);"
+                # 2. v2 custom-group payload embedding the Kotlin golden v1 body + a low-pressure v1 body
+                "const goldenBytes = fromB64u(process.argv[2]);"
+                "const goldenBody = goldenBytes.slice(0, goldenBytes.length - 2);"
+                "const step1Name = Buffer.from('润湿', 'utf8');"
+                "const step1CurveName = Buffer.from('Gentle', 'utf8');"
+                "const step1Body = new Uint8Array(["
+                "  1, 0x11, 92, 0x00, 0x00,"
+                "  15, 0x01, 0x90, 20, 0x01, 0x90,"
+                "  (step1CurveName.length >> 8) & 0xff, step1CurveName.length & 0xff, ...step1CurveName"
+                "]);"
+                "const step2Name = Buffer.from('主萃', 'utf8');"
+                "const grpName = Buffer.from('混合多曲线编排', 'utf8');"
+                "const grpBody = new Uint8Array(["
+                "  2, 1, 0x00, 0x00, (grpName.length >> 8) & 0xff, grpName.length & 0xff, ...grpName,"
+                "  2, 2,"
+                "  1, 15, (step1Name.length >> 8) & 0xff, step1Name.length & 0xff, ...step1Name,"
+                "  (step1Body.length >> 8) & 0xff, step1Body.length & 0xff, ...step1Body,"
+                "  2, 10, (step2Name.length >> 8) & 0xff, step2Name.length & 0xff, ...step2Name,"
+                "  (goldenBody.length >> 8) & 0xff, goldenBody.length & 0xff, ...goldenBody"
+                "]);"
+                "const grpDecoded = c.decodePayload(b64u(frame(grpBody)));"
+                "const grpSummary = c.summarizeSequence(grpDecoded);"
+                # 3. Future v3 with valid CRC -> UNSUPPORTED_VERSION (foundVersion=3, maxSupportedVersion=2)
+                "const v3 = frame(new Uint8Array([3, 1, 2, 3]));"
                 "let vErr = null;"
-                "try { c.decodePayload(b64); } catch (e) { vErr = e; }"
-                "if (!vErr || vErr.code !== 'UNSUPPORTED_VERSION' || vErr.foundVersion !== 2) process.exit(3);"
-                "v2[5] ^= 0xff;"
-                "const badV2 = Buffer.from(v2).toString('base64').replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');"
+                "try { c.decodePayload(b64u(v3)); } catch (e) { vErr = e; }"
+                "if (!vErr || vErr.code !== 'UNSUPPORTED_VERSION' || vErr.foundVersion !== 3 || vErr.maxSupportedVersion !== 2) process.exit(3);"
+                # 4. Corrupted-CRC v3 must NOT throw UNSUPPORTED_VERSION
+                "v3[v3.length - 1] ^= 0xff;"
                 "let badErr = null;"
-                "try { c.decodePayload(badV2); } catch (e) { badErr = e; }"
+                "try { c.decodePayload(b64u(v3)); } catch (e) { badErr = e; }"
                 "if (!badErr || badErr.code === 'UNSUPPORTED_VERSION') process.exit(4);"
+                # 5. Version 0 with valid CRC must NOT throw UNSUPPORTED_VERSION
+                "const v0 = frame(new Uint8Array([0, 1, 2, 3]));"
+                "let v0Err = null;"
+                "try { c.decodePayload(b64u(v0)); } catch (e) { v0Err = e; }"
+                "if (!v0Err || v0Err.code === 'UNSUPPORTED_VERSION') process.exit(5);"
+                "console.log(JSON.stringify({ v1: d, autoPour: apDecoded, autoPourSummary: apSummary, customGroup: grpDecoded, customGroupSummary: grpSummary }));"
             )
             out = subprocess.check_output([node, "-e", probe, str(curve_dir / "curve.js"), vector], text=True)
-            parsed = json.loads(out)
+            result = json.loads(out)
+            parsed = result["v1"]
+            self.assertEqual(parsed["kind"], "curve")
+            self.assertEqual(parsed["version"], 1)
             self.assertEqual(parsed["name"], "浅烘花香 · 变流渐降")
             self.assertEqual(parsed["temperatureC"], 93)
             self.assertEqual(parsed["targetHundredthsGram"], 3800)
@@ -560,6 +606,40 @@ class ProductPagesTest(unittest.TestCase):
             self.assertEqual(parsed["controlMode"], "flow")
             self.assertEqual(len(parsed["stages"]), 4)
             self.assertEqual(parsed["configuration"]["compensationHundredthsGram"], -125)
+
+            ap = result["autoPour"]
+            ap_sum = result["autoPourSummary"]
+            self.assertEqual(ap["kind"], "sequence")
+            self.assertEqual(ap["version"], 2)
+            self.assertEqual(ap["mode"], "auto-pour")
+            self.assertEqual(ap["name"], "浅烘五段变温")
+            self.assertEqual(ap["targetHundredthsGram"], 20000)
+            self.assertEqual(ap["autoPour"]["pours"], 5)
+            self.assertEqual(ap["autoPour"]["firstPourMl"], 50)
+            self.assertEqual(ap["autoPour"]["firstCycleSeconds"], 35)
+            self.assertEqual(ap["autoPour"]["startTemperatureC"], 96)
+            self.assertEqual(ap["autoPour"]["laterTemperatureC"], 90)
+            self.assertEqual(ap["autoPour"]["changeAtPour"], 3)
+            self.assertEqual(ap["autoPour"]["doseTenthsGram"], 150)
+            self.assertEqual(ap_sum["totalPlannedWaterMl"], 230)
+            self.assertEqual(ap_sum["estimatedTotalSeconds"], 136)
+            self.assertEqual(len(ap_sum["segments"]), 9)
+            self.assertFalse(ap_sum["hasHighPressureChannelingRisk"])
+
+            grp = result["customGroup"]
+            grp_sum = result["customGroupSummary"]
+            self.assertEqual(grp["kind"], "sequence")
+            self.assertEqual(grp["version"], 2)
+            self.assertEqual(grp["mode"], "custom-group")
+            self.assertEqual(grp["name"], "混合多曲线编排")
+            self.assertEqual(grp["customGroup"]["groupRepeatCount"], 2)
+            self.assertEqual(len(grp["customGroup"]["steps"]), 2)
+            self.assertEqual(grp["customGroup"]["steps"][0]["stepName"], "润湿")
+            self.assertEqual(grp["customGroup"]["steps"][1]["curve"]["name"], "浅烘花香 · 变流渐降")
+            self.assertEqual(grp_sum["totalRunsCount"], 6)
+            self.assertEqual(grp_sum["totalPlannedWaterMl"], 560)
+            self.assertEqual(grp_sum["maxPressureTenthsBar"], 30)
+            self.assertTrue(grp_sum["hasHighPressureChannelingRisk"])
 
     def test_deployment_scope(self):
         workflow = (ROOT / ".github/workflows/product-pages.yml").read_text()
