@@ -57,33 +57,27 @@ class CurveShareActivity : ThemedActivity() {
         val exportId = seq?.id ?: requireNotNull(doc).id
         val shareName = seq?.name ?: requireNotNull(doc).name
 
-        if (doc != null) {
-            val shareUrl = CurveShareCodec.encodeShareUrl(doc)
-            shareCardButton = style.action(actions, getString(R.string.curve_share_card_action), "product/share/card", primary = true, top = 12) {
-                shareRecipeCard(doc)
-            }
-            style.action(actions, getString(R.string.curve_share_link_copy), "product/share/link", outline = true, top = 8) {
-                (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(
-                    ClipData.newPlainText(doc.name, shareUrl),
-                )
-                Toast.makeText(this, R.string.curve_share_link_copied, Toast.LENGTH_SHORT).show()
-            }
-            style.action(actions, getString(R.string.curve_share_card_save), "product/share/save-card", outline = true, top = 8) {
-                startActivityForResult(
-                    Intent(Intent.ACTION_CREATE_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("image/png")
-                        .putExtra(Intent.EXTRA_TITLE, "openhoyi-${doc.id}.png"),
-                    SAVE_CARD,
-                )
-            }
-            style.divider(actions)
-        } else {
-            style.action(actions, getString(R.string.profiles_share_text), "product/share/text", primary = true, top = 12) {
-                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, json), getString(R.string.profiles_share_title)))
-            }
-            style.divider(actions)
+        val shareUrl = seq?.let(CurveShareCodec::encodeShareUrl)
+            ?: CurveShareCodec.encodeShareUrl(requireNotNull(doc))
+        shareCardButton = style.action(actions, getString(R.string.curve_share_card_action), "product/share/card", primary = true, top = 12) {
+            shareRecipeCard(doc, seq, shareName)
         }
+        style.action(actions, getString(R.string.curve_share_link_copy), "product/share/link", outline = true, top = 8) {
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(
+                ClipData.newPlainText(shareName, shareUrl),
+            )
+            Toast.makeText(this, R.string.curve_share_link_copied, Toast.LENGTH_SHORT).show()
+        }
+        style.action(actions, getString(R.string.curve_share_card_save), "product/share/save-card", outline = true, top = 8) {
+            startActivityForResult(
+                Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/png")
+                    .putExtra(Intent.EXTRA_TITLE, "openhoyi-$exportId.png"),
+                SAVE_CARD,
+            )
+        }
+        style.divider(actions)
 
         val support = style.column("product/share/support")
         style.add(support, style.text(getString(R.string.curve_share_more_formats), TaskProductVisualStyle.auxiliary, secondary = true))
@@ -128,13 +122,14 @@ class CurveShareActivity : ThemedActivity() {
         }, LinearLayout.LayoutParams(-1, 0, 1f))
     }
 
-    private fun shareRecipeCard(doc: CustomCurveDocument) {
+    private fun shareRecipeCard(doc: CustomCurveDocument?, seq: CurveSequenceDocument?, shareName: String) {
         if (sharingCard) return
         sharingCard = true
         shareCardButton.isEnabled = false
         Thread({
             val result = runCatching {
-                val file = CurveShareCardRenderer.writeSharedPng(applicationContext, doc)
+                val file = if (seq != null) CurveShareCardRenderer.writeSharedPng(applicationContext, seq)
+                else CurveShareCardRenderer.writeSharedPng(applicationContext, requireNotNull(doc))
                 FileProvider.getUriForFile(applicationContext, "${applicationContext.packageName}.curveshare", file)
             }
             runOnUiThread {
@@ -145,7 +140,7 @@ class CurveShareActivity : ThemedActivity() {
                     val intent = Intent(Intent.ACTION_SEND)
                         .setType("image/png")
                         .putExtra(Intent.EXTRA_STREAM, uri)
-                        .apply { clipData = ClipData.newUri(contentResolver, doc.name, uri) }
+                        .apply { clipData = ClipData.newUri(contentResolver, shareName, uri) }
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     startActivity(Intent.createChooser(intent, getString(R.string.curve_share_card_action)))
                 }.onFailure {
@@ -176,10 +171,13 @@ class CurveShareActivity : ThemedActivity() {
                 }, "curve-document-export").start()
             }
             SAVE_CARD -> {
-                val doc = document ?: return
+                val doc = document
+                val seq = sequenceDocument
+                if (doc == null && seq == null) return
                 Thread({
                     val result = runCatching {
-                        val bitmap = CurveShareCardRenderer.render(applicationContext, doc)
+                        val bitmap = if (seq != null) CurveShareCardRenderer.render(applicationContext, seq)
+                        else CurveShareCardRenderer.render(applicationContext, requireNotNull(doc))
                         try {
                             val output = contentResolver.openOutputStream(uri) ?: error("No image output")
                             output.use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
