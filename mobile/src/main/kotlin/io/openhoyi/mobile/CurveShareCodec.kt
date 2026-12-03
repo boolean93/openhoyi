@@ -82,7 +82,7 @@ internal sealed interface DecodedCurveShare {
  *     uint16 doseTenthsGram (50..500)
  * - [if CUSTOM_GROUP]:
  *     uint8 groupRepeatCount (1..5)
- *     uint8 stepCount (1..8)
+ *     uint8 stepCount (1..10)
  *     steps[stepCount]:
  *       uint8 repeatCount (1..10)
  *       uint8 restAfterSeconds (4..180)
@@ -474,7 +474,7 @@ internal object CurveShareCodec {
             CurveSequenceDocument.Mode.CUSTOM_GROUP -> {
                 val groupRepeatCount = nextU8()
                 val stepCount = nextU8()
-                require(stepCount in 1..8) { "Sequence step count out of range" }
+                require(stepCount in 1..CurveSequenceDocument.MAX_GROUP_STEPS) { "Sequence step count out of range" }
                 val steps = List(stepCount) {
                     val repeatCount = nextU8()
                     val restAfter = nextU8()

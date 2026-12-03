@@ -256,7 +256,7 @@
     var groupRepeatCount = u8();
     var stepCount = u8();
     if (groupRepeatCount < 1 || groupRepeatCount > 5) throw new Error('Group repeat out of range');
-    if (stepCount < 1 || stepCount > 8) throw new Error('Sequence step count out of range');
+    if (stepCount < 1 || stepCount > 10) throw new Error('Sequence step count out of range');
 
     var steps = [];
     var expanded = 0;
