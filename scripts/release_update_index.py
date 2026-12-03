@@ -19,12 +19,14 @@ from curve_import_prompt import validate_metadata, MAX_BYTES
 from apk_distribution import inspect_apk
 from develop_release import tag_record
 from develop_release_policy import validate_manifest, validate_reservation
-from develop_release_store import GitHub, SafeRedirect
+from develop_release_store import ApiError, GitHub, SafeRedirect
 
 REPO = "boolean93/openhoyi"
 BASE = "https://github.com/" + REPO
 WORKFLOW = ".github/workflows/develop-apk.yml"
 INDEX_URL = "https://boolean93.github.io/openhoyi/updates/dev.json"
+PAGES_ARTIFACT_NAME = "github-pages"
+TRANSIENT_STATUSES = frozenset({500, 502, 503, 504})
 
 
 def authorize_event(event, name, ref):
@@ -212,6 +214,40 @@ def write_index(path, index):
             temporary.unlink(missing_ok=True)
 
 
+def wait_for_artifact(api, run_id, artifact_id, artifact_name=PAGES_ARTIFACT_NAME,
+                      attempts=12, delay=5, initial_delay=5):
+    if (type(run_id) is not int or run_id <= 0
+            or type(artifact_id) is not int or artifact_id <= 0
+            or artifact_name != PAGES_ARTIFACT_NAME
+            or type(attempts) is not int or attempts < 1
+            or delay < 0 or initial_delay < 0):
+        raise ValueError("Invalid Pages artifact identity or wait configuration")
+    if initial_delay > 0:
+        time.sleep(initial_delay)
+    path = f"actions/runs/{run_id}/artifacts?name={artifact_name}"
+    for attempt in range(attempts):
+        try:
+            artifacts = list(api.pages(path, key="artifacts"))
+        except ApiError as error:
+            if error.status not in TRANSIENT_STATUSES:
+                raise
+            artifacts = None
+        except (OSError, RuntimeError):
+            artifacts = None
+        if artifacts is not None:
+            if any(not isinstance(artifact, dict) for artifact in artifacts):
+                raise ValueError("Invalid workflow artifact listing")
+            matches = [artifact for artifact in artifacts
+                       if artifact.get("name") == artifact_name and artifact.get("expired") is False]
+            if len(matches) > 1:
+                raise ValueError("Multiple github-pages artifacts found for workflow run")
+            if len(matches) == 1 and matches[0].get("id") == artifact_id:
+                return matches[0]
+        if attempt + 1 < attempts:
+            time.sleep(delay)
+    raise ValueError("Uploaded github-pages artifact metadata is not visible yet")
+
+
 def verify_public(url, expected, attempts=12, delay=10):
     # Fixed deployment destination, never a URL supplied by a release or PR.
     if url != INDEX_URL:
@@ -230,10 +266,13 @@ def verify_public(url, expected, attempts=12, delay=10):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("generate", "verify-public", "authorize"))
+    parser.add_argument("mode", choices=("generate", "wait-artifact", "verify-public", "authorize"))
     parser.add_argument("--output", type=Path, default=Path("site/updates/dev.json"))
     parser.add_argument("--aapt", type=Path)
     parser.add_argument("--apksigner", type=Path)
+    parser.add_argument("--run-id", type=int)
+    parser.add_argument("--artifact-id", type=int)
+    parser.add_argument("--initial-delay", type=int, default=5)
     args = parser.parse_args()
     if args.mode == "verify-public":
         verify_public(INDEX_URL, args.output)
@@ -241,6 +280,11 @@ def main():
     authorize_event(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),
                     os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"])
     if args.mode == "authorize":
+        return
+    if args.mode == "wait-artifact":
+        wait_for_artifact(GitHub(REPO, os.environ["GH_TOKEN"]), args.run_id, args.artifact_id,
+                          initial_delay=args.initial_delay)
+        print("Confirmed github-pages artifact: " + str(args.artifact_id))
         return
     cert = os.environ.get("HOYI_RELEASE_CERT_SHA256", "").lower()
     if not re.fullmatch(r"[0-9a-f]{64}", cert) or not args.aapt or not args.apksigner:
