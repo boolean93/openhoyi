@@ -18,6 +18,7 @@ internal data class TaskLayoutDecision(
 
 internal object TaskLayoutPolicy {
     const val RAIL_WIDTH_DP = 72
+    const val TABLET_SMALLEST_WIDTH_DP = 600
 
     private const val CONTENT_HORIZONTAL_PADDING_DP = 32
     private const val PANE_GAP_DP = 24
@@ -68,6 +69,15 @@ internal object TaskLayoutPolicy {
 
     fun compactHome(availableHeightDp: Int, portrait: Boolean): Boolean =
         !portrait && availableHeightDp <= 520
+
+    fun isPhone(smallestScreenWidthDp: Int): Boolean =
+        smallestScreenWidthDp in 1 until TABLET_SMALLEST_WIDTH_DP
+
+    fun continuousCurveDetail(portrait: Boolean, smallestScreenWidthDp: Int): Boolean =
+        portrait || isPhone(smallestScreenWidthDp)
+
+    fun inlineHistoryDetailBack(portrait: Boolean, smallestScreenWidthDp: Int): Boolean =
+        portrait || isPhone(smallestScreenWidthDp)
 
     fun chartAxes(availableWidthDp: Int, measuredAxisGuttersDp: Int): TaskChartAxisMode {
         require(availableWidthDp >= 0) { "availableWidthDp must be non-negative" }
