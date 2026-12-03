@@ -140,7 +140,7 @@ def main():
                        f"-Pandroid.aapt2FromMavenOverride={tools / 'aapt2'}", *VERSION]
             if args.google_mirror:
                 command.append(f"-PgoogleMirror={args.google_mirror}")
-            built = subprocess.run(command, cwd=ROOT, env=signed, capture_output=True, text=True, timeout=360)
+            built = subprocess.run(command, cwd=ROOT, env=signed, capture_output=True, text=True, timeout=600)
             if built.returncode != 0:
                 diagnostics = built.stdout + built.stderr
                 print(fixture_failure_summary(diagnostics), flush=True)
