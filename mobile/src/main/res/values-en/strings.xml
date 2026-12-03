@@ -724,6 +724,7 @@
     <string name="sequence_field_water_per_pour">"Water / Pour"</string>
     <string name="sequence_group_repeat">"Group Loop"</string>
     <string name="sequence_how_auto_rhythm">"%1$d pours in total: %2$s, repeating every %3$ds for %4$d mL total (ratio %5$s)."</string>
+    <string name="sequence_how_auto_rhythm_bloom">"%1$d pours in total: %2$s, first bloom cycle %3$ds, then every %4$ds for %5$d mL total (ratio %6$s)."</string>
     <string name="sequence_how_dripper_setup">"Setup: Remove portafilter and drip tray. Place dripper and server on the scale (open zero-pressure drip)."</string>
     <string name="sequence_how_first_custom">"first bloom %1$d mL (~%2$ds)"</string>
     <string name="sequence_how_first_same">"%1$d mL each (~%2$ds)"</string>
@@ -758,6 +759,9 @@
     <string name="sequence_preset_fast_short">"Fast 3-Pour"</string>
     <string name="sequence_preset_hybrid_name">"Hybrid 4:6 Temp-Drop Pour"</string>
     <string name="sequence_preset_hybrid_short">"Hybrid 96→90°C"</string>
+    <string name="sequence_preset_kasuya_ten_name">"Kasuya 10-Pour Auto"</string>
+    <string name="sequence_preset_kasuya_ten_note">"Kasuya 10-Pour notes: use an extra-coarse grind (e.g. C40 40–45 clicks, French-press coarse) with a fast-flowing dripper (such as V60 NEO / V60) to avoid pooling; let the final pour draw down to ~3:10–3:30 for rich sweetness and body on light roasts."</string>
+    <string name="sequence_preset_kasuya_ten_short">"Kasuya 10-Pour"</string>
     <string name="sequence_preset_light_five_name">"Light Roast 5-Pour Auto"</string>
     <string name="sequence_preset_light_short">"Light 5-Pour"</string>
     <string name="sequence_presets_heading">"Roast &amp; Method Presets"</string>

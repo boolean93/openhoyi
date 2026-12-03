@@ -418,4 +418,90 @@ class CurveSequenceTest {
         assertTrue(coolingDispatch is SequenceExecutionController.RestTickAction.DispatchNextRun)
         assertEquals(94, (coolingDispatch as SequenceExecutionController.RestTickAction.DispatchNextRun).effectiveParameters.temperatureC)
     }
+
+    @Test
+    fun kasuyaTenPourPresetCompilesExpandsAndKeepsFifteenSecondCadence() {
+        val preset = CurveSequenceCatalog.Preset.KASUYA_TEN_POUR
+        val doc = CurveSequenceDocument(
+            id = preset.id,
+            name = "粕谷哲十段萃自动手冲",
+            targetHundredthsGram = preset.targetHundredthsGram,
+            mode = CurveSequenceDocument.Mode.AUTO_POUR,
+            autoPour = preset.config,
+        ).also { it.validate() }
+
+        assertEquals(10, doc.totalRunsCount)
+        assertEquals(300, doc.totalPlannedWaterMl)
+        assertEquals(156, doc.estimatedTotalSeconds)
+        assertEquals("1:15.0", CurveSequencePresentation.ratioText(doc))
+        assertFalse(doc.hasHighPressureChannelingRisk)
+        assertEquals(R.string.sequence_preset_kasuya_ten_note, CurveSequenceCatalog.preparationNoteRes(doc))
+        assertEquals(
+            R.string.sequence_preset_kasuya_ten_note,
+            CurveSequenceCatalog.preparationNoteRes(doc.copy(id = CurveSequenceDocument.newId())),
+        )
+
+        val runs = doc.buildRuns()
+        assertEquals(10, runs.size)
+        assertEquals(30, runs[0].cyclePeriodSeconds)
+        assertEquals(24, runs[0].minRestAfterSeconds)
+        for (i in 1..8) {
+            assertEquals(15, runs[i].cyclePeriodSeconds)
+            assertEquals(9, runs[i].minRestAfterSeconds)
+        }
+        assertNull(runs[9].cyclePeriodSeconds)
+        assertEquals(0, runs[9].minRestAfterSeconds)
+        runs.forEach { run ->
+            assertTrue(CustomCurveStartPolicy.permits(run.parameters))
+            assertEquals(7, run.parameters.slot)
+            assertEquals(30, run.parameters.maximumWaterMl)
+            assertEquals(95, run.desiredTemperatureC)
+            assertEquals(50, run.parameters.target1)
+            assertNull(run.stepBoilerTemperatureTo)
+        }
+
+        // Expanding a 10-pour AutoPour into CustomGroup must succeed and round-trip JSON cleanly.
+        val expanded = doc.toCustomGroupDocument(CurveSequenceDocument.newId())
+        assertEquals(CurveSequenceDocument.Mode.CUSTOM_GROUP, expanded.mode)
+        assertEquals(10, expanded.customGroup?.steps?.size)
+        assertEquals(10, expanded.totalRunsCount)
+        assertEquals(expanded, CurveSequenceDocument.decode(expanded.encode()))
+
+        // Verify 15s cadence does not drift when ENDED_OBSERVED arrives 3s after nominal pour completion,
+        // while still honoring MIN_SETTLE_SECONDS (4s) if a pour runs close to the cycle boundary.
+        val controller = SequenceExecutionController(doc, runs, "shot-kasuya-1", false, 0, startedAtMs = 0L)
+        val empty = ByteFrame(byteArrayOf())
+        controller.projectExtractionFrame(ExtractionTelemetry(8, 6, 0, 300, 9500, 50, 65, 0, empty), 6_000L)
+        // Pour #1 finishes with ~3s idle confirmation delay at 9s -> Pour #2 still starts on beat at 30s!
+        assertNull(controller.onUnderlyingState(ExtractionState.ENDED_OBSERVED, 9_000L))
+        assertEquals(
+            SequenceExecutionController.RestTickAction.KeepWaiting,
+            controller.evaluateRestTick(29_500L, coffeeReady = true, studioMode = false, correctedHundredthsC = 9500),
+        )
+        val dispatch2 = controller.evaluateRestTick(30_000L, coffeeReady = true, studioMode = false, correctedHundredthsC = 9500)
+        assertTrue(dispatch2 is SequenceExecutionController.RestTickAction.DispatchNextRun)
+        controller.markNextRunDispatched(1, 30_000L)
+
+        // Pour #2 (30s..45s cadence): ENDED_OBSERVED arrives at 39s (6s pour + 3s confirm).
+        // Settle floor is 39 + 4 = 43s <= 45s -> dispatches on beat at 45s instead of drifting to 48s!
+        controller.projectExtractionFrame(ExtractionTelemetry(8, 6, 0, 300, 9500, 50, 65, 0, empty), 36_000L)
+        assertNull(controller.onUnderlyingState(ExtractionState.ENDED_OBSERVED, 39_000L))
+        assertEquals(
+            SequenceExecutionController.RestTickAction.KeepWaiting,
+            controller.evaluateRestTick(44_500L, coffeeReady = true, studioMode = false, correctedHundredthsC = 9500),
+        )
+        val dispatch3 = controller.evaluateRestTick(45_000L, coffeeReady = true, studioMode = false, correctedHundredthsC = 9500)
+        assertTrue(dispatch3 is SequenceExecutionController.RestTickAction.DispatchNextRun)
+        controller.markNextRunDispatched(2, 45_000L)
+
+        // Pour #3 runs slow and ENDED_OBSERVED arrives at 57s (only 3s before 60s) -> settle floor 57 + 4 = 61s wins.
+        controller.projectExtractionFrame(ExtractionTelemetry(8, 12, 0, 300, 9500, 50, 65, 0, empty), 57_000L)
+        assertNull(controller.onUnderlyingState(ExtractionState.ENDED_OBSERVED, 57_000L))
+        assertEquals(
+            SequenceExecutionController.RestTickAction.KeepWaiting,
+            controller.evaluateRestTick(60_500L, coffeeReady = true, studioMode = false, correctedHundredthsC = 9500),
+        )
+        val dispatch4 = controller.evaluateRestTick(61_000L, coffeeReady = true, studioMode = false, correctedHundredthsC = 9500)
+        assertTrue(dispatch4 is SequenceExecutionController.RestTickAction.DispatchNextRun)
+    }
 }

@@ -212,9 +212,14 @@ internal class SequenceExecutionController(
                         return null
                     }
                     val finishedRun = runs[currentRunIndex]
-                    val minTarget = nowMs + finishedRun.minRestAfterSeconds * 1000L
-                    val cycleTarget = finishedRun.cyclePeriodSeconds?.let { currentPourStartedAtMs + it * 1000L } ?: minTarget
-                    nextRunAtMs = maxOf(minTarget, cycleTarget)
+                    val cyclePeriod = finishedRun.cyclePeriodSeconds
+                    nextRunAtMs = if (cyclePeriod != null) {
+                        val settleFloor = nowMs + CurveSequenceDocument.MIN_SETTLE_SECONDS * 1000L
+                        val cycleTarget = currentPourStartedAtMs + cyclePeriod * 1000L
+                        maxOf(settleFloor, cycleTarget)
+                    } else {
+                        nowMs + finishedRun.minRestAfterSeconds * 1000L
+                    }
                     phase = Phase.RESTING
                     waitingTemperatureC = null
                     val nextRun = runs[currentRunIndex + 1]

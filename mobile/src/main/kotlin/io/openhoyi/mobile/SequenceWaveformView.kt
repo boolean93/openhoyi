@@ -287,16 +287,29 @@ internal object CurveSequencePresentation {
                     context.getString(R.string.sequence_how_first_same, c.waterPerPourMl, pourSec)
                 }
                 add(
-                    context.getString(
-                        R.string.sequence_how_auto_rhythm,
-                        c.pours,
-                        firstText,
-                        c.cycleEverySeconds,
-                        doc.totalPlannedWaterMl,
-                        ratioText(doc) ?: "—",
-                    )
+                    if (c.firstCycleSeconds != null && c.firstCycleSeconds != c.cycleEverySeconds) {
+                        context.getString(
+                            R.string.sequence_how_auto_rhythm_bloom,
+                            c.pours,
+                            firstText,
+                            c.firstCycleSeconds,
+                            c.cycleEverySeconds,
+                            doc.totalPlannedWaterMl,
+                            ratioText(doc) ?: "—",
+                        )
+                    } else {
+                        context.getString(
+                            R.string.sequence_how_auto_rhythm,
+                            c.pours,
+                            firstText,
+                            c.cycleEverySeconds,
+                            doc.totalPlannedWaterMl,
+                            ratioText(doc) ?: "—",
+                        )
+                    }
                 )
                 add(context.getString(R.string.sequence_how_dripper_setup))
+                CurveSequenceCatalog.preparationNoteRes(doc)?.let { add(context.getString(it)) }
                 val tempSec = c.temperatureChangeSeconds
                 if (c.laterTemperatureC != null && c.laterTemperatureC != c.startTemperatureC && tempSec != null) {
                     add(

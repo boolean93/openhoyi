@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "f106379f90eb2ef2b0ac5404aeabc3e957efa7c8c63967b9e193d3f0fdc5f802",
+  "sha256": "e0c0427cb38eef42c0556be50a5250fd95443313b6dab1923b57c63b5325b309",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
@@ -1161,6 +1161,9 @@
     "sequence_preset_light_short": "浅烘五段",
     "sequence_preset_hybrid_name": "变温四六法自动手冲",
     "sequence_preset_hybrid_short": "变温四六",
+    "sequence_preset_kasuya_ten_name": "粕谷哲十段萃自动手冲",
+    "sequence_preset_kasuya_ten_short": "粕谷哲十段萃",
+    "sequence_preset_kasuya_ten_note": "粕谷哲十段萃要点：需使用极粗研磨（参考 C40 40–45 格，接近法压粗度）与高流速滤杯（如 V60 NEO / V60），避免积水过萃；末段注完后自然滴滤至约 3:10–3:30，适合浅/中浅烘豆拉满甜感与醇厚度。",
     "sequence_preset_dark_name": "深烘柔和四段手冲",
     "sequence_preset_dark_short": "深烘柔和",
     "sequence_preset_fast_name": "日常三段快冲手冲",
@@ -1202,6 +1205,7 @@
     "sequence_how_first_custom": "首段闷蒸 %1$d mL（约 %2$ds）",
     "sequence_how_first_same": "每段 %1$d mL（约 %2$ds）",
     "sequence_how_auto_rhythm": "共 %1$d 段注水：%2$s，按每 %3$ds 周期自动接续，总注水 %4$d mL（粉水比 %5$s）。",
+    "sequence_how_auto_rhythm_bloom": "共 %1$d 段注水：%2$s，首段闷蒸周期 %3$ds，后续每 %4$ds 周期自动接续，总注水 %5$d mL（粉水比 %6$s）。",
     "sequence_how_dripper_setup": "操作准备：请取下意式手柄与接水盘，将滤杯与分享壶放于电子秤上（无压开放滴滤）。",
     "sequence_how_temp_step": "锅炉起始水温 %1$d °C，第 %3$d 段起（约 %4$ds）下调目标至 %2$d °C 自然降温。",
     "sequence_how_temp_residual": "变温提示：冲煮结束后冲泡目标温度将保持在 %1$d °C，切回意式前请留意调整水温。",

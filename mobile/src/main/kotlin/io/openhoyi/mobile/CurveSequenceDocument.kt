@@ -134,7 +134,7 @@ data class CurveSequenceDocument(
             Mode.CUSTOM_GROUP -> {
                 require(autoPour == null) { "CUSTOM_GROUP must not carry autoPour" }
                 val g = requireNotNull(customGroup) { "CUSTOM_GROUP requires customGroup config" }
-                require(g.steps.size in 1..8) { "Steps must be 1..8" }
+                require(g.steps.size in 1..MAX_GROUP_STEPS) { "Steps must be 1..$MAX_GROUP_STEPS" }
                 require(g.groupRepeatCount in 1..5) { "Group repeat must be 1..5" }
                 var expanded = 0
                 g.steps.forEach { step ->
@@ -482,6 +482,7 @@ data class CurveSequenceDocument(
         const val KIND = "openhoyi.curve-sequence"
         const val MAX_BYTES = 128 * 1024
         const val MIN_SETTLE_SECONDS = 4
+        const val MAX_GROUP_STEPS = 10
         const val HIGH_PRESSURE_WARNING_TENTHS_BAR = 20
 
         fun newId(): String = "seq-${UUID.randomUUID()}"
@@ -548,7 +549,7 @@ data class CurveSequenceDocument(
                     val g = root.getJSONObject("customGroup")
                     CurveDocumentJson.keys(g, setOf("groupRepeatCount", "steps"))
                     val stepsJson = g.getJSONArray("steps")
-                    require(stepsJson.length() in 1..8)
+                    require(stepsJson.length() in 1..MAX_GROUP_STEPS)
                     val steps = (0 until stepsJson.length()).map { index ->
                         val s = stepsJson.getJSONObject(index)
                         CurveDocumentJson.keys(s, setOf("sourceCurveId", "stepName", "curve", "repeatCount", "restAfterSeconds"))
