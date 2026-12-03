@@ -281,7 +281,9 @@
     });
 
     document.getElementById('curve-name').textContent = doc.name;
-    var modeText = doc.controlMode === 'flow' ? '变流曲线' : doc.controlMode === 'pressure' ? '变压曲线' : '原始流量曲线';
+    var hasP = doc.stages.some(function (_, i) { return stageUnit(doc, i) === 'pressure'; });
+    var hasF = doc.stages.some(function (_, i) { return stageUnit(doc, i) === 'flow'; });
+    var modeText = doc.controlMode === 'flow-raw' ? '原始流量' : (hasP && hasF ? '混合' : (hasF ? '流量' : '压力'));
     document.getElementById('curve-mode').textContent = modeText;
 
     var metaParts = [doc.stages.length + ' 段配方'];

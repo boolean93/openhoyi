@@ -530,11 +530,8 @@ internal object CurveShareCardRenderer {
         canvas.drawText(context.getString(R.string.curve_share_card_footer_line2), textLeft, centerY + 54f, hintPaint)
     }
 
-    private fun profileModeText(context: Context, doc: CustomCurveDocument): String = when (doc.controlMode) {
-        CustomCurveDocument.ControlMode.PRESSURE -> context.getString(R.string.home_visual_pressure_mode)
-        CustomCurveDocument.ControlMode.FLOW -> context.getString(R.string.home_visual_flow_mode)
-        CustomCurveDocument.ControlMode.FLOW_RAW -> context.getString(R.string.home_visual_unknown_mode)
-    }
+    private fun profileModeText(context: Context, doc: CustomCurveDocument): String =
+        context.profileModeLabel(doc)
 
     private fun buildMetaLine(context: Context, doc: CustomCurveDocument): String {
         val parts = mutableListOf(context.getString(R.string.curve_share_card_meta_stages, doc.stages.size))

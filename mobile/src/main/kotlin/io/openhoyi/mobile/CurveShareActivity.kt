@@ -48,16 +48,16 @@ class CurveShareActivity : ThemedActivity() {
         style.add(actions, style.text(getString(R.string.profiles_share_methods), TaskProductVisualStyle.section))
         val shareUrl = CurveShareCodec.encodeShareUrl(doc)
 
-        shareCardButton = style.action(actions, getString(R.string.curve_share_card_action), "product/share/card", primary = true, top = 16) {
+        shareCardButton = style.action(actions, getString(R.string.curve_share_card_action), "product/share/card", primary = true, top = 12) {
             shareRecipeCard(doc)
         }
-        style.action(actions, getString(R.string.curve_share_link_copy), "product/share/link", outline = true) {
+        style.action(actions, getString(R.string.curve_share_link_copy), "product/share/link", outline = true, top = 8) {
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(
                 ClipData.newPlainText(doc.name, shareUrl),
             )
             Toast.makeText(this, R.string.curve_share_link_copied, Toast.LENGTH_SHORT).show()
         }
-        style.action(actions, getString(R.string.curve_share_card_save), "product/share/save-card", outline = true) {
+        style.action(actions, getString(R.string.curve_share_card_save), "product/share/save-card", outline = true, top = 8) {
             startActivityForResult(
                 Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
@@ -70,11 +70,11 @@ class CurveShareActivity : ThemedActivity() {
         style.divider(actions)
         val support = style.column("product/share/support")
         style.add(support, style.text(getString(R.string.curve_share_more_formats), TaskProductVisualStyle.auxiliary, secondary = true))
-        style.action(support, getString(R.string.profiles_export_file), "product/share/export", top = 8) {
+        style.action(support, getString(R.string.profiles_export_file), "product/share/export", top = 6) {
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
                 .putExtra(Intent.EXTRA_TITLE, "openhoyi-${doc.id}.json"), EXPORT)
         }
-        shareFile = style.action(support, getString(R.string.profiles_share_file), "product/share/file", outline = true) {
+        shareFile = style.action(support, getString(R.string.profiles_share_file), "product/share/file", outline = true, top = 6) {
             exportedUri?.let { uri ->
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, uri)
                     .apply { clipData = ClipData.newUri(contentResolver, getString(R.string.profiles_json), uri) }
@@ -93,15 +93,15 @@ class CurveShareActivity : ThemedActivity() {
                 ?: support.findViewWithTag<Button>("product/share/$id")
             target?.let { HomeVisualIcon.buttonIcon(it, glyph) }
         }
-        style.add(support, style.text(getString(R.string.profiles_export_first), TaskProductVisualStyle.auxiliary, secondary = true), 8)
+        style.add(support, style.text(getString(R.string.profiles_export_first), TaskProductVisualStyle.auxiliary, secondary = true), 6)
         style.add(support, style.text(profileExecutionSummary(doc), TaskProductVisualStyle.auxiliary,
-            "product/share/compatibility", true), 12)
-        style.action(support, getString(R.string.ui_full_details), "product/share/details") {
+            "product/share/compatibility", true), 8)
+        style.action(support, getString(R.string.ui_full_details), "product/share/details", top = 6) {
             beanDetails(doc.name, profileSummary(doc) + "\n\n" + doc.encode())
         }
         if (!workspace.portraitScroll) support.addView(android.view.View(this), LinearLayout.LayoutParams(1, 0, 1f))
         style.add(support, style.text(getString(R.string.profiles_text_hint), TaskProductVisualStyle.auxiliary,
-            "product/share/privacy", true), 16)
+            "product/share/privacy", true), 8)
         if (workspace.portraitScroll) actions.addView(support, LinearLayout.LayoutParams(-1, -2))
         else actions.addView(android.widget.ScrollView(this).apply {
             tag = "product/share/support-scroll"; isFillViewport = true; addView(support)
