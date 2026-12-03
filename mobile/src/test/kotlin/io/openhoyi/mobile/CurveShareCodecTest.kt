@@ -1,0 +1,139 @@
+package io.openhoyi.mobile
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CurveShareCodecTest {
+    private val sampleFlow = CustomCurveDocument(
+        id = "draft-11111111-2222-3333-4444-555555555555",
+        name = "浅烘花香 · 变流渐降",
+        temperatureC = 93,
+        targetHundredthsGram = 3800,
+        controlMode = CustomCurveDocument.ControlMode.FLOW,
+        stages = listOf(
+            CustomCurveDocument.Stage(30, 150),
+            CustomCurveDocument.Stage(32, 250),
+            CustomCurveDocument.Stage(24, 250),
+            CustomCurveDocument.Stage(16, 200),
+        ),
+        totalWaterLimitMl = 100,
+        configuration = CustomCurveDocument.Configuration(
+            pressureLogic = false,
+            variableFlowLogic = true,
+            firstSegmentFlowMode = false,
+            preinfusionSeconds = 4,
+            firstDurationSeconds = 8,
+            compensationHundredthsGram = -125,
+            inactiveStages = emptyList(),
+        ),
+    )
+
+    @Test fun roundTripSchema3FlowCurvePreservesEveryFieldExceptDefaultId() {
+        val url = CurveShareCodec.encodeShareUrl(sampleFlow)
+        assertTrue(url.startsWith(CurveShareCodec.PAGES_BASE_URL))
+        assertTrue("Expected compact URL <= 160 chars, got ${url.length}: $url", url.length <= 160)
+
+        val decoded = CurveShareCodec.decodeImportInput(url)
+        assertEquals(sampleFlow.copy(id = decoded.id), decoded)
+        assertEquals(decoded.id, CurveShareCodec.decodeImportInput(url).id)
+    }
+
+    @Test fun roundTripSchema3PressureWithInactiveStagesAndNullWaterLimit() {
+        val doc = CustomCurveDocument(
+            id = "draft-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            name = "Classic 9-bar",
+            temperatureC = 92,
+            targetHundredthsGram = 0,
+            controlMode = CustomCurveDocument.ControlMode.PRESSURE,
+            stages = listOf(
+                CustomCurveDocument.Stage(30, 120),
+                CustomCurveDocument.Stage(90, 480),
+            ),
+            totalWaterLimitMl = null,
+            configuration = CustomCurveDocument.Configuration(
+                pressureLogic = true,
+                variableFlowLogic = false,
+                firstSegmentFlowMode = false,
+                preinfusionSeconds = 3,
+                firstDurationSeconds = 6,
+                compensationHundredthsGram = 250,
+                inactiveStages = listOf(
+                    CustomCurveDocument.Stage(60, 0),
+                    CustomCurveDocument.Stage(0, 0),
+                ),
+            ),
+        )
+        val payload = CurveShareCodec.encodePayload(doc, includeUuid = true)
+        val decoded = CurveShareCodec.decodePayload(payload)
+        assertEquals(doc, decoded)
+    }
+
+    @Test fun roundTripSchema1AndSchema2AndLegacyJsonFallback() {
+        val schema1 = CustomCurveDocument(
+            id = "draft-12345678-1234-1234-1234-1234567890ab",
+            name = "Simple Pressure",
+            temperatureC = 94,
+            targetHundredthsGram = 3600,
+            controlMode = CustomCurveDocument.ControlMode.PRESSURE,
+            stages = listOf(CustomCurveDocument.Stage(90, 500)),
+            totalWaterLimitMl = null,
+            configuration = null,
+        )
+        val schema2Raw = CustomCurveDocument(
+            id = "draft-12345678-1234-1234-1234-1234567890ac",
+            name = "Raw Flow",
+            temperatureC = 90,
+            targetHundredthsGram = 4000,
+            controlMode = CustomCurveDocument.ControlMode.FLOW_RAW,
+            stages = listOf(CustomCurveDocument.Stage(45, 300), CustomCurveDocument.Stage(35, 300)),
+            totalWaterLimitMl = 90,
+            configuration = null,
+        )
+        val decoded1 = CurveShareCodec.decodeImportInput(CurveShareCodec.encodeDeepLink(schema1))
+        assertEquals(schema1.copy(id = decoded1.id), decoded1)
+
+        val decoded2 = CurveShareCodec.decodeImportInput(CurveShareCodec.encodeShareUrl(schema2Raw))
+        assertEquals(schema2Raw.copy(id = decoded2.id), decoded2)
+
+        val legacyDecoded = CurveShareCodec.decodeImportInput(sampleFlow.encode())
+        assertEquals(sampleFlow, legacyDecoded)
+    }
+
+    @Test fun rejectsCorruptedPayloadAndUnsupportedLinks() {
+        val payload = CurveShareCodec.encodePayload(sampleFlow)
+        val tampered = payload.dropLast(1) + if (payload.last() == 'A') 'B' else 'A'
+        assertTrue(runCatching { CurveShareCodec.decodePayload(tampered) }.isFailure)
+        assertNull(CurveShareCodec.extractPayloadFromLink("https://example.com/openhoyi/curve/#$payload"))
+        assertNull(CurveShareCodec.extractPayloadFromLink("http://boolean93.github.io/openhoyi/curve/#$payload"))
+        assertEquals(payload, CurveShareCodec.extractPayloadFromLink("openhoyi://curve?d=$payload"))
+        assertEquals(payload, CurveShareCodec.extractPayloadFromLink("https://boolean93.github.io/openhoyi/curve#$payload"))
+        assertNotEquals(payload, tampered)
+    }
+
+    @Test fun handlesMax100HanziNameWithinQrCapacity() {
+        val longName = "花".repeat(100)
+        val doc = sampleFlow.copy(name = longName)
+        val url = CurveShareCodec.encodeShareUrl(doc)
+        assertTrue("Expected max-name URL <= 520 chars, got ${url.length}", url.length <= 520)
+        val decoded = CurveShareCodec.decodeImportInput(url)
+        assertEquals(longName, decoded.name)
+
+        val typicalQr = CurveQrMatrix.encode(CurveShareCodec.encodeShareUrl(sampleFlow))
+        assertTrue("Expected compact QR <= 49 modules, got ${typicalQr.size}", typicalQr.size <= 49)
+
+        val maxNameQr = CurveQrMatrix.encode(url)
+        assertTrue("Expected max-name QR <= 93 modules, got ${maxNameQr.size}", maxNameQr.size <= 93)
+    }
+
+    @Test fun crossPlatformGoldenVectorMatchesPagesDecoder() {
+        val expectedPayload = CurveShareCodec.encodePayload(sampleFlow)
+        // Verify deterministic binary encoding matches the exact vector tested by site/curve/curve.js.
+        assertEquals(
+            "AXddDtgAZAIECP-DHgCWIAD6GAD6EADIABzmtYXng5joirHpppkgwrcg5Y-Y5rWB5riQ6ZmNnIA",
+            expectedPayload,
+        )
+    }
+}

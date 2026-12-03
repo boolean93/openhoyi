@@ -8,12 +8,20 @@ import android.os.Bundle
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.core.content.FileProvider
 
 class CurveShareActivity : ThemedActivity() {
-    companion object { const val CURVE_ID = "curveId"; private const val EXPORT = 61 }
+    companion object {
+        const val CURVE_ID = "curveId"
+        private const val EXPORT = 61
+        private const val SAVE_CARD = 63
+    }
     private var document: CustomCurveDocument? = null
     private var exportedUri: Uri? = null
+    private var sharingCard = false
+    private lateinit var shareCardButton: Button
     private lateinit var shareFile: Button
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val style = TaskProductVisualStyle(this)
@@ -38,63 +46,136 @@ class CurveShareActivity : ThemedActivity() {
         sharePreview(workspace, doc)
         val actions = workspace.secondaryBody.apply { tag = "product/share/actions" }
         style.add(actions, style.text(getString(R.string.profiles_share_methods), TaskProductVisualStyle.section))
-        val json = doc.encode()
-        style.action(actions, getString(R.string.profiles_share_text), "product/share/text", primary = true, top = 16) {
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, json), getString(R.string.profiles_share_title)))
+        val shareUrl = CurveShareCodec.encodeShareUrl(doc)
+
+        shareCardButton = style.action(actions, getString(R.string.curve_share_card_action), "product/share/card", primary = true, top = 16) {
+            shareRecipeCard(doc)
         }
-        style.action(actions, getString(R.string.profiles_copy), "product/share/copy", outline = true) {
-            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(getString(R.string.profiles_json), json))
-            Toast.makeText(this, R.string.profiles_copied, Toast.LENGTH_SHORT).show()
+        style.action(actions, getString(R.string.curve_share_link_copy), "product/share/link", outline = true) {
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(
+                ClipData.newPlainText(doc.name, shareUrl),
+            )
+            Toast.makeText(this, R.string.curve_share_link_copied, Toast.LENGTH_SHORT).show()
         }
+        style.action(actions, getString(R.string.curve_share_card_save), "product/share/save-card", outline = true) {
+            startActivityForResult(
+                Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/png")
+                    .putExtra(Intent.EXTRA_TITLE, "openhoyi-${doc.id}.png"),
+                SAVE_CARD,
+            )
+        }
+
         style.divider(actions)
-        style.action(actions, getString(R.string.profiles_export_file), "product/share/export", top = 0) {
+        val support = style.column("product/share/support")
+        style.add(support, style.text(getString(R.string.curve_share_more_formats), TaskProductVisualStyle.auxiliary, secondary = true))
+        style.action(support, getString(R.string.profiles_export_file), "product/share/export", top = 8) {
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
                 .putExtra(Intent.EXTRA_TITLE, "openhoyi-${doc.id}.json"), EXPORT)
         }
-        shareFile = style.action(actions, getString(R.string.profiles_share_file), "product/share/file", primary = true) {
+        shareFile = style.action(support, getString(R.string.profiles_share_file), "product/share/file", outline = true) {
             exportedUri?.let { uri ->
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, uri)
                     .apply { clipData = ClipData.newUri(contentResolver, getString(R.string.profiles_json), uri) }
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), getString(R.string.profiles_share_title)))
             }
         }.apply { isEnabled = exportedUri != null }
-        listOf("text" to "share", "copy" to "copy", "export" to "export", "file" to "share").forEach { (id, glyph) ->
-            HomeVisualIcon.buttonIcon(actions.findViewWithTag<Button>("product/share/$id"), glyph)
+
+        listOf(
+            "card" to "qr",
+            "link" to "link",
+            "save-card" to "image",
+            "export" to "export",
+            "file" to "share",
+        ).forEach { (id, glyph) ->
+            val target = actions.findViewWithTag<Button>("product/share/$id")
+                ?: support.findViewWithTag<Button>("product/share/$id")
+            target?.let { HomeVisualIcon.buttonIcon(it, glyph) }
         }
-        style.add(actions, style.text(getString(R.string.profiles_export_first), TaskProductVisualStyle.auxiliary, secondary = true), 8)
-        val support = style.column("product/share/support")
+        style.add(support, style.text(getString(R.string.profiles_export_first), TaskProductVisualStyle.auxiliary, secondary = true), 8)
         style.add(support, style.text(profileExecutionSummary(doc), TaskProductVisualStyle.auxiliary,
-            "product/share/compatibility", true), 16)
+            "product/share/compatibility", true), 12)
         style.action(support, getString(R.string.ui_full_details), "product/share/details") {
             beanDetails(doc.name, profileSummary(doc) + "\n\n" + doc.encode())
         }
-        if(!workspace.portraitScroll) support.addView(android.view.View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        if (!workspace.portraitScroll) support.addView(android.view.View(this), LinearLayout.LayoutParams(1, 0, 1f))
         style.add(support, style.text(getString(R.string.profiles_text_hint), TaskProductVisualStyle.auxiliary,
             "product/share/privacy", true), 16)
-        if(workspace.portraitScroll) actions.addView(support,LinearLayout.LayoutParams(-1,-2))
+        if (workspace.portraitScroll) actions.addView(support, LinearLayout.LayoutParams(-1, -2))
         else actions.addView(android.widget.ScrollView(this).apply {
             tag = "product/share/support-scroll"; isFillViewport = true; addView(support)
         }, LinearLayout.LayoutParams(-1, 0, 1f))
-
     }
+
+    private fun shareRecipeCard(doc: CustomCurveDocument) {
+        if (sharingCard) return
+        sharingCard = true
+        shareCardButton.isEnabled = false
+        Thread({
+            val result = runCatching {
+                val file = CurveShareCardRenderer.writeSharedPng(applicationContext, doc)
+                FileProvider.getUriForFile(applicationContext, "${applicationContext.packageName}.updates", file)
+            }
+            runOnUiThread {
+                sharingCard = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                shareCardButton.isEnabled = true
+                result.onSuccess { uri ->
+                    val intent = Intent(Intent.ACTION_SEND)
+                        .setType("image/png")
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .apply { clipData = ClipData.newUri(contentResolver, doc.name, uri) }
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    startActivity(Intent.createChooser(intent, getString(R.string.curve_share_card_action)))
+                }.onFailure {
+                    Toast.makeText(this, R.string.curve_share_card_failed, Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "curve-card-share").start()
+    }
+
     @Deprecated("Platform activity results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != EXPORT || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-        val json = document?.encode() ?: return
-        Thread({
-            val result = runCatching {
-                val output = contentResolver.openOutputStream(uri) ?: error("No document output")
-                output.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+        val doc = document ?: return
+        when (requestCode) {
+            EXPORT -> {
+                val json = doc.encode()
+                Thread({
+                    val result = runCatching {
+                        val output = contentResolver.openOutputStream(uri) ?: error("No document output")
+                        output.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (result.isSuccess) { exportedUri = uri; shareFile.isEnabled = true }
+                        Toast.makeText(this, if (result.isSuccess) R.string.profiles_export_success else R.string.profiles_export_failed, Toast.LENGTH_LONG).show()
+                    }
+                }, "curve-document-export").start()
             }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                if (result.isSuccess) { exportedUri = uri; shareFile.isEnabled = true }
-                Toast.makeText(this, if (result.isSuccess) R.string.profiles_export_success else R.string.profiles_export_failed, Toast.LENGTH_LONG).show()
+            SAVE_CARD -> {
+                Thread({
+                    val result = runCatching {
+                        val bitmap = CurveShareCardRenderer.render(applicationContext, doc)
+                        try {
+                            val output = contentResolver.openOutputStream(uri) ?: error("No image output")
+                            output.use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        Toast.makeText(this, if (result.isSuccess) R.string.curve_share_card_saved else R.string.curve_share_card_failed, Toast.LENGTH_LONG).show()
+                    }
+                }, "curve-card-save").start()
             }
-        }, "curve-document-export").start()
+        }
     }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         document?.let { outState.putString("document", it.encode()) }

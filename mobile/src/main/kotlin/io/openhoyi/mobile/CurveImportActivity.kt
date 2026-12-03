@@ -17,6 +17,8 @@ import java.nio.charset.CodingErrorAction
 class CurveImportActivity : ThemedActivity() {
     companion object {
         private const val OPEN = 62
+        private const val SCAN_QR = 64
+        private const val PICK_IMAGE = 65
         private val restoreAnimationOwners = java.util.WeakHashMap<View, Any>()
     }
     private var cancelRawRestore: (() -> Unit)? = null
@@ -35,9 +37,12 @@ class CurveImportActivity : ThemedActivity() {
         // beanInput inspects its attached ancestor chain synchronously, before
         // middle is attached to host below. Keep the inline contract here too.
         val workspace = style.visual.column("task-inline-form")
-        style.visual.add(workspace, style.visual.text(getString(R.string.profiles_import_intro), TaskProductVisualStyle.body))
+        style.visual.add(workspace, style.visual.text(getString(R.string.curve_import_input_hint), TaskProductVisualStyle.body))
+        val qrSources = style.visual.row("product/curve-import/qr-sources").also {
+            workspace.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+        }
         val sources = style.visual.row("product/curve-import/sources").also {
-            workspace.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(16) })
+            workspace.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
         }
         val editor = beanWorkspace(workspace).apply { tag = "bean-full-field" }
         text = beanInput(editor, R.string.profiles_json, editorFactory = {
@@ -82,7 +87,19 @@ class CurveImportActivity : ThemedActivity() {
         }
         editor.addView(dataHeader, 0, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(16); bottomMargin = style.dp(8) })
         error = style.error(beanError(body))
-        HoyiUi.button(this, sources, getString(R.string.profiles_paste)) {
+        HoyiUi.button(this, qrSources, getString(R.string.curve_import_scan_qr)) {
+            startActivityForResult(Intent(this, CurveQrScannerActivity::class.java), SCAN_QR)
+        }.apply {
+            style.visual.button(this, primary = true); HomeVisualIcon.buttonIcon(this, "scan"); tag = "product/curve-import/scan-qr"
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) }
+        }
+        HoyiUi.button(this, qrSources, getString(R.string.curve_import_pick_image)) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), PICK_IMAGE)
+        }.apply {
+            style.visual.button(this, outline = true); HomeVisualIcon.buttonIcon(this, "image"); tag = "product/curve-import/pick-image"
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(8) }
+        }
+        HoyiUi.button(this, sources, getString(R.string.curve_import_paste_short)) {
             // Clipboard is read only after this explicit user action, never on resume/start.
             val value = runCatching {
                 (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.itemCount > 0 }
@@ -94,7 +111,7 @@ class CurveImportActivity : ThemedActivity() {
             style.visual.button(this, outline = true); HomeVisualIcon.buttonIcon(this, "copy"); tag = "product/curve-import/paste"
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) }
         }
-        HoyiUi.button(this, sources, getString(R.string.profiles_open_file)) {
+        HoyiUi.button(this, sources, getString(R.string.curve_import_open_file_short)) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                 .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain")), OPEN)
         }.apply {
@@ -190,38 +207,92 @@ class CurveImportActivity : ThemedActivity() {
         formScroll = middle
         host.addView(middle, LinearLayout.LayoutParams(-1, -1))
         if (savedInstanceState?.containsKey("text") == true) restoreRawState(savedInstanceState, host)
+        else handleDeepLink(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLink(intent)
+    }
+
+    private fun handleDeepLink(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val raw = incoming.dataString?.trim().orEmpty()
+        if (raw.isEmpty()) return
+        val decoded = runCatching { CurveShareCodec.decodeImportInput(raw) }.getOrNull()
+        if (decoded != null) {
+            startActivity(Intent(this, CurveImportPreviewActivity::class.java)
+                .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encode()))
+            finish()
+        } else {
+            text.setText(raw)
+            error.setText(R.string.profiles_import_invalid)
+        }
     }
 
     private fun preview(value: String) {
-        if (runCatching { CustomCurveDocument.decode(value) }.isFailure) { error.setText(R.string.profiles_import_invalid); return }
-        startActivity(Intent(this, CurveImportPreviewActivity::class.java).putExtra(CurveImportPreviewActivity.DOCUMENT, value))
+        val decoded = runCatching { CurveShareCodec.decodeImportInput(value) }.getOrNull()
+        if (decoded == null) { error.setText(R.string.profiles_import_invalid); return }
+        error.text = ""
+        startActivity(Intent(this, CurveImportPreviewActivity::class.java)
+            .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encode()))
     }
     @Deprecated("Platform activity results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != OPEN || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        Thread({
-            val result = runCatching {
-                val input = contentResolver.openInputStream(uri) ?: error("No document input")
-                val bytes = ByteArrayOutputStream()
-                input.use { stream ->
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val count = stream.read(buffer)
-                        if (count < 0) break
-                        require(bytes.size() + count <= CustomCurveDocument.MAX_BYTES)
-                        bytes.write(buffer, 0, count)
+        if (resultCode != RESULT_OK) return
+        when (requestCode) {
+            SCAN_QR -> {
+                val scanned = data?.getStringExtra(CurveQrScannerActivity.EXTRA_CURVE_TEXT)?.trim().orEmpty()
+                if (scanned.isEmpty()) return
+                text.setText(scanned)
+                preview(scanned)
+            }
+            PICK_IMAGE -> {
+                val uri = data?.data ?: return
+                error.setText(R.string.curve_import_qr_reading)
+                Thread({
+                    val outcome = runCatching { CurveQrDecoder.decodeUri(contentResolver, uri) }
+                        .getOrDefault(QrCurveDecodeOutcome.NoQrFound)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        when (outcome) {
+                            is QrCurveDecodeOutcome.CurveFound -> {
+                                text.setText(outcome.rawLink)
+                                preview(outcome.rawLink)
+                            }
+                            is QrCurveDecodeOutcome.NonCurveQrFound -> error.setText(R.string.curve_import_qr_unrecognized)
+                            QrCurveDecodeOutcome.NoQrFound -> error.setText(R.string.curve_import_qr_not_found)
+                        }
                     }
-                }
-                Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
+                }, "curve-qr-image-import").start()
             }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                result.onSuccess { text.setText(it); preview(it) }.onFailure { error.setText(R.string.profiles_import_invalid) }
+            OPEN -> {
+                val uri = data?.data ?: return
+                Thread({
+                    val result = runCatching {
+                        val input = contentResolver.openInputStream(uri) ?: error("No document input")
+                        val bytes = ByteArrayOutputStream()
+                        input.use { stream ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val count = stream.read(buffer)
+                                if (count < 0) break
+                                require(bytes.size() + count <= CustomCurveDocument.MAX_BYTES)
+                                bytes.write(buffer, 0, count)
+                            }
+                        }
+                        Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+                            .decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        result.onSuccess { text.setText(it); preview(it) }.onFailure { error.setText(R.string.profiles_import_invalid) }
+                    }
+                }, "curve-document-import").start()
             }
-        }, "curve-document-import").start()
+        }
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
