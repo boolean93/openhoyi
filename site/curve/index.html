@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenHOYI · 萃取配方分享</title>
+  <meta name="description" content="查看分享的 HOYI 咖啡萃取曲线配方，或使用开源 Android 应用 OpenHOYI 一键导入。">
+  <meta name="theme-color" content="#f8faf6">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/brand/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="../assets/brand/apple-touch-icon-180.png">
+  <link rel="stylesheet" href="./curve.css">
+  <script src="./curve.js" defer></script>
+</head>
+<body>
+  <header class="top-nav">
+    <a class="brand" href="../">
+      <img src="../assets/brand/icon-release-256.png" alt="" width="28" height="28">
+      <span>OpenHOYI</span>
+    </a>
+    <a class="nav-link" href="../">了解 OpenHOYI ↗</a>
+  </header>
+
+  <main class="wrap">
+    <section id="quick-bar" class="quick-bar" hidden aria-label="导入到 OpenHOYI">
+      <div class="quick-copy">
+        <strong id="quick-title">已安装 OpenHOYI？</strong>
+        <p id="quick-hint">离线还原完整配方，数据不上传服务器。</p>
+      </div>
+      <div class="quick-actions" id="quick-actions">
+        <a id="open-app-btn" class="btn btn-primary" href="#" hidden>在 OpenHOYI 中打开</a>
+        <button id="copy-link-btn" class="btn btn-primary" type="button">复制曲线链接</button>
+      </div>
+    </section>
+
+    <section id="recipe-card" class="recipe-card" hidden aria-labelledby="curve-name">
+      <div class="recipe-head">
+        <div>
+          <h1 id="curve-name" class="curve-name"></h1>
+          <p id="curve-meta" class="curve-meta"></p>
+        </div>
+        <span id="curve-mode" class="mode-pill"></span>
+      </div>
+
+      <dl id="curve-kpis" class="kpi-grid"></dl>
+
+      <div id="chart-wrap" class="chart-wrap" hidden>
+        <div class="chart-head">
+          <span class="chart-title">阶段目标预览</span>
+          <span id="chart-legend" class="chart-legend"></span>
+        </div>
+        <div id="chart-host" class="chart-host"></div>
+      </div>
+
+      <div id="stages-grid" class="stages-grid"></div>
+      <p id="config-note" class="config-note" hidden></p>
+    </section>
+
+    <section id="error-card" class="error-card" hidden aria-live="polite">
+      <h1 id="error-title">无法读取配方链接</h1>
+      <p id="error-body">链接缺少曲线数据或内容不完整。请让分享者重新生成配方卡片图或复制完整链接。</p>
+      <a class="btn btn-primary" href="../">前往 OpenHOYI 首页</a>
+    </section>
+
+    <noscript>
+      <section class="error-card">
+        <h1>需要启用 JavaScript</h1>
+        <p>本页在本地浏览器离线解析链接中的配方参数，不会上传到任何服务器。启用 JavaScript 后即可查看配方。</p>
+        <a class="btn btn-primary" href="../">前往 OpenHOYI 首页</a>
+      </section>
+    </noscript>
+
+    <section class="promo-card" aria-labelledby="promo-title">
+      <p class="promo-eyebrow">OPENHOYI FOR HOYI</p>
+      <h2 id="promo-title" class="promo-title">用开源 App 一键导入这条曲线，直连你的 HOYI 咖啡机</h2>
+      <ul class="promo-tags">
+        <li>GPL v2 开源免费</li>
+        <li>纯离线蓝牙直连</li>
+        <li>实时曲线记录与复盘</li>
+      </ul>
+      <div class="promo-actions">
+        <a id="direct-apk-btn" class="btn btn-accent" href="../#download" hidden>下载 OpenHOYI APK</a>
+        <a id="release-btn" class="btn btn-accent" href="https://github.com/boolean93/openhoyi/releases" rel="noopener noreferrer">下载测试版 APK</a>
+        <a class="btn btn-ghost-dark" href="../">查看功能介绍 ↗</a>
+      </div>
+      <p id="download-note" class="promo-note">Android 8.0+ · 非官方 Alpha 测试版，请勿无人看守萃取。</p>
+    </section>
+
+    <footer class="foot-note">
+      配方数据仅存本地链接片段（#），不会上传到任何服务器。
+    </footer>
+  </main>
+</body>
+</html>

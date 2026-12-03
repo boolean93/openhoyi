@@ -171,6 +171,26 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
             "coffeeMachine" -> { canvas.drawRoundRect(RectF(3f, 2f, 21f, 22f), 2f, 2f, paint); line(4f, 7f, 20f, 7f); line(8f, 11f, 16f, 11f); line(12f, 11f, 12f, 14f); canvas.drawRect(RectF(8f, 16f, 16f, 20f), paint); canvas.drawCircle(17f, 4.5f, .8f, paint) }
             "info" -> { canvas.drawCircle(12f, 12f, 9f, paint); line(12f, 10f, 12f, 17f); line(12f, 6f, 12f, 7f) }
             "share" -> { canvas.drawCircle(5f,12f,3f,paint); canvas.drawCircle(19f,5f,3f,paint); canvas.drawCircle(19f,19f,3f,paint); line(8f,10.5f,16f,6.5f); line(8f,13.5f,16f,17.5f) }
+            "qr" -> {
+                canvas.drawRect(RectF(3f,3f,10f,10f),paint); canvas.drawRect(RectF(14f,3f,21f,10f),paint); canvas.drawRect(RectF(3f,14f,10f,21f),paint)
+                line(14f,14f,17f,14f); line(17f,14f,17f,17f); line(21f,14f,21f,21f); line(14f,21f,21f,21f); line(14f,18f,14f,21f)
+            }
+            "scan" -> {
+                line(4f,9f,4f,4f); line(4f,4f,9f,4f); line(15f,4f,20f,4f); line(20f,4f,20f,9f)
+                line(4f,15f,4f,20f); line(4f,20f,9f,20f); line(15f,20f,20f,20f); line(20f,20f,20f,15f)
+                line(6f,12f,18f,12f)
+            }
+            "image" -> {
+                canvas.drawRoundRect(RectF(3f,4f,21f,20f),2f,2f,paint)
+                canvas.drawCircle(8.5f,9f,1.5f,paint)
+                line(5f,17f,11f,12f); line(11f,12f,15f,15.5f); line(15f,15.5f,17.5f,13f); line(17.5f,13f,20f,16.5f)
+            }
+            "link" -> {
+                canvas.save(); canvas.rotate(-45f, 12f, 12f)
+                canvas.drawRoundRect(RectF(3f,8.5f,12.5f,15.5f),3.5f,3.5f,paint)
+                canvas.drawRoundRect(RectF(11.5f,8.5f,21f,15.5f),3.5f,3.5f,paint)
+                canvas.restore()
+            }
             "copy" -> { canvas.drawRoundRect(RectF(8f,3f,21f,17f),2f,2f,paint); canvas.drawRoundRect(RectF(3f,8f,16f,22f),2f,2f,paint) }
             "export" -> { line(12f,2f,12f,15f); line(7f,10f,12f,15f); line(12f,15f,17f,10f); line(3f,16f,3f,22f); line(3f,22f,21f,22f); line(21f,22f,21f,16f) }
             "print" -> {

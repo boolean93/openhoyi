@@ -68,6 +68,8 @@ class AiCredentialPolicyTest(unittest.TestCase):
         contracts = {
             "${applicationId}.updates": ("androidx.core.content.FileProvider", "update_paths",
                 "files-path", {"name": "verified_updates", "path": "updates/verified/"}),
+            "${applicationId}.curveshare": (".CurveShareFileProvider", "curve_share_paths",
+                "cache-path", {"name": "shared_curves", "path": "curve_share/"}),
         }
         self.assertEqual(len(contracts), len(providers))
         self.assertEqual(set(contracts), {provider.get(ANDROID + "authorities") for provider in providers})

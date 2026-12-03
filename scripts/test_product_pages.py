@@ -492,6 +492,61 @@ class ProductPagesTest(unittest.TestCase):
         self.assertIn("AbortController", js)
         self.assertNotIn("innerHTML", js)
 
+    def test_curve_share_landing_page(self):
+        curve_dir = SITE / "curve"
+        html = (curve_dir / "index.html").read_text()
+        css = (curve_dir / "curve.css").read_text()
+        js = (curve_dir / "curve.js").read_text()
+        page = Page(html)
+        self.assertEqual(len(page.ids), len(set(page.ids)))
+        for tag, attrs in page.tags:
+            self.assertNotIn(tag, ("iframe", "form"))
+            self.assertFalse(any(key.startswith("on") for key in attrs))
+            if tag == "button":
+                self.assertEqual(attrs.get("type"), "button")
+        for href in page.links + page.assets:
+            if not href or href == "#":
+                continue
+            url = urlsplit(href)
+            if url.scheme:
+                self.assertEqual(url.scheme, "https")
+                self.assertEqual(url.netloc, "github.com")
+            elif url.path:
+                target = (curve_dir / unquote(url.path)).resolve()
+                self.assertTrue(target.is_relative_to(SITE.resolve()), href)
+                self.assertTrue(target.exists(), href)
+        for forbidden in ("@import", "@font-face", "url("):
+            self.assertNotIn(forbidden, css)
+        self.assertNotIn("innerHTML", js)
+        self.assertNotIn("releases/latest", html + js)
+        self.assertIn("AbortController", js)
+        self.assertIn("fetch('../updates/dev.json'", js)
+        self.assertIn("openhoyi://curve#", js)
+        self.assertIn("MicroMessenger", js)
+        self.assertIn("配方数据仅存本地链接片段（#），不会上传到任何服务器", html)
+        # Cross-platform binary golden vector check against Kotlin CurveShareCodecTest.
+        import shutil, subprocess
+        node = shutil.which("node")
+        if node:
+            vector = "AXddDtgAZAIECP-DHgCWIAD6GAD6EADIABzmtYXng5joirHpppkgwrcg5Y-Y5rWB5riQ6ZmNnIA"
+            probe = (
+                "const c = require(process.argv[1]);"
+                "const d = c.decodePayload(process.argv[2]);"
+                "console.log(JSON.stringify(d));"
+                "let bad = false;"
+                "try { c.decodePayload(process.argv[2].slice(0, -1) + 'B'); } catch (_) { bad = true; }"
+                "if (!bad) process.exit(2);"
+            )
+            out = subprocess.check_output([node, "-e", probe, str(curve_dir / "curve.js"), vector], text=True)
+            parsed = json.loads(out)
+            self.assertEqual(parsed["name"], "浅烘花香 · 变流渐降")
+            self.assertEqual(parsed["temperatureC"], 93)
+            self.assertEqual(parsed["targetHundredthsGram"], 3800)
+            self.assertEqual(parsed["totalWaterLimitMl"], 100)
+            self.assertEqual(parsed["controlMode"], "flow")
+            self.assertEqual(len(parsed["stages"]), 4)
+            self.assertEqual(parsed["configuration"]["compensationHundredthsGram"], -125)
+
     def test_deployment_scope(self):
         workflow = (ROOT / ".github/workflows/product-pages.yml").read_text()
         self.assertIn("github.ref == 'refs/heads/develop'", workflow)

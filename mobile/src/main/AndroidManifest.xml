@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <queries>
         <intent><action android:name="android.intent.action.INSTALL_PACKAGE" /><data android:mimeType="application/vnd.android.package-archive" /></intent>
@@ -13,7 +15,15 @@
         <activity android:name=".AiKeyActivity" android:exported="false" />
         <activity android:name=".CurveEditorActivity" android:exported="false" />
         <activity android:name=".CurveShareActivity" android:exported="false" />
-        <activity android:name=".CurveImportActivity" android:exported="false" />
+        <activity android:name=".CurveQrScannerActivity" android:exported="false" />
+        <activity android:name=".CurveImportActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="openhoyi" android:host="curve" />
+            </intent-filter>
+        </activity>
         <activity android:name=".CurveImportPreviewActivity" android:exported="false" />
         <activity android:name=".CurveActivity" android:exported="false" android:enableOnBackInvokedCallback="true" />
         <activity android:name=".LegacyCurveActivity" android:exported="false" />
@@ -48,6 +58,10 @@
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
+        </provider>
+        <provider android:name=".CurveShareFileProvider" android:authorities="${applicationId}.curveshare"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/curve_share_paths" />
         </provider>
         <service android:name=".MobileService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="false" />
     </application>
