@@ -29,6 +29,7 @@ internal class SequenceExecutionController(
         POURING,
         RESTING,
         STOPPING,
+        ABORTED_IDLE,
         ENDED_OBSERVED,
         OUTCOME_UNKNOWN,
     }
@@ -66,7 +67,8 @@ internal class SequenceExecutionController(
     private var lastRestPointAtMs: Long = 0L
     private var waitingTemperatureC: Int? = null
     private var steppedBoilerTargetC: Int? = null
-    private var boilerChangeDispatchedForRun: Int = -1
+    private var pendingBoilerTargetC: Int? = null
+    private var boilerChangeScheduledForRun: Int = -1
     var terminalReason: String? = null
         private set
 
@@ -77,6 +79,7 @@ internal class SequenceExecutionController(
         get() = when (phase) {
             Phase.POURING, Phase.RESTING -> ExtractionState.RUNNING
             Phase.STOPPING -> ExtractionState.STOP_REQUESTED
+            Phase.ABORTED_IDLE -> ExtractionState.IDLE
             Phase.ENDED_OBSERVED -> ExtractionState.ENDED_OBSERVED
             Phase.OUTCOME_UNKNOWN -> ExtractionState.OUTCOME_UNKNOWN
         }
@@ -155,9 +158,20 @@ internal class SequenceExecutionController(
         return currentBeverageOrWeightHundredths >= totalTargetHundredthsGram
     }
 
+    /** Pending inter-pour boiler setpoint change waiting for an idle dispatch slot during [Phase.RESTING]. */
+    fun pendingBoilerTemperatureTarget(): Int? = if (phase == Phase.RESTING) pendingBoilerTargetC else null
+
+    /** Records that the pending inter-pour boiler setpoint change was dispatched (or already matched). */
+    fun markBoilerTemperatureDispatched(targetC: Int) {
+        if (pendingBoilerTargetC == targetC) {
+            pendingBoilerTargetC = null
+            steppedBoilerTargetC = targetC
+        }
+    }
+
     /**
      * Called when the underlying single-curve engine transitions while [Phase.POURING] or [Phase.STOPPING].
-     * Returns an optional boiler temperature target (°C) to apply immediately upon entering idle rest.
+     * Returns an optional boiler temperature target (°C) to apply upon entering idle rest.
      */
     fun onUnderlyingState(underlying: ExtractionState, nowMs: Long): Int? {
         when (phase) {
@@ -167,7 +181,23 @@ internal class SequenceExecutionController(
                     terminalReason = "子段状态未知"
                     return null
                 }
-                ExtractionState.ENDED_OBSERVED, ExtractionState.IDLE -> {
+                ExtractionState.IDLE -> {
+                    // Underlying IDLE during POURING means preflight tare or start failed/aborted
+                    // before brewing began — never treat an aborted start as a completed pour!
+                    pendingBoilerTargetC = null
+                    waitingTemperatureC = null
+                    if (currentRunIndex == 0 && lastExtractionFrameAtMs == 0L) {
+                        phase = Phase.ABORTED_IDLE
+                        terminalReason = null
+                    } else {
+                        completedWaterTenthsMl = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceAtMost(65535)
+                        currentSubCurveWaterTenthsMl = 0
+                        phase = Phase.ENDED_OBSERVED
+                        terminalReason = "后续段未启动"
+                    }
+                    return null
+                }
+                ExtractionState.ENDED_OBSERVED -> {
                     completedWaterTenthsMl = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceAtMost(65535)
                     currentSubCurveWaterTenthsMl = 0
                     if (currentRunIndex >= runs.lastIndex) {
@@ -182,9 +212,9 @@ internal class SequenceExecutionController(
                     phase = Phase.RESTING
                     waitingTemperatureC = null
                     val nextRun = runs[currentRunIndex + 1]
-                    if (nextRun.stepBoilerTemperatureTo != null && boilerChangeDispatchedForRun != currentRunIndex + 1) {
-                        boilerChangeDispatchedForRun = currentRunIndex + 1
-                        steppedBoilerTargetC = nextRun.stepBoilerTemperatureTo
+                    if (nextRun.stepBoilerTemperatureTo != null && boilerChangeScheduledForRun != currentRunIndex + 1) {
+                        boilerChangeScheduledForRun = currentRunIndex + 1
+                        pendingBoilerTargetC = nextRun.stepBoilerTemperatureTo
                         return nextRun.stepBoilerTemperatureTo
                     }
                     return null
@@ -195,10 +225,12 @@ internal class SequenceExecutionController(
                 ExtractionState.ENDED_OBSERVED, ExtractionState.IDLE -> {
                     completedWaterTenthsMl = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceAtMost(65535)
                     currentSubCurveWaterTenthsMl = 0
+                    pendingBoilerTargetC = null
                     phase = Phase.ENDED_OBSERVED
                     if (terminalReason == null) terminalReason = StopReason.MANUAL.name
                 }
                 ExtractionState.OUTCOME_UNKNOWN -> {
+                    pendingBoilerTargetC = null
                     phase = Phase.OUTCOME_UNKNOWN
                 }
                 else -> Unit
@@ -267,6 +299,7 @@ internal class SequenceExecutionController(
         currentRunIndex = runIndex
         currentPourStartedAtMs = nowMs
         currentSubCurveWaterTenthsMl = 0
+        pendingBoilerTargetC = null
         waitingTemperatureC = null
         phase = Phase.POURING
     }

@@ -318,4 +318,37 @@ class CurveSequenceTest {
             )
         }
     }
+
+    @Test
+    fun abortedStartOnFirstOrLaterPourHaltsSequenceInsteadOfSkippingAhead() {
+        val doc = sampleAutoPour(pours = 3, waterPerPourMl = 45, everySec = 25, startTempC = 96, laterTempC = 90, changeAtPour = 2)
+        val runs = doc.buildRuns()
+
+        // Case 1: Pour 1 aborts during preflight tare (underlying -> IDLE before any extraction frame)
+        val abortedFirst = SequenceExecutionController(doc, runs, "shot-abort-1", scaleMode = true, totalTargetHundredthsGram = 22500, startedAtMs = 1_000L)
+        assertNull(abortedFirst.onUnderlyingState(ExtractionState.IDLE, nowMs = 3_500L))
+        assertEquals(SequenceExecutionController.Phase.ABORTED_IDLE, abortedFirst.phase)
+        assertEquals(ExtractionState.IDLE, abortedFirst.effectiveExtractionState)
+        assertFalse(abortedFirst.active)
+        assertNull(abortedFirst.terminalReason)
+        assertNull(abortedFirst.pendingBoilerTemperatureTarget())
+
+        // Case 2: Pour 1 completes -> boiler step 90C stays pending until actually dispatched -> Pour 2 aborts -> halts cleanly
+        val abortedSecond = SequenceExecutionController(doc, runs, "shot-abort-2", scaleMode = false, totalTargetHundredthsGram = 0, startedAtMs = 1_000L)
+        val empty = ByteFrame(byteArrayOf())
+        abortedSecond.projectExtractionFrame(ExtractionTelemetry(8, 10, 0, 450, 9600, 40, 65, 0, empty), 11_000L)
+        assertEquals(90, abortedSecond.onUnderlyingState(ExtractionState.ENDED_OBSERVED, 11_000L))
+        assertEquals(90, abortedSecond.pendingBoilerTemperatureTarget())
+        // Simulate temporary busy tick: target stays pending until markBoilerTemperatureDispatched
+        assertEquals(90, abortedSecond.pendingBoilerTemperatureTarget())
+        abortedSecond.markBoilerTemperatureDispatched(90)
+        assertNull(abortedSecond.pendingBoilerTemperatureTarget())
+        assertEquals(90, abortedSecond.liveStatus(12_000L).steppedBoilerTargetC)
+
+        abortedSecond.markNextRunDispatched(1, 26_000L)
+        assertNull(abortedSecond.onUnderlyingState(ExtractionState.IDLE, 27_000L))
+        assertEquals(SequenceExecutionController.Phase.ENDED_OBSERVED, abortedSecond.phase)
+        assertEquals("后续段未启动", abortedSecond.terminalReason)
+        assertFalse(abortedSecond.active)
+    }
 }

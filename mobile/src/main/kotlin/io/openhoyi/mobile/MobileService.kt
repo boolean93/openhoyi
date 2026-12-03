@@ -3357,29 +3357,35 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             { event(ResourceMessage(R.string.service_shot_stop_requested), "shot.manual_stop") })
     }
 
-    private fun applySequenceInterPourTemperature(targetC: Int) {
-        if (targetC !in 75..105) return
+    /** Returns true if the inter-pour setpoint is already matched, dispatched, or must not auto-retry. */
+    private fun applySequenceInterPourTemperature(targetC: Int): Boolean {
+        if (targetC !in 75..105) return true
         val change = MachineSettingChange.BrewTemperature(targetC)
         if (mock != null) {
-            if (mock.shotState != ExtractionState.RUNNING && mock.changeSetting(change) == null) {
+            if (mock.shotState == ExtractionState.RUNNING) return false
+            if (mock.changeSetting(change) == null) {
                 refreshMock(mock, elapsedNow())
+                return true
             }
-            return
+            return false
         }
-        val current = hub ?: return
-        val coffeeAddress = current.coffeeAddress ?: return
-        if (snapshot.coffeeState != DeviceState.READY || snapshot.coffee !is IdleTelemetry) return
-        if (temperatureWrite.busy || ShotGate.active(current.extraction.state)) return
-        val observed = snapshot.settings ?: return
-        if (change.matches(observed)) return
-        changeTemperatureInBackground(current, coffeeAddress, change)
+        val current = hub ?: return true
+        val coffeeAddress = current.coffeeAddress ?: return true
+        // Never automatically replay after an unconfirmed/unknown temperature write.
+        if (temperatureWrite.requiresExplicitRetry) return true
+        if (snapshot.coffeeState != DeviceState.READY || snapshot.coffee !is IdleTelemetry) return false
+        if (temperatureWrite.busy || ShotGate.active(current.extraction.state)) return false
+        val observed = snapshot.settings ?: return false
+        if (change.matches(observed)) return true
+        return changeTemperatureInBackground(current, coffeeAddress, change) == null
     }
 
     private fun advanceSequence(now: Long) {
         val seq = sequenceController?.takeIf { it.active } ?: return
         if (seq.scaleMode && seq.totalTargetHundredthsGram > 0) {
+            // Only use tared/baseline-adjusted beverage weight — never raw untared server+dripper mass.
             val weight = extractionScaleValue(now).confirmedBeverageSample()
-                ?: LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now)?.hundredthsGram
+                ?: series.points.lastOrNull()?.takeIf { it.elapsedMs > 0 }?.beverageHundredthsGram
             if (seq.checkTotalWeightReached(weight)) {
                 val needsStop = seq.requestStop(io.openhoyi.session.StopReason.TARGET_WEIGHT.name)
                 if (needsStop) {
@@ -3400,9 +3406,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val underlying = underlyingShotState
         if (seq.phase == SequenceExecutionController.Phase.POURING ||
             seq.phase == SequenceExecutionController.Phase.STOPPING) {
-            val boilerStep = seq.onUnderlyingState(underlying, now)
-            if (boilerStep != null) applySequenceInterPourTemperature(boilerStep)
-            if (seq.phase == SequenceExecutionController.Phase.ENDED_OBSERVED && mock != null) {
+            seq.onUnderlyingState(underlying, now)
+            if (!seq.active && mock != null) {
                 mock.endSequenceMode()
             }
         }
@@ -3417,6 +3422,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             }
         }
         if (seq.phase == SequenceExecutionController.Phase.RESTING) {
+            seq.pendingBoilerTemperatureTarget()?.let { targetC ->
+                if (applySequenceInterPourTemperature(targetC)) {
+                    seq.markBoilerTemperatureDispatched(targetC)
+                }
+            }
             val studio = snapshot.settings?.let { it.flags and 0x04 != 0 } == true
             when (val action = seq.evaluateRestTick(
                 nowMs = now,
@@ -3459,7 +3469,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (!current.yieldSettingsReadbackForStart()) return // Try again on the next 100ms watch tick.
         val library = controlledCurveLibrary()
         val started = current.extraction.start(parameters, 0, 0, suppressAutomaticTare = true) {
-            sequenceController === seq && seq.phase == SequenceExecutionController.Phase.RESTING &&
+            sequenceController === seq &&
+                ((seq.phase == SequenceExecutionController.Phase.RESTING && seq.currentRunIndex == run.index - 1) ||
+                    (seq.phase == SequenceExecutionController.Phase.POURING && seq.currentRunIndex == run.index)) &&
                 shotRecovery.owns(owner.shot) && holdsMachineWriter() &&
                 hub === current && snapshot.coffeeState == DeviceState.READY && !manualShotActive &&
                 library.permitsCustomStart(seq.document.id, parameters) &&
