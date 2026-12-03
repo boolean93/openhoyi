@@ -9,13 +9,9 @@
     <string name="curve_share_card_temp">Water Temp</string>
     <string name="curve_share_card_weight">Target Weight</string>
     <string name="curve_share_card_water_limit">Water Limit</string>
-    <string name="curve_share_card_water_auto">Auto %1$s ml</string>
     <string name="curve_share_card_chart_title">Stage Targets</string>
     <string name="curve_share_card_legend_pressure">Pressure bar</string>
     <string name="curve_share_card_legend_flow">Flow ml/s</string>
-    <string name="curve_share_card_stage_heading">Stage</string>
-    <string name="curve_share_card_target_heading">Target</string>
-    <string name="curve_share_card_water_heading">Water / Time</string>
     <string name="curve_share_card_stage_label">Stage %1$d</string>
     <string name="curve_share_card_meta_stages">%1$d stages</string>
     <string name="curve_share_card_meta_preinfusion">Preinfusion %1$ds</string>
@@ -31,6 +27,9 @@
     <string name="curve_import_qr_not_found">No valid OpenHOYI curve QR code was found in that image.</string>
     <string name="curve_import_qr_unrecognized">This QR code is not a valid OpenHOYI curve share code.</string>
     <string name="curve_import_qr_reading">Reading QR code…</string>
+    <string name="curve_import_version_too_new_title">Update OpenHOYI</string>
+    <string name="curve_import_version_too_new_body">This curve uses a newer share format (v%1$d), while this app supports up to v%2$d. Update OpenHOYI to the latest version and try again.</string>
+    <string name="curve_import_check_updates">Check Updates in Settings</string>
     <string name="curve_scanner_title">Scan Curve QR</string>
     <string name="curve_scanner_hint">Align the recipe card QR code inside the frame</string>
     <string name="curve_scanner_permission_needed">Camera permission is needed to scan, or pick a recipe card image from your gallery.</string>

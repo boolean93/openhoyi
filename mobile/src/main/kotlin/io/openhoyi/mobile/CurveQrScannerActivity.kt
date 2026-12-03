@@ -187,6 +187,11 @@ class CurveQrScannerActivity : ThemedActivity() {
                                 runOnUiThread { deliverResult(outcome.rawLink) }
                             }
                         }
+                        is QrCurveDecodeOutcome.UnsupportedVersion -> {
+                            if (delivered.compareAndSet(false, true)) {
+                                runOnUiThread { deliverResult(outcome.rawLink) }
+                            }
+                        }
                         is QrCurveDecodeOutcome.NonCurveQrFound -> {
                             val now = System.currentTimeMillis()
                             if (now - lastNoticeMs > 1800L) {
@@ -271,6 +276,7 @@ class CurveQrScannerActivity : ThemedActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 when (outcome) {
                     is QrCurveDecodeOutcome.CurveFound -> deliverResult(outcome.rawLink)
+                    is QrCurveDecodeOutcome.UnsupportedVersion -> deliverResult(outcome.rawLink)
                     is QrCurveDecodeOutcome.NonCurveQrFound -> statusHint.setText(R.string.curve_import_qr_unrecognized)
                     QrCurveDecodeOutcome.NoQrFound -> statusHint.setText(R.string.curve_import_qr_not_found)
                 }

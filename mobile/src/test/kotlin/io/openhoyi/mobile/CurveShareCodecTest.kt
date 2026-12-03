@@ -136,4 +136,37 @@ class CurveShareCodecTest {
             expectedPayload,
         )
     }
+
+    @Test fun detectsFutureProtocolVersionOnlyWhenChecksumMatches() {
+        fun frame(version: Int, body: ByteArray, corruptCrc: Boolean = false): String {
+            val raw = ByteArray(1 + body.size + 2)
+            raw[0] = version.toByte()
+            body.copyInto(raw, destinationOffset = 1)
+            val crc = CurveShareCodec.crc16(raw, 1 + body.size) xor (if (corruptCrc) 0x00FF else 0)
+            raw[1 + body.size] = ((crc ushr 8) and 0xFF).toByte()
+            raw[2 + body.size] = (crc and 0xFF).toByte()
+            return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw)
+        }
+
+        val futureV2 = frame(version = 2, body = byteArrayOf(0x01, 0x02, 0x03))
+        for (input in listOf(
+            CurveShareCodec.PAGES_BASE_URL + futureV2,
+            CurveShareCodec.DEEP_LINK_PREFIX + futureV2,
+        )) {
+            val error = runCatching { CurveShareCodec.decodeImportInput(input) }.exceptionOrNull()
+            assertTrue("Expected UnsupportedCurveShareVersionException for $input, got $error",
+                error is UnsupportedCurveShareVersionException)
+            val versionError = error as UnsupportedCurveShareVersionException
+            assertEquals(2, versionError.foundVersion)
+            assertEquals(CurveShareCodec.MAX_SUPPORTED_VERSION, versionError.maxSupportedVersion)
+        }
+
+        val corruptedV2 = frame(version = 2, body = byteArrayOf(0x01, 0x02, 0x03), corruptCrc = true)
+        val corruptedError = runCatching { CurveShareCodec.decodePayload(corruptedV2) }.exceptionOrNull()
+        assertTrue(corruptedError is IllegalArgumentException && corruptedError !is UnsupportedCurveShareVersionException)
+
+        val zeroVersion = frame(version = 0, body = byteArrayOf(0x01, 0x02, 0x03))
+        val zeroError = runCatching { CurveShareCodec.decodePayload(zeroVersion) }.exceptionOrNull()
+        assertTrue(zeroError is IllegalArgumentException && zeroError !is UnsupportedCurveShareVersionException)
+    }
 }

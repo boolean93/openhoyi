@@ -220,23 +220,35 @@ class CurveImportActivity : ThemedActivity() {
         if (incoming?.action != Intent.ACTION_VIEW) return
         val raw = incoming.dataString?.trim().orEmpty()
         if (raw.isEmpty()) return
-        val decoded = runCatching { CurveShareCodec.decodeImportInput(raw) }.getOrNull()
+        val attempt = runCatching { CurveShareCodec.decodeImportInput(raw) }
+        val decoded = attempt.getOrNull()
         if (decoded != null) {
             startActivity(Intent(this, CurveImportPreviewActivity::class.java)
                 .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encode()))
             finish()
         } else {
             text.setText(raw)
-            error.setText(R.string.profiles_import_invalid)
+            val err = attempt.exceptionOrNull()
+            if (err is UnsupportedCurveShareVersionException) {
+                showUnsupportedVersionNotice(err)
+            } else {
+                error.setText(R.string.profiles_import_invalid)
+            }
         }
     }
 
     private fun preview(value: String) {
-        val decoded = runCatching { CurveShareCodec.decodeImportInput(value) }.getOrNull()
+        val attempt = runCatching { CurveShareCodec.decodeImportInput(value) }
+        val decoded = attempt.getOrNull()
         if (decoded != null) {
             error.text = ""
             startActivity(Intent(this, CurveImportPreviewActivity::class.java)
                 .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encode()))
+            return
+        }
+        val err = attempt.exceptionOrNull()
+        if (err is UnsupportedCurveShareVersionException) {
+            showUnsupportedVersionNotice(err)
             return
         }
         val validSequence = runCatching { CurveSequenceDocument.decode(value) }.isSuccess
@@ -244,6 +256,20 @@ class CurveImportActivity : ThemedActivity() {
         error.text = ""
         startActivity(Intent(this, CurveImportPreviewActivity::class.java)
             .putExtra(CurveImportPreviewActivity.DOCUMENT, value))
+    }
+
+    private fun showUnsupportedVersionNotice(err: UnsupportedCurveShareVersionException) {
+        val message = getString(R.string.curve_import_version_too_new_body, err.foundVersion, err.maxSupportedVersion)
+        error.text = message
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.curve_import_version_too_new_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.curve_import_check_updates) { _, _ ->
+                startActivity(Intent(this, AppSettingsActivity::class.java))
+            }
+            .setNegativeButton(android.R.string.ok, null)
+            .create()
+        beanShowDialog(dialog)
     }
     @Deprecated("Platform activity results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -268,6 +294,12 @@ class CurveImportActivity : ThemedActivity() {
                             is QrCurveDecodeOutcome.CurveFound -> {
                                 text.setText(outcome.rawLink)
                                 preview(outcome.rawLink)
+                            }
+                            is QrCurveDecodeOutcome.UnsupportedVersion -> {
+                                text.setText(outcome.rawLink)
+                                showUnsupportedVersionNotice(
+                                    UnsupportedCurveShareVersionException(outcome.foundVersion, outcome.maxSupportedVersion),
+                                )
                             }
                             is QrCurveDecodeOutcome.NonCurveQrFound -> error.setText(R.string.curve_import_qr_unrecognized)
                             QrCurveDecodeOutcome.NoQrFound -> error.setText(R.string.curve_import_qr_not_found)

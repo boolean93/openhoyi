@@ -8,7 +8,24 @@ import java.util.Base64
 import java.util.UUID
 
 /**
+ * Thrown when a valid OpenHOYI curve share payload carries a newer protocol version
+ * than this build supports, so callers can prompt the user to update OpenHOYI.
+ */
+internal class UnsupportedCurveShareVersionException(
+    val foundVersion: Int,
+    val maxSupportedVersion: Int = CurveShareCodec.MAX_SUPPORTED_VERSION,
+) : IllegalArgumentException(
+    "Unsupported curve share protocol version: v$foundVersion (max supported: v$maxSupportedVersion)",
+)
+
+/**
  * Lossless compact binary codec + share URL parser for [CustomCurveDocument].
+ *
+ * Permanent framing invariant (v1 and all future versions):
+ * - byte[0]: protocol version (1..255; v1 = 0x01). Any incompatible format bump increments this byte.
+ * - last 2 bytes: big-endian CRC-16/CCITT-FALSE over all preceding bytes.
+ *   Older clients verify CRC-16 before checking byte[0] so genuine future versions reliably
+ *   trigger an upgrade notice while corrupted/random payloads still report invalid format.
  *
  * Wire format v1 (big-endian, before Base64URL-without-padding):
  * - byte[0]: version = 0x01
@@ -35,6 +52,7 @@ import java.util.UUID
  */
 internal object CurveShareCodec {
     private const val VERSION_V1 = 0x01
+    const val MAX_SUPPORTED_VERSION = VERSION_V1
     private const val MAX_PAYLOAD_CHARS = 1024
     private const val MAX_NAME_BYTES = 300
 
@@ -118,7 +136,7 @@ internal object CurveShareCodec {
         require(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) == trimmed) {
             "Non-canonical base64url payload"
         }
-        require(bytes.size >= 12) { "Curve payload truncated" }
+        require(bytes.size >= 4) { "Curve payload truncated" }
         val expectedCrc = readU16(bytes, bytes.size - 2)
         val actualCrc = crc16(bytes, bytes.size - 2)
         require(expectedCrc == actualCrc) { "Curve payload checksum mismatch" }
@@ -137,7 +155,11 @@ internal object CurveShareCodec {
         }
 
         val version = nextU8()
+        if (version > VERSION_V1) {
+            throw UnsupportedCurveShareVersionException(foundVersion = version, maxSupportedVersion = VERSION_V1)
+        }
         require(version == VERSION_V1) { "Unsupported curve share version: $version" }
+        require(bytes.size >= 12) { "Curve payload truncated" }
         val flags1 = nextU8()
         val schema = flags1 and 0x03
         require(schema in 1..3) { "Unsupported curve schema: $schema" }

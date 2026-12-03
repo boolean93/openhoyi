@@ -520,12 +520,13 @@ class ProductPagesTest(unittest.TestCase):
         self.assertIn("[hidden] { display: none !important; }", css)
         self.assertNotIn("innerHTML", js)
         self.assertNotIn("releases/latest", html + js)
-        self.assertIn("AbortController", js)
-        self.assertIn("fetch('../updates/dev.json'", js)
+        self.assertIn('href="../#download"', html)
+        self.assertIn('src="../assets/brand/icon-release-256.png"', html)
         self.assertIn("openhoyi://curve#", js)
         self.assertIn("MicroMessenger", js)
+        self.assertIn("UNSUPPORTED_VERSION", js)
         self.assertIn("配方数据仅存本地链接片段（#），不会上传到任何服务器", html)
-        # Cross-platform binary golden vector check against Kotlin CurveShareCodecTest.
+        # Cross-platform binary golden vector + future protocol version check against Kotlin CurveShareCodecTest.
         import shutil, subprocess
         node = shutil.which("node")
         if node:
@@ -537,6 +538,18 @@ class ProductPagesTest(unittest.TestCase):
                 "let bad = false;"
                 "try { c.decodePayload(process.argv[2].slice(0, -1) + 'B'); } catch (_) { bad = true; }"
                 "if (!bad) process.exit(2);"
+                "const v2 = new Uint8Array([2, 1, 2, 3, 0, 0]);"
+                "const crc = c.crc16(v2, 4);"
+                "v2[4] = (crc >> 8) & 0xff; v2[5] = crc & 0xff;"
+                "const b64 = Buffer.from(v2).toString('base64').replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');"
+                "let vErr = null;"
+                "try { c.decodePayload(b64); } catch (e) { vErr = e; }"
+                "if (!vErr || vErr.code !== 'UNSUPPORTED_VERSION' || vErr.foundVersion !== 2) process.exit(3);"
+                "v2[5] ^= 0xff;"
+                "const badV2 = Buffer.from(v2).toString('base64').replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');"
+                "let badErr = null;"
+                "try { c.decodePayload(badV2); } catch (e) { badErr = e; }"
+                "if (!badErr || badErr.code === 'UNSUPPORTED_VERSION') process.exit(4);"
             )
             out = subprocess.check_output([node, "-e", probe, str(curve_dir / "curve.js"), vector], text=True)
             parsed = json.loads(out)
