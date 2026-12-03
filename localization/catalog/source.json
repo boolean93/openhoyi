@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "9ca9e1dfb780a09fe0c14f2382481f043eb18daedf4af833a4e796e378f6e974",
+  "sha256": "f106379f90eb2ef2b0ac5404aeabc3e957efa7c8c63967b9e193d3f0fdc5f802",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
