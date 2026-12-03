@@ -11,7 +11,7 @@ class LanguageCatalogTest {
         val directory = File("../localization/catalog")
         val source = JSONObject(File(directory,"source.json").readText()).getJSONObject("strings")
         val keys = source.keys().asSequence().toSet()
-        assertEquals(1221,keys.size)
+        assertEquals(1225,keys.size)
         assertFalse(keys.contains("feedback_replay"))
         assertEquals(setOf("extraction_shortcuts", "extraction_shortcuts_empty",
             "extraction_shortcuts_unavailable_name", "extraction_shortcuts_choice", "extraction_shortcuts_busy"),

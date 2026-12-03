@@ -13,6 +13,7 @@ internal object CurveSequenceCatalog {
         val shortLabelRes: Int,
         val config: CurveSequenceDocument.AutoPourConfig,
         val targetHundredthsGram: Int = 0,
+        val preparationNoteRes: Int? = null,
     ) {
         LIGHT_FIVE(
             id = "seq-preset-light-five-pour",
@@ -47,6 +48,24 @@ internal object CurveSequenceCatalog {
                 changeAtPour = 3,
                 doseTenthsGram = 150,
             ),
+        ),
+        KASUYA_TEN_POUR(
+            id = "seq-preset-kasuya-ten-pour",
+            nameRes = R.string.sequence_preset_kasuya_ten_name,
+            shortLabelRes = R.string.sequence_preset_kasuya_ten_short,
+            config = CurveSequenceDocument.AutoPourConfig(
+                pours = 10,
+                waterPerPourMl = 30,
+                firstPourMl = null,
+                flowTenthsMlPerSecond = 50,
+                cycleEverySeconds = 15,
+                firstCycleSeconds = 30,
+                startTemperatureC = 95,
+                laterTemperatureC = null,
+                changeAtPour = 3,
+                doseTenthsGram = 200,
+            ),
+            preparationNoteRes = R.string.sequence_preset_kasuya_ten_note,
         ),
         DARK_GENTLE(
             id = "seq-preset-dark-four-pour",
@@ -90,6 +109,13 @@ internal object CurveSequenceCatalog {
             mode = CurveSequenceDocument.Mode.AUTO_POUR,
             autoPour = config,
         ).also { it.validate() }
+    }
+
+    fun preparationNoteRes(doc: CurveSequenceDocument): Int? {
+        val byId = Preset.entries.firstOrNull { it.id == doc.id }?.preparationNoteRes
+        if (byId != null) return byId
+        val auto = doc.autoPour ?: return null
+        return Preset.entries.firstOrNull { it.config == auto }?.preparationNoteRes
     }
 
     fun builtInItems(context: Context): List<CurveLibraryItem> = Preset.entries.map { preset ->

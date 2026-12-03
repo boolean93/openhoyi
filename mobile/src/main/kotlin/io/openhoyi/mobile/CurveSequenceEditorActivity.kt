@@ -702,7 +702,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             tag = "product/sequence-editor/add-step"
             minimumHeight = style.dp(48)
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(8) }
-            isEnabled = groupSteps.size < 8 && currentTotalExpandedRuns() < 20
+            isEnabled = groupSteps.size < CurveSequenceDocument.MAX_GROUP_STEPS && currentTotalExpandedRuns() < 20
         }
         parent.addView(headerRow, LinearLayout.LayoutParams(-1, -2))
 
@@ -1002,7 +1002,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             sorted.map { it.label },
         ) { which ->
             val chosen = sorted.getOrNull(which) ?: return@choices
-            if (groupSteps.size >= 8 || currentTotalExpandedRuns() + groupRepeatCount > 20) return@choices
+            if (groupSteps.size >= CurveSequenceDocument.MAX_GROUP_STEPS || currentTotalExpandedRuns() + groupRepeatCount > 20) return@choices
             groupSteps += CurveSequenceDocument.GroupStep(
                 sourceCurveId = chosen.sourceId,
                 stepName = chosen.stepName,
