@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="coffee_guide_home_title">Coffee machine not connected · 3-step setup</string>
+    <string name="coffee_guide_home_subtitle">Power on the machine and close the official app or disconnect other devices first</string>
+    <string name="coffee_guide_home_connect">Connect now</string>
+    <string name="coffee_guide_home_help">Guide</string>
+
+    <string name="coffee_guide_wizard_title">Connect coffee machine</string>
+    <string name="coffee_guide_step_prepare">1 Prepare</string>
+    <string name="coffee_guide_step_scan">2 Select</string>
+    <string name="coffee_guide_step_password">3 Password</string>
+
+    <string name="coffee_guide_prepare_title">Complete Bluetooth setup first</string>
+    <string name="coffee_guide_prepare_permissions_body">Nearby devices / Bluetooth permission is required to scan and connect to your coffee machine.</string>
+    <string name="coffee_guide_prepare_permissions_denied_body">Bluetooth permission was denied. Open App Settings to enable Nearby devices / Location permission, then return.</string>
+    <string name="coffee_guide_prepare_location_body">This Android version requires system Location to be enabled for Bluetooth LE scanning.</string>
+    <string name="coffee_guide_prepare_bluetooth_body">Bluetooth is turned off. Turn on Bluetooth to search for your coffee machine.</string>
+    <string name="coffee_guide_prepare_unsupported_body">This device does not support Bluetooth.</string>
+    <string name="coffee_guide_action_grant_permissions">Grant permission</string>
+    <string name="coffee_guide_action_open_app_settings">Open app settings</string>
+    <string name="coffee_guide_action_open_location">Turn on Location</string>
+    <string name="coffee_guide_action_enable_bluetooth">Turn on Bluetooth</string>
+    <string name="coffee_guide_bluetooth_required">Turn on Bluetooth before scanning</string>
+
+    <string name="coffee_guide_scanning">Searching for nearby HOYI coffee machines…</string>
+    <string name="coffee_guide_scan_empty">No nearby HOYI coffee machine found</string>
+    <string name="coffee_guide_scan_found">Found %1$d nearby coffee machine(s). Choose one to connect</string>
+    <string name="coffee_guide_scan_again">Scan again</string>
+    <string name="coffee_guide_candidate_first_hint">ID %1$s · 6-digit password required on first connection</string>
+    <string name="coffee_guide_candidate_saved_hint">ID %1$s · Password saved, tap to connect</string>
+    <string name="coffee_guide_connect_this">Connect</string>
+    <string name="coffee_guide_back_to_scan">Back to list</string>
+    <string name="coffee_guide_change_device">Choose another device</string>
+
+    <string name="coffee_guide_troubleshoot_title">Can\'t find your machine? Check these 3 items</string>
+    <string name="coffee_guide_troubleshoot_item1_title">1. Close the official app</string>
+    <string name="coffee_guide_troubleshoot_item1_body">The machine accepts only one Bluetooth connection at a time. Close the official app or disconnect other phones first.</string>
+    <string name="coffee_guide_troubleshoot_item2_title">2. Power on and stay close</string>
+    <string name="coffee_guide_troubleshoot_item2_body">Make sure the machine is powered on and within 3 meters. Wait a few seconds after power-on and scan again.</string>
+    <string name="coffee_guide_troubleshoot_item3_title">3. Check Bluetooth &amp; Location</string>
+    <string name="coffee_guide_troubleshoot_item3_body">Ensure Bluetooth is on and Nearby devices permission is granted. Android 11 and below also require Location.</string>
+    <string name="coffee_guide_view_help">Troubleshooting</string>
+
+    <string name="coffee_guide_password_heading">Where to find the password?</string>
+    <string name="coffee_guide_password_detail">• Factory default password is 123456.\n• If you changed it in the official app, enter your updated 6-digit password.\n• Once connected, it is saved encrypted on this device for future auto-reconnect.</string>
+    <string name="coffee_guide_password_submit">Verify &amp; connect</string>
+    <string name="coffee_guide_password_reenter">Re-enter password</string>
+    <string name="coffee_guide_password_reenter_short">Password</string>
+    <string name="coffee_guide_connect_coffee">Connect machine</string>
+
+    <string name="coffee_guide_connecting_title">Connecting to coffee machine…</string>
+    <string name="coffee_guide_connecting_body">Establishing Bluetooth link and synchronizing machine state. Keep your device nearby.</string>
+    <string name="coffee_guide_auth_failed_title">Connection incomplete · Auth failed</string>
+    <string name="coffee_guide_auth_failed_body">The machine rejected or interrupted authentication:\n1. Verify the 6-digit password (default 123456, or the one set in the official app);\n2. Make sure the official app or another device is not reconnecting in the background.</string>
+    <string name="coffee_guide_connect_failed_title">Could not connect to coffee machine</string>
+    <string name="coffee_guide_connect_failed_body">Bluetooth connection timed out or dropped. Check power and ensure no other app is connected, then try again.</string>
+    <string name="coffee_guide_connected_title">Coffee machine connected</string>
+    <string name="coffee_guide_connected_body">Ready to use. Return to Home to view boiler temperatures and start brewing.</string>
+    <string name="coffee_guide_done">Start using</string>
+
+    <string name="coffee_guide_help_title">Coffee Machine Connection Help</string>
+    <string name="coffee_guide_help_body">1. Why doesn\'t my HOYI machine appear in scan?\nThe machine only allows one Bluetooth connection at a time. If the official HOYI app or another phone/tablet is connected, it will stop advertising. Force-close the official app or disconnect other devices, then tap Scan again.\n\n2. What is the 6-digit device password?\nThe factory default is 123456. If you changed it in the official app, enter the updated 6 digits. After your first successful connection, it is stored encrypted locally.\n\n3. Why are Nearby devices or Location required?\nAndroid 12+ requires Nearby devices permission for Bluetooth scanning and connection. Android 11 and below require system Location and Location permission for BLE scanning. Your location is never uploaded.\n\n4. How do I reconnect after sleep?\nThe machine disconnects Bluetooth while asleep. Wake it using the physical lever, then tap Retry in the sidebar or Device connection.</string>
+    <string name="coffee_guide_quick_fix_hint">Quick fixes when permissions or switches are off:</string>
+    <string name="coffee_guide_password_dialog_message">Enter the 6-digit device password (factory default: 123456; if changed in the official app, enter your updated password). After connecting, it is encrypted and saved locally.</string>
+    <string name="coffee_guide_extraction_connect_devices">Connect devices</string>
+    <string name="coffee_guide_extraction_connect_both">Open Device Connection for machine and scale</string>
+    <string name="coffee_guide_extraction_connect_coffee">Connect coffee machine</string>
+    <string name="coffee_guide_extraction_connect_scale">Open Device Connection for scale</string>
+</resources>

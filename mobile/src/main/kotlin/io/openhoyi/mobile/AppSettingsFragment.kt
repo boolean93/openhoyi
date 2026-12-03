@@ -55,7 +55,7 @@ class AppSettingsFragment : Fragment() {
         if (result.resultCode == android.app.Activity.RESULT_OK) {
             if(BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)manualBleScanAgain() else deviceControls?.resumeScan()
         }
-        else deviceControls?.error(getString(R.string.home_permission_required))
+        else deviceControls?.error(getString(R.string.coffee_guide_bluetooth_required))
     }
     private fun manualBleScanAgain() {
         context?.let { android.widget.Toast.makeText(it,R.string.manual_real_ble_scan_again,android.widget.Toast.LENGTH_SHORT).show() }

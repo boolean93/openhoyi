@@ -195,7 +195,8 @@ internal class TaskShellStatusView(
         val iconActions = listOf(R.string.task_shell_action_disconnect, R.string.task_shell_action_retry,
             R.string.task_shell_action_connect, R.string.task_shell_action_select, R.string.coffee_connection_retry)
         val plainActions = listOf(R.string.task_shell_action_connecting, R.string.task_shell_action_sleep,
-            R.string.task_shell_machine_asleep, R.string.task_shell_sleep_wake)
+            R.string.task_shell_machine_asleep, R.string.task_shell_sleep_wake,
+            R.string.coffee_guide_password_reenter_short)
         val widest = maxOf(iconActions.maxOf { paint.measureText(host.getString(it)) + style.dp(28) },
             plainActions.maxOf { paint.measureText(host.getString(it)) })
         // Status padding 16 + action margins 8 + action padding 8. No change to 48dp targets.
@@ -336,11 +337,23 @@ internal class TaskShellStatusView(
         coffeeHint.visibility=if(hint==null)View.GONE else View.VISIBLE
         if(hint!=null)coffeeHint.text=host.getString(hint)
         coffeeRetry.visibility=if(snapshot.coffeeState==DeviceState.READY)View.GONE else View.VISIBLE
-        val coffeeConnecting=TaskShellDeviceStatus.connecting(snapshot.coffeeState)
-        val coffeeAction=host.getString(if(coffeeConnecting)R.string.task_shell_action_connecting else R.string.coffee_connection_retry)
+        val coffeeActionKind = CoffeeConnectionGuidance.actionKind(
+            state = snapshot.coffeeState,
+            failure = snapshot.coffeeFailure,
+            hasRememberedCoffee = host.hasRememberedCoffee(),
+        )
+        val coffeeAction = host.getString(when (coffeeActionKind) {
+            CoffeeConnectionGuidance.CoffeeActionKind.CONNECTING -> R.string.task_shell_action_connecting
+            CoffeeConnectionGuidance.CoffeeActionKind.REENTER_PASSWORD -> R.string.coffee_guide_password_reenter_short
+            CoffeeConnectionGuidance.CoffeeActionKind.CONNECT -> R.string.task_shell_action_connect
+            CoffeeConnectionGuidance.CoffeeActionKind.RETRY -> R.string.coffee_connection_retry
+        })
         coffeeRetry.label(coffeeAction)
-        if(snapshot.coffeeState!=DeviceState.READY && !coffeeConnecting)icon(coffeeRetry,"retry")
-        else clearRetryIcon(coffeeRetry)
+        if (snapshot.coffeeState != DeviceState.READY &&
+            coffeeActionKind in setOf(CoffeeConnectionGuidance.CoffeeActionKind.CONNECT,
+                CoffeeConnectionGuidance.CoffeeActionKind.RETRY)) {
+            icon(coffeeRetry, if (coffeeActionKind == CoffeeConnectionGuidance.CoffeeActionKind.CONNECT) "new" else "retry")
+        } else clearRetryIcon(coffeeRetry)
         coffeeRetry.isEnabled=TaskShellDeviceStatus.canReconnect(snapshot.coffeeState,active)
         coffeeRetry.describe(coffeeName.text.toString()+" · "+status+" · "+coffeeAction)
         val asleep = statusId in setOf(R.string.task_shell_machine_asleep,R.string.sleep_status_last_confirmed)
