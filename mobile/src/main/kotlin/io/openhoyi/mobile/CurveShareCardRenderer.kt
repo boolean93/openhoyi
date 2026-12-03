@@ -59,7 +59,6 @@ internal object CurveShareCardRenderer {
     private const val NOTCH_RADIUS = 22f
 
     private const val COLOR_CANVAS = 0xFFEAECEF.toInt()
-    private const val COLOR_DOT = 0x240B0C0E
     private const val COLOR_SURFACE = 0xFFFFFFFF.toInt()
     private const val COLOR_FOOTER = 0xFFF5F6F8.toInt()
     private const val COLOR_HERO_TOP = 0xFF13151A.toInt()
@@ -146,9 +145,8 @@ internal object CurveShareCardRenderer {
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
-        // 0. Outer canvas with subtle engineering dot-matrix texture
+        // 0. Clean solid matte outer canvas
         canvas.drawColor(COLOR_CANVAS)
-        drawDotMatrix(canvas, WIDTH.toFloat(), totalHeight.toFloat(), fillPaint)
 
         // Subtle soft layered drop shadow under the ticket
         val ticketRect = RectF(ticketLeft, OUTER_PAD, ticketRight, OUTER_PAD + ticketHeight)
@@ -256,21 +254,6 @@ internal object CurveShareCardRenderer {
         return file
     }
 
-    private fun drawDotMatrix(canvas: Canvas, width: Float, height: Float, fill: Paint) {
-        fill.color = COLOR_DOT
-        val step = 30f
-        val radius = 2.2f
-        var cy = step / 2f
-        while (cy < height) {
-            var cx = step / 2f
-            while (cx < width) {
-                canvas.drawCircle(cx, cy, radius, fill)
-                cx += step
-            }
-            cy += step
-        }
-    }
-
     private fun loadWordmarkBitmap(context: Context): Bitmap? = runCatching {
         BitmapFactory.decodeResource(context.resources, R.mipmap.ic_mobile_foreground)
     }.getOrNull()
@@ -300,7 +283,8 @@ internal object CurveShareCardRenderer {
         canvas.save()
         canvas.clipRect(rect)
 
-        // Base matte black gradient
+        // Base matte black gradient (reset alpha to 255 so prior translucent shadow fills don't attenuate shaders)
+        fill.color = Color.WHITE
         fill.shader = LinearGradient(
             rect.left, rect.top, rect.right, rect.bottom,
             COLOR_HERO_TOP, COLOR_HERO_BOTTOM, Shader.TileMode.CLAMP,
@@ -308,6 +292,7 @@ internal object CurveShareCardRenderer {
         canvas.drawRect(rect, fill)
 
         // Soft top-right radial sheen
+        fill.color = Color.WHITE
         fill.shader = RadialGradient(
             rect.right - rect.width() * 0.12f,
             rect.top + rect.height() * 0.12f,
@@ -328,12 +313,13 @@ internal object CurveShareCardRenderer {
             val ghostTop = rect.top + (rect.height() - ghostHeight) * 0.50f
             val dst = RectF(ghostRight - ghostWidth, ghostTop, ghostRight, ghostTop + ghostHeight)
             val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                alpha = 32
+                alpha = 34
                 colorFilter = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
             }
             canvas.drawBitmap(wordmark, src, dst, ghostPaint)
 
             // Smooth horizontal fade so left-hand title & KPIs keep maximum contrast
+            fill.color = Color.WHITE
             fill.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.top,
                 intArrayOf(0xD8090A0C.toInt(), 0x38090A0C, 0x00090A0C),
@@ -624,6 +610,7 @@ internal object CurveShareCardRenderer {
             if (stage.unit != CurveStageParameters.Unit.PRESSURE_BAR) flowOrdinal++
 
             // Vertical soft gradient wash beneath the step
+            fill.color = Color.WHITE
             fill.shader = LinearGradient(
                 0f, yVal, 0f, bottom,
                 (color and 0x00FFFFFF) or 0x2C000000,
@@ -686,7 +673,7 @@ internal object CurveShareCardRenderer {
             val ghostH = ghostW / LOGO_ASPECT
             val dst = RectF(rect.left - 12f, rect.bottom - ghostH * 0.72f, rect.left - 12f + ghostW, rect.bottom + ghostH * 0.28f)
             val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                alpha = 11
+                alpha = 8
                 colorFilter = PorterDuffColorFilter(COLOR_INK, PorterDuff.Mode.SRC_IN)
             }
             canvas.drawBitmap(wordmark, src, dst, ghostPaint)
