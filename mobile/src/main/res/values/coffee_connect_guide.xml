@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="coffee_guide_home_title">尚未连接咖啡机 · 3 步快速配对</string>
+    <string name="coffee_guide_home_subtitle">请先给咖啡机通电，并关闭官方 App 或断开其他设备的蓝牙连接</string>
+    <string name="coffee_guide_home_connect">立即连接</string>
+    <string name="coffee_guide_home_help">连接说明</string>
+
+    <string name="coffee_guide_wizard_title">连接咖啡机</string>
+    <string name="coffee_guide_step_prepare">1 准备</string>
+    <string name="coffee_guide_step_scan">2 选设备</string>
+    <string name="coffee_guide_step_password">3 输密码</string>
+
+    <string name="coffee_guide_prepare_title">请先完成蓝牙连接准备</string>
+    <string name="coffee_guide_prepare_permissions_body">搜索和连接附近咖啡机需要授权“附近设备 / 蓝牙”权限。</string>
+    <string name="coffee_guide_prepare_permissions_denied_body">蓝牙权限已被系统关闭，请前往系统应用权限页开启“附近设备 / 位置”权限后返回。</string>
+    <string name="coffee_guide_prepare_location_body">当前 Android 版本需要开启系统定位开关才能扫描低功耗蓝牙设备。</string>
+    <string name="coffee_guide_prepare_bluetooth_body">蓝牙尚未开启，请先打开手机或平板的蓝牙开关。</string>
+    <string name="coffee_guide_prepare_unsupported_body">当前设备不支持蓝牙，无法连接咖啡机。</string>
+    <string name="coffee_guide_action_grant_permissions">授予蓝牙权限</string>
+    <string name="coffee_guide_action_open_app_settings">去系统设置授权</string>
+    <string name="coffee_guide_action_open_location">去开启定位</string>
+    <string name="coffee_guide_action_enable_bluetooth">去开启蓝牙</string>
+    <string name="coffee_guide_bluetooth_required">请先开启蓝牙后再扫描设备</string>
+
+    <string name="coffee_guide_scanning">正在搜索附近 HOYI 咖啡机…</string>
+    <string name="coffee_guide_scan_empty">未发现附近的 HOYI 咖啡机</string>
+    <string name="coffee_guide_scan_found">发现 %1$d 台附近咖啡机，请选择要连接的设备</string>
+    <string name="coffee_guide_scan_again">重新扫描</string>
+    <string name="coffee_guide_candidate_first_hint">尾号 %1$s · 首次连接需输入 6 位密码</string>
+    <string name="coffee_guide_candidate_saved_hint">尾号 %1$s · 已保存密码，点击直接连接</string>
+    <string name="coffee_guide_connect_this">连接此设备</string>
+    <string name="coffee_guide_back_to_scan">返回列表</string>
+    <string name="coffee_guide_change_device">更换其他设备</string>
+
+    <string name="coffee_guide_troubleshoot_title">扫不到咖啡机？请先检查以下 3 项</string>
+    <string name="coffee_guide_troubleshoot_item1_title">1. 先断开官方 App</string>
+    <string name="coffee_guide_troubleshoot_item1_body">咖啡机同时仅允许 1 台设备连接，请彻底关闭官方 App 或断开其他手机的蓝牙连接。</string>
+    <string name="coffee_guide_troubleshoot_item2_title">2. 确认通电并靠近</string>
+    <string name="coffee_guide_troubleshoot_item2_body">确认咖啡机已开机且距离平板或手机 3 米内；刚通电请稍候几秒再重扫。</string>
+    <string name="coffee_guide_troubleshoot_item3_title">3. 检查蓝牙与定位</string>
+    <string name="coffee_guide_troubleshoot_item3_body">确认蓝牙已开且已授予“附近设备”权限；Android 11 及以下需开启系统定位。</string>
+    <string name="coffee_guide_view_help">常见连接问题</string>
+
+    <string name="coffee_guide_password_heading">密码在哪里找？</string>
+    <string name="coffee_guide_password_detail">• 出厂默认密码为 123456。\n• 若曾在官方 App 修改过密码，请输入修改后的 6 位数字。\n• 连接成功后会加密保存在本机，后续自动重连无需重复输入。</string>
+    <string name="coffee_guide_password_submit">验证并连接</string>
+    <string name="coffee_guide_password_reenter">重新输入密码</string>
+    <string name="coffee_guide_password_reenter_short">重输密码</string>
+    <string name="coffee_guide_connect_coffee">连接咖啡机</string>
+
+    <string name="coffee_guide_connecting_title">正在连接咖啡机…</string>
+    <string name="coffee_guide_connecting_body">正在建立蓝牙连接并同步机器状态，请保持设备靠近。</string>
+    <string name="coffee_guide_auth_failed_title">连接未完成 · 认证中断</string>
+    <string name="coffee_guide_auth_failed_body">咖啡机拒绝了本次连接或连接被中断：\n1. 请核对 6 位密码是否正确（默认 123456，或你在官方 App 改过的密码）；\n2. 若官方 App 或另一台设备正在后台抢连，请先完全关闭后再试。</string>
+    <string name="coffee_guide_connect_failed_title">未能连上咖啡机</string>
+    <string name="coffee_guide_connect_failed_body">蓝牙连接超时或中断。请确认机器已通电、没有被其他设备占用后重试。</string>
+    <string name="coffee_guide_connected_title">咖啡机已连接</string>
+    <string name="coffee_guide_connected_body">已就绪，现在可以返回首页查看锅炉温度并开始萃取。</string>
+    <string name="coffee_guide_done">开始使用</string>
+
+    <string name="coffee_guide_help_title">咖啡机连接常见问题</string>
+    <string name="coffee_guide_help_body">1. 为什么扫描不到 HOYI 咖啡机？\n咖啡机蓝牙一次只能连接一台设备。若官方 HOYI App 或另一台手机/平板连着机器，机器将不会出现在扫描列表中。请先完全退出官方 App 或断开其他设备，再点“重新扫描”。\n\n2. 六位连接密码是多少？\n出厂默认密码为 123456。如果你曾在官方 App 中修改过设备密码，请输入你修改后的六位数字。首次验证成功后密码会加密保存在本机，下次自动重连无需重复输入。\n\n3. 为什么提示“附近设备”或“定位”？\nAndroid 12 及以上需要“附近设备”权限才能发现和连接蓝牙设备；Android 11 及以下系统要求同时开启定位开关与位置权限。本应用不会上传你的位置信息。\n\n4. 机器休眠后怎么重连？\n机器进入休眠时会断开蓝牙。先通过咖啡机机身拨杆唤醒，再点左侧栏或设备连接中的“重试”即可重新连上。</string>
+    <string name="coffee_guide_quick_fix_hint">权限或开关未就绪时可一键前往开启：</string>
+    <string name="coffee_guide_password_dialog_message">首次连接需要输入 6 位设备密码（出厂默认 123456；若曾在官方 App 修改过，请输入修改后的密码）。连接成功后会加密保存在本机，下次无需重复输入。</string>
+    <string name="coffee_guide_extraction_connect_devices">去连接设备</string>
+    <string name="coffee_guide_extraction_connect_both">去设备连接配对咖啡机和电子秤</string>
+    <string name="coffee_guide_extraction_connect_coffee">立即连接咖啡机</string>
+    <string name="coffee_guide_extraction_connect_scale">去设备连接配对电子秤</string>
+</resources>

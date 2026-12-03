@@ -1364,6 +1364,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             DeviceRole.BOOKOO -> hub?.scaleAddress
         }
 
+    internal var lastAttemptedCoffeeAddress: String? = null
+        private set
+
     fun scan(owner: Any? = null) {
         if (mock != null) {
             snapshot = snapshot.copy(candidates = listOf(
@@ -1384,7 +1387,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             nearbyScanGeneration = generation, nearbyScanOwner = owner,
             candidates = emptyList(), message = resolvedMessage(ResourceMessage(R.string.service_scanning)))
         Log.i(TAG, "scan start")
-        current.scanner.start(onDevice = device@{ candidate ->
+        current.scanner.start(durationMs = CoffeeConnectionGuidance.MANUAL_SCAN_DURATION_MS, onDevice = device@{ candidate ->
             if (hub !== current || snapshot.nearbyScanGeneration != generation) return@device
             snapshot = snapshot.copy(candidates = (snapshot.candidates.filterNot { it.address == candidate.address } + candidate)
                 .sortedWith(compareBy({ it.candidateRole.name }, { it.advertisedName })).take(64))
@@ -1427,6 +1430,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         hub?.ensureKnownCoffee(address)
     }
     private fun connectRememberedCoffee(address: String,automatic:Boolean): RememberedCoffeeConnection {
+        if (mock != null) {
+            lastAttemptedCoffeeAddress = address
+            return if (mock.coffeeState == DeviceState.READY) RememberedCoffeeConnection.STARTED
+            else RememberedCoffeeConnection.PASSWORD_REQUIRED
+        }
         if(coffeeConnectionInProgress(address))return RememberedCoffeeConnection.STARTED
         val allowed = (!automatic || automaticAllowed(DeviceRole.COFFEE)) && coffeeConnectionAllowed(address, automatic)
         val result = RememberedCoffeeConnection.attempt(allowed, {
@@ -1439,8 +1447,23 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return result
     }
     fun connectCoffee(address: String, password: String) {
-        if (!coffeeConnectionAllowed(address, automatic = false)) return
         require(password.matches(Regex("[0-9]{6}")))
+        lastAttemptedCoffeeAddress = address
+        if (mock != null) {
+            if (password == CoffeeConnectionGuidance.FACTORY_DEFAULT_PASSWORD) {
+                mock.coffeeState = DeviceState.READY
+                mock.coffeeFailure = null
+                refreshMock(mock)
+                event(ResourceMessage(R.string.service_coffee_mock), "mock.connect.ready")
+            } else {
+                mock.coffeeState = DeviceState.FAILED
+                mock.coffeeFailure = io.openhoyi.session.CoffeeSessionFailure.AUTH
+                refreshMock(mock)
+                event(ResourceMessage(R.string.device_state_auth_failed), "mock.connect.auth_failed")
+            }
+            return
+        }
+        if (!coffeeConnectionAllowed(address, automatic = false)) return
         startCoffeeConnection(address, password, remembered = false, automatic = false)
     }
     private fun coffeeConnectionAllowed(address: String, automatic: Boolean): Boolean {
@@ -1498,6 +1521,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private fun coffeeConnectionInProgress(address:String)=TaskShellDeviceStatus.connecting(snapshot.coffeeState) &&
         pendingCoffeeCredential?.address?.equals(address,ignoreCase=true)==true
     private fun startCoffeeConnection(address: String, password: String, remembered: Boolean, automatic: Boolean): Boolean {
+        lastAttemptedCoffeeAddress = address
         if(!automatic)boilerFallback=null
         if(coffeeConnectionInProgress(address))return true
         val current = hub ?: return false
@@ -1539,7 +1563,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         event(ResourceMessage(R.string.service_scale_connect))
     }
     fun disconnect(role: DeviceRole) {
-        if (mock != null) { event(ResourceMessage(R.string.service_disconnect_mock), "mock.disconnect"); return }
+        if (mock != null) {
+            if (role == DeviceRole.COFFEE) {
+                mock.coffeeState = DeviceState.DISCONNECTED
+                mock.coffeeFailure = null
+                refreshMock(mock)
+                event(ResourceMessage(R.string.service_disconnect, getString(R.string.home_coffee)), "mock.disconnect.coffee")
+            } else {
+                event(ResourceMessage(R.string.service_disconnect_mock), "mock.disconnect")
+            }
+            return
+        }
         if (manualShotActive) { event(ResourceMessage(R.string.service_connection_manual_block)); return }
         if (ShotGate.active(shotState)) { event(ResourceMessage(R.string.service_disconnect_shot_block)); return }
         if (role == DeviceRole.COFFEE && cupResetBusy) {

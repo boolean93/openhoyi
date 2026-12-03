@@ -1,6 +1,7 @@
 package io.openhoyi.mobile
 
 import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.CoffeeSessionFailure
 import io.openhoyi.protocol.ScaleObservation
 import io.openhoyi.protocol.ScaleCapabilities
 import io.openhoyi.protocol.ScaleEvidence
@@ -19,6 +20,8 @@ import io.openhoyi.session.ExtractionState
 /** Deterministic UI fixture. It has no Bluetooth transport and cannot encode a GATT command. */
 internal class MockDeviceRuntime(private val text: (Int) -> String) {
     /** Fixture state only: never controls a Bluetooth connection. */
+    var coffeeState: DeviceState = DeviceState.READY
+    var coffeeFailure: CoffeeSessionFailure? = null
     var scaleConnected = true
     private val emptyFrame = ByteFrame(byteArrayOf())
     private var schedule = WeeklySleepSchedule(List(7) { index ->
@@ -177,20 +180,24 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
             brewPressureTenthsBar = 0, steamPressureTenthsBar = 8, sleepStateRaw = if (sleeping) 1 else 0,
             alarmBits = 0, cupCount = settings.cupCount, extraSensorRaw = 0, raw = emptyFrame,
         )
+        val coffeeReady = coffeeState == DeviceState.READY
         return MobileSnapshot(
-            coffeeState = DeviceState.READY, scaleState = if (scaleConnected) DeviceState.READY else DeviceState.DISCONNECTED,
+            coffeeState = coffeeState, scaleState = if (scaleConnected) DeviceState.READY else DeviceState.DISCONNECTED,
             scaleCapabilities = if (scaleConnected) ScaleCapabilities(weight = true, deviceFlow = true) else null,
-            coffee = coffee, coffeeAt = now, alarmBits = 0, alarmAt = now,
-            settings = settings, settingsAt = now, sleepFirstAt = now, sleepSecondAt = now,
-            sleepFirst = SleepPart(0, schedule.days.foldIndexed(0) { index, bits, day ->
+            coffee = if (coffeeReady) coffee else null, coffeeAt = if (coffeeReady) now else null,
+            alarmBits = if (coffeeReady) 0 else null, alarmAt = if (coffeeReady) now else null,
+            settings = if (coffeeReady) settings else null, settingsAt = if (coffeeReady) now else null,
+            sleepFirstAt = if (coffeeReady) now else null, sleepSecondAt = if (coffeeReady) now else null,
+            sleepFirst = if (coffeeReady) SleepPart(0, schedule.days.foldIndexed(0) { index, bits, day ->
                 bits or if (day.enabled) (0x80 shr index) else 0
-            }, schedule.days.take(4).map(WeeklySleepDay::time), emptyFrame),
-            sleepSecond = SleepPart(4, null, schedule.days.drop(4).map(WeeklySleepDay::time), emptyFrame),
+            }, schedule.days.take(4).map(WeeklySleepDay::time), emptyFrame) else null,
+            sleepSecond = if (coffeeReady) SleepPart(4, null, schedule.days.drop(4).map(WeeklySleepDay::time), emptyFrame) else null,
             scaleObservation = if (scaleConnected) ScaleObservation(
                 if (extracting) (elapsedMs * 70 / 1000).toInt() else idleWeightHundredths,
                 now, ScaleCapabilities(weight = true, deviceFlow = true),
                 ScaleEvidence.OFFLINE_CANDIDATE, if (extracting) 70 else 0, raw = emptyFrame) else null,
             message = SnapshotMessage.resource(ResourceMessage(R.string.mock_runtime_sample_notice)) { id, _ -> text(id) },
+            coffeeFailure = coffeeFailure,
         )
     }
 }

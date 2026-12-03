@@ -174,6 +174,8 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
     private var owner:MobileService?=null
     private lateinit var message:TextView
     private lateinit var candidates:LinearLayout
+    private lateinit var troubleshootCard:LinearLayout
+    private lateinit var quickFixBar:LinearLayout
     private val disconnectActions=mutableListOf<Button>()
     private val states=mutableMapOf<DeviceRole,TextView>()
     private val statusDotColors = mutableMapOf<DeviceRole, Int>()
@@ -204,7 +206,34 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
             val buttons=LinearLayout(host)
             val actions=SettingsWrappingActions(host, style.dp(6)).also { roleActions[role] = it }
             if(role==DeviceRole.COFFEE)coffeeRetry=HoyiUi.button(host,buttons,host.getString(R.string.coffee_connection_retry)) {
-                host.reconnectCoffee()
+                val snap = owner?.snapshot
+                val kind = CoffeeConnectionGuidance.actionKind(
+                    state = snap?.coffeeState ?: io.openhoyi.session.DeviceState.DISCONNECTED,
+                    failure = snap?.coffeeFailure,
+                    hasRememberedCoffee = host.hasRememberedCoffee(),
+                )
+                when (kind) {
+                    CoffeeConnectionGuidance.CoffeeActionKind.CONNECT -> {
+                        markTabletScanIntent(); owner?.beginDeviceSelection(); selection.showRole(DeviceRole.COFFEE)
+                        rendered = ""; render(owner)
+                        resumeScan()
+                        revealScan()
+                    }
+                    CoffeeConnectionGuidance.CoffeeActionKind.REENTER_PASSWORD -> {
+                        val targetAddress = owner?.lastAttemptedCoffeeAddress
+                            ?: host.getSharedPreferences("devices", android.content.Context.MODE_PRIVATE)
+                                .getString("coffee", null)?.takeIf(BluetoothAdapter::checkBluetoothAddress)
+                        if (targetAddress != null && connectedActionAllowed()) {
+                            showPassword(targetAddress, scan = null)
+                        } else {
+                            markTabletScanIntent(); owner?.beginDeviceSelection(); selection.showRole(DeviceRole.COFFEE)
+                            rendered = ""; render(owner)
+                            resumeScan()
+                            revealScan()
+                        }
+                    }
+                    else -> host.reconnectCoffee()
+                }
             }.apply {visual.action(this,outline=true);tag="product/devices/coffee/retry"}
             val linked = linkedActions.getOrPut(role) { mutableListOf() }
             if (role != DeviceRole.COFFEE) scaleConnect = HoyiUi.button(host, buttons, host.getString(R.string.home_connect)) {
@@ -248,7 +277,19 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
         style.add(scanCard,visual.pair(scanWords,scan,"settings/devices/scan"))
         message=style.text("",TaskProductVisualStyle.auxiliary,"settings/devices/message",true).apply {accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
         style.add(scanCard,message,4)
+        quickFixBar = CoffeeTroubleshootCard.buildQuickFixes(
+            style = style,
+            tagPrefix = "settings/devices/quick-fixes",
+            onEnableBluetooth = enableBluetooth,
+            onOpenLocation = { host.openLocationSettings() },
+            onOpenAppSettings = { host.openAppPermissionSettings() },
+        )
+        style.add(scanCard, quickFixBar, 8)
         candidates=style.column("settings/devices/candidates");style.add(scanCard,candidates,4)
+        troubleshootCard = CoffeeTroubleshootCard.build(style, "settings/devices/troubleshoot") {
+            host.openCoffeeConnectionHelp()
+        }.apply { visibility = View.GONE }
+        style.add(scanCard, troubleshootCard, 10)
         return scaleCard
     }
     private fun revealScan() {
@@ -331,11 +372,20 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
         val scanHeading = host.getString(if (tablet) R.string.settings_device_nearby else R.string.settings_category_scan_nearby)
         if (scanTitle.text.toString() != scanHeading) scanTitle.text = scanHeading
         val coffeeState=snapshot?.coffeeState ?: io.openhoyi.session.DeviceState.DISCONNECTED
+        val coffeeKind = CoffeeConnectionGuidance.actionKind(
+            state = coffeeState,
+            failure = snapshot?.coffeeFailure,
+            hasRememberedCoffee = host.hasRememberedCoffee(),
+        )
         coffeeRetry?.apply {
             visibility=if(coffeeState==io.openhoyi.session.DeviceState.READY)View.GONE else View.VISIBLE
-            isEnabled=allowed() && !TaskShellDeviceStatus.connecting(coffeeState)
-            val label = host.getString(if (TaskShellDeviceStatus.connecting(coffeeState))
-                R.string.task_shell_action_connecting else R.string.coffee_connection_retry)
+            isEnabled=allowed() && coffeeKind != CoffeeConnectionGuidance.CoffeeActionKind.CONNECTING
+            val label = host.getString(when (coffeeKind) {
+                CoffeeConnectionGuidance.CoffeeActionKind.CONNECTING -> R.string.task_shell_action_connecting
+                CoffeeConnectionGuidance.CoffeeActionKind.CONNECT -> R.string.coffee_guide_connect_coffee
+                CoffeeConnectionGuidance.CoffeeActionKind.REENTER_PASSWORD -> R.string.coffee_guide_password_reenter
+                CoffeeConnectionGuidance.CoffeeActionKind.RETRY -> R.string.coffee_connection_retry
+            })
             if (text.toString() != label) text = label
         }
         val prefs=host.getSharedPreferences("devices",android.content.Context.MODE_PRIVATE)
@@ -405,6 +455,19 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
         } else snapshot?.messageForDisplay {id,args->host.getString(id,*args)}.orEmpty()
         if(message.text.toString()!=display)message.text=display
         message.visibility=if(message.text.isNullOrEmpty())View.GONE else View.VISIBLE
+        val prereq = host.coffeeConnectionPrereq()
+        val showQuickFixes = prereq != CoffeeConnectionGuidance.Prereq.READY &&
+            (localError != null || coffeeState != io.openhoyi.session.DeviceState.READY)
+        quickFixBar.visibility = if (showQuickFixes) View.VISIBLE else View.GONE
+        val coffeeCandidates = values.filter { it.candidateRole == DeviceRole.COFFEE }
+        val scanCompletedEmpty = (!tablet || currentScan) &&
+            snapshot?.nearbyScanPhase == NearbyScanPhase.COMPLETE && coffeeCandidates.isEmpty() && !anyConnecting
+        val scanFailed = (!tablet || currentScan) && snapshot?.nearbyScanPhase == NearbyScanPhase.FAILED
+        val showTroubleshoot = coffeeState != io.openhoyi.session.DeviceState.READY &&
+            selection.includes(DeviceRole.COFFEE) &&
+            (scanCompletedEmpty || scanFailed || localError != null ||
+                coffeeKind == CoffeeConnectionGuidance.CoffeeActionKind.REENTER_PASSWORD)
+        troubleshootCard.visibility = if (showTroubleshoot) View.VISIBLE else View.GONE
         val key=values.toString()+allowed()+currentScan+snapshot?.nearbyScanGeneration
         if(key==rendered)return
         rendered=key;candidates.removeAllViews()
@@ -484,13 +547,13 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
             filters=arrayOf(android.text.InputFilter.LengthFilter(6));hint=host.getString(R.string.home_password_hint)
             isSaveEnabled=false;importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
-        dialog=AlertDialog.Builder(host).setTitle(R.string.home_connect_coffee_title).setMessage(R.string.home_password_message)
+        dialog=AlertDialog.Builder(host).setTitle(R.string.home_connect_coffee_title).setMessage(R.string.coffee_guide_password_dialog_message)
             .setView(input).setPositiveButton(R.string.home_connect,null).setNegativeButton(android.R.string.cancel,null).create().also {window->
                 window.setOnShowListener {window.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                     val password=input.text.toString()
                     if(!password.matches(Regex("[0-9]{6}")))input.error=host.getString(R.string.home_password_error)
                     else if(connectedActionAllowed()){
-                        if (tablet && !canSubmitCandidate(DeviceRole.COFFEE, address, scan)) {
+                        if (tablet && scan != null && !canSubmitCandidate(DeviceRole.COFFEE, address, scan)) {
                             window.dismiss();render(owner);return@setOnClickListener
                         }
                         reportCandidateOutcome(DeviceRole.COFFEE) { owner?.connectCoffee(address,password) }
