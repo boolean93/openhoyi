@@ -46,6 +46,8 @@ internal class SequenceExecutionController(
         val waitingTemperatureC: Int?,
         val steppedBoilerTargetC: Int?,
         val plannedTotalWaterMl: Int,
+        val cumulativeWaterTenthsMl: Int = 0,
+        val stageStartElapsedMs: List<Long> = emptyList(),
     )
 
     var phase: Phase = Phase.POURING
@@ -60,6 +62,7 @@ internal class SequenceExecutionController(
     var currentPourStartedAtMs: Long = startedAtMs
         private set
 
+    private val pourStartElapsedMs = mutableListOf(0L)
     private var completedWaterTenthsMl: Int = 0
     private var currentSubCurveWaterTenthsMl: Int = 0
     private var nextRunAtMs: Long = 0L
@@ -94,6 +97,7 @@ internal class SequenceExecutionController(
         val remainingSec = if (phase == Phase.RESTING) {
             max(0, ((nextRunAtMs - nowMs + 999L) / 1000L).toInt())
         } else null
+        val cumulativeWater = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceIn(0, 65535)
         return LiveStatus(
             sequenceId = document.id,
             sequenceName = document.name,
@@ -106,6 +110,8 @@ internal class SequenceExecutionController(
             waitingTemperatureC = waitingTemperatureC,
             steppedBoilerTargetC = steppedBoilerTargetC,
             plannedTotalWaterMl = document.totalPlannedWaterMl,
+            cumulativeWaterTenthsMl = cumulativeWater,
+            stageStartElapsedMs = pourStartElapsedMs.toList(),
         )
     }
 
@@ -253,7 +259,7 @@ internal class SequenceExecutionController(
         nowMs: Long,
         coffeeReady: Boolean,
         studioMode: Boolean,
-        correctedTemperatureC: Int?,
+        correctedHundredthsC: Int?,
     ): RestTickAction {
         if (phase != Phase.RESTING) return RestTickAction.KeepWaiting
         if (!coffeeReady) {
@@ -269,16 +275,17 @@ internal class SequenceExecutionController(
         val isIntentionalCooling = nextRun.desiredTemperatureC < initialTempC
 
         if (studioMode) {
-            if (correctedTemperatureC == null) {
+            if (correctedHundredthsC == null) {
                 waitingTemperatureC = nextRun.desiredTemperatureC
                 return RestTickAction.KeepWaiting
             }
-            if (!BrewPreparation.isAtTarget(correctedTemperatureC, nextRun.desiredTemperatureC)) {
-                if (isIntentionalCooling && correctedTemperatureC in nextRun.desiredTemperatureC..(initialTempC + 2)) {
+            if (!BrewPreparation.isAtTarget(correctedHundredthsC, nextRun.desiredTemperatureC)) {
+                val actualWholeC = (correctedHundredthsC + 50) / 100
+                if (isIntentionalCooling && actualWholeC in nextRun.desiredTemperatureC..(initialTempC + 2)) {
                     // Boiler target was lowered; dispatch rhythmically at current cooling temperature
                     // so Studio Mode's ±1°C start check passes without blocking for minutes of passive cooling.
                     waitingTemperatureC = null
-                    val aligned = nextRun.parameters.copy(temperatureC = correctedTemperatureC.coerceIn(75, 105))
+                    val aligned = nextRun.parameters.copy(temperatureC = actualWholeC.coerceIn(75, 105))
                     return RestTickAction.DispatchNextRun(nextRun, aligned)
                 }
                 if (nowMs - nextRunAtMs > 90_000L) {
@@ -301,6 +308,12 @@ internal class SequenceExecutionController(
         currentSubCurveWaterTenthsMl = 0
         pendingBoilerTargetC = null
         waitingTemperatureC = null
+        val elapsedMs = (nowMs - sequenceStartedAtMs).coerceAtLeast(0L)
+        if (pourStartElapsedMs.size <= runIndex) {
+            pourStartElapsedMs += elapsedMs
+        } else {
+            pourStartElapsedMs[runIndex] = elapsedMs
+        }
         phase = Phase.POURING
     }
 
@@ -328,5 +341,43 @@ internal class SequenceExecutionController(
             }
             else -> false
         }
+    }
+}
+
+/**
+ * Extracts per-pour start timestamps (`#1`, `#2`, ...) from recorded sequence [ShotPoint] timelines
+ * for subtle vertical stage markers on completed and historical multi-pour charts.
+ */
+internal object SequenceStageMarkers {
+    fun fromPoints(points: List<ShotPoint>): List<Long> {
+        if (points.isEmpty()) return emptyList()
+        fun isRestFrame(point: ShotPoint): Boolean =
+            point.statusBits == 64 && point.machineFlowTenthsMlPerSecond == 0
+        fun isPourFrame(point: ShotPoint): Boolean =
+            point.machineFlowTenthsMlPerSecond > 0 ||
+                (point.statusBits != null && point.statusBits != 64 && point.statusBits != 0 && point.brewing != false)
+
+        val markers = mutableListOf<Long>()
+        var sawRestOrGap = false
+        var previous: ShotPoint? = null
+        for (point in points) {
+            val prev = previous
+            if (prev != null && point.elapsedMs - prev.elapsedMs > 2_000L) {
+                sawRestOrGap = true
+            }
+            if (isRestFrame(point)) {
+                sawRestOrGap = true
+            } else if (isPourFrame(point)) {
+                if (markers.isEmpty()) {
+                    markers += point.elapsedMs
+                    sawRestOrGap = false
+                } else if (sawRestOrGap && point.elapsedMs - markers.last() >= 2_000L) {
+                    markers += point.elapsedMs
+                    sawRestOrGap = false
+                }
+            }
+            previous = point
+        }
+        return markers
     }
 }

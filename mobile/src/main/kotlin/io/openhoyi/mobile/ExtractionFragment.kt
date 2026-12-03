@@ -755,8 +755,25 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             when (liveStatus.phase) {
                 SequenceExecutionController.Phase.POURING ->
                     getString(R.string.sequence_live_pouring_short, liveStatus.currentRunIndex + 1, liveStatus.totalRuns)
-                SequenceExecutionController.Phase.RESTING ->
-                    getString(R.string.sequence_live_resting_short, liveStatus.currentRunIndex + 1, liveStatus.totalRuns, liveStatus.remainingRestSeconds ?: 0)
+                SequenceExecutionController.Phase.RESTING -> when {
+                    liveStatus.waitingTemperatureC != null -> getString(
+                        R.string.sequence_live_reheating_short,
+                        liveStatus.currentRunIndex + 1,
+                        liveStatus.totalRuns,
+                        liveStatus.waitingTemperatureC,
+                    )
+                    (liveStatus.remainingRestSeconds ?: 0) > 0 -> getString(
+                        R.string.sequence_live_resting_short,
+                        liveStatus.currentRunIndex + 1,
+                        liveStatus.totalRuns,
+                        liveStatus.remainingRestSeconds ?: 0,
+                    )
+                    else -> getString(
+                        R.string.sequence_live_preparing_next_short,
+                        (liveStatus.currentRunIndex + 2).coerceAtMost(liveStatus.totalRuns),
+                        liveStatus.totalRuns,
+                    )
+                }
                 else -> null
             }
         }
@@ -782,12 +799,25 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                     String.format(Locale.ROOT, "%.1f", liveStatus.currentFlowTenths / 10.0),
                 )
                 SequenceExecutionController.Phase.RESTING -> {
-                    val base = getString(
-                        R.string.sequence_live_resting_guidance,
-                        liveStatus.currentRunIndex + 1,
-                        liveStatus.totalRuns,
-                        liveStatus.remainingRestSeconds ?: 0,
-                    )
+                    val base = when {
+                        liveStatus.waitingTemperatureC != null -> getString(
+                            R.string.sequence_live_reheating_guidance,
+                            liveStatus.currentRunIndex + 1,
+                            liveStatus.totalRuns,
+                            liveStatus.waitingTemperatureC,
+                        )
+                        (liveStatus.remainingRestSeconds ?: 0) > 0 -> getString(
+                            R.string.sequence_live_resting_guidance,
+                            liveStatus.currentRunIndex + 1,
+                            liveStatus.totalRuns,
+                            liveStatus.remainingRestSeconds ?: 0,
+                        )
+                        else -> getString(
+                            R.string.sequence_live_preparing_next_guidance,
+                            (liveStatus.currentRunIndex + 2).coerceAtMost(liveStatus.totalRuns),
+                            liveStatus.totalRuns,
+                        )
+                    }
                     val tempStep = liveStatus.steppedBoilerTargetC?.let { " · " + getString(R.string.sequence_live_boiler_stepped, it) }.orEmpty()
                     base + tempStep
                 }
@@ -829,13 +859,17 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         compactIdentity.show(displayCurveName)
         compactIdentity.contentDescription = displayCurveName
         compactClock.show(shownShotLabel)
-        compactClock.setTextColor(getColor(when {
+        compactClock.setTextColor(when {
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN || displayState == ExtractionState.OUTCOME_UNKNOWN ->
-                R.color.mobile_danger
+                getColor(R.color.mobile_danger)
+            seqLive?.phase == SequenceExecutionController.Phase.RESTING && seqLive.waitingTemperatureC != null ->
+                visual.warningInk
+            seqLive?.phase == SequenceExecutionController.Phase.RESTING ->
+                style.accent
             owner?.manualShotActive != true && manualOutcome == null && displayState == ExtractionState.RUNNING ->
-                R.color.mobile_success
-            else -> R.color.mobile_text
-        }))
+                getColor(R.color.mobile_success)
+            else -> getColor(R.color.mobile_text)
+        })
         compactElapsed.show(elapsedText)
         compactElapsed.contentDescription=elapsedText + if(BuildConfig.MOCK_MODE) " · Mock · " + getString(R.string.extraction_mock_subtitle) else ""
         compactMode.contentDescription=if(BuildConfig.MOCK_MODE) getString(R.string.extraction_mock_subtitle) else ""
@@ -907,6 +941,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val scaleQuantity = scale != null || snapshot.scaleState == DeviceState.READY
         quantityLabel.show(getString(if (scaleQuantity) R.string.task_extraction_scale else R.string.task_extraction_water))
         val water = (frame as? ExtractionTelemetry)?.takeUnless { it.brewWait || hideRetainedCup }?.totalWaterTenthsMl
+            ?: seqLive?.takeIf { !hideRetainedCup }?.cumulativeWaterTenthsMl
         val waterText = "${water?.let { String.format(Locale.ROOT, "%.1f", it / 10.0) } ?: "—"} ml"
         weightValue.show(if (scaleQuantity) "${scale?.let(::number) ?: "—"} g" else waterText)
         waterValue.show(getString(R.string.task_extraction_water) + " " + waterText)
@@ -951,6 +986,19 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             else -> emptyMap()
         }
         val points = ExtractionReference.align(rawPoints).points
+        val isSequenceChart = seqLive != null || (hasCupTrace &&
+            (displayCurve?.sequenceDocument != null || cupOwner?.chartCurveId?.let(CurveSequenceDocument::isSequenceId) == true))
+        val alignedStageMarkers = when {
+            seqLive != null -> {
+                val offset = rawPoints.firstOrNull()?.elapsedMs ?: 0L
+                seqLive.stageStartElapsedMs.mapIndexed { idx, ms ->
+                    if (idx == 0) 0L else (ms - offset).coerceAtLeast(0L)
+                }
+            }
+            isSequenceChart -> SequenceStageMarkers.fromPoints(points)
+            else -> emptyList()
+        }
+        if (chart.stageMarkersMs != alignedStageMarkers) chart.stageMarkersMs = alignedStageMarkers
         if (chart.points != points) chart.points = points
         val plottedItem = if (hasCupTrace) displayCurve else item
         traceCurve.show(if(rawPoints.isNotEmpty()) getString(R.string.reference_trace_curve,

@@ -3432,7 +3432,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 nowMs = now,
                 coffeeReady = snapshot.coffeeState == DeviceState.READY,
                 studioMode = if (mock != null) false else studio,
-                correctedTemperatureC = currentCorrectedBrewTemperature(),
+                correctedHundredthsC = currentCorrectedBrewTemperature(),
             )) {
                 SequenceExecutionController.RestTickAction.KeepWaiting -> Unit
                 is SequenceExecutionController.RestTickAction.AbortFailed -> {

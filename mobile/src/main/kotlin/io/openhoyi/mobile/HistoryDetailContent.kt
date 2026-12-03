@@ -211,6 +211,7 @@ internal fun ThemedActivity.renderHistoryDetail(body: LinearLayout, shotId: Stri
                 body.findViewWithTag<android.widget.TextView>("history-legacy-timing-label")?.text = getString(recovered.timingLabel)
                 body.findViewWithTag<android.widget.TextView>("history-legacy-timing-value")?.text = recovered.timingValue?.let { "$it s" } ?: "—"
 
+                chart.stageMarkersMs = if (CurveSequenceDocument.isSequenceId(entry.curveId)) SequenceStageMarkers.fromPoints(it) else emptyList()
                 chart.points = it
                 chartStatus.text = if (it.isEmpty()) getString(R.string.history_no_samples) else
                     getString(if (entry.status == ShotHistory.Status.ENDED) R.string.history_samples_complete else R.string.history_samples_partial, it.size.toString())
@@ -337,6 +338,7 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
             if (isFinishing || isDestroyed || !chart.isAttachedToWindow) return@post
             points.onSuccess {
                 val recovered = app.recoverViewedSampleCoverage(entry, it)
+                chart.stageMarkersMs = if (CurveSequenceDocument.isSequenceId(entry.curveId)) SequenceStageMarkers.fromPoints(it) else emptyList()
                 chart.points = it
                 timingQuantity.present(recovered.timingValue ?: "—", if (recovered.timingValue != null) "s" else null)
                 metrics.findViewWithTag<android.widget.TextView>("product/history/elapsed/label")?.text = getString(recovered.timingLabel)
@@ -636,6 +638,7 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
                 else if (entry.observedMachineElapsedSeconds == null && entry.observedSampleCoverageMs == null)
                     entry.copy(observedSampleCoverageMs = observedSampleCoverage(it))
                 else entry
+                chart.stageMarkersMs = if (CurveSequenceDocument.isSequenceId(entry.curveId)) SequenceStageMarkers.fromPoints(it) else emptyList()
                 chart.points = it
                 timingQuantity.present(recovered.timingValue ?: "—", if (recovered.timingValue != null) "s" else null)
                 metrics.findViewWithTag<android.widget.TextView>("product/history/elapsed/label")?.text = getString(recovered.timingLabel)

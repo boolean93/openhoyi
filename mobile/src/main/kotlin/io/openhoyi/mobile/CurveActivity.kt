@@ -13,10 +13,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 /** Library browsing and selection are local only; no BLE command is sent here. */
 class CurveActivity : ThemedActivity() {
     private val libraryDialogs = CurveLibraryDialogState()
-    private var revealSavedCurve: (String) -> Unit = {}
+    private var revealSavedCurve: (String, Boolean) -> Unit = { _, _ -> }
     private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK)
-            result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID)?.let(revealSavedCurve)
+        if (result.resultCode == RESULT_OK) {
+            val savedId = result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID) ?: return@registerForActivityResult
+            val useAfterSave = result.data?.getBooleanExtra(CurveSequenceEditorActivity.USE_AFTER_SAVE, false) == true
+            revealSavedCurve(savedId, useAfterSave)
+        }
     }
     private data class RowViews(val title: TextView, val usage: TextView, val subtitle: TextView, val preview: CurveStageView)
     private lateinit var productStyle: TaskProductVisualStyle
@@ -474,8 +477,8 @@ class CurveActivity : ThemedActivity() {
                 savedInstanceState.getBoolean("detailVisible")) == true
             renderPreview(item, detailRequested || libraryDialogs.hasRestoreFor(item), resetDetailScroll = true)
         }
-        revealSavedCurve = reveal@{ id ->
-            val item = library.find(id)?.takeIf { it.customDocument != null } ?: return@reveal
+        revealSavedCurve = reveal@{ id, useAfterSave ->
+            val item = library.find(id)?.takeIf { it.customDocument != null || it.sequenceDocument != null } ?: return@reveal
             val (visibleCategory, visibleQuery) = CurveSearch.filtersToReveal(item, category, search.text.toString())
             category = visibleCategory
             updateFilterChips()
@@ -484,6 +487,11 @@ class CurveActivity : ThemedActivity() {
             val position = visibleItems.indexOf(item)
             if (position >= 0 && position !in curveList.firstVisiblePosition..curveList.lastVisiblePosition)
                 curveList.setSelection(position)
+            if (useAfterSave && library.canStart(item)) {
+                getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", item.id).apply()
+                setResult(RESULT_OK, Intent().putExtra("autoPreheatCurveId", item.id))
+                finish()
+            }
         }
     }
 

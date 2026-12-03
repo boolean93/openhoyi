@@ -176,11 +176,11 @@ class CurveSequenceTest {
         // Before 26_000ms, keeps waiting
         assertEquals(
             SequenceExecutionController.RestTickAction.KeepWaiting,
-            controller.evaluateRestTick(20_000L, coffeeReady = true, studioMode = true, correctedTemperatureC = 93),
+            controller.evaluateRestTick(20_000L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9300),
         )
 
         // At 26_000ms in Studio Mode while cooling (93C toward 90C), dispatches Pour 2 aligned to 93C!
-        val dispatch2 = controller.evaluateRestTick(26_000L, coffeeReady = true, studioMode = true, correctedTemperatureC = 93)
+        val dispatch2 = controller.evaluateRestTick(26_000L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9300)
         assertTrue(dispatch2 is SequenceExecutionController.RestTickAction.DispatchNextRun)
         val next2 = dispatch2 as SequenceExecutionController.RestTickAction.DispatchNextRun
         assertEquals(1, next2.run.index)
@@ -350,5 +350,72 @@ class CurveSequenceTest {
         assertEquals(SequenceExecutionController.Phase.ENDED_OBSERVED, abortedSecond.phase)
         assertEquals("后续段未启动", abortedSecond.terminalReason)
         assertFalse(abortedSecond.active)
+    }
+
+    @Test
+    fun stageMarkersAndLiveStatusTrackCumulativeWaterIntervalAndReheat() {
+        val doc = sampleAutoPour(pours = 3, waterPerPourMl = 45, everySec = 25, startTempC = 93, laterTempC = null)
+        val runs = doc.buildRuns()
+        val controller = SequenceExecutionController(doc, runs, "shot-markers-1", scaleMode = false, totalTargetHundredthsGram = 0, startedAtMs = 1_000L)
+        val series = ShotSeries()
+        series.begin("shot-markers-1", 1_000L, doc.id)
+        val empty = ByteFrame(byteArrayOf())
+
+        // Pour 1 active frames
+        for (step in 1..4) {
+            val atMs = 1_000L + step * 500L
+            val frame = controller.projectExtractionFrame(ExtractionTelemetry(8, step, 0, step * 110, 9300, 40, 65, 0, empty), atMs)
+            series.machine(frame, atMs, null, null, null, null, null)
+        }
+        controller.onUnderlyingState(ExtractionState.ENDED_OBSERVED, 11_000L)
+        val duringInterval = controller.liveStatus(16_000L)
+        assertEquals(SequenceExecutionController.Phase.RESTING, duringInterval.phase)
+        assertEquals(440, duringInterval.cumulativeWaterTenthsMl)
+        assertEquals(10, duringInterval.remainingRestSeconds)
+        assertNull(duringInterval.waitingTemperatureC)
+        assertEquals(listOf(0L), duringInterval.stageStartElapsedMs)
+
+        // Bridge rest frames during interval
+        for (tick in 1..6) {
+            val atMs = 11_000L + tick * 500L
+            val bridged = requireNotNull(controller.projectRestFrame(IdleTelemetry(9050, 12000, 0, 8, 0, 0, 10, 0, empty), atMs))
+            series.machine(bridged, atMs, null, null, null, null, null)
+        }
+
+        // Interval elapsed, boiler below target -> reheating state
+        assertEquals(
+            SequenceExecutionController.RestTickAction.KeepWaiting,
+            controller.evaluateRestTick(26_500L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9000),
+        )
+        val duringReheat = controller.liveStatus(26_500L)
+        assertEquals(0, duringReheat.remainingRestSeconds)
+        assertEquals(93, duringReheat.waitingTemperatureC)
+        assertEquals(440, duringReheat.cumulativeWaterTenthsMl)
+
+        // Boiler reaches 93C (9300 hundredths) -> Pour 2 dispatches
+        val dispatch = controller.evaluateRestTick(30_000L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9300)
+        assertTrue(dispatch is SequenceExecutionController.RestTickAction.DispatchNextRun)
+        controller.markNextRunDispatched(1, 30_000L)
+        assertEquals(listOf(0L, 29_000L), controller.liveStatus(30_000L).stageStartElapsedMs)
+
+        // Pour 2 active frames -> SequenceStageMarkers.fromPoints detects both #1 and #2
+        for (step in 1..3) {
+            val atMs = 30_500L + step * 500L
+            val frame = controller.projectExtractionFrame(ExtractionTelemetry(8, step, 0, step * 100, 9300, 40, 65, 0, empty), atMs)
+            series.machine(frame, atMs, null, null, null, null, null)
+        }
+        val detected = SequenceStageMarkers.fromPoints(series.points)
+        assertEquals(2, detected.size)
+        assertEquals(500L, detected[0])
+        assertEquals(30_000L, detected[1])
+
+        // Verify intentional cooling (96 -> 90C) dispatches rhythmically at current cooling temperature in Studio Mode
+        val coolingDoc = sampleAutoPour(pours = 3, waterPerPourMl = 45, everySec = 25, startTempC = 96, laterTempC = 90, changeAtPour = 2)
+        val coolingCtrl = SequenceExecutionController(coolingDoc, coolingDoc.buildRuns(), "shot-cool-1", false, 0, 1_000L)
+        coolingCtrl.projectExtractionFrame(ExtractionTelemetry(8, 10, 0, 450, 9600, 40, 65, 0, empty), 11_000L)
+        assertEquals(90, coolingCtrl.onUnderlyingState(ExtractionState.ENDED_OBSERVED, 11_000L))
+        val coolingDispatch = coolingCtrl.evaluateRestTick(26_500L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9350)
+        assertTrue(coolingDispatch is SequenceExecutionController.RestTickAction.DispatchNextRun)
+        assertEquals(94, (coolingDispatch as SequenceExecutionController.RestTickAction.DispatchNextRun).effectiveParameters.temperatureC)
     }
 }

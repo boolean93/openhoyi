@@ -32,9 +32,11 @@ import kotlin.math.max
 class CurveSequenceEditorActivity : ThemedActivity() {
     companion object {
         const val SEQUENCE_ID = "sequenceId"
+        internal const val USE_AFTER_SAVE = "io.openhoyi.mobile.use_after_save"
     }
 
     private lateinit var style: TaskProductVisualStyle
+    private lateinit var editorColors: CurveEditorColors
     private var editingExistingUserId: String? = null
     private var expectedOriginal: CurveSequenceDocument? = null
     private var sequenceId: String = CurveSequenceDocument.newId()
@@ -43,14 +45,15 @@ class CurveSequenceEditorActivity : ThemedActivity() {
     private var groupSteps: MutableList<CurveSequenceDocument.GroupStep> = mutableListOf()
     private var groupRepeatCount: Int = 1
     private var targetHundredthsGram: Int = 0
+    private var initialDraftSnapshot: String? = null
+    private var discardDialog: AlertDialog? = null
 
     private lateinit var titleInput: EditText
     private lateinit var waveformView: SequenceWaveformView
     private lateinit var summaryMetricsText: TextView
     private lateinit var howItRunsBody: TextView
     private lateinit var decompressionBanner: TextView
-    private lateinit var autoModeTab: Button
-    private lateinit var groupModeTab: Button
+    private lateinit var modeSegments: CurveEditorSegments
     private lateinit var controlsContainer: LinearLayout
     private var primaryScroll: ScrollView? = null
     private var secondaryScroll: ScrollView? = null
@@ -59,6 +62,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         style = TaskProductVisualStyle(this)
+        editorColors = CurveEditorColors(this)
         val app = application as MobileApplication
         val store = app.curveSequencesResult.getOrNull()
         val body = style.page(
@@ -66,10 +70,12 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             getString(R.string.sequence_editor_title),
             getString(R.string.sequence_editor_subtitle),
         )
-        ((body.tag as BeanPageRegions).header.layoutParams as LinearLayout.LayoutParams).bottomMargin = style.dp(8)
-        (body.tag as BeanPageRegions).header.getChildAt(0).setOnClickListener { finish() }
+        val header = (body.tag as BeanPageRegions).header
+        (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = style.dp(8)
+        header.protectPhotoSection(style)
+        header.getChildAt(0).setOnClickListener { requestExit() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = finish()
+            override fun handleOnBackPressed() = requestExit()
         })
 
         if (store == null) {
@@ -85,25 +91,11 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         }
 
         val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-        val workspace = TaskWorkspaceLayout(
-            this,
-            supportingWidthFraction = 0.48f,
-            supportingMaxWidthDp = 580,
-            boundedSecondaryViewport = true,
-            unifiedPortrait = true,
-        ).apply {
-            fillSecondaryViewport = true
-        }
-        body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        val leftCard = style.column("product/sequence-editor/preview").apply {
-            setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(12))
-            protectPhotoSection(style)
-        }
-        val rightCard = style.column("product/sequence-editor/controls").apply {
-            setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(12))
-            protectPhotoSection(style)
-        }
+        // Mirror CurveEditorActivity / TaskCurveEditorForm: place the borderless 24sp bold editable title
+        // directly in the top header row instead of repeating a static page title above it.
+        val words = (0 until header.childCount).map(header::getChildAt).firstOrNull { it is LinearLayout }
+        val titleIndex = if (words != null) header.indexOfChild(words) else header.childCount
+        if (words != null) header.removeView(words)
 
         titleInput = EditText(this).apply {
             tag = "product/sequence-editor/name"
@@ -113,51 +105,86 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             backgroundTintList = null
             setTextColor(style.ink)
             setHintTextColor(style.muted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
             typeface = TaskTypography.face(this@CurveSequenceEditorActivity, 700)
             if (android.os.Build.VERSION.SDK_INT >= 28) {
-                setLineHeight(AppTextUnits.pixels(resources, 30f).toInt())
+                setLineHeight(AppTextUnits.pixels(resources, 32f).toInt())
             }
             setSingleLine(true)
             setHorizontallyScrolling(true)
             imeOptions = EditorInfo.IME_ACTION_DONE
             inputType = InputType.TYPE_CLASS_TEXT
+            setSelectAllOnFocus(true)
             minimumHeight = style.dp(48)
             minHeight = style.dp(48)
-            setPaddingRelative(0, style.dp(4), style.dp(8), style.dp(4))
+            setPaddingRelative(0, style.dp(8), style.dp(8), style.dp(8))
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refreshPreviewOnly()
                 override fun afterTextChanged(s: Editable?) = Unit
             })
         }
-        leftCard.addView(titleInput, LinearLayout.LayoutParams(-1, -2))
+        header.addView(titleInput, titleIndex, LinearLayout.LayoutParams(0, -2, 1f))
+        header.contentDescription = null
 
-        val modeBar = style.row("product/sequence-editor/mode-tabs").apply {
-            gravity = Gravity.CENTER_VERTICAL
+        modeSegments = CurveEditorSegments(
+            this,
+            style,
+            getString(R.string.sequence_mode_auto_pour),
+            getString(R.string.sequence_mode_custom_group),
+        ).apply {
+            tag = "product/sequence-editor/mode-tabs"
+            compact()
+            colors(editorColors.flowFill, editorColors.pressureFill)
+            select(mode == CurveSequenceDocument.Mode.CUSTOM_GROUP)
+            onSelected = { isGroup ->
+                switchMode(if (isGroup) CurveSequenceDocument.Mode.CUSTOM_GROUP else CurveSequenceDocument.Mode.AUTO_POUR)
+            }
         }
-        autoModeTab = Button(this).apply {
-            text = getString(R.string.sequence_mode_auto_pour)
-            tag = "product/sequence-editor/tab-auto"
-            minimumHeight = style.dp(48)
-            setOnClickListener { switchMode(CurveSequenceDocument.Mode.AUTO_POUR) }
+        val wideHeader = !portrait && resources.configuration.screenWidthDp >= 640
+        if (wideHeader) {
+            val segWidth = max(modeSegments.requiredWidth() + style.dp(16), style.dp(220))
+            header.addView(
+                modeSegments,
+                LinearLayout.LayoutParams(segWidth, -2).apply { marginStart = style.dp(8) },
+            )
+        } else {
+            body.addView(
+                modeSegments,
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(8) },
+            )
         }
-        groupModeTab = Button(this).apply {
-            text = getString(R.string.sequence_mode_custom_group)
-            tag = "product/sequence-editor/tab-group"
-            minimumHeight = style.dp(48)
-            setOnClickListener { switchMode(CurveSequenceDocument.Mode.CUSTOM_GROUP) }
+
+        val workspace = TaskWorkspaceLayout(
+            this,
+            supportingWidthFraction = 0.50f,
+            supportingMaxWidthDp = 620,
+            boundedSecondaryViewport = true,
+            unifiedPortrait = true,
+        ).apply {
+            fillSecondaryViewport = true
         }
-        modeBar.addView(autoModeTab, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(6) })
-        modeBar.addView(groupModeTab, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(6) })
-        leftCard.addView(modeBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+        body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // Match TaskCurveEditorForm.panel() visual language: rounded surface card on left,
+        // transparent grid host on right so wallpaper/page gaps stay crisp between parameter panels.
+        val leftCard = style.column("product/sequence-editor/preview").apply {
+            background = style.shape(style.surface, true)
+            setPadding(style.dp(16), style.dp(10), style.dp(16), style.dp(12))
+        }
+        val rightCard = style.column("product/sequence-editor/controls").apply {
+            setPadding(0, 0, 0, style.dp(4))
+        }
+
+        val previewHeading = style.text(getString(R.string.profiles_preview), TaskProductVisualStyle.section)
+        leftCard.addView(previewHeading, LinearLayout.LayoutParams(-1, -2))
 
         waveformView = SequenceWaveformView(this, style).apply {
             keepOwnBackdropTreatment()
         }
         leftCard.addView(
             waveformView,
-            LinearLayout.LayoutParams(-1, style.dp(if (portrait) 164 else 172)).apply { topMargin = style.dp(8) },
+            LinearLayout.LayoutParams(-1, style.dp(if (portrait) 156 else 164)).apply { topMargin = style.dp(6) },
         )
 
         summaryMetricsText = style.text("", TaskProductVisualStyle.action, "product/sequence-editor/metrics").apply {
@@ -174,7 +201,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         leftCard.addView(howItRunsBody, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
 
         decompressionBanner = style.text("", TaskProductVisualStyle.auxiliary, "product/sequence-editor/decompression-warning").apply {
-            setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
+            setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
             keepOwnBackdropTreatment()
         }
         leftCard.addView(decompressionBanner, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
@@ -200,31 +227,67 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             workspace.secondaryBody.addView(secondaryScroll, LinearLayout.LayoutParams(-1, -1))
         }
 
-        val footerDock = TaskActionDock(this, edgeInsetDp = 0, fullWidthContent = true).apply {
-            tag = "product/sequence-editor/dock"
+        // Fixed bottom action bar styled identically to CurveEditorActivity + TaskCurveEditorForm.actions.
+        val actions = style.column("product/sequence-editor/dock").apply {
             setPadding(0, style.dp(8), 0, 0)
+            setBackgroundColor(style.page)
+            tintPanelForWallpaper(
+                (application as MobileApplication).pageBackgrounds,
+                android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT),
+            )
         }
-        val footerRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
-        val cancelBtn = HoyiUi.button(this, footerRow, getString(R.string.beans_cancel)) { finish() }.apply {
-            style.button(this, outline = true)
-            protectPhotoSection(style)
-            minimumHeight = style.dp(48)
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) }
+        val actionRow = object : LinearLayout(this) {
+            init {
+                isBaselineAligned = false
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            }
+            override fun onMeasure(w: Int, h: Int) {
+                val free = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                for (index in 0 until childCount) getChildAt(index).measure(free, free)
+                val totalWidth = (0 until childCount).sumOf { getChildAt(it).measuredWidth } + style.dp(8) * (childCount - 1).coerceAtLeast(0)
+                val stacked = totalWidth > View.MeasureSpec.getSize(w)
+                orientation = if (stacked) VERTICAL else HORIZONTAL
+                for (index in 0 until childCount) {
+                    (getChildAt(index).layoutParams as LayoutParams).apply {
+                        width = if (stacked) -1 else -2
+                        marginEnd = if (!stacked && index < childCount - 1) style.dp(8) else 0
+                        topMargin = if (stacked && index > 0) style.dp(6) else 0
+                    }
+                }
+                super.onMeasure(w, h)
+            }
         }
-        val saveBtn = HoyiUi.button(this, footerRow, getString(R.string.sequence_save_action), primary = true) {
-            saveSequence(store)
+        style.action(actionRow, getString(R.string.beans_cancel), "product/sequence-editor/cancel", top = 0) {
+            requestExit()
         }.apply {
-            style.button(this, primary = true)
-            keepOwnBackdropTreatment()
-            tag = "product/sequence-editor/save"
-            minimumHeight = style.dp(48)
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1.4f)
+            protectPhotoSection(style)
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
         }
-        footerDock.addView(footerRow, LinearLayout.LayoutParams(-1, -2))
-        body.addView(footerDock, LinearLayout.LayoutParams(-1, -2))
-        cancelBtn.contentDescription = cancelBtn.text
+        style.action(actionRow, getString(R.string.sequence_save_action), "product/sequence-editor/save", top = 0) {
+            saveSequence(store, useAfterSave = false)
+        }.apply {
+            protectPhotoSection(style)
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
+        }
+        style.action(
+            actionRow,
+            getString(R.string.sequence_save_and_use_action),
+            "product/sequence-editor/save-and-use",
+            primary = true,
+            top = 0,
+        ) {
+            saveSequence(store, useAfterSave = true)
+        }.apply {
+            keepOwnBackdropTreatment()
+            layoutParams = LinearLayout.LayoutParams(-2, -2)
+        }
+        actions.addView(actionRow, LinearLayout.LayoutParams(-1, -2))
+        body.addView(actions, LinearLayout.LayoutParams(-1, -2))
 
+        initialDraftSnapshot = savedInstanceState?.getString("initialDraftSnapshot")
+            ?: runCatching { currentDraftDocument().encode() }.getOrNull()
         renderAll()
+        if (savedInstanceState?.getBoolean("confirmDiscard") == true) requestExit()
     }
 
     private fun initialTitle(sourceId: String?, app: MobileApplication): String {
@@ -342,13 +405,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
     }
 
     private fun renderModeTabs() {
-        listOf(
-            autoModeTab to (mode == CurveSequenceDocument.Mode.AUTO_POUR),
-            groupModeTab to (mode == CurveSequenceDocument.Mode.CUSTOM_GROUP),
-        ).forEach { (btn, selected) ->
-            style.button(btn, primary = selected, outline = !selected)
-            btn.isSelected = selected
-        }
+        modeSegments.select(mode == CurveSequenceDocument.Mode.CUSTOM_GROUP)
     }
 
     private fun refreshPreviewOnly() {
@@ -389,16 +446,27 @@ class CurveSequenceEditorActivity : ThemedActivity() {
     }
 
     private fun buildAutoPourControls(parent: LinearLayout) {
-        parent.addView(style.text(getString(R.string.sequence_presets_heading), TaskProductVisualStyle.section))
-        val presetScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val presetScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            protectPhotoSection(style)
+        }
         val presetRow = style.row()
         presetScroll.addView(presetRow)
-        parent.addView(presetScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6); bottomMargin = style.dp(10) })
+        parent.addView(presetScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(6) })
 
         CurveSequenceCatalog.Preset.entries.forEach { preset ->
+            val matched = autoConfig == preset.config
             val chip = Button(this).apply {
                 text = getString(preset.shortLabelRes)
                 style.button(this, outline = true)
+                if (matched) {
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(style.selected)
+                        cornerRadius = style.dp(10).toFloat()
+                        setStroke(style.dp(1), style.accent)
+                    }
+                    setTextColor(style.accent)
+                }
                 minimumHeight = style.dp(48)
                 minimumWidth = style.dp(48)
                 setPadding(style.dp(14), style.dp(6), style.dp(14), style.dp(6))
@@ -410,7 +478,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
                     renderAll()
                 }
             }
-            presetRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) })
+            presetRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(6) })
         }
 
         fun addStepperPair(
@@ -428,13 +496,13 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             val c1 = stepperCell(leftTitle, leftValue, onLeftMinus, onLeftPlus)
             val c2 = stepperCell(rightTitle, rightValue, onRightMinus, onRightPlus)
             if (wide) {
-                container.addView(c1, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(6) })
-                container.addView(c2, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(6) })
+                container.addView(c1, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(5) })
+                container.addView(c2, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(5) })
             } else {
                 container.addView(c1, LinearLayout.LayoutParams(-1, -2))
-                container.addView(c2, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+                container.addView(c2, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
             }
-            parent.addView(container, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+            parent.addView(container, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
         }
 
         val c = autoConfig
@@ -560,7 +628,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
                     renderAll()
                 },
             )
-            parent.addView(changeCell, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+            parent.addView(changeCell, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
         }
 
         val cutoffDisplay = if (targetHundredthsGram == 0) {
@@ -605,14 +673,23 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             renderAll()
         }.apply {
             style.button(this, outline = true)
+            setTextColor(style.accent)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(style.surface)
+                cornerRadius = style.dp(14).toFloat()
+                setStroke(style.dp(1), style.accent, style.dp(5).toFloat(), style.dp(4).toFloat())
+            }
             minimumHeight = style.dp(48)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
         }
         expandBtn.tag = "product/sequence-editor/expand-to-group"
     }
 
     private fun buildCustomGroupControls(parent: LinearLayout) {
-        val headerRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
+        val headerRow = style.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            protectPhotoSection(style)
+        }
         headerRow.addView(
             style.text(getString(R.string.sequence_steps_heading), TaskProductVisualStyle.section),
             LinearLayout.LayoutParams(0, -2, 1f),
@@ -621,6 +698,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             showAddStepPicker()
         }.apply {
             style.button(this, primary = true)
+            keepOwnBackdropTreatment()
             tag = "product/sequence-editor/add-step"
             minimumHeight = style.dp(48)
             isEnabled = groupSteps.size < 8 && currentTotalExpandedRuns() < 20
@@ -629,14 +707,25 @@ class CurveSequenceEditorActivity : ThemedActivity() {
 
         groupSteps.forEachIndexed { index, step ->
             val card = style.column("product/sequence-editor/step-$index").apply {
-                setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
-                background = style.shape(style.page, true, 12)
+                setPadding(style.dp(14), style.dp(8), style.dp(14), style.dp(10))
+                background = style.shape(style.surface, true)
             }
             val topLine = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
             val preview = CurveStageParameters.preview(step.curve)
             val maxPressure = preview.stages
                 .filter { it.unit == CurveStageParameters.Unit.PRESSURE_BAR }
                 .maxOfOrNull { it.target } ?: 0
+            val flowStep = preview.hasFlow && maxPressure <= CurveSequenceDocument.HIGH_PRESSURE_WARNING_TENTHS_BAR
+            val dot = View(this).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(
+                        if (maxPressure > CurveSequenceDocument.HIGH_PRESSURE_WARNING_TENTHS_BAR) getColor(R.color.mobile_danger)
+                        else editorColors.ink(flowStep)
+                    )
+                }
+            }
+            topLine.addView(dot, LinearLayout.LayoutParams(style.dp(6), style.dp(6)).apply { marginEnd = style.dp(8) })
             val badge = if (maxPressure > CurveSequenceDocument.HIGH_PRESSURE_WARNING_TENTHS_BAR) {
                 " · " + getString(R.string.sequence_step_high_pressure_tag)
             } else ""
@@ -697,6 +786,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
                         renderAll()
                     }
                 },
+                nested = true,
             )
             val restCell = stepperCell(
                 title = getString(R.string.sequence_step_rest),
@@ -711,6 +801,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
                     groupSteps[index] = step.copy(restAfterSeconds = (step.restAfterSeconds + 5).coerceAtMost(120))
                     renderAll()
                 },
+                nested = true,
             )
             stepControls.addView(repeatCell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(6) })
             stepControls.addView(restCell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(6) })
@@ -794,17 +885,23 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         value: String,
         onMinus: () -> Unit,
         onPlus: () -> Unit,
-    ): LinearLayout = style.column().apply {
-        setPadding(style.dp(10), style.dp(8), style.dp(10), style.dp(8))
-        background = style.shape(style.surface, true, 12)
-        val label = style.text(title, TaskProductVisualStyle.auxiliary, secondary = true)
-        addView(label, LinearLayout.LayoutParams(-1, -2))
-        val row = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
-        val valueText = style.text(value, TaskProductVisualStyle.Type(16, 700, 22)).apply {
+        nested: Boolean = false,
+    ): LinearLayout = style.row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(style.dp(12), style.dp(5), style.dp(6), style.dp(5))
+        background = if (nested) style.shape(style.page, true, 10) else style.shape(style.surface, true)
+        val textCol = style.column()
+        val label = style.text(title, TaskProductVisualStyle.auxiliary, secondary = true).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        row.addView(valueText, LinearLayout.LayoutParams(0, -2, 1f))
+        val valueText = style.text(value, TaskProductVisualStyle.Type(16, 700, 20)).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        textCol.addView(label, LinearLayout.LayoutParams(-1, -2))
+        textCol.addView(valueText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(1) })
+        addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(4) })
         val minus = Button(this@CurveSequenceEditorActivity).apply {
             text = "−"
             contentDescription = "$title −"
@@ -827,9 +924,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             minHeight = style.dp(48)
             setOnClickListener { onPlus() }
         }
-        row.addView(minus, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply { marginStart = style.dp(4) })
-        row.addView(plus, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply { marginStart = style.dp(4) })
-        addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
+        addView(minus, LinearLayout.LayoutParams(style.dp(48), style.dp(48)))
+        addView(plus, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply { marginStart = style.dp(4) })
     }
 
     private fun showAddStepPicker() {
@@ -918,7 +1014,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         transientDialogs += dialog
     }
 
-    private fun saveSequence(store: CurveSequenceStore) {
+    private fun saveSequence(store: CurveSequenceStore, useAfterSave: Boolean = false) {
         val app = application as MobileApplication
         if (editingExistingUserId != null && app.curveDeletionGuards.values.any { it(sequenceId) }) {
             Toast.makeText(this, R.string.curve_delete_in_use, Toast.LENGTH_LONG).show()
@@ -933,11 +1029,37 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             doc
         }
         saved.onSuccess {
-            setResult(Activity.RESULT_OK, Intent().putExtra(CurveEditorActivity.SAVED_CURVE_ID, it.id))
+            setResult(
+                Activity.RESULT_OK,
+                Intent()
+                    .putExtra(CurveEditorActivity.SAVED_CURVE_ID, it.id)
+                    .putExtra(USE_AFTER_SAVE, useAfterSave),
+            )
             finish()
         }.onFailure {
             Toast.makeText(this, R.string.profiles_save_failed, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun hasUnsavedChanges(): Boolean {
+        if (!::titleInput.isInitialized) return false
+        val current = runCatching { currentDraftDocument().encode() }.getOrNull() ?: return true
+        return initialDraftSnapshot != null && current != initialDraftSnapshot
+    }
+
+    private fun requestExit() {
+        if (isFinishing || discardDialog?.isShowing == true) return
+        if (!hasUnsavedChanges()) {
+            finish()
+            return
+        }
+        discardDialog = AppDialog.show(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.curve_editor_unsaved)
+                .setNegativeButton(R.string.curve_editor_discard) { _, _ -> finish() }
+                .setPositiveButton(R.string.curve_editor_continue, null)
+                .create()
+        )
     }
 
     private fun restoreDraftState(state: Bundle, store: CurveSequenceStore) {
@@ -956,6 +1078,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean("confirmDiscard", discardDialog?.isShowing == true)
+        outState.putString("initialDraftSnapshot", initialDraftSnapshot)
         outState.putString("editingExistingUserId", editingExistingUserId)
         outState.putString("sequenceId", sequenceId)
         outState.putString("savedMode", mode.name)
@@ -971,5 +1095,10 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         transientDialogs.forEach { it.dismiss() }
         transientDialogs.clear()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        discardDialog?.dismiss()
+        super.onDestroy()
     }
 }

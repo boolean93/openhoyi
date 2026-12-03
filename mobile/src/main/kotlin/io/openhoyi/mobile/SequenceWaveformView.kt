@@ -308,6 +308,7 @@ internal object CurveSequencePresentation {
                             tempSec,
                         )
                     )
+                    add(context.getString(R.string.sequence_how_temp_residual, c.laterTemperatureC))
                 } else {
                     add(context.getString(R.string.sequence_how_temp_constant, c.startTemperatureC))
                 }
@@ -326,6 +327,7 @@ internal object CurveSequencePresentation {
                 add(context.getString(R.string.sequence_how_dripper_setup))
                 if (doc.initialTemperatureC != doc.finalTemperatureC) {
                     add(context.getString(R.string.sequence_how_group_temp_range, doc.initialTemperatureC, doc.finalTemperatureC))
+                    add(context.getString(R.string.sequence_how_temp_residual, doc.finalTemperatureC))
                 } else {
                     add(context.getString(R.string.sequence_how_temp_constant, doc.initialTemperatureC))
                 }

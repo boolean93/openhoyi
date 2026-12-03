@@ -14,10 +14,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 /** Browsing stays local; machine-recipe writes require a separate explicit confirmation. */
 class CurveFragment : androidx.fragment.app.Fragment() {
     private val libraryDialogs = CurveLibraryDialogState()
-    private var revealSavedCurve: (String) -> Unit = {}
+    private var revealSavedCurve: (String, Boolean) -> Unit = { _, _ -> }
     private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK)
-            result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID)?.let(revealSavedCurve)
+        if (result.resultCode == Activity.RESULT_OK) {
+            val savedId = result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID) ?: return@registerForActivityResult
+            val useAfterSave = result.data?.getBooleanExtra(CurveSequenceEditorActivity.USE_AFTER_SAVE, false) == true
+            revealSavedCurve(savedId, useAfterSave)
+        }
     }
     private val transientDialogs = mutableListOf<AlertDialog>()
     private fun showTransient(builder: AlertDialog.Builder) {
@@ -656,7 +659,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 savedInstanceState.getBoolean("detailVisible")) == true
             renderPreview(item, detailRequested || libraryDialogs.hasRestoreFor(item), resetDetailScroll = true)
         }
-        revealSavedCurve = reveal@{ id ->
+        revealSavedCurve = reveal@{ id, useAfterSave ->
             val item = library.find(id)?.takeIf { it.customDocument != null || it.sequenceDocument != null } ?: return@reveal
             val (visibleCategory, visibleQuery) = CurveSearch.filtersToReveal(item, category, search.text.toString())
             category = visibleCategory
@@ -666,6 +669,10 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             val position = visibleItems.indexOf(item)
             if (position >= 0 && position !in curveList.firstVisiblePosition..curveList.lastVisiblePosition)
                 curveList.setSelection(position)
+            if (useAfterSave && library.canStart(item)) {
+                getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", item.id).apply()
+                host.useCurve(item.id, slot = 7)
+            }
         }
         // The collection already reads IME insets during resize; apply chrome changes after measure.
         collection.onImeVisibilityChanged = { visible ->
@@ -705,7 +712,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     }
 
     override fun onDestroyView() {
-        revealSavedCurve = {}
+        revealSavedCurve = { _, _ -> }
         libraryDialogs.clear()
         super.onDestroyView()
     }

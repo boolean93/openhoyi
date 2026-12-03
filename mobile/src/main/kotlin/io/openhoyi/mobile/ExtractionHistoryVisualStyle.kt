@@ -278,7 +278,8 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
     private fun color(value: Int) = String.format(Locale.ROOT, "#%08X", value)
     fun draw(canvas: Canvas, width: Int, height: Int, data: FourMetricChartData, focused: ChartMetric,
         selected: ChartMetric?, comparison: Boolean, inspectedTime: Long? = null,
-        revealThroughMs: Long? = null, unavailableMetrics: Set<ChartMetric> = emptySet(), simpleLivePresentation: Boolean = false): RectF {
+        revealThroughMs: Long? = null, unavailableMetrics: Set<ChartMetric> = emptySet(), simpleLivePresentation: Boolean = false,
+        stageMarkersMs: List<Long> = emptyList()): RectF {
         evidence = JSONArray()
         if (liveMode && data.pauseBaselineMs.isNotEmpty()) evidence.put(JSONObject()
             .put("operation","phase-zero-baseline").put("timesMs",JSONArray(data.pauseBaselineMs.toList()))
@@ -433,6 +434,49 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         fun px(ms: Long) = timePx(ms)
         fun py(value: Float, range: ChartRange) = box.bottom - box.height() * (value - range.low) / (range.high - range.low)
         canvas.save(); canvas.clipRect(box)
+        if (!comparison && stageMarkersMs.isNotEmpty()) {
+            val savedStrokeColor = stroke.color
+            val savedStrokeAlpha = stroke.alpha
+            val savedStrokeWidth = stroke.strokeWidth
+            val savedStrokeEffect = stroke.pathEffect
+            val savedLabelSize = labels.textSize
+            val savedLabelColor = labels.color
+            val savedLabelAlign = labels.textAlign
+            val savedLabelAlpha = labels.alpha
+
+            stroke.reset(); stroke.isAntiAlias = true; stroke.style = Paint.Style.STROKE
+            stroke.color = style.palette.muted; stroke.alpha = 110; stroke.strokeWidth = dp(1f)
+            stroke.pathEffect = DashPathEffect(floatArrayOf(dp(3f), dp(3f)), 0f)
+
+            labels.textSize = style.palette.sp(11)
+            labels.color = style.palette.muted
+            labels.alpha = 195
+            labels.textAlign = Paint.Align.LEFT
+            val tagFm = labels.fontMetrics
+            val tagBaseline = box.top + dp(3f) - tagFm.ascent
+            var lastLabelRight = Float.NEGATIVE_INFINITY
+
+            stageMarkersMs.forEachIndexed { index, markerMs ->
+                if (markerMs in timeStart..timeEnd) {
+                    val mx = px(markerMs)
+                    if (mx > box.left + dp(1f) && mx < box.right - dp(1f)) {
+                        canvas.drawLine(mx, box.top, mx, box.bottom, stroke)
+                    }
+                    val tag = "#${index + 1}"
+                    val tagX = (mx + dp(3f)).coerceAtLeast(box.left + dp(3f))
+                    val tagWidth = labels.measureText(tag)
+                    if (tagX >= lastLabelRight + dp(6f) && tagX + tagWidth <= box.right - dp(2f)) {
+                        canvas.drawText(tag, tagX, tagBaseline, labels)
+                        lastLabelRight = tagX + tagWidth
+                    }
+                }
+            }
+
+            stroke.color = savedStrokeColor; stroke.alpha = savedStrokeAlpha
+            stroke.strokeWidth = savedStrokeWidth; stroke.pathEffect = savedStrokeEffect
+            labels.textSize = savedLabelSize; labels.color = savedLabelColor
+            labels.textAlign = savedLabelAlign; labels.alpha = savedLabelAlpha
+        }
         fun segments(item: MetricChartSeries, historic: Boolean) {
             val values = if (historic) item.reference else item.current
             canvas.save()

@@ -1154,7 +1154,8 @@
     "sequence_default_name": "五段自动手冲",
     "sequence_default_step_bloom": "闷蒸注水",
     "sequence_default_step_pulse": "中心脉冲注水",
-    "sequence_save_action": "保存编排",
+    "sequence_save_action": "仅保存",
+    "sequence_save_and_use_action": "保存并使用",
     "sequence_presets_heading": "冲煮风格预设",
     "sequence_preset_light_five_name": "浅烘五段自动手冲",
     "sequence_preset_light_short": "浅烘五段",
@@ -1203,6 +1204,7 @@
     "sequence_how_auto_rhythm": "共 %1$d 段注水：%2$s，按每 %3$ds 周期自动接续，总注水 %4$d mL（粉水比 %5$s）。",
     "sequence_how_dripper_setup": "操作准备：请取下意式手柄与接水盘，将滤杯与分享壶放于电子秤上（无压开放滴滤）。",
     "sequence_how_temp_step": "锅炉起始水温 %1$d °C，第 %3$d 段起（约 %4$ds）下调目标至 %2$d °C 自然降温。",
+    "sequence_how_temp_residual": "变温提示：冲煮结束后冲泡目标温度将保持在 %1$d °C，切回意式前请留意调整水温。",
     "sequence_how_temp_constant": "全程保持 %1$d °C 目标冲煮水温。",
     "sequence_how_group_rhythm": "由 %1$d 组子曲线展开为 %2$d 段连续执行，累计注水 %3$d mL，预计总用时约 %4$ds。",
     "sequence_how_group_temp_range": "编排水温从 %1$d °C 过渡至 %2$d °C。",
@@ -1213,9 +1215,13 @@
     "sequence_availability_risky": "含高压段 · 子曲线切换泄压易致粉饼通道效应",
     "sequence_plan_runs_heading": "分步执行明细（共 %1$d 段）",
     "sequence_live_pouring_short": "第 %1$d/%2$d 段注水",
-    "sequence_live_resting_short": "滴滤 %1$d/%2$d · %3$ds",
+    "sequence_live_resting_short": "等间隔 %1$d/%2$d · %3$ds",
+    "sequence_live_reheating_short": "回温中 %1$d/%2$d · 等 %3$d°C",
+    "sequence_live_preparing_next_short": "准备第 %1$d/%2$d 段",
     "sequence_live_pouring_guidance": "正在执行第 %1$d/%2$d 段注水（本段 %3$d mL · %4$s mL/s）",
-    "sequence_live_resting_guidance": "第 %1$d/%2$d 段注水完成 · 滴滤等待中（距下一段 %3$ds）",
+    "sequence_live_resting_guidance": "第 %1$d/%2$d 段已完成 · 等待段间间隔（距下一段 %3$ds）",
+    "sequence_live_reheating_guidance": "第 %1$d/%2$d 段已完成 · 等待锅炉回温至 %3$d °C 后开始下一段",
+    "sequence_live_preparing_next_guidance": "间隔已到 · 正在启动第 %1$d/%2$d 段注水",
     "sequence_live_boiler_stepped": "冲煮锅炉已调至 %1$d °C"
   }
 }
