@@ -22,10 +22,17 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
         productDrawEvidence = drawGlyph(context, canvas, width, height, kind, tint, tag, strokeDp, solidAccents)
     }
     companion object {
-        fun buttonIcon(button: android.widget.Button, kind: String, atEnd: Boolean = false) {
+        fun buttonIcon(
+            button: android.widget.Button,
+            kind: String,
+            atEnd: Boolean = false,
+            iconSizeDp: Int = 24,
+            gapDp: Int = 8,
+            strokeDp: Float = 1f,
+        ) {
             if (atEnd) {
-                val gap = (8 * button.resources.displayMetrics.density).toInt()
-                val size = (24 * button.resources.displayMetrics.density).toInt()
+                val gap = (gapDp * button.resources.displayMetrics.density).toInt()
+                val size = (iconSizeDp * button.resources.displayMetrics.density).toInt()
                 button.gravity = android.view.Gravity.CENTER
                 button.compoundDrawablePadding = gap
                 button.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
@@ -45,11 +52,11 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
                         }, mirrorHorizontally = {
                             (kind == "back" && button.layoutDirection != View.LAYOUT_DIRECTION_RTL) ||
                                 (kind == "chevron" && button.layoutDirection == View.LAYOUT_DIRECTION_RTL)
-                        }), null)
+                        }, strokeDp = strokeDp, sizeDp = iconSizeDp), null)
                 return
             }
-            val gap = (8 * button.resources.displayMetrics.density).toInt()
-            val size = (24 * button.resources.displayMetrics.density).toInt()
+            val gap = (gapDp * button.resources.displayMetrics.density).toInt()
+            val size = (iconSizeDp * button.resources.displayMetrics.density).toInt()
             button.gravity = android.view.Gravity.CENTER
             button.compoundDrawablePadding = gap
             button.setCompoundDrawablesRelativeWithIntrinsicBounds(drawable(button.context, kind, button.currentTextColor,
@@ -68,12 +75,12 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
                             textLeft - gap - size - button.paddingLeft
                         }
                     }
-                }), null, null, null)
+                }, strokeDp = strokeDp, sizeDp = iconSizeDp), null, null, null)
         }
         fun drawable(context: Context, kind: String, tint: Int, currentTint: (() -> Int)? = null,
             horizontalOffset: (() -> Float)? = null, mirrorHorizontally: (() -> Boolean)? = null,
-            strokeDp: Float = 1f, solidAccents: Boolean = false): Drawable = object : Drawable() {
-            private val size = (24 * context.resources.displayMetrics.density).toInt()
+            strokeDp: Float = 1f, solidAccents: Boolean = false, sizeDp: Int = 24): Drawable = object : Drawable() {
+            private val size = (sizeDp * context.resources.displayMetrics.density).toInt()
             override fun getIntrinsicWidth() = size
             override fun getIntrinsicHeight() = size
             override fun draw(canvas: Canvas) {

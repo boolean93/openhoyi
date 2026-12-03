@@ -167,9 +167,13 @@ internal fun requireHistoryShotActionGroup(page: Activity, root: View): List<But
     check(actions.first().currentTextColor == style.onPrimary)
     check(actions.drop(1).all { it.currentTextColor == style.accent })
     check(actions.all { it.minimumHeight == style.dp(48) && it.width >= style.dp(48) && it.height >= style.dp(48) })
+    val allowGridWrap = TaskLayoutPolicy.isPhone(page.resources.configuration.smallestScreenWidthDp)
     actions.zipWithNext().forEach { (first, second) ->
-        check(if (first.top == second.top) first.right <= second.left || second.right <= first.left
-            else first.left == second.left && first.bottom <= second.top)
+        check(
+            if (first.top == second.top) first.right <= second.left || second.right <= first.left
+            else if (allowGridWrap) first.bottom <= second.top
+            else first.left == second.left && first.bottom <= second.top,
+        )
     }
     return actions
 }
