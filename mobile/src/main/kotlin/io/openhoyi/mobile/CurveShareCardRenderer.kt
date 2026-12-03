@@ -18,6 +18,9 @@ import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.min
 
+/** Dedicated FileProvider isolating exported recipe card PNGs in cacheDir/curve_share/. */
+class CurveShareFileProvider : androidx.core.content.FileProvider()
+
 /** Pure-JVM QR matrix wrapper so unit tests can verify encoding capacity without Android Bitmap. */
 internal data class CurveQrMatrix(val size: Int, val modules: BooleanArray) {
     fun get(x: Int, y: Int): Boolean = modules[y * size + x]

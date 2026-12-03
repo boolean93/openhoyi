@@ -115,7 +115,7 @@ class CurveShareActivity : ThemedActivity() {
         Thread({
             val result = runCatching {
                 val file = CurveShareCardRenderer.writeSharedPng(applicationContext, doc)
-                FileProvider.getUriForFile(applicationContext, "${applicationContext.packageName}.updates", file)
+                FileProvider.getUriForFile(applicationContext, "${applicationContext.packageName}.curveshare", file)
             }
             runOnUiThread {
                 sharingCard = false
