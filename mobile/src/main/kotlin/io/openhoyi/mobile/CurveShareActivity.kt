@@ -12,6 +12,7 @@ import android.widget.Toast
 class CurveShareActivity : ThemedActivity() {
     companion object { const val CURVE_ID = "curveId"; private const val EXPORT = 61 }
     private var document: CustomCurveDocument? = null
+    private var sequenceDocument: CurveSequenceDocument? = null
     private var exportedUri: Uri? = null
     private lateinit var shareFile: Button
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -20,12 +21,18 @@ class CurveShareActivity : ThemedActivity() {
         val body = style.page(this, getString(R.string.profiles_share_title), getString(R.string.profiles_text_hint))
         // One page-level 8dp gap, not the legacy header's 12dp plus another 8dp.
         ((body.tag as BeanPageRegions).header.layoutParams as LinearLayout.LayoutParams).bottomMargin = style.dp(8)
-        val doc = runCatching {
-            savedInstanceState?.getString("document")?.let(CustomCurveDocument::decode)
-                ?: profileDocument(intent.getStringExtra(CURVE_ID))
+        val requestedId = intent.getStringExtra(CURVE_ID)
+        val seq = runCatching {
+            savedInstanceState?.getString("sequenceDocument")?.let(CurveSequenceDocument::decode)
+                ?: sequenceProfileDocument(requestedId)
         }.getOrNull()
-        if (doc == null) { HoyiUi.label(this, body, getString(R.string.profiles_missing), 17); return }
+        val doc = if (seq == null) runCatching {
+            savedInstanceState?.getString("document")?.let(CustomCurveDocument::decode)
+                ?: profileDocument(requestedId)
+        }.getOrNull() else null
+        if (doc == null && seq == null) { HoyiUi.label(this, body, getString(R.string.profiles_missing), 17); return }
         document = doc
+        sequenceDocument = seq
         exportedUri = savedInstanceState?.getString("exportedUri")?.let(Uri::parse)
         val workspace = TaskWorkspaceLayout(this, supportingWidthFraction = .38f, supportingMaxWidthDp = 440, boundedSecondaryViewport = true, unifiedPortrait = true).apply {
             fillSecondaryViewport = true
@@ -35,10 +42,12 @@ class CurveShareActivity : ThemedActivity() {
             }
         }
         body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))
-        sharePreview(workspace, doc)
+        if (seq != null) sequenceSharePreview(workspace, seq, style) else sharePreview(workspace, requireNotNull(doc))
         val actions = workspace.secondaryBody.apply { tag = "product/share/actions" }
         style.add(actions, style.text(getString(R.string.profiles_share_methods), TaskProductVisualStyle.section))
-        val json = doc.encode()
+        val json = seq?.encode() ?: requireNotNull(doc).encode()
+        val exportId = seq?.id ?: requireNotNull(doc).id
+        val shareName = seq?.name ?: requireNotNull(doc).name
         style.action(actions, getString(R.string.profiles_share_text), "product/share/text", primary = true, top = 16) {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, json), getString(R.string.profiles_share_title)))
         }
@@ -49,7 +58,7 @@ class CurveShareActivity : ThemedActivity() {
         style.divider(actions)
         style.action(actions, getString(R.string.profiles_export_file), "product/share/export", top = 0) {
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-                .putExtra(Intent.EXTRA_TITLE, "openhoyi-${doc.id}.json"), EXPORT)
+                .putExtra(Intent.EXTRA_TITLE, "openhoyi-$exportId.json"), EXPORT)
         }
         shareFile = style.action(actions, getString(R.string.profiles_share_file), "product/share/file", primary = true) {
             exportedUri?.let { uri ->
@@ -63,10 +72,12 @@ class CurveShareActivity : ThemedActivity() {
         }
         style.add(actions, style.text(getString(R.string.profiles_export_first), TaskProductVisualStyle.auxiliary, secondary = true), 8)
         val support = style.column("product/share/support")
-        style.add(support, style.text(profileExecutionSummary(doc), TaskProductVisualStyle.auxiliary,
+        val compatText = if (seq != null) CurveSequencePresentation.decompressionNotice(this, seq) else profileExecutionSummary(requireNotNull(doc))
+        style.add(support, style.text(compatText, TaskProductVisualStyle.auxiliary,
             "product/share/compatibility", true), 16)
         style.action(support, getString(R.string.ui_full_details), "product/share/details") {
-            beanDetails(doc.name, profileSummary(doc) + "\n\n" + doc.encode())
+            val detailSummary = if (seq != null) CurveSequencePresentation.howItRunsLines(this, seq).joinToString("\n") else profileSummary(requireNotNull(doc))
+            beanDetails(shareName, detailSummary + "\n\n" + json)
         }
         if(!workspace.portraitScroll) support.addView(android.view.View(this), LinearLayout.LayoutParams(1, 0, 1f))
         style.add(support, style.text(getString(R.string.profiles_text_hint), TaskProductVisualStyle.auxiliary,
@@ -82,7 +93,7 @@ class CurveShareActivity : ThemedActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != EXPORT || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-        val json = document?.encode() ?: return
+        val json = sequenceDocument?.encode() ?: document?.encode() ?: return
         Thread({
             val result = runCatching {
                 val output = contentResolver.openOutputStream(uri) ?: error("No document output")
@@ -98,8 +109,31 @@ class CurveShareActivity : ThemedActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         document?.let { outState.putString("document", it.encode()) }
+        sequenceDocument?.let { outState.putString("sequenceDocument", it.encode()) }
         outState.putString("exportedUri", exportedUri?.toString())
     }
+}
+
+internal fun ThemedActivity.sequenceProfileDocument(id: String?): CurveSequenceDocument? {
+    if (id == null || !CurveSequenceDocument.isSequenceId(id)) return null
+    val app = application as MobileApplication
+    return app.curves.find(id)?.sequenceDocument
+}
+
+private fun ThemedActivity.sequenceSharePreview(
+    workspace: TaskWorkspaceLayout,
+    seq: CurveSequenceDocument,
+    style: TaskProductVisualStyle,
+) {
+    val content = style.column("product/share/sequence-preview")
+    style.add(content, style.text(seq.name, TaskProductVisualStyle.title))
+    style.add(content, style.text(CurveSequencePresentation.waveformHeadline(this, seq), TaskProductVisualStyle.auxiliary, secondary = true), 4)
+    content.addView(SequenceWaveformView(this, style).apply { sequence = seq }, LinearLayout.LayoutParams(-1, style.dp(176)).apply { topMargin = style.dp(12) })
+    style.add(content, style.text(CurveSequencePresentation.howItRunsLines(this, seq).joinToString("\n• ", prefix = "• "), TaskProductVisualStyle.body), 12)
+    workspace.primaryBody.addView(android.widget.ScrollView(this).apply {
+        isFillViewport = false
+        addView(content, android.widget.FrameLayout.LayoutParams(-1, -2))
+    }, LinearLayout.LayoutParams(-1, -1))
 }
 
 internal fun ThemedActivity.profileStore(body: LinearLayout): CustomCurveStore? = (application as MobileApplication).customCurvesResult.getOrNull().also {

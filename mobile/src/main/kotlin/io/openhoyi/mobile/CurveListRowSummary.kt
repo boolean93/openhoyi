@@ -46,6 +46,26 @@ internal object CurveListRowSummary {
         formatUsage: (Long) -> String,
     ): RowText {
         val plan = CurveRecipePlan.from(item)
+        val sequence = item.sequenceDocument
+        if (sequence != null) {
+            val summaryParts = buildList {
+                when (sequence.mode) {
+                    CurveSequenceDocument.Mode.AUTO_POUR -> {
+                        val c = requireNotNull(sequence.autoPour)
+                        add("${c.pours}×${formatTenths(c.flowTenthsMlPerSecond)}mL/s")
+                        add("${c.cycleEverySeconds}s")
+                        add("${sequence.totalPlannedWaterMl}mL")
+                    }
+                    CurveSequenceDocument.Mode.CUSTOM_GROUP -> {
+                        add("${sequence.totalRunsCount}×")
+                        add("${sequence.totalPlannedWaterMl}mL")
+                        add("${sequence.estimatedTotalSeconds}s")
+                    }
+                }
+            }
+            val usageBadge = usageCount?.takeIf { it > 0L }?.let(formatUsage)
+            return RowText(summaryParts.joinToString(" · "), usageBadge)
+        }
         val hasRawUnknown = preview.stages.any { it.unit == CurveStageParameters.Unit.RAW_UNKNOWN }
         val subtitleParts = buildList {
             if (hasRawUnknown) {

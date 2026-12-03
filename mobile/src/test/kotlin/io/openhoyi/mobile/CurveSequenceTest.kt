@@ -1,0 +1,229 @@
+package io.openhoyi.mobile
+
+import io.openhoyi.protocol.ByteFrame
+import io.openhoyi.protocol.CustomCurveStartPolicy
+import io.openhoyi.protocol.ExtractionTelemetry
+import io.openhoyi.protocol.IdleTelemetry
+import io.openhoyi.protocol.MachineSettingChange
+import io.openhoyi.session.ExtractionState
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.UUID
+
+class CurveSequenceTest {
+    private fun sampleAutoPour(
+        id: String = CurveSequenceDocument.newId(),
+        pours: Int = 5,
+        waterPerPourMl: Int = 45,
+        firstPourMl: Int? = null,
+        flowTenths: Int = 40,
+        everySec: Int = 30,
+        startTempC: Int = 96,
+        laterTempC: Int? = 90,
+        changeAtPour: Int = 3,
+        targetHundredthsGram: Int = 23000,
+    ) = CurveSequenceDocument(
+        id = id,
+        name = "Auto Pour 5x45",
+        targetHundredthsGram = targetHundredthsGram,
+        mode = CurveSequenceDocument.Mode.AUTO_POUR,
+        autoPour = CurveSequenceDocument.AutoPourConfig(
+            pours = pours,
+            waterPerPourMl = waterPerPourMl,
+            firstPourMl = firstPourMl,
+            flowTenthsMlPerSecond = flowTenths,
+            cycleEverySeconds = everySec,
+            startTemperatureC = startTempC,
+            laterTemperatureC = laterTempC,
+            changeAtPour = changeAtPour,
+            doseTenthsGram = 150,
+        ),
+    )
+
+    @Test
+    fun autoPourCompilesValidSlot7FlowRunsAndRoundTripsJson() {
+        val doc = sampleAutoPour()
+        doc.validate()
+        val encoded = doc.encode()
+        val decoded = CurveSequenceDocument.decode(encoded)
+        assertEquals(doc, decoded)
+        assertEquals(225, doc.totalPlannedWaterMl)
+        assertEquals(131, doc.estimatedTotalSeconds)
+        assertEquals(60, doc.autoPour?.temperatureChangeSeconds)
+        assertFalse(doc.hasHighPressureChannelingRisk)
+
+        val runs = doc.buildRuns()
+        assertEquals(5, runs.size)
+        runs.forEach { run ->
+            assertTrue(CustomCurveStartPolicy.permits(run.parameters))
+            assertEquals(7, run.parameters.slot)
+            assertEquals(45, run.parameters.maximumWaterMl)
+            assertEquals(450, run.parameters.firstFlowTenths + run.parameters.secondFlowTenths)
+        }
+        assertEquals(listOf(96, 96, 90, 90, 90), runs.map { it.desiredTemperatureC })
+        assertEquals(listOf(null, null, 90, null, null), runs.map { it.stepBoilerTemperatureTo })
+    }
+
+    @Test
+    fun customGroupDetectsHighPressureChannelingRiskAboveTwoBar() {
+        val lowPressureCurve = CustomCurveDocument(
+            id = "draft-${UUID.randomUUID()}",
+            name = "Gentle Infusion",
+            temperatureC = 92,
+            targetHundredthsGram = 0,
+            controlMode = CustomCurveDocument.ControlMode.PRESSURE,
+            stages = listOf(CustomCurveDocument.Stage(15, 400), CustomCurveDocument.Stage(20, 400)),
+        )
+        val espressoCurve = CustomCurveDocument(
+            id = "draft-${UUID.randomUUID()}",
+            name = "9 Bar Espresso",
+            temperatureC = 93,
+            targetHundredthsGram = 3600,
+            controlMode = CustomCurveDocument.ControlMode.PRESSURE,
+            stages = listOf(CustomCurveDocument.Stage(30, 150), CustomCurveDocument.Stage(90, 300)),
+        )
+        val safeGroup = CurveSequenceDocument(
+            id = CurveSequenceDocument.newId(),
+            name = "Low Pressure Soak",
+            targetHundredthsGram = 0,
+            mode = CurveSequenceDocument.Mode.CUSTOM_GROUP,
+            customGroup = CurveSequenceDocument.CustomGroupConfig(
+                steps = listOf(CurveSequenceDocument.GroupStep(lowPressureCurve.id, "Soak", lowPressureCurve, repeatCount = 2, restAfterSeconds = 15)),
+            ),
+        )
+        assertFalse(safeGroup.hasHighPressureChannelingRisk)
+
+        val riskyGroup = CurveSequenceDocument(
+            id = CurveSequenceDocument.newId(),
+            name = "Risky Espresso Loop",
+            targetHundredthsGram = 0,
+            mode = CurveSequenceDocument.Mode.CUSTOM_GROUP,
+            customGroup = CurveSequenceDocument.CustomGroupConfig(
+                steps = listOf(
+                    CurveSequenceDocument.GroupStep(lowPressureCurve.id, "Pre", lowPressureCurve, repeatCount = 1, restAfterSeconds = 10),
+                    CurveSequenceDocument.GroupStep(espressoCurve.id, "Main", espressoCurve, repeatCount = 1, restAfterSeconds = 10),
+                ),
+            ),
+        )
+        assertTrue(riskyGroup.hasHighPressureChannelingRisk)
+        assertEquals(90, riskyGroup.maxPressureTenthsBar)
+    }
+
+    @Test
+    fun storeSupportsSaveDeleteSlotClearAndUndo() {
+        var persisted: String? = null
+        val store = CurveSequenceStore(object : CurveSequenceStore.Storage {
+            override fun read(): String? = persisted
+            override fun write(value: String) { persisted = value }
+        })
+        val doc = sampleAutoPour()
+        store.save(doc)
+        val boundRaw = PresetSlots.bind(doc.id)
+        val library = CurveLibrary(
+            emptyList(),
+            enableCustomPressureExecution = true,
+            presetBinding = store::presetBinding,
+            sequencesProvider = store::items,
+        )
+        assertEquals(PresetSlots.Route.Ready(doc.id, 7, true), PresetSlots.route(2, boundRaw, library))
+        val runs = doc.buildRuns()
+        runs.forEach { run ->
+            assertTrue(library.permitsCustomStart(doc.id, run.parameters))
+        }
+        // Studio cooling alignment between 96 and 90 is also permitted, while forged flow is rejected.
+        assertTrue(library.permitsCustomStart(doc.id, runs[2].parameters.copy(temperatureC = 93)))
+        assertFalse(library.permitsCustomStart(doc.id, runs[0].parameters.copy(target1 = 75)))
+
+        val deletion = store.delete(doc.id, mapOf(2 to boundRaw), doc)
+        assertNull(store.find(doc.id))
+        assertEquals(PresetSlots.Route.Missing, PresetSlots.route(2, boundRaw, library))
+
+        assertTrue(store.undo(deletion))
+        assertEquals(doc, store.find(doc.id))
+        assertEquals(PresetSlots.Route.Ready(doc.id, 7, true), PresetSlots.route(2, boundRaw, library))
+    }
+
+    @Test
+    fun sequenceControllerOrchestratesPoursRestBoilerStepCumulativeWaterAndStop() {
+        val doc = sampleAutoPour(pours = 3, waterPerPourMl = 40, everySec = 25, startTempC = 96, laterTempC = 90, changeAtPour = 2, targetHundredthsGram = 11000)
+        val runs = doc.buildRuns()
+        val controller = SequenceExecutionController(doc, runs, "shot-seq-1", scaleMode = true, totalTargetHundredthsGram = 11000, startedAtMs = 1_000L)
+        val empty = ByteFrame(byteArrayOf())
+
+        // Pour 1 active: machine reports 40.0 mL (400 tenths)
+        val f1 = controller.projectExtractionFrame(
+            ExtractionTelemetry(8, 10, 3, 400, 9600, 40, 64, 0, empty),
+            nowMs = 11_000L,
+        )
+        assertEquals(400, f1.totalWaterTenthsMl)
+        assertEquals(10, f1.elapsedSeconds)
+
+        // Pour 1 finishes at 11s -> enters RESTING until 1_000 + 25_000 = 26_000ms, steps boiler to 90C!
+        val boilerChange = controller.onUnderlyingState(ExtractionState.ENDED_OBSERVED, nowMs = 11_000L)
+        assertEquals(90, boilerChange)
+        assertEquals(SequenceExecutionController.Phase.RESTING, controller.phase)
+        assertEquals(ExtractionState.RUNNING, controller.effectiveExtractionState)
+
+        // Rest projection preserves 400 tenths cumulative water and zero flow
+        val restPoint = requireNotNull(controller.projectRestFrame(
+            IdleTelemetry(9400, 12000, 0, 8, 0, 0, 10, 0, empty),
+            nowMs = 15_000L,
+        ))
+        assertEquals(400, restPoint.totalWaterTenthsMl)
+        assertEquals(0, restPoint.flowTenthsMlPerSecond)
+        assertEquals(14, restPoint.elapsedSeconds)
+
+        // Before 26_000ms, keeps waiting
+        assertEquals(
+            SequenceExecutionController.RestTickAction.KeepWaiting,
+            controller.evaluateRestTick(20_000L, coffeeReady = true, studioMode = true, correctedTemperatureC = 93),
+        )
+
+        // At 26_000ms in Studio Mode while cooling (93C toward 90C), dispatches Pour 2 aligned to 93C!
+        val dispatch2 = controller.evaluateRestTick(26_000L, coffeeReady = true, studioMode = true, correctedTemperatureC = 93)
+        assertTrue(dispatch2 is SequenceExecutionController.RestTickAction.DispatchNextRun)
+        val next2 = dispatch2 as SequenceExecutionController.RestTickAction.DispatchNextRun
+        assertEquals(1, next2.run.index)
+        assertEquals(93, next2.effectiveParameters.temperatureC)
+        controller.markNextRunDispatched(1, 26_000L)
+
+        // Pour 2 reports 30.0 mL -> cumulative is 40.0 + 30.0 = 70.0 mL (700 tenths)!
+        val f2 = controller.projectExtractionFrame(
+            ExtractionTelemetry(8, 7, 3, 300, 9250, 40, 64, 0, empty),
+            nowMs = 33_000L,
+        )
+        assertEquals(700, f2.totalWaterTenthsMl)
+        assertEquals(32, f2.elapsedSeconds)
+
+        // Pour 2 finishes -> enters RESTING before Pour 3; user taps STOP during rest -> stops immediately without BLE stop write!
+        controller.onUnderlyingState(ExtractionState.ENDED_OBSERVED, nowMs = 36_000L)
+        assertEquals(SequenceExecutionController.Phase.RESTING, controller.phase)
+        val needsUnderlyingStop = controller.requestStop()
+        assertFalse(needsUnderlyingStop)
+        assertEquals(SequenceExecutionController.Phase.ENDED_OBSERVED, controller.phase)
+    }
+
+    @Test
+    fun mockRuntimeSimulatesSequencePourAndDrawdownWeight() {
+        val doc = sampleAutoPour(pours = 2, waterPerPourMl = 40, flowTenths = 40, everySec = 20, startTempC = 95, laterTempC = 90, changeAtPour = 2)
+        val runs = doc.buildRuns()
+        val runtime = MockDeviceRuntime { "" }
+        runtime.startSequencePour(1_000L, runs[0].parameters, firstPour = true)
+        val midPour = runtime.sample(6_000L)
+        val midCoffee = midPour.coffee as ExtractionTelemetry
+        assertEquals(40, midCoffee.flowTenthsMlPerSecond)
+        assertTrue(midCoffee.totalWaterTenthsMl in 190..210)
+
+        // Pour 1 completes at 11_000L (40 mL @ 4.0 mL/s = 10s)
+        val endPour = runtime.sample(11_500L)
+        assertEquals(ExtractionState.ENDED_OBSERVED, runtime.shotState)
+        assertNull(runtime.changeSetting(MachineSettingChange.BrewTemperature(90)))
+
+        // During rest, dripper continues draining smoothly into server
+        val w1 = requireNotNull(endPour.scaleObservation).hundredthsGram
+        val restSample = runtime.sample(16_000L)
+        val w2 = requireNotNull(restSample.scaleObservation).hundredthsGram
+        assertTrue(w2 >= w1)
+        assertTrue((restSample.coffee as IdleTelemetry).brewTemperatureHundredthsC < 9500)
+    }
+}

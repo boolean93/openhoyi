@@ -27,6 +27,19 @@ internal class CurveDeletionUi(private val activity: Activity, parent: LinearLay
             tag = "curve-delete-undo-action"
             style.button(this)
             setOnClickListener {
+                val seqDeletion = app.pendingSequenceDeletion
+                if (seqDeletion != null) {
+                    val result = runCatching { app.curveSequencesResult.getOrThrow().undo(seqDeletion) }
+                    if (result.getOrNull() == true) {
+                        app.pendingSequenceDeletion = null
+                        changed()
+                    } else {
+                        if (result.getOrNull() == false) app.pendingSequenceDeletion = null
+                        toast(R.string.curve_delete_undo_failed)
+                    }
+                    refresh()
+                    return@setOnClickListener
+                }
                 val deletion = app.pendingCurveDeletion ?: return@setOnClickListener
                 val result = runCatching { app.customCurvesResult.getOrThrow().undo(deletion) }
                 if (result.getOrNull() == true) {
@@ -41,10 +54,12 @@ internal class CurveDeletionUi(private val activity: Activity, parent: LinearLay
         }, LinearLayout.LayoutParams(-2, -2))
         refresh()
     }
-    fun refresh() { row.visibility = if (app.pendingCurveDeletion != null) View.VISIBLE else View.GONE }
+    fun refresh() { row.visibility = if (app.pendingCurveDeletion != null || app.pendingSequenceDeletion != null) View.VISIBLE else View.GONE }
     fun pause() { dialog?.dismiss(); dialog = null }
     fun confirm(item: CurveLibraryItem) {
-        if (item.customDocument == null || app.curves.find(item.id) != item) return
+        val isCustomCurve = item.customDocument != null
+        val isUserSequence = item.sequenceDocument?.isUserEditable == true
+        if ((!isCustomCurve && !isUserSequence) || app.curves.find(item.id) != item) return
         if (app.curveDeletionGuards.values.any { it(item.id) }) { toast(R.string.curve_delete_in_use); return }
         val prefs = activity.getSharedPreferences("presets", Activity.MODE_PRIVATE)
         val hasSlots = (1..5).any { slot -> PresetSlots.curveId(slot,
@@ -56,7 +71,9 @@ internal class CurveDeletionUi(private val activity: Activity, parent: LinearLay
             AppDialog.Action(activity.getString(R.string.curve_delete), danger = true) {
                 // Recheck at commit time: a confirmation dialog grants no stale execution permission.
                 if (app.curveDeletionGuards.values.any { it(item.id) }) toast(R.string.curve_delete_in_use)
-                else if (runCatching { app.deleteCurve(item) }.isSuccess) {
+                else if (runCatching {
+                        if (isUserSequence) app.deleteSequence(item) else app.deleteCurve(item)
+                    }.isSuccess) {
                     changed()
                     refresh()
                 } else toast(R.string.curve_delete_failed)

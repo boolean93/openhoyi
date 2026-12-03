@@ -45,7 +45,7 @@ class CurveUsageLedger(private val storage: Storage) {
     fun attachFingerprint(shotId: String, fingerprint: String): Boolean {
         require(fingerprint.matches(Regex("[0-9a-f]{64}")))
         val prior = uses[shotId] ?: return false
-        require(prior.curveId.startsWith("draft-"))
+        require(prior.curveId.startsWith("draft-") || CurveSequenceDocument.isSequenceId(prior.curveId))
         prior.fingerprint?.let {
             require(it == fingerprint) { "Conflicting historical curve fingerprint" }
             return false
@@ -74,7 +74,8 @@ class CurveUsageLedger(private val storage: Storage) {
                 catch (error: RuntimeException) { throw IllegalArgumentException("Invalid curve usage document", error) }
             require(use.shotId.isNotBlank() && use.curveId.isNotBlank() && use.curveId != "manual" && use.atMs >= 0)
             require(use.fingerprint == null ||
-                (use.curveId.startsWith("draft-") && use.fingerprint.matches(Regex("[0-9a-f]{64}"))))
+                ((use.curveId.startsWith("draft-") || CurveSequenceDocument.isSequenceId(use.curveId)) &&
+                    use.fingerprint.matches(Regex("[0-9a-f]{64}"))))
             require(result.put(use.shotId, use) == null) { "Duplicate curve usage identity" }
         }
         return result

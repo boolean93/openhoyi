@@ -587,6 +587,7 @@ class CurveActivity : ThemedActivity() {
         val controlPreview = CurveStageParameters.preview(item)
         stageChart.preview = controlPreview
         val draft = item.customDocument
+        val sequence = item.sequenceDocument
         previewMetrics.present(item)
         previewMetrics.visibility=View.VISIBLE
         val hasPressureSchematic = controlPreview.renderable
@@ -604,15 +605,25 @@ class CurveActivity : ThemedActivity() {
         if (resetDetailScroll) detailScroll.scrollTo(0, 0)
         val canStart = library.canStart(item)
         detailTitle.text = item.name
-        detailCategory.text = if (draft != null) getString(R.string.profiles_category) else CurveCategoryFilter.display(this, item.category)
-        baseAvailabilityText = if (draft != null) profileExecutionSummary(draft) else if (canStart) getString(R.string.curve_verified) else getString(R.string.curve_unavailable)
+        detailCategory.text = when {
+            sequence != null -> CurveSequencePresentation.modeLabel(this, sequence)
+            draft != null -> getString(R.string.profiles_category)
+            else -> CurveCategoryFilter.display(this, item.category)
+        }
+        baseAvailabilityText = when {
+            sequence != null -> getString(if (sequence.hasHighPressureChannelingRisk) R.string.sequence_availability_risky else R.string.sequence_availability_ready)
+            draft != null -> profileExecutionSummary(draft)
+            canStart -> getString(R.string.curve_verified)
+            else -> getString(R.string.curve_unavailable)
+        }
         updateAvailabilityFeedback()
-        val copyable = runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull()
-        editDraft.text = getString(if (draft != null) R.string.profiles_edit else R.string.profiles_edit_copy)
+        val copyable = if (sequence == null) runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull() else null
+        editDraft.text = getString(if (draft != null || sequence?.isUserEditable == true) R.string.profiles_edit else R.string.profiles_edit_copy)
         editDraft.visibility = View.VISIBLE
-        editDraft.isEnabled = (application as MobileApplication).customCurvesResult.isSuccess && copyable?.isEditable == true
+        editDraft.isEnabled = if (sequence != null) (application as MobileApplication).curveSequencesResult.isSuccess
+            else (application as MobileApplication).customCurvesResult.isSuccess && copyable?.isEditable == true
         shareParameters.visibility = View.VISIBLE
-        shareParameters.isEnabled = copyable != null
+        shareParameters.isEnabled = copyable != null || sequence != null
         directEdit.text = editDraft.text
         directEdit.isEnabled = editDraft.isEnabled
         directShare.isEnabled = shareParameters.isEnabled
@@ -623,7 +634,7 @@ class CurveActivity : ThemedActivity() {
         select.visibility = View.VISIBLE
         parameterShortcut.visibility = View.VISIBLE
         select.text = if (canStart) getString(R.string.curve_use) else getString(R.string.curve_cannot_start)
-        assignPreset.visibility = if (item.factoryCurve != null || item.customDocument != null) View.VISIBLE else View.GONE
+        assignPreset.visibility = if (item.factoryCurve != null || item.customDocument != null || sequence != null) View.VISIBLE else View.GONE
         assignPreset.isEnabled = PresetSlots.canAssign(item, library)
         adapter.notifyDataSetChanged()
         viewport?.let { curveList.onRestoreInstanceState(it) }

@@ -629,6 +629,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 // These remain synthetic and never authorize a Bluetooth write.
                 recordMachinePoint(frame, now)
             }
+            advanceSequence(now)
             handler.postDelayed(this, 250)
         }
     }
@@ -713,10 +714,25 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     val sleepScheduleFresh: Boolean get() = SleepScheduleFreshness.isFresh(
         snapshot.sleepFirst, snapshot.sleepFirstAt, snapshot.sleepSecond, snapshot.sleepSecondAt,
         elapsedNow())
-    val shotState: ExtractionState get() = if (mockExtractionOwner != null) mockExtractionScenario.state
+    private var sequenceController: SequenceExecutionController? = null
+    internal fun activeSequenceStatus(nowMs: Long = elapsedNow()): SequenceExecutionController.LiveStatus? =
+        sequenceController?.takeIf { it.active }?.liveStatus(nowMs)
+    private val underlyingShotState: ExtractionState get() = if (mockExtractionOwner != null) mockExtractionScenario.state
         else mock?.shotState ?: hub?.extraction?.state ?: ExtractionState.IDLE
+    val shotState: ExtractionState get() {
+        val seq = sequenceController
+        if (seq != null) {
+            val underlying = underlyingShotState
+            if (seq.active && seq.currentRunIndex == 0 && underlying == ExtractionState.STARTING) {
+                return ExtractionState.STARTING
+            }
+            return seq.effectiveExtractionState
+        }
+        return underlyingShotState
+    }
     var activeShotTargetHundredthsGram: Int? = null; private set
-    val stopReason: String? get() = if (mockExtractionOwner != null) mockExtractionScenario.stopReason
+    val stopReason: String? get() = sequenceController?.terminalReason
+        ?: if (mockExtractionOwner != null) mockExtractionScenario.stopReason
         else hub?.extraction?.stopReason?.name
     val scalePreflight: Boolean get() = if (mockExtractionOwner != null) mockExtractionScenario.preparingScale
         else hub?.extraction?.preparingScale == true
@@ -744,6 +760,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         override fun run() {
             observeTare()
             refreshStaleMachineSettings()
+            if (mock == null && mockExtractionOwner == null) advanceSequence(elapsedNow())
             val current = shotState
             val historyState = if (v2SettingEvidence && mock == null)
                 ExtractionStartObservationPresentation.displayState(current, shotStartObservation,
@@ -1223,7 +1240,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         app.curveDeletionGuards[ownerId] = { id ->
             CurveDeletionPolicy.inUse(id, dispatchingCurveId, series.curveId,
                 ShotGate.active(shotState) || scalePreflight,
-                brewPreparation.profileId, brewPreparation.active)
+                brewPreparation.profileId, brewPreparation.active) ||
+                sequenceController?.takeIf { it.active }?.referencedCurveIds()?.contains(id) == true
         }
         app.feedbackPreferences.observe(ownerId) { enabled -> if (!enabled) feedbackDelivery.clear() }
         logs = app.logs
@@ -2767,6 +2785,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     /** One read-only reason for the grey start action in both extraction screens. No writes. */
     private fun customCurveFirmwareBlock(profile: CurveProfile?): String? {
+        val sequence = profile?.let { controlledCurveLibrary().find(it.id)?.sequenceDocument }
+        if (sequence != null) {
+            val unsupported = sequence.buildRuns().firstOrNull {
+                !CustomCurveFirmwarePolicy.permits(it.parameters, coffeeFirmware)
+            } ?: return null
+            return getString(if (CustomCurveFirmwarePolicy.isPressureFollow(unsupported.parameters))
+                R.string.follow_firmware_required else R.string.flow_editor_firmware_required)
+        }
         val configured = profile?.let { controlledCurveLibrary().find(it.id)?.customDocument?.configuration } != null
         return if (configured && !CustomCurveFirmwarePolicy.permits(requireNotNull(profile).parameters, coffeeFirmware))
             getString(if (CustomCurveFirmwarePolicy.isPressureFollow(profile.parameters))
@@ -3098,14 +3124,34 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             customCurveFirmwareBlock(profile)?.let { return it }
             studioStartBlock(profile)?.let { return it }
             val now = elapsedNow()
+            if (sequenceController?.active != true) {
+                sequenceController = null
+                mock.endSequenceMode()
+            }
             if (brewPreparation.active) {
                 mock.cancelPreheat(now)
                 brewPreparation.consumed()
             }
             if (!callerPermits()) return getString(R.string.shortcut_start_cancelled)
             val shotId = beginPreparedShot(profile.id, slot, preparation) ?: return getString(R.string.dose_start_unavailable)
+            val sequence = controlledCurveLibrary().find(profile.id)?.sequenceDocument
             val scenarioOwner = mockExtractionOwner
-            if (scenarioOwner == null) mock.start(now, slot)
+            if (scenarioOwner == null) {
+                if (sequence != null) {
+                    val runs = sequence.buildRuns()
+                    sequenceController = SequenceExecutionController(
+                        document = sequence,
+                        runs = runs,
+                        shotId = shotId,
+                        scaleMode = profile.scaleMode == true,
+                        totalTargetHundredthsGram = profile.targetHundredthsGram,
+                        startedAtMs = now,
+                    )
+                    mock.startSequencePour(now, runs.first().parameters, firstPour = true)
+                } else {
+                    mock.start(now, slot)
+                }
+            }
             else if (!mockExtractionScenario.start(scenarioOwner, profile.parameters,
                     profile.targetHundredthsGram, profile.compensationHundredthsGram) {
                     callerPermits() && selectedCurve(profileId, slot) == profile && snapshot.coffeeState == DeviceState.READY &&
@@ -3119,8 +3165,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             activeShotTargetHundredthsGram = profile.targetHundredthsGram
             series.begin(shotId, elapsedNow(), profile.id)
             extractionScaleReadout.begin(shotId, activeShotTargetHundredthsGram)
+            val libraryItem = controlledCurveLibrary().find(profile.id)
             activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
-                controlledCurveLibrary().find(profile.id)?.customDocument)
+                libraryItem?.customDocument, libraryItem?.sequenceDocument)
             beginBrewFeedback(shotId, if (slot == 7) 8 else slot, profile.parameters.preinfusionSeconds)
             if (scenarioOwner == null) event(ResourceMessage(R.string.service_shot_mock_started, profile.name), "mock.shot_started")
             else event(ResourceMessage(R.string.service_shot_requested, profile.name), "mock.synthetic_shot_requested")
@@ -3160,6 +3207,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         customCurveFirmwareBlock(profile)?.let { return it }
         studioStartBlock(profile)?.let { return it }
         if (!current.yieldSettingsReadbackForStart()) return getString(R.string.ble_settings_sync_before_start)
+        if (sequenceController?.active != true) sequenceController = null
         if (current.extraction.state == ExtractionState.ENDED_OBSERVED) {
             runCatching { history?.transition(ExtractionState.ENDED_OBSERVED, stopReason, null, timing = currentTimingEvidence()) }
                 .onFailure { event(ResourceMessage(R.string.service_shot_history_failed), "shot.history_error") }
@@ -3204,10 +3252,22 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (brewPreparation.active) brewPreparation.consumed()
         if (machineWriteRecovery.kind == MachineWriteRecoveryState.Kind.BREW_WAIT)
             brewWaitShotStarted = true
+        val libraryItem = controlledCurveLibrary().find(profile.id)
+        val sequence = libraryItem?.sequenceDocument
+        if (sequence != null) {
+            sequenceController = SequenceExecutionController(
+                document = sequence,
+                runs = sequence.buildRuns(),
+                shotId = shotId,
+                scaleMode = profile.scaleMode == true,
+                totalTargetHundredthsGram = profile.targetHundredthsGram,
+                startedAtMs = elapsedNow(),
+            )
+        }
         series.begin(shotId, elapsedNow(), profile.id)
         extractionScaleReadout.begin(shotId, activeShotTargetHundredthsGram, scaleReadoutOwner(current))
         activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
-            controlledCurveLibrary().find(profile.id)?.customDocument)
+            libraryItem?.customDocument, sequence)
         beginBrewFeedback(shotId, if (slot == 7) 8 else slot, profile.parameters.preinfusionSeconds)
         if (current.extraction.state == ExtractionState.OUTCOME_UNKNOWN) {
             finishBrewFeedback(false)
@@ -3253,11 +3313,25 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
 
     fun stopShot() {
         interruptUpdateInstallation()
+        val seq = sequenceController?.takeIf { it.active }
+        if (seq != null) {
+            val needsUnderlyingStop = seq.requestStop(io.openhoyi.session.StopReason.MANUAL.name)
+            if (!needsUnderlyingStop) {
+                if (mock != null) {
+                    mock.endSequenceMode()
+                    refreshMock(mock, elapsedNow())
+                }
+                event(ResourceMessage(if (mock != null) R.string.service_shot_mock_stopped
+                    else R.string.service_shot_stop_requested), "sequence.stopped_in_rest")
+                return
+            }
+        }
         if (mock != null) {
-            if (ShotGate.active(shotState)) {
+            if (ShotGate.active(shotState) || mock.shotState == ExtractionState.RUNNING) {
                 val scenarioOwner = mockExtractionOwner
                 if (scenarioOwner == null) {
                     mock.stop()
+                    mock.endSequenceMode()
                     // Ordinary Mock has no BLE idle callback. Publish its explicit stopped sample
                     // before watchShot can finalize the readout; synthetic inputs remain notification-only.
                     refreshMock(mock, elapsedNow())
@@ -3276,6 +3350,126 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         StopRequestDelivery.request(
             { hub?.extraction?.manualStop() },
             { event(ResourceMessage(R.string.service_shot_stop_requested), "shot.manual_stop") })
+    }
+
+    private fun applySequenceInterPourTemperature(targetC: Int) {
+        if (targetC !in 75..105) return
+        val change = MachineSettingChange.BrewTemperature(targetC)
+        if (mock != null) {
+            if (mock.shotState != ExtractionState.RUNNING && mock.changeSetting(change) == null) {
+                refreshMock(mock, elapsedNow())
+            }
+            return
+        }
+        val current = hub ?: return
+        val coffeeAddress = current.coffeeAddress ?: return
+        if (snapshot.coffeeState != DeviceState.READY || snapshot.coffee !is IdleTelemetry) return
+        if (temperatureWrite.busy || ShotGate.active(current.extraction.state)) return
+        val observed = snapshot.settings ?: return
+        if (change.matches(observed)) return
+        changeTemperatureInBackground(current, coffeeAddress, change)
+    }
+
+    private fun advanceSequence(now: Long) {
+        val seq = sequenceController?.takeIf { it.active } ?: return
+        if (seq.scaleMode && seq.totalTargetHundredthsGram > 0) {
+            val weight = extractionScaleValue(now).confirmedBeverageSample()
+                ?: LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now)?.hundredthsGram
+            if (seq.checkTotalWeightReached(weight)) {
+                val needsStop = seq.requestStop(io.openhoyi.session.StopReason.TARGET_WEIGHT.name)
+                if (needsStop) {
+                    if (mock != null) {
+                        mock.stop()
+                        mock.endSequenceMode()
+                        refreshMock(mock, now)
+                    } else {
+                        hub?.extraction?.manualStop()
+                    }
+                } else if (mock != null) {
+                    mock.endSequenceMode()
+                    refreshMock(mock, now)
+                }
+                return
+            }
+        }
+        val underlying = underlyingShotState
+        if (seq.phase == SequenceExecutionController.Phase.POURING ||
+            seq.phase == SequenceExecutionController.Phase.STOPPING) {
+            val boilerStep = seq.onUnderlyingState(underlying, now)
+            if (boilerStep != null) applySequenceInterPourTemperature(boilerStep)
+            if (seq.phase == SequenceExecutionController.Phase.ENDED_OBSERVED && mock != null) {
+                mock.endSequenceMode()
+            }
+        }
+        if (seq.phase == SequenceExecutionController.Phase.RESTING) {
+            (snapshot.coffee as? IdleTelemetry)?.let { idle ->
+                seq.projectRestFrame(idle, now)?.let { restFrame ->
+                    recordProjectedSequencePoint(restFrame, now)
+                }
+            }
+            val studio = snapshot.settings?.let { it.flags and 0x04 != 0 } == true
+            when (val action = seq.evaluateRestTick(
+                nowMs = now,
+                coffeeReady = snapshot.coffeeState == DeviceState.READY,
+                studioMode = if (mock != null) false else studio,
+                correctedTemperatureC = currentCorrectedBrewTemperature(),
+            )) {
+                SequenceExecutionController.RestTickAction.KeepWaiting -> Unit
+                is SequenceExecutionController.RestTickAction.AbortFailed -> {
+                    mock?.endSequenceMode()
+                }
+                is SequenceExecutionController.RestTickAction.DispatchNextRun -> {
+                    if (mock != null) {
+                        mock.startSequencePour(now, action.effectiveParameters, firstPour = false)
+                        seq.markNextRunDispatched(action.run.index, now)
+                        refreshMock(mock, now)
+                    } else {
+                        dispatchRealSequenceSubPour(seq, action.run, action.effectiveParameters, now)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun dispatchRealSequenceSubPour(
+        seq: SequenceExecutionController,
+        run: CurveSequenceDocument.PlannedRun,
+        parameters: io.openhoyi.protocol.StartParameters,
+        now: Long,
+    ) {
+        val current = hub ?: run { seq.markDispatchFailed("连接不可用", unknown = true); return }
+        val owner = appRecoveryOwner
+        val coffeeAddress = current.coffeeAddress
+        if (owner == null || coffeeAddress == null || hub !== owner.hub ||
+            !coffeeAddress.equals(owner.address, ignoreCase = true) ||
+            snapshot.coffeeState != DeviceState.READY || manualShotActive) {
+            seq.markDispatchFailed("段间设备状态变化", unknown = true)
+            return
+        }
+        if (!current.yieldSettingsReadbackForStart()) return // Try again on the next 100ms watch tick.
+        val library = controlledCurveLibrary()
+        val started = current.extraction.start(parameters, 0, 0) {
+            sequenceController === seq && seq.phase == SequenceExecutionController.Phase.RESTING &&
+                shotRecovery.owns(owner.shot) && holdsMachineWriter() &&
+                hub === current && snapshot.coffeeState == DeviceState.READY && !manualShotActive &&
+                library.permitsCustomStart(seq.document.id, parameters) &&
+                CustomCurveFirmwarePolicy.permits(parameters, coffeeFirmware)
+        }
+        if (!started || current.extraction.state == ExtractionState.IDLE) {
+            seq.markDispatchFailed("后续段未达到启动条件", unknown = false)
+            return
+        }
+        if (current.extraction.state == ExtractionState.OUTCOME_UNKNOWN) {
+            seq.markDispatchFailed("后续段启动结果未知", unknown = true)
+            return
+        }
+        seq.markNextRunDispatched(run.index, now)
+    }
+
+    private fun recordProjectedSequencePoint(frame: io.openhoyi.protocol.ExtractionTelemetry, atMs: Long) {
+        val beverage = extractionScaleValue(atMs).confirmedBeverageSample()
+        ScaleBusinessReading.recordMachine(series, frame, atMs, snapshot.scaleObservation, snapshot.scaleState, beverage, scaleConnectionEpoch)
+        saveSeriesCheckpoint(atMs)
     }
     // Local projection only. Failures cannot escape into history, recovery or device callbacks.
     private fun beginBrewFeedback(shotId: String, slot: Int, preinfusionSeconds: Int?, appShot: Boolean = true) {
@@ -3356,7 +3550,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         // The controller handles the frame before this callback. Freeze before accepting
         // a first post-UNKNOWN time, even if poll-based history never saw that state.
         series.observeAppTimingUncertainty(appElapsedOutcomeWasUnknown)
-        if (CurveUseEvidence.matches(frame)) runCatching {
+        val seq = sequenceController?.takeIf {
+            it.phase == SequenceExecutionController.Phase.POURING ||
+                it.phase == SequenceExecutionController.Phase.STOPPING
+        }
+        val effectiveFrame = if (seq != null) seq.projectExtractionFrame(frame, atMs) else frame
+        if (CurveUseEvidence.matches(effectiveFrame)) runCatching {
             val observedId = history?.observeRunning()
             val recipe = activeShotRecipe?.takeIf { it.traceId == observedId }
             val fingerprint = recipe?.draftFingerprint
@@ -3365,11 +3564,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     .attachFingerprint(recipe.traceId, fingerprint)
         }
             .onFailure { event(ResourceMessage(R.string.service_shot_history_failed), "curve.usage_observation_failed") }
-        observeBrewFeedback(frame, atMs)
+        observeBrewFeedback(effectiveFrame, atMs)
         // Reuse confirmed per-shot proof when present; ShotSeries separately labels a fresh
         // fallback baseline as estimated. Neither path changes tare/start commands.
         val beverage = extractionScaleValue(atMs).confirmedBeverageSample()
-        ScaleBusinessReading.recordMachine(series, frame, atMs, snapshot.scaleObservation, snapshot.scaleState, beverage, scaleConnectionEpoch)
+        ScaleBusinessReading.recordMachine(series, effectiveFrame, atMs, snapshot.scaleObservation, snapshot.scaleState, beverage, scaleConnectionEpoch)
         saveSeriesCheckpoint(atMs)
     }
     private fun saveSeriesCheckpoint(atElapsedMs: Long = elapsedNow(), force: Boolean = false) {

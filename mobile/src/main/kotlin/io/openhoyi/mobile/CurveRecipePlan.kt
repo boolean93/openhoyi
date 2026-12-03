@@ -28,6 +28,19 @@ internal data class CurveRecipePlan(
                         .take(p.segmentCount), p.maximumWaterMl, p.preinfusionSeconds, p.firstDurationSeconds,
                     profile.endMode, profile.targetHundredthsGram, null)
             }
+            item.sequenceDocument?.let { sequence ->
+                val runs = sequence.buildRuns()
+                return CurveRecipePlan(
+                    preview = preview,
+                    stageWaterTenthsMl = runs.map { it.plannedWaterMl * 10 },
+                    totalWaterLimitMl = sequence.totalPlannedWaterMl,
+                    preinfusionSeconds = 0,
+                    firstStageDurationSettingSeconds = runs.firstOrNull()?.estimatedPourSeconds,
+                    endMode = null,
+                    targetWeightHundredthsGram = sequence.targetHundredthsGram,
+                    advice = null,
+                )
+            }
             item.customDocument?.let { document ->
                 return CurveRecipePlan(preview, document.stages.map { it.waterTenthsMl }, document.totalWaterLimitMl ?:
                     document.assignedWaterTenthsMl.takeIf { document.isEditable && it % 10 == 0 }?.div(10), document.configuration?.preinfusionSeconds, document.configuration?.firstDurationSeconds,

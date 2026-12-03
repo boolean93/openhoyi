@@ -7,6 +7,7 @@ import android.widget.ScrollView
 class CurveImportPreviewActivity : ThemedActivity() {
     companion object { const val DOCUMENT = "curveDocument" }
     private var document: CustomCurveDocument? = null
+    private var sequenceDocument: CurveSequenceDocument? = null
     private var finishedSave = false
     val productLayoutEvidence = org.json.JSONObject()
 
@@ -42,8 +43,61 @@ class CurveImportPreviewActivity : ThemedActivity() {
         super.onCreate(savedInstanceState)
         finishedSave = savedInstanceState?.getBoolean("finishedSave") ?: false
         if (finishedSave) { finish(); return }
-        document = runCatching { CustomCurveDocument.decode(intent.getStringExtra(DOCUMENT).orEmpty()) }.getOrNull()
-        render()
+        val raw = intent.getStringExtra(DOCUMENT).orEmpty()
+        document = runCatching { CustomCurveDocument.decode(raw) }.getOrNull()
+        sequenceDocument = if (document == null) runCatching { CurveSequenceDocument.decode(raw) }.getOrNull() else null
+        if (sequenceDocument != null) renderSequence() else render()
+    }
+
+    private fun renderSequence(conflicting: CurveSequenceDocument? = null) {
+        val style = TaskProductVisualStyle(this)
+        val body = style.page(this, getString(R.string.profiles_import_preview), getString(R.string.profiles_compatibility))
+        val seq = sequenceDocument ?: return
+        val store = (application as MobileApplication).curveSequencesResult.getOrNull() ?: run {
+            HoyiUi.label(this, HoyiUi.card(this, body), getString(R.string.profiles_unavailable), 17, true)
+            return
+        }
+        val existing = conflicting ?: store.find(seq.id)?.takeIf { it != seq }
+        val workspace = TaskWorkspaceLayout(this, supportingWidthFraction = .35f, supportingMaxWidthDp = 400, boundedSecondaryViewport = true, unifiedPortrait = true)
+        body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))
+        listOf(workspace.primaryBody, workspace.secondaryBody).forEach { pane ->
+            pane.setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
+            pane.background = style.shape(style.surface, true)
+        }
+        val preview = style.column("product/import-preview/sequence-content")
+        style.add(preview, style.text(seq.name, TaskProductVisualStyle.title))
+        style.add(preview, style.text(CurveSequencePresentation.waveformHeadline(this, seq), TaskProductVisualStyle.auxiliary, secondary = true), 4)
+        preview.addView(SequenceWaveformView(this, style).apply { sequence = seq }, LinearLayout.LayoutParams(-1, style.dp(172)).apply { topMargin = style.dp(10) })
+        style.add(preview, style.text(CurveSequencePresentation.howItRunsLines(this, seq).joinToString("\n• ", prefix = "• "), TaskProductVisualStyle.body), 12)
+        workspace.primaryBody.addView(ScrollView(this).apply { addView(preview) }, LinearLayout.LayoutParams(-1, -1))
+
+        val decisions = workspace.secondaryBody
+        style.add(decisions, style.text(CurveSequencePresentation.decompressionNotice(this, seq), TaskProductVisualStyle.auxiliary, secondary = !seq.hasHighPressureChannelingRisk))
+        val dock = TaskActionDock(this, edgeInsetDp = 0, fullWidthContent = true).apply { setPadding(0, 0, 0, 0) }
+        decisions.addView(dock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+        if (existing != null) {
+            val copy = HoyiUi.button(this, dock, getString(R.string.profiles_save_copy), primary = true) {}.apply {
+                style.button(this, primary = true); layoutParams = LinearLayout.LayoutParams(-1, -2)
+            }
+            copy.setOnClickListener {
+                if (finishedSave) return@setOnClickListener
+                copy.isEnabled = false
+                if (runCatching { store.saveCopy(seq) }.isSuccess) { finishedSave = true; finish() } else copy.isEnabled = true
+            }
+        } else {
+            val save = HoyiUi.button(this, dock, getString(R.string.profiles_import_save), primary = true) {}.apply {
+                style.button(this, primary = true); layoutParams = LinearLayout.LayoutParams(-1, -2)
+            }
+            save.setOnClickListener {
+                if (finishedSave) return@setOnClickListener
+                save.isEnabled = false
+                val result = runCatching { store.importDocument(seq) }
+                result.onSuccess {
+                    if (it.status == CurveSequenceStore.ImportStatus.CONFLICT) renderSequence(it.document)
+                    else { finishedSave = true; finish() }
+                }.onFailure { save.isEnabled = true }
+            }
+        }
     }
     private fun render(conflicting: CustomCurveDocument? = null) {
         val style = TaskProductVisualStyle(this)

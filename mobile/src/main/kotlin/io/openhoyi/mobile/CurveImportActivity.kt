@@ -88,7 +88,7 @@ class CurveImportActivity : ThemedActivity() {
                 (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.itemCount > 0 }
                     ?.getItemAt(0)?.coerceToText(this)?.toString()
             }.getOrNull()
-            if (value == null || value.toByteArray(Charsets.UTF_8).size > CustomCurveDocument.MAX_BYTES) error.setText(R.string.profiles_import_invalid)
+            if (value == null || value.toByteArray(Charsets.UTF_8).size > CurveSequenceDocument.MAX_BYTES) error.setText(R.string.profiles_import_invalid)
             else { text.setText(value); error.text = "" }
         }.apply {
             style.visual.button(this, outline = true); HomeVisualIcon.buttonIcon(this, "copy"); tag = "product/curve-import/paste"
@@ -193,7 +193,9 @@ class CurveImportActivity : ThemedActivity() {
     }
 
     private fun preview(value: String) {
-        if (runCatching { CustomCurveDocument.decode(value) }.isFailure) { error.setText(R.string.profiles_import_invalid); return }
+        val validSingle = runCatching { CustomCurveDocument.decode(value) }.isSuccess
+        val validSequence = !validSingle && runCatching { CurveSequenceDocument.decode(value) }.isSuccess
+        if (!validSingle && !validSequence) { error.setText(R.string.profiles_import_invalid); return }
         startActivity(Intent(this, CurveImportPreviewActivity::class.java).putExtra(CurveImportPreviewActivity.DOCUMENT, value))
     }
     @Deprecated("Platform activity results")
@@ -210,7 +212,7 @@ class CurveImportActivity : ThemedActivity() {
                     while (true) {
                         val count = stream.read(buffer)
                         if (count < 0) break
-                        require(bytes.size() + count <= CustomCurveDocument.MAX_BYTES)
+                        require(bytes.size() + count <= CurveSequenceDocument.MAX_BYTES)
                         bytes.write(buffer, 0, count)
                     }
                 }
