@@ -701,6 +701,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             keepOwnBackdropTreatment()
             tag = "product/sequence-editor/add-step"
             minimumHeight = style.dp(48)
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(8) }
             isEnabled = groupSteps.size < 8 && currentTotalExpandedRuns() < 20
         }
         parent.addView(headerRow, LinearLayout.LayoutParams(-1, -2))
