@@ -226,4 +226,35 @@ class CurveSequenceTest {
         assertTrue(w2 >= w1)
         assertTrue((restSample.coffee as IdleTelemetry).brewTemperatureHundredthsC < 9500)
     }
+
+    @Test
+    fun shotHistoryAcceptsPresetAndUserSequenceIdsOnSlot7AndRejectsPhysicalSlots() {
+        var raw = ""
+        val storage = object : ShotHistory.Storage {
+            override fun read(): String = raw
+            override fun write(value: String) { raw = value }
+        }
+        var nextId = 0
+        val history = ShotHistory(storage, now = { 1_700_000_000_000L }, newId = { "seq-shot-${++nextId}" })
+
+        // Built-in preset sequence ID on slot 7 succeeds
+        val s1 = history.begin("seq-preset-light-five-pour", slot = 7)
+        assertEquals("seq-shot-1", s1)
+        history.transition(ExtractionState.RUNNING, null, null)
+        history.transition(ExtractionState.ENDED_OBSERVED, null, 22_500)
+
+        // User sequence UUID on slot 7 succeeds
+        val userSeqId = "seq-00000000-0000-4000-8000-000000000099"
+        val s2 = history.begin(userSeqId, slot = 7)
+        assertEquals("seq-shot-2", s2)
+        history.transition(ExtractionState.ENDED_OBSERVED, null, 21_000)
+
+        // Physical lever slot 1..5 is rejected for sequences
+        assertThrows(IllegalArgumentException::class.java) {
+            history.begin("seq-preset-light-five-pour", slot = 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            history.begin(userSeqId, slot = 2)
+        }
+    }
 }

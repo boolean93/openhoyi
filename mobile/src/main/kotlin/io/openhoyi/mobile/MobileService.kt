@@ -1325,12 +1325,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 },
                 legacyVerifiedStartFrames = (application as MobileApplication).curves.legacyVerifiedStartFrames,
                 customPressureStartPermit = { parameters ->
-                    (application as MobileApplication).curves.permitsCustomPressureStart(
-                        getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null), parameters)
+                    val candidateId = sequenceController?.takeIf { it.active }?.document?.id
+                        ?: dispatchingCurveId
+                        ?: getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
+                    (application as MobileApplication).curves.permitsCustomPressureStart(candidateId, parameters)
                 },
                 customCurveStartPermit = { parameters ->
-                    CustomCurveFirmwarePolicy.permits(parameters, coffeeFirmware) && (application as MobileApplication).curves.permitsCustomStart(
-                        getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null), parameters)
+                    val candidateId = sequenceController?.takeIf { it.active }?.document?.id
+                        ?: dispatchingCurveId
+                        ?: getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
+                    CustomCurveFirmwarePolicy.permits(parameters, coffeeFirmware) &&
+                        (application as MobileApplication).curves.permitsCustomStart(candidateId, parameters)
                 },
                 onCoffeeReconnect = { address ->
                     if(recentReadyCoffeeAddress?.equals(address,ignoreCase=true)!=true)false
@@ -3448,7 +3453,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         if (!current.yieldSettingsReadbackForStart()) return // Try again on the next 100ms watch tick.
         val library = controlledCurveLibrary()
-        val started = current.extraction.start(parameters, 0, 0) {
+        val started = current.extraction.start(parameters, 0, 0, suppressAutomaticTare = true) {
             sequenceController === seq && seq.phase == SequenceExecutionController.Phase.RESTING &&
                 shotRecovery.owns(owner.shot) && holdsMachineWriter() &&
                 hub === current && snapshot.coffeeState == DeviceState.READY && !manualShotActive &&
