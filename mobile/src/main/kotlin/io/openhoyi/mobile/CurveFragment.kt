@@ -631,6 +631,8 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             isEnabled = false; visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
+        val phoneLandscapeDetail = !portraitDetail &&
+            TaskLayoutPolicy.isPhone(resources.configuration.smallestScreenWidthDp)
         if (portraitDetail) {
             val continuous = detailScroll.getChildAt(0) as LinearLayout
             continuous.setPadding(dp(8), dp(16), dp(8), dp(16))
@@ -642,6 +644,22 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             continuous.addView(previewFallback, 3, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             (parameterShortcut.parent as android.view.ViewGroup).removeView(parameterShortcut)
             continuous.addView(parameterShortcut, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        } else if (phoneLandscapeDetail) {
+            body.setPadding(dp(16), dp(4), dp(16), dp(4))
+            (detailScroll.layoutParams as LinearLayout.LayoutParams).topMargin = dp(4)
+            (footer.layoutParams as LinearLayout.LayoutParams).topMargin = dp(4)
+            select.minHeight = dp(48)
+            select.minimumHeight = dp(48)
+            previewMetrics.setPadding(0, dp(4), 0, dp(4))
+            val continuous = detailScroll.getChildAt(0) as LinearLayout
+            continuous.setPadding(dp(12), dp(6), dp(12), dp(8))
+            listOf(detailIdentity, previewMetrics).forEachIndexed { index, view ->
+                (view.parent as android.view.ViewGroup).removeView(view)
+                continuous.addView(view, index, LinearLayout.LayoutParams(-1, -2).apply { if (index > 0) topMargin = dp(4) })
+            }
+            previewFallbackScroll.removeView(previewFallback)
+            continuous.addView(previewFallback, 2, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            (recipePlan.layoutParams as LinearLayout.LayoutParams).topMargin = dp(4)
         }
         collection.onDetailSpaceAvailable = { width, height -> updatePreviewSpace(width, height) }
         search.addTextChangedListener(object : TextWatcher {
@@ -794,12 +812,25 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         usageDetails.visibility = View.VISIBLE
         previewMetrics.visibility=View.VISIBLE
         val hasPressureSchematic = preview.stages.isNotEmpty() || sequence != null
+        val continuousDetail = TaskLayoutPolicy.continuousCurveDetail(
+            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT,
+            resources.configuration.smallestScreenWidthDp,
+        )
         shortPreview = false
-        detailScroll.visibility = if (hasPressureSchematic) View.VISIBLE else View.GONE
-        previewFallbackScroll.visibility = if (hasPressureSchematic) View.GONE else View.VISIBLE
+        if (continuousDetail) {
+            detailScroll.visibility = View.VISIBLE
+            recipePlan.visibility = if (hasPressureSchematic) View.VISIBLE else View.GONE
+            previewFallback.visibility = if (hasPressureSchematic) View.GONE else View.VISIBLE
+            previewFallbackScroll.visibility = View.GONE
+            previewSpacer.visibility = View.GONE
+        } else {
+            detailScroll.visibility = if (hasPressureSchematic) View.VISIBLE else View.GONE
+            recipePlan.visibility = View.VISIBLE
+            previewFallbackScroll.visibility = if (hasPressureSchematic) View.GONE else View.VISIBLE
+            previewSpacer.visibility = if (hasPressureSchematic) View.GONE else View.VISIBLE
+        }
         previewFallbackScroll.layoutParams = LinearLayout.LayoutParams(-1, -2)
         previewFallback.text = previewFallbackText(preview)
-        previewSpacer.visibility = if (hasPressureSchematic) View.GONE else View.VISIBLE
         stageCaption.visibility = View.GONE
         stageCaption.text = getString(when {
             preview.mixed -> R.string.curve_control_caption_mixed
@@ -881,14 +912,18 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val item = selected ?: return
         if (!::recipePlan.isInitialized) return
         val preview = CurveStageParameters.preview(item)
-        val hasPressure = preview.stages.isNotEmpty()
+        val hasPressure = preview.stages.isNotEmpty() || item.sequenceDocument != null
         val natural = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         val portraitDetail = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        val continuousDetail = TaskLayoutPolicy.continuousCurveDetail(
+            portraitDetail,
+            resources.configuration.smallestScreenWidthDp,
+        )
         val directWidth = dp(48) * (5 + if (compact) 1 else 0)
         val direct = true
         directEdit.visibility = View.VISIBLE
         directShare.visibility = View.VISIBLE
-        if (portraitDetail) {
+        if (continuousDetail) {
             shortPreview = false
             detailTitle.visibility = View.VISIBLE
             detailIdentity.visibility = View.VISIBLE
@@ -900,7 +935,9 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             previewFallbackScroll.visibility = View.GONE
             previewSpacer.visibility = View.GONE
             stageCaption.visibility = View.GONE; stageHeading.visibility = View.GONE
-            productLayoutEvidence.put("portraitContinuousDetail",true).put("shortPreview",false)
+            productLayoutEvidence
+                .put(if (portraitDetail) "portraitContinuousDetail" else "phoneLandscapeContinuousDetail", true)
+                .put("shortPreview", false)
             return
         }
         val exactWidth = View.MeasureSpec.makeMeasureSpec(width.coerceAtLeast(0), View.MeasureSpec.EXACTLY)

@@ -664,8 +664,9 @@ internal class SingleScreenListStateChecks(private val test: Instrumentation) {
                                 }
                             }
                             main {
+                                val backLabel = activity.getString(R.string.history_back_to_list)
                                 views(activity.window.decorView).filterIsInstance<Button>().singleOrNull {
-                                    it.isShown && it.text.toString() == activity.getString(R.string.history_back_to_list)
+                                    it.isShown && (it.text.toString() == backLabel || it.contentDescription?.toString() == backLabel)
                                 }?.let { check(it.performClick()) }
                             }
                             ready(activity)

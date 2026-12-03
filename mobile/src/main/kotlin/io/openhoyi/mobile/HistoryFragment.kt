@@ -78,6 +78,10 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
         journalActions.clear()
         val (root,body) = style.fragmentPage(host, getString(R.string.home_history))
         pageHost.removeAllViews();pageHost.addView(root)
+        val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        if (!portrait && TaskLayoutPolicy.isPhone(resources.configuration.smallestScreenWidthDp)) {
+            (body.parent as? LinearLayout)?.setPadding(dp(16), dp(6), dp(16), dp(6))
+        }
         val header = (body.tag as BeanPageRegions).header
         header.visibility = View.GONE
         val actions = style.column()
@@ -268,13 +272,25 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
         }, visual = visual, onReadFailure = {
             if (renderedPreview === preview) renderedPreview = null
         })
-        if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) {
+        val inlineDetailBack = TaskLayoutPolicy.inlineHistoryDetailBack(
+            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT,
+            resources.configuration.smallestScreenWidthDp,
+        )
+        if (inlineDetailBack) {
             val title = detailContent.findViewWithTag<LinearLayout>("product/history/title-row")
             val back = portraitDetailBack
             if (title != null && back != null) {
                 (back.parent as? android.view.ViewGroup)?.removeView(back)
-                back.text = ""; back.contentDescription = getString(R.string.history_back_to_list)
-                HomeVisualIcon.buttonIcon(back, "back")
+                back.text = ""
+                back.contentDescription = getString(R.string.history_back_to_list)
+                back.tooltipText = getString(R.string.history_back_to_list)
+                back.setPadding(dp(12), dp(12), dp(12), dp(12))
+                back.compoundDrawablePadding = 0
+                back.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    HomeVisualIcon.drawable(host, "back", back.currentTextColor,
+                        currentTint = { back.currentTextColor }, strokeDp = 1.7f),
+                    null, null, null,
+                )
                 title.addView(back, 0, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) })
             }
         }
