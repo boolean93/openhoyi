@@ -517,6 +517,7 @@ class ProductPagesTest(unittest.TestCase):
                 self.assertTrue(target.exists(), href)
         for forbidden in ("@import", "@font-face", "url("):
             self.assertNotIn(forbidden, css)
+        self.assertIn("[hidden] { display: none !important; }", css)
         self.assertNotIn("innerHTML", js)
         self.assertNotIn("releases/latest", html + js)
         self.assertIn("AbortController", js)
