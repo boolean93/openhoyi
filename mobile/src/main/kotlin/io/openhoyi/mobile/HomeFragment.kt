@@ -54,6 +54,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
     private lateinit var status: TextView
     private lateinit var safetyWarning: TextView
     private lateinit var recoveryNotice: HomeRecoveryNotice
+    private lateinit var connectBanner: HomeConnectBanner
     private lateinit var prominentAlarm: TextView
     private lateinit var acknowledgeManual: Button
     private lateinit var coffee: TextView
@@ -241,6 +242,12 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 .setNegativeButton(getString(R.string.machine_settings_cancel), null).let(::showTransient)
         }.apply { visibility = View.GONE }
         recoveryNotice.arrange(safetyWarning, acknowledgeManual)
+        connectBanner = HomeConnectBanner(
+            style = productStyle,
+            onConnect = { host.openCoffeeConnectionWizard() },
+            onHelp = { host.openCoffeeConnectionHelp() },
+        )
+        content.addView(connectBanner, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         prominentAlarm = TextView(host).apply {
             textSize = 16f
             typeface = TaskTypography.face(context, 700)
@@ -710,7 +717,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             isSaveEnabled = false; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
         val dialog = AlertDialog.Builder(host).setTitle(getString(R.string.home_connect_coffee_title))
-            .setMessage(getString(R.string.home_password_message))
+            .setMessage(getString(R.string.coffee_guide_password_dialog_message))
             .setView(input).setPositiveButton(getString(R.string.home_connect), null).setNegativeButton(getString(R.string.machine_settings_cancel), null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -837,6 +844,13 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         acknowledgeManual.isEnabled = if (owner?.manualSafetyMessage != null)
             owner.shotRecoveryClearBlock == null else splitRecovery || owner?.machineWriteAcknowledgementAvailable == true
         recoveryNotice.updateVisibility()
+        val shotActiveNow = owner?.shotState?.let(ShotGate::active) == true
+        connectBanner.present(CoffeeConnectionGuidance.shouldShowHomeBanner(
+            coffeeState = s.coffeeState,
+            shotActive = shotActiveNow,
+            manualShotActive = owner?.manualShotActive == true,
+            hasRecoveryNotice = recoveryNotice.visibility == View.VISIBLE,
+        ))
         val alarmBanner = machineAlarms.banner(s.alarmBits, s.alarmAt, now)
         prominentAlarm.visibility = if (alarmBanner == null) View.GONE else View.VISIBLE
         prominentAlarm.show(alarmBanner?.message.orEmpty())

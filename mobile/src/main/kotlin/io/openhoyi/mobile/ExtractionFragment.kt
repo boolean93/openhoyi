@@ -365,8 +365,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 else LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) }
             }
         chooseCurve = compact(toolbar, getString(R.string.extraction_choose_curve)) { taskHost.select(TaskDestination.CURVES) }
-        connectDevices = compact(toolbar, getString(R.string.extraction_connect_devices)) {
-            taskHost.select(TaskDestination.BREW)
+        connectDevices = compact(toolbar, getString(R.string.coffee_guide_extraction_connect_devices)) {
+            val main = host as? MainActivity
+            val coffeeMissing = service?.snapshot?.coffeeState != DeviceState.READY
+            if (main != null && coffeeMissing) main.openCoffeeConnectionWizard()
+            else if (main != null) main.openSettingsSection("devices")
+            else taskHost.select(TaskDestination.SETTINGS)
         }
         chooseBeans = compact(toolbar, getString(R.string.dose_title)) { if (!taskHost.observeOnly) startActivity(Intent(host, BeanPreparationActivity::class.java)) }
         val toolsShield = Any()
@@ -821,9 +825,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             (coffeeMissing || requiredScaleMissing))
             View.VISIBLE else View.GONE
         connectDevices.show(when {
-            coffeeMissing && requiredScaleMissing -> getString(R.string.extraction_connect_both)
-            coffeeMissing -> getString(R.string.extraction_connect_coffee)
-            else -> getString(R.string.extraction_connect_scale)
+            coffeeMissing && requiredScaleMissing -> getString(R.string.coffee_guide_extraction_connect_both)
+            coffeeMissing -> getString(R.string.coffee_guide_extraction_connect_coffee)
+            else -> getString(R.string.coffee_guide_extraction_connect_scale)
         })
         preparationStatus.show(if (snapshot.settings == null) getString(R.string.extraction_mode_missing) else if (!studio) getString(R.string.extraction_cafe_configuration) else
             getString(R.string.extraction_studio_summary, corrected?.let(::number) ?: "—", (profile?.temperatureC ?: "—").toString()) +
