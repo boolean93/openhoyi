@@ -1201,7 +1201,14 @@
     <string name="update_download">"Download update"</string>
     <string name="update_download_failed">"Download or verification failed. Try again."</string>
     <string name="update_download_interrupted">"Download interrupted. You can try again."</string>
-    <string name="update_download_progress">"Downloaded %1$d / %2$d bytes"</string>
+    <string name="update_download_progress">"Downloaded %1$s / %2$s MB"</string>
+    <string name="update_download_progress_speed">"Downloaded %1$s / %2$s MB · %3$s"</string>
+    <string name="update_download_progress_speed_eta">"Downloaded %1$s / %2$s MB · %3$s · ~%4$s left"</string>
+    <string name="update_eta_hours">"%1$dh"</string>
+    <string name="update_eta_hours_minutes">"%1$dh %2$dm"</string>
+    <string name="update_eta_minutes">"%1$dm"</string>
+    <string name="update_eta_minutes_seconds">"%1$dm %2$ds"</string>
+    <string name="update_eta_seconds">"%1$ds"</string>
     <string name="update_failed">"The check failed. The public version could not be confirmed. Check your connection and try again."</string>
     <string name="update_found_compact">"New version: %1$s (%2$d)"</string>
     <string name="update_identity_unavailable">"Public test build: %1$s (%2$d). The installed app identity could not be verified. Review the release page; do not uninstall or clear data."</string>
