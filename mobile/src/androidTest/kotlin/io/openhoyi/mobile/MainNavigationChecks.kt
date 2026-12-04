@@ -967,10 +967,10 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
                 activity.syncExtractionNavigationLock()
                 check(!activity.extractionNavigationLocked) { "Navigation must unlock immediately after stop" }
             }
-            host.select(TaskDestination.BEANS)
-            check(beans.view === beanView) { "Bean inventory tab was rebuilt after unlocking navigation" }
             checkLibraryPreparationAfterCompletedCup(host, service)
             compactHomeGeometry(host, activeCup = false, lastCurveRecorded = true)
+            host.select(TaskDestination.BEANS)
+            check(beans.view === beanView) { "Bean inventory tab was rebuilt after unlocking navigation" }
             host.select(TaskDestination.CURVES)
             check(search?.text?.toString() == "navigation-state") { "Curve filter state was lost" }
             host.select(TaskDestination.HISTORY)
