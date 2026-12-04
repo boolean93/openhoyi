@@ -581,7 +581,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             protectedStartReason?.let(::toast)
         }.apply { visibility = View.GONE }
         stop = HoyiUi.button(host, actionButtons, getString(R.string.extraction_stop), danger = true) {
-            if (!taskHost.observeOnly) { taskHost.revokeShortcutStart(); service?.stopShot(); render() }
+            if (!taskHost.observeOnly || service?.rightLeverAutoActive == true) {
+                taskHost.revokeShortcutStart(); service?.stopShot(); render()
+            }
         }.apply {
             setTextColor(getColor(android.R.color.white))
             background = HoyiUi.shape(host, R.color.mobile_stop_button, 10)
@@ -1201,7 +1203,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         startAction.contentDescription = listOfNotNull(startAction.contentDescription?.toString(), readinessBlock ?: studioReadinessBlock)
             .joinToString(" · ")
         val stopAction = StopActionPresentation.describe(state, snapshot.coffeeState, owner?.running == true)
-        val rightLeverStopVisible = owner?.rightLeverAutoActive == true && !taskHost.observeOnly
+        val rightLeverStopVisible = owner?.rightLeverAutoActive == true
         val observeOnly = (owner?.manualShotActive == true && !rightLeverStopVisible) || taskHost.observeOnly
         stop.isEnabled = if (rightLeverStopVisible) {
             snapshot.coffeeState == DeviceState.READY && owner?.rightLeverAutoStopBusy != true
