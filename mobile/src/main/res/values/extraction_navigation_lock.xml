@@ -1,0 +1,3 @@
+<resources>
+    <string name="extraction_nav_locked">%1$s（萃取中不可切换）</string>
+</resources>

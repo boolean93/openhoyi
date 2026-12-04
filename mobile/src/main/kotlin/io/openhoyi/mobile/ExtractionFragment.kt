@@ -480,7 +480,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             else if (main != null) main.openSettingsSection("devices")
             else taskHost.select(TaskDestination.SETTINGS)
         }
-        chooseBeans = compact(toolbar, getString(R.string.dose_title)) { if (!taskHost.observeOnly) startActivity(Intent(host, BeanPreparationActivity::class.java)) }
+        chooseBeans = compact(toolbar, getString(R.string.dose_title)) {
+            val locked = service?.let { ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight) } == true
+            if (!taskHost.observeOnly && !locked) startActivity(Intent(host, BeanPreparationActivity::class.java))
+        }
         val toolsShield = Any()
         val referenceTools = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL

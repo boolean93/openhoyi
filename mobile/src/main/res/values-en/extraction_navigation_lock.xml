@@ -1,0 +1,3 @@
+<resources>
+    <string name="extraction_nav_locked">%1$s (unavailable during extraction)</string>
+</resources>
