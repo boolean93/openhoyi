@@ -53,10 +53,12 @@ class CurveQrScannerActivity : ThemedActivity() {
         super.onCreate(savedInstanceState)
         val style = TaskProductVisualStyle(this)
         val body = style.page(this, getString(R.string.curve_scanner_title), getString(R.string.curve_scanner_hint))
+        (body.tag as BeanPageRegions).header.protectPhotoSection(style)
 
         previewContainer = FrameLayout(this).apply {
             background = style.shape(Color.BLACK, false, 16)
             clipToOutline = true
+            keepOwnBackdropTreatment()
         }
         body.addView(previewContainer, LinearLayout.LayoutParams(-1, 0, 1f).apply {
             topMargin = style.dp(8)
@@ -100,10 +102,13 @@ class CurveQrScannerActivity : ThemedActivity() {
             TaskProductVisualStyle.auxiliary,
             "product/curve-scanner/status",
             secondary = true,
-        ).apply { gravity = Gravity.CENTER }
+        ).apply {
+            gravity = Gravity.CENTER
+            protectPhotoSection(style)
+        }
         style.add(body, statusHint, 12)
 
-        val footer = style.row("product/curve-scanner/footer")
+        val footer = style.row("product/curve-scanner/footer").apply { keepOwnBackdropTreatment() }
         val pickBtn = style.action(footer, getString(R.string.curve_import_pick_image), "product/curve-scanner/pick-image", outline = true, top = 0) {
             startActivityForResult(
                 Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),
