@@ -80,6 +80,18 @@ class TaskLayoutPolicyTest {
     }
 
     @Test
+    fun compactLandscapeExtractionAppliesOnlyToShortLandscapeWindows() {
+        assertTrue(TaskLayoutPolicy.compactLandscapeExtraction(320, portrait = false))
+        assertTrue(TaskLayoutPolicy.compactLandscapeExtraction(360, portrait = false))
+        assertTrue(TaskLayoutPolicy.compactLandscapeExtraction(412, portrait = false))
+        assertTrue(TaskLayoutPolicy.compactLandscapeExtraction(500, portrait = false))
+        assertFalse(TaskLayoutPolicy.compactLandscapeExtraction(501, portrait = false))
+        assertFalse(TaskLayoutPolicy.compactLandscapeExtraction(711, portrait = false))
+        assertFalse(TaskLayoutPolicy.compactLandscapeExtraction(360, portrait = true))
+        assertFalse(TaskLayoutPolicy.compactLandscapeExtraction(800, portrait = true))
+    }
+
+    @Test
     fun phoneOnlyCurveAndHistoryDetailRulesLeaveTabletsUnchanged() {
         assertTrue(TaskLayoutPolicy.isPhone(360))
         assertTrue(TaskLayoutPolicy.isPhone(412))

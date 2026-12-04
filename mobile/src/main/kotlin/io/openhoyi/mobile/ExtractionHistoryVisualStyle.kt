@@ -83,10 +83,11 @@ internal class ExtractionHistoryVisualStyle(val context: Context) {
 /** Independent M5 Paint and actual-draw evidence; consumes the existing validated projection only. */
 internal class ProductHistoryChartRenderer(private val context: Context, private val style: ExtractionHistoryVisualStyle,
     private val liveMode: Boolean = false, private val standaloneAxes: Boolean = false,
-    private val embeddedHistory: Boolean = false,
+    private val embeddedHistory: Boolean = false, private val compactLiveAxes: Boolean = false,
 ) {
+    private val axisLabelSp get() = if (compactLiveAxes && liveMode) 12 else 14
     private val labels = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = TaskTypography.face(context, 400); textSize = this@ProductHistoryChartRenderer.style.palette.sp(14); isFakeBoldText = false
+        typeface = TaskTypography.face(context, 400); textSize = this@ProductHistoryChartRenderer.style.palette.sp(axisLabelSp); isFakeBoldText = false
         letterSpacingCompat()
     }
     private fun Paint.letterSpacingCompat() { textScaleX = 1f; textSkewX = 0f }
@@ -245,9 +246,19 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         dp(52f) + line / 2 - HistoryPlotBudget.top(line, context.resources.displayMetrics.density, liveMode)) else 0f
     fun standaloneTitleExtra(width: Int, data: FourMetricChartData): Float =
         if (standaloneAxes) (captions(width, data).maxOfOrNull { it.row } ?: 0) * line else 0f
+    private fun liveTopMargin(axes: LiveAxes): Float {
+        if (!compactLiveAxes || !liveMode) {
+            return HistoryPlotBudget.top(line, context.resources.displayMetrics.density, true) + liveCaptionExtra(axes)
+        }
+        val bandsExtra = if (axes.axes.isEmpty()) 0f else axes.axes.maxOf { it.captionBand } * liveCaptionBandHeight
+        return dp(4f) + line * 2.5f + bandsExtra
+    }
+    private fun liveBottomMargin(): Float =
+        if (compactLiveAxes && liveMode) line * 1.35f + dp(6f)
+        else HistoryPlotBudget.bottom(line, context.resources.displayMetrics.density, true)
     private fun liveBounds(axes: LiveAxes, height: Int) = RectF(axes.left,
-        HistoryPlotBudget.top(line, context.resources.displayMetrics.density, true) + liveCaptionExtra(axes),
-        axes.right, height - HistoryPlotBudget.bottom(line, context.resources.displayMetrics.density, true))
+        liveTopMargin(axes),
+        axes.right, height - liveBottomMargin())
     fun bounds(width: Int, height: Int, data: FourMetricChartData, focused: ChartMetric, comparison: Boolean): RectF {
         if (stackedLiveAxes && !comparison) return liveBounds(liveAxes(width, data, focused), height)
         val compactAxes = compactAxes(width, data)
@@ -308,16 +319,17 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         fun planAxis(item: MetricChartSeries, x: Float, align: Paint.Align = Paint.Align.LEFT, stacked: LiveAxis? = null) {
             val metricInk = if (liveMode) style.liveMetric(item.metric) else style.metric(item.metric)
             if (stacked != null) {
-                val nameBaseline = dp(4f) - fm.ascent + stacked.captionBand * liveCaptionBandHeight
+                val captionTop = dp(if (compactLiveAxes && liveMode) 2f else 4f)
+                val nameBaseline = captionTop - fm.ascent + stacked.captionBand * liveCaptionBandHeight
                 texts += Label(metricName(item.metric), stacked.captionCenter, nameBaseline, Paint.Align.CENTER,
-                    metricInk, "axis-name", metric = item.metric)
+                    metricInk, "axis-name", sizeSp = axisLabelSp, metric = item.metric)
                 texts += Label(displayUnit(item.metric), stacked.captionCenter, nameBaseline + line, Paint.Align.CENTER,
-                    metricInk, "axis-unit", metric = item.metric)
-            } else if (!standaloneAxes) texts += Label(if (compactAxes) displayUnit(item.metric) else axisTitle(item.metric), x, dp(4f) - fm.ascent, Paint.Align.LEFT, metricInk, "axis-unit", metric = item.metric)
+                    metricInk, "axis-unit", sizeSp = axisLabelSp, metric = item.metric)
+            } else if (!standaloneAxes) texts += Label(if (compactAxes) displayUnit(item.metric) else axisTitle(item.metric), x, dp(4f) - fm.ascent, Paint.Align.LEFT, metricInk, "axis-unit", sizeSp = axisLabelSp, metric = item.metric)
             // The first and last labeled ticks always equal range.low and range.high.
             for (value in labeled(ChartAxisScale.majorTicks(item.range, item.step))) {
                 val py = box.bottom - box.height() * (value - item.range.low) / (item.range.high - item.range.low)
-                texts += Label(tickText(item, value), x, py - (fm.ascent + fm.descent) / 2, align, metricInk, "axis-tick", metric = item.metric)
+                texts += Label(tickText(item, value), x, py - (fm.ascent + fm.descent) / 2, align, metricInk, "axis-tick", sizeSp = axisLabelSp, metric = item.metric)
             }
         }
         if (standaloneAxes) captions(width, data).forEach { caption ->
@@ -333,7 +345,9 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             x = box.right + dp(8f)
             rightAxes.forEach { planAxis(it, x); x += column(it, compactAxes) }
         }
-        val timeBaseline = box.bottom + (if (embeddedHistory) line * .25f + dp(2f) else line / 2 + dp(8f)) - fm.ascent
+        val timeBaseline = box.bottom + (if (embeddedHistory) line * .25f + dp(2f)
+            else if (compactLiveAxes && liveMode) line * .25f + dp(4f)
+            else line / 2 + dp(8f)) - fm.ascent
         // Shared time grid on a nice seconds step; the final tick keeps the established
         // "<seconds> s" endpoint contract in live/comparison charts.
         // projection already snapped historical/comparison timeEndMs; never re-round here so the
@@ -358,7 +372,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 tick == 0L -> "0"
                 else -> seconds(tick)
             }
-            timeLabels += Label(label, tickX, timeBaseline, align, style.palette.muted, "time-tick")
+            timeLabels += Label(label, tickX, timeBaseline, align, style.palette.muted, "time-tick", sizeSp = axisLabelSp)
         }
         // Keep the first and last labels as anchors; an intermediate label is kept only when its
         // real glyph keeps the 8dp gap to every kept label, including the usually wider end label.
