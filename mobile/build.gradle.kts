@@ -156,6 +156,12 @@ android {
         }
         getByName("release") {
             buildConfigField("boolean", "MOCK_MODE", "false")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-release.pro")
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
             if (externalSigningComplete) signingConfig = signingConfigs.getByName("externalRelease")
         }
         if (realBleExistingId) create("realBleExistingId") {
@@ -218,6 +224,17 @@ android {
     if (updateChecks) sourceSets.getByName("updateFixture").java.srcDir("src/bleSameIdQaStub/kotlin")
     sourceSets.getByName("test").java.srcDir("src/compatTest/kotlin")
     sourceSets.getByName("androidTest").java.srcDir("src/compatTest/kotlin")
+    packaging {
+        resources {
+            excludes += setOf(
+                "org/fusesource/jansi/**",
+                "META-INF/native-image/**",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                "META-INF/*.version",
+            )
+        }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
