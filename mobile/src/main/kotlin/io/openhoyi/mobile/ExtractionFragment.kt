@@ -113,6 +113,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var prepare: Button
     private lateinit var cancelPrepare: Button
     private lateinit var pageHeader: LinearLayout
+    private lateinit var actionButtonsContainer: LinearLayout
+    private var compactLandscapeLayout: Boolean = false
     private lateinit var pageBody: LinearLayout
     private lateinit var compactClock: TextView
     private lateinit var compactElapsed: TextView
@@ -142,9 +144,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             host.installPageBackdrop(this, style.page)
 
         }
+        val portraitLive = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        val compactLandscape = TaskLayoutPolicy.compactLandscapeExtraction(resources.configuration.screenHeightDp, portraitLive)
+        compactLandscapeLayout = compactLandscape
         val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            val verticalPad = dp(if (compactLandscape) 2 else 4)
+            setPadding(dp(if (compactLandscape) 6 else 10), verticalPad, dp(if (compactLandscape) 6 else 10), verticalPad)
             clipToPadding = false
         }
         pageBody = content
@@ -153,21 +159,37 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             if (BuildConfig.MOCK_MODE) getString(R.string.extraction_mock_subtitle) else null)
         style.styleHeader(pageHeader)
         pageHeader.removeViewAt(0)
-        compactIdentity = style.text("", TaskProductVisualStyle.Type(if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) 18 else 20, 500, if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) 26 else 28), "product/extraction/identity").apply {
+        val identityType = when {
+            compactLandscape -> TaskProductVisualStyle.Type(16, 500, 22)
+            portraitLive -> TaskProductVisualStyle.Type(18, 500, 26)
+            else -> TaskProductVisualStyle.Type(20, 500, 28)
+        }
+        val metaType = if (compactLandscape) TaskProductVisualStyle.Type(15, 400, 20) else TaskProductVisualStyle.Type(17, 400, 24)
+        val tempType = if (compactLandscape) TaskProductVisualStyle.Type(15, 500, 20) else TaskProductVisualStyle.Type(17, 500, 24)
+        compactIdentity = style.text("", identityType, "product/extraction/identity").apply {
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        compactClock = style.text("", TaskProductVisualStyle.Type(17,400,24), "product/extraction/clock")
-        compactElapsed = style.text("", TaskProductVisualStyle.Type(17,400,24), "product/extraction/elapsed")
-        compactTemperature = style.text("— °C", TaskProductVisualStyle.Type(17,500,24), "product/extraction/live-temperature").apply {
+        compactClock = style.text("", metaType, "product/extraction/clock").apply {
+            if (compactLandscape) { setSingleLine(true); ellipsize = android.text.TextUtils.TruncateAt.END }
+        }
+        compactElapsed = style.text("", metaType, "product/extraction/elapsed").apply {
+            if (compactLandscape) setSingleLine(true)
+        }
+        compactTemperature = style.text("— °C", tempType, "product/extraction/live-temperature").apply {
             setSingleLine(true)
             fontFeatureSettings = "tnum"
         }
-        compactMode = style.text(if(BuildConfig.MOCK_MODE) "Mock" else "",TaskProductVisualStyle.Type(15,400,22),"product/extraction/mode",true).apply { visibility=if(BuildConfig.MOCK_MODE) View.VISIBLE else View.GONE }
+        compactMode = style.text(if(BuildConfig.MOCK_MODE) "Mock" else "",
+            if (compactLandscape) TaskProductVisualStyle.Type(13, 400, 18) else TaskProductVisualStyle.Type(15, 400, 22),
+            "product/extraction/mode", true).apply {
+            visibility = if (BuildConfig.MOCK_MODE) View.VISIBLE else View.GONE
+            if (compactLandscape) setSingleLine(true)
+        }
         fun headerDivider() = android.graphics.drawable.GradientDrawable().apply {
-            setColor(visual.liveSeparator); setBounds(0, 0, dp(1), dp(18))
+            setColor(visual.liveSeparator); setBounds(0, 0, dp(1), dp(if (compactLandscape) 14 else 18))
         }
         listOf(compactClock,compactElapsed,compactTemperature,compactMode).forEach { field ->
-            field.setCompoundDrawablesRelative(headerDivider(),null,null,null);field.compoundDrawablePadding=dp(12)
+            field.setCompoundDrawablesRelative(headerDivider(),null,null,null);field.compoundDrawablePadding=dp(if (compactLandscape) 8 else 12)
         }
         compactGuidance = style.text("", TaskProductVisualStyle.auxiliary, "product/extraction/inline-guidance", true)
         val portraitHeader=resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT
@@ -266,13 +288,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 val secondaryItems = listOf(compactClock,compactElapsed,compactTemperature,compactMode,compactGuidance)
                 val visibleSecondary = secondaryItems.filter { it.visibility != View.GONE }
                 val secondaryWidth = visibleSecondary.sumOf { it.measuredWidth } + visibleSecondary.size * dp(8)
-                val stacked = available < dp(112) + secondaryWidth + dp(8)
+                val stacked = !compactLandscape && available < dp(112) + secondaryWidth + dp(8)
                 val naturalFits = compactIdentity.measuredWidth + secondaryWidth + dp(8) <= available
                 orientation = if (stacked) VERTICAL else HORIZONTAL
                 items.forEachIndexed { index, child ->
                     val width = if (stacked) -1 else if (index == 0 && !naturalFits) 0 else -2
                     val weight = if (!stacked && index == 0 && !naturalFits) 1f else 0f
-                    val gap = if (!stacked && index > 0) dp(8) else 0
+                    val gap = if (!stacked && index > 0) dp(if (compactLandscape) 6 else 8) else 0
                     val current = child.layoutParams as LayoutParams
                     if (current.width != width || current.weight != weight || current.marginStart != gap)
                         child.layoutParams = LayoutParams(width, -2, weight).apply { marginStart = gap }
@@ -282,7 +304,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         if(!portraitHeader) listOf(compactIdentity, compactClock, compactElapsed, compactTemperature, compactMode, compactGuidance).forEach { headerWords.addView(it) }
         pageHeader.addView(headerWords, 0, LinearLayout.LayoutParams(0, -2, 1f))
-        pageHeader.minimumHeight = dp(56)
+        pageHeader.minimumHeight = dp(if (compactLandscape) 40 else 56)
+        if (compactLandscape) pageHeader.setPadding(dp(6), dp(1), dp(6), dp(1))
         pageHeader.tag = "product/extraction/header"
         // Secondary prose remains available in a details dialog, not in the plot's height budget.
         val details = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
@@ -354,7 +377,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             // The filling chart owns a solid plot surface, including its overlay header.
             keepOwnBackdropTreatment()
         }
-        chart = ExtractionOverlayView(host, visual).apply {
+        chart = ExtractionOverlayView(host, visual, compactLiveAxes = compactLandscape).apply {
             tag = "product/extraction/chart"; setBackgroundColor(style.surface)
             liveCompactChrome = true
         }
@@ -403,7 +426,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         var controlsInMetadata = false
         fun compactChartControls(width: Int) {
             val available = width / resources.configuration.fontScale.coerceAtLeast(1f)
-            val compact = available < dp(420)
+            val compact = available < dp(if (compactLandscape) 640 else 420)
             if (portraitMetadataRow != null && compact != controlsInMetadata) {
                 controlsInMetadata = compact
                 val target = if (compact) portraitMetadataRow else chartControlsRow
@@ -495,26 +518,30 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             content.removeView(status)
             content.addView(status, content.indexOfChild(workspace))
         }
-        val portraitLive=resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         val compactPortrait = portraitLive && resources.configuration.screenHeightDp <= 720
         val actionDock = LinearLayout(host).apply {
             orientation = if(portraitLive) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
-            minimumHeight = dp(64)
+            minimumHeight = dp(if (compactLandscape) 48 else 64)
             setBackgroundColor(style.surface)
         }
         // The low-frequency panel and endpoint labels already expose these same readings.
-        // Do not let the duplicate two-row strip consume the short portrait plot's height.
-        if (!compactPortrait) chart.attachLiveReadouts(if(portraitLive) plotColumn else actionDock)
+        // Do not let the duplicate two-row strip consume short portrait or phone landscape plots.
+        if (!compactPortrait && !compactLandscape) chart.attachLiveReadouts(if(portraitLive) plotColumn else actionDock)
         val controls = if (compactPortrait) LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
             actionDock.addView(this, LinearLayout.LayoutParams(-1, -2))
         } else actionDock
-        scaleReadout = ExtractionScaleReadoutView(host, visual, compact = compactPortrait)
-        controls.addView(scaleReadout, LinearLayout.LayoutParams(if(compactPortrait) dp(150) else if(portraitLive) -1 else dp(180), -2).apply { marginStart = dp(8) })
-        val actionButtons = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
+        scaleReadout = ExtractionScaleReadoutView(host, visual, compact = compactPortrait || compactLandscape)
+        controls.addView(scaleReadout, LinearLayout.LayoutParams(
+            if (compactPortrait || compactLandscape) dp(156) else if (portraitLive) -1 else dp(180), -2)
+            .apply { marginStart = dp(if (compactLandscape) 4 else 8) })
+        if (compactLandscape) controls.addView(View(host), LinearLayout.LayoutParams(0, 0, 1f))
+        val actionButtons = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }.also {
+            actionButtonsContainer = it
+        }
         controls.addView(actionButtons, if (compactPortrait) LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) }
-            else LinearLayout.LayoutParams(if(portraitLive) -1 else dp(190), -2).apply { if(portraitLive) topMargin=dp(12) else marginStart=dp(12) })
+            else LinearLayout.LayoutParams(if(portraitLive) -1 else dp(if (compactLandscape) 180 else 190), -2).apply { if(portraitLive) topMargin=dp(12) else marginStart=dp(12) })
         workspace.setFooter(actionDock)
         recipeDock = ExtractionRecipeDock(this, host, style, application as MobileApplication, taskHost) { fullName ->
             AlertDialog.Builder(host).setTitle(R.string.home_preset_full_name).setMessage(fullName)
@@ -523,14 +550,15 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         workspace.setPresetDock(recipeDock.grid, chart::minimumLiveHeight)
         pendingRecipeLabel = PendingRecipeLabel(style)
         actionButtons.addView(pendingRecipeLabel, LinearLayout.LayoutParams(-1, -2))
-        val actionTextSize = if (portraitLive) 18f else 21f
+        val actionTextSize = if (compactLandscape) 17f else if (portraitLive) 18f else 21f
+        val actionButtonMinHeight = dp(if (compactLandscape) 48 else 54)
         fun startControl(semanticTag: String, action: () -> Unit) =
             HoyiUi.button(host, actionButtons, getString(R.string.extraction_start), primary = true, action = action).apply {
                 style.button(this, primary = true)
                 tag = semanticTag
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
-                minHeight = dp(54)
-                minimumHeight = dp(54)
+                minHeight = actionButtonMinHeight
+                minimumHeight = actionButtonMinHeight
                 textSize = actionTextSize
             }
         start = startControl("product/extraction/start", ::startSelectedCurve)
@@ -556,9 +584,14 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         stop.layoutParams = LinearLayout.LayoutParams(-1, -2)
         visual.stopButton(stop)
+        if (compactLandscape) {
+            stop.minHeight = actionButtonMinHeight
+            stop.minimumHeight = actionButtonMinHeight
+        }
         stop.textSize = actionTextSize
         stop.tag = "product/extraction/stop"
-        actionDock.tag = "product/extraction/actions"; actionDock.setPadding(dp(8), dp(4), dp(8), dp(4))
+        actionDock.tag = "product/extraction/actions"
+        actionDock.setPadding(dp(8), dp(if (compactLandscape) 2 else 4), dp(8), dp(if (compactLandscape) 2 else 4))
         render()
         return root
     }
@@ -768,7 +801,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             ExtractionState.RUNNING,ExtractionState.STOP_REQUESTED)
         chart.compactRunningExplanation = active
         pageHeader.visibility = View.VISIBLE
-        val edge = dp(4)
+        val edge = dp(if (compactLandscapeLayout) 2 else 4)
         if (pageBody.paddingTop != edge) pageBody.setPadding(dp(4), edge, dp(4), edge)
         supportReadings.visibility = if (active) View.GONE else View.VISIBLE
         modeBadge.visibility = if (active && compactChrome && BuildConfig.MOCK_MODE) View.VISIBLE else View.GONE
@@ -1152,6 +1185,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         pendingRecipeLabel.bind(PendingRecipePresentation.name(observedCup, cupOwner?.chartCurveId,
             profile?.id, profile?.name, profile?.let(library::validated) == true,
             startVisible = !stopAction.visible && !observeOnly))
+        actionButtonsContainer.visibility = if (start.visibility == View.VISIBLE ||
+            protectedStart.visibility == View.VISIBLE ||
+            stop.visibility == View.VISIBLE ||
+            pendingRecipeLabel.visibility == View.VISIBLE) View.VISIBLE else View.GONE
         stop.show(if (owner?.scalePreflight == true) getString(R.string.home_start_cancel) else getString(stopAction.labelResource))
         // Project waiting/unknown evidence without altering the STOP action or controller state.
         val settingNeedsAttention = owner?.blockingSettingWriteState == SettingsWriteTracker.State.UNKNOWN

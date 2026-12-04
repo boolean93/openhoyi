@@ -24,10 +24,11 @@ import kotlin.math.ceil
 /** A display-only, shared-time plot. Each metric retains its own physical range. */
 internal class ExtractionOverlayView(context: Context, private val visual: ExtractionHistoryVisualStyle? = null,
     private val embeddedHistory: Boolean = false, private val standalonePlotMinimumDp: Float? = null,
-    private val allowSampleInspection: Boolean = true) : LinearLayout(context) {
+    private val allowSampleInspection: Boolean = true, private val compactLiveAxes: Boolean = false) : LinearLayout(context) {
     private val productRenderer = visual?.let {
         ProductHistoryChartRenderer(context, it, liveMode = !embeddedHistory,
-            standaloneAxes = standalonePlotMinimumDp != null, embeddedHistory = embeddedHistory)
+            standaloneAxes = standalonePlotMinimumDp != null, embeddedHistory = embeddedHistory,
+            compactLiveAxes = compactLiveAxes)
     }
     internal val standalonePlotMinimumHeightPx get() = standaloneMinimumPlotHeight(measuredWidth.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels)
     internal fun standaloneMinimumPlotHeight(width: Int) = standalonePlotMinimumDp?.let {
@@ -392,7 +393,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     private var gauge: LivePressureGauge? = null
     var liveHeaderHeightPx: Int = dp(48f).toInt()
         set(value) {
-            val next = value.coerceAtLeast(dp(48f).toInt())
+            val next = value.coerceAtLeast(dp(40f).toInt())
             if (field != next) { field = next; requestLayout() }
         }
     var liveCompactChrome: Boolean = false
