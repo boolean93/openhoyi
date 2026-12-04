@@ -81,6 +81,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var preparationStatus: TextView
     private lateinit var notificationStatus: TextView
     private lateinit var alarmStatus: TextView
+    private lateinit var rightLeverMismatchBanner: LinearLayout
+    private var dismissedRightLeverMismatchShotId: String? = null
     private lateinit var chart: ExtractionOverlayView
     private lateinit var extractionWorkspace: TaskExtractionWorkspace
     private lateinit var recipeDock: ExtractionRecipeDock
@@ -495,6 +497,46 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             content.removeView(status)
             content.addView(status, content.indexOfChild(workspace))
         }
+        rightLeverMismatchBanner = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            tag = "product/extraction/right-lever-mismatch"
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(dp(12), dp(6), dp(8), dp(6))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(visual.warningSurface)
+                setStroke(dp(1), visual.warningBorder)
+                cornerRadius = dp(10).toFloat()
+            }
+            keepOwnBackdropTreatment()
+            visibility = View.GONE
+            addView(TextView(host).apply {
+                text = getString(R.string.lever_auto_mismatch_banner)
+                textSize = 13f
+                setTextColor(visual.warningInk)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(host).apply {
+                text = getString(R.string.feedback_done)
+                contentDescription = getString(R.string.chart_series_close)
+                isAllCaps = false
+                textSize = 12f
+                setTextColor(visual.warningInk)
+                background = null
+                minHeight = dp(32)
+                minimumHeight = dp(32)
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                setPadding(dp(8), dp(2), dp(4), dp(2))
+                setOnClickListener {
+                    dismissedRightLeverMismatchShotId = taskHost.visibleService(service)?.rightLeverAutoShotId
+                    rightLeverMismatchBanner.visibility = View.GONE
+                }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        }
+        content.addView(rightLeverMismatchBanner, content.indexOfChild(workspace),
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         val portraitLive=resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         val compactPortrait = portraitLive && resources.configuration.screenHeightDp <= 720
         val actionDock = LinearLayout(host).apply {
@@ -1182,6 +1224,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         // Café mode is configuration, never a notice saying it is safe to start.
         val preparationNeedsNotice = !normalPreparation &&
             (preparation != BrewPreparation.State.IDLE || studio || snapshot.settings == null)
+        val rightLeverMismatch = owner?.rightLeverAutoMismatch != null
+        val rightLeverShotId = owner?.rightLeverAutoShotId
+        if (!rightLeverMismatch) dismissedRightLeverMismatchShotId = null
+        rightLeverMismatchBanner.visibility =
+            if (rightLeverMismatch && rightLeverShotId != null && dismissedRightLeverMismatchShotId != rightLeverShotId)
+                View.VISIBLE else View.GONE
         val facts=ExtractionStatusPresentation.Facts(noticeState,active,owner?.running==true,
             !taskHost.observeOnly && (readinessBlock!=null || studioReadinessBlock!=null),
             owner?.manualShotActive==true,owner?.scalePreflight==true,preparation,preparationNeedsNotice,
@@ -1189,7 +1237,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             settingNeedsAttention || sleepNeedsAttention, settingNeedsAttention || sleepNeedsAttention,
             notificationStatus.text.isNotBlank(),frame!=null,
             (profile?.targetHundredthsGram ?: 0)>0 || rawPoints.any { it.weightHundredthsGram!=null } || snapshot.scaleState==DeviceState.READY,
-            LiveTelemetry.scale(snapshot.scaleObservation,snapshot.scaleState,now)!=null)
+            LiveTelemetry.scale(snapshot.scaleObservation,snapshot.scaleState,now)!=null,
+            rightLeverMismatch)
         val notices=ExtractionStatusPresentation.signals(facts).map { signal ->
             val detail=when(signal.kind) {
                 ExtractionStatusPresentation.Kind.GUIDANCE -> readiness.text.toString()

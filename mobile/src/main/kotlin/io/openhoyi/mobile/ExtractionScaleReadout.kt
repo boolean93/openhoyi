@@ -46,6 +46,11 @@ internal class ExtractionScaleReadout {
         owner = appOwner?.takeIf { target != null }; proof = null; proofRevoked = false
         lastFrameAt = null
     }
+    /** Clears an active target display when right-lever auto-stop is disarmed mid-shot. */
+    fun clearTarget() {
+        if (terminal != null) return
+        target = null
+    }
     /** A mismatch revokes net display for this cup, even if the same address later reconnects. */
     fun observeProof(current:Owner?, confirmed:Proof?, state:ExtractionState) {
         if (terminal != null || proofRevoked) return

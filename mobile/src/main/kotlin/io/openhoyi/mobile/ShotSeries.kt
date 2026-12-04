@@ -108,6 +108,13 @@ class ShotSeries {
         if (elapsedPassive) committedPassiveSeconds = observedMachineElapsedSeconds
     }
 
+    /** Reclassifies an active series when runtime telemetry conflicts with the assumed lever recipe. */
+    fun updateCurveId(curveId: String) {
+        require(curveId.isNotBlank())
+        if (id == null) return
+        this.curveId = curveId
+    }
+
     /** The first observed point and then at most one snapshot per five seconds. */
     fun checkpoint(atElapsedMs: Long, force: Boolean = false): Pair<String, List<ShotPoint>>? {
         val shotId = id ?: return null

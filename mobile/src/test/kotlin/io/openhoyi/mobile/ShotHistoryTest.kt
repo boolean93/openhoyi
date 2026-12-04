@@ -173,4 +173,23 @@ class ShotHistoryTest {
         assertEquals("factory-v3-001", reloaded.entries.first { it.id == namedId }.curveId)
         assertTrue(observed.isEmpty())
     }
+
+    @Test fun reclassifyRightLeverToGenericOnlyAffectsSlot9Entries() {
+        val disk = Memory()
+        var serial = 0
+        val history = ShotHistory(disk, now = { 3_000_000L }, newId = { "shot-${++serial}" })
+
+        val appId = history.begin("factory-v3-001", slot = 7)
+        history.transition(ExtractionState.ENDED_OBSERVED, "完成", 3000)
+
+        val leverId = history.begin("factory-v3-001", slot = ShotHistory.RIGHT_LEVER_SLOT)
+        history.transition(ExtractionState.RUNNING, "右拨杆自动萃取", null)
+        history.reclassifyRightLeverToGeneric(leverId)
+        history.reclassifyRightLeverToGeneric(appId)
+        history.transition(ExtractionState.ENDED_OBSERVED, "机器待机回报", 3100)
+
+        val reloaded = ShotHistory(disk, now = { 3_000_000L })
+        assertEquals("factory-v3-001", reloaded.entries.first { it.id == appId }.curveId)
+        assertEquals(ShotHistory.LEVER_AUTO_CURVE_ID, reloaded.entries.first { it.id == leverId }.curveId)
+    }
 }

@@ -48,4 +48,16 @@ class ExtractionStatusPresentationTest {
         assertTrue(t.observe(ExtractionState.IDLE,fault).announceCritical)
         assertFalse(ExtractionStatusPresentation.Transitions().observe(ExtractionState.ENDED_OBSERVED,emptyList()).completed)
     }
+    @Test fun rightLeverMismatchElevatesPassiveGuidanceToAdviceWithoutCriticalInterruption() {
+        val ordinary = ExtractionStatusPresentation.signals(normal.copy(manualShot = true)).single()
+        assertEquals(ExtractionStatusPresentation.Kind.GUIDANCE, ordinary.kind)
+        assertEquals(ExtractionStatusPresentation.Severity.PROGRESS, ordinary.severity)
+
+        val mismatched = ExtractionStatusPresentation.signals(
+            normal.copy(manualShot = true, rightLeverMismatch = true)
+        ).single()
+        assertEquals(ExtractionStatusPresentation.Kind.GUIDANCE, mismatched.kind)
+        assertEquals(ExtractionStatusPresentation.Severity.ADVICE, mismatched.severity)
+        assertNotEquals(ordinary.identity, mismatched.identity)
+    }
 }

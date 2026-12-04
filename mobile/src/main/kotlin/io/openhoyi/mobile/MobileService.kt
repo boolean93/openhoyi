@@ -169,6 +169,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     val rightLeverAutoStopBusy: Boolean get() = rightLeverAutoStopInFlight
     val rightLeverAutoRecipeName: String? get() = rightLeverAutoSnapshot?.name
     val rightLeverAutoTargetHundredthsGram: Int get() = rightLeverAuto.targetHundredthsGram
+    val rightLeverAutoMismatch: RightLeverAutoController.MismatchReason?
+        get() = if (rightLeverAutoActive) rightLeverAuto.mismatch else null
+    val rightLeverAutoShotId: String?
+        get() = if (rightLeverAutoActive) rightLeverAuto.shotId else null
     val rightLeverAutoStatusMessage: String? get() {
         if (!rightLeverAutoActive) return null
         return when {
@@ -1176,6 +1180,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         val mismatchFirst = rightLeverAuto.observeMachineFrame(passiveEvent.first.frame, passiveEvent.first.atMs)
                         val mismatchSecond = rightLeverAuto.observeMachineFrame(passiveEvent.second.frame, passiveEvent.second.atMs)
                         if (mismatchFirst != null || mismatchSecond != null) {
+                            passiveCurveId = ShotHistory.LEVER_AUTO_CURVE_ID
+                            rightLeverAutoSnapshot = null
                             event(ResourceMessage(R.string.lever_auto_status_mismatch), "lever_auto.mismatch")
                         }
                         activeShotTargetHundredthsGram = rightLeverAuto.targetHundredthsGram.takeIf { it > 0 }
@@ -1205,7 +1211,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         val newlyMismatched = rightLeverAuto.observeMachineFrame(
                             passiveEvent.value.frame, passiveEvent.value.atMs)
                         if (newlyMismatched != null) {
+                            rightLeverAutoSnapshot = null
                             activeShotTargetHundredthsGram = null
+                            passiveCurveId = ShotHistory.LEVER_AUTO_CURVE_ID
+                            series.updateCurveId(ShotHistory.LEVER_AUTO_CURVE_ID)
+                            extractionScaleReadout.clearTarget()
+                            passiveHistoryId?.let { id ->
+                                runCatching { history?.reclassifyRightLeverToGeneric(id) }
+                                    .onFailure { event(ResourceMessage(R.string.service_event_manual_history_failed), "shot.history_error") }
+                            }
                             event(ResourceMessage(R.string.lever_auto_status_mismatch), "lever_auto.mismatch")
                         }
                         if (!rightLeverAuto.active) {

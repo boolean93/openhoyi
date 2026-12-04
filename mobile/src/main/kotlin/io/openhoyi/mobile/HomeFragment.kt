@@ -864,6 +864,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             manualShot -> getString(R.string.home_manual_shot_status)
             else -> ""
         })
+        status.setTextColor(if (owner?.rightLeverAutoMismatch != null)
+            getColor(R.color.mobile_alarm_advisory) else productStyle.ink)
         (status.parent as? View)?.visibility = if (manualShot) View.VISIBLE else View.GONE
         val bothReady = s.coffeeState == DeviceState.READY && s.scaleState == DeviceState.READY
         status.visibility = View.VISIBLE

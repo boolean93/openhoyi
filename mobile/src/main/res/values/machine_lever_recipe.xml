@@ -23,7 +23,8 @@
     <string name="lever_auto_status_armed">右拨杆自动萃取中 · 达到目标液重自动停机</string>
     <string name="lever_auto_status_no_target">右拨杆自动萃取中 · 未在本 App 记录目标液重，不自动停机</string>
     <string name="lever_auto_status_no_scale">右拨杆自动萃取中 · 电子秤未就绪，不自动停机</string>
-    <string name="lever_auto_status_mismatch">右拨杆自动萃取中 · 机内配方与本 App 记录不一致，已停用自动停机</string>
+    <string name="lever_auto_status_mismatch">右拨杆自动萃取中 · 机内配方可能与 OpenHOYI 保存的不一致，已停用自动停机</string>
+    <string name="lever_auto_mismatch_banner">机内右拨杆配方可能与 OpenHOYI 保存的不一致，已停用自动停机</string>
     <string name="lever_auto_stop_sent">达到目标液重，已发送右拨杆停机指令</string>
     <string name="lever_auto_stop_manual_sent">已发送右拨杆停机指令</string>
     <string name="lever_auto_stop_unknown">右拨杆停机结果未知，请检查机器并用拨杆停液</string>

@@ -23,7 +23,8 @@
     <string name="lever_auto_status_armed">Right-lever auto extraction · Auto-stop at target weight</string>
     <string name="lever_auto_status_no_target">Right-lever auto extraction · No local lever target weight; no auto-stop</string>
     <string name="lever_auto_status_no_scale">Right-lever auto extraction · Scale not ready; no auto-stop</string>
-    <string name="lever_auto_status_mismatch">Right-lever auto extraction · Machine recipe differs from last sent; auto-stop disabled</string>
+    <string name="lever_auto_status_mismatch">Right-lever auto extraction · Machine recipe may differ from the one saved in OpenHOYI; auto-stop disabled</string>
+    <string name="lever_auto_mismatch_banner">Machine right-lever recipe may differ from the one saved in OpenHOYI; auto-stop disabled</string>
     <string name="lever_auto_stop_sent">Target weight reached; stop command sent for right-lever shot</string>
     <string name="lever_auto_stop_manual_sent">Stop command sent for right-lever shot</string>
     <string name="lever_auto_stop_unknown">Right-lever stop outcome unknown; check machine and use lever to stop</string>

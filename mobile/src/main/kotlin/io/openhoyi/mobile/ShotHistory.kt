@@ -168,6 +168,15 @@ class ShotHistory(
         if (updated.observedRunning && !isPassiveCurveId(updated.curveId) && updated.slot != RIGHT_LEVER_SLOT) onObservedUse(updated)
     }
 
+    /** Falls back a right-lever entry to generic attribution when live telemetry mismatches the saved lever recipe. */
+    fun reclassifyRightLeverToGeneric(id: String) {
+        val index = records.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val entry = records[index]
+        if (entry.slot != RIGHT_LEVER_SLOT || entry.curveId == LEVER_AUTO_CURVE_ID) return
+        replace(index, entry.copy(curveId = LEVER_AUTO_CURVE_ID))
+    }
+
     /** Attach only evidence owned by this series, including after terminal clears activeId. */
     fun attachTimingEvidence(id: String, seconds: Int?, sampleCoverageMs: Long? = null) {
         require(seconds == null || seconds in 0..65535)
