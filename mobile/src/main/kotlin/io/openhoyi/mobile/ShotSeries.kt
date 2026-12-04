@@ -108,11 +108,12 @@ class ShotSeries {
         if (elapsedPassive) committedPassiveSeconds = observedMachineElapsedSeconds
     }
 
-    /** Reclassifies an active series when runtime telemetry conflicts with the assumed lever recipe. */
-    fun updateCurveId(curveId: String) {
+    /** Reclassifies an active pre-commit series when runtime telemetry conflicts with or downgrades the lever recipe. */
+    fun updateCurveId(curveId: String, slot: Int? = this.slot) {
         require(curveId.isNotBlank())
         if (id == null) return
         this.curveId = curveId
+        this.slot = slot
     }
 
     /** The first observed point and then at most one snapshot per five seconds. */

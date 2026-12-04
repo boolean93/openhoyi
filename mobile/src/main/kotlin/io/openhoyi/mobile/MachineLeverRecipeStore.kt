@@ -38,6 +38,18 @@ class MachineLeverRecipeStore(private val storage: Storage) {
     @Synchronized fun recordFor(address: String?): Record? = normalizeOrNull(address)?.let { key ->
         records.lastOrNull { it.snapshot.address == key && it.state == State.SENT }
     }
+    /**
+     * Last SENT snapshot for [address] only when no newer PENDING or UNKNOWN write exists for the same machine.
+     * Prevents arming an older target weight after a later unconfirmed write may have overwritten slot 0.
+     */
+    @Synchronized fun authoritativeSentFor(address: String?): Record? = normalizeOrNull(address)?.let { key ->
+        val deviceRecords = records.filter { it.snapshot.address == key }
+        val sentIndex = deviceRecords.indexOfLast { it.state == State.SENT }
+        if (sentIndex < 0) return@let null
+        val supersededByUnconfirmed = deviceRecords.subList(sentIndex + 1, deviceRecords.size)
+            .any { it.state == State.UNKNOWN || it.state == State.PENDING }
+        if (supersededByUnconfirmed) null else deviceRecords[sentIndex]
+    }
     @Synchronized fun attemptFor(address: String?): Record? = normalizeOrNull(address)?.let { key ->
         records.lastOrNull { it.snapshot.address == key }
     }

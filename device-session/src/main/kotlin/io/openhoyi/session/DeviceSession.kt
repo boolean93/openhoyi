@@ -815,15 +815,21 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             callback(result)
         }
     }
-    fun stopExtraction(slot:Int,callback:(OperationResult)->Unit)=stopExtraction(slot,address,callback)
-    fun stopExtraction(slot:Int,expectedAddress:String?,callback:(OperationResult)->Unit) {
+    fun stopExtraction(slot:Int,callback:(OperationResult)->Unit)=stopExtraction(slot,address,{true},callback)
+    fun stopExtraction(slot:Int,expectedAddress:String?,callback:(OperationResult)->Unit)=
+        stopExtraction(slot,expectedAddress,{true},callback)
+    fun stopExtraction(slot:Int,expectedAddress:String?,beforeDispatch:()->Boolean,callback:(OperationResult)->Unit) {
         require(slot in 1..5 || slot == 7)
         val stopGeneration=generation
         fun sameTarget():Boolean = role==DeviceRole.COFFEE && state==DeviceState.READY &&
             generation==stopGeneration && !expectedAddress.isNullOrBlank() &&
             address?.equals(expectedAddress,ignoreCase=true)==true
+        fun mayDispatch():Boolean = sameTarget() && beforeDispatch()
         if (!sameTarget()) {
             callback(OperationResult.Failed("stop requires the expected ready coffee device"));return
+        }
+        if (!beforeDispatch()) {
+            callback(OperationResult.Cancelled("stop guard rejected"));return
         }
         if(stopAdmissionGeneration == stopGeneration) {
             callback(OperationResult.Cancelled("stop admission already active"));return
@@ -835,11 +841,13 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         try {
             cancelSleepWrite("stop requested during weekly sleep write")
             if(!sameTarget()){callback(OperationResult.Failed("stop connection changed during sleep cancellation"));return}
+            if(!beforeDispatch()){callback(OperationResult.Cancelled("stop guard rejected during sleep cancellation"));return}
             // An emergency stop must not be followed by older, still-queued control writes.
             queue.cancelPending { it is GattOperation.Write }
             if(!sameTarget()){callback(OperationResult.Failed("stop connection changed during queue cancellation"));return}
+            if(!beforeDispatch()){callback(OperationResult.Cancelled("stop guard rejected during queue cancellation"));return}
             send(CoffeeCommands.stop(slot),DeviceRole.COFFEE,urgent=true,kind=CoffeeDeliveryKind.STOP,
-                beforeDispatch=::sameTarget,callback=callback)
+                beforeDispatch=::mayDispatch,callback=callback)
         } finally { stopAdmissionGeneration = previousBarrier }
     }
     fun tare(beforeDispatch:()->Boolean,callback:(OperationResult)->Unit) {

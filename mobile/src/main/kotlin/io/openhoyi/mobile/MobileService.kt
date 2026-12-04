@@ -175,10 +175,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         get() = if (rightLeverAutoActive) rightLeverAuto.shotId else null
     val rightLeverAutoStatusMessage: String? get() {
         if (!rightLeverAutoActive) return null
+        val hasConfiguredTarget = (rightLeverAutoSnapshot?.targetHundredthsGram ?: 0) > 0
         return when {
             rightLeverAuto.mismatch != null -> getString(R.string.lever_auto_status_mismatch)
-            rightLeverAuto.targetHundredthsGram <= 0 -> getString(R.string.lever_auto_status_no_target)
-            snapshot.scaleState != DeviceState.READY -> getString(R.string.lever_auto_status_no_scale)
+            !hasConfiguredTarget -> getString(R.string.lever_auto_status_no_target)
+            rightLeverAuto.scaleDisarmed || snapshot.scaleState != DeviceState.READY ||
+                hub?.scaleCapabilities?.supportsTargetWeight != true -> getString(R.string.lever_auto_status_no_scale)
             else -> getString(R.string.lever_auto_status_armed)
         }
     }
@@ -929,6 +931,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (role == DeviceRole.BOOKOO && state != DeviceState.READY) {
             scaleConnectionEpoch++; beanDoseCapture.reset()
             scaleTrend.observe(null, state, elapsedNow())
+            if (rightLeverAuto.active) {
+                rightLeverAuto.onScaleDisconnected()
+                activeShotTargetHundredthsGram = null
+                extractionScaleReadout.clearTarget()
+            }
         }
         snapshot = if (role == DeviceRole.COFFEE) {
             if (state != DeviceState.READY) {
@@ -1162,7 +1169,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         (observedAt - passiveEvent.first.atMs)
                     val provisionalId = java.util.UUID.randomUUID().toString()
                     val isRightLever = passiveEvent.kind == PassiveShotDetector.Kind.RIGHT_LEVER_AUTO
-                    val sentSnapshot = if (isRightLever) leverStore.recordFor(currentAddress)?.snapshot else null
+                    val sentSnapshot = if (isRightLever) leverStore.authoritativeSentFor(currentAddress)?.snapshot else null
                     passiveCurveId = when {
                         !isRightLever -> ShotHistory.MANUAL_CURVE_ID
                         sentSnapshot != null -> sentSnapshot.curveId
@@ -1176,7 +1183,16 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                             RightLeverAutoController.SnapshotExpectation.fromStoredFrameHex(
                                 it.frameHex, it.targetHundredthsGram, it.compensationHundredthsGram)
                         }
-                        rightLeverAuto.begin(provisionalId, passiveEvent.first.atMs, expectation)
+                        val scaleReadyAtStart = snapshot.scaleState == DeviceState.READY &&
+                            hub?.scaleCapabilities?.supportsTargetWeight == true
+                        rightLeverAuto.begin(
+                            id = provisionalId,
+                            startedAtMs = passiveEvent.first.atMs,
+                            expectation = expectation,
+                            initialElapsedSeconds = passiveEvent.first.frame.elapsedSeconds,
+                            scaleReadyAtStart = scaleReadyAtStart,
+                            initialScaleEpoch = scaleConnectionEpoch,
+                        )
                         val mismatchFirst = rightLeverAuto.observeMachineFrame(passiveEvent.first.frame, passiveEvent.first.atMs)
                         val mismatchSecond = rightLeverAuto.observeMachineFrame(passiveEvent.second.frame, passiveEvent.second.atMs)
                         if (mismatchFirst != null || mismatchSecond != null) {
@@ -1213,18 +1229,22 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         if (newlyMismatched != null) {
                             rightLeverAutoSnapshot = null
                             activeShotTargetHundredthsGram = null
-                            passiveCurveId = ShotHistory.LEVER_AUTO_CURVE_ID
-                            series.updateCurveId(ShotHistory.LEVER_AUTO_CURVE_ID)
                             extractionScaleReadout.clearTarget()
-                            passiveHistoryId?.let { id ->
-                                runCatching { history?.reclassifyRightLeverToGeneric(id) }
-                                    .onFailure { event(ResourceMessage(R.string.service_event_manual_history_failed), "shot.history_error") }
+                            if (passiveHistoryId == null) {
+                                passiveCurveId = ShotHistory.LEVER_AUTO_CURVE_ID
+                                series.updateCurveId(ShotHistory.LEVER_AUTO_CURVE_ID)
                             }
                             event(ResourceMessage(R.string.lever_auto_status_mismatch), "lever_auto.mismatch")
                         }
                         if (!rightLeverAuto.active) {
                             rightLeverAutoSnapshot = null
                             activeShotTargetHundredthsGram = null
+                            extractionScaleReadout.clearTarget()
+                            if (passiveHistoryId == null) {
+                                passiveCurveId = ShotHistory.MANUAL_CURVE_ID
+                                passiveSlot = 6
+                                series.updateCurveId(ShotHistory.MANUAL_CURVE_ID, slot = 6)
+                            }
                         } else {
                             evaluateRightLeverAuto(now)
                         }
@@ -1305,10 +1325,22 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (!rightLeverAuto.active || !rightLeverAutoActive) return
         val current = hub ?: return
         val caps = current.scaleCapabilities
-        val reading = snapshot.scaleObservation?.let { WeightReading(it.hundredthsGram, it.receivedAtMs) }
-        when (rightLeverAuto.evaluate(now, snapshot.scaleState == DeviceState.READY,
-            caps.supportsTargetWeight, caps.tare, reading)) {
-            RightLeverAutoController.Action.NONE -> Unit
+        val reading = snapshot.scaleObservation?.takeIf { it.eligibleForTargetWeight }
+            ?.let { WeightReading(it.hundredthsGram, it.receivedAtMs) }
+        when (rightLeverAuto.evaluate(
+            nowMs = now,
+            scaleReady = snapshot.scaleState == DeviceState.READY,
+            scaleSupportsTargetWeight = caps.supportsTargetWeight,
+            scaleCanTare = caps.tare && caps.automaticTare,
+            reading = reading,
+            scaleEpoch = scaleConnectionEpoch,
+        )) {
+            RightLeverAutoController.Action.NONE -> {
+                if (rightLeverAuto.scaleDisarmed) {
+                    activeShotTargetHundredthsGram = null
+                    extractionScaleReadout.clearTarget()
+                }
+            }
             RightLeverAutoController.Action.TARE -> {
                 val expectedScaleEpoch = scaleConnectionEpoch
                 val expectedCoffeeGeneration = current.coffeeGeneration
@@ -1317,7 +1349,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     hub === current && current.coffeeGeneration == expectedCoffeeGeneration &&
                         scaleConnectionEpoch == expectedScaleEpoch &&
                         rightLeverAutoActive && rightLeverAuto.active && !rightLeverAuto.stopIssued &&
-                        snapshot.scaleState == DeviceState.READY
+                        !rightLeverAuto.scaleDisarmed && snapshot.scaleState == DeviceState.READY &&
+                        current.scaleCapabilities.automaticTare
                 }) { result ->
                     rightLeverAuto.onTareResult(result is OperationResult.Success, elapsedNow())
                     logs.record("lever_auto.tare_result", mapOf("result" to result.javaClass.simpleName))
@@ -1331,8 +1364,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
 
     private fun dispatchRightLeverAutoStop(reason: io.openhoyi.session.StopReason) {
-        val current = hub ?: return
-        val address = current.coffeeAddress ?: return
+        val current = hub ?: run {
+            rightLeverAuto.onStopResult(reason, RightLeverAutoController.StopOutcome.NOT_SENT)
+            return
+        }
+        val address = current.coffeeAddress ?: run {
+            rightLeverAuto.onStopResult(reason, RightLeverAutoController.StopOutcome.NOT_SENT)
+            return
+        }
         val generation = current.coffeeGeneration
         rightLeverAutoStopInFlight = true
         logs.record("lever_auto.stop_requested", mapOf("reason" to reason.name))
@@ -1345,14 +1384,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             when (result) {
                 is OperationResult.Success -> {
                     rightLeverAutoStopUnknown = false
+                    rightLeverAuto.onStopResult(reason, RightLeverAutoController.StopOutcome.SUCCEEDED)
                     event(ResourceMessage(if (reason == io.openhoyi.session.StopReason.TARGET_WEIGHT)
                         R.string.lever_auto_stop_sent else R.string.lever_auto_stop_manual_sent), "lever_auto.stop_sent")
                 }
                 is OperationResult.Unknown -> {
                     rightLeverAutoStopUnknown = true
+                    rightLeverAuto.onStopResult(reason, RightLeverAutoController.StopOutcome.UNKNOWN)
                     event(ResourceMessage(R.string.lever_auto_stop_unknown), "lever_auto.stop_unknown")
                 }
                 is OperationResult.Failed, is OperationResult.Cancelled -> {
+                    rightLeverAuto.onStopResult(reason, RightLeverAutoController.StopOutcome.NOT_SENT)
                     event(ResourceMessage(R.string.lever_auto_stop_failed), "lever_auto.stop_failed")
                 }
             }
@@ -3581,7 +3623,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 event(ResourceMessage(R.string.service_shot_stop_unavailable), "lever_auto.stop_unavailable")
                 return
             }
-            if (rightLeverAuto.requestManualStop() || rightLeverAutoStopUnknown) {
+            if (rightLeverAuto.requestManualStop()) {
                 ensurePassiveHistoryCommitted()
                 dispatchRightLeverAutoStop(io.openhoyi.session.StopReason.MANUAL)
             }

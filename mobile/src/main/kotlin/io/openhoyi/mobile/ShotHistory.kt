@@ -77,7 +77,7 @@ class ShotHistory(
             }
         }
         // Migrate only entries that positively establish observed use, before restart marks them unknown.
-        records.filter { !isPassiveCurveId(it.curveId) && it.observedRunning }.forEach(onObservedUse)
+        records.filter { !isPassiveCurveId(it.curveId) && it.slot != RIGHT_LEVER_SLOT && it.observedRunning }.forEach(onObservedUse)
         var changed = false
         val interrupted = mutableListOf<Entry>()
         if (timingReadable) for (index in records.indices) {
@@ -166,15 +166,6 @@ class ShotHistory(
         if (entry != updated) replace(index, updated)
         if (terminal) activeId = null
         if (updated.observedRunning && !isPassiveCurveId(updated.curveId) && updated.slot != RIGHT_LEVER_SLOT) onObservedUse(updated)
-    }
-
-    /** Falls back a right-lever entry to generic attribution when live telemetry mismatches the saved lever recipe. */
-    fun reclassifyRightLeverToGeneric(id: String) {
-        val index = records.indexOfFirst { it.id == id }
-        if (index < 0) return
-        val entry = records[index]
-        if (entry.slot != RIGHT_LEVER_SLOT || entry.curveId == LEVER_AUTO_CURVE_ID) return
-        replace(index, entry.copy(curveId = LEVER_AUTO_CURVE_ID))
     }
 
     /** Attach only evidence owned by this series, including after terminal clears activeId. */

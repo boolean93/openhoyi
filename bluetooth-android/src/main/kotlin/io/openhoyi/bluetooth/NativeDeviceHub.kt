@@ -332,10 +332,12 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         if(DeviceConnectionGate.unsettled(extraction.state)) {
             done(OperationResult.Failed("app extraction active"));return
         }
-        if(!beforeDispatch()) {
-            done(OperationResult.Cancelled("right-lever stop guard rejected"));return
-        }
-        coffee.session.stopExtraction(7,expectedAddress,done)
+        coffee.session.stopExtraction(
+            7,
+            expectedAddress,
+            { beforeDispatch() && !DeviceConnectionGate.unsettled(extraction.state) },
+            done,
+        )
     }
     /** GATT completion is not confirmation that the persisted recipe matches. */
     fun writeStoredLeverRecipe(parameters:StartParameters,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) =

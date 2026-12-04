@@ -149,4 +149,30 @@ class MachineLeverRecipeStoreTest {
         assertNull(reloaded.begin(withWeight.copy(targetHundredthsGram = -1)))
         assertNull(reloaded.begin(withWeight.copy(targetHundredthsGram = 100, compensationHundredthsGram = 100)))
     }
+
+    @Test fun authoritativeSentRejectsOlderSentSupersededByNewerUnknownOnSameMachine() {
+        val disk = Disk()
+        val store = MachineLeverRecipeStore(disk)
+        val first = snapshot(name = "First").copy(targetHundredthsGram = 3600)
+        val t1 = requireNotNull(store.begin(first))
+        assertTrue(store.complete(t1, sent))
+        assertEquals("First", store.authoritativeSentFor(first.address)?.snapshot?.name)
+
+        // A confirmed-not-sent FAILED attempt does not invalidate the earlier SENT record
+        val t2 = requireNotNull(store.begin(snapshot(name = "Failed").copy(targetHundredthsGram = 4000)))
+        assertTrue(store.complete(t2, failed))
+        assertEquals("First", store.authoritativeSentFor(first.address)?.snapshot?.name)
+
+        // A later UNKNOWN attempt on the same MAC invalidates the earlier SENT for auto-stop (even after acknowledge)
+        val t3 = requireNotNull(store.begin(snapshot(name = "Unknown").copy(targetHundredthsGram = 0)))
+        assertTrue(store.complete(t3, unknown))
+        assertNull(store.authoritativeSentFor(first.address))
+        assertTrue(store.acknowledge(t3))
+        assertNull(store.authoritativeSentFor(first.address))
+
+        // A brand-new confirmed SENT supersedes the acknowledged UNKNOWN
+        val t4 = requireNotNull(store.begin(snapshot(name = "Newest").copy(targetHundredthsGram = 3000)))
+        assertTrue(store.complete(t4, sent))
+        assertEquals("Newest", store.authoritativeSentFor(first.address)?.snapshot?.name)
+    }
 }

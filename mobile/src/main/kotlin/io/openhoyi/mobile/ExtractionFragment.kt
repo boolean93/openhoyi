@@ -889,7 +889,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             else profile?.let { ShotRecipeSnapshot.capture("preview", it) }
         val displayCurveName = when {
             observedCup && cupOwner?.chartSlot == ShotHistory.RIGHT_LEVER_SLOT -> {
-                if (cupOwner.chartCurveId == ShotHistory.LEVER_AUTO_CURVE_ID) getString(R.string.lever_auto_label)
+                if (cupOwner.rightLeverAutoMismatch != null || cupOwner.chartCurveId == ShotHistory.LEVER_AUTO_CURVE_ID)
+                    getString(R.string.lever_auto_label)
                 else (displayCurve?.name ?: cupOwner.rightLeverAutoRecipeName)
                     ?.let { getString(R.string.lever_auto_named, it) }
                     ?: getString(R.string.lever_auto_label)

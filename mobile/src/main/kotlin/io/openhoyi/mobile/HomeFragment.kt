@@ -1078,7 +1078,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val displayed = if (cupActive) owner?.chartCurveId?.let(library::find) else selected
         val title = when {
             cupActive && owner?.chartSlot == ShotHistory.RIGHT_LEVER_SLOT -> {
-                if (owner.chartCurveId == ShotHistory.LEVER_AUTO_CURVE_ID) getString(R.string.lever_auto_label)
+                if (owner.rightLeverAutoMismatch != null || owner.chartCurveId == ShotHistory.LEVER_AUTO_CURVE_ID)
+                    getString(R.string.lever_auto_label)
                 else (displayed?.name ?: owner.rightLeverAutoRecipeName)
                     ?.let { getString(R.string.lever_auto_named, it) }
                     ?: getString(R.string.lever_auto_label)

@@ -65,6 +65,7 @@ class RightLeverAutoController(
 
     enum class MismatchReason { CONTROL_MODE, TEMPERATURE }
     enum class Action { NONE, TARE, STOP_TARGET_WEIGHT }
+    enum class StopOutcome { SUCCEEDED, UNKNOWN, NOT_SENT }
 
     var active: Boolean = false
         private set
@@ -80,10 +81,18 @@ class RightLeverAutoController(
         private set
     var tareConfirmed: Boolean = false
         private set
-    var stopIssued: Boolean = false
+    var autoStopIssued: Boolean = false
+        private set
+    var stopInFlight: Boolean = false
+        private set
+    var scaleDisarmed: Boolean = false
         private set
 
+    val stopIssued: Boolean
+        get() = autoStopIssued || stopInFlight || stopReason != null
+
     private var startedAtMs: Long = 0L
+    private var armedScaleEpoch: Long = 0L
     private var expectation: SnapshotExpectation? = null
     private var tareRequestedAtMs: Long? = null
     private var tareDispatchSucceeded: Boolean = false
@@ -94,28 +103,43 @@ class RightLeverAutoController(
     private var machineElapsedAtMs: Long? = null
 
     val targetHundredthsGram: Int
-        get() = expectation?.takeIf { mismatch == null }?.targetHundredthsGram ?: 0
+        get() = expectation?.takeIf { mismatch == null && !scaleDisarmed }?.targetHundredthsGram ?: 0
 
     val weightStopArmed: Boolean
-        get() = active && mismatch == null && !stopIssued && (expectation?.targetHundredthsGram ?: 0) > 0
+        get() = active && mismatch == null && !scaleDisarmed && !autoStopIssued && !stopInFlight &&
+            (expectation?.targetHundredthsGram ?: 0) > 0
 
-    fun begin(id: String, startedAtMs: Long, expectation: SnapshotExpectation?) {
+    fun begin(
+        id: String,
+        startedAtMs: Long,
+        expectation: SnapshotExpectation?,
+        initialElapsedSeconds: Int = 0,
+        scaleReadyAtStart: Boolean = true,
+        initialScaleEpoch: Long = 0L,
+    ) {
         reset()
         require(id.isNotBlank() && startedAtMs >= 0L)
         this.active = true
         this.shotId = id
         this.startedAtMs = startedAtMs
         this.expectation = expectation
+        this.armedScaleEpoch = initialScaleEpoch
+        // Never auto-tare or auto-stop if the scale was not already ready at start or the app attached mid-shot.
+        this.scaleDisarmed = !scaleReadyAtStart || initialElapsedSeconds > 2
+    }
+
+    /** Immediately disarms automatic tare and weight-stop if the scale session drops or changes mid-shot. */
+    fun onScaleDisconnected() {
+        if (!active) return
+        scaleDisarmed = true
     }
 
     /** Observes an active `0x80` frame for elapsed timing and recipe consistency. */
     fun observeMachineFrame(frame: ExtractionTelemetry, atMs: Long): MismatchReason? {
         if (!active || atMs < startedAtMs) return null
-        if (frame.valveOpen && !frame.brewWait && frame.slotOrPhase != PassiveShotDetector.RIGHT_LEVER_AUTO_SLOT) {
-            if (frame.slotOrPhase in setOf(6, 7)) {
-                reset()
-                return null
-            }
+        if (frame.valveOpen && frame.slotOrPhase in setOf(6, 7)) {
+            reset()
+            return null
         }
         if (frame.elapsedSeconds >= 0 && (machineElapsedAtMs == null || atMs > machineElapsedAtMs!!)) {
             machineElapsedSeconds = frame.elapsedSeconds
@@ -151,10 +175,15 @@ class RightLeverAutoController(
         scaleSupportsTargetWeight: Boolean,
         scaleCanTare: Boolean,
         reading: WeightReading?,
+        scaleEpoch: Long = armedScaleEpoch,
     ): Action {
         if (!active || !weightStopArmed) return Action.NONE
         val expected = expectation ?: return Action.NONE
-        if (expected.targetHundredthsGram <= 0 || !scaleReady || !scaleSupportsTargetWeight) return Action.NONE
+        if (expected.targetHundredthsGram <= 0) return Action.NONE
+        if (!scaleReady || !scaleSupportsTargetWeight || scaleEpoch != armedScaleEpoch) {
+            scaleDisarmed = true
+            return Action.NONE
+        }
 
         val elapsedWallMs = nowMs - startedAtMs
         if (!tareRequested && scaleCanTare && elapsedWallMs >= tareDelayMs) {
@@ -216,18 +245,27 @@ class RightLeverAutoController(
 
         val net = fresh.hundredthsGram.toLong() - baselineHundredthsGram!! + expected.compensationHundredthsGram
         if (net >= expected.targetHundredthsGram) {
-            stopIssued = true
-            stopReason = StopReason.TARGET_WEIGHT
+            autoStopIssued = true
+            stopInFlight = true
             return Action.STOP_TARGET_WEIGHT
         }
         return Action.NONE
     }
 
+    /** Admits an explicit manual stop click whenever no stop write is currently in flight. */
     fun requestManualStop(): Boolean {
-        if (!active || stopIssued) return false
-        stopIssued = true
-        stopReason = StopReason.MANUAL
+        if (!active || stopInFlight) return false
+        stopInFlight = true
         return true
+    }
+
+    /** Settles a dispatched stop write. Auto-stop never retries automatically; manual stop may retry after failure. */
+    fun onStopResult(reason: StopReason, outcome: StopOutcome) {
+        if (!active) return
+        stopInFlight = false
+        if (outcome == StopOutcome.SUCCEEDED) {
+            stopReason = reason
+        }
     }
 
     fun reset() {
@@ -238,8 +276,11 @@ class RightLeverAutoController(
         baselineHundredthsGram = null
         tareRequested = false
         tareConfirmed = false
-        stopIssued = false
+        autoStopIssued = false
+        stopInFlight = false
+        scaleDisarmed = false
         startedAtMs = 0L
+        armedScaleEpoch = 0L
         expectation = null
         tareRequestedAtMs = null
         tareDispatchSucceeded = false

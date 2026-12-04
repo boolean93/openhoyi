@@ -67,9 +67,11 @@ class RightLeverAutoControllerTest {
             RightLeverAutoController.Action.STOP_TARGET_WEIGHT,
             controller.evaluate(8100L, true, true, true, WeightReading(2660, 8050L)),
         )
-        assertEquals(StopReason.TARGET_WEIGHT, controller.stopReason)
+        assertNull(controller.stopReason)
         assertTrue(controller.stopIssued)
         assertFalse(controller.weightStopArmed)
+        controller.onStopResult(StopReason.TARGET_WEIGHT, RightLeverAutoController.StopOutcome.SUCCEEDED)
+        assertEquals(StopReason.TARGET_WEIGHT, controller.stopReason)
 
         // Subsequent higher readings never re-trigger stop
         assertEquals(
@@ -147,6 +149,8 @@ class RightLeverAutoControllerTest {
         )
         // Manual stop is still allowed for right-lever auto
         assertTrue(modeController.requestManualStop())
+        assertNull(modeController.stopReason)
+        modeController.onStopResult(StopReason.MANUAL, RightLeverAutoController.StopOutcome.SUCCEEDED)
         assertEquals(StopReason.MANUAL, modeController.stopReason)
 
         val tempController = RightLeverAutoController()
@@ -163,16 +167,85 @@ class RightLeverAutoControllerTest {
     }
 
     @Test
-    fun manualLeverFrameDowngradesAndDisarmsAllControl() {
+    fun manualLeverFrameDowngradesEvenDuringBrewWaitAndDisarmsAllControl() {
         val controller = RightLeverAutoController()
         val exp = requireNotNull(
             RightLeverAutoController.SnapshotExpectation.fromStoredFrameHex(pressureFixedHex, 2800, 0)
         )
         controller.begin("shot-6", 1000L, exp)
-        // Subsequent active frame reports slot 7 (left manual lever)
-        assertNull(controller.observeMachineFrame(frame(slotOrPhase = 7, elapsedSeconds = 2), 2000L))
+        // Subsequent active frame reports slot 7 (left manual lever) with brewWait bit (0x20) set
+        assertNull(controller.observeMachineFrame(frame(slotOrPhase = 7, elapsedSeconds = 2, statusBits = 0x60), 2000L))
         assertFalse(controller.active)
         assertFalse(controller.weightStopArmed)
         assertFalse(controller.requestManualStop())
+    }
+
+    @Test
+    fun scaleDisconnectLateAttachOrEpochChangeDisarmsAutoTareAndWeightStop() {
+        val exp = requireNotNull(
+            RightLeverAutoController.SnapshotExpectation.fromStoredFrameHex(pressureFixedHex, 2800, 0)
+        )
+        // Case 1: Scale disconnects mid-shot and reconnects under a new epoch with raw cup weight
+        val reconnected = RightLeverAutoController()
+        reconnected.begin("shot-7", 1000L, exp, initialElapsedSeconds = 0, scaleReadyAtStart = true, initialScaleEpoch = 1L)
+        assertEquals(RightLeverAutoController.Action.TARE, reconnected.evaluate(2500L, true, true, true, WeightReading(12000, 2450L), scaleEpoch = 1L))
+        reconnected.onTareResult(true, 2550L)
+        reconnected.evaluate(2900L, true, true, true, WeightReading(0, 2800L), scaleEpoch = 1L)
+        reconnected.onScaleDisconnected()
+        assertFalse(reconnected.weightStopArmed)
+        assertEquals(
+            RightLeverAutoController.Action.NONE,
+            reconnected.evaluate(10000L, true, true, true, WeightReading(15000, 9950L), scaleEpoch = 2L),
+        )
+
+        // Case 2: Scale not ready at start connects late at 8s -> never tares or stops mid-shot
+        val lateScale = RightLeverAutoController()
+        lateScale.begin("shot-8", 1000L, exp, initialElapsedSeconds = 0, scaleReadyAtStart = false, initialScaleEpoch = 1L)
+        assertFalse(lateScale.weightStopArmed)
+        assertEquals(
+            RightLeverAutoController.Action.NONE,
+            lateScale.evaluate(9000L, true, true, true, WeightReading(3500, 8950L), scaleEpoch = 2L),
+        )
+
+        // Case 3: App attaches mid-shot when machine elapsedSeconds > 2 -> never tares or stops
+        val lateAttach = RightLeverAutoController()
+        lateAttach.begin("shot-9", 1000L, exp, initialElapsedSeconds = 6, scaleReadyAtStart = true, initialScaleEpoch = 1L)
+        assertFalse(lateAttach.weightStopArmed)
+        assertEquals(
+            RightLeverAutoController.Action.NONE,
+            lateAttach.evaluate(3000L, true, true, true, WeightReading(3500, 2950L), scaleEpoch = 1L),
+        )
+    }
+
+    @Test
+    fun failedStopNeverAutoRetriesButKeepsManualRedStopAvailable() {
+        val controller = RightLeverAutoController()
+        val exp = requireNotNull(
+            RightLeverAutoController.SnapshotExpectation.fromStoredFrameHex(pressureFixedHex, 2000, 0)
+        )
+        controller.begin("shot-10", 1000L, exp)
+        controller.evaluate(2500L, true, true, true, WeightReading(0, 2450L))
+        controller.onTareResult(true, 2550L)
+        controller.evaluate(2900L, true, true, true, WeightReading(0, 2800L))
+        controller.observeMachineFrame(frame(elapsedSeconds = 8), 9000L)
+
+        assertEquals(
+            RightLeverAutoController.Action.STOP_TARGET_WEIGHT,
+            controller.evaluate(9100L, true, true, true, WeightReading(2100, 9050L)),
+        )
+        // Transport failed before sending
+        controller.onStopResult(StopReason.TARGET_WEIGHT, RightLeverAutoController.StopOutcome.NOT_SENT)
+        assertNull(controller.stopReason)
+        // Auto-stop never retries automatically
+        assertFalse(controller.weightStopArmed)
+        assertEquals(
+            RightLeverAutoController.Action.NONE,
+            controller.evaluate(9600L, true, true, true, WeightReading(2500, 9550L)),
+        )
+        // Explicit user tap on the red Stop button still works
+        assertTrue(controller.requestManualStop())
+        assertFalse(controller.requestManualStop()) // blocked while in-flight
+        controller.onStopResult(StopReason.MANUAL, RightLeverAutoController.StopOutcome.SUCCEEDED)
+        assertEquals(StopReason.MANUAL, controller.stopReason)
     }
 }
