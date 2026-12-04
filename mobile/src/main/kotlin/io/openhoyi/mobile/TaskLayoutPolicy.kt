@@ -70,6 +70,9 @@ internal object TaskLayoutPolicy {
     fun compactHome(availableHeightDp: Int, portrait: Boolean): Boolean =
         !portrait && availableHeightDp <= 520
 
+    fun compactLandscapeExtraction(availableHeightDp: Int, portrait: Boolean): Boolean =
+        !portrait && availableHeightDp <= 500
+
     fun isPhone(smallestScreenWidthDp: Int): Boolean =
         smallestScreenWidthDp in 1 until TABLET_SMALLEST_WIDTH_DP
 
