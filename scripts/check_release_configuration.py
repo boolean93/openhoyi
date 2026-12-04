@@ -150,6 +150,9 @@ def main():
                     args.failure_log.write_text(diagnostics)
                 raise RuntimeError(f"Disposable release APK build failed; exit={built.returncode}")
             apk = outputs / "mobile" / "outputs" / "apk" / "release" / "mobile-release.apk"
+            mapping = outputs / "mobile" / "outputs" / "mapping" / "release" / "mapping.txt"
+            if not mapping.is_file() or mapping.stat().st_size == 0:
+                raise RuntimeError("Disposable release APK build omitted R8 mapping.txt")
             commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
             metadata = inspect_apk(apk, tools / "aapt", tools / "apksigner", "alpha", signed["HOYI_RELEASE_CERT_SHA256"], commit)
             if metadata["debuggable"] or metadata["versionCode"] != 2 or metadata["versionName"] != "0.2.0":
