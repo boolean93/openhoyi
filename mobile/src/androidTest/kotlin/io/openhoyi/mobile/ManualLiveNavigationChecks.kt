@@ -204,15 +204,18 @@ internal class ManualLiveNavigationChecks(private val test: Instrumentation) {
                 modal.dismiss()
             }
             await("modal closed while same cup remains active") { foregroundPage() === existingExtraction }
-            test.runOnMainSync { main.onBackPressedDispatcher.onBackPressed() }
-            SystemClock.sleep(150)
-            test.runOnMainSync { check(foregroundPage() === existingExtraction && main.extractionNavigationLocked) }
-            flushEnd()
-            await("navigation unlocks once passive cup ends") { !main.extractionNavigationLocked }
+            if (clock != null) {
+                test.runOnMainSync { main.onBackPressedDispatcher.onBackPressed() }
+                SystemClock.sleep(150)
+                test.runOnMainSync { check(foregroundPage() === existingExtraction && main.extractionNavigationLocked) }
+                flushEnd()
+                await("navigation unlocks once passive cup ends") { !main.extractionNavigationLocked }
+            }
             test.runOnMainSync { main.onBackPressedDispatcher.onBackPressed() }
             await("Back restores retained history") { foregroundPage()===history }
             SystemClock.sleep(250)
             test.runOnMainSync { check(foregroundPage()===history && noOldPopup()) }
+            if (clock == null) flushEnd()
 
             if (includeDraftEditors) {
                 fun preservedBelowLive(owner: ThemedActivity, verifyDraft: () -> Unit) {

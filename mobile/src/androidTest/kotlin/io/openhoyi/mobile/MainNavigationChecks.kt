@@ -780,6 +780,14 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
         val previousSelection = preferences.getString("selected", null)
         val completed = host.active("extraction") as ExtractionFragment
         test.waitForIdleSync()
+        val traceDeadline = SystemClock.elapsedRealtime() + 3000
+        var renderedTrace = false
+        while (!renderedTrace && SystemClock.elapsedRealtime() < traceDeadline) {
+            renderedTrace = BoundedInstrumentationMain.run("Wait for finished Mock cup trace") {
+                host.viewField<ExtractionOverlayView>(completed, "chart").points.isNotEmpty()
+            }
+            if (!renderedTrace) SystemClock.sleep(50)
+        }
         val (completedId, completedCurve, completedPoints) = BoundedInstrumentationMain.run("Finished Mock cup") {
             check(service.shotState == ExtractionState.ENDED_OBSERVED)
             check(host.viewField<ExtractionOverlayView>(completed, "chart").points.isNotEmpty()) {
