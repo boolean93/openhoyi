@@ -80,8 +80,9 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 minimumWidth = HoyiUi.dp(activity, 48)
                 setPadding(0, HoyiUi.dp(activity, if (shortRail) 0 else 4), 0,
                     HoyiUi.dp(activity, if (shortRail) 0 else 4))
-                contentDescription = activity.getString(labelId) +
-                    if (navigationLocked) activity.getString(R.string.extraction_nav_locked_suffix) else ""
+                contentDescription = if (navigationLocked)
+                    activity.getString(R.string.extraction_nav_locked, activity.getString(labelId))
+                else activity.getString(labelId)
                 isSelected = active
                 isEnabled = !navigationLocked
                 isClickable = !navigationLocked
