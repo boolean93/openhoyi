@@ -326,6 +326,19 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         }
         scaleControl.tare({beforeDispatch() && DeviceConnectionGate.mayChangeScale(extraction.state)},done)
     }
+    /** Urgent stop for a right-lever automatic recipe shot (`0x80` `slotOrPhase == 9`). */
+    fun stopRightLeverAutoShot(expectedAddress:String?,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
+        usable()
+        if(DeviceConnectionGate.unsettled(extraction.state)) {
+            done(OperationResult.Failed("app extraction active"));return
+        }
+        coffee.session.stopExtraction(
+            7,
+            expectedAddress,
+            { beforeDispatch() && !DeviceConnectionGate.unsettled(extraction.state) },
+            done,
+        )
+    }
     /** GATT completion is not confirmation that the persisted recipe matches. */
     fun writeStoredLeverRecipe(parameters:StartParameters,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) =
         writeStoredLeverRecipe(parameters,beforeDispatch,{},done)

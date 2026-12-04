@@ -182,7 +182,7 @@ class MobileApplication : Application() {
                 val journal = journalStoreResult.getOrThrow()
                 journal.observe(entry.journalObservation())
             }
-            if (result.isSuccess && entry.curveId != "manual") {
+            if (result.isSuccess && !ShotHistory.isPassiveCurveId(entry.curveId) && entry.slot != ShotHistory.RIGHT_LEVER_SLOT) {
                 runCatching {
                     val journal = journalStoreResult.getOrThrow()
                     val preparation = beanPreparationResult.getOrThrow()

@@ -29,12 +29,21 @@ internal object ExtractionStatusPresentation {
         val machineFresh: Boolean = true,
         val scaleExpected: Boolean = false,
         val scaleFresh: Boolean = true,
+        val rightLeverMismatch: Boolean = false,
     )
     fun signals(f: Facts): List<Signal> = buildList {
         if (!f.serviceReady || f.manualShot || f.scalePreflight ||
             f.state in setOf(ExtractionState.STARTING,ExtractionState.STOP_REQUESTED,ExtractionState.OUTCOME_UNKNOWN) ||
             f.state == ExtractionState.IDLE && f.startBlocked)
-            add(Signal(Kind.GUIDANCE,if(f.state==ExtractionState.OUTCOME_UNKNOWN) Severity.CRITICAL else Severity.PROGRESS,"guidance:${f.state}:${f.serviceReady}:${f.startBlocked}:${f.manualShot}:${f.scalePreflight}"))
+            add(Signal(
+                Kind.GUIDANCE,
+                when {
+                    f.state == ExtractionState.OUTCOME_UNKNOWN -> Severity.CRITICAL
+                    f.rightLeverMismatch -> Severity.ADVICE
+                    else -> Severity.PROGRESS
+                },
+                "guidance:${f.state}:${f.serviceReady}:${f.startBlocked}:${f.manualShot}:${f.scalePreflight}:${f.rightLeverMismatch}",
+            ))
         if(f.preparationNeeded) add(Signal(Kind.PREPARATION,when(f.preparation) {
             BrewPreparation.State.UNKNOWN -> Severity.CRITICAL
             BrewPreparation.State.FAILED, BrewPreparation.State.IDLE, BrewPreparation.State.READY -> Severity.ADVICE

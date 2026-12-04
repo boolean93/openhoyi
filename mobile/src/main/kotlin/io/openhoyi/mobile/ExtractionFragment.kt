@@ -81,6 +81,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var preparationStatus: TextView
     private lateinit var notificationStatus: TextView
     private lateinit var alarmStatus: TextView
+    private lateinit var rightLeverMismatchBanner: LinearLayout
+    private var dismissedRightLeverMismatchShotId: String? = null
     private lateinit var chart: ExtractionOverlayView
     private lateinit var extractionWorkspace: TaskExtractionWorkspace
     private lateinit var recipeDock: ExtractionRecipeDock
@@ -518,6 +520,46 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             content.removeView(status)
             content.addView(status, content.indexOfChild(workspace))
         }
+        rightLeverMismatchBanner = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            tag = "product/extraction/right-lever-mismatch"
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(dp(12), dp(6), dp(8), dp(6))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(visual.warningSurface)
+                setStroke(dp(1), visual.warningBorder)
+                cornerRadius = dp(10).toFloat()
+            }
+            keepOwnBackdropTreatment()
+            visibility = View.GONE
+            addView(TextView(host).apply {
+                text = getString(R.string.lever_auto_mismatch_banner)
+                textSize = 13f
+                setTextColor(visual.warningInk)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(host).apply {
+                text = getString(R.string.feedback_done)
+                contentDescription = getString(R.string.chart_series_close)
+                isAllCaps = false
+                textSize = 12f
+                setTextColor(visual.warningInk)
+                background = null
+                minHeight = dp(32)
+                minimumHeight = dp(32)
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                setPadding(dp(8), dp(2), dp(4), dp(2))
+                setOnClickListener {
+                    dismissedRightLeverMismatchShotId = taskHost.visibleService(service)?.rightLeverAutoShotId
+                    rightLeverMismatchBanner.visibility = View.GONE
+                }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        }
+        content.addView(rightLeverMismatchBanner, content.indexOfChild(workspace),
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         val compactPortrait = portraitLive && resources.configuration.screenHeightDp <= 720
         val actionDock = LinearLayout(host).apply {
             orientation = if(portraitLive) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
@@ -567,7 +609,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             protectedStartReason?.let(::toast)
         }.apply { visibility = View.GONE }
         stop = HoyiUi.button(host, actionButtons, getString(R.string.extraction_stop), danger = true) {
-            if (!taskHost.observeOnly) { taskHost.revokeShortcutStart(); service?.stopShot(); render() }
+            if (!taskHost.observeOnly || service?.rightLeverAutoActive == true) {
+                taskHost.revokeShortcutStart(); service?.stopShot(); render()
+            }
         }.apply {
             setTextColor(getColor(android.R.color.white))
             background = HoyiUi.shape(host, R.color.mobile_stop_button, 10)
@@ -843,9 +887,22 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val displayCurve = if (observedCup) cupOwner?.chartCurveId?.let(library::find) else item
         val recipe = if (observedCup) cupOwner?.activeShotRecipe?.forTrace(cupOwner.chartTraceIdentity)
             else profile?.let { ShotRecipeSnapshot.capture("preview", it) }
-        val displayCurveName = recipe?.name ?: displayCurve?.name ?: getString(if (observedCup) {
-            if (cupOwner?.chartCurveId == "manual") R.string.extraction_manual_label else R.string.profiles_missing
-        } else R.string.extraction_unselected)
+        val displayCurveName = when {
+            observedCup && cupOwner?.chartSlot == ShotHistory.RIGHT_LEVER_SLOT -> {
+                if (cupOwner.rightLeverAutoMismatch != null || cupOwner.chartCurveId == ShotHistory.LEVER_AUTO_CURVE_ID)
+                    getString(R.string.lever_auto_label)
+                else (displayCurve?.name ?: cupOwner.rightLeverAutoRecipeName)
+                    ?.let { getString(R.string.lever_auto_named, it) }
+                    ?: getString(R.string.lever_auto_label)
+            }
+            else -> recipe?.name ?: displayCurve?.name ?: getString(if (observedCup) {
+                when (cupOwner?.chartCurveId) {
+                    ShotHistory.MANUAL_CURVE_ID -> R.string.extraction_manual_label
+                    ShotHistory.LEVER_AUTO_CURVE_ID -> R.string.lever_auto_label
+                    else -> R.string.profiles_missing
+                }
+            } else R.string.extraction_unselected)
+        }
         val elapsed = cupOwner?.extractionElapsedSeconds(now)
         val elapsedText = elapsed?.let { String.format(Locale.ROOT, "%02d:%02d", it / 60, it % 60) } ?: "—"
         curveSummary.show(getString(R.string.extraction_curve_summary, displayCurveName,
@@ -898,6 +955,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }
         }
         val shownShotLabel = when {
+            owner?.rightLeverAutoActive == true -> shotLabel(ExtractionState.RUNNING)
             owner?.manualShotActive == true -> getString(R.string.extraction_manual_label)
             manualOutcome == ManualShotPresentationGate.Outcome.ENDED -> shotLabel(ExtractionState.ENDED_OBSERVED)
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN -> shotLabel(ExtractionState.OUTCOME_UNKNOWN)
@@ -945,6 +1003,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }
         }
         val guidance = when {
+            owner?.rightLeverAutoActive == true -> owner.rightLeverAutoStatusMessage ?: getString(R.string.lever_auto_label)
             owner?.manualShotActive == true -> getString(R.string.extraction_manual_guidance)
             manualOutcome == ManualShotPresentationGate.Outcome.ENDED -> getString(R.string.extraction_ended_guidance)
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN -> getString(R.string.extraction_unknown_guidance)
@@ -982,6 +1041,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         compactClock.setTextColor(when {
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN || displayState == ExtractionState.OUTCOME_UNKNOWN ->
                 getColor(R.color.mobile_danger)
+            owner?.rightLeverAutoMismatch != null ->
+                visual.warningInk
+            owner?.rightLeverAutoActive == true ->
+                getColor(R.color.mobile_success)
             seqLive?.phase == SequenceExecutionController.Phase.RESTING && seqLive.waitingTemperatureC != null ->
                 visual.warningInk
             seqLive?.phase == SequenceExecutionController.Phase.RESTING ->
@@ -1174,22 +1237,31 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         startAction.contentDescription = listOfNotNull(startAction.contentDescription?.toString(), readinessBlock ?: studioReadinessBlock)
             .joinToString(" · ")
         val stopAction = StopActionPresentation.describe(state, snapshot.coffeeState, owner?.running == true)
-        val observeOnly = owner?.manualShotActive == true || taskHost.observeOnly
-        stop.isEnabled = stopAction.enabled && !observeOnly
-        stop.visibility = if (stopAction.visible && !observeOnly) View.VISIBLE else View.GONE
-        val showStart = !stopAction.visible && !observeOnly
+        val rightLeverStopVisible = owner?.rightLeverAutoActive == true
+        val observeOnly = (owner?.manualShotActive == true && !rightLeverStopVisible) || taskHost.observeOnly
+        stop.isEnabled = if (rightLeverStopVisible) {
+            snapshot.coffeeState == DeviceState.READY && owner?.rightLeverAutoStopBusy != true
+        } else {
+            stopAction.enabled && !observeOnly
+        }
+        stop.visibility = if (rightLeverStopVisible || (stopAction.visible && !observeOnly)) View.VISIBLE else View.GONE
+        val showStart = !rightLeverStopVisible && !stopAction.visible && !observeOnly
         if (showStart && attention != null) protectedStartReason = blocked ?: attention
         start.visibility = if (showStart && attention == null) View.VISIBLE else View.GONE
         protectedStart.visibility = if (showStart && attention != null) View.VISIBLE else View.GONE
         // Same resolved profile/slot as startSelectedCurve(); observed records never select a recipe.
         pendingRecipeLabel.bind(PendingRecipePresentation.name(observedCup, cupOwner?.chartCurveId,
             profile?.id, profile?.name, profile?.let(library::validated) == true,
-            startVisible = !stopAction.visible && !observeOnly))
+            startVisible = showStart))
         actionButtonsContainer.visibility = if (start.visibility == View.VISIBLE ||
             protectedStart.visibility == View.VISIBLE ||
             stop.visibility == View.VISIBLE ||
             pendingRecipeLabel.visibility == View.VISIBLE) View.VISIBLE else View.GONE
-        stop.show(if (owner?.scalePreflight == true) getString(R.string.home_start_cancel) else getString(stopAction.labelResource))
+        stop.show(when {
+            rightLeverStopVisible -> getString(if (owner?.rightLeverAutoStopBusy == true) R.string.stop_processing else R.string.home_stop)
+            owner?.scalePreflight == true -> getString(R.string.home_start_cancel)
+            else -> getString(stopAction.labelResource)
+        })
         // Project waiting/unknown evidence without altering the STOP action or controller state.
         val settingNeedsAttention = owner?.blockingSettingWriteState == SettingsWriteTracker.State.UNKNOWN
         val sleepNeedsAttention = owner?.sleepNowState == SleepNowTracker.State.UNKNOWN
@@ -1197,6 +1269,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         // Café mode is configuration, never a notice saying it is safe to start.
         val preparationNeedsNotice = !normalPreparation &&
             (preparation != BrewPreparation.State.IDLE || studio || snapshot.settings == null)
+        val rightLeverMismatch = owner?.rightLeverAutoMismatch != null
+        val rightLeverShotId = owner?.rightLeverAutoShotId
+        if (!rightLeverMismatch) dismissedRightLeverMismatchShotId = null
+        rightLeverMismatchBanner.visibility =
+            if (rightLeverMismatch && rightLeverShotId != null && dismissedRightLeverMismatchShotId != rightLeverShotId)
+                View.VISIBLE else View.GONE
         val facts=ExtractionStatusPresentation.Facts(noticeState,active,owner?.running==true,
             !taskHost.observeOnly && (readinessBlock!=null || studioReadinessBlock!=null),
             owner?.manualShotActive==true,owner?.scalePreflight==true,preparation,preparationNeedsNotice,
@@ -1204,7 +1282,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             settingNeedsAttention || sleepNeedsAttention, settingNeedsAttention || sleepNeedsAttention,
             notificationStatus.text.isNotBlank(),frame!=null,
             (profile?.targetHundredthsGram ?: 0)>0 || rawPoints.any { it.weightHundredthsGram!=null } || snapshot.scaleState==DeviceState.READY,
-            LiveTelemetry.scale(snapshot.scaleObservation,snapshot.scaleState,now)!=null)
+            LiveTelemetry.scale(snapshot.scaleObservation,snapshot.scaleState,now)!=null,
+            rightLeverMismatch)
         val notices=ExtractionStatusPresentation.signals(facts).map { signal ->
             val detail=when(signal.kind) {
                 ExtractionStatusPresentation.Kind.GUIDANCE -> readiness.text.toString()

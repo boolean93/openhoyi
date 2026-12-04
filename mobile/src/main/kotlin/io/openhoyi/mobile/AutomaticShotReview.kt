@@ -16,7 +16,8 @@ internal object ShotReviewWire {
 
     fun eligible(entry: ShotHistory.Entry, passiveConfirmed: Boolean, appOutcomeUnknown: Boolean): Boolean =
         entry.status == ShotHistory.Status.ENDED && entry.endedAtMs != null && entry.machineTimingInterrupted != true &&
-            if (entry.curveId == "manual") passiveConfirmed else entry.observedRunning && !appOutcomeUnknown
+            if (ShotHistory.isPassiveCurveId(entry.curveId) || entry.slot == ShotHistory.RIGHT_LEVER_SLOT) passiveConfirmed
+            else entry.observedRunning && !appOutcomeUnknown
 
     fun request(points: List<ShotPoint>, machineSeconds: Int?, language: AppLanguage): String? {
         val brewing = points.filter { it.brewing == true }

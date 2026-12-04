@@ -132,6 +132,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
     private lateinit var doseUnit: TextView
     private val homeAccent get() = productStyle.homeAccent
     private val productStyle by lazy { TaskProductVisualStyle(host) }
+    private val warningStyle by lazy { ExtractionHistoryVisualStyle(host) }
     private val presetBinding by lazy { HomePresetBinding(productStyle) }
     private lateinit var temperatureSummary: TextView
     private lateinit var usageSummary: TextView
@@ -859,18 +860,31 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         // Connection/readiness already belongs to the shell. Only exceptional shot state
         // needs a second label here; keep mode controls in their existing header.
         val manualShot = owner?.manualShotActive == true
-        status.show(if (manualShot) getString(R.string.home_manual_shot_status) else "")
+        status.show(when {
+            owner?.rightLeverAutoActive == true -> owner.rightLeverAutoStatusMessage ?: getString(R.string.lever_auto_label)
+            manualShot -> getString(R.string.home_manual_shot_status)
+            else -> ""
+        })
+        status.setTextColor(if (owner?.rightLeverAutoMismatch != null)
+            warningStyle.warningInk else productStyle.ink)
         (status.parent as? View)?.visibility = if (manualShot) View.VISIBLE else View.GONE
         val bothReady = s.coffeeState == DeviceState.READY && s.scaleState == DeviceState.READY
         status.visibility = View.VISIBLE
         scanButton.visibility = if (bothReady && !s.scanning) View.GONE else View.VISIBLE
         scanButton.isEnabled = !s.scanning
         val shotActive = owner?.shotState?.let(ShotGate::active) == true
+        val rightLeverStopVisible = owner?.rightLeverAutoActive == true
         val stopAction = StopActionPresentation.describe(owner?.shotState ?: ExtractionState.IDLE,
             s.coffeeState, running)
-        emergencyStop.visibility = if (stopAction.visible) View.VISIBLE else View.GONE
-        emergencyStop.isEnabled = stopAction.enabled
-        emergencyStop.show(if (owner?.scalePreflight == true) getString(R.string.home_start_cancel) else getString(stopAction.labelResource))
+        emergencyStop.visibility = if (rightLeverStopVisible || stopAction.visible) View.VISIBLE else View.GONE
+        emergencyStop.isEnabled = if (rightLeverStopVisible) {
+            s.coffeeState == DeviceState.READY && owner?.rightLeverAutoStopBusy != true
+        } else stopAction.enabled
+        emergencyStop.show(when {
+            rightLeverStopVisible -> getString(if (owner?.rightLeverAutoStopBusy == true) R.string.stop_processing else R.string.home_stop)
+            owner?.scalePreflight == true -> getString(R.string.home_start_cancel)
+            else -> getString(stopAction.labelResource)
+        })
         val settingBusy = owner?.blockingSettingWriteState in setOf(
             SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK,
             SettingsWriteTracker.State.UNKNOWN)
@@ -1062,8 +1076,21 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         previousCupActive = cupActive
         recentCurves.updateAvailability()
         val displayed = if (cupActive) owner?.chartCurveId?.let(library::find) else selected
-        val title = displayed?.name ?: getString(if (cupActive && owner?.chartCurveId == "manual") R.string.extraction_manual_label
-            else if (cupActive) R.string.task_brew_curve_unknown else R.string.home_curve_missing)
+        val title = when {
+            cupActive && owner?.chartSlot == ShotHistory.RIGHT_LEVER_SLOT -> {
+                if (owner.rightLeverAutoMismatch != null || owner.chartCurveId == ShotHistory.LEVER_AUTO_CURVE_ID)
+                    getString(R.string.lever_auto_label)
+                else (displayed?.name ?: owner.rightLeverAutoRecipeName)
+                    ?.let { getString(R.string.lever_auto_named, it) }
+                    ?: getString(R.string.lever_auto_label)
+            }
+            else -> displayed?.name ?: getString(when {
+                cupActive && owner?.chartCurveId == ShotHistory.MANUAL_CURVE_ID -> R.string.extraction_manual_label
+                cupActive && owner?.chartCurveId == ShotHistory.LEVER_AUTO_CURVE_ID -> R.string.lever_auto_label
+                cupActive -> R.string.task_brew_curve_unknown
+                else -> R.string.home_curve_missing
+            })
+        }
         selection.show(title)
         recipeDescription.show(displayed?.let { HomeRecipePresentation.from(it).description(host) }
             ?: getString(R.string.home_visual_unknown_mode))
