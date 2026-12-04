@@ -132,6 +132,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
     private lateinit var doseUnit: TextView
     private val homeAccent get() = productStyle.homeAccent
     private val productStyle by lazy { TaskProductVisualStyle(host) }
+    private val warningStyle by lazy { ExtractionHistoryVisualStyle(host) }
     private val presetBinding by lazy { HomePresetBinding(productStyle) }
     private lateinit var temperatureSummary: TextView
     private lateinit var usageSummary: TextView
@@ -865,7 +866,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             else -> ""
         })
         status.setTextColor(if (owner?.rightLeverAutoMismatch != null)
-            getColor(R.color.mobile_alarm_advisory) else productStyle.ink)
+            warningStyle.warningInk else productStyle.ink)
         (status.parent as? View)?.visibility = if (manualShot) View.VISIBLE else View.GONE
         val bothReady = s.coffeeState == DeviceState.READY && s.scaleState == DeviceState.READY
         status.visibility = View.VISIBLE

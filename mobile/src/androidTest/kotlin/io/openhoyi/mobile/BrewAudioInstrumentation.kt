@@ -38,6 +38,7 @@ class BrewAudioInstrumentation : Instrumentation() {
     private var liveShortcutChecks = false
     private var shortcutTheme: Boolean? = null
     private var machineLeverRecipeChecks = false
+    private var rightLeverAutoVisualPrefix: String? = null
     private var customShortcutChecks = false
     private var customShortcutPickerOnly = false
     private var customShortcutLegacyRoute = false
@@ -152,6 +153,7 @@ class BrewAudioInstrumentation : Instrumentation() {
         customShortcutPickerOnly = arguments?.getString("customShortcutPickerOnly") == "true"
         customShortcutLegacyRoute = arguments?.getString("customShortcutLegacyRoute") == "true"
         machineLeverRecipeChecks = arguments?.getString("machineLeverRecipeChecks") == "true"
+        rightLeverAutoVisualPrefix = arguments?.getString("rightLeverAutoVisualPrefix")
         liveScaleReadoutChecks = arguments?.getString("liveScaleReadoutChecks") == "true"
         shortcutDirectStartChecks = arguments?.getString("shortcutDirectStartChecks") == "true"
         liveShortcutChecks = arguments?.getString("liveShortcutChecks") == "true"
@@ -286,6 +288,11 @@ class BrewAudioInstrumentation : Instrumentation() {
             if (machineLeverRecipeChecks) {
                 MachineLeverRecipeWindowChecks(this).run()
                 report.putString("stream", "MACHINE_LEVER_RECIPE_WINDOW_PASSED cancel=true confirm=true firstCard=true unknown=true failed=true deviceIsolation=true noBle=true noShot=true journalPreserved=true\n")
+                finish(Activity.RESULT_OK, report); return
+            }
+            rightLeverAutoVisualPrefix?.let { prefix ->
+                RightLeverAutoVisualChecks(this).run(prefix)
+                report.putString("stream", "RIGHT_LEVER_AUTO_VISUAL_PASSED prefix=$prefix noBle=true restored=true\n")
                 finish(Activity.RESULT_OK, report); return
             }
             if (customShortcutChecks) {

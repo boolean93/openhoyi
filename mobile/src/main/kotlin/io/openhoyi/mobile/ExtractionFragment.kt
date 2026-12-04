@@ -919,6 +919,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }
         }
         val shownShotLabel = when {
+            owner?.rightLeverAutoActive == true -> shotLabel(ExtractionState.RUNNING)
             owner?.manualShotActive == true -> getString(R.string.extraction_manual_label)
             manualOutcome == ManualShotPresentationGate.Outcome.ENDED -> shotLabel(ExtractionState.ENDED_OBSERVED)
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN -> shotLabel(ExtractionState.OUTCOME_UNKNOWN)
@@ -1004,6 +1005,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         compactClock.setTextColor(when {
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN || displayState == ExtractionState.OUTCOME_UNKNOWN ->
                 getColor(R.color.mobile_danger)
+            owner?.rightLeverAutoMismatch != null ->
+                visual.warningInk
+            owner?.rightLeverAutoActive == true ->
+                getColor(R.color.mobile_success)
             seqLive?.phase == SequenceExecutionController.Phase.RESTING && seqLive.waitingTemperatureC != null ->
                 visual.warningInk
             seqLive?.phase == SequenceExecutionController.Phase.RESTING ->
