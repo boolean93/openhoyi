@@ -10,6 +10,7 @@ import io.openhoyi.session.MachineWriteResult
 import io.openhoyi.session.MachineWriteRegistration
 import io.openhoyi.session.MachineWriteAcknowledgement
 import io.openhoyi.session.MachineWriteRecoveryState
+import io.openhoyi.session.ManualRecoverySettingsEvidence
 
 import io.openhoyi.session.BrewWriteDispatchPermit
 import io.openhoyi.session.BrewPreparationWatchdog
@@ -304,6 +305,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             frame,clear,syncedBoiler,::publish)
     }
     private var cupRecoveryOwner:MachineWriteRecoveryState.Ownership?=null
+    private var cupResetToken = 0L
+    private var cupResetAddress: String? = null
     private var scheduleRecoveryOwner:MachineWriteRecoveryState.Ownership?=null
     private var sleepRecoveryOwner:MachineWriteRecoveryState.Ownership?=null
     private val settingsWrite = SettingsWriteTracker()
@@ -399,6 +402,26 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             CupResetReadback.Event.RECONCILED -> event(ResourceMessage(R.string.service_event_cups_reconciled), "cups.reconciled")
             CupResetReadback.Event.CLEAR_FAILED -> event(ResourceMessage(R.string.service_event_cups_clear_failed), "cups.recovery_clear_failed")
         } }
+    }
+    private fun maybeRefreshCupResetSettings(frame: IdleTelemetry) {
+        val current = hub ?: return
+        val address = cupResetAddress ?: return
+        val owner = cupRecoveryOwner ?: return
+        val token = cupResetToken
+        if (!current.canRefreshCupResetSettings) return
+        if (v2SettingEvidence) {
+            val pending = livePassive(PassiveKind.CUPS) ?: return
+            if (pending.hub !== current || pending.token != token ||
+                pending.cut?.idle(current.latestNativeIdle, frame, elapsedNow()) != true) return
+        }
+        if (!machineWriteRecovery.owns(owner) || !permitsOrdinaryWrite(current, address, token,
+                MachineWriteDispatchPermit.Request.CupResetSettingsRefresh(cupReset))) return
+        current.refreshCupResetSettings({
+            machineWriteRecovery.owns(owner) && permitsOrdinaryWrite(current, address, token,
+                MachineWriteDispatchPermit.Request.CupResetSettingsRefresh(cupReset))
+        }) { result ->
+            logs.record("cups.settings_refresh", mapOf("ownerId" to ownerId, "result" to result.javaClass.simpleName))
+        }
     }
     private val scheduleWrite = SleepScheduleWriteTracker()
     private val sleepNow = SleepNowTracker()
@@ -1065,7 +1088,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val currentFrame = passiveShot.active || mockExtractionOwner != null ||
             hub?.extraction?.acceptsDisplayFrameTime(receivedAtMs) == true
         observeExtractionScaleEndpoint(frame, receivedAtMs, now, currentFrame)
-        if (frame is IdleTelemetry) observeAppFeedbackEndCupCount(frame, receivedAtMs, now)
+        if (frame is IdleTelemetry) {
+            observeAppFeedbackEndCupCount(frame, receivedAtMs, now)
+            if (frame.cupCount == 0 && cupReset.state == CupResetTracker.State.WAITING_ZERO)
+                maybeRefreshCupResetSettings(frame)
+        }
         val appShotInProgress = shotState !in setOf(ExtractionState.IDLE, ExtractionState.ENDED_OBSERVED) ||
             lastShotState !in setOf(ExtractionState.IDLE, ExtractionState.ENDED_OBSERVED)
         val passiveEvents = if (snapshot.coffeeState == DeviceState.READY)
@@ -2301,6 +2328,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         val recoveryOwner=requireNotNull(machineWriteRecovery.captureOwnership())
         cupRecoveryOwner=recoveryOwner
+        cupResetToken=token
+        cupResetAddress=coffeeAddress
         val passiveRequest=registerPassive(PassiveKind.CUPS,current,recoveryOwner,token)
         recoveryAfterSettingsSerial = cupSettingsSerial
         recoveryAfterIdleSerial = cupIdleSerial
@@ -3749,13 +3778,19 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (manualSafetyResource == null && machineWriteRecovery.kind == MachineWriteRecoveryState.Kind.CUP_RESET) {
             val now = elapsedNow()
             val idle = snapshot.coffee as? IdleTelemetry
-            val native=hub?.latestNativeIdle?.takeIf { it.value === idle && TelemetryFreshness.isFresh(it.capturedAtMs,now) }
-            val nativeSettings=hub?.latestOrdinaryCoffeeSettings?.takeIf {
-                it.value === snapshot.settings && SettingsFreshness.isFresh(it.receivedAtMs,now)
-            }
-            val owner=if(v2SettingEvidence) manualPassiveOwner(PassiveKind.CUPS,hub,native?.capturedAtMs,nativeSettings?.receivedAtMs) else null
+            val current = hub
+            val native=current?.latestNativeIdle?.takeIf { it.value === idle && TelemetryFreshness.isFresh(it.capturedAtMs,now) }
+            val nativeSettingsAt=ManualRecoverySettingsEvidence.cupResetSettingsAtMs(
+                currentSource = current?.coffeeReadbackCursor?.source,
+                requestSource = passiveRequests[PassiveKind.CUPS]?.source,
+                snapshotSettings = snapshot.settings,
+                ordinary = current?.latestOrdinaryCoffeeSettings,
+                baseline = current?.preheatSettingsBaseline,
+                nowMs = now,
+            )
+            val owner=if(v2SettingEvidence) manualPassiveOwner(PassiveKind.CUPS,current,native?.capturedAtMs,nativeSettingsAt) else null
             val token=if(v2SettingEvidence) cupReset.unknownAcknowledgementToken() else null
-            val evidence = MachineWriteRecoveryState.CupResetEvidence(hub?.coffeeAddress,
+            val evidence = MachineWriteRecoveryState.CupResetEvidence(current?.coffeeAddress,
                 snapshot.settings?.cupCount?.takeIf { !v2SettingEvidence || owner!=null }, cupSettingsSerial, idle?.cupCount, cupIdleSerial,
                 snapshot.coffeeAt, now, cupResetBusy)
             acknowledgeMachineWrite(MachineWriteAcknowledgement.Request.CupReset(evidence, recoveryAfterSettingsSerial, recoveryAfterIdleSerial),
@@ -3781,9 +3816,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val reassessed=if (ownFallback?.used==true) current?.preheatSettingsBaseline?.takeIf {
                 current.qualifiesBoilerReboundSettings(originalSource,settingsWrite.change,it.value)
             } else null
-            val report=ordinary?.value ?: reassessed?.value
-            val source=ordinary?.cursor?.source ?: reassessed?.cursor?.source
-            val captured=ordinary?.receivedAtMs ?: reassessed?.capturedAtMs
+            val resolved=if(strict) ManualRecoverySettingsEvidence.settingSample(
+                currentSource = current?.coffeeReadbackCursor?.source,
+                originalSource = originalSource,
+                ordinary = ordinary,
+                reassessed = reassessed,
+                allowReconnectedBaseline = ownFallback?.used != true,
+                baseline = current?.preheatSettingsBaseline,
+            ) else null
+            val report=resolved?.value
+            val source=resolved?.source
+            val captured=resolved?.receivedAtMs
             val settingsPresent = if (!strict) snapshot.settings != null else
                 expectedOwner!=null && (unknownToken==null || machineWriteRecovery.owns(settingRecoveryOwner)) &&
                     report!=null && report === snapshot.settings && source!=null &&

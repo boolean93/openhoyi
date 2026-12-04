@@ -427,6 +427,18 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         }
         coffee.session.resetCupCount(expectedCount,beforeDispatch,done)
     }
+    val canRefreshCupResetSettings get() = !closed && coffee.session.canRefreshCupResetSettings &&
+        !DeviceConnectionGate.unsettled(extraction.state)
+    /** Authenticated time-sync after successful 0x0A transport; never retries 0x0A. */
+    fun refreshCupResetSettings(beforeDispatch:()->Boolean,done:(OperationResult)->Unit){
+        usable()
+        if(extraction.state in listOf(ExtractionState.STARTING,ExtractionState.RUNNING,
+                ExtractionState.STOP_REQUESTED,ExtractionState.OUTCOME_UNKNOWN)){
+            done(OperationResult.Failed("extraction active"));return
+        }
+        coffee.session.refreshCupResetSettings({ beforeDispatch() &&
+            !DeviceConnectionGate.unsettled(extraction.state) },done)
+    }
     fun setBrewWait(targetC:Int,beforeDispatch:()->Boolean,done:(OperationResult)->Unit){
         usable()
         if(extraction.state in listOf(ExtractionState.STARTING,ExtractionState.RUNNING,
