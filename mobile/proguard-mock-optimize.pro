@@ -8,6 +8,14 @@
 # Preserve the no-op provider: losing it must not enable an alternative logger.
 -keep class org.slf4j.nop.NOPServiceProvider { public <init>(); *; }
 
+# com.android.tools.build:apksig ships no consumer rules and parses ASN.1/PKCS#7/X.509
+# structures reflectively via @Asn1Class / @Asn1Field (newInstance + getDeclaredFields).
+-keep class com.android.apksig.internal.asn1.** { *; }
+-keep @com.android.apksig.internal.asn1.Asn1Class class * {
+    public <init>();
+    @com.android.apksig.internal.asn1.Asn1Field <fields>;
+}
+
 # Ktor JVM's optional IntelliJ debugger detector probes these JVM-only types.
 # Inspected ktor-utils-jvm 3.3.3 bytecode wraps the probe in catch(Throwable)
 # and returns false on Android. No application/protocol path needs MXBean.

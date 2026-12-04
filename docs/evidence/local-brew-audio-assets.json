@@ -15,75 +15,111 @@
     },
     {
       "source": "static/brew-enc/en_bravo_1.wav",
-      "asset": "brew-feedback/en_bravo_1.wav",
-      "bytes": 142242,
-      "sha256": "33089c0873146493f1b81a364969a30edb18810570ebadf60dba05bdd21b61b7"
+      "sourceBytes": 142242,
+      "sourceSha256": "33089c0873146493f1b81a364969a30edb18810570ebadf60dba05bdd21b61b7",
+      "asset": "brew-feedback/en_bravo_1.m4a",
+      "bytes": 15576,
+      "sha256": "0248975ee705981f80f26298a4fe7edf5be3359271dab9864dc354b023126151",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     },
     {
       "source": "static/brew-enc/en_bravo_2.wav",
-      "asset": "brew-feedback/en_bravo_2.wav",
-      "bytes": 91966,
-      "sha256": "b04f2b2fa185de60300864e7d365d7db0f28e325a91d9db0fc1cc400c067d56c"
+      "sourceBytes": 91966,
+      "sourceSha256": "b04f2b2fa185de60300864e7d365d7db0f28e325a91d9db0fc1cc400c067d56c",
+      "asset": "brew-feedback/en_bravo_2.m4a",
+      "bytes": 15178,
+      "sha256": "8033d59c3494b1885e300a19c4e9067fdb6d2212624e0c0c61312fa3c0444341",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     },
     {
       "source": "static/brew-enc/en_bravo_3.wav",
-      "asset": "brew-feedback/en_bravo_3.wav",
-      "bytes": 68810,
-      "sha256": "52910c910a4413946277643461a006aa164d47069885ee751f2d7f658f7efb7f"
+      "sourceBytes": 68810,
+      "sourceSha256": "52910c910a4413946277643461a006aa164d47069885ee751f2d7f658f7efb7f",
+      "asset": "brew-feedback/en_bravo_3.m4a",
+      "bytes": 10221,
+      "sha256": "33b5bb583ec844b8b9cc7930ac6536ec816a9cd8d2a716673c9b6a73a584d71b",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     },
     {
       "source": "static/brew-enc/en_bravo_4.wav",
-      "asset": "brew-feedback/en_bravo_4.wav",
-      "bytes": 95494,
-      "sha256": "36e8f4fd804be35f741646ae726ab932f00a04efc4b740171aac5bc6bcdf984a"
+      "sourceBytes": 95494,
+      "sourceSha256": "36e8f4fd804be35f741646ae726ab932f00a04efc4b740171aac5bc6bcdf984a",
+      "asset": "brew-feedback/en_bravo_4.m4a",
+      "bytes": 11707,
+      "sha256": "15edfa45ef0413f8ee5ad5b78eec52488a9a4a8578537ff3ada35dad36b9201c",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     },
     {
       "source": "static/brew-enc/en_perfect_1.wav",
-      "asset": "brew-feedback/en_perfect_1.wav",
-      "bytes": 141356,
-      "sha256": "6f2067113b0b5b7505ef271a5918c34495cac5a3c7c3d5df715c3282cc69ce4d"
+      "sourceBytes": 141356,
+      "sourceSha256": "6f2067113b0b5b7505ef271a5918c34495cac5a3c7c3d5df715c3282cc69ce4d",
+      "asset": "brew-feedback/en_perfect_1.m4a",
+      "bytes": 15385,
+      "sha256": "08cee447c71559029fbae49b27f39637848f8f735851d719511c4f23fc2c2cb5",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     },
     {
       "source": "static/brew-enc/en_perfect_2.wav",
-      "asset": "brew-feedback/en_perfect_2.wav",
-      "bytes": 180824,
-      "sha256": "7d1b3705ff95eccff7a9e2c711d85f9ee79b26e03f71b7edf33dc833db087740"
+      "sourceBytes": 180824,
+      "sourceSha256": "7d1b3705ff95eccff7a9e2c711d85f9ee79b26e03f71b7edf33dc833db087740",
+      "asset": "brew-feedback/en_perfect_2.m4a",
+      "bytes": 19659,
+      "sha256": "aaa5431ccfca12f725456601d7295d862c1159ffd7ccc03247ddad59e64b9fd1",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     },
     {
       "source": "static/brew-enc/en_perfect_3.wav",
-      "asset": "brew-feedback/en_perfect_3.wav",
-      "bytes": 118198,
-      "sha256": "b76c6464401836ad751e5abb6dc66c0012d9b092644f9bb3c7b39917b80dd300"
+      "sourceBytes": 118198,
+      "sourceSha256": "b76c6464401836ad751e5abb6dc66c0012d9b092644f9bb3c7b39917b80dd300",
+      "asset": "brew-feedback/en_perfect_3.m4a",
+      "bytes": 15714,
+      "sha256": "2452431c0510b822a853291682141ced15883b865162c4eba611489557be8922",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     },
     {
       "source": "static/brew-enc/en_perfect_4.wav",
-      "asset": "brew-feedback/en_perfect_4.wav",
-      "bytes": 101666,
-      "sha256": "ce4b916ed7b73dabcf7934c215c69f48ef6a10c0aba193340f2a2a858526156f"
+      "sourceBytes": 101666,
+      "sourceSha256": "ce4b916ed7b73dabcf7934c215c69f48ef6a10c0aba193340f2a2a858526156f",
+      "asset": "brew-feedback/en_perfect_4.m4a",
+      "bytes": 10983,
+      "sha256": "deb9416413865f7982ae796edd5dfa5cf2a04e516379f52fb8708d225a9ec2b9",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     },
     {
       "source": "static/brew-enc/en_wow_1.wav",
-      "asset": "brew-feedback/en_wow_1.wav",
-      "bytes": 140032,
-      "sha256": "87adbdba381727b4f0280396eaa3b24157a6566f65c311de5dd846ab8a9eef1e"
+      "sourceBytes": 140032,
+      "sourceSha256": "87adbdba381727b4f0280396eaa3b24157a6566f65c311de5dd846ab8a9eef1e",
+      "asset": "brew-feedback/en_wow_1.m4a",
+      "bytes": 15159,
+      "sha256": "183ec84b392593ef465645520cb63b5ee00d3a8f6dbc208b037fdeaa6e54653d",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     },
     {
       "source": "static/brew-enc/en_wow_2.wav",
-      "asset": "brew-feedback/en_wow_2.wav",
-      "bytes": 107842,
-      "sha256": "22f5905240528db1e7ce6d25416103dfac9333f320bc6bb32216ba6d2907c498"
+      "sourceBytes": 107842,
+      "sourceSha256": "22f5905240528db1e7ce6d25416103dfac9333f320bc6bb32216ba6d2907c498",
+      "asset": "brew-feedback/en_wow_2.m4a",
+      "bytes": 13567,
+      "sha256": "c9f7373ae5d4650550e9f4bd8b480564c3977dce1e3f8749768eea1ecd09e6cf",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     },
     {
       "source": "static/brew-enc/en_wow_3.wav",
-      "asset": "brew-feedback/en_wow_3.wav",
-      "bytes": 98580,
-      "sha256": "7589f5e0166ab920ffa3c2e8d389f043907e3c8764f9da14686c9a1512b5bece"
+      "sourceBytes": 98580,
+      "sourceSha256": "7589f5e0166ab920ffa3c2e8d389f043907e3c8764f9da14686c9a1512b5bece",
+      "asset": "brew-feedback/en_wow_3.m4a",
+      "bytes": 12042,
+      "sha256": "86114e504e6b2a80083edef6e01289fd1bc27f8a07d55cc7796adbb72bccac76",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     },
     {
       "source": "static/brew-enc/en_wow_4.wav",
-      "asset": "brew-feedback/en_wow_4.wav",
-      "bytes": 97702,
-      "sha256": "9a93e1d067e4d9c8ae9d31fe7be79fe0dfc79c908d06351b675be419eefceedd"
+      "sourceBytes": 97702,
+      "sourceSha256": "9a93e1d067e4d9c8ae9d31fe7be79fe0dfc79c908d06351b675be419eefceedd",
+      "asset": "brew-feedback/en_wow_4.m4a",
+      "bytes": 11511,
+      "sha256": "ea33a675d03555db5e2dcbb534d316f2c211f8aa130be40ba5101c71c846763f",
+      "encoding": "aac-lc 64kbps mono 22050Hz m4a faststart"
     }
   ]
 }

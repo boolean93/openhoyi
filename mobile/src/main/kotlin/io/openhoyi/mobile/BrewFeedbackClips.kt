@@ -11,6 +11,6 @@ internal object BrewFeedbackClips {
             Level.LOW_FLOW -> "wow"
         }
         val intro = if (level == Level.BRAVO) "1.mp3" else "2.mp3"
-        return listOf("brew-feedback/$intro", "brew-feedback/en_${stem}_${variant + 1}.wav")
+        return listOf("brew-feedback/$intro", "brew-feedback/en_${stem}_${variant + 1}.m4a")
     }
 }
