@@ -107,7 +107,7 @@ internal class ManualLiveNavigationChecks(private val test: Instrumentation) {
                 } else {
                     gate.ended()
                     val now = MobileMonotonicClock.elapsedRealtime()
-                    requireNotNull(series).begin(name, now - 450, "manual")
+                    requireNotNull(series).begin(name, now - 450, "manual", passive = true)
                     series.machine(frame(1), now - 450, null, null)
                     series.machine(frame(2), now, null, null)
                     gate.started(name)

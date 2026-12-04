@@ -87,7 +87,7 @@ class ShotSeries {
         recorded.clear()
         beverageEstimator = BeverageWeightEstimator()
         observedMachineElapsedSeconds = null
-        elapsedPassive = passive
+        elapsedPassive = passive || (curveId != null && ShotHistory.isPassiveCurveId(curveId))
         elapsedInterrupted = false
         elapsedCompleted = false
         committedPassiveSeconds = null
