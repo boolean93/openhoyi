@@ -116,6 +116,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var pageBody: LinearLayout
     private lateinit var compactClock: TextView
     private lateinit var compactElapsed: TextView
+    private lateinit var compactTemperature: TextView
     private lateinit var compactMode: TextView
     private lateinit var compactGuidance: TextView
     private lateinit var compactIdentity: TextView
@@ -157,10 +158,16 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         compactClock = style.text("", TaskProductVisualStyle.Type(17,400,24), "product/extraction/clock")
         compactElapsed = style.text("", TaskProductVisualStyle.Type(17,400,24), "product/extraction/elapsed")
+        compactTemperature = style.text("— °C", TaskProductVisualStyle.Type(17,500,24), "product/extraction/live-temperature").apply {
+            setSingleLine(true)
+            fontFeatureSettings = "tnum"
+        }
         compactMode = style.text(if(BuildConfig.MOCK_MODE) "Mock" else "",TaskProductVisualStyle.Type(15,400,22),"product/extraction/mode",true).apply { visibility=if(BuildConfig.MOCK_MODE) View.VISIBLE else View.GONE }
-        listOf(compactClock,compactElapsed,compactMode).forEach { field ->
-            val divider=android.graphics.drawable.GradientDrawable().apply {setColor(visual.liveSeparator);setBounds(0,0,dp(1),dp(18))}
-            field.setCompoundDrawablesRelative(divider,null,null,null);field.compoundDrawablePadding=dp(12)
+        fun headerDivider() = android.graphics.drawable.GradientDrawable().apply {
+            setColor(visual.liveSeparator); setBounds(0, 0, dp(1), dp(18))
+        }
+        listOf(compactClock,compactElapsed,compactTemperature,compactMode).forEach { field ->
+            field.setCompoundDrawablesRelative(headerDivider(),null,null,null);field.compoundDrawablePadding=dp(12)
         }
         compactGuidance = style.text("", TaskProductVisualStyle.auxiliary, "product/extraction/inline-guidance", true)
         val portraitHeader=resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT
@@ -169,11 +176,83 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         headerWords = if(portraitHeader) style.column().apply {
             portraitIdentityRow!!.addView(compactIdentity,LinearLayout.LayoutParams(0,-2,1f))
             addView(portraitIdentityRow,LinearLayout.LayoutParams(-1,-2))
-            compactClock.setCompoundDrawablesRelative(null,null,null,null)
-            val metadata=style.row().apply {gravity=android.view.Gravity.CENTER_VERTICAL}
-            listOf(compactClock,compactElapsed,compactMode).forEachIndexed {i,field ->
-                metadata.addView(field,LinearLayout.LayoutParams(-2,-2).apply {if(i>0) marginStart=dp(8)})
+            val metadataFields = listOf(compactClock, compactElapsed, compactTemperature, compactMode)
+            val metadata = object : android.view.ViewGroup(host) {
+                private val gapX = dp(8)
+                private val gapY = dp(2)
+                private val rowIndex = IntArray(metadataFields.size)
+                private val rowHeight = IntArray(metadataFields.size)
+                private val rowX = IntArray(metadataFields.size)
+                private var rows = 0
+                private fun applyDivider(field: TextView, show: Boolean) {
+                    val has = field.compoundDrawablesRelative[0] != null
+                    if (show && !has) {
+                        field.setCompoundDrawablesRelative(headerDivider(), null, null, null)
+                        field.compoundDrawablePadding = dp(12)
+                    } else if (!show && has) {
+                        field.setCompoundDrawablesRelative(null, null, null, null)
+                    }
+                }
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val maxWidth = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE
+                        else MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(1)
+                    val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                    val bounded = MeasureSpec.makeMeasureSpec(maxWidth, MeasureSpec.AT_MOST)
+                    var x = 0
+                    var r = 0
+                    var currentRowHeight = 0
+                    var totalHeight = 0
+                    var maxUsedWidth = 0
+                    for (i in 0 until childCount) {
+                        val child = getChildAt(i) as TextView
+                        if (child.visibility == View.GONE) continue
+                        val startsLine = x == 0
+                        applyDivider(child, !startsLine)
+                        child.measure(natural, natural)
+                        var w = child.measuredWidth
+                        if (!startsLine && x + gapX + w > maxWidth) {
+                            rowHeight[r] = currentRowHeight
+                            totalHeight += currentRowHeight + gapY
+                            r++
+                            x = 0
+                            currentRowHeight = 0
+                            applyDivider(child, false)
+                            child.measure(natural, natural)
+                            w = child.measuredWidth
+                        }
+                        if (w > maxWidth) {
+                            child.measure(bounded, natural)
+                            w = child.measuredWidth
+                        }
+                        rowIndex[i] = r
+                        rowX[i] = if (x == 0) 0 else x + gapX
+                        x = rowX[i] + w
+                        if (x > maxUsedWidth) maxUsedWidth = x
+                        if (child.measuredHeight > currentRowHeight) currentRowHeight = child.measuredHeight
+                    }
+                    rowHeight[r] = currentRowHeight
+                    totalHeight += currentRowHeight
+                    rows = r + 1
+                    setMeasuredDimension(resolveSize(maxUsedWidth, widthMeasureSpec), resolveSize(totalHeight, heightMeasureSpec))
+                }
+                override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                    val rowTop = IntArray(rows)
+                    var y = 0
+                    for (row in 0 until rows) {
+                        rowTop[row] = y
+                        y += rowHeight[row] + gapY
+                    }
+                    for (i in 0 until childCount) {
+                        val child = getChildAt(i)
+                        if (child.visibility == View.GONE) continue
+                        val row = rowIndex[i]
+                        val top = rowTop[row] + (rowHeight[row] - child.measuredHeight) / 2
+                        val left = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) width - rowX[i] - child.measuredWidth else rowX[i]
+                        child.layout(left, top, left + child.measuredWidth, top + child.measuredHeight)
+                    }
+                }
             }
+            metadataFields.forEach { metadata.addView(it) }
             portraitMetadataRow!!.addView(metadata, LinearLayout.LayoutParams(0, -2, 1f))
             addView(portraitMetadataRow,LinearLayout.LayoutParams(-1,-2))
             addView(compactGuidance,LinearLayout.LayoutParams(-1,-2))
@@ -181,12 +260,16 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             init { gravity = android.view.Gravity.CENTER_VERTICAL; isBaselineAligned = false }
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val natural = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                listOf(compactIdentity,compactClock,compactElapsed,compactMode,compactGuidance).forEach {it.measure(natural,natural)}
+                val items = listOf(compactIdentity,compactClock,compactElapsed,compactTemperature,compactMode,compactGuidance)
+                items.forEach { it.measure(natural,natural) }
                 val available = View.MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-                val stacked = available < dp(112) + compactClock.measuredWidth + compactElapsed.measuredWidth + compactMode.measuredWidth + compactGuidance.measuredWidth + dp(16)
-                val naturalFits=compactIdentity.measuredWidth+compactClock.measuredWidth+compactElapsed.measuredWidth+compactMode.measuredWidth+compactGuidance.measuredWidth+dp(24)<=available
+                val secondaryItems = listOf(compactClock,compactElapsed,compactTemperature,compactMode,compactGuidance)
+                val visibleSecondary = secondaryItems.filter { it.visibility != View.GONE }
+                val secondaryWidth = visibleSecondary.sumOf { it.measuredWidth } + visibleSecondary.size * dp(8)
+                val stacked = available < dp(112) + secondaryWidth + dp(8)
+                val naturalFits = compactIdentity.measuredWidth + secondaryWidth + dp(8) <= available
                 orientation = if (stacked) VERTICAL else HORIZONTAL
-                listOf(compactIdentity, compactClock, compactElapsed, compactMode, compactGuidance).forEachIndexed { index, child ->
+                items.forEachIndexed { index, child ->
                     val width = if (stacked) -1 else if (index == 0 && !naturalFits) 0 else -2
                     val weight = if (!stacked && index == 0 && !naturalFits) 1f else 0f
                     val gap = if (!stacked && index > 0) dp(8) else 0
@@ -197,7 +280,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }
-        if(!portraitHeader) listOf(compactIdentity, compactClock, compactElapsed, compactMode, compactGuidance).forEach { headerWords.addView(it) }
+        if(!portraitHeader) listOf(compactIdentity, compactClock, compactElapsed, compactTemperature, compactMode, compactGuidance).forEach { headerWords.addView(it) }
         pageHeader.addView(headerWords, 0, LinearLayout.LayoutParams(0, -2, 1f))
         pageHeader.minimumHeight = dp(56)
         pageHeader.tag = "product/extraction/header"
@@ -876,6 +959,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         })
         compactElapsed.show(elapsedText)
         compactElapsed.contentDescription=elapsedText + if(BuildConfig.MOCK_MODE) " · Mock · " + getString(R.string.extraction_mock_subtitle) else ""
+        val headerTemp = ExtractionHeaderTemperature.format(frame)
+        compactTemperature.show(headerTemp.text)
+        compactTemperature.setTextColor(if (headerTemp.available) style.ink else style.muted)
+        compactTemperature.contentDescription = "${getString(R.string.task_chart_temperature)} ${headerTemp.text}"
         compactMode.contentDescription=if(BuildConfig.MOCK_MODE) getString(R.string.extraction_mock_subtitle) else ""
         compactGuidance.show("")
         compactGuidance.visibility = View.GONE
