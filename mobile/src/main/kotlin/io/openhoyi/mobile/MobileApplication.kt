@@ -120,25 +120,24 @@ class MobileApplication : Application() {
             })
     }
     internal val curveDeletionGuards = mutableMapOf<String, (String) -> Boolean>()
-    internal var pendingCurveDeletion: CustomCurveStore.Deletion? = null
-    internal var pendingSequenceDeletion: CurveSequenceStore.Deletion? = null
+    internal val pendingCurveDeletionState = PendingCurveDeletionState()
+    internal fun pendingDeletionRemainingMs(): Long? = pendingCurveDeletionState.remainingMs()
+    internal fun clearPendingDeletion() = pendingCurveDeletionState.clear()
     internal fun deleteCurve(item: CurveLibraryItem): CustomCurveStore.Deletion {
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
         val prefs = getSharedPreferences("presets", MODE_PRIVATE)
         val bindings = (1..5).mapNotNull { slot -> prefs.getString(PresetSlots.key(slot), null)?.let { slot to it } }.toMap()
-        pendingSequenceDeletion = null
         return customCurvesResult.getOrThrow().delete(item.id, bindings, item.customDocument) {
             curveDeletionGuards.values.none { it(item.id) }
-        }.also { pendingCurveDeletion = it }
+        }.also { pendingCurveDeletionState.recordCurve(it) }
     }
     internal fun deleteSequence(item: CurveLibraryItem): CurveSequenceStore.Deletion {
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
         val prefs = getSharedPreferences("presets", MODE_PRIVATE)
         val bindings = (1..5).mapNotNull { slot -> prefs.getString(PresetSlots.key(slot), null)?.let { slot to it } }.toMap()
-        pendingCurveDeletion = null
         return curveSequencesResult.getOrThrow().delete(item.id, bindings, item.sequenceDocument) {
             curveDeletionGuards.values.none { it(item.id) }
-        }.also { pendingSequenceDeletion = it }
+        }.also { pendingCurveDeletionState.recordSequence(it) }
     }
     internal fun historicalCurveName(id: String): String? =
         runCatching { curves.find(id)?.name }.getOrNull()
