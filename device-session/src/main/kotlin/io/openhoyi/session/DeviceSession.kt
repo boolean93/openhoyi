@@ -78,6 +78,14 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     private var coffeeAuthentication:CoffeeAuthentication?=null
     private class StoredRecipeRefresh(val generation:Long,val address:String,val authentication:CoffeeAuthentication,val deadline:Long)
     private var storedRecipeRefresh:StoredRecipeRefresh?=null
+    private class CupResetRefresh(val generation:Long,val address:String,val authentication:CoffeeAuthentication,val deadline:Long)
+    private var cupResetRefresh:CupResetRefresh?=null
+    private fun ownsCupResetRefresh(refresh:CupResetRefresh):Boolean =
+        generation==refresh.generation && address==refresh.address &&
+            coffeeAuthentication===refresh.authentication && clock()<refresh.deadline && canControlFromIdle() &&
+            sleepWrite==null && storedRecipeWrite==null && boilerRefreshTask==null && boilerReconnectLimit==null
+    val canRefreshCupResetSettings:Boolean get()=stopAdmissionGeneration!=generation && !staleSettingsRefreshBusy &&
+        !queue.inFlight && cupResetRefresh?.let(::ownsCupResetRefresh)==true
     private class StaleSettingsRefresh(val generation:Long,val address:String,val authentication:CoffeeAuthentication,
         val deadline:Long,val permitted:()->Boolean,val done:(OperationResult)->Unit) {
         var dispatched=false
@@ -1138,11 +1146,44 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             lastSettings?.cupCount == expectedCount && lastIdle?.cupCount == expectedCount
     fun resetCupCount(expectedCount:Int,callback:(OperationResult)->Unit)=resetCupCount(expectedCount,{true},callback)
     fun resetCupCount(expectedCount:Int,beforeDispatch:()->Boolean,callback:(OperationResult)->Unit) {
+        cupResetRefresh=null
         if (sleepWrite != null) callback(OperationResult.Failed("weekly sleep write active"))
         else if (!canResetCupCount(expectedCount))
             callback(OperationResult.Failed("fresh matching settings and idle cup count required"))
-        else send(CoffeeCommands.resetCupCount(),DeviceRole.COFFEE,kind=CoffeeDeliveryKind.CUP_RESET,
-            beforeDispatch={beforeDispatch() && canResetCupCount(expectedCount)},callback=callback)
+        else {
+            val expectedGeneration=generation
+            val expectedAddress=address
+            val authentication=coffeeAuthentication
+            send(CoffeeCommands.resetCupCount(),DeviceRole.COFFEE,kind=CoffeeDeliveryKind.CUP_RESET,
+                beforeDispatch={beforeDispatch() && canResetCupCount(expectedCount)}) { result ->
+                if (result is OperationResult.Success && ownsInitialization(expectedGeneration) &&
+                    address == expectedAddress && expectedAddress != null && state == DeviceState.READY &&
+                    authentication != null && coffeeAuthentication === authentication) {
+                    cupResetRefresh = CupResetRefresh(expectedGeneration, expectedAddress, authentication, clock() + 12000)
+                }
+                callback(result)
+            }
+        }
+    }
+
+    /** One authenticated time synchronization after successful 0x0A transport only.
+     * Its 0x83 notification refreshes SETTINGS so firmwares that do not push 0x83 after 0x0A
+     * can satisfy paired readback confirmation without retrying 0x0A. */
+    fun refreshCupResetSettings(beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
+        val refresh=cupResetRefresh
+        fun eligible():Boolean = refresh!=null && stopAdmissionGeneration!=generation &&
+            !staleSettingsRefreshBusy && ownsCupResetRefresh(refresh)
+        if(refresh==null || !eligible()) {
+            cupResetRefresh=null
+            done(OperationResult.Failed("no eligible cup reset settings refresh"));return
+        }
+        if(queue.inFlight) {
+            done(OperationResult.Failed("cup reset settings refresh deferred while queue busy"));return
+        }
+        cupResetRefresh=null // consumed once submitted; never retry/reconnect
+        send(refresh.authentication.encodeAt(wallClock()),DeviceRole.COFFEE,kind=CoffeeDeliveryKind.SETTINGS_REFRESH,beforeDispatch={
+            eligible() && beforeDispatch() && eligible()
+        },callback=done)
     }
     fun setBrewWait(targetC:Int,beforeDispatch:()->Boolean,callback:(OperationResult)->Unit) {
         if (sleepWrite != null) callback(OperationResult.Failed("weekly sleep write active"))
@@ -1179,7 +1220,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         coffeeAuthenticationHandoffAt=null
         lastTelemetryCapturedAt=null
         lastScalePacketCapturedAt=null
-        coffeeAuthentication=null;boilerReadback=null;boilerRefreshTask=null;boilerReconnectLimit=null
+        coffeeAuthentication=null;boilerReadback=null;boilerRefreshTask=null;boilerReconnectLimit=null;cupResetRefresh=null
         activeAddress=null;lastIdle=null;lastIdleAtMs=null;lastSettingsAtMs=null;lastSettings=null;clearSleepReadback()
         try { setState(terminal) }
         finally {

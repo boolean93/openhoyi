@@ -28,6 +28,9 @@ class CupResetTracker {
     /** Only the original operation in WRITING owns dispatch permission. */
     fun permitsWrite(token:Long):Boolean = token == serial && state == State.WRITING
 
+    /** Only the original operation in WAITING_ZERO owns post-write settings sync permission. */
+    fun permitsSettingsRefresh(token:Long):Boolean = token == serial && state == State.WAITING_ZERO
+
     fun written(token: Long, result: OperationResult, settingsSerial: Long, idleSerial: Long): Boolean {
         if (token != serial || state != State.WRITING) return false
         state = when (result) {
