@@ -28,7 +28,10 @@ class CurveShareActivity : ThemedActivity() {
         val style = TaskProductVisualStyle(this)
         val body = style.page(this, getString(R.string.profiles_share_title), getString(R.string.profiles_text_hint))
         // One page-level 8dp gap, not the legacy header's 12dp plus another 8dp.
-        ((body.tag as BeanPageRegions).header.layoutParams as LinearLayout.LayoutParams).bottomMargin = style.dp(8)
+        (body.tag as BeanPageRegions).header.apply {
+            protectPhotoSection(style)
+            (layoutParams as LinearLayout.LayoutParams).bottomMargin = style.dp(8)
+        }
         val requestedId = intent.getStringExtra(CURVE_ID)
         val seq = runCatching {
             savedInstanceState?.getString("sequenceDocument")?.let(CurveSequenceDocument::decode)
@@ -47,6 +50,7 @@ class CurveShareActivity : ThemedActivity() {
             listOf(primaryBody, secondaryBody).forEach { pane ->
                 pane.setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
                 pane.background = style.shape(style.surface, true, 16)
+                pane.keepOwnBackdropTreatment()
             }
         }
         body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))

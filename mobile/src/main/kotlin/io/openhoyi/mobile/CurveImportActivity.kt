@@ -32,16 +32,21 @@ class CurveImportActivity : ThemedActivity() {
         super.onCreate(savedInstanceState)
         val style = TaskProductFormStyle(this)
         val body = style.visual.page(this, getString(R.string.profiles_import), getString(R.string.profiles_import_hint))
+        (body.tag as BeanPageRegions).header.protectPhotoSection(style.visual)
         profileStore(body) ?: return
         val host = beanWorkspace(body).apply { tag = "task-inline-form" }
         // beanInput inspects its attached ancestor chain synchronously, before
         // middle is attached to host below. Keep the inline contract here too.
         val workspace = style.visual.column("task-inline-form")
-        style.visual.add(workspace, style.visual.text(getString(R.string.curve_import_input_hint), TaskProductVisualStyle.body))
+        style.visual.add(workspace, style.visual.text(getString(R.string.curve_import_input_hint), TaskProductVisualStyle.body).apply {
+            protectPhotoSection(style.visual)
+        })
         val qrSources = style.visual.row("product/curve-import/qr-sources").also {
+            it.keepOwnBackdropTreatment()
             workspace.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
         }
         val sources = style.visual.row("product/curve-import/sources").also {
+            it.keepOwnBackdropTreatment()
             workspace.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
         }
         val editor = beanWorkspace(workspace).apply { tag = "bean-full-field" }
@@ -61,6 +66,7 @@ class CurveImportActivity : ThemedActivity() {
             gravity = android.view.Gravity.TOP
             layoutParams = android.widget.LinearLayout.LayoutParams(-1, 0, 1f)
             setText(savedInstanceState?.getString("text").orEmpty())
+            keepOwnBackdropTreatment()
         }
         val dataLabel = (0 until editor.childCount).map(editor::getChildAt).filterIsInstance<TextView>().single { it.labelFor == text.id }
         style.visual.apply(dataLabel, TaskProductVisualStyle.section); dataLabel.setPadding(0, 0, 0, 0)
@@ -85,8 +91,19 @@ class CurveImportActivity : ThemedActivity() {
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }
+        dataHeader.protectPhotoSection(style.visual)
         editor.addView(dataHeader, 0, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(16); bottomMargin = style.dp(8) })
-        error = style.error(beanError(body))
+        error = style.error(beanError(body)).apply {
+            protectPhotoSection(style.visual)
+            visibility = View.GONE
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
+                }
+            })
+        }
         HoyiUi.button(this, qrSources, getString(R.string.curve_import_scan_qr)) {
             startActivityForResult(Intent(this, CurveQrScannerActivity::class.java), SCAN_QR)
         }.apply {
@@ -118,7 +135,7 @@ class CurveImportActivity : ThemedActivity() {
             style.visual.button(this, outline = true); HomeVisualIcon.buttonIcon(this, "export"); tag = "product/curve-import/open-file"
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(8) }
         }
-        val actions = style.visual.row("product/curve-import/actions")
+        val actions = style.visual.row("product/curve-import/actions").apply { keepOwnBackdropTreatment() }
         style.visual.action(actions, getString(R.string.beans_cancel), "product/curve-import/cancel", outline = true, top = 0) { finish() }
             .layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
         val previewAction = style.visual.action(actions, getString(R.string.profiles_import_preview), "product/curve-import/preview",
@@ -135,7 +152,9 @@ class CurveImportActivity : ThemedActivity() {
             override fun afterTextChanged(value: android.text.Editable?) = Unit
         })
         beanActions(body).addView(style.footer(style.visual.text(getString(R.string.curve_visual_import_scope),
-            TaskProductVisualStyle.auxiliary, "product/curve-import/scope", true), actions, "curve-import", topRule = true),
+            TaskProductVisualStyle.auxiliary, "product/curve-import/scope", true).apply {
+            protectPhotoSection(style.visual)
+        }, actions, "curve-import", topRule = true),
             LinearLayout.LayoutParams(-1, -2))
         // The same input and chrome stay attached in both height modes. Only this
         // middle region scrolls; the page header and confirmation footer stay fixed.
