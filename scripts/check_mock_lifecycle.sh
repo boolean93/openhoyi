@@ -112,7 +112,7 @@ if grep -F 'MAIN_HOME_720_GEOMETRY_SKIP ' "$output_dir/main-navigation.txt" >/de
   exit 1
 fi
 grep -F 'MAIN_HOME_720_GEOMETRY_PASS state=idle ' "$output_dir/main-navigation.txt" >/dev/null
-grep -F 'MAIN_HOME_720_GEOMETRY_PASS state=running ' "$output_dir/main-navigation.txt" >/dev/null
+grep -F 'MAIN_EXTRACTION_NAV_LOCK_PASS locked=true tabsBlocked=4 backBlocked=true' "$output_dir/main-navigation.txt" >/dev/null
 adb shell wm size 1600x1000
 adb shell wm density 200
 adb shell am force-stop "$package"
