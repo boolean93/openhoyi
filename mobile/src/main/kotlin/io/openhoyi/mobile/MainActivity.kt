@@ -86,6 +86,7 @@ class MainActivity : ThemedActivity() {
             if (::shellStatus.isInitialized) shellStatus.present(service)
             coffeeWizard?.render(service)
             scheduleManualExtraction()
+            syncExtractionNavigationLock()
             if (foreground) handler.postDelayed(this, 250)
         }
     }
@@ -156,6 +157,33 @@ class MainActivity : ThemedActivity() {
         subscribers.toList().forEach { it(service) }
         if (::shellStatus.isInitialized) shellStatus.present(service)
         coffeeWizard?.render(service)
+        syncExtractionNavigationLock()
+    }
+
+    internal val extractionNavigationLocked: Boolean
+        get() {
+            val owner = service ?: return false
+            return ExtractionNavigationLock.isLocked(
+                shotState = owner.shotState,
+                manualShotActive = owner.manualShotActive,
+                scalePreflight = owner.scalePreflight,
+            )
+        }
+
+    internal fun syncExtractionNavigationLock() {
+        val locked = extractionNavigationLocked
+        if (locked && !extractionVisible && foreground && !isFinishing &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+            !supportFragmentManager.isStateSaved &&
+            service?.manualShotActive != true
+        ) {
+            extractionVisible = true
+            libraryPreview = null
+            showCurrent()
+        }
+        if (::frame.isInitialized) {
+            frame.navigation.setNavigationLocked(locked && extractionVisible)
+        }
     }
 
     internal override val extractionPageHost: ExtractionPageHost = object : ExtractionPageHost {
@@ -327,7 +355,7 @@ class MainActivity : ThemedActivity() {
         initialDeviceName: String? = null,
         startInAuthFailure: Boolean = false,
     ) {
-        if (isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed || (extractionVisible && extractionNavigationLocked)) return
         coffeeWizard?.dismiss()
         coffeeWizard = CoffeeConnectionWizardDialog(
             host = this,
@@ -407,6 +435,7 @@ class MainActivity : ThemedActivity() {
         shellStatus.present(service)
     }
     private fun openScale() {
+        if (extractionVisible && extractionNavigationLocked) return
         if (service?.snapshot?.scaleState == DeviceState.READY) select(TaskDestination.SCALE)
         else startActivity(Intent(this, ScaleConnectionActivity::class.java))
     }
@@ -665,16 +694,19 @@ class MainActivity : ThemedActivity() {
     private var settingsOrigin:TaskDestination?=null
     private var scaleSettingsReturn = false
     internal fun openSettingsSection(key: String) {
+        if (extractionVisible && extractionNavigationLocked) return
         val origin=destination.takeIf {it!=TaskDestination.SETTINGS}
         select(TaskDestination.SETTINGS)
         if(origin!=null)settingsOrigin=origin
         (supportFragmentManager.primaryNavigationFragment as? AppSettingsFragment)?.openSection(key)
     }
     internal fun openScaleFromSettings() {
+        if (extractionVisible && extractionNavigationLocked) return
         select(TaskDestination.SCALE)
         scaleSettingsReturn = true
     }
     internal fun select(next: TaskDestination) {
+        if (extractionVisible && extractionNavigationLocked) return
         if (aiCurveReturnToChat && next != TaskDestination.CURVES) {
             aiCurveReturnToChat = false
             // Let the origin close itself and route to the ordinary shell. CLEAR_TOP here
@@ -1023,6 +1055,7 @@ class MainActivity : ThemedActivity() {
         }
         transaction.setPrimaryNavigationFragment(selected)
         transaction.commitNow()
+        frame.navigation.setNavigationLocked(extractionNavigationLocked && extractionVisible)
         frame.navigation.refreshSelection()
     }
 
@@ -1073,6 +1106,7 @@ class MainActivity : ThemedActivity() {
         aiCurveReturnToChat = false
         setIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_EXTRACTION, false)) showExtraction(intent.getIntExtra(PresetSlots.EXTRA_SLOT, 7))
+        else if (extractionVisible && extractionNavigationLocked) return
         else if(!intent.hasExtra("settingsSection")) intent.getStringExtra(EXTRA_INITIAL_DESTINATION)?.let { name ->
             runCatching { TaskDestination.valueOf(name) }.getOrNull()?.let(::select)
         }
@@ -1131,6 +1165,7 @@ class MainActivity : ThemedActivity() {
     }
 
     private fun navigateBack() {
+        if (extractionVisible && extractionNavigationLocked) return
         revokeShortcutStart()
         if (returnToAiCurveChat()) return
         val current = supportFragmentManager.primaryNavigationFragment

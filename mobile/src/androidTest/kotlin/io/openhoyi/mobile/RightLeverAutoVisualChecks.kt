@@ -198,17 +198,30 @@ internal class RightLeverAutoVisualChecks(private val test: Instrumentation) {
             }
             capture("extraction-mismatch-dismissed")
 
-            // Scene 4: Home screen while mismatched right-lever shot is active
+            // Scene 4: Verify navigation is locked during active extraction and unlocks immediately after end
             main {
+                host.activity.syncExtractionNavigationLock()
+                check(host.activity.extractionNavigationLocked) { "Navigation must lock during active extraction" }
+                host.activity.select(TaskDestination.BREW)
+                host.activity.onBackPressedDispatcher.onBackPressed()
+                check(host.activity.supportFragmentManager.primaryNavigationFragment === fragment) {
+                    "Must remain anchored on ExtractionFragment while extraction is active"
+                }
+            }
+            capture("extraction-nav-locked")
+            main {
+                passiveField.set(owner, previousPassive)
+                rightLeverField.set(owner, previousRightLever)
+                host.activity.syncExtractionNavigationLock()
+                check(!host.activity.extractionNavigationLocked) { "Navigation must unlock immediately once extraction ends" }
                 host.activity.select(TaskDestination.BREW)
             }
-            SystemClock.sleep(300)
+            SystemClock.sleep(200)
             main {
-                val home = host.active("root:${TaskDestination.BREW.name}") as HomeFragment
-                val homeRender = home.javaClass.getDeclaredMethod("render").apply { isAccessible = true }
-                homeRender.invoke(home)
+                check(host.activity.supportFragmentManager.primaryNavigationFragment is HomeFragment) {
+                    "Unlocked navigation must switch back to HomeFragment"
+                }
             }
-            capture("home-mismatch")
         } finally {
             main {
                 seriesField.set(owner, previousSeries)

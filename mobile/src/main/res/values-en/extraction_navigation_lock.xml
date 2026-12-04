@@ -1,0 +1,3 @@
+<resources>
+    <string name="extraction_nav_locked_suffix"> (unavailable during extraction)</string>
+</resources>

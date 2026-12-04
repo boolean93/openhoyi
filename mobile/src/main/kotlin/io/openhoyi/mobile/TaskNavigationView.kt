@@ -15,7 +15,21 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         setBackgroundColor(chrome.surface)
         (activity as? ThemedActivity)?.installPageBackdrop(this, chrome.surface, navigation = true)
     }
-    private var rendered: Triple<TaskNavigationMode, Boolean, Int?>? = null
+    private data class RenderState(
+        val mode: TaskNavigationMode,
+        val includeTools: Boolean,
+        val compactRailGapDp: Int?,
+        val locked: Boolean,
+    )
+    private var rendered: RenderState? = null
+    private var navigationLocked = false
+    /** Locks all top-level navigation items while live extraction is actively running. */
+    fun setNavigationLocked(locked: Boolean) {
+        if (navigationLocked == locked) return
+        navigationLocked = locked
+        rendered = null
+        requestLayout()
+    }
     /** Keep translated labels intact at the selected app text size, without shrinking text. */
     fun requiredRailWidth(): Int {
         val paint = android.text.TextPaint().apply {
@@ -31,7 +45,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
     }
     fun refreshSelection() { rendered = null; requestLayout() }
     fun render(mode: TaskNavigationMode, includeTools: Boolean, compactRailGapDp: Int? = null) {
-        val next = Triple(mode, includeTools, compactRailGapDp)
+        val next = RenderState(mode, includeTools, compactRailGapDp, navigationLocked)
         if (rendered == next) return
         rendered = next
         removeAllViews()
@@ -66,12 +80,15 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 minimumWidth = HoyiUi.dp(activity, 48)
                 setPadding(0, HoyiUi.dp(activity, if (shortRail) 0 else 4), 0,
                     HoyiUi.dp(activity, if (shortRail) 0 else 4))
-                contentDescription = activity.getString(labelId)
+                contentDescription = activity.getString(labelId) +
+                    if (navigationLocked) activity.getString(R.string.extraction_nav_locked_suffix) else ""
                 isSelected = active
-                isClickable = true
-                isFocusable = true
+                isEnabled = !navigationLocked
+                isClickable = !navigationLocked
+                isFocusable = !navigationLocked
+                alpha = if (navigationLocked) 0.38f else 1f
                 background = chrome.navigationBackground(active)
-                setOnClickListener { onDestination(destination) }
+                setOnClickListener { if (!navigationLocked) onDestination(destination) }
             }
             val glyph: View = if (productVisualStyle != null) HomeVisualIcon(activity, when (destination) {
                 TaskDestination.BREW -> "coffee"
