@@ -119,4 +119,52 @@ class CurveDeletionTest {
         disk.bytes = JSONObject(saved).put("clearedBindings", JSONObject()).toString()
         assertTrue(runCatching { CustomCurveStore(disk) }.isFailure)
     }
+    @Test fun pendingDeletionExpiresOnTimeoutAndClearsOnDismissOrReplacement() {
+        val curveStore = CustomCurveStore(Disk()).apply { save(doc()) }
+        val seqStore = CurveSequenceStore(object : CurveSequenceStore.Storage {
+            var bytes: String? = null
+            override fun read() = bytes
+            override fun write(value: String) { bytes = value }
+        })
+        val sequence = CurveSequenceDocument(
+            id = "seq-00000000-0000-4000-8000-000000000001",
+            name = "My sequence",
+            targetHundredthsGram = 24000,
+            mode = CurveSequenceDocument.Mode.AUTO_POUR,
+            autoPour = CurveSequenceDocument.AutoPourConfig(),
+        )
+        seqStore.save(sequence)
+        var now = 1_000L
+        val state = PendingCurveDeletionState(timeoutMs = 6_000L, clock = { now })
+        assertNull(state.remainingMs())
+
+        val curveDeletion = curveStore.delete(doc().id, emptyMap())
+        state.recordCurve(curveDeletion)
+        assertEquals(6_000L, state.remainingMs())
+        assertEquals(curveDeletion, state.curve)
+        assertNull(state.sequence)
+
+        now = 4_500L
+        assertEquals(2_500L, state.remainingMs())
+        assertEquals(curveDeletion, state.curve)
+
+        val seqDeletion = seqStore.delete(sequence.id, emptyMap())
+        state.recordSequence(seqDeletion)
+        assertEquals(6_000L, state.remainingMs())
+        assertNull(state.curve)
+        assertEquals(seqDeletion, state.sequence)
+
+        now = 10_499L
+        assertEquals(1L, state.remainingMs())
+        now = 10_500L
+        assertNull(state.remainingMs())
+        assertNull(state.curve)
+        assertNull(state.sequence)
+
+        state.recordCurve(curveDeletion)
+        assertEquals(6_000L, state.remainingMs())
+        state.clear()
+        assertNull(state.remainingMs())
+        assertNull(state.curve)
+    }
 }

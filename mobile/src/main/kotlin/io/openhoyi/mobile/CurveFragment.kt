@@ -726,10 +726,16 @@ class CurveFragment : androidx.fragment.app.Fragment() {
 
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
-        if (hidden) libraryDialogs.clear()
+        if (hidden) {
+            if (::deletionUi.isInitialized) deletionUi.pause()
+            libraryDialogs.clear()
+        } else {
+            if (::deletionUi.isInitialized) deletionUi.refresh()
+        }
     }
 
     override fun onDestroyView() {
+        if (::deletionUi.isInitialized) deletionUi.pause()
         revealSavedCurve = { _, _ -> }
         libraryDialogs.clear()
         super.onDestroyView()
