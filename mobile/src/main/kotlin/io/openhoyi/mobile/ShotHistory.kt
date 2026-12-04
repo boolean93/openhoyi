@@ -22,7 +22,13 @@ class ShotHistory(
         /** Save both values through one durable transaction. */
         fun writeWithTiming(value: String, timing: String)
     }
-    internal companion object { const val MAX_ENTRIES = 500 }
+    internal companion object {
+        const val MAX_ENTRIES = 500
+        const val MANUAL_CURVE_ID = "manual"
+        const val LEVER_AUTO_CURVE_ID = "lever-auto"
+        const val RIGHT_LEVER_SLOT = 9
+        fun isPassiveCurveId(curveId: String): Boolean = curveId == MANUAL_CURVE_ID || curveId == LEVER_AUTO_CURVE_ID
+    }
     enum class Status { STARTING, RUNNING, STOP_REQUESTED, ENDED, UNKNOWN, NOT_STARTED }
     data class Entry(
         val id: String,
@@ -71,7 +77,7 @@ class ShotHistory(
             }
         }
         // Migrate only entries that positively establish observed use, before restart marks them unknown.
-        records.filter { it.curveId != "manual" && it.observedRunning }.forEach(onObservedUse)
+        records.filter { !isPassiveCurveId(it.curveId) && it.observedRunning }.forEach(onObservedUse)
         var changed = false
         val interrupted = mutableListOf<Entry>()
         if (timingReadable) for (index in records.indices) {
@@ -94,9 +100,15 @@ class ShotHistory(
     fun begin(curveId: String, atMs: Long = now(), slot: Int = 7): String {
         require(activeId == null) { "Previous shot has not been resolved in the history" }
         val customOrSequence = canonicalDraftId(curveId) || CurveSequenceDocument.isSequenceId(curveId)
-        require(curveId == "manual" || CurveCatalog.find(curveId) != null ||
+        require(isPassiveCurveId(curveId) || CurveCatalog.find(curveId) != null ||
             curveId.matches(Regex("factory-v3-(00[1-9]|0[1-9][0-9]|100)")) || customOrSequence)
-        require(if (curveId == "manual") slot == 6 else if (customOrSequence) slot == 7 else slot in 1..5 || slot == 7)
+        require(when {
+            curveId == MANUAL_CURVE_ID -> slot == 6
+            curveId == LEVER_AUTO_CURVE_ID -> slot == RIGHT_LEVER_SLOT
+            CurveSequenceDocument.isSequenceId(curveId) -> slot == 7
+            customOrSequence -> slot == 7 || slot == RIGHT_LEVER_SLOT
+            else -> slot in 1..5 || slot == 7 || slot == RIGHT_LEVER_SLOT
+        })
         val id = newId()
         require(id.isNotBlank() && records.none { it.id == id })
         val next = records.toMutableList().apply {
@@ -153,7 +165,7 @@ class ShotHistory(
         )
         if (entry != updated) replace(index, updated)
         if (terminal) activeId = null
-        if (updated.observedRunning && updated.curveId != "manual") onObservedUse(updated)
+        if (updated.observedRunning && !isPassiveCurveId(updated.curveId) && updated.slot != RIGHT_LEVER_SLOT) onObservedUse(updated)
     }
 
     /** Attach only evidence owned by this series, including after terminal clears activeId. */
@@ -185,7 +197,7 @@ class ShotHistory(
     /** Fresh valve-open extraction telemetry, not a successful command callback, establishes use. */
     fun observeRunning(): String? {
         val index = records.indexOfFirst { it.id == activeId }
-        if (index < 0 || records[index].curveId == "manual") return null
+        if (index < 0 || isPassiveCurveId(records[index].curveId) || records[index].slot == RIGHT_LEVER_SLOT) return null
         val entry = records[index]
         if (!entry.observedRunning) {
             records[index] = entry.copy(observedRunning = true)
@@ -310,8 +322,11 @@ class ShotHistory(
         }.getOrNull()?.takeIf { it.id.isNotBlank() && it.curveId.isNotBlank() && it.startedAtMs >= 0 &&
             (it.observedMachineElapsedSeconds == null || it.observedMachineElapsedSeconds in 0..65535) &&
             (it.observedSampleCoverageMs == null || it.observedSampleCoverageMs > 0) &&
-            it.timingEvidenceVersion in 0..1 && (it.slot == null || if (it.curveId == "manual") it.slot == 6
-                else it.slot in 1..5 || it.slot == 7) }
+            it.timingEvidenceVersion in 0..1 && (it.slot == null || when (it.curveId) {
+                MANUAL_CURVE_ID -> it.slot == 6
+                LEVER_AUTO_CURVE_ID -> it.slot == RIGHT_LEVER_SLOT
+                else -> it.slot in 1..5 || it.slot == 7 || it.slot == RIGHT_LEVER_SLOT
+            }) }
     }
 
     // History records identity only; this is not a device-execution permission.

@@ -810,9 +810,21 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val displayCurve = if (observedCup) cupOwner?.chartCurveId?.let(library::find) else item
         val recipe = if (observedCup) cupOwner?.activeShotRecipe?.forTrace(cupOwner.chartTraceIdentity)
             else profile?.let { ShotRecipeSnapshot.capture("preview", it) }
-        val displayCurveName = recipe?.name ?: displayCurve?.name ?: getString(if (observedCup) {
-            if (cupOwner?.chartCurveId == "manual") R.string.extraction_manual_label else R.string.profiles_missing
-        } else R.string.extraction_unselected)
+        val displayCurveName = when {
+            observedCup && cupOwner?.chartSlot == ShotHistory.RIGHT_LEVER_SLOT -> {
+                if (cupOwner.chartCurveId == ShotHistory.LEVER_AUTO_CURVE_ID) getString(R.string.lever_auto_label)
+                else (displayCurve?.name ?: cupOwner.rightLeverAutoRecipeName)
+                    ?.let { getString(R.string.lever_auto_named, it) }
+                    ?: getString(R.string.lever_auto_label)
+            }
+            else -> recipe?.name ?: displayCurve?.name ?: getString(if (observedCup) {
+                when (cupOwner?.chartCurveId) {
+                    ShotHistory.MANUAL_CURVE_ID -> R.string.extraction_manual_label
+                    ShotHistory.LEVER_AUTO_CURVE_ID -> R.string.lever_auto_label
+                    else -> R.string.profiles_missing
+                }
+            } else R.string.extraction_unselected)
+        }
         val elapsed = cupOwner?.extractionElapsedSeconds(now)
         val elapsedText = elapsed?.let { String.format(Locale.ROOT, "%02d:%02d", it / 60, it % 60) } ?: "—"
         curveSummary.show(getString(R.string.extraction_curve_summary, displayCurveName,
@@ -912,6 +924,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }
         }
         val guidance = when {
+            owner?.rightLeverAutoActive == true -> owner.rightLeverAutoStatusMessage ?: getString(R.string.lever_auto_label)
             owner?.manualShotActive == true -> getString(R.string.extraction_manual_guidance)
             manualOutcome == ManualShotPresentationGate.Outcome.ENDED -> getString(R.string.extraction_ended_guidance)
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN -> getString(R.string.extraction_unknown_guidance)
@@ -1141,18 +1154,27 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         startAction.contentDescription = listOfNotNull(startAction.contentDescription?.toString(), readinessBlock ?: studioReadinessBlock)
             .joinToString(" · ")
         val stopAction = StopActionPresentation.describe(state, snapshot.coffeeState, owner?.running == true)
-        val observeOnly = owner?.manualShotActive == true || taskHost.observeOnly
-        stop.isEnabled = stopAction.enabled && !observeOnly
-        stop.visibility = if (stopAction.visible && !observeOnly) View.VISIBLE else View.GONE
-        val showStart = !stopAction.visible && !observeOnly
+        val rightLeverStopVisible = owner?.rightLeverAutoActive == true && !taskHost.observeOnly
+        val observeOnly = (owner?.manualShotActive == true && !rightLeverStopVisible) || taskHost.observeOnly
+        stop.isEnabled = if (rightLeverStopVisible) {
+            snapshot.coffeeState == DeviceState.READY && owner?.rightLeverAutoStopBusy != true
+        } else {
+            stopAction.enabled && !observeOnly
+        }
+        stop.visibility = if (rightLeverStopVisible || (stopAction.visible && !observeOnly)) View.VISIBLE else View.GONE
+        val showStart = !rightLeverStopVisible && !stopAction.visible && !observeOnly
         if (showStart && attention != null) protectedStartReason = blocked ?: attention
         start.visibility = if (showStart && attention == null) View.VISIBLE else View.GONE
         protectedStart.visibility = if (showStart && attention != null) View.VISIBLE else View.GONE
         // Same resolved profile/slot as startSelectedCurve(); observed records never select a recipe.
         pendingRecipeLabel.bind(PendingRecipePresentation.name(observedCup, cupOwner?.chartCurveId,
             profile?.id, profile?.name, profile?.let(library::validated) == true,
-            startVisible = !stopAction.visible && !observeOnly))
-        stop.show(if (owner?.scalePreflight == true) getString(R.string.home_start_cancel) else getString(stopAction.labelResource))
+            startVisible = showStart))
+        stop.show(when {
+            rightLeverStopVisible -> getString(if (owner?.rightLeverAutoStopBusy == true) R.string.stop_processing else R.string.home_stop)
+            owner?.scalePreflight == true -> getString(R.string.home_start_cancel)
+            else -> getString(stopAction.labelResource)
+        })
         // Project waiting/unknown evidence without altering the STOP action or controller state.
         val settingNeedsAttention = owner?.blockingSettingWriteState == SettingsWriteTracker.State.UNKNOWN
         val sleepNeedsAttention = owner?.sleepNowState == SleepNowTracker.State.UNKNOWN

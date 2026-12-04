@@ -147,4 +147,30 @@ class ShotHistoryTest {
         history.begin("factory-v3-001")
         assertEquals(2, history.entries.size)
     }
+
+    @Test fun rightLeverSlot9PersistsNamedAndUnnamedShotsWithoutRecordingAppCurveUsage() {
+        val disk = Memory()
+        val observed = mutableListOf<String>()
+        var serial = 0
+        val history = ShotHistory(disk, now = { 2_000_000L }, newId = { "shot-${++serial}" },
+            onObservedUse = { observed += it.curveId })
+
+        val unnamedId = history.begin(ShotHistory.LEVER_AUTO_CURVE_ID, slot = ShotHistory.RIGHT_LEVER_SLOT)
+        history.transition(ExtractionState.RUNNING, "右拨杆自动萃取", null)
+        assertNull(history.observeRunning())
+        history.transition(ExtractionState.ENDED_OBSERVED, "机器待机回报", 3000)
+
+        val namedId = history.begin("factory-v3-001", slot = ShotHistory.RIGHT_LEVER_SLOT)
+        history.transition(ExtractionState.RUNNING, "右拨杆自动萃取", null)
+        assertNull(history.observeRunning())
+        history.transition(ExtractionState.ENDED_OBSERVED, "目标液重停机", 2820)
+
+        val reloaded = ShotHistory(disk, now = { 2_000_000L })
+        assertEquals(2, reloaded.entries.size)
+        assertEquals(ShotHistory.RIGHT_LEVER_SLOT, reloaded.entries.first { it.id == unnamedId }.slot)
+        assertEquals(ShotHistory.LEVER_AUTO_CURVE_ID, reloaded.entries.first { it.id == unnamedId }.curveId)
+        assertEquals(ShotHistory.RIGHT_LEVER_SLOT, reloaded.entries.first { it.id == namedId }.slot)
+        assertEquals("factory-v3-001", reloaded.entries.first { it.id == namedId }.curveId)
+        assertTrue(observed.isEmpty())
+    }
 }

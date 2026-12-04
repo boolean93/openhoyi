@@ -50,11 +50,14 @@ class ShotSeries {
         private set
     var curveId: String? = null
         private set
+    var slot: Int? = null
+        private set
     var observedMachineElapsedSeconds: Int? = null
         private set
     // Presentation only: a later idle can reconcile machine safety, but it
     // cannot recover the duration of a cup that was interrupted.
     private var elapsedPassive = false
+    val isPassive: Boolean get() = elapsedPassive
     private var elapsedInterrupted = false
     private var elapsedCompleted = false
     // Null until a passive observation qualifies and is rebound to its history id.
@@ -71,12 +74,13 @@ class ShotSeries {
     private val recorded = mutableListOf<ShotPoint>()
     val points: List<ShotPoint> get() = recorded.toList()
 
-    fun begin(shotId: String, atElapsedMs: Long, curveId: String? = null, passive: Boolean = false) {
+    fun begin(shotId: String, atElapsedMs: Long, curveId: String? = null, passive: Boolean = false, slot: Int? = null) {
         require(shotId.isNotBlank())
         require(curveId == null || curveId.isNotBlank())
         id = shotId
         traceIdentity = shotId
         this.curveId = curveId
+        this.slot = slot
         startedAtMs = atElapsedMs
         minimumGapMs = 0
         lastCheckpointAtMs = null

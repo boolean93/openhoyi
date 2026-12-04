@@ -22,9 +22,7 @@ internal fun ThemedActivity.renderHistoryDetail(body: LinearLayout, shotId: Stri
         HoyiUi.label(this, HoyiUi.card(this, body), getString(R.string.history_missing), 17)
         return
     }
-    val curve = if (entry.curveId == "manual") getString(R.string.extraction_manual_label) else
-        runCatching { app.historicalCurveName(entry.curveId) }.getOrNull()
-            ?: CurveCatalog.find(entry.curveId)?.name ?: entry.curveId
+    val curve = historyShotTitle(this, app, entry)
     if (!standalone) HoyiUi.label(this, body, curve, 18, true).apply {
         // The fixed details button exposes the unabridged name and metadata.
         maxLines = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) Int.MAX_VALUE else 2
@@ -228,9 +226,7 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
     val entry = runCatching { app.history.entries.firstOrNull { it.id == shotId } }.getOrNull()
         ?: permanent?.observation?.historySummary()
     if (entry == null) { style.add(body, style.text(getString(R.string.history_missing))); return }
-    val curve = if (entry.curveId == "manual") getString(R.string.extraction_manual_label) else
-        runCatching { app.historicalCurveName(entry.curveId) }.getOrNull()
-            ?: CurveCatalog.find(entry.curveId)?.name ?: entry.curveId
+    val curve = historyShotTitle(this, app, entry)
     if (!standalone) {
         renderEmbeddedHistoryPreview(body, entry, curve, permanent, app.journalResult.isFailure, openFullPage, visual)
         return
@@ -372,9 +368,7 @@ internal fun ThemedActivity.renderHistoryPreview(
 ) {
     val entry = preview.entry
     val app = application as MobileApplication
-    val curve = if (entry.curveId == "manual") getString(R.string.extraction_manual_label) else
-        runCatching { app.historicalCurveName(entry.curveId) }.getOrNull()
-            ?: CurveCatalog.find(entry.curveId)?.name ?: entry.curveId
+    val curve = historyShotTitle(this, app, entry)
     renderEmbeddedHistoryPreview(body, entry, curve, preview.permanent, preview.journalFailed,
         openFullPage, visual, recoverTiming, onReadFailure)
 }

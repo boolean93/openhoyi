@@ -208,7 +208,7 @@ class MainActivity : ThemedActivity() {
         val entry = manualEntryId
         val entryOutcome = entry?.let(manualGate::terminalFor)?.outcome
         if (manualEntryUntouched && entry != null && extractionVisible && entry != manualGate.activeId &&
-            entryOutcome == null && service?.chartCurveId == "manual") {
+            entryOutcome == null && service?.chartIsPassive == true) {
             restoreManualEntryOrigin()
             return
         }
@@ -738,7 +738,9 @@ class MainActivity : ThemedActivity() {
         // Loading history migrates positively observed uses into the permanent ledger first.
         val history = runCatching { app.history }.getOrNull() ?: return null
         val ledger = app.curveUsageResult.getOrNull() ?: return null
-        val recent = history.entries.firstOrNull { it.curveId != "manual" && it.observedRunning }
+        val recent = history.entries.firstOrNull {
+            !ShotHistory.isPassiveCurveId(it.curveId) && it.slot != ShotHistory.RIGHT_LEVER_SLOT && it.observedRunning
+        }
             ?.let { CurveUsage(it.id, it.curveId, it.startedAtMs) }
         return HomeLastCurve.Reference(ledger.latest(), recent)
     }

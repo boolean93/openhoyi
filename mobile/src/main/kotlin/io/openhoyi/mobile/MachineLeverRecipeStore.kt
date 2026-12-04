@@ -13,7 +13,8 @@ class MachineLeverRecipeStore(private val storage: Storage) {
     interface Storage { fun read(): String?; fun write(value: String): Boolean }
     enum class State { PENDING, SENT, UNKNOWN, FAILED }
     data class Snapshot(val address: String, val curveId: String, val name: String,
-        val frameHex: String, val createdAtMs: Long, val firmware: String)
+        val frameHex: String, val createdAtMs: Long, val firmware: String,
+        val targetHundredthsGram: Int = 0, val compensationHundredthsGram: Int = 0)
     data class Record(val token: String, val snapshot: Snapshot, val state: State,
         val acknowledged: Boolean = false)
 
@@ -83,11 +84,18 @@ class MachineLeverRecipeStore(private val storage: Storage) {
     }
     private fun encode(values: List<Record>): String {
         val rows = JSONArray()
-        values.forEach { r -> rows.put(JSONObject().put("token", r.token).put("state", r.state.name)
-            .put("acknowledged", r.acknowledged).put("address", r.snapshot.address)
-            .put("curveId", r.snapshot.curveId).put("name", r.snapshot.name)
-            .put("frameHex", r.snapshot.frameHex).put("createdAtMs", r.snapshot.createdAtMs)
-            .put("firmware", r.snapshot.firmware)) }
+        values.forEach { r ->
+            val row = JSONObject().put("token", r.token).put("state", r.state.name)
+                .put("acknowledged", r.acknowledged).put("address", r.snapshot.address)
+                .put("curveId", r.snapshot.curveId).put("name", r.snapshot.name)
+                .put("frameHex", r.snapshot.frameHex).put("createdAtMs", r.snapshot.createdAtMs)
+                .put("firmware", r.snapshot.firmware)
+            if (r.snapshot.targetHundredthsGram != 0 || r.snapshot.compensationHundredthsGram != 0) {
+                row.put("targetHundredthsGram", r.snapshot.targetHundredthsGram)
+                row.put("compensationHundredthsGram", r.snapshot.compensationHundredthsGram)
+            }
+            rows.put(row)
+        }
         return JSONObject().put("version", 1).put("records", rows)
             .put("checksum", CurveDocumentJson.checksum(rows)).toString()
     }
@@ -100,11 +108,19 @@ class MachineLeverRecipeStore(private val storage: Storage) {
         require(rows.length() <= MAX_RECORDS &&
             root.get("checksum") == CurveDocumentJson.checksum(rows))
         val tokens = mutableSetOf<String>()
+        val baseKeys = setOf("token", "state", "acknowledged", "address", "curveId", "name",
+            "frameHex", "createdAtMs", "firmware")
+        val weightKeys = baseKeys + setOf("targetHundredthsGram", "compensationHundredthsGram")
         val result = (0 until rows.length()).map { index ->
             val row = rows.getJSONObject(index)
-            CurveDocumentJson.keys(row, setOf("token", "state", "acknowledged", "address", "curveId", "name",
-                "frameHex", "createdAtMs", "firmware"))
+            val actualKeys = row.keys().asSequence().toSet()
+            require(actualKeys == baseKeys || actualKeys == weightKeys)
             fun string(key: String) = (row.get(key) as? String) ?: error("Invalid snapshot field")
+            fun intField(key: String): Int {
+                val raw = row.get(key)
+                require(raw is Int || raw is Long)
+                return (raw as Number).toInt()
+            }
             val token = string("token")
             require(UUID.fromString(token).toString() == token && tokens.add(token))
             val state = State.valueOf(string("state"))
@@ -112,8 +128,10 @@ class MachineLeverRecipeStore(private val storage: Storage) {
             require(!ack || state == State.UNKNOWN)
             val created = row.get("createdAtMs")
             require(created is Long || created is Int)
+            val target = if (actualKeys == weightKeys) intField("targetHundredthsGram") else 0
+            val compensation = if (actualKeys == weightKeys) intField("compensationHundredthsGram") else 0
             val snapshot = validate(Snapshot(string("address"), string("curveId"), string("name"),
-                string("frameHex"), (created as Number).toLong(), string("firmware")))
+                string("frameHex"), (created as Number).toLong(), string("firmware"), target, compensation))
             Record(token, snapshot, state, ack)
         }
         require(result.count { it.state == State.PENDING } <= 1)
@@ -138,6 +156,9 @@ class MachineLeverRecipeStore(private val storage: Storage) {
             val b = hex.chunked(2).map { it.toInt(16) }
             require(b[0] == 8 && (b[1] and 15) in 1..4 && b[1] and 0x30 == 0)
             require(b.fold(0) { a, v -> a xor v } == 0)
+            require(snapshot.targetHundredthsGram in 0..600_000)
+            require(snapshot.compensationHundredthsGram in -10_000..10_000)
+            require(snapshot.targetHundredthsGram == 0 || snapshot.compensationHundredthsGram < snapshot.targetHundredthsGram)
             return snapshot.copy(address = normalizeAddress(snapshot.address), frameHex = hex)
         }
     }

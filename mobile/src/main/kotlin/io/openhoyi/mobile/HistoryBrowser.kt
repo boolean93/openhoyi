@@ -162,8 +162,7 @@ internal class HistoryBrowserAdapter(
         row.isActivated = selectedId() == entry.id
 
         views.title.tag = "$prefix/name"
-        views.title.text = if (entry.curveId == "manual") activity.getString(R.string.extraction_manual_label)
-            else app.historicalCurveName(entry.curveId) ?: CurveCatalog.find(entry.curveId)?.name ?: entry.curveId
+        views.title.text = historyShotTitle(activity, app, entry)
         val started = timestamp.format(Date(entry.startedAtMs))
         views.time.tag = "$prefix/time"
         views.time.text = if (journal) started else started.removePrefix("$currentYear-")

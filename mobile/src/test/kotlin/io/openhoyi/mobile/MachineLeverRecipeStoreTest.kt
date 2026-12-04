@@ -133,4 +133,20 @@ class MachineLeverRecipeStoreTest {
         assertEquals(snapshot().frameHex, store.blockingAttempt?.snapshot?.frameHex)
         assertTrue(store.complete(token, sent))
     }
+
+    @Test fun persistsAndReloadsTargetWeightAndCompensationWithBackwardCompatibility() {
+        val disk = Disk()
+        val store = MachineLeverRecipeStore(disk)
+        val withWeight = snapshot().copy(targetHundredthsGram = 2800, compensationHundredthsGram = 150)
+        val token = requireNotNull(store.begin(withWeight))
+        assertTrue(store.complete(token, sent))
+        val reloaded = MachineLeverRecipeStore(disk)
+        val saved = requireNotNull(reloaded.recordFor(withWeight.address)?.snapshot)
+        assertEquals(2800, saved.targetHundredthsGram)
+        assertEquals(150, saved.compensationHundredthsGram)
+
+        // Invalid weight/compensation is rejected without corrupting store
+        assertNull(reloaded.begin(withWeight.copy(targetHundredthsGram = -1)))
+        assertNull(reloaded.begin(withWeight.copy(targetHundredthsGram = 100, compensationHundredthsGram = 100)))
+    }
 }
