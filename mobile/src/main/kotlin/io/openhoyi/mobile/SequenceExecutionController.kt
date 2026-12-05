@@ -77,6 +77,7 @@ internal class SequenceExecutionController(
     private var nextRunAtMs: Long = 0L
     private var lastExtractionFrameAtMs: Long = 0L
     private var lastRestPointAtMs: Long = 0L
+    private var hasObservedBrewingFrame: Boolean = false
     private var waitingTemperatureC: Int? = null
     private var steppedBoilerTargetC: Int? = null
     private var pendingBoilerTargetC: Int? = null
@@ -140,11 +141,38 @@ internal class SequenceExecutionController(
     /** Projects a sub-curve [ExtractionTelemetry] onto the unified cumulative timeline. */
     fun projectExtractionFrame(frame: ExtractionTelemetry, nowMs: Long): ExtractionTelemetry {
         lastExtractionFrameAtMs = nowMs
-        if (frame.totalWaterTenthsMl > currentSubCurveWaterTenthsMl) {
+        val activePourPhase = phase == Phase.POURING || phase == Phase.STOPPING
+        if (activePourPhase && frame.totalWaterTenthsMl > currentSubCurveWaterTenthsMl) {
             currentSubCurveWaterTenthsMl = frame.totalWaterTenthsMl
+        }
+        val activePourFrame = activePourPhase && frame.valveOpen && !frame.brewWait
+        if (activePourFrame) {
+            hasObservedBrewingFrame = true
         }
         val cumulativeWater = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceIn(0, 65535)
         val cumulativeElapsed = ((nowMs - sequenceStartedAtMs).coerceAtLeast(0L) / 1000L).toInt().coerceIn(0, 65535)
+        if (phase == Phase.RESTING) {
+            lastRestPointAtMs = nowMs
+            return frame.copy(
+                slotOrPhase = 8,
+                elapsedSeconds = cumulativeElapsed,
+                pressureTenthsBar = 0,
+                totalWaterTenthsMl = cumulativeWater,
+                flowTenthsMlPerSecond = 0,
+                statusBits = 64,
+                manualStageRaw = 0,
+            )
+        }
+        if (activePourPhase && hasObservedBrewingFrame && (!frame.valveOpen || frame.brewWait)) {
+            return frame.copy(
+                elapsedSeconds = cumulativeElapsed,
+                pressureTenthsBar = 0,
+                totalWaterTenthsMl = cumulativeWater,
+                flowTenthsMlPerSecond = 0,
+                statusBits = 64,
+                manualStageRaw = 0,
+            )
+        }
         return frame.copy(
             elapsedSeconds = cumulativeElapsed,
             totalWaterTenthsMl = cumulativeWater,

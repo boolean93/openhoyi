@@ -3979,10 +3979,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         // The controller handles the frame before this callback. Freeze before accepting
         // a first post-UNKNOWN time, even if poll-based history never saw that state.
         series.observeAppTimingUncertainty(appElapsedOutcomeWasUnknown)
-        val seq = sequenceController?.takeIf {
-            it.phase == SequenceExecutionController.Phase.POURING ||
-                it.phase == SequenceExecutionController.Phase.STOPPING
-        }
+        val seq = sequenceController?.takeIf { it.active }
         val effectiveFrame = if (seq != null) seq.projectExtractionFrame(frame, atMs) else frame
         if (CurveUseEvidence.matches(effectiveFrame)) runCatching {
             val observedId = history?.observeRunning()
