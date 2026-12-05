@@ -16,6 +16,12 @@ REPO = "https://github.com/boolean93/openhoyi"
 PAGES = "https://boolean93.github.io/openhoyi/"
 APP_SOURCE_SHA = "e5cd67ac54a547706b8712675fcbacb4fe935ad7"
 SCREEN_REVISION = "20261121"
+SCREEN_REVISIONS = {
+    "home": "20261121",
+    "extraction": "20261205",
+    "history": "20261121",
+    "editor": "20261121",
+}
 SCREENS = ("home", "extraction", "history", "editor")
 
 
@@ -328,12 +334,15 @@ class ProductPagesTest(unittest.TestCase):
         self.assertEqual(len(shots), 5)
         for name, x, y in shots:
             with self.subTest(image=name):
-                screen = screens[name.replace(".png", "")]
-                self.assertIn(f"./assets/screens/originals/{name}?v={SCREEN_REVISION}", self.page.links)
+                key = name.replace(".png", "")
+                screen = screens[key]
+                rev = SCREEN_REVISIONS[key]
+                self.assertIn(f"./assets/screens/originals/{name}?v={rev}", self.page.links)
                 self.assertTrue(0 <= x <= screen["width"] and 0 <= y <= screen["height"])
         for name in SCREENS:
             with self.subTest(display=name):
-                self.assertIn(f'./assets/screens/{name}.png?v={SCREEN_REVISION}', self.html)
+                rev = SCREEN_REVISIONS[name]
+                self.assertIn(f'./assets/screens/{name}.png?v={rev}', self.html)
         self.assertNotIn("<picture>", self.html)
         self.assertNotIn("-detail.png", self.html)
         self.assertIn("系统栏已裁掉", self.html)
@@ -381,7 +390,11 @@ class ProductPagesTest(unittest.TestCase):
             with self.subTest(screen=screen["name"]):
                 self.assertIn(screen["theme"], ("light", "dark"))
                 self.assertRegex(screen["sourceCapture"], r"^\d{2}-mock-.*\.png$")
-                self.assertIn(screen["captureDate"], ("2026-11-20", "2026-11-21"))
+                self.assertIn(screen["captureDate"], ("2026-11-20", "2026-11-21", "2026-12-05"))
+                if screen["name"] == "extraction":
+                    self.assertEqual(screen["appBuild"]["versionCode"], 170)
+                    self.assertEqual(screen["appBuild"]["apkSha256"],
+                                     "1da73fa66441e84682074db8cb1ac21f115942d1e6da611feec93b8d7bb2432b")
                 self.assertEqual(screen["sourceProfile"], "M2105K81AC / Android 13 / 2560x1600 / Mock")
                 self.assertIn("Contiguous crop", screen["displayTreatment"])
                 crop = screen["displayCropPx"]
