@@ -25,7 +25,7 @@ internal class LanguageChartChecks(private val test: Instrumentation) {
                 // 2,4,6,8 meant only 0.2..0.8 bar, below the 20dp rise assertion.
                 val stages = CurveStageView(context).apply { targets = listOf(20, 40, 60, 80) }
                 // Approved live pressure palette; keep this expected pixel value independent of the renderer.
-                val livePressure = Color.parseColor(if (dark) "#80B4FF" else "#176BD1")
+                val livePressure = Color.parseColor(if (dark) "#6EA8FF" else "#1F6FD6")
                 verifyIncreasing(native, livePressure, 42f, 18f, 74f, 28f, language)
                 verifyIncreasing(legacy, context.getColor(R.color.chart_pressure), 42f, 18f, 52f, 30f, language)
                 verifyIncreasing(stages, context.getColor(R.color.chart_pressure), 20f, 20f, 18f, 28f, language,
