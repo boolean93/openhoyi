@@ -86,11 +86,11 @@
       "original": "originals/extraction.png",
       "width": 2560,
       "height": 1600,
-      "captureDate": "2026-11-20",
+      "captureDate": "2026-12-05",
       "captureMethod": "adb exec-out screencap -p",
       "sourceProfile": "M2105K81AC / Android 13 / 2560x1600 / Mock",
-      "sourceCapture": "18-mock-extraction-light-running.png",
-      "sha256": "cd367526283d4390052998d9a054bc271864c5463b9e49e69935bfa6025b9373",
+      "sourceCapture": "19-mock-extraction-light-polish.png",
+      "sha256": "18c0f4379c115031a5d8059fe0a655675ad2f98a28f2cf4a4ce3e08b2566dfd7",
       "display": "extraction.png",
       "displayCropPx": [
         0,
@@ -99,8 +99,15 @@
         1564
       ],
       "displayTreatment": "Contiguous crop of the Android status bar (top 0-60 px) and gesture bar (bottom 1564-1600 px); no App content was redrawn or composited.",
-      "displaySha256": "10d0481dc190398bc90801039df12d9d41838785efdf1f6d8f425c7a55c8338a",
-      "notes": "Mock extraction in progress (about 7.9 s, 7.9 bar); simulated data; started and stopped locally for capture."
+      "displaySha256": "33d1e68cb57ed6393479b3ccd6b5fd2b8188f5aa7b1811ecf77abc57d43bafd3",
+      "appBuild": {
+        "package": "io.openhoyi.mobile.mock",
+        "versionName": "0.2.0-local.170",
+        "versionCode": 170,
+        "apkSha256": "1da73fa66441e84682074db8cb1ac21f115942d1e6da611feec93b8d7bb2432b",
+        "sourceBranch": "feature/extraction-chart-polish"
+      },
+      "notes": "Mock extraction in progress (about 7.4 s, 7.4 bar, 5 curves with gradient fills, endpoint value pills, and top-bar live brew temperature); simulated data; started and stopped locally for capture."
     },
     {
       "name": "editor",
