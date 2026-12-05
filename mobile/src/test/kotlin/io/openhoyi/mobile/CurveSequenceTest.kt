@@ -674,4 +674,95 @@ class CurveSequenceTest {
         assertTrue(dispatch3 is SequenceExecutionController.RestTickAction.DispatchNextRun)
         assertEquals(94, (dispatch3 as SequenceExecutionController.RestTickAction.DispatchNextRun).effectiveParameters.temperatureC)
     }
+
+    @Test
+    fun interPourClosingFramesRestTelemetryAndScaleJitterKeepFlowAndWaterContinuous() {
+        val doc = sampleAutoPour(pours = 2, waterPerPourMl = 45, everySec = 10, startTempC = 93, laterTempC = 93, changeAtPour = 2)
+        val runs = doc.buildRuns()
+        val controller = SequenceExecutionController(doc, runs, "shot-cont-1", scaleMode = true, totalTargetHundredthsGram = 0, startedAtMs = 1_000L)
+        val series = ShotSeries()
+        series.begin("shot-cont-1", 1_000L, doc.id)
+        val empty = ByteFrame(byteArrayOf())
+
+        // Pre-start frame before Pour #1 opens valve must keep raw non-brewing statusBits
+        val preStart = controller.projectExtractionFrame(
+            ExtractionTelemetry(8, 0, 0, 0, 9300, 0, 0, 0, empty),
+            nowMs = 1_100L,
+        )
+        assertFalse(preStart.valveOpen)
+
+        // Pour #1 active pouring (t=1.2s..3.0s)
+        for (step in 1..10) {
+            val atMs = 1_000L + step * 200L
+            val frame = controller.projectExtractionFrame(
+                ExtractionTelemetry(8, step / 5, 0, step * 45, 9300 - step * 3, 40, 65, 0, empty),
+                nowMs = atMs,
+            )
+            series.machine(frame, atMs, step * 200, atMs, 350, step * 200, 1L)
+        }
+
+        // Pour #1 hardware closing frames (valveOpen=false) before idle arrives (t=3.2s..3.6s)
+        for (step in 1..2) {
+            val atMs = 3_000L + step * 200L
+            val closing = controller.projectExtractionFrame(
+                ExtractionTelemetry(8, 2, 0, 450, 9260, 0, 0, 0, empty),
+                nowMs = atMs,
+            )
+            assertEquals(64, closing.statusBits)
+            assertEquals(450, closing.totalWaterTenthsMl)
+            series.machine(closing, atMs, 2000 + step * 10, atMs, 0, 2000 + step * 10, 1L)
+        }
+
+        // Enters RESTING at t=3.8s
+        controller.onUnderlyingState(ExtractionState.ENDED_OBSERVED, 3_800L)
+        assertEquals(SequenceExecutionController.Phase.RESTING, controller.phase)
+
+        // Stray ExtractionTelemetry / brewWait frame during RESTING must NOT reset water to 0 or double-count
+        val restBrewWait = controller.projectExtractionFrame(
+            ExtractionTelemetry(8, 0, 0, 0, 9220, 0, 32, 0, empty),
+            nowMs = 4_000L,
+        )
+        assertEquals(64, restBrewWait.statusBits)
+        assertEquals(450, restBrewWait.totalWaterTenthsMl)
+        series.machine(restBrewWait, 4_000L, 2030, 4_000L, 0, 2030, 1L)
+
+        // Drawdown rest frames with realistic ±0.10g..±0.20g scale jitter (t=4.4s..10.4s)
+        val jitterWeights = listOf(2040, 2030, 2040, 2020, 2030, 2030, 2020, 2040, 2050, 2040, 2050, 2040, 2060, 2050, 2060)
+        jitterWeights.forEachIndexed { idx, w ->
+            val atMs = 4_400L + idx * 400L
+            val idle = IdleTelemetry(9150 + idx * 10, 12000, 0, 8, 0, 0, 10, 0, empty)
+            val bridged = requireNotNull(controller.projectRestFrame(idle, atMs))
+            series.machine(bridged, atMs, w, atMs, 0, w, 1L)
+        }
+
+        // Pour #2 dispatches at t=10.8s; initial pre-valve-open transition frame followed by active pouring
+        controller.markNextRunDispatched(1, 10_800L)
+        val pour2Opening = controller.projectExtractionFrame(
+            ExtractionTelemetry(8, 0, 0, 0, 9300, 0, 0, 0, empty),
+            nowMs = 10_800L,
+        )
+        assertEquals(64, pour2Opening.statusBits)
+        assertEquals(450, pour2Opening.totalWaterTenthsMl)
+        series.machine(pour2Opening, 10_800L, 2060, 10_800L, 0, 2060, 1L)
+
+        for (step in 1..6) {
+            val atMs = 11_000L + step * 200L
+            val frame = controller.projectExtractionFrame(
+                ExtractionTelemetry(8, step / 5, 0, step * 45, 9290, 40, 65, 0, empty),
+                nowMs = atMs,
+            )
+            series.machine(frame, atMs, 2060 + step * 150, atMs, 400, 2060 + step * 150, 1L)
+        }
+
+        val chart = FourMetricChartProjection.build(series.points, emptyList(), livePauseBaseline = true, liveFlow = true, includeLiveWeight = true)
+        for (metricSeries in chart.series) {
+            assertEquals(
+                "Expected unbroken single segment for ${metricSeries.metric}",
+                1,
+                metricSeries.current.size,
+            )
+        }
+        assertEquals(720, series.points.last().waterTenthsMl)
+        assertEquals(2, SequenceStageMarkers.fromPoints(series.points).size)
+    }
 }
