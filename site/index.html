@@ -4,16 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#f8faf6">
-  <title>OpenHOYI — 面向 HOYI 咖啡机的开源 Android 应用</title>
-  <meta name="description" content="OpenHOYI 是一个连 HOYI 咖啡机和电子秤的 Android App：改曲线、看萃取、对比两杯、记下这一杯。独立开源，非官方，当前 Alpha。">
+  <meta name="theme-color" content="#F5F6F8">
+  <title>OpenHOYI — 更顺手、更优雅的 HOYI 咖啡机开源应用</title>
+  <meta name="description" content="独立开源的 HOYI 咖啡机 Android 应用。支持清瓷双表盘、自动手冲与多曲线编排、扫码分享配方卡、热敏小票打印、双杯曲线对照与 AI 咖啡师复盘。">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
-  <meta property="og:title" content="OpenHOYI — 冲好这一杯。">
-  <meta property="og:description" content="改曲线、看萃取、对比两杯、记下这一杯。开源、非官方的 HOYI 咖啡机 Android App。">
+  <meta property="og:title" content="OpenHOYI — 把 HOYI 的潜力，彻底放出来">
+  <meta property="og:description" content="自动手冲与粕谷哲十段萃、一图扫码分享配方、热敏曲线小票、自定义主题壁纸与 AI 咖啡师复盘。开源免费 Android 客户端。">
   <meta property="og:url" content="https://boolean93.github.io/openhoyi/">
   <meta property="og:image" content="https://boolean93.github.io/openhoyi/assets/screens/home.png?v=20261121">
-  <meta property="og:image:alt" content="本机平板模拟演示版首页截图，使用模拟数据：设备状态、双温度圆环与快捷曲线">
+  <meta property="og:image:alt" content="本机平板模拟演示版首页截图，使用模拟数据：清瓷双锅炉表盘与快捷曲线槽位">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://boolean93.github.io/openhoyi/">
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/brand/favicon-32.png">
@@ -25,169 +25,385 @@
   <a class="skip-link" href="#main">跳到主要内容</a>
 
   <header class="nav" data-nav>
-    <div class="nav-shell">
+    <div class="nav-shell liquid-glass">
       <a class="brand" href="#top" aria-label="OpenHOYI 首页">
         <img src="./assets/brand/icon-release-256.png" width="28" height="28" alt="">
         <span>OpenHOYI</span>
       </a>
       <nav class="nav-links" aria-label="页面导航">
-        <a href="#features">能力</a>
-        <a href="#curves">曲线</a>
+        <a href="#features">亮点</a>
         <a href="#compare">对照</a>
         <a href="#compatibility">兼容</a>
+        <a href="#download">下载</a>
       </nav>
       <div class="nav-actions">
         <a class="nav-github" href="https://github.com/boolean93/openhoyi" rel="noopener" aria-label="在 GitHub 查看源码">
-          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.14-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.14-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
           <span>GitHub</span>
         </a>
-        <a class="button button-small" href="#download">下载</a>
+        <a class="button button-primary button-small" href="#download">下载体验</a>
       </div>
     </div>
   </header>
 
   <main id="main">
     <section class="hero" id="top" aria-labelledby="hero-title">
-      <div class="hero-ambient" aria-hidden="true">
-        <span class="hero-glow hero-glow-crema"></span>
-        <span class="hero-glow hero-glow-sage"></span>
-        <span class="hero-grid"></span>
-      </div>
       <div class="wrap hero-inner">
-        <p class="eyebrow eyebrow-light" data-reveal>开源 · ANDROID · 非官方 ALPHA</p>
-        <h1 id="hero-title" data-reveal>连上 OpenHOYI，<br><span class="hero-accent">冲好这一杯。</span></h1>
-        <p class="hero-lede" data-reveal>机器、电子秤、曲线和历史都在一个 App 里；改参数、看萃取、翻记录、对比两杯，<span class="meta-keep">不用来回切</span>。</p>
-        <div class="hero-actions" data-reveal>
-          <a class="button button-primary button-large" href="#download" data-download-entry>下载测试版 <span class="button-glyph" aria-hidden="true">↓</span></a>
-          <a class="button button-ghost button-large" href="#features">看看界面</a>
+        <p class="hero-badge"><span class="badge-dot" aria-hidden="true"></span>开源免费 · Android 手机与平板 · GPL v2</p>
+        <h1 id="hero-title">把 HOYI 的潜力，<br><span class="hero-emphasis">彻底放出来</span></h1>
+        <p class="hero-lede">清瓷双表盘、自动手冲编排、扫码分享配方、<span class="keep-together">热敏曲线小票</span>与 <span class="keep-together">AI 咖啡师复盘</span>。自己每天都在用的开源 HOYI 客户端。</p>
+        <div class="hero-actions">
+          <a class="button button-primary button-large" href="#download" data-download-entry>下载 Android 测试版 <span class="button-glyph" aria-hidden="true">↓</span></a>
+          <a class="button button-secondary button-large" href="#features">看看多了什么</a>
         </div>
-        <p class="hero-meta" data-reveal>Android 8.0+ · 低功耗蓝牙 · GPL v2 开源 · <span class="meta-keep">非官方 Alpha</span></p>
+        <p class="hero-meta">Android 8.0+ · 蓝牙直连 · 独立开源 Alpha</p>
 
-        <figure class="hero-stage" data-reveal>
+        <figure class="hero-stage">
           <div class="stage-frame">
             <div class="stage-bar" aria-hidden="true">
               <span class="stage-camera"></span>
-              <span class="stage-label">OpenHOYI · 平板</span>
-              <span class="stage-pill">模拟数据</span>
+              <span class="stage-label">OpenHOYI · 平板控制台</span>
+              <span class="stage-pill">模拟数据 · 点击放大</span>
             </div>
             <a class="stage-screen" href="./assets/screens/originals/home.png?v=20261121" data-view-image aria-haspopup="dialog" data-image-title="首页 · 平板界面" data-focus-x="1000" data-focus-y="350">
-              <img src="./assets/screens/home.png?v=20261121" width="2560" height="1504" alt="本机平板模拟演示版截图，使用模拟数据：左侧功能导航、机器与双温度圆环，底部五个快捷曲线槽位" fetchpriority="high">
+              <img src="./assets/screens/home.png?v=20261121" width="2560" height="1504" alt="本机平板模拟演示版首页截图，使用模拟数据：左侧功能导航、清瓷双锅炉温度表盘与底部快捷曲线槽位" fetchpriority="high">
+              <span class="stage-zoom-chip" aria-hidden="true">点击检视原图</span>
             </a>
           </div>
 
-          <div class="stage-card stage-card-pressure" aria-hidden="true">
-            <span class="stage-card-label">压力曲线 · 示意</span>
-            <strong>9.0 <small>bar</small></strong>
-            <svg viewBox="0 0 150 34" class="stage-spark" focusable="false">
-              <path d="M0 28 C12 28 18 26 26 24 S40 21 48 16 62 9 72 8 88 8 96 8 112 8 122 9 140 10 150 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-            </svg>
-          </div>
-
-          <a class="stage-card stage-card-extract" href="./assets/screens/originals/extraction.png?v=20261121" data-view-image aria-haspopup="dialog" data-image-title="萃取过程 · 平板界面" data-focus-x="1450" data-focus-y="790">
-            <span class="stage-card-label">萃取过程 · 模拟数据</span>
-            <img src="./assets/screens/extraction.png?v=20261121" width="2560" height="1504" alt="模拟演示版萃取页截图，使用模拟数据：萃取中的压力、累计注水、流速与温度曲线" loading="lazy">
+          <a class="stage-card-extract liquid-glass" href="./assets/screens/originals/extraction.png?v=20261121" data-view-image aria-haspopup="dialog" data-image-title="萃取过程 · 平板界面" data-focus-x="1450" data-focus-y="790">
+            <span class="stage-card-head">
+              <span class="stage-card-label">实时萃取 · 顶栏常驻冲煮温</span>
+              <span class="stage-card-zoom" aria-hidden="true">放大 ↗</span>
+            </span>
+            <img src="./assets/screens/extraction.png?v=20261121" width="2560" height="1504" alt="模拟演示版萃取页截图，使用模拟数据：顶栏实时冲煮温度与压力、累计注水、流速曲线" loading="lazy">
           </a>
 
-          <figcaption class="stage-caption">平板上的模拟演示版截图，模拟数据，不是真机萃取或硬件验收。系统栏已裁掉；<a href="./assets/screens/originals/home.png?v=20261121" rel="noopener">查看完整原图 ↗</a></figcaption>
+          <figcaption class="stage-caption">本机平板模拟演示版截图（模拟数据，非真机萃取或硬件验收），系统栏已裁掉 · <a href="./assets/screens/originals/home.png?v=20261121" rel="noopener">查看完整原图 ↗</a></figcaption>
         </figure>
 
-        <ul class="fact-row" aria-label="产品概览">
-          <li><strong>5</strong><span>家电子秤品牌</span></li>
-          <li><strong>100</strong><span>条工厂曲线</span></li>
-          <li><strong>4</strong><span>套主题配色</span></li>
-          <li><strong>中 / EN</strong><span>两种界面语言</span></li>
+        <ul class="hero-highlights" aria-label="新版核心亮点">
+          <li>
+            <span class="hl-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><path d="M3 14.5h3.2l2.1-7 3.1 9 2.3-5h3.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <div>
+              <strong>自动手冲 &amp; 10 步编排</strong>
+              <span>内置粕谷哲十段萃预设</span>
+            </div>
+          </li>
+          <li>
+            <span class="hl-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="3" y="3" width="5.5" height="5.5" rx="1.2" stroke="currentColor" stroke-width="1.7"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1.2" stroke="currentColor" stroke-width="1.7"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1.2" stroke="currentColor" stroke-width="1.7"/><path d="M12 12h2v2h-2zM15 12h2v5h-5v-2h3z" fill="currentColor"/></svg>
+            </span>
+            <div>
+              <strong>一图扫码分享配方</strong>
+              <span>A1 黑白卡离线预览导入</span>
+            </div>
+          </li>
+          <li>
+            <span class="hl-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><path d="M5 3.5h10v13l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4V3.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M7.5 7.5h5M7.5 10.5h3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </span>
+            <div>
+              <strong>热敏小票打印曲线</strong>
+              <span>把好喝的一杯印出来</span>
+            </div>
+          </li>
+          <li>
+            <span class="hl-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><circle cx="7.5" cy="8.5" r="4" stroke="currentColor" stroke-width="1.7"/><circle cx="12.5" cy="11.5" r="4" stroke="currentColor" stroke-width="1.7"/></svg>
+            </span>
+            <div>
+              <strong>4 套主题 + 自定壁纸</strong>
+              <span>深浅色半透明自适应</span>
+            </div>
+          </li>
         </ul>
       </div>
     </section>
 
-    <section class="section section-paper" id="features" aria-labelledby="features-title">
+    <section class="section section-canvas" id="features" aria-labelledby="features-title">
       <div class="wrap">
         <header class="section-head" data-reveal>
-          <div class="section-head-title">
-            <p class="eyebrow">01 / 能力</p>
-            <h2 id="features-title">机器、秤、<br>曲线和记录。</h2>
-          </div>
-          <p class="section-lede">首页看设备和快捷曲线，曲线页改参数，萃取时看实时数据，结束后去历史里翻记录。</p>
+          <h2 id="features-title">很多细节，都是用出来的</h2>
+          <p class="section-lede">每天做咖啡攒下来的顺手改动，加上一些原本没有的新玩法。</p>
         </header>
 
         <div class="bento">
-          <article class="card card-curves" data-reveal>
-            <div class="card-copy">
-              <p class="card-kicker">CURVES</p>
-              <h3>曲线可以自己改。</h3>
-              <p>首段模式、各段压力或流量、目标重量和温度都能改。100 条工厂曲线，5 个首页快捷槽位。</p>
-              <a class="text-link" href="#curves">细看曲线 <span aria-hidden="true">→</span></a>
+          <!-- Card 1: Wide Card · Auto Pour-Over & 10-Step Choreography -->
+          <article class="card card-span-7 card-pour" data-reveal>
+            <div class="card-head">
+              <span class="card-tag card-tag-accent">独有玩法</span>
+              <h3>意式之外，一键跑完自动手冲</h3>
+              <p>支持变温分段注水与最多 10 步多曲线串联，内置「粕谷哲十段萃」预设。以前要守着壶手冲的配方，现在交给 HOYI 稳稳跑完。</p>
             </div>
-            <figure class="card-shot card-shot-curve">
+
+            <div class="widget-pour" aria-hidden="true">
+              <div class="pour-topbar">
+                <span class="pour-name">浅烘五段变温 · 自动手冲</span>
+                <span class="pour-preset">内置 粕谷哲十段萃</span>
+              </div>
+
+              <svg class="pour-svg" viewBox="0 0 560 112" focusable="false">
+                <line x1="16" y1="92" x2="544" y2="92" stroke="#DFE3EA" stroke-width="1"/>
+                <line x1="16" y1="36" x2="544" y2="36" stroke="#EAEEF4" stroke-width="1" stroke-dasharray="3 3"/>
+                <!-- Temperature step-down trace: 96C -> 90C -->
+                <path d="M22 24 H212 L228 46 H538" fill="none" stroke="#C2410C" stroke-width="2" stroke-linecap="round"/>
+                <circle cx="22" cy="24" r="3.2" fill="#C2410C"/>
+                <circle cx="228" cy="46" r="3.2" fill="#C2410C"/>
+                <text x="30" y="18" fill="#9A3412" font-size="10.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">96°C</text>
+                <text x="236" y="40" fill="#9A3412" font-size="10.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">90°C 渐降</text>
+
+                <!-- Stage 1: Wetting 50mL -->
+                <rect x="22" y="54" width="84" height="38" rx="7" fill="rgba(23, 107, 209, 0.14)" stroke="#176BD1" stroke-width="1.4"/>
+                <text x="64" y="77" text-anchor="middle" fill="#0F56B3" font-size="11" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">50 mL</text>
+
+                <!-- Stage 2: Bloom pause 35s -->
+                <rect x="114" y="64" width="88" height="28" rx="7" fill="#F5F6F8" stroke="#C5CDD8" stroke-width="1.2" stroke-dasharray="4 3"/>
+                <text x="158" y="82" text-anchor="middle" fill="#5E6775" font-size="10.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">焖蒸 35s</text>
+
+                <!-- Stage 3-7: 5 stepped pours -->
+                <rect x="212" y="58" width="58" height="34" rx="6" fill="rgba(23, 107, 209, 0.12)" stroke="#176BD1" stroke-width="1.2"/>
+                <rect x="278" y="60" width="58" height="32" rx="6" fill="rgba(23, 107, 209, 0.12)" stroke="#176BD1" stroke-width="1.2"/>
+                <rect x="344" y="62" width="58" height="30" rx="6" fill="rgba(23, 107, 209, 0.12)" stroke="#176BD1" stroke-width="1.2"/>
+                <rect x="410" y="64" width="58" height="28" rx="6" fill="rgba(23, 107, 209, 0.12)" stroke="#176BD1" stroke-width="1.2"/>
+                <rect x="476" y="66" width="62" height="26" rx="6" fill="rgba(23, 107, 209, 0.18)" stroke="#176BD1" stroke-width="1.4"/>
+                <text x="241" y="79" text-anchor="middle" fill="#176BD1" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">#1</text>
+                <text x="307" y="80" text-anchor="middle" fill="#176BD1" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">#2</text>
+                <text x="373" y="81" text-anchor="middle" fill="#176BD1" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">#3</text>
+                <text x="439" y="82" text-anchor="middle" fill="#176BD1" font-size="10" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">#4</text>
+                <text x="507" y="83" text-anchor="middle" fill="#0F56B3" font-size="10" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">#5</text>
+
+                <text x="22" y="107" fill="#5E6775" font-size="10" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">0s</text>
+                <text x="212" y="107" fill="#5E6775" font-size="10" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">45s</text>
+                <text x="538" y="107" text-anchor="end" fill="#5E6775" font-size="10" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">230 mL · 136s</text>
+              </svg>
+
+              <div class="pour-steps">
+                <span class="pour-pill"><strong>96°C</strong> 润湿 50mL</span>
+                <span class="pour-arrow">→</span>
+                <span class="pour-pill">焖蒸 <strong>35s</strong></span>
+                <span class="pour-arrow">→</span>
+                <span class="pour-pill"><strong>90°C</strong> 渐降 × 5</span>
+                <span class="pour-cap">最多 10 步串联</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 2: A1 Monochrome QR Share Card -->
+          <article class="card card-span-5 card-share" data-reveal>
+            <div class="card-head">
+              <span class="card-tag">离线分享</span>
+              <h3>好配方，发张图就能分享</h3>
+              <p>单条曲线、自动手冲或多曲线组合，直接生成 A1 黑白二维码卡片。朋友扫码或相册选图就能导入，纯本地解析不经过服务器。</p>
+            </div>
+
+            <div class="widget-a1-wrap" aria-hidden="true">
+              <div class="a1-card">
+                <div class="a1-header">
+                  <span class="a1-title">浅烘花香 · 变流渐降</span>
+                  <span class="a1-spec">93°C · 38g</span>
+                </div>
+                <div class="a1-body">
+                  <div class="a1-curve-col">
+                    <div class="a1-meta-row">
+                      <span>流量 4 段</span>
+                      <span>上限 100 mL</span>
+                    </div>
+                    <svg class="a1-svg" viewBox="0 0 186 76" focusable="false">
+                      <line x1="8" y1="64" x2="178" y2="64" stroke="#D5DBE3" stroke-width="1"/>
+                      <line x1="8" y1="20" x2="178" y2="20" stroke="#ECEFF3" stroke-width="1" stroke-dasharray="2 2"/>
+                      <path d="M10 62 L28 24 H68 L108 36 H144 L174 48" fill="none" stroke="#0E1116" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                      <circle cx="28" cy="24" r="2.6" fill="#0E1116"/>
+                      <circle cx="108" cy="36" r="2.6" fill="#0E1116"/>
+                      <circle cx="174" cy="48" r="2.8" fill="#FFFFFF" stroke="#0E1116" stroke-width="2"/>
+                      <text x="10" y="14" fill="#454D59" font-size="9.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">2.8 → 1.6 mL/s</text>
+                    </svg>
+                  </div>
+                  <div class="a1-qr-col">
+                    <svg class="a1-qr" viewBox="0 0 65 65" shape-rendering="crispEdges" focusable="false">
+                      <rect width="65" height="65" fill="#FFFFFF"/>
+                      <!-- Top-left finder -->
+                      <path fill="#0E1116" d="M5,5h20v20H5zM9,9v12h12V9zM12,12h6v6h-6z"/>
+                      <!-- Top-right finder -->
+                      <path fill="#0E1116" d="M40,5h20v20H40zM44,9v12h12V9zM47,12h6v6h-6z"/>
+                      <!-- Bottom-left finder -->
+                      <path fill="#0E1116" d="M5,40h20v20H5zM9,44v12h12V44zM12,47h6v6h-6z"/>
+                      <!-- Data modules -->
+                      <path fill="#0E1116" d="M29,6h4v4h-4zM29,14h4v4h-4zM34,10h3v4h-3zM29,22h4v4h-4zM6,29h4v4H6zM14,29h4v4h-4zM22,29h8v4h-8zM34,29h4v4h-4zM42,29h6v4h-6zM52,29h8v4h-8zM29,36h4v6h-4zM37,36h5v4h-5zM46,36h4v8h-4zM54,37h6v4h-6zM29,46h6v4h-6zM39,44h4v6h-4zM52,45h4v5h-4zM29,54h4v6h-4zM37,54h8v6h-8zM49,53h11v7H49zM53,55v3h3v-3z"/>
+                    </svg>
+                    <span class="a1-qr-caption">A1 配方码</span>
+                  </div>
+                </div>
+              </div>
+              <div class="a1-foot-badge">
+                <span class="dot-live"></span>纯本地离线解析 · 扫码或相册导入
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 3: Porcelain Control & Real Editor Screenshot (3rd data-view-image) -->
+          <article class="card card-span-6 card-control" data-reveal>
+            <div class="card-head">
+              <span class="card-tag">效率体验</span>
+              <h3>常用操作，都在手边</h3>
+              <p>清瓷表盘直接微调目标温，A–D 快捷槽位与「复用上一杯」一键直达。萃取顶栏常驻实时冲煮温，手机横竖屏与平板横屏各有专属布局。</p>
+            </div>
+
+            <ul class="pill-row" aria-label="操控效率亮点">
+              <li>表盘直调温</li>
+              <li>手机横屏紧凑图</li>
+              <li>停水异常补发</li>
+            </ul>
+
+            <figure class="card-shot">
               <a class="shot-link shot-link-crop" href="./assets/screens/originals/editor.png?v=20261121" data-view-image aria-haspopup="dialog" data-image-title="曲线编辑 · 平板界面" data-focus-x="1000" data-focus-y="420">
-                <img src="./assets/screens/editor.png?v=20261121" width="2560" height="1504" alt="模拟演示版曲线编辑页截图，使用模拟数据：三段压力配方、预览参数与更多设置" loading="lazy">
+                <img src="./assets/screens/editor.png?v=20261121" width="2560" height="1504" alt="模拟演示版曲线编辑页截图，使用模拟数据：分段压力参数、目标重量与温度设置" loading="lazy">
+                <span class="shot-pill" aria-hidden="true">点击放大查看曲线编辑 ↗</span>
               </a>
             </figure>
           </article>
 
-          <article class="card card-compare" data-reveal>
-            <div class="card-copy">
-              <p class="card-kicker">COMPARE</p>
-              <h3>两杯放在一起看。</h3>
-              <p>同一张图，一次看一个指标。压力、注水、秤重或温度，连时长和结束时的秤读数一起看。</p>
-              <a class="text-link" href="#compare">打开对照示例 <span aria-hidden="true">→</span></a>
+          <!-- Card 4: Thermal Receipt Shot Print -->
+          <article class="card card-span-6 card-receipt" data-reveal>
+            <div class="card-head">
+              <span class="card-tag card-tag-warm">吧台彩蛋</span>
+              <h3>好喝的一杯，印张小票留念</h3>
+              <p>连接蓝牙热敏打印机，把当杯曲线、时长、液重与豆子信息印成一张小票。贴进风味手账，或者随杯递给朋友。</p>
             </div>
-            <div class="mini-figures" aria-hidden="true">
-              <div><span>A</span><strong>32.1 s</strong><small>22.40 g</small></div>
-              <div><span>B</span><strong>32.8 s</strong><small>21.90 g</small></div>
+
+            <div class="receipt-mat" aria-hidden="true">
+              <div class="receipt-slot"></div>
+              <div class="receipt-sheet">
+                <div class="receipt-body">
+                  <div class="receipt-top">
+                    <strong>OPENHOYI · 出杯小票</strong>
+                    <span>58MM 热敏</span>
+                  </div>
+                  <p class="receipt-main-spec">Espresso 浅烘 · 29s · 93°C · 45.0g</p>
+                  <p class="receipt-sub-spec">水洗耶加雪菲 · 变压四段渐降</p>
+                  <div class="receipt-kv">
+                    <span>粉量 18.0g</span>
+                    <span>粉液比 1:2.5</span>
+                    <span>峰值 9.0bar</span>
+                  </div>
+                  <svg class="receipt-svg" viewBox="0 0 300 72" focusable="false">
+                    <line x1="6" y1="60" x2="294" y2="60" stroke="#D5DBE4" stroke-width="1"/>
+                    <line x1="6" y1="20" x2="294" y2="20" stroke="#ECEFF3" stroke-width="1" stroke-dasharray="3 3"/>
+                    <!-- Pressure solid curve -->
+                    <path d="M8 58 C24 57 36 48 52 30 S84 18 112 18 168 22 206 27 264 33 290 35" fill="none" stroke="#0E1116" stroke-width="2" stroke-linecap="round"/>
+                    <!-- Yield dashed curve -->
+                    <path d="M8 58 C48 57 96 50 148 39 S238 22 290 14" fill="none" stroke="#176BD1" stroke-width="1.7" stroke-dasharray="4 3" stroke-linecap="round"/>
+                    <text x="10" y="14" fill="#5E6775" font-size="9.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">9.0 bar 峰值</text>
+                    <text x="290" y="12" text-anchor="end" fill="#176BD1" font-size="9.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">45.0 g</text>
+                  </svg>
+                  <div class="receipt-foot">
+                    <span>柑橘 · 茉莉尾韵</span>
+                    <span>蓝牙直印</span>
+                  </div>
+                </div>
+                <svg class="receipt-teeth" viewBox="0 0 320 10" preserveAspectRatio="none" focusable="false">
+                  <path d="M0,0 L8,9 L16,0 L24,9 L32,0 L40,9 L48,0 L56,9 L64,0 L72,9 L80,0 L88,9 L96,0 L104,9 L112,0 L120,9 L128,0 L136,9 L144,0 L152,9 L160,0 L168,9 L176,0 L184,9 L192,0 L200,9 L208,0 L216,9 L224,0 L232,9 L240,0 L248,9 L256,0 L264,9 L272,0 L280,9 L288,0 L296,9 L304,0 L312,9 L320,0 Z" fill="#FFFFFF"/>
+                </svg>
+              </div>
             </div>
-            <svg class="mini-chart" viewBox="0 0 360 160" aria-hidden="true" focusable="false">
-              <g class="mini-grid">
-                <line x1="28" y1="22" x2="344" y2="22"/><line x1="28" y1="62" x2="344" y2="62"/><line x1="28" y1="102" x2="344" y2="102"/><line x1="28" y1="142" x2="344" y2="142"/>
-                <line x1="28" y1="22" x2="28" y2="142"/><line x1="107" y1="22" x2="107" y2="142"/><line x1="186" y1="22" x2="186" y2="142"/><line x1="265" y1="22" x2="265" y2="142"/><line x1="344" y1="22" x2="344" y2="142"/>
-              </g>
-              <path d="M28 142 C42 140 54 129 66 117 S90 96 104 91 132 88 146 88 177 88 190 90 222 94 236 95 272 97 288 98 326 99 344 99" fill="none" stroke="#e0a267" stroke-width="2.4" stroke-linecap="round"/>
-              <path d="M28 142 C48 139 60 132 74 122 S98 103 112 99 140 97 154 98 184 100 198 102 230 106 244 107 280 109 296 110 332 112 344 113" fill="none" stroke="#87a98e" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="6 5"/>
-              <circle cx="344" cy="99" r="3.4" fill="#e0a267"/>
-              <circle cx="344" cy="113" r="3.4" fill="#87a98e"/>
-            </svg>
           </article>
 
-          <article class="card card-connect" data-reveal>
-            <p class="card-kicker">CONNECT</p>
-            <h3>机器和秤，分开连。</h3>
-            <p>咖啡机和秤分开连接、分开显示状态，密码按设备记住。App 在前台时会尝试重连；手动断开后，这一次不再自动连。秤晚一点开机，也会继续找上次的设备。</p>
-            <ul class="status-list">
-              <li><span>咖啡机</span><span class="status"><i aria-hidden="true"></i>已连接</span></li>
-              <li><span>电子秤</span><span class="status"><i aria-hidden="true"></i>已连接</span></li>
-              <li><span>自动重连</span><span class="status status-quiet">仅前台尝试</span></li>
+          <!-- Card 5: 4 Themes & Custom Local Photo Wallpaper -->
+          <article class="card card-span-7 card-themes" data-reveal>
+            <div class="card-head">
+              <span class="card-tag">优雅界面</span>
+              <h3>4 套主题，也支持你的照片壁纸</h3>
+              <p>经典绿、海盐蓝、咖啡棕、石墨灰随心切换，支持深浅模式与自定义本地照片背景。可调遮罩明暗，导航与卡片自动半透明透图，照片不离本机。</p>
+            </div>
+
+            <div class="widget-themes" aria-hidden="true">
+              <ul class="swatch-list">
+                <li>
+                  <span class="swatch-dot" style="background:#1D7A5F"></span>
+                  <div><strong>经典绿</strong><code>#1D7A5F</code></div>
+                </li>
+                <li>
+                  <span class="swatch-dot is-selected" style="background:#176BD1"></span>
+                  <div><strong>海盐蓝</strong><code>#176BD1</code></div>
+                </li>
+                <li>
+                  <span class="swatch-dot" style="background:#8A5A3B"></span>
+                  <div><strong>咖啡棕</strong><code>#8A5A3B</code></div>
+                </li>
+                <li>
+                  <span class="swatch-dot" style="background:#374151"></span>
+                  <div><strong>石墨灰</strong><code>#374151</code></div>
+                </li>
+              </ul>
+
+              <div class="wallpaper-stage">
+                <svg class="wallpaper-art" viewBox="0 0 520 128" preserveAspectRatio="xMidYMid slice" focusable="false">
+                  <rect width="520" height="128" fill="#E3ECF7"/>
+                  <ellipse cx="390" cy="24" rx="170" ry="72" fill="#F4DFC8" opacity="0.78"/>
+                  <circle cx="412" cy="36" r="42" fill="#F0BE8E" opacity="0.55"/>
+                  <circle cx="114" cy="30" r="44" fill="#B5D0F2" opacity="0.52"/>
+                  <path d="M0 96 C95 60 175 74 268 92 C352 108 432 66 520 80 L520 128 L0 128 Z" fill="#8BA6B8" opacity="0.38"/>
+                  <path d="M0 112 C130 86 240 116 360 92 C430 80 478 90 520 100 L520 128 L0 128 Z" fill="#587488" opacity="0.32"/>
+                </svg>
+                <div class="wallpaper-ui">
+                  <div class="wp-rail">
+                    <span class="wp-dot is-on"></span>
+                    <span class="wp-dot"></span>
+                    <span class="wp-dot"></span>
+                  </div>
+                  <div class="wp-cards">
+                    <div class="wp-float-card">
+                      <span class="wp-kicker">冲煮锅炉</span>
+                      <strong>93.0°C</strong>
+                    </div>
+                    <div class="wp-float-card">
+                      <span class="wp-kicker">本地照片氛围底</span>
+                      <strong>半透明浮卡自适应</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 6: Daily Polish & Hardware Care -->
+          <article class="card card-span-5 card-daily" data-reveal>
+            <div class="card-head">
+              <span class="card-tag">日常细节</span>
+              <h3>连接、休眠和更新，也顺手做好了</h3>
+              <p>机器与 5 品牌电子秤独立连接（支持电量显示、秤晚开机自动寻回），自带 3 步连接向导、逐日休眠计划，以及显示 MB 速度与剩余时间的应用内直更。</p>
+            </div>
+
+            <ul class="daily-status" aria-hidden="true">
+              <li>
+                <span class="daily-label"><i class="dot-live"></i>咖啡机待机</span>
+                <span class="daily-val">密码按台记住 · 前台重连</span>
+              </li>
+              <li>
+                <span class="daily-label"><i class="dot-live"></i>电子秤电量 86%</span>
+                <span class="daily-val">5 品牌 · 晚开机自动寻回</span>
+              </li>
+              <li>
+                <span class="daily-label"><i class="dot-accent"></i>每日休眠计划</span>
+                <span class="daily-val">07:30 唤醒 · 逐日可调</span>
+              </li>
+              <li>
+                <span class="daily-label"><i class="dot-accent"></i>应用内测速直更</span>
+                <span class="daily-val daily-val-em">APK 瘦身 38.7%</span>
+              </li>
             </ul>
-          </article>
-
-          <article class="card card-scales" data-reveal>
-            <p class="card-kicker">SCALES</p>
-            <h3>几款常见电子秤。</h3>
-            <p>只支持指定型号和协议，不是整个品牌。去皮、电量和自动动作看型号。</p>
-            <p class="brand-row"><span>BOOKOO</span><span>Felicita</span><span>TIMEMORE</span><span>Acaia</span><span>DiFluid</span></p>
-            <a class="text-link" href="#compatibility">查看兼容列表 <span aria-hidden="true">→</span></a>
-          </article>
-
-          <article class="card card-records" data-reveal>
-            <p class="card-kicker">RECORDS</p>
-            <h3>把这一杯记下来。</h3>
-            <p>豆子、粉量、研磨、品尝笔记、下次怎么改，都可以记。近期采样和长期复盘分开存。</p>
-            <dl class="stat-pair">
-              <div><dt>近期历史</dt><dd><strong>30</strong> 天</dd></div>
-              <div><dt>最多保留</dt><dd><strong>500</strong> 条</dd></div>
-            </dl>
           </article>
         </div>
       </div>
     </section>
 
-    <section class="section section-oat" id="curves" aria-labelledby="curves-title">
+    <section class="section section-surface" id="curves" aria-labelledby="curves-title">
       <div class="wrap">
         <header class="section-head" data-reveal>
-          <div class="section-head-title">
-            <p class="eyebrow">02 / 曲线</p>
-            <h2 id="curves-title">不用从零写曲线。</h2>
-          </div>
-          <p class="section-lede">100 条工厂曲线，挑一条顺手的，改温度、压力、水量和目标重量。也可以把官方 App 里的参数截图带过来，核对后再保存。</p>
+          <h2 id="curves-title">改曲线顺手，搬旧配方也轻松</h2>
+          <p class="section-lede">内置 100 条工厂曲线，挑条顺手的微调就行；官方 App 里用惯的配方，也能截图转进来。</p>
         </header>
 
         <div class="curves-grid">
@@ -197,46 +413,51 @@
                 <img src="./assets/screens/editor.png?v=20261121" width="2560" height="1504" alt="模拟演示版曲线编辑页截图，使用模拟数据：三段压力配方、预览参数与更多设置" loading="lazy">
               </a>
             </div>
-            <figcaption>曲线编辑页 · 模拟数据 · 点击查看完整截图</figcaption>
+            <figcaption>曲线编辑 · 模拟数据 · 点击看原图</figcaption>
           </figure>
 
           <ol class="step-list">
             <li data-reveal>
-              <span class="step-index" aria-hidden="true">01</span>
-              <div><h3>挑一条现成的</h3><p>100 条工厂曲线、5 个首页快捷槽位；上一杯用过的曲线也能再选。按最近使用或常用找。</p></div>
+              <span class="step-badge" aria-hidden="true">1</span>
+              <div>
+                <h3>现成起步</h3>
+                <p>100 条工厂曲线按最近／常用筛选，A–D 四槽位与「复用上一杯」随点随用。</p>
+              </div>
             </li>
             <li data-reveal>
-              <span class="step-index" aria-hidden="true">02</span>
-              <div><h3>按豆子改参数</h3><p>本机压力／流量配方可以改首段模式、各段参数、目标重量、温度和控制逻辑。后续段跟随全局模式，不能任意逐段混搭。</p></div>
+              <span class="step-badge" aria-hidden="true">2</span>
+              <div>
+                <h3>清晰调参</h3>
+                <p>本机压力／流量配方可调首段模式、各段目标、温度与液重；后续段遵循全局模式，结构明了不易误配。</p>
+              </div>
             </li>
             <li data-reveal>
-              <span class="step-index" aria-hidden="true">03</span>
-              <div><h3>存下来，方便下次</h3><p>保存为本机配方，复制文本或用 JSON 分享。导入时先看参数再保存；能不能执行，还要看模式、校验和设备状态。</p></div>
+              <span class="step-badge" aria-hidden="true">3</span>
+              <div>
+                <h3>分享与迁移</h3>
+                <p>支持文本、JSON 与二维码卡片流转，外部导入先完整预览参数再保存；旧版曲线库导入仍为只读参考。</p>
+              </div>
             </li>
           </ol>
         </div>
 
-        <div class="curves-note" data-reveal>
-          <p><strong>官方 App 里的曲线？</strong> 可以用截图和对应版本的提示词，让 AI 转成 OpenHOYI JSON，再逐项核对。它不是官方导出，AI 也可能看错。</p>
-          <a class="text-link" href="./import-official-curves.html">查看导入指南 <span aria-hidden="true">→</span></a>
+        <div class="curves-migration" data-reveal>
+          <p><strong>想带走官方 App 里的常用曲线？</strong> 配合同版本提示词截图转 JSON，逐项核对数值与单位即可导入（非官方导出，AI 可能看错）。</p>
+          <a class="text-link" href="./import-official-curves.html">查看迁移指南 <span aria-hidden="true">→</span></a>
         </div>
-        <p class="adjacent"><span aria-hidden="true">注</span> 旧版曲线库导入仍为只读，不能直接启动；也不是所有导入文件都能执行。</p>
       </div>
     </section>
 
-    <section class="section section-mist" id="compare" aria-labelledby="compare-title">
+    <section class="section section-canvas" id="compare" aria-labelledby="compare-title">
       <div class="wrap">
         <header class="section-head" data-reveal>
-          <div class="section-head-title">
-            <p class="eyebrow">03 / 对照</p>
-            <h2 id="compare-title">把两杯叠在一起看。</h2>
-          </div>
-          <p class="section-lede">选 A、B 两杯，一次只看一个指标：压力、注水、秤重或温度。曲线看完，再决定下一杯改哪里。</p>
+          <h2 id="compare-title">两杯叠着看，差在哪一眼明白</h2>
+          <p class="section-lede">选 A、B 两杯，压力、注水、秤重、温度随切随看。固定时间窗不压扁曲线，先看清过程再调研磨。</p>
         </header>
 
         <div class="compare-demo" data-compare data-active="pressure" data-reveal>
           <div class="compare-top">
-            <div class="metric-switch" role="group" aria-label="切换对照指标">
+            <div class="metric-switch liquid-glass" role="group" aria-label="切换对照指标">
               <button type="button" data-metric="pressure" aria-pressed="true" hidden><span class="tab-dot" aria-hidden="true"></span>压力</button>
               <button type="button" data-metric="water" aria-pressed="false" hidden><span class="tab-dot" aria-hidden="true"></span>累计注水</button>
               <button type="button" data-metric="weight" aria-pressed="false" hidden><span class="tab-dot" aria-hidden="true"></span>秤重</button>
@@ -248,84 +469,86 @@
             </div>
           </div>
           <noscript><p class="demo-noscript">脚本未启用时，图表固定显示压力示意曲线，四项指标切换不可用。</p></noscript>
-                      <div class="chart-stack">
+
+          <div class="chart-stack">
             <svg class="demo-chart demo-chart-desktop" viewBox="0 0 720 266" role="img" aria-labelledby="compare-chart-title compare-chart-desc">
               <title id="compare-chart-title">两杯萃取的示例曲线对照</title>
               <desc id="compare-chart-desc">A、B 两杯在同一指标下的示例曲线；A 为实线，B 为虚线，可切换压力、累计水量、秤重和温度四项指标。</desc>
               <g class="chart-grid"><line x1="48" y1="26.0" x2="704" y2="26.0"/><line x1="48" y1="75.5" x2="704" y2="75.5"/><line x1="48" y1="125.0" x2="704" y2="125.0"/><line x1="48" y1="174.5" x2="704" y2="174.5"/><line x1="48" y1="224.0" x2="704" y2="224.0"/><line x1="48.0" y1="26" x2="48.0" y2="224"/><line x1="212.0" y1="26" x2="212.0" y2="224"/><line x1="376.0" y1="26" x2="376.0" y2="224"/><line x1="540.0" y1="26" x2="540.0" y2="224"/><line x1="704.0" y1="26" x2="704.0" y2="224"/></g>
-        <g data-metric-group="pressure">
-          <text class="chart-unit" x="48" y="13">压力 · bar</text>
-          <text class="chart-tick" x="39" y="228.0" text-anchor="end">0</text><text class="chart-tick" x="39" y="178.5" text-anchor="end">2.5</text><text class="chart-tick" x="39" y="129.0" text-anchor="end">5</text><text class="chart-tick" x="39" y="79.5" text-anchor="end">7.5</text><text class="chart-tick" x="39" y="30.0" text-anchor="end">10</text>
-          <path class="chart-line chart-line-a" d="M48.0,224.0 C52.1,223.7 64.4,223.0 72.6,222.0 C80.8,221.0 89.0,220.0 97.2,218.1 C105.4,216.1 113.6,213.8 121.8,210.1 C130.0,206.5 138.2,201.2 146.4,196.3 C154.6,191.3 162.8,186.1 171.0,180.4 C179.2,174.8 187.4,168.6 195.6,162.6 C203.8,156.7 212.0,150.7 220.2,144.8 C228.4,138.9 236.6,132.6 244.8,127.0 C253.0,121.4 261.2,116.1 269.4,111.1 C277.6,106.2 285.8,101.2 294.0,97.3 C302.2,93.3 310.4,90.3 318.6,87.4 C326.8,84.4 335.0,81.8 343.2,79.5 C351.4,77.2 359.6,75.0 367.8,73.5 C376.0,72.0 384.2,71.4 392.4,70.5 C400.6,69.7 408.8,69.1 417.0,68.6 C425.2,68.1 433.4,67.7 441.6,67.6 C449.8,67.4 458.0,67.4 466.2,67.6 C474.4,67.7 482.6,68.2 490.8,68.6 C499.0,68.9 507.2,69.2 515.4,69.6 C523.6,69.9 531.8,70.2 540.0,70.5 C548.2,70.9 558.0,71.2 564.6,71.5 C571.2,71.9 576.9,72.4 579.4,72.5" fill="none" stroke="#176BD1" stroke-width="2.2" stroke-linecap="round"/>
-          <path class="chart-line chart-line-b" d="M48.0,224.0 C52.1,223.3 64.4,221.7 72.6,220.0 C80.8,218.4 89.0,216.7 97.2,214.1 C105.4,211.5 113.6,208.5 121.8,204.2 C130.0,199.9 138.2,194.0 146.4,188.4 C154.6,182.8 162.8,176.5 171.0,170.5 C179.2,164.6 187.4,158.7 195.6,152.7 C203.8,146.8 212.0,140.5 220.2,134.9 C228.4,129.3 236.6,124.0 244.8,119.1 C253.0,114.1 261.2,109.5 269.4,105.2 C277.6,100.9 285.8,96.6 294.0,93.3 C302.2,90.0 310.4,87.7 318.6,85.4 C326.8,83.1 335.0,81.1 343.2,79.5 C351.4,77.8 359.6,76.5 367.8,75.5 C376.0,74.5 384.2,74.0 392.4,73.5 C400.6,73.0 408.8,72.5 417.0,72.5 C425.2,72.5 433.4,73.2 441.6,73.5 C449.8,73.9 458.0,74.2 466.2,74.5 C474.4,74.8 482.6,75.2 490.8,75.5 C499.0,75.8 507.2,76.2 515.4,76.5 C523.6,76.8 531.8,77.1 540.0,77.5 C548.2,77.8 558.0,78.1 564.6,78.5 C571.2,78.8 576.9,79.3 579.4,79.5" fill="none" stroke="#176BD1" stroke-width="2.0" stroke-dasharray="6 4" stroke-linecap="round"/>
-          <circle cx="579.4" cy="72.5" r="3.2" fill="#176BD1"/>
-          <circle cx="579.4" cy="79.5" r="3.2" fill="#176BD1"/>
-        </g>
-        <g data-metric-group="water">
-          <text class="chart-unit" x="48" y="13">累计注水 · mL</text>
-          <text class="chart-tick" x="39" y="228.0" text-anchor="end">0</text><text class="chart-tick" x="39" y="178.5" text-anchor="end">20</text><text class="chart-tick" x="39" y="129.0" text-anchor="end">40</text><text class="chart-tick" x="39" y="79.5" text-anchor="end">60</text><text class="chart-tick" x="39" y="30.0" text-anchor="end">80</text>
-          <path class="chart-line chart-line-a" d="M48.0,224.0 C52.1,223.5 64.4,222.2 72.6,221.0 C80.8,219.9 89.0,218.5 97.2,217.1 C105.4,215.7 113.6,214.3 121.8,212.6 C130.0,211.0 138.2,209.1 146.4,207.2 C154.6,205.3 162.8,203.3 171.0,201.2 C179.2,199.2 187.4,197.0 195.6,194.8 C203.8,192.6 212.0,190.3 220.2,187.9 C228.4,185.5 236.6,182.9 244.8,180.4 C253.0,178.0 261.2,175.5 269.4,173.0 C277.6,170.5 285.8,168.0 294.0,165.6 C302.2,163.2 310.4,161.0 318.6,158.7 C326.8,156.4 335.0,154.0 343.2,151.7 C351.4,149.5 359.6,147.4 367.8,145.3 C376.0,143.2 384.2,140.9 392.4,138.9 C400.6,136.8 408.8,134.8 417.0,132.9 C425.2,131.0 433.4,129.2 441.6,127.5 C449.8,125.7 458.0,124.1 466.2,122.5 C474.4,121.0 482.6,119.4 490.8,118.1 C499.0,116.8 507.2,115.5 515.4,114.6 C523.6,113.7 531.8,113.0 540.0,112.6 C548.2,112.2 558.0,112.2 564.6,112.1 C571.2,112.0 576.9,112.1 579.4,112.1" fill="none" stroke="#C05A13" stroke-width="2.2" stroke-linecap="round"/>
-          <path class="chart-line chart-line-b" d="M48.0,224.0 C52.1,223.6 64.4,222.5 72.6,221.5 C80.8,220.5 89.0,219.3 97.2,218.1 C105.4,216.8 113.6,215.6 121.8,214.1 C130.0,212.6 138.2,210.9 146.4,209.2 C154.6,207.4 162.8,205.6 171.0,203.7 C179.2,201.8 187.4,199.8 195.6,197.8 C203.8,195.7 212.0,193.6 220.2,191.3 C228.4,189.1 236.6,186.7 244.8,184.4 C253.0,182.1 261.2,179.8 269.4,177.5 C277.6,175.2 285.8,172.8 294.0,170.5 C302.2,168.3 310.4,166.2 318.6,164.1 C326.8,162.0 335.0,159.7 343.2,157.7 C351.4,155.6 359.6,153.6 367.8,151.7 C376.0,149.8 384.2,148.0 392.4,146.3 C400.6,144.6 408.8,142.9 417.0,141.3 C425.2,139.8 433.4,138.3 441.6,136.9 C449.8,135.5 458.0,134.2 466.2,132.9 C474.4,131.7 482.6,130.5 490.8,129.5 C499.0,128.4 507.2,127.3 515.4,126.5 C523.6,125.7 531.8,125.0 540.0,124.5 C548.2,124.0 558.0,123.8 564.6,123.5 C571.2,123.3 576.9,123.1 579.4,123.0" fill="none" stroke="#C05A13" stroke-width="2.0" stroke-dasharray="6 4" stroke-linecap="round"/>
-          <circle cx="579.4" cy="112.1" r="3.2" fill="#C05A13"/>
-          <circle cx="579.4" cy="123.0" r="3.2" fill="#C05A13"/>
-        </g>
-        <g data-metric-group="weight">
-          <text class="chart-unit" x="48" y="13">秤重 · g</text>
-          <text class="chart-tick" x="39" y="228.0" text-anchor="end">0</text><text class="chart-tick" x="39" y="178.5" text-anchor="end">7.5</text><text class="chart-tick" x="39" y="129.0" text-anchor="end">15</text><text class="chart-tick" x="39" y="79.5" text-anchor="end">22.5</text><text class="chart-tick" x="39" y="30.0" text-anchor="end">30</text>
-          <path class="chart-line chart-line-a" d="M48.0,224.0 C52.1,223.6 64.4,222.5 72.6,221.4 C80.8,220.3 89.0,218.9 97.2,217.4 C105.4,215.9 113.6,214.1 121.8,212.1 C130.0,210.1 138.2,207.8 146.4,205.5 C154.6,203.2 162.8,200.8 171.0,198.3 C179.2,195.7 187.4,193.1 195.6,190.3 C203.8,187.6 212.0,184.7 220.2,181.8 C228.4,178.8 236.6,175.7 244.8,172.5 C253.0,169.3 261.2,165.9 269.4,162.6 C277.6,159.3 285.8,156.1 294.0,152.7 C302.2,149.3 310.4,145.7 318.6,142.2 C326.8,138.6 335.0,135.1 343.2,131.6 C351.4,128.1 359.6,124.4 367.8,121.0 C376.0,117.6 384.2,114.3 392.4,111.1 C400.6,107.9 408.8,104.8 417.0,101.9 C425.2,99.0 433.4,96.5 441.6,94.0 C449.8,91.5 458.0,88.8 466.2,86.7 C474.4,84.6 482.6,82.9 490.8,81.4 C499.0,80.0 507.2,79.0 515.4,78.1 C523.6,77.3 531.8,76.8 540.0,76.5 C548.2,76.2 558.0,76.2 564.6,76.2 C571.2,76.1 576.9,76.2 579.4,76.2" fill="none" stroke="#168A55" stroke-width="2.2" stroke-linecap="round"/>
-          <path class="chart-line chart-line-b" d="M48.0,224.0 C52.1,223.7 64.4,222.9 72.6,222.0 C80.8,221.1 89.0,220.0 97.2,218.7 C105.4,217.4 113.6,215.8 121.8,214.1 C130.0,212.4 138.2,210.7 146.4,208.8 C154.6,206.9 162.8,205.0 171.0,202.9 C179.2,200.8 187.4,198.6 195.6,196.3 C203.8,194.0 212.0,191.6 220.2,189.0 C228.4,186.5 236.6,183.8 244.8,181.1 C253.0,178.3 261.2,175.5 269.4,172.5 C277.6,169.5 285.8,166.4 294.0,163.3 C302.2,160.2 310.4,157.1 318.6,154.0 C326.8,151.0 335.0,147.9 343.2,144.8 C351.4,141.7 359.6,138.5 367.8,135.6 C376.0,132.6 384.2,129.8 392.4,127.0 C400.6,124.1 408.8,121.2 417.0,118.4 C425.2,115.7 433.4,113.0 441.6,110.5 C449.8,107.9 458.0,105.4 466.2,103.2 C474.4,101.0 482.6,99.2 490.8,97.3 C499.0,95.4 507.2,93.6 515.4,92.0 C523.6,90.4 531.8,88.7 540.0,87.4 C548.2,86.1 558.0,84.9 564.6,84.1 C571.2,83.3 576.9,83.0 579.4,82.8" fill="none" stroke="#168A55" stroke-width="2.0" stroke-dasharray="6 4" stroke-linecap="round"/>
-          <circle cx="579.4" cy="76.2" r="3.2" fill="#168A55"/>
-          <circle cx="579.4" cy="82.8" r="3.2" fill="#168A55"/>
-        </g>
-        <g data-metric-group="temperature">
-          <text class="chart-unit" x="48" y="13">温度 · °C</text>
-          <text class="chart-tick" x="39" y="228.0" text-anchor="end">90</text><text class="chart-tick" x="39" y="178.5" text-anchor="end">91.5</text><text class="chart-tick" x="39" y="129.0" text-anchor="end">93</text><text class="chart-tick" x="39" y="79.5" text-anchor="end">94.5</text><text class="chart-tick" x="39" y="30.0" text-anchor="end">96</text>
-          <path class="chart-line chart-line-a" d="M48.0,128.3 C52.1,128.8 64.4,131.6 72.6,131.6 C80.8,131.6 89.0,129.4 97.2,128.3 C105.4,127.2 113.6,125.5 121.8,125.0 C130.0,124.5 138.2,125.5 146.4,125.0 C154.6,124.5 162.8,122.3 171.0,121.7 C179.2,121.2 187.4,121.2 195.6,121.7 C203.8,122.3 212.0,124.5 220.2,125.0 C228.4,125.5 236.6,125.5 244.8,125.0 C253.0,124.5 261.2,121.7 269.4,121.7 C277.6,121.7 285.8,124.5 294.0,125.0 C302.2,125.5 310.4,124.5 318.6,125.0 C326.8,125.5 335.0,128.3 343.2,128.3 C351.4,128.3 359.6,126.1 367.8,125.0 C376.0,123.9 384.2,121.7 392.4,121.7 C400.6,121.7 408.8,124.5 417.0,125.0 C425.2,125.5 433.4,124.5 441.6,125.0 C449.8,125.5 458.0,127.7 466.2,128.3 C474.4,128.8 482.6,128.8 490.8,128.3 C499.0,127.7 507.2,125.5 515.4,125.0 C523.6,124.5 531.8,125.0 540.0,125.0 C548.2,125.0 558.0,125.0 564.6,125.0 C571.2,125.0 576.9,125.0 579.4,125.0" fill="none" stroke="#654ACC" stroke-width="2.2" stroke-linecap="round"/>
-          <path class="chart-line chart-line-b" d="M48.0,138.2 C52.1,138.2 64.4,138.8 72.6,138.2 C80.8,137.7 89.0,135.4 97.2,134.9 C105.4,134.3 113.6,135.4 121.8,134.9 C130.0,134.3 138.2,132.2 146.4,131.6 C154.6,131.1 162.8,132.2 171.0,131.6 C179.2,131.1 187.4,128.8 195.6,128.3 C203.8,127.7 212.0,128.3 220.2,128.3 C228.4,128.3 236.6,128.8 244.8,128.3 C253.0,127.7 261.2,125.5 269.4,125.0 C277.6,124.5 285.8,125.0 294.0,125.0 C302.2,125.0 310.4,124.5 318.6,125.0 C326.8,125.5 335.0,127.7 343.2,128.3 C351.4,128.8 359.6,128.3 367.8,128.3 C376.0,128.3 384.2,127.7 392.4,128.3 C400.6,128.8 408.8,131.1 417.0,131.6 C425.2,132.2 433.4,131.6 441.6,131.6 C449.8,131.6 458.0,131.1 466.2,131.6 C474.4,132.2 482.6,134.3 490.8,134.9 C499.0,135.4 507.2,134.9 515.4,134.9 C523.6,134.9 531.8,134.9 540.0,134.9 C548.2,134.9 558.0,134.9 564.6,134.9 C571.2,134.9 576.9,134.9 579.4,134.9" fill="none" stroke="#654ACC" stroke-width="2.0" stroke-dasharray="6 4" stroke-linecap="round"/>
-          <circle cx="579.4" cy="125.0" r="3.2" fill="#654ACC"/>
-          <circle cx="579.4" cy="134.9" r="3.2" fill="#654ACC"/>
-        </g>
+              <g data-metric-group="pressure">
+                <text class="chart-unit" x="48" y="13">压力 · bar</text>
+                <text class="chart-tick" x="39" y="228.0" text-anchor="end">0</text><text class="chart-tick" x="39" y="178.5" text-anchor="end">2.5</text><text class="chart-tick" x="39" y="129.0" text-anchor="end">5</text><text class="chart-tick" x="39" y="79.5" text-anchor="end">7.5</text><text class="chart-tick" x="39" y="30.0" text-anchor="end">10</text>
+                <path class="chart-line chart-line-a" d="M48.0,224.0 C52.1,223.7 64.4,223.0 72.6,222.0 C80.8,221.0 89.0,220.0 97.2,218.1 C105.4,216.1 113.6,213.8 121.8,210.1 C130.0,206.5 138.2,201.2 146.4,196.3 C154.6,191.3 162.8,186.1 171.0,180.4 C179.2,174.8 187.4,168.6 195.6,162.6 C203.8,156.7 212.0,150.7 220.2,144.8 C228.4,138.9 236.6,132.6 244.8,127.0 C253.0,121.4 261.2,116.1 269.4,111.1 C277.6,106.2 285.8,101.2 294.0,97.3 C302.2,93.3 310.4,90.3 318.6,87.4 C326.8,84.4 335.0,81.8 343.2,79.5 C351.4,77.2 359.6,75.0 367.8,73.5 C376.0,72.0 384.2,71.4 392.4,70.5 C400.6,69.7 408.8,69.1 417.0,68.6 C425.2,68.1 433.4,67.7 441.6,67.6 C449.8,67.4 458.0,67.4 466.2,67.6 C474.4,67.7 482.6,68.2 490.8,68.6 C499.0,68.9 507.2,69.2 515.4,69.6 C523.6,69.9 531.8,70.2 540.0,70.5 C548.2,70.9 558.0,71.2 564.6,71.5 C571.2,71.9 576.9,72.4 579.4,72.5" fill="none" stroke="#176BD1" stroke-width="2.2" stroke-linecap="round"/>
+                <path class="chart-line chart-line-b" d="M48.0,224.0 C52.1,223.3 64.4,221.7 72.6,220.0 C80.8,218.4 89.0,216.7 97.2,214.1 C105.4,211.5 113.6,208.5 121.8,204.2 C130.0,199.9 138.2,194.0 146.4,188.4 C154.6,182.8 162.8,176.5 171.0,170.5 C179.2,164.6 187.4,158.7 195.6,152.7 C203.8,146.8 212.0,140.5 220.2,134.9 C228.4,129.3 236.6,124.0 244.8,119.1 C253.0,114.1 261.2,109.5 269.4,105.2 C277.6,100.9 285.8,96.6 294.0,93.3 C302.2,90.0 310.4,87.7 318.6,85.4 C326.8,83.1 335.0,81.1 343.2,79.5 C351.4,77.8 359.6,76.5 367.8,75.5 C376.0,74.5 384.2,74.0 392.4,73.5 C400.6,73.0 408.8,72.5 417.0,72.5 C425.2,72.5 433.4,73.2 441.6,73.5 C449.8,73.9 458.0,74.2 466.2,74.5 C474.4,74.8 482.6,75.2 490.8,75.5 C499.0,75.8 507.2,76.2 515.4,76.5 C523.6,76.8 531.8,77.1 540.0,77.5 C548.2,77.8 558.0,78.1 564.6,78.5 C571.2,78.8 576.9,79.3 579.4,79.5" fill="none" stroke="#176BD1" stroke-width="2.0" stroke-dasharray="6 4" stroke-linecap="round"/>
+                <circle cx="579.4" cy="72.5" r="3.2" fill="#176BD1"/>
+                <circle cx="579.4" cy="79.5" r="3.2" fill="#176BD1"/>
+              </g>
+              <g data-metric-group="water">
+                <text class="chart-unit" x="48" y="13">累计注水 · mL</text>
+                <text class="chart-tick" x="39" y="228.0" text-anchor="end">0</text><text class="chart-tick" x="39" y="178.5" text-anchor="end">20</text><text class="chart-tick" x="39" y="129.0" text-anchor="end">40</text><text class="chart-tick" x="39" y="79.5" text-anchor="end">60</text><text class="chart-tick" x="39" y="30.0" text-anchor="end">80</text>
+                <path class="chart-line chart-line-a" d="M48.0,224.0 C52.1,223.5 64.4,222.2 72.6,221.0 C80.8,219.9 89.0,218.5 97.2,217.1 C105.4,215.7 113.6,214.3 121.8,212.6 C130.0,211.0 138.2,209.1 146.4,207.2 C154.6,205.3 162.8,203.3 171.0,201.2 C179.2,199.2 187.4,197.0 195.6,194.8 C203.8,192.6 212.0,190.3 220.2,187.9 C228.4,185.5 236.6,182.9 244.8,180.4 C253.0,178.0 261.2,175.5 269.4,173.0 C277.6,170.5 285.8,168.0 294.0,165.6 C302.2,163.2 310.4,161.0 318.6,158.7 C326.8,156.4 335.0,154.0 343.2,151.7 C351.4,149.5 359.6,147.4 367.8,145.3 C376.0,143.2 384.2,140.9 392.4,138.9 C400.6,136.8 408.8,134.8 417.0,132.9 C425.2,131.0 433.4,129.2 441.6,127.5 C449.8,125.7 458.0,124.1 466.2,122.5 C474.4,121.0 482.6,119.4 490.8,118.1 C499.0,116.8 507.2,115.5 515.4,114.6 C523.6,113.7 531.8,113.0 540.0,112.6 C548.2,112.2 558.0,112.2 564.6,112.1 C571.2,112.0 576.9,112.1 579.4,112.1" fill="none" stroke="#C05A13" stroke-width="2.2" stroke-linecap="round"/>
+                <path class="chart-line chart-line-b" d="M48.0,224.0 C52.1,223.6 64.4,222.5 72.6,221.5 C80.8,220.5 89.0,219.3 97.2,218.1 C105.4,216.8 113.6,215.6 121.8,214.1 C130.0,212.6 138.2,210.9 146.4,209.2 C154.6,207.4 162.8,205.6 171.0,203.7 C179.2,201.8 187.4,199.8 195.6,197.8 C203.8,195.7 212.0,193.6 220.2,191.3 C228.4,189.1 236.6,186.7 244.8,184.4 C253.0,182.1 261.2,179.8 269.4,177.5 C277.6,175.2 285.8,172.8 294.0,170.5 C302.2,168.3 310.4,166.2 318.6,164.1 C326.8,162.0 335.0,159.7 343.2,157.7 C351.4,155.6 359.6,153.6 367.8,151.7 C376.0,149.8 384.2,148.0 392.4,146.3 C400.6,144.6 408.8,142.9 417.0,141.3 C425.2,139.8 433.4,138.3 441.6,136.9 C449.8,135.5 458.0,134.2 466.2,132.9 C474.4,131.7 482.6,130.5 490.8,129.5 C499.0,128.4 507.2,127.3 515.4,126.5 C523.6,125.7 531.8,125.0 540.0,124.5 C548.2,124.0 558.0,123.8 564.6,123.5 C571.2,123.3 576.9,123.1 579.4,123.0" fill="none" stroke="#C05A13" stroke-width="2.0" stroke-dasharray="6 4" stroke-linecap="round"/>
+                <circle cx="579.4" cy="112.1" r="3.2" fill="#C05A13"/>
+                <circle cx="579.4" cy="123.0" r="3.2" fill="#C05A13"/>
+              </g>
+              <g data-metric-group="weight">
+                <text class="chart-unit" x="48" y="13">秤重 · g</text>
+                <text class="chart-tick" x="39" y="228.0" text-anchor="end">0</text><text class="chart-tick" x="39" y="178.5" text-anchor="end">7.5</text><text class="chart-tick" x="39" y="129.0" text-anchor="end">15</text><text class="chart-tick" x="39" y="79.5" text-anchor="end">22.5</text><text class="chart-tick" x="39" y="30.0" text-anchor="end">30</text>
+                <path class="chart-line chart-line-a" d="M48.0,224.0 C52.1,223.6 64.4,222.5 72.6,221.4 C80.8,220.3 89.0,218.9 97.2,217.4 C105.4,215.9 113.6,214.1 121.8,212.1 C130.0,210.1 138.2,207.8 146.4,205.5 C154.6,203.2 162.8,200.8 171.0,198.3 C179.2,195.7 187.4,193.1 195.6,190.3 C203.8,187.6 212.0,184.7 220.2,181.8 C228.4,178.8 236.6,175.7 244.8,172.5 C253.0,169.3 261.2,165.9 269.4,162.6 C277.6,159.3 285.8,156.1 294.0,152.7 C302.2,149.3 310.4,145.7 318.6,142.2 C326.8,138.6 335.0,135.1 343.2,131.6 C351.4,128.1 359.6,124.4 367.8,121.0 C376.0,117.6 384.2,114.3 392.4,111.1 C400.6,107.9 408.8,104.8 417.0,101.9 C425.2,99.0 433.4,96.5 441.6,94.0 C449.8,91.5 458.0,88.8 466.2,86.7 C474.4,84.6 482.6,82.9 490.8,81.4 C499.0,80.0 507.2,79.0 515.4,78.1 C523.6,77.3 531.8,76.8 540.0,76.5 C548.2,76.2 558.0,76.2 564.6,76.2 C571.2,76.1 576.9,76.2 579.4,76.2" fill="none" stroke="#168A55" stroke-width="2.2" stroke-linecap="round"/>
+                <path class="chart-line chart-line-b" d="M48.0,224.0 C52.1,223.7 64.4,222.9 72.6,222.0 C80.8,221.1 89.0,220.0 97.2,218.7 C105.4,217.4 113.6,215.8 121.8,214.1 C130.0,212.4 138.2,210.7 146.4,208.8 C154.6,206.9 162.8,205.0 171.0,202.9 C179.2,200.8 187.4,198.6 195.6,196.3 C203.8,194.0 212.0,191.6 220.2,189.0 C228.4,186.5 236.6,183.8 244.8,181.1 C253.0,178.3 261.2,175.5 269.4,172.5 C277.6,169.5 285.8,166.4 294.0,163.3 C302.2,160.2 310.4,157.1 318.6,154.0 C326.8,151.0 335.0,147.9 343.2,144.8 C351.4,141.7 359.6,138.5 367.8,135.6 C376.0,132.6 384.2,129.8 392.4,127.0 C400.6,124.1 408.8,121.2 417.0,118.4 C425.2,115.7 433.4,113.0 441.6,110.5 C449.8,107.9 458.0,105.4 466.2,103.2 C474.4,101.0 482.6,99.2 490.8,97.3 C499.0,95.4 507.2,93.6 515.4,92.0 C523.6,90.4 531.8,88.7 540.0,87.4 C548.2,86.1 558.0,84.9 564.6,84.1 C571.2,83.3 576.9,83.0 579.4,82.8" fill="none" stroke="#168A55" stroke-width="2.0" stroke-dasharray="6 4" stroke-linecap="round"/>
+                <circle cx="579.4" cy="76.2" r="3.2" fill="#168A55"/>
+                <circle cx="579.4" cy="82.8" r="3.2" fill="#168A55"/>
+              </g>
+              <g data-metric-group="temperature">
+                <text class="chart-unit" x="48" y="13">温度 · °C</text>
+                <text class="chart-tick" x="39" y="228.0" text-anchor="end">90</text><text class="chart-tick" x="39" y="178.5" text-anchor="end">91.5</text><text class="chart-tick" x="39" y="129.0" text-anchor="end">93</text><text class="chart-tick" x="39" y="79.5" text-anchor="end">94.5</text><text class="chart-tick" x="39" y="30.0" text-anchor="end">96</text>
+                <path class="chart-line chart-line-a" d="M48.0,128.3 C52.1,128.8 64.4,131.6 72.6,131.6 C80.8,131.6 89.0,129.4 97.2,128.3 C105.4,127.2 113.6,125.5 121.8,125.0 C130.0,124.5 138.2,125.5 146.4,125.0 C154.6,124.5 162.8,122.3 171.0,121.7 C179.2,121.2 187.4,121.2 195.6,121.7 C203.8,122.3 212.0,124.5 220.2,125.0 C228.4,125.5 236.6,125.5 244.8,125.0 C253.0,124.5 261.2,121.7 269.4,121.7 C277.6,121.7 285.8,124.5 294.0,125.0 C302.2,125.5 310.4,124.5 318.6,125.0 C326.8,125.5 335.0,128.3 343.2,128.3 C351.4,128.3 359.6,126.1 367.8,125.0 C376.0,123.9 384.2,121.7 392.4,121.7 C400.6,121.7 408.8,124.5 417.0,125.0 C425.2,125.5 433.4,124.5 441.6,125.0 C449.8,125.5 458.0,127.7 466.2,128.3 C474.4,128.8 482.6,128.8 490.8,128.3 C499.0,127.7 507.2,125.5 515.4,125.0 C523.6,124.5 531.8,125.0 540.0,125.0 C548.2,125.0 558.0,125.0 564.6,125.0 C571.2,125.0 576.9,125.0 579.4,125.0" fill="none" stroke="#654ACC" stroke-width="2.2" stroke-linecap="round"/>
+                <path class="chart-line chart-line-b" d="M48.0,138.2 C52.1,138.2 64.4,138.8 72.6,138.2 C80.8,137.7 89.0,135.4 97.2,134.9 C105.4,134.3 113.6,135.4 121.8,134.9 C130.0,134.3 138.2,132.2 146.4,131.6 C154.6,131.1 162.8,132.2 171.0,131.6 C179.2,131.1 187.4,128.8 195.6,128.3 C203.8,127.7 212.0,128.3 220.2,128.3 C228.4,128.3 236.6,128.8 244.8,128.3 C253.0,127.7 261.2,125.5 269.4,125.0 C277.6,124.5 285.8,125.0 294.0,125.0 C302.2,125.0 310.4,124.5 318.6,125.0 C326.8,125.5 335.0,127.7 343.2,128.3 C351.4,128.8 359.6,128.3 367.8,128.3 C376.0,128.3 384.2,127.7 392.4,128.3 C400.6,128.8 408.8,131.1 417.0,131.6 C425.2,132.2 433.4,131.6 441.6,131.6 C449.8,131.6 458.0,131.1 466.2,131.6 C474.4,132.2 482.6,134.3 490.8,134.9 C499.0,135.4 507.2,134.9 515.4,134.9 C523.6,134.9 531.8,134.9 540.0,134.9 C548.2,134.9 558.0,134.9 564.6,134.9 C571.2,134.9 576.9,134.9 579.4,134.9" fill="none" stroke="#654ACC" stroke-width="2.0" stroke-dasharray="6 4" stroke-linecap="round"/>
+                <circle cx="579.4" cy="125.0" r="3.2" fill="#654ACC"/>
+                <circle cx="579.4" cy="134.9" r="3.2" fill="#654ACC"/>
+              </g>
               <g class="chart-axis-x"><text class="chart-tick" x="48.0" y="242" text-anchor="middle">0</text><text class="chart-tick" x="212.0" y="242" text-anchor="middle">10</text><text class="chart-tick" x="376.0" y="242" text-anchor="middle">20</text><text class="chart-tick" x="540.0" y="242" text-anchor="middle">30</text><text class="chart-tick" x="704.0" y="242" text-anchor="middle">40</text><text class="chart-tick" x="704" y="262" text-anchor="end">时间 · s</text></g>
             </svg>
             <svg class="demo-chart demo-chart-mobile" viewBox="0 0 360 252" role="img" aria-labelledby="compare-chart-title-m compare-chart-desc-m">
               <title id="compare-chart-title-m">两杯萃取的示例曲线对照</title>
               <desc id="compare-chart-desc-m">A、B 两杯在同一指标下的示例曲线；A 为实线，B 为虚线，可切换压力、累计水量、秤重和温度四项指标。</desc>
               <g class="chart-grid"><line x1="44" y1="24.0" x2="350" y2="24.0"/><line x1="44" y1="111.0" x2="350" y2="111.0"/><line x1="44" y1="198.0" x2="350" y2="198.0"/><line x1="44.0" y1="24" x2="44.0" y2="198"/><line x1="120.5" y1="24" x2="120.5" y2="198"/><line x1="197.0" y1="24" x2="197.0" y2="198"/><line x1="273.5" y1="24" x2="273.5" y2="198"/><line x1="350.0" y1="24" x2="350.0" y2="198"/></g>
-        <g data-metric-group="pressure">
-          <text class="chart-unit" x="44" y="14">压力 · bar</text>
-          <text class="chart-tick" x="35" y="202.0" text-anchor="end">0</text><text class="chart-tick" x="35" y="115.0" text-anchor="end">5</text><text class="chart-tick" x="35" y="28.0" text-anchor="end">10</text>
-          <path class="chart-line chart-line-a" d="M44.0,198.0 C45.9,197.7 51.6,197.1 55.5,196.3 C59.3,195.4 63.1,194.5 67.0,192.8 C70.8,191.0 74.6,189.0 78.4,185.8 C82.3,182.6 86.1,178.0 89.9,173.6 C93.7,169.3 97.5,164.7 101.4,159.7 C105.2,154.8 109.0,149.3 112.9,144.1 C116.7,138.8 120.5,133.6 124.3,128.4 C128.2,123.2 132.0,117.7 135.8,112.7 C139.6,107.8 143.5,103.2 147.3,98.8 C151.1,94.5 154.9,90.1 158.8,86.6 C162.6,83.2 166.4,80.5 170.2,77.9 C174.1,75.3 177.9,73.0 181.7,71.0 C185.5,69.0 189.3,67.1 193.2,65.8 C197.0,64.5 200.8,63.9 204.7,63.2 C208.5,62.4 212.3,61.8 216.1,61.4 C219.9,61.0 223.8,60.7 227.6,60.5 C231.4,60.4 235.2,60.4 239.1,60.5 C242.9,60.7 246.7,61.1 250.6,61.4 C254.4,61.7 258.2,62.0 262.0,62.3 C265.8,62.6 269.7,62.9 273.5,63.2 C277.3,63.4 281.9,63.7 285.0,64.0 C288.0,64.3 290.7,64.7 291.9,64.9" fill="none" stroke="#176BD1" stroke-width="2.6" stroke-linecap="round"/>
-          <path class="chart-line chart-line-b" d="M44.0,198.0 C45.9,197.4 51.6,196.0 55.5,194.5 C59.3,193.1 63.1,191.6 67.0,189.3 C70.8,187.0 74.6,184.4 78.4,180.6 C82.3,176.8 86.1,171.6 89.9,166.7 C93.7,161.8 97.5,156.2 101.4,151.0 C105.2,145.8 109.0,140.6 112.9,135.4 C116.7,130.1 120.5,124.6 124.3,119.7 C128.2,114.8 132.0,110.1 135.8,105.8 C139.6,101.4 143.5,97.4 147.3,93.6 C151.1,89.8 154.9,86.1 158.8,83.2 C162.6,80.3 166.4,78.2 170.2,76.2 C174.1,74.2 177.9,72.4 181.7,71.0 C185.5,69.5 189.3,68.4 193.2,67.5 C197.0,66.6 200.8,66.2 204.7,65.8 C208.5,65.3 212.3,64.9 216.1,64.9 C219.9,64.9 223.8,65.5 227.6,65.8 C231.4,66.0 235.2,66.3 239.1,66.6 C242.9,66.9 246.7,67.2 250.6,67.5 C254.4,67.8 258.2,68.1 262.0,68.4 C265.8,68.7 269.7,69.0 273.5,69.2 C277.3,69.5 281.9,69.8 285.0,70.1 C288.0,70.4 290.7,70.8 291.9,71.0" fill="none" stroke="#176BD1" stroke-width="2.4" stroke-dasharray="6 4" stroke-linecap="round"/>
-          <circle cx="291.9" cy="64.9" r="3.2" fill="#176BD1"/>
-          <circle cx="291.9" cy="71.0" r="3.2" fill="#176BD1"/>
-        </g>
-        <g data-metric-group="water">
-          <text class="chart-unit" x="44" y="14">累计注水 · mL</text>
-          <text class="chart-tick" x="35" y="202.0" text-anchor="end">0</text><text class="chart-tick" x="35" y="115.0" text-anchor="end">40</text><text class="chart-tick" x="35" y="28.0" text-anchor="end">80</text>
-          <path class="chart-line chart-line-a" d="M44.0,198.0 C45.9,197.6 51.6,196.4 55.5,195.4 C59.3,194.4 63.1,193.1 67.0,191.9 C70.8,190.7 74.6,189.4 78.4,188.0 C82.3,186.5 86.1,184.9 89.9,183.2 C93.7,181.5 97.5,179.8 101.4,178.0 C105.2,176.2 109.0,174.3 112.9,172.3 C116.7,170.4 120.5,168.3 124.3,166.2 C128.2,164.1 132.0,161.9 135.8,159.7 C139.6,157.5 143.5,155.4 147.3,153.2 C151.1,151.0 154.9,148.8 158.8,146.7 C162.6,144.6 166.4,142.6 170.2,140.6 C174.1,138.6 177.9,136.4 181.7,134.5 C185.5,132.5 189.3,130.7 193.2,128.8 C197.0,126.9 200.8,125.0 204.7,123.2 C208.5,121.4 212.3,119.6 216.1,118.0 C219.9,116.3 223.8,114.7 227.6,113.2 C231.4,111.7 235.2,110.2 239.1,108.8 C242.9,107.4 246.7,106.1 250.6,104.9 C254.4,103.8 258.2,102.7 262.0,101.9 C265.8,101.1 269.7,100.5 273.5,100.1 C277.3,99.8 281.9,99.8 285.0,99.7 C288.0,99.6 290.7,99.7 291.9,99.7" fill="none" stroke="#C05A13" stroke-width="2.6" stroke-linecap="round"/>
-          <path class="chart-line chart-line-b" d="M44.0,198.0 C45.9,197.6 51.6,196.7 55.5,195.8 C59.3,195.0 63.1,193.9 67.0,192.8 C70.8,191.7 74.6,190.6 78.4,189.3 C82.3,188.0 86.1,186.5 89.9,184.9 C93.7,183.4 97.5,181.8 101.4,180.2 C105.2,178.5 109.0,176.8 112.9,174.9 C116.7,173.1 120.5,171.2 124.3,169.3 C128.2,167.3 132.0,165.2 135.8,163.2 C139.6,161.2 143.5,159.1 147.3,157.1 C151.1,155.1 154.9,153.0 158.8,151.0 C162.6,149.1 166.4,147.2 170.2,145.4 C174.1,143.5 177.9,141.5 181.7,139.7 C185.5,137.9 189.3,136.2 193.2,134.5 C197.0,132.8 200.8,131.2 204.7,129.7 C208.5,128.2 212.3,126.7 216.1,125.4 C219.9,124.0 223.8,122.7 227.6,121.4 C231.4,120.2 235.2,119.0 239.1,118.0 C242.9,116.9 246.7,115.9 250.6,114.9 C254.4,114.0 258.2,113.0 262.0,112.3 C265.8,111.6 269.7,111.0 273.5,110.6 C277.3,110.1 281.9,109.9 285.0,109.7 C288.0,109.5 290.7,109.3 291.9,109.3" fill="none" stroke="#C05A13" stroke-width="2.4" stroke-dasharray="6 4" stroke-linecap="round"/>
-          <circle cx="291.9" cy="99.7" r="3.2" fill="#C05A13"/>
-          <circle cx="291.9" cy="109.3" r="3.2" fill="#C05A13"/>
-        </g>
-        <g data-metric-group="weight">
-          <text class="chart-unit" x="44" y="14">秤重 · g</text>
-          <text class="chart-tick" x="35" y="202.0" text-anchor="end">0</text><text class="chart-tick" x="35" y="115.0" text-anchor="end">15</text><text class="chart-tick" x="35" y="28.0" text-anchor="end">30</text>
-          <path class="chart-line chart-line-a" d="M44.0,198.0 C45.9,197.6 51.6,196.6 55.5,195.7 C59.3,194.7 63.1,193.6 67.0,192.2 C70.8,190.8 74.6,189.3 78.4,187.6 C82.3,185.8 86.1,183.8 89.9,181.8 C93.7,179.7 97.5,177.6 101.4,175.4 C105.2,173.2 109.0,170.8 112.9,168.4 C116.7,166.0 120.5,163.5 124.3,160.9 C128.2,158.3 132.0,155.6 135.8,152.8 C139.6,150.0 143.5,147.0 147.3,144.1 C151.1,141.2 154.9,138.4 158.8,135.4 C162.6,132.4 166.4,129.2 170.2,126.1 C174.1,123.0 177.9,119.9 181.7,116.8 C185.5,113.7 189.3,110.5 193.2,107.5 C197.0,104.5 200.8,101.6 204.7,98.8 C208.5,96.0 212.3,93.2 216.1,90.7 C219.9,88.2 223.8,86.0 227.6,83.7 C231.4,81.5 235.2,79.2 239.1,77.4 C242.9,75.5 246.7,74.0 250.6,72.7 C254.4,71.5 258.2,70.5 262.0,69.8 C265.8,69.1 269.7,68.7 273.5,68.4 C277.3,68.1 281.9,68.1 285.0,68.1 C288.0,68.0 290.7,68.1 291.9,68.1" fill="none" stroke="#168A55" stroke-width="2.6" stroke-linecap="round"/>
-          <path class="chart-line chart-line-b" d="M44.0,198.0 C45.9,197.7 51.6,197.0 55.5,196.3 C59.3,195.5 63.1,194.5 67.0,193.4 C70.8,192.2 74.6,190.8 78.4,189.3 C82.3,187.9 86.1,186.3 89.9,184.7 C93.7,183.0 97.5,181.3 101.4,179.4 C105.2,177.6 109.0,175.7 112.9,173.6 C116.7,171.6 120.5,169.5 124.3,167.3 C128.2,165.0 132.0,162.7 135.8,160.3 C139.6,157.9 143.5,155.4 147.3,152.8 C151.1,150.1 154.9,147.3 158.8,144.6 C162.6,141.9 166.4,139.2 170.2,136.5 C174.1,133.8 177.9,131.1 181.7,128.4 C185.5,125.7 189.3,122.9 193.2,120.3 C197.0,117.7 200.8,115.3 204.7,112.7 C208.5,110.2 212.3,107.6 216.1,105.2 C219.9,102.8 223.8,100.5 227.6,98.2 C231.4,96.0 235.2,93.8 239.1,91.9 C242.9,89.9 246.7,88.3 250.6,86.6 C254.4,85.0 258.2,83.5 262.0,82.0 C265.8,80.5 269.7,79.1 273.5,77.9 C277.3,76.8 281.9,75.7 285.0,75.0 C288.0,74.4 290.7,74.1 291.9,73.9" fill="none" stroke="#168A55" stroke-width="2.4" stroke-dasharray="6 4" stroke-linecap="round"/>
-          <circle cx="291.9" cy="68.1" r="3.2" fill="#168A55"/>
-          <circle cx="291.9" cy="73.9" r="3.2" fill="#168A55"/>
-        </g>
-        <g data-metric-group="temperature">
-          <text class="chart-unit" x="44" y="14">温度 · °C</text>
-          <text class="chart-tick" x="35" y="202.0" text-anchor="end">90</text><text class="chart-tick" x="35" y="115.0" text-anchor="end">93</text><text class="chart-tick" x="35" y="28.0" text-anchor="end">96</text>
-          <path class="chart-line chart-line-a" d="M44.0,113.9 C45.9,114.4 51.6,116.8 55.5,116.8 C59.3,116.8 63.1,114.9 67.0,113.9 C70.8,112.9 74.6,111.5 78.4,111.0 C82.3,110.5 86.1,111.5 89.9,111.0 C93.7,110.5 97.5,108.6 101.4,108.1 C105.2,107.6 109.0,107.6 112.9,108.1 C116.7,108.6 120.5,110.5 124.3,111.0 C128.2,111.5 132.0,111.5 135.8,111.0 C139.6,110.5 143.5,108.1 147.3,108.1 C151.1,108.1 154.9,110.5 158.8,111.0 C162.6,111.5 166.4,110.5 170.2,111.0 C174.1,111.5 177.9,113.9 181.7,113.9 C185.5,113.9 189.3,112.0 193.2,111.0 C197.0,110.0 200.8,108.1 204.7,108.1 C208.5,108.1 212.3,110.5 216.1,111.0 C219.9,111.5 223.8,110.5 227.6,111.0 C231.4,111.5 235.2,113.4 239.1,113.9 C242.9,114.4 246.7,114.4 250.6,113.9 C254.4,113.4 258.2,111.5 262.0,111.0 C265.8,110.5 269.7,111.0 273.5,111.0 C277.3,111.0 281.9,111.0 285.0,111.0 C288.0,111.0 290.7,111.0 291.9,111.0" fill="none" stroke="#654ACC" stroke-width="2.6" stroke-linecap="round"/>
-          <path class="chart-line chart-line-b" d="M44.0,122.6 C45.9,122.6 51.6,123.1 55.5,122.6 C59.3,122.1 63.1,120.2 67.0,119.7 C70.8,119.2 74.6,120.2 78.4,119.7 C82.3,119.2 86.1,117.3 89.9,116.8 C93.7,116.3 97.5,117.3 101.4,116.8 C105.2,116.3 109.0,114.4 112.9,113.9 C116.7,113.4 120.5,113.9 124.3,113.9 C128.2,113.9 132.0,114.4 135.8,113.9 C139.6,113.4 143.5,111.5 147.3,111.0 C151.1,110.5 154.9,111.0 158.8,111.0 C162.6,111.0 166.4,110.5 170.2,111.0 C174.1,111.5 177.9,113.4 181.7,113.9 C185.5,114.4 189.3,113.9 193.2,113.9 C197.0,113.9 200.8,113.4 204.7,113.9 C208.5,114.4 212.3,116.3 216.1,116.8 C219.9,117.3 223.8,116.8 227.6,116.8 C231.4,116.8 235.2,116.3 239.1,116.8 C242.9,117.3 246.7,119.2 250.6,119.7 C254.4,120.2 258.2,119.7 262.0,119.7 C265.8,119.7 269.7,119.7 273.5,119.7 C277.3,119.7 281.9,119.7 285.0,119.7 C288.0,119.7 290.7,119.7 291.9,119.7" fill="none" stroke="#654ACC" stroke-width="2.4" stroke-dasharray="6 4" stroke-linecap="round"/>
-          <circle cx="291.9" cy="111.0" r="3.2" fill="#654ACC"/>
-          <circle cx="291.9" cy="119.7" r="3.2" fill="#654ACC"/>
-        </g>
+              <g data-metric-group="pressure">
+                <text class="chart-unit" x="44" y="14">压力 · bar</text>
+                <text class="chart-tick" x="35" y="202.0" text-anchor="end">0</text><text class="chart-tick" x="35" y="115.0" text-anchor="end">5</text><text class="chart-tick" x="35" y="28.0" text-anchor="end">10</text>
+                <path class="chart-line chart-line-a" d="M44.0,198.0 C45.9,197.7 51.6,197.1 55.5,196.3 C59.3,195.4 63.1,194.5 67.0,192.8 C70.8,191.0 74.6,189.0 78.4,185.8 C82.3,182.6 86.1,178.0 89.9,173.6 C93.7,169.3 97.5,164.7 101.4,159.7 C105.2,154.8 109.0,149.3 112.9,144.1 C116.7,138.8 120.5,133.6 124.3,128.4 C128.2,123.2 132.0,117.7 135.8,112.7 C139.6,107.8 143.5,103.2 147.3,98.8 C151.1,94.5 154.9,90.1 158.8,86.6 C162.6,83.2 166.4,80.5 170.2,77.9 C174.1,75.3 177.9,73.0 181.7,71.0 C185.5,69.0 189.3,67.1 193.2,65.8 C197.0,64.5 200.8,63.9 204.7,63.2 C208.5,62.4 212.3,61.8 216.1,61.4 C219.9,61.0 223.8,60.7 227.6,60.5 C231.4,60.4 235.2,60.4 239.1,60.5 C242.9,60.7 246.7,61.1 250.6,61.4 C254.4,61.7 258.2,62.0 262.0,62.3 C265.8,62.6 269.7,62.9 273.5,63.2 C277.3,63.4 281.9,63.7 285.0,64.0 C288.0,64.3 290.7,64.7 291.9,64.9" fill="none" stroke="#176BD1" stroke-width="2.6" stroke-linecap="round"/>
+                <path class="chart-line chart-line-b" d="M44.0,198.0 C45.9,197.4 51.6,196.0 55.5,194.5 C59.3,193.1 63.1,191.6 67.0,189.3 C70.8,187.0 74.6,184.4 78.4,180.6 C82.3,176.8 86.1,171.6 89.9,166.7 C93.7,161.8 97.5,156.2 101.4,151.0 C105.2,145.8 109.0,140.6 112.9,135.4 C116.7,130.1 120.5,124.6 124.3,119.7 C128.2,114.8 132.0,110.1 135.8,105.8 C139.6,101.4 143.5,97.4 147.3,93.6 C151.1,89.8 154.9,86.1 158.8,83.2 C162.6,80.3 166.4,78.2 170.2,76.2 C174.1,74.2 177.9,72.4 181.7,71.0 C185.5,69.5 189.3,68.4 193.2,67.5 C197.0,66.6 200.8,66.2 204.7,65.8 C208.5,65.3 212.3,64.9 216.1,64.9 C219.9,64.9 223.8,65.5 227.6,65.8 C231.4,66.0 235.2,66.3 239.1,66.6 C242.9,66.9 246.7,67.2 250.6,67.5 C254.4,67.8 258.2,68.1 262.0,68.4 C265.8,68.7 269.7,69.0 273.5,69.2 C277.3,69.5 281.9,69.8 285.0,70.1 C288.0,70.4 290.7,70.8 291.9,71.0" fill="none" stroke="#176BD1" stroke-width="2.4" stroke-dasharray="6 4" stroke-linecap="round"/>
+                <circle cx="291.9" cy="64.9" r="3.2" fill="#176BD1"/>
+                <circle cx="291.9" cy="71.0" r="3.2" fill="#176BD1"/>
+              </g>
+              <g data-metric-group="water">
+                <text class="chart-unit" x="44" y="14">累计注水 · mL</text>
+                <text class="chart-tick" x="35" y="202.0" text-anchor="end">0</text><text class="chart-tick" x="35" y="115.0" text-anchor="end">40</text><text class="chart-tick" x="35" y="28.0" text-anchor="end">80</text>
+                <path class="chart-line chart-line-a" d="M44.0,198.0 C45.9,197.6 51.6,196.4 55.5,195.4 C59.3,194.4 63.1,193.1 67.0,191.9 C70.8,190.7 74.6,189.4 78.4,188.0 C82.3,186.5 86.1,184.9 89.9,183.2 C93.7,181.5 97.5,179.8 101.4,178.0 C105.2,176.2 109.0,174.3 112.9,172.3 C116.7,170.4 120.5,168.3 124.3,166.2 C128.2,164.1 132.0,161.9 135.8,159.7 C139.6,157.5 143.5,155.4 147.3,153.2 C151.1,151.0 154.9,148.8 158.8,146.7 C162.6,144.6 166.4,142.6 170.2,140.6 C174.1,138.6 177.9,136.4 181.7,134.5 C185.5,132.5 189.3,130.7 193.2,128.8 C197.0,126.9 200.8,125.0 204.7,123.2 C208.5,121.4 212.3,119.6 216.1,118.0 C219.9,116.3 223.8,114.7 227.6,113.2 C231.4,111.7 235.2,110.2 239.1,108.8 C242.9,107.4 246.7,106.1 250.6,104.9 C254.4,103.8 258.2,102.7 262.0,101.9 C265.8,101.1 269.7,100.5 273.5,100.1 C277.3,99.8 281.9,99.8 285.0,99.7 C288.0,99.6 290.7,99.7 291.9,99.7" fill="none" stroke="#C05A13" stroke-width="2.6" stroke-linecap="round"/>
+                <path class="chart-line chart-line-b" d="M44.0,198.0 C45.9,197.6 51.6,196.7 55.5,195.8 C59.3,195.0 63.1,193.9 67.0,192.8 C70.8,191.7 74.6,190.6 78.4,189.3 C82.3,188.0 86.1,186.5 89.9,184.9 C93.7,183.4 97.5,181.8 101.4,180.2 C105.2,178.5 109.0,176.8 112.9,174.9 C116.7,173.1 120.5,171.2 124.3,169.3 C128.2,167.3 132.0,165.2 135.8,163.2 C139.6,161.2 143.5,159.1 147.3,157.1 C151.1,155.1 154.9,153.0 158.8,151.0 C162.6,149.1 166.4,147.2 170.2,145.4 C174.1,143.5 177.9,141.5 181.7,139.7 C185.5,137.9 189.3,136.2 193.2,134.5 C197.0,132.8 200.8,131.2 204.7,129.7 C208.5,128.2 212.3,126.7 216.1,125.4 C219.9,124.0 223.8,122.7 227.6,121.4 C231.4,120.2 235.2,119.0 239.1,118.0 C242.9,116.9 246.7,115.9 250.6,114.9 C254.4,114.0 258.2,113.0 262.0,112.3 C265.8,111.6 269.7,111.0 273.5,110.6 C277.3,110.1 281.9,109.9 285.0,109.7 C288.0,109.5 290.7,109.3 291.9,109.3" fill="none" stroke="#C05A13" stroke-width="2.4" stroke-dasharray="6 4" stroke-linecap="round"/>
+                <circle cx="291.9" cy="99.7" r="3.2" fill="#C05A13"/>
+                <circle cx="291.9" cy="109.3" r="3.2" fill="#C05A13"/>
+              </g>
+              <g data-metric-group="weight">
+                <text class="chart-unit" x="44" y="14">秤重 · g</text>
+                <text class="chart-tick" x="35" y="202.0" text-anchor="end">0</text><text class="chart-tick" x="35" y="115.0" text-anchor="end">15</text><text class="chart-tick" x="35" y="28.0" text-anchor="end">30</text>
+                <path class="chart-line chart-line-a" d="M44.0,198.0 C45.9,197.6 51.6,196.6 55.5,195.7 C59.3,194.7 63.1,193.6 67.0,192.2 C70.8,190.8 74.6,189.3 78.4,187.6 C82.3,185.8 86.1,183.8 89.9,181.8 C93.7,179.7 97.5,177.6 101.4,175.4 C105.2,173.2 109.0,170.8 112.9,168.4 C116.7,166.0 120.5,163.5 124.3,160.9 C128.2,158.3 132.0,155.6 135.8,152.8 C139.6,150.0 143.5,147.0 147.3,144.1 C151.1,141.2 154.9,138.4 158.8,135.4 C162.6,132.4 166.4,129.2 170.2,126.1 C174.1,123.0 177.9,119.9 181.7,116.8 C185.5,113.7 189.3,110.5 193.2,107.5 C197.0,104.5 200.8,101.6 204.7,98.8 C208.5,96.0 212.3,93.2 216.1,90.7 C219.9,88.2 223.8,86.0 227.6,83.7 C231.4,81.5 235.2,79.2 239.1,77.4 C242.9,75.5 246.7,74.0 250.6,72.7 C254.4,71.5 258.2,70.5 262.0,69.8 C265.8,69.1 269.7,68.7 273.5,68.4 C277.3,68.1 281.9,68.1 285.0,68.1 C288.0,68.0 290.7,68.1 291.9,68.1" fill="none" stroke="#168A55" stroke-width="2.6" stroke-linecap="round"/>
+                <path class="chart-line chart-line-b" d="M44.0,198.0 C45.9,197.7 51.6,197.0 55.5,196.3 C59.3,195.5 63.1,194.5 67.0,193.4 C70.8,192.2 74.6,190.8 78.4,189.3 C82.3,187.9 86.1,186.3 89.9,184.7 C93.7,183.0 97.5,181.3 101.4,179.4 C105.2,177.6 109.0,175.7 112.9,173.6 C116.7,171.6 120.5,169.5 124.3,167.3 C128.2,165.0 132.0,162.7 135.8,160.3 C139.6,157.9 143.5,155.4 147.3,152.8 C151.1,150.1 154.9,147.3 158.8,144.6 C162.6,141.9 166.4,139.2 170.2,136.5 C174.1,133.8 177.9,131.1 181.7,128.4 C185.5,125.7 189.3,122.9 193.2,120.3 C197.0,117.7 200.8,115.3 204.7,112.7 C208.5,110.2 212.3,107.6 216.1,105.2 C219.9,102.8 223.8,100.5 227.6,98.2 C231.4,96.0 235.2,93.8 239.1,91.9 C242.9,89.9 246.7,88.3 250.6,86.6 C254.4,85.0 258.2,83.5 262.0,82.0 C265.8,80.5 269.7,79.1 273.5,77.9 C277.3,76.8 281.9,75.7 285.0,75.0 C288.0,74.4 290.7,74.1 291.9,73.9" fill="none" stroke="#168A55" stroke-width="2.4" stroke-dasharray="6 4" stroke-linecap="round"/>
+                <circle cx="291.9" cy="68.1" r="3.2" fill="#168A55"/>
+                <circle cx="291.9" cy="73.9" r="3.2" fill="#168A55"/>
+              </g>
+              <g data-metric-group="temperature">
+                <text class="chart-unit" x="44" y="14">温度 · °C</text>
+                <text class="chart-tick" x="35" y="202.0" text-anchor="end">90</text><text class="chart-tick" x="35" y="115.0" text-anchor="end">93</text><text class="chart-tick" x="35" y="28.0" text-anchor="end">96</text>
+                <path class="chart-line chart-line-a" d="M44.0,113.9 C45.9,114.4 51.6,116.8 55.5,116.8 C59.3,116.8 63.1,114.9 67.0,113.9 C70.8,112.9 74.6,111.5 78.4,111.0 C82.3,110.5 86.1,111.5 89.9,111.0 C93.7,110.5 97.5,108.6 101.4,108.1 C105.2,107.6 109.0,107.6 112.9,108.1 C116.7,108.6 120.5,110.5 124.3,111.0 C128.2,111.5 132.0,111.5 135.8,111.0 C139.6,110.5 143.5,108.1 147.3,108.1 C151.1,108.1 154.9,110.5 158.8,111.0 C162.6,111.5 166.4,110.5 170.2,111.0 C174.1,111.5 177.9,113.9 181.7,113.9 C185.5,113.9 189.3,112.0 193.2,111.0 C197.0,110.0 200.8,108.1 204.7,108.1 C208.5,108.1 212.3,110.5 216.1,111.0 C219.9,111.5 223.8,110.5 227.6,111.0 C231.4,111.5 235.2,113.4 239.1,113.9 C242.9,114.4 246.7,114.4 250.6,113.9 C254.4,113.4 258.2,111.5 262.0,111.0 C265.8,110.5 269.7,111.0 273.5,111.0 C277.3,111.0 281.9,111.0 285.0,111.0 C288.0,111.0 290.7,111.0 291.9,111.0" fill="none" stroke="#654ACC" stroke-width="2.6" stroke-linecap="round"/>
+                <path class="chart-line chart-line-b" d="M44.0,122.6 C45.9,122.6 51.6,123.1 55.5,122.6 C59.3,122.1 63.1,120.2 67.0,119.7 C70.8,119.2 74.6,120.2 78.4,119.7 C82.3,119.2 86.1,117.3 89.9,116.8 C93.7,116.3 97.5,117.3 101.4,116.8 C105.2,116.3 109.0,114.4 112.9,113.9 C116.7,113.4 120.5,113.9 124.3,113.9 C128.2,113.9 132.0,114.4 135.8,113.9 C139.6,113.4 143.5,111.5 147.3,111.0 C151.1,110.5 154.9,111.0 158.8,111.0 C162.6,111.0 166.4,110.5 170.2,111.0 C174.1,111.5 177.9,113.4 181.7,113.9 C185.5,114.4 189.3,113.9 193.2,113.9 C197.0,113.9 200.8,113.4 204.7,113.9 C208.5,114.4 212.3,116.3 216.1,116.8 C219.9,117.3 223.8,116.8 227.6,116.8 C231.4,116.8 235.2,116.3 239.1,116.8 C242.9,117.3 246.7,119.2 250.6,119.7 C254.4,120.2 258.2,119.7 262.0,119.7 C265.8,119.7 269.7,119.7 273.5,119.7 C277.3,119.7 281.9,119.7 285.0,119.7 C288.0,119.7 290.7,119.7 291.9,119.7" fill="none" stroke="#654ACC" stroke-width="2.4" stroke-dasharray="6 4" stroke-linecap="round"/>
+                <circle cx="291.9" cy="111.0" r="3.2" fill="#654ACC"/>
+                <circle cx="291.9" cy="119.7" r="3.2" fill="#654ACC"/>
+              </g>
               <g class="chart-axis-x"><text class="chart-tick" x="44.0" y="216" text-anchor="middle">0</text><text class="chart-tick" x="197.0" y="216" text-anchor="middle">20</text><text class="chart-tick" x="350.0" y="216" text-anchor="middle">40</text><text class="chart-tick" x="350" y="232" text-anchor="end">时间 · s</text></g>
             </svg>
-            </div>
+          </div>
+
           <div class="compare-bottom">
             <dl class="demo-figures">
               <div><dt>A · 时长</dt><dd>32.1 s</dd></div>
@@ -333,205 +556,216 @@
               <div><dt>B · 时长</dt><dd>32.8 s</dd></div>
               <div><dt>B · 结束时秤读数</dt><dd>21.90 g</dd></div>
             </dl>
-            <ul class="demo-chips"><li>同豆</li><li>同曲线</li><li>示例笔记 1 条</li></ul>
+            <ul class="demo-chips">
+              <li>同豆</li>
+              <li>同曲线</li>
+              <li>示例笔记 1 条</li>
+            </ul>
           </div>
-          <p class="demo-note">功能示意，不是 App 截图；A/B 为示例数据。同豆、同曲线更有参考价值；缺测、未知结果和不同时间起点会标出来。结束时秤读数不一定等于最终出杯量；这里只比较过程，不给稳定性评分，也不判断好不好喝。</p>
+          <p class="demo-note">交互功能示意（示例数据，非 App 截图）。同豆同曲线对照更有参考价值，结束秤读数不等同最终出杯量；只客观呈现实测过程，不替你打分。</p>
         </div>
       </div>
     </section>
 
-    <section class="section section-paper" id="compatibility" aria-labelledby="compatibility-title">
-      <div class="wrap">
-        <header class="section-head" data-reveal>
-          <div class="section-head-title">
-            <p class="eyebrow">04 / 兼容</p>
-            <h2 id="compatibility-title">先确认机器和秤。</h2>
-          </div>
-          <p class="section-lede">OpenHOYI 只支持部分 HOYI 固件和几款电子秤。下载前先对一下，省得装完才发现用不了。</p>
-        </header>
-
-        <div class="spec-grid">
-          <article data-reveal>
-            <p class="spec-label">手机 / 平板</p>
-            <h3>Android 8.0 及以上</h3>
-            <p>需要低功耗蓝牙。手机竖屏、平板横屏都能用；深浅模式、四套主题、中英文界面可在应用内切换。没有 iPhone 或 iPad 版。</p>
-          </article>
-          <article data-reveal>
-            <p class="spec-label">HOYI 咖啡机</p>
-            <h3>固件 1.1.3 – 1.1.6</h3>
-            <p>1.1.3 有实机连接和启停记录；1.1.4、1.1.5、1.1.6 根据协议证据开放控制，启停和设置还没做完实机验收。其他固件只读，不能控制。</p>
-          </article>
-          <article data-reveal>
-            <p class="spec-label">电子秤</p>
-            <h3>5 个品牌 · 8 个型号 / 协议</h3>
-            <p>只支持指定型号和协议，不是品牌全系列。除 BOOKOO 外，其他型号都还待实机验证。另有独立秤工具，可以看重量趋势和软件计时。</p>
-          </article>
-        </div>
-
-        <div class="brand-grid" data-reveal>
-          <article><h3>BOOKOO</h3><p>已采集协议</p><span class="brand-status is-tested">有实机连接与归零记录</span></article>
-          <article><h3>Felicita</h3><p>指定 ASCII 协议</p><span class="brand-status">待实机验证</span></article>
-          <article><h3>TIMEMORE</h3><p>DOT · Basic3 Link</p><span class="brand-status">待实机验证</span></article>
-          <article><h3>Acaia</h3><p>A · AP</p><span class="brand-status">待实机验证</span></article>
-          <article><h3>DiFluid</h3><p>Microbalance · Ti</p><span class="brand-status">待实机验证</span></article>
-        </div>
-
-        <details class="disclosure scale-disclosure" id="scale-models">
-          <summary>8 个型号和验证状态</summary>
-          <div class="disclosure-body">
-            <p class="section-lede">下面是当前开发分支接入了什么。不同版本可能不一样，请以下载版本的说明为准，并以实际型号、协议和固件为准。</p>
-            <table class="scale-table">
-              <caption class="visually-hidden">已接入的电子秤型号、能力与验证状态</caption>
-              <thead>
-                <tr><th scope="col">型号或协议范围</th><th scope="col">已接入能力</th><th scope="col">验证状态</th></tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">BOOKOO，已采集协议</th>
-                  <td data-label="已接入能力" aria-label="已接入能力：重量、设备流速、手动去皮">重量、设备流速、手动去皮</td>
-                  <td data-label="验证状态" aria-label="验证状态：有实机连接与归零通知记录；自动停水未完成实机验收">有实机连接与归零通知记录；自动停水未完成实机验收</td>
-                </tr>
-                <tr>
-                  <th scope="row">Felicita，指定 ASCII 协议</th>
-                  <td data-label="已接入能力" aria-label="已接入能力：确认为克单位的重量、手动去皮">确认为克单位的重量、手动去皮</td>
-                  <td data-label="验证状态" aria-label="验证状态：待实机验证；旧只读绑定需重新扫描选择">待实机验证；旧只读绑定需重新扫描选择</td>
-                </tr>
-                <tr>
-                  <th scope="row">TIMEMORE DOT，TES017</th>
-                  <td data-label="已接入能力" aria-label="已接入能力：重量、设备流速、电量、手动去皮">重量、设备流速、电量、手动去皮</td>
-                  <td data-label="验证状态" aria-label="验证状态：待实机验证">待实机验证</td>
-                </tr>
-                <tr>
-                  <th scope="row">TIMEMORE Basic3 Link，TES016</th>
-                  <td data-label="已接入能力" aria-label="已接入能力：重量、设备流速、电量、手动去皮">重量、设备流速、电量、手动去皮</td>
-                  <td data-label="验证状态" aria-label="验证状态：待实机验证">待实机验证</td>
-                </tr>
-                <tr>
-                  <th scope="row">旧款 TIMEMORE，广播名 timemore scale</th>
-                  <td data-label="已接入能力" aria-label="已接入能力：指定协议的重量读数，实验性只读">指定协议的重量读数，实验性只读</td>
-                  <td data-label="验证状态" aria-label="验证状态：待实机验证">待实机验证</td>
-                </tr>
-                <tr>
-                  <th scope="row">Acaia A，PROCHBT / ACAIA</th>
-                  <td data-label="已接入能力" aria-label="已接入能力：确认为克单位的重量、手动去皮">确认为克单位的重量、手动去皮</td>
-                  <td data-label="验证状态" aria-label="验证状态：待实机验证">待实机验证</td>
-                </tr>
-                <tr>
-                  <th scope="row">Acaia AP，LUNAR / PEARL / PYXIS</th>
-                  <td data-label="已接入能力" aria-label="已接入能力：确认为克单位的重量，不提供去皮">确认为克单位的重量，不提供去皮</td>
-                  <td data-label="验证状态" aria-label="验证状态：待实机验证">待实机验证</td>
-                </tr>
-                <tr>
-                  <th scope="row">DiFluid，Microbalance / difluid / Mb Ti</th>
-                  <td data-label="已接入能力" aria-label="已接入能力：帧内克单位重量、手动去皮">帧内克单位重量、手动去皮</td>
-                  <td data-label="验证状态" aria-label="验证状态：待实机验证；协议最低固件 V300 / V010">待实机验证；协议最低固件 V300 / V010</td>
-                </tr>
-              </tbody>
-            </table>
-            <p class="note">以上不代表品牌全系列兼容。只广播为 ULTRA 的 BOOKOO 旧档案使用另一协议路径，不具备自动去皮或目标重量控制资格。当前只有已采集的 BOOKOO 协议具备相关自动动作的代码准入，仍不能把它当作已验证的无人看守自动停水能力。</p>
-          </div>
-        </details>
-      </div>
-    </section>
-
-    <section class="section section-ai" id="ai" aria-labelledby="ai-title">
+    <section class="section section-surface" id="ai" aria-labelledby="ai-title">
       <div class="wrap ai-grid">
         <div class="ai-copy" data-reveal>
-          <p class="eyebrow">05 / HOYI.AI</p>
-          <h2 id="ai-title">AI 帮你复盘，<br>不碰机器。</h2>
-          <p class="section-lede">用自己的 DeepSeek API Key，把这一杯的曲线、秤重和温度发给 AI，让它说说下一杯怎么调。它只给建议，开始和停止还是你按。</p>
-          <ul class="ai-points">
-            <li><strong>它只读数据，不改机器</strong><span>可以读设备状态、曲线、历史和你保存的采样；不能改工厂曲线，也不会自动连接、启动或控制机器。要新增或替换本机曲线，还得回原生界面确认。</span></li>
-            <li><strong>发之前，你确认</strong><span>附件要另外确认；每次回复最多联网搜索 4 次。消息和读到的数据会发给 DeepSeek，费用从你的 API 账户扣，本机统计不是账单。</span></li>
-            <li><strong>存在本机，不等于离线</strong><span>Key 和会话加密存本机，会话不进云备份，但模型回答仍要联网。自动评价默认关闭，只在正常结束、采样足够时发当杯测量数据。</span></li>
+          <h2 id="ai-title">完杯点一下，和 AI 聊聊下一杯</h2>
+          <p class="section-lede">填入自己的 DeepSeek Key，萃取结束直接发起评价与追问。它读懂曲线与秤重，像咖啡师一样聊口味和调参方向。</p>
+          <ul class="ai-pills">
+            <li>
+              <strong>只读不控机</strong>
+              <span>读状态、曲线与历史采样；绝不改工厂曲线，也不会自动控机，新增曲线需回原生界面确认。</span>
+            </li>
+            <li>
+              <strong>确认后发送</strong>
+              <span>附件单独确认，单次最多联网搜索 4 次；由你自己的 API 账户计费，本机统计非账单。</span>
+            </li>
+            <li>
+              <strong>本地加密</strong>
+              <span>Key 与会话加密存于本机、不进云备份；后台自动评价默认关闭，获取回答仍需联网。</span>
+            </li>
           </ul>
         </div>
 
         <div class="ai-visual" data-reveal>
           <div class="chat-card" aria-hidden="true">
-            <div class="chat-head"><span class="chat-orb"></span><span>HOYI.AI</span><span class="chat-tag">功能示意</span></div>
-            <div class="chat-body">
-              <p class="chat-bubble chat-user">这杯 28 秒结束，9 bar 之后压力有点抖。下一杯先改哪里？</p>
-              <p class="chat-bubble chat-ai">先别动压力目标。把预浸延长 0.5 秒，再检查首段到 9 bar 的爬升；如果抖动仍在，下一步再降首段流量。</p>
-              <p class="chat-context"><span aria-hidden="true">›</span> 读取：当杯曲线 · 秤重 · 温度</p>
+            <div class="chat-head">
+              <span class="chat-orb"></span>
+              <span class="chat-brand">HOYI.AI</span>
+              <span class="chat-tag">功能示意</span>
             </div>
-            <div class="chat-foot"><span>本机会话已加密</span><span>非真实 API 输出</span></div>
+            <div class="chat-body">
+              <p class="chat-bubble chat-user">这杯 28 秒，后段有点苦，压力 9 bar 后有点抖，下一杯先动哪？</p>
+              <p class="chat-bubble chat-ai">先不动目标压力。把预浸拉长 0.5 秒稳住前半段爬升，或者把研磨微调粗半格、缩短 2 秒，苦感会干净很多。</p>
+              <p class="chat-context"><span>›</span> 已读：当杯曲线 · 秤重 · 温度</p>
+            </div>
+            <div class="chat-foot">
+              <span>本机加密存储</span>
+              <span>非真实 API 输出</span>
+            </div>
           </div>
           <figure class="ai-shot">
             <a class="shot-link shot-link-crop" href="./assets/screens/originals/history.png?v=20261121" data-view-image aria-haspopup="dialog" data-image-title="历史记录 · 平板界面" data-focus-x="430" data-focus-y="450">
-              <img src="./assets/screens/history.png?v=20261121" width="2560" height="1504" alt="模拟演示版历史页截图，使用模拟数据：本机记录、长期复盘与旧版只读记录入口" loading="lazy">
+              <img src="./assets/screens/history.png?v=20261121" width="2560" height="1504" alt="模拟演示版历史页截图，使用模拟数据：本机记录、单杯 AI 评价与长期复盘入口" loading="lazy">
             </a>
-            <figcaption>萃取结束后，记录与 AI 评价都回到这一杯 · 模拟数据</figcaption>
+            <figcaption>历史详情支持单杯 AI 评价与长期复盘 · 模拟数据</figcaption>
           </figure>
         </div>
       </div>
     </section>
 
-    <section class="section section-mist section-boundaries" id="boundaries" aria-labelledby="boundaries-title">
+    <section class="section section-canvas" id="compatibility" aria-labelledby="compatibility-title">
       <div class="wrap">
         <header class="section-head" data-reveal>
-          <div class="section-head-title">
-            <p class="eyebrow">06 / 边界</p>
-            <h2 id="boundaries-title">用之前，<br>先看这几条。</h2>
-          </div>
-          <p class="section-lede">这不是稳定版，也不是官方 App。下面几件事关系到机器和数据，建议看完再装。</p>
+          <h2 id="compatibility-title">装前看一眼兼容范围</h2>
+          <p class="section-lede">按当前版本如实列出支持的机型、固件和电子秤。</p>
         </header>
 
-        <div class="boundary-grid">
+        <div class="spec-grid">
           <article data-reveal>
-            <span class="boundary-index" aria-hidden="true">01</span>
-            <h3>不要无人看守</h3>
-            <p>目标重量自动停水、设置写入和异常恢复都还没做完验收。第一次用，留在机器旁边，机器自己的停水方式留着。结果不对时先看机器，别连续发指令。重连成功，不代表刚才没确认的操作会自动恢复。</p>
+            <p class="spec-label">运行设备</p>
+            <h3>Android 8.0+</h3>
+            <p>需低功耗蓝牙（BLE）。适配手机横竖屏与平板横屏，内置深浅色、4 套主题与中英切换；没有 iPhone 或 iPad 版。</p>
           </article>
           <article data-reveal>
-            <span class="boundary-index" aria-hidden="true">02</span>
-            <h3>记录不会一直留着</h3>
-            <p>近期历史只留最近 30 天、最多 500 条。长期复盘的元数据和笔记单独存，原始采样仍按缓存范围清理。ZIP 只能导出，没有回导；旧版数据也不会自动搬过来。</p>
+            <p class="spec-label">HOYI 咖啡机</p>
+            <h3>固件 1.1.3 – 1.1.6</h3>
+            <p>支持 1.1.3 至 1.1.6 固件控制，其余固件版本默认以只读模式查看。</p>
           </article>
           <article data-reveal>
-            <span class="boundary-index" aria-hidden="true">03</span>
-            <h3>不是每个固件都能控制</h3>
-            <p>1.1.4–1.1.6 的控制许可是根据协议证据开的，不代表启停和设置已经过实机验收。不认识的固件不给控制。遇到签名冲突、降级或安装失败，别卸载、别清数据，先停下来。</p>
+            <p class="spec-label">蓝牙电子秤</p>
+            <h3>5 品牌 · 8 协议</h3>
+            <p>支持列表中指定的型号与协议（非品牌全系列），另带独立秤工具查看重量趋势与计时。</p>
           </article>
         </div>
 
-        <p class="boundary-foot" data-reveal>OpenHOYI 是个人项目，和咖啡机厂商没有关系，也没拿到认证。软件按现状提供，这一页不能替代说明书、实机验收或你现场的判断。</p>
+        <ul class="brand-strip" aria-label="支持的电子秤品牌与系列" data-reveal>
+          <li><strong>BOOKOO</strong><span>标准蓝牙协议</span></li>
+          <li><strong>Felicita</strong><span>ASCII 协议</span></li>
+          <li><strong>TIMEMORE</strong><span>DOT · Basic3 Link</span></li>
+          <li><strong>Acaia</strong><span>A · AP 系列</span></li>
+          <li><strong>DiFluid</strong><span>Microbalance · Ti</span></li>
+        </ul>
+
+        <details class="disclosure scale-disclosure" id="scale-models">
+          <summary>展开查看 8 款支持的电子秤型号与功能</summary>
+          <div class="disclosure-body">
+            <p class="disclosure-intro">以下为当前支持接入的型号与协议范围，请以所下载版本的实际表现为准。</p>
+            <table class="scale-table">
+              <caption class="visually-hidden">已接入的电子秤型号与支持功能</caption>
+              <thead>
+                <tr>
+                  <th scope="col">型号或协议范围</th>
+                  <th scope="col">支持功能与说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">BOOKOO，标准蓝牙协议</th>
+                  <td data-label="支持功能与说明">重量、设备流速、手动去皮</td>
+                </tr>
+                <tr>
+                  <th scope="row">Felicita，指定 ASCII 协议</th>
+                  <td data-label="支持功能与说明">克单位重量、手动去皮（旧只读绑定需重新扫描选择）</td>
+                </tr>
+                <tr>
+                  <th scope="row">TIMEMORE DOT，TES017</th>
+                  <td data-label="支持功能与说明">重量、设备流速、电量、手动去皮</td>
+                </tr>
+                <tr>
+                  <th scope="row">TIMEMORE Basic3 Link，TES016</th>
+                  <td data-label="支持功能与说明">重量、设备流速、电量、手动去皮</td>
+                </tr>
+                <tr>
+                  <th scope="row">旧款 TIMEMORE，广播名 timemore scale</th>
+                  <td data-label="支持功能与说明">指定协议的重量读数（只读）</td>
+                </tr>
+                <tr>
+                  <th scope="row">Acaia A，PROCHBT / ACAIA</th>
+                  <td data-label="支持功能与说明">克单位重量、手动去皮</td>
+                </tr>
+                <tr>
+                  <th scope="row">Acaia AP，LUNAR / PEARL / PYXIS</th>
+                  <td data-label="支持功能与说明">克单位重量（不提供去皮）</td>
+                </tr>
+                <tr>
+                  <th scope="row">DiFluid，Microbalance / difluid / Mb Ti</th>
+                  <td data-label="支持功能与说明">克单位重量、手动去皮（最低固件 V300 / V010）</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="note">以上仅限列出的具体型号与协议，不代表品牌全系列兼容；仅广播为 ULTRA 的 BOOKOO 旧款不支持自动去皮或目标重量控制。</p>
+          </div>
+        </details>
       </div>
     </section>
 
-    <section class="section section-paper" id="download" aria-labelledby="download-title">
+    <section class="section section-surface" id="download" aria-labelledby="download-title">
       <div class="wrap">
         <div class="download-panel" data-reveal>
           <div class="download-copy">
-            <p class="eyebrow">07 / 下载</p>
-            <h2 id="download-title">下载 Android 测试版。</h2>
-            <p class="download-lede">可直接下载 Android APK，也可在 GitHub Releases 查看版本说明与校验信息。仅有 Android Alpha 版；装之前先看上面的边界。</p>
-            <p class="alpha-note"><span aria-hidden="true"></span>Alpha 阶段，不是稳定版</p>
+            <p class="alpha-note"><span aria-hidden="true"></span>Alpha 测试版 · 开源免费</p>
+            <h2 id="download-title">下载 OpenHOYI</h2>
+            <p class="download-lede">支持直链下载最新 Develop 测试版 APK，也可前往 GitHub Releases 核对更新说明与 SHA-256。</p>
             <div class="download-actions">
               <a class="button button-primary button-large" href="#download" data-direct-apk rel="noopener" hidden>直接下载 APK <span class="button-glyph" aria-hidden="true">↓</span></a>
               <a class="button button-primary button-large" href="https://github.com/boolean93/openhoyi/releases" data-download-entry data-download-release rel="noopener">前往 GitHub Releases <span class="button-glyph" aria-hidden="true">↗</span></a>
-              <a class="text-link text-link-light" href="https://github.com/boolean93/openhoyi" rel="noopener">查看源码</a>
+              <a class="text-link" href="https://github.com/boolean93/openhoyi" rel="noopener">查看源码</a>
             </div>
             <dl class="download-package">
-              <div><dt>包名</dt><dd>io.openhoyi.mobile</dd></div>
-              <div><dt>版本</dt><dd>在 Releases 里看版本名、版本码和签名说明</dd></div>
-              <div><dt>完整性</dt><dd>在同一版本页面核对 APK 的 SHA-256</dd></div>
+              <div><dt>包名</dt><dd class="mono-text">io.openhoyi.mobile</dd></div>
+              <div><dt>版本</dt><dd>在 Releases 查看版本名、版本码与签名说明</dd></div>
+              <div><dt>完整性</dt><dd>核对同页 APK 的 SHA-256</dd></div>
             </dl>
           </div>
 
           <div class="download-side">
             <ol class="download-steps">
-              <li><span>01</span><div><h3>先看版本</h3><p>对一下包名、版本说明、签名和 APK 的 SHA-256。</p></div></li>
-              <li><span>02</span><div><h3>连设备</h3><p>咖啡机和秤分开连。同一台设备不要同时交给两个 App。</p></div></li>
-              <li><span>03</span><div><h3>第一次用，留在机器旁</h3><p>等设备就绪、读数更新再操作。机器自己的停水方式先留着。</p></div></li>
+              <li>
+                <span class="step-badge" aria-hidden="true">1</span>
+                <div>
+                  <h3>核对版本与哈希</h3>
+                  <p>对照包名、签名与 SHA-256。</p>
+                </div>
+              </li>
+              <li>
+                <span class="step-badge" aria-hidden="true">2</span>
+                <div>
+                  <h3>机器与秤分开连</h3>
+                  <p>避免两款 App 同时连同一台设备。</p>
+                </div>
+              </li>
+              <li>
+                <span class="step-badge" aria-hidden="true">3</span>
+                <div>
+                  <h3>初次冲煮留在机旁</h3>
+                  <p>确认读数刷新后再启停，保留机身停水方式。</p>
+                </div>
+              </li>
             </ol>
           </div>
         </div>
 
         <aside class="risk" id="risk" aria-labelledby="risk-title" data-reveal>
-          <div class="risk-head"><span class="risk-mark" aria-hidden="true">!</span><h3 id="risk-title">使用风险</h3></div>
-          <p>OpenHOYI 是个人做的实验项目，和咖啡机制造商没有关系，也没拿到认证。控制功能还有兼容性和验证缺口。不要无人看守使用，也不要靠目标重量自动停水；结果不对时先看机器，别连续发指令。重连成功，不代表刚才没确认的操作会自动恢复。</p>
-          <p>遇到签名冲突、降级或安装失败，先停下来，别卸载旧版，也别清数据。旧版数据不会自动搬过来。</p>
+          <div class="risk-head">
+            <span class="risk-mark" aria-hidden="true">!</span>
+            <h3 id="risk-title">安装前须知（Alpha 阶段）</h3>
+          </div>
+          <ul class="risk-grid">
+            <li>
+              <strong>请勿无人看守</strong>
+              <span>自动停水、设置写入与异常恢复仍在持续验收中；状态异常时先看机器，不要连续发指令，重连成功不会自动补发未确认操作。</span>
+            </li>
+            <li>
+              <strong>本地数据与升级</strong>
+              <span>近期记录保留 30 天／最多 500 条（长期复盘单存，ZIP 仅导出不回导，旧数据不自动迁移）；若遇签名冲突或降级报错请先停下，切勿卸载旧版或清数据。</span>
+            </li>
+            <li>
+              <strong>独立开源项目</strong>
+              <span>个人开发，与咖啡机厂商无关联也未获认证；未知固件锁定只读，软件按现状提供。</span>
+            </li>
+          </ul>
         </aside>
 
         <div class="download-details" data-reveal>
@@ -539,9 +773,9 @@
             <summary>下载前核对清单</summary>
             <div class="disclosure-body">
               <dl class="package">
-                <div><dt>包名</dt><dd>io.openhoyi.mobile</dd></div>
-                <div><dt>版本</dt><dd>在 Releases 里看版本名、版本码和签名说明</dd></div>
-                <div><dt>完整性</dt><dd>在同一版本页面核对 APK 的 SHA-256；文件哈希只能支持完整性复现，不能单独证明发布者身份。</dd></div>
+                <div><dt>包名</dt><dd class="mono-text">io.openhoyi.mobile</dd></div>
+                <div><dt>版本</dt><dd>在 Releases 页面查看版本名、版本码与签名说明</dd></div>
+                <div><dt>完整性</dt><dd>在同一版本页面核对 APK 的 SHA-256；文件哈希仅支持完整性复现，不能单独证明发布者身份。</dd></div>
               </dl>
               <p class="note">Debug / Alpha 预发布，不是正式发行版。源码提交映射由构建方声明，未验证可重复构建。</p>
             </div>
@@ -558,79 +792,93 @@
       </div>
     </section>
 
-    <section class="section section-paper section-faq" id="faq" aria-labelledby="faq-title">
+    <section class="section section-canvas" id="faq" aria-labelledby="faq-title">
       <div class="wrap faq-wrap">
         <header class="section-head" data-reveal>
-          <div class="section-head-title">
-            <p class="eyebrow">08 / 问答</p>
-            <h2 id="faq-title">几个常见问题。</h2>
-          </div>
-          <p class="section-lede">官方身份、旧数据、固件、截图来源，常问的都在下面。</p>
+          <h2 id="faq-title">常见问题</h2>
+          <p class="section-lede">截图来源、并存安装、数据导出与隐私，点开即看。</p>
         </header>
 
         <div class="faq" data-reveal>
           <details class="disclosure" id="image-source">
-            <summary>页面截图是怎么来的？</summary>
+            <summary>页面上的截图是怎么来的？</summary>
             <div class="disclosure-body">
-              <p>本页截图是在本机 Xiaomi Pad 5（Android 13）上装的模拟演示版里拍的。App 源码基线 e5cd67ac，versionCode 164，APK SHA-256 c3fed707…。界面是平板横屏，数据是模拟的；不是真机萃取，也不代表下载版本完全一样。连接、配方和两杯对比区的流程、图表仍是功能示意。</p>
-              <p>原图 2560×1600 保留；页面按 [0,60,2560,1564] 连续裁去系统栏后展示，点击可查看完整原图。界面没有重绘或合成。来源记录包含构建源码、APK 哈希与签名、每张图的哈希；这是本地模拟采集，不是 CI 流水线或可重现构建，也不代表所有检查通过或硬件验收。</p>
-              <p><a class="text-link" href="./assets/screens/provenance.json">原始截图来源记录 <span aria-hidden="true">↗</span></a></p>
+              <p>采自本机 Xiaomi Pad 5（Android 13）安装的模拟演示版（源码基线 e5cd67ac，versionCode 164，APK SHA-256 c3fed707…）。平板横屏、模拟数据展示，不是真机萃取或硬件验收，连接、手冲与对照微件均为功能示意。</p>
+              <p>原图 2560×1600 完整留存，页面按 [0,60,2560,1564] 裁去系统栏后展示，未经重绘或合成；属本地模拟采集，不是 CI 流水线或可重现构建。</p>
+              <p><a class="text-link" href="./assets/screens/provenance.json">查看原始截图来源记录 <span aria-hidden="true">↗</span></a></p>
             </div>
           </details>
           <details class="disclosure">
             <summary>这是 HOYI 官方应用吗？</summary>
-            <div class="disclosure-body"><p>不是。这是个人项目，和 HOYI 厂商没有关系，也没拿到认证。源码在 GitHub 上，GPL v2。</p></div>
+            <div class="disclosure-body">
+              <p>不是。独立开发的个人开源项目，与 HOYI 厂商无关联也未获认证，源码按 GPL v2 在 GitHub 开放。</p>
+            </div>
           </details>
           <details class="disclosure">
-            <summary>能和旧版 HOYI App 一起装吗？</summary>
-            <div class="disclosure-body"><p>可以一起装，但同一台设备不能同时连两个 App。旧记录不会自动搬过来，要手动导出再导入。遇到安装或升级冲突，别卸载旧版，也别清数据。</p></div>
+            <summary>能和旧版 HOYI App 并存安装吗？</summary>
+            <div class="disclosure-body">
+              <p>可以并存，但同一台设备不要同时连两款 App。旧记录需手动导出再导入；如遇升级签名冲突，请勿卸载旧版或清除数据。</p>
+            </div>
           </details>
           <details class="disclosure">
-            <summary>哪些固件可以控制？</summary>
-            <div class="disclosure-body"><p>1.1.3 有实机连接和启停记录；1.1.4、1.1.5、1.1.6 根据协议证据开放控制，启停和设置还在等实机验收。其他固件只读，不能控制。OTA、改密码、校准、恢复出厂都还没开。</p></div>
+            <summary>目前哪些固件支持控制？</summary>
+            <div class="disclosure-body">
+              <p>支持固件 1.1.3 – 1.1.6 控制，其余固件默认只读。OTA 升级、改密码、校准与恢复出厂暂未开放。</p>
+            </div>
           </details>
           <details class="disclosure">
-            <summary>搜不到设备怎么办？</summary>
-            <div class="disclosure-body"><p>先看蓝牙和权限，断开别的 App 的连接，让秤进入可发现状态，再对一下型号和固件。不确定时先看设备本身，别反复发控制指令。</p></div>
+            <summary>搜不到咖啡机或电子秤怎么排查？</summary>
+            <div class="disclosure-body">
+              <p>确认蓝牙与附近设备权限已开，断开其他 App 占用并让电子秤处于广播状态。状态不明时先看机器本身，不要连续点按指令。</p>
+            </div>
           </details>
           <details class="disclosure">
-            <summary>机器设置和更新呢？</summary>
-            <div class="disclosure-body"><p>支持每天的睡眠计划（可以逐日微调）、维护页读累计杯数、应用内检查更新。设置写进去要等设备回报；杯数未知或过期会显示 —。Develop 的预发布是测试版，不等于稳定版，也不等于硬件验收。</p></div>
+            <summary>机器设置与应用内更新支持哪些内容？</summary>
+            <div class="disclosure-body">
+              <p>支持每日睡眠计划（可逐日微调）、维护页读取累计杯数（未知显示 —）及带 MB 测速的应用内检查更新。Develop 测试版不等于硬件验收。</p>
+            </div>
           </details>
           <details class="disclosure">
-            <summary>数据能导出和恢复吗？</summary>
-            <div class="disclosure-body"><p>近期历史可以导出 ZIP，长期复盘可以导出 JSON。ZIP 目前只能导出，不能导回。旧数据要用指定 JSON 手动导入，作为只读记录保留；App 不会去读旧 App 的私有数据。近期历史保留最近 30 天、最多 500 条。</p></div>
+            <summary>冲煮数据怎么导出备份？</summary>
+            <div class="disclosure-body">
+              <p>近期历史（保留 30 天／最多 500 条）可导出 ZIP，长期复盘可导出 JSON；ZIP 暂不支持回导，App 也不会读取旧版私有目录。</p>
+            </div>
           </details>
           <details class="disclosure">
-            <summary>页面会收集我的数据吗？</summary>
-            <div class="disclosure-body"><p>这个页面没有统计、广告或第三方脚本。只有用 HOYI.AI 时，消息和按需读到的数据才会在你确认后发给 DeepSeek；Key 和会话加密存在本机，不进云备份。</p></div>
+            <summary>页面和应用会收集隐私数据吗？</summary>
+            <div class="disclosure-body">
+              <p>本网页无任何统计或第三方脚本。仅在你主动使用 HOYI.AI 且确认后，对话与所选数据才会发往你的 DeepSeek 账户；Key 与会话本机加密存储。</p>
+            </div>
           </details>
         </div>
       </div>
     </section>
 
-    <section class="section section-paper section-support" id="support" aria-labelledby="support-title">
+    <section class="section section-surface" id="support" aria-labelledby="support-title">
       <div class="wrap support-layout">
         <div class="support-copy" data-reveal>
-          <p class="eyebrow">09 / 参与</p>
-          <h2 id="support-title">有问题，来说一声。</h2>
-          <p class="section-lede">遇到问题、想提功能，或者有明确型号的设备验证记录，都可以开 issue。提交时带上应用版本、Android 版本、设备型号与固件、复现步骤和脱敏日志。</p>
+          <h2 id="support-title">反馈与交流</h2>
+          <p class="section-lede">有想法、遇到 Bug，或者想补充更多电子秤与机型适配，欢迎来 GitHub Issues 交流。反馈时附带应用版本、设备型号与脱敏日志会更高效。</p>
           <div class="support-actions">
-            <a class="button button-dark" href="https://github.com/boolean93/openhoyi/issues" rel="noopener">反馈问题</a>
+            <a class="button button-primary" href="https://github.com/boolean93/openhoyi/issues" rel="noopener">去 GitHub 提 Issue</a>
             <a class="button button-outline" href="https://github.com/boolean93/openhoyi" rel="noopener">查看源码</a>
           </div>
         </div>
         <div class="support-cards">
           <article class="support-card" data-reveal>
-            <img src="./assets/sponsor/wechat-pay.png" width="1180" height="1607" alt="微信支付收款码" loading="lazy">
+            <div class="qr-frame">
+              <img src="./assets/sponsor/wechat-pay.png" width="1180" height="1607" alt="微信支付收款码" loading="lazy">
+            </div>
             <h3>请我喝杯咖啡</h3>
-            <p>如果 OpenHOYI 帮到了你，可以请作者喝杯咖啡。赞助完全自愿，不影响功能与支持。</p>
+            <p>觉得顺手的话，可以请作者喝杯咖啡。完全自愿，不影响任何功能。</p>
             <p class="support-note">微信扫码 · 金额随意 · 自愿赞助</p>
           </article>
           <article class="support-card" data-reveal>
-            <img src="./assets/community/wechat-group.png?v=20261126" width="1090" height="1523" alt="OpenHOYI 微信交流群二维码" loading="lazy">
+            <div class="qr-frame">
+              <img src="./assets/community/wechat-group.png?v=20261126" width="1090" height="1523" alt="OpenHOYI 微信交流群二维码" loading="lazy">
+            </div>
             <h3>OpenHOYI 交流群</h3>
-            <p>扫码加入交流群。二维码失效时，请到 GitHub Issues 留言。</p>
+            <p>扫码加入玩家交流群；若二维码过期，可在 GitHub Issues 留言获取新入口。</p>
             <p class="support-note">群二维码会过期，本次图片注明 12 月 3 日前有效。</p>
           </article>
         </div>
@@ -642,12 +890,16 @@
     <div class="wrap footer-inner">
       <div class="footer-brand">
         <img src="./assets/brand/icon-release-256.png" width="32" height="32" alt="">
-        <div><strong>OpenHOYI</strong><p>独立开发 · 非 HOYI 官方应用 · GPL v2</p></div>
+        <div>
+          <strong>OpenHOYI</strong>
+          <p>独立开源项目 · 非 HOYI 官方应用 · GPL v2</p>
+        </div>
       </div>
       <nav class="footer-links" aria-label="页脚链接">
-        <a href="#features">能力</a>
+        <a href="#features">亮点</a>
         <a href="#curves">曲线</a>
         <a href="#compare">对照</a>
+        <a href="#ai">AI 复盘</a>
         <a href="#compatibility">兼容</a>
         <a href="#download">下载</a>
         <a href="https://github.com/boolean93/openhoyi" rel="noopener">GitHub</a>
@@ -655,20 +907,20 @@
         <a href="https://github.com/boolean93/openhoyi/blob/develop/docs/alpha-acceptance.md" rel="noopener">实机验收记录</a>
         <a href="https://github.com/boolean93/openhoyi/blob/develop/docs/architecture.md" rel="noopener">架构说明</a>
         <a href="https://github.com/boolean93/openhoyi/blob/develop/LICENSE" rel="noopener">GPL v2 许可证</a>
-        <a href="#risk">使用风险</a>
+        <a href="#risk">安装须知</a>
         <a href="#image-source">截图来源</a>
       </nav>
     </div>
   </footer>
 
   <dialog class="viewer" id="image-viewer" aria-labelledby="viewer-title">
-    <div class="viewer-toolbar">
+    <div class="viewer-toolbar liquid-glass">
       <h2 id="viewer-title" data-viewer-title>平板界面截图</h2>
-      <button type="button" data-viewer-close aria-label="关闭截图">关闭</button>
-    </div>
-    <div class="viewer-actions">
-      <button type="button" data-viewer-scale aria-pressed="false" hidden>放大查看</button>
-      <a class="text-link" href="./assets/screens/originals/home.png?v=20261121" data-viewer-original target="_blank" rel="noopener">打开原图 ↗</a>
+      <div class="viewer-controls">
+        <button type="button" class="viewer-btn viewer-btn-scale" data-viewer-scale aria-pressed="false" hidden>放大查看</button>
+        <a class="viewer-link" href="./assets/screens/originals/home.png?v=20261121" data-viewer-original target="_blank" rel="noopener">打开原图 ↗</a>
+        <button type="button" class="viewer-btn viewer-btn-close" data-viewer-close aria-label="关闭截图">关闭</button>
+      </div>
     </div>
     <div class="viewer-scroll">
       <img src="./assets/screens/originals/home.png?v=20261121" width="2560" height="1600" alt="完整平板界面截图，使用模拟数据" loading="lazy" data-viewer-image>
