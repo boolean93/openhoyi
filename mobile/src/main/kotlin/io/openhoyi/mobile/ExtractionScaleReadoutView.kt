@@ -1,41 +1,88 @@
 package io.openhoyi.mobile
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.view.Gravity
+import android.view.View
 import android.widget.LinearLayout
 
 /** A fixed-width, quiet readout, separate from the unchanged four-metric strip. */
-internal class ExtractionScaleReadoutView(context: Context, visual: ExtractionHistoryVisualStyle, compact: Boolean = false) : LinearLayout(context) {
+internal class ExtractionScaleReadoutView(
+    context: Context,
+    private val visual: ExtractionHistoryVisualStyle,
+    compact: Boolean = false,
+    showDivider: Boolean = !compact,
+) : LinearLayout(context) {
     private val style = visual.palette
-    private val heading = style.text(context.getString(R.string.extraction_scale_raw), TaskProductVisualStyle.Type(11, 400, 16), secondary = true)
-    private val reading = style.text("— g", TaskProductVisualStyle.Type(22, 500, 28))
+    private val density = resources.displayMetrics.density
+    private val heading = style.text(context.getString(R.string.extraction_scale_raw), TaskProductVisualStyle.Type(12, 500, 16), secondary = true)
     private val detail = style.text("", TaskProductVisualStyle.Type(11, 400, 16), secondary = true)
     private val target = style.text("", TaskProductVisualStyle.Type(11, 400, 16), secondary = true)
+    private val reading = style.text("— g", TaskProductVisualStyle.Type(21, 550, 26))
+    private val swatch = object : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = visual.liveMetric(ChartMetric.YIELD)
+        }
+        init { setBounds(0, 0, (8 * density).toInt(), (8 * density).toInt()) }
+        override fun draw(canvas: Canvas) {
+            canvas.drawCircle(bounds.exactCenterX(), bounds.exactCenterY(), 3.2f * density, paint)
+        }
+        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+        override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
+        @Deprecated("Deprecated in Android") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    }
     init {
-        orientation = VERTICAL; gravity = Gravity.CENTER
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
         tag = "product/extraction/scale-readout"
+        if (showDivider) {
+            addView(View(context).apply {
+                setBackgroundColor(visual.liveSeparator)
+            }, LayoutParams(style.dp(1), style.dp(32)).apply { marginEnd = style.dp(12) })
+        }
+        val stack = LinearLayout(context).apply {
+            orientation = VERTICAL
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        }
+        val metaRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        }
+        heading.setCompoundDrawablesRelative(swatch, null, null, null)
+        heading.compoundDrawablePadding = style.dp(5)
+        listOf(heading, detail, target).forEach {
+            it.gravity = Gravity.CENTER_VERTICAL
+            it.maxLines = 1
+            it.ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        metaRow.addView(heading, LayoutParams(-2, -2))
+        metaRow.addView(detail, LayoutParams(-2, -2).apply { marginStart = style.dp(4) })
+        metaRow.addView(target, LayoutParams(-2, -2).apply { marginStart = style.dp(4) })
+
         reading.tag = "product/extraction/scale-readout/value"
-        reading.typeface = android.graphics.Typeface.create("sans-serif-monospace", android.graphics.Typeface.NORMAL)
+        reading.fontFeatureSettings = "tnum"
+        reading.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        reading.maxLines = 1
+        reading.ellipsize = android.text.TextUtils.TruncateAt.END
         // Preserve the complete signed reading within its stable slot at larger font scales.
-        reading.setAutoSizeTextTypeUniformWithConfiguration(12, 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-        val primary = LinearLayout(context).apply { gravity = Gravity.CENTER; orientation = HORIZONTAL }
-        val secondary = LinearLayout(context).apply { gravity = Gravity.CENTER; orientation = HORIZONTAL }
-        listOf(heading, reading).forEach {
-            it.gravity = Gravity.CENTER; it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END
-            primary.addView(it, LayoutParams(if (it === reading) (if (compact) 94 else 112).times(resources.displayMetrics.density).toInt() else 0, -2, if (it === heading) 1f else 0f).apply { marginEnd = (4 * resources.displayMetrics.density).toInt() })
-        }
-        listOf(detail, target).forEach {
-            it.gravity = Gravity.CENTER; it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END
-            secondary.addView(it, LayoutParams(-2, -2).apply { marginEnd = (4 * resources.displayMetrics.density).toInt() })
-        }
-        addView(primary, LayoutParams(if (compact) -1 else (180 * resources.displayMetrics.density).toInt(), -2))
-        addView(secondary, LayoutParams(if (compact) -1 else (180 * resources.displayMetrics.density).toInt(), (18 * resources.displayMetrics.density).toInt()))
+        reading.setAutoSizeTextTypeUniformWithConfiguration(12, 21, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+
+        stack.addView(metaRow, LayoutParams(-1, -2))
+        stack.addView(reading, LayoutParams(-1, (26 * density).toInt()).apply { topMargin = style.dp(1) })
+        val fillWidth = compact || !showDivider
+        addView(stack, LayoutParams(if (fillWidth) 0 else (128 * density).toInt(), -2, if (fillWidth) 1f else 0f))
     }
     fun present(value: ExtractionScaleReadout.Value) {
         val net = value.source == ExtractionScaleReadout.Source.BEVERAGE
         heading.text = context.getString(if (net) R.string.extraction_scale_yield else R.string.extraction_scale_raw)
-        reading.text = "${value.number} g"
-        detail.text = when (value.reason) {
+        val readingText = "${value.number} g"
+        reading.text = readingText
+        reading.setTextColor(if (value.number == "—") style.muted else style.ink)
+        val rawDetail = when (value.reason) {
             ExtractionScaleReadout.Reason.NO_SCALE -> context.getString(R.string.extraction_scale_no_data)
             ExtractionScaleReadout.Reason.DISCONNECTED -> context.getString(R.string.extraction_scale_disconnected)
             ExtractionScaleReadout.Reason.UNAVAILABLE -> context.getString(R.string.extraction_scale_unavailable)
@@ -44,11 +91,13 @@ internal class ExtractionScaleReadoutView(context: Context, visual: ExtractionHi
             ExtractionScaleReadout.Reason.UNKNOWN -> context.getString(R.string.extraction_scale_unknown)
             null -> if (value.ended) context.getString(if (net) R.string.extraction_scale_yield_ended else R.string.extraction_scale_ended) else ""
         }
-        detail.visibility = if (detail.text.isEmpty()) GONE else VISIBLE
-        target.text = value.targetHundredthsGram?.let {
+        detail.text = if (rawDetail.isNotEmpty()) "· $rawDetail" else ""
+        detail.visibility = if (rawDetail.isEmpty()) GONE else VISIBLE
+        val rawTarget = value.targetHundredthsGram?.let {
             context.getString(R.string.extraction_scale_target, java.lang.String.format(java.util.Locale.ROOT, "%.1f", it / 100.0))
         } ?: ""
-        target.visibility = if (target.text.isEmpty() || detail.text.isNotEmpty()) GONE else VISIBLE
-        contentDescription = listOf(heading.text, reading.text, detail.text, target.text).filter { it.isNotEmpty() }.joinToString(" · ")
+        target.text = if (rawTarget.isNotEmpty()) "· $rawTarget" else ""
+        target.visibility = if (rawTarget.isEmpty() || rawDetail.isNotEmpty()) GONE else VISIBLE
+        contentDescription = listOf(heading.text, reading.text, rawDetail, rawTarget).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 }

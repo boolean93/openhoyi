@@ -22,16 +22,25 @@ internal class ChartSeriesSelector(private val chart: ExtractionOverlayView, pri
     val button = Button(context).apply {
         tag = "product/extraction/series-selector"
         style.button(this)
-        setTextColor(style.accent)
-        minimumWidth = dp(48); minimumHeight = dp(48)
-        background = GradientDrawable().apply {
-            setColor(android.graphics.Color.TRANSPARENT); cornerRadius = dp(8).toFloat()
-            setStroke(dp(1).coerceAtLeast(1), style.accent)
-        }
-        setPadding(dp(12), dp(4), dp(12), dp(4))
-        setCompoundDrawablesRelative(CurveMark(null).apply { setBounds(0, 0, dp(20), dp(20)) }, null, null, null)
+        setTextColor(style.ink)
+        minWidth = 0; minimumWidth = dp(48); minHeight = dp(48); minimumHeight = dp(48)
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        setPadding(dp(14), dp(4), dp(14), dp(4))
+        setCompoundDrawablesRelative(CurveMark(null).apply { setBounds(0, 0, dp(18), dp(18)) }, null, null, null)
         compoundDrawablePadding = dp(6)
         setOnClickListener { show() }
+    }
+    private fun updateButtonSurface(filtered: Boolean) {
+        val pill = GradientDrawable().apply {
+            setColor(if (filtered) androidx.core.graphics.ColorUtils.setAlphaComponent(style.accent, 22) else visual.liveHeaderChipFill)
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1).coerceAtLeast(1), if (filtered) androidx.core.graphics.ColorUtils.setAlphaComponent(style.accent, 110) else visual.liveHeaderChipBorder)
+        }
+        val mask = GradientDrawable().apply { setColor(android.graphics.Color.WHITE); cornerRadius = dp(10).toFloat() }
+        val ripple = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(style.selected), pill, mask)
+        button.background = android.graphics.drawable.InsetDrawable(ripple, 0, dp(6), 0, dp(6))
+        button.setPadding(dp(if (compactButton) 15 else 14), dp(6), dp(if (compactButton) 15 else 14), dp(6))
+        button.setTextColor(if (filtered) style.accent else style.ink)
     }
     private var compactButton = false
     init { refresh() }
@@ -39,6 +48,8 @@ internal class ChartSeriesSelector(private val chart: ExtractionOverlayView, pri
     fun setCompactButton(compact: Boolean) {
         if (compactButton == compact) return
         compactButton = compact
+        button.gravity = if (compact) Gravity.CENTER else Gravity.START or Gravity.CENTER_VERTICAL
+        button.setPadding(dp(if (compact) 15 else 14), dp(6), dp(if (compact) 15 else 14), dp(6))
         button.compoundDrawablePadding = dp(if (compact) 0 else 6)
         refresh()
     }
@@ -47,6 +58,7 @@ internal class ChartSeriesSelector(private val chart: ExtractionOverlayView, pri
         val label = context.getString(R.string.chart_series_count, chart.visibleMetrics.size)
         button.text = if (compactButton) "" else label
         button.contentDescription = label
+        updateButtonSurface(chart.visibleMetrics.size < selectableLiveMetrics.size)
     }
     fun refreshReadings() { readings.forEach { (metric, view) ->
         val value = chart.metricReadout(metric)
@@ -167,13 +179,12 @@ internal class ChartSeriesSelector(private val chart: ExtractionOverlayView, pri
         }
         override fun draw(canvas: android.graphics.Canvas) {
             val b = bounds
-            paint.pathEffect = when (metric) {
-                ChartMetric.WATER -> android.graphics.DashPathEffect(floatArrayOf(dp(5).toFloat(), dp(3).toFloat()), 0f)
-                ChartMetric.TEMPERATURE -> android.graphics.DashPathEffect(floatArrayOf(dp(1).toFloat(), dp(3).toFloat()), 0f)
-                else -> null
-            }
-            if (metric != null) canvas.drawLine(b.left.toFloat(), b.exactCenterY(), b.right.toFloat(), b.exactCenterY(), paint)
-            else {
+            paint.pathEffect = null
+            if (metric != null) {
+                paint.style = android.graphics.Paint.Style.FILL
+                canvas.drawCircle(b.exactCenterX(), b.exactCenterY(), dp(4).toFloat(), paint)
+                paint.style = android.graphics.Paint.Style.STROKE
+            } else {
                 val path = android.graphics.Path().apply {
                     moveTo(b.left.toFloat(), b.bottom - b.height() * .2f)
                     cubicTo(b.left + b.width() * .3f, b.bottom - b.height() * .2f,

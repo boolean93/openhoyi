@@ -108,9 +108,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var stageTargets: TextView
     private var referenceId: String? = null
     private var referenceCurveId: String? = null
+    private enum class StartButtonTone { READY, PREHEATING, COOLING, BLOCKED }
     private lateinit var start: Button
     private lateinit var protectedStart: Button
     private var protectedStartReason: String? = null
+    private var appliedStartSurface: Pair<Button, StartButtonTone>? = null
     private lateinit var stop: Button
     private lateinit var prepare: Button
     private lateinit var cancelPrepare: Button
@@ -162,12 +164,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         style.styleHeader(pageHeader)
         pageHeader.removeViewAt(0)
         val identityType = when {
-            compactLandscape -> TaskProductVisualStyle.Type(16, 500, 22)
-            portraitLive -> TaskProductVisualStyle.Type(18, 500, 26)
-            else -> TaskProductVisualStyle.Type(20, 500, 28)
+            compactLandscape -> TaskProductVisualStyle.Type(16, 550, 22)
+            portraitLive -> TaskProductVisualStyle.Type(18, 550, 26)
+            else -> TaskProductVisualStyle.Type(19, 550, 26)
         }
-        val metaType = if (compactLandscape) TaskProductVisualStyle.Type(15, 400, 20) else TaskProductVisualStyle.Type(17, 400, 24)
-        val tempType = if (compactLandscape) TaskProductVisualStyle.Type(15, 500, 20) else TaskProductVisualStyle.Type(17, 500, 24)
+        val metaType = if (compactLandscape) TaskProductVisualStyle.Type(14, 400, 20) else TaskProductVisualStyle.Type(15, 400, 22)
+        val tempType = if (compactLandscape) TaskProductVisualStyle.Type(15, 500, 20) else TaskProductVisualStyle.Type(16, 500, 22)
         compactIdentity = style.text("", identityType, "product/extraction/identity").apply {
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
@@ -306,8 +308,21 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         if(!portraitHeader) listOf(compactIdentity, compactClock, compactElapsed, compactTemperature, compactMode, compactGuidance).forEach { headerWords.addView(it) }
         pageHeader.addView(headerWords, 0, LinearLayout.LayoutParams(0, -2, 1f))
-        pageHeader.minimumHeight = dp(if (compactLandscape) 40 else 56)
-        if (compactLandscape) pageHeader.setPadding(dp(6), dp(1), dp(6), dp(1))
+        pageHeader.minimumHeight = dp(if (compactLandscape) 44 else 56)
+        pageHeader.background = android.graphics.drawable.LayerDrawable(arrayOf(
+            android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT),
+            android.graphics.drawable.ColorDrawable(visual.liveSeparator),
+        )).apply {
+            setLayerGravity(1, android.view.Gravity.BOTTOM)
+            setLayerHeight(1, dp(1).coerceAtLeast(1))
+            setLayerInset(1, dp(if (portraitLive) 12 else 14), 0, dp(if (portraitLive) 12 else 14), 0)
+        }
+        pageHeader.setPadding(
+            dp(if (compactLandscape) 10 else if (portraitLive) 12 else 16),
+            dp(if (compactLandscape) 2 else 4),
+            dp(if (compactLandscape) 10 else if (portraitLive) 12 else 16),
+            dp(if (compactLandscape) 2 else 4),
+        )
         pageHeader.tag = "product/extraction/header"
         // Secondary prose remains available in a details dialog, not in the plot's height budget.
         val details = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
@@ -374,13 +389,26 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         waterValue = supportReading(R.string.task_chart_water, "product/extraction/water")
         temperatureValue = supportReading(R.string.task_chart_temperature, "product/extraction/temperature")
         flowValue = text(details, "", 14)
+        val cardRadius = dp(16).toFloat()
+        val borderWidth = dp(1).coerceAtLeast(1)
+        val chartCardSurface = android.graphics.drawable.GradientDrawable().apply {
+            setColor(style.surface)
+            cornerRadii = if (portraitLive) floatArrayOf(cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius)
+                else floatArrayOf(cardRadius, cardRadius, cardRadius, cardRadius, 0f, 0f, 0f, 0f)
+            setStroke(borderWidth, style.border)
+        }
         chartHost = FrameLayout(host).apply {
             tag = "product/extraction/chart-host"
+            background = if (portraitLive) chartCardSurface else android.graphics.drawable.LayerDrawable(arrayOf(chartCardSurface)).apply {
+                setLayerInset(0, 0, 0, 0, -borderWidth)
+            }
+            clipToOutline = true
             // The filling chart owns a solid plot surface, including its overlay header.
             keepOwnBackdropTreatment()
         }
         chart = ExtractionOverlayView(host, visual, compactLiveAxes = compactLandscape).apply {
-            tag = "product/extraction/chart"; setBackgroundColor(style.surface)
+            tag = "product/extraction/chart"
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             liveCompactChrome = true
         }
         chartHost.addView(chart, FrameLayout.LayoutParams(-1, -1))
@@ -401,27 +429,48 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             override fun onDraw(canvas: android.graphics.Canvas) {
                 super.onDraw(canvas)
                 if (statusNotices.isEmpty()) return
-                val cx=width-dp(6).toFloat(); val cy=dp(6).toFloat()
-                badge.style=android.graphics.Paint.Style.FILL
-                badge.color=if(statusNotices.first().signal.severity==ExtractionStatusPresentation.Severity.CRITICAL) visual.stop else visual.warningInk
-                canvas.drawCircle(cx,cy,dp(6).toFloat(),badge)
-                badge.color=android.graphics.Color.WHITE; badge.strokeWidth=dp(1).toFloat().coerceAtLeast(1f)
-                canvas.drawLine(cx,cy-dp(3),cx,cy+dp(1),badge)
-                canvas.drawCircle(cx,cy+dp(3),dp(1).toFloat(),badge)
+                val d = resources.displayMetrics.density
+                val cx = width - 5.5f * d
+                val cy = 11f * d
+                badge.style = android.graphics.Paint.Style.FILL
+                badge.color = style.surface
+                canvas.drawCircle(cx, cy, 6.5f * d, badge)
+                badge.color = if (statusNotices.first().signal.severity == ExtractionStatusPresentation.Severity.CRITICAL) visual.stop else visual.warningInk
+                canvas.drawCircle(cx, cy, 5f * d, badge)
+                badge.color = android.graphics.Color.WHITE
+                badge.strokeWidth = 1.2f * d
+                badge.strokeCap = android.graphics.Paint.Cap.ROUND
+                canvas.drawLine(cx, cy - 2.1f * d, cx, cy + 0.7f * d, badge)
+                canvas.drawCircle(cx, cy + 2.5f * d, 0.85f * d, badge)
             }
         }.apply {
             text = getString(R.string.task_tools); contentDescription = text
             tag = "product/extraction/chart-tools"
             style.button(this)
             setTextColor(style.ink)
-            setCompoundDrawablesRelativeWithIntrinsicBounds(ExtractionToolsDrawable(resources.displayMetrics.density,style.ink),null,null,null)
-            compoundDrawablePadding=dp(8)
-            minimumWidth = dp(48); minimumHeight = dp(48)
+            minWidth = 0; minimumWidth = dp(48); minHeight = dp(48); minimumHeight = dp(48)
+            gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(4), dp(14), dp(4))
+            val pill = android.graphics.drawable.GradientDrawable().apply {
+                setColor(visual.liveHeaderChipFill)
+                cornerRadius = dp(10).toFloat()
+                setStroke(borderWidth, visual.liveHeaderChipBorder)
+            }
+            val mask = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.WHITE); cornerRadius = dp(10).toFloat()
+            }
+            background = android.graphics.drawable.InsetDrawable(
+                android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected), pill, mask),
+                0, dp(6), 0, dp(6),
+            )
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setCompoundDrawablesRelativeWithIntrinsicBounds(ExtractionToolsDrawable(resources.displayMetrics.density, style.ink), null, null, null)
+            compoundDrawablePadding = dp(6)
             setOnClickListener { showTools() }
         }
         automaticReview = ShotReviewToolEntry(host, chartTools, style)
         chartToolsButton=chartTools
-        chartControlsRow.addView(chartTools, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        chartControlsRow.addView(chartTools, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
         // On a narrow window move the two display-only controls next to elapsed metadata;
         // STOP remains in its own footer.
         val seriesButton = requireNotNull(seriesSelector).button
@@ -435,7 +484,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 listOf(seriesButton, chartTools).forEachIndexed { index, button ->
                     (button.parent as? LinearLayout)?.removeView(button)
                     val params = LinearLayout.LayoutParams(if (compact) dp(48) else -2, -2).apply {
-                        marginStart = dp(if (index == 0) 4 else 8)
+                        marginStart = dp(if (index == 0) 4 else if (compact) 6 else 10)
                     }
                     target.addView(button, params)
                 }
@@ -444,7 +493,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             val toolLabel = if (compact) "" else getString(R.string.task_tools)
             if (chartTools.text.toString() != toolLabel) {
                 chartTools.text = toolLabel
-                chartTools.compoundDrawablePadding = dp(if (compact) 0 else 8)
+                chartTools.gravity = if (compact) android.view.Gravity.CENTER else android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                chartTools.setPadding(dp(if (compact) 15 else 14), dp(6), dp(if (compact) 15 else 14), dp(6))
+                chartTools.compoundDrawablePadding = dp(if (compact) 0 else 6)
             }
         }
         compactChartControls(resources.displayMetrics.widthPixels)
@@ -564,11 +615,27 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         content.addView(rightLeverMismatchBanner, content.indexOfChild(workspace),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         val compactPortrait = portraitLive && resources.configuration.screenHeightDp <= 720
+        val actionDockSurface = android.graphics.drawable.GradientDrawable().apply {
+            setColor(style.surface)
+            cornerRadii = if (portraitLive) floatArrayOf(cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius)
+                else floatArrayOf(0f, 0f, 0f, 0f, cardRadius, cardRadius, cardRadius, cardRadius)
+            setStroke(borderWidth, style.border)
+        }
         val actionDock = LinearLayout(host).apply {
             orientation = if(portraitLive) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             minimumHeight = dp(if (compactLandscape) 48 else 64)
-            setBackgroundColor(style.surface)
+            background = if (portraitLive) actionDockSurface else android.graphics.drawable.LayerDrawable(arrayOf(
+                actionDockSurface,
+                android.graphics.drawable.ColorDrawable(visual.liveSeparator),
+            )).apply {
+                setLayerInset(0, 0, -borderWidth, 0, 0)
+                setLayerGravity(1, android.view.Gravity.TOP)
+                setLayerHeight(1, borderWidth)
+                setLayerInset(1, dp(12), 0, dp(12), 0)
+            }
+            clipToOutline = true
+            keepOwnBackdropTreatment()
         }
         // The low-frequency panel and endpoint labels already expose these same readings.
         // Do not let the duplicate two-row strip consume short portrait or phone landscape plots.
@@ -577,10 +644,15 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
             actionDock.addView(this, LinearLayout.LayoutParams(-1, -2))
         } else actionDock
-        scaleReadout = ExtractionScaleReadoutView(host, visual, compact = compactPortrait || compactLandscape)
+        scaleReadout = ExtractionScaleReadoutView(
+            host,
+            visual,
+            compact = compactPortrait || compactLandscape,
+            showDivider = !portraitLive && !compactLandscape,
+        )
         controls.addView(scaleReadout, LinearLayout.LayoutParams(
-            if (compactPortrait || compactLandscape) dp(156) else if (portraitLive) -1 else dp(180), -2)
-            .apply { marginStart = dp(if (compactLandscape) 4 else 8) })
+            if (compactPortrait || compactLandscape) dp(156) else if (portraitLive) -1 else dp(148), -2)
+            .apply { marginStart = if (portraitLive) 0 else dp(if (compactLandscape) 4 else 8) })
         if (compactLandscape) controls.addView(View(host), LinearLayout.LayoutParams(0, 0, 1f))
         val actionButtons = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }.also {
             actionButtonsContainer = it
@@ -638,7 +710,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         stop.textSize = actionTextSize
         stop.tag = "product/extraction/stop"
         actionDock.tag = "product/extraction/actions"
-        actionDock.setPadding(dp(8), dp(if (compactLandscape) 2 else 4), dp(8), dp(if (compactLandscape) 2 else 4))
+        actionDock.setPadding(
+            dp(12),
+            dp(if (compactLandscape) 4 else if (portraitLive && !compactPortrait) 10 else 6),
+            dp(12),
+            dp(if (compactLandscape) 4 else if (portraitLive && !compactPortrait) 10 else 6),
+        )
         render()
         return root
     }
@@ -1224,9 +1301,6 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             getString(R.string.extraction_cancel_prepare_again) else getString(R.string.extraction_cancel_prepare))
         val startAction = if (attention != null) protectedStart else start
         val startProtected = attention != null || blocked != null || studioBlocked != null || settingBusy || sleepBusy
-        startAction.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            if (startProtected) style.disabled else visual.liveStart)
-        startAction.setTextColor(if (startProtected) style.onDisabled else android.graphics.Color.WHITE)
         val showPreheatStatus = AutoPreheatPresentation.showStudioStatus(snapshot.settings?.flags,
             owner?.autoPreheatInitialTemperature != null && preparation != BrewPreparation.State.IDLE,
             owner?.autoPreheatMessage)
@@ -1235,8 +1309,61 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             preparation, profile?.id, profile?.temperatureC,
             owner?.brewPreparationProfileId, owner?.brewPreparationTargetC,
             corrected, owner?.autoPreheatInitialTemperature))
+        val startTone = when {
+            preheatModel.phase == AutoPreheatPresentation.Phase.COOLING -> StartButtonTone.COOLING
+            preheatModel.phase in setOf(AutoPreheatPresentation.Phase.SENDING, AutoPreheatPresentation.Phase.WAITING) ||
+                preparation in setOf(BrewPreparation.State.WRITING, BrewPreparation.State.WAITING_TEMP) -> StartButtonTone.PREHEATING
+            startProtected || !startAction.isEnabled -> StartButtonTone.BLOCKED
+            else -> StartButtonTone.READY
+        }
+        if (appliedStartSurface != (startAction to startTone)) {
+            appliedStartSurface = startAction to startTone
+            val strokePx = dp(1).coerceAtLeast(1)
+            val startSurface = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                when (startTone) {
+                    StartButtonTone.READY -> setColor(visual.liveStart)
+                    StartButtonTone.PREHEATING -> {
+                        setColor(visual.livePreheatingFill)
+                        setStroke(strokePx, visual.livePreheatingBorder)
+                    }
+                    StartButtonTone.COOLING -> {
+                        setColor(visual.liveCoolingFill)
+                        setStroke(strokePx, visual.liveCoolingBorder)
+                    }
+                    StartButtonTone.BLOCKED -> {
+                        setColor(visual.liveProtectedFill)
+                        setStroke(strokePx, visual.liveProtectedBorder)
+                    }
+                }
+            }
+            val startMask = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.WHITE)
+                cornerRadius = dp(12).toFloat()
+            }
+            val rippleColor = when (startTone) {
+                StartButtonTone.READY -> 0x33FFFFFF
+                else -> style.selected
+            }
+            startAction.backgroundTintList = null
+            startAction.background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(rippleColor),
+                startSurface,
+                startMask,
+            )
+            startAction.setTextColor(when (startTone) {
+                StartButtonTone.READY -> android.graphics.Color.WHITE
+                StartButtonTone.PREHEATING -> visual.livePreheatingInk
+                StartButtonTone.COOLING -> visual.liveCoolingInk
+                StartButtonTone.BLOCKED -> visual.liveProtectedInk
+            })
+        }
+        val progressBarColor = when (startTone) {
+            StartButtonTone.COOLING -> visual.liveCoolingProgress
+            else -> visual.livePreheatingProgress
+        }
         AutoPreheatButton.bind(startAction, preheatModel, corrected, profile?.temperatureC,
-            if (showPreheatStatus) owner?.autoPreheatMessage else null)
+            if (showPreheatStatus) owner?.autoPreheatMessage else null, progressColor = progressBarColor)
         startAction.contentDescription = listOfNotNull(startAction.contentDescription?.toString(), readinessBlock ?: studioReadinessBlock)
             .joinToString(" · ")
         val stopAction = StopActionPresentation.describe(state, snapshot.coffeeState, owner?.running == true)
