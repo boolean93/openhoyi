@@ -23,10 +23,15 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
     )
     private var rendered: RenderState? = null
     private var navigationLocked = false
+    private var lockedToast: Toast? = null
     /** Locks all top-level navigation items while live extraction is actively running. */
     fun setNavigationLocked(locked: Boolean) {
         if (navigationLocked == locked) return
         navigationLocked = locked
+        if (!locked) {
+            lockedToast?.cancel()
+            lockedToast = null
+        }
         rendered = null
         requestLayout()
     }
@@ -84,12 +89,19 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                     activity.getString(R.string.extraction_nav_locked, activity.getString(labelId))
                 else activity.getString(labelId)
                 isSelected = active
-                isEnabled = !navigationLocked
-                isClickable = !navigationLocked
-                isFocusable = !navigationLocked
-                alpha = if (navigationLocked) 0.38f else 1f
+                isEnabled = true
+                isClickable = true
+                isFocusable = true
+                alpha = 1f
                 background = chrome.navigationBackground(active)
-                setOnClickListener { if (!navigationLocked) onDestination(destination) }
+                setOnClickListener {
+                    if (navigationLocked) {
+                        lockedToast?.cancel()
+                        lockedToast = Toast.makeText(activity, R.string.extraction_nav_locked_toast, Toast.LENGTH_SHORT).also { it.show() }
+                    } else {
+                        onDestination(destination)
+                    }
+                }
             }
             val glyph: View = if (productVisualStyle != null) HomeVisualIcon(activity, when (destination) {
                 TaskDestination.BREW -> "coffee"

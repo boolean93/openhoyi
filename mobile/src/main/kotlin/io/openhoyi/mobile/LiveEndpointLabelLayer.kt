@@ -9,11 +9,18 @@ import java.util.Locale
 /** A decorative overlay on the unchanged renderer; the existing legend owns accessible readings. */
 internal class LiveEndpointLabelLayer(context:Context,private val colorFor:(ChartMetric)->Int) {
     private val density=context.resources.displayMetrics.density
+    private val surfaceColor=TaskProductVisualStyle(context).surface
     private val text=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface=TaskTypography.face(context,500);textSize=AppTextUnits.pixels(context.resources, 14f)
+        typeface=TaskTypography.face(context,500);textSize=AppTextUnits.pixels(context.resources, 12.5f)
+        fontFeatureSettings="tnum"
     }
-    private val background=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=(TaskProductVisualStyle(context).surface and 0x00ffffff) or 0xf2000000.toInt()}
+    private val background=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style=Paint.Style.FILL
+        color=(surfaceColor and 0x00ffffff) or 0xf0000000.toInt()
+    }
+    private val border=Paint(Paint.ANTI_ALIAS_FLAG).apply {style=Paint.Style.STROKE;strokeWidth=density}
     private val line=Paint(Paint.ANTI_ALIAS_FLAG).apply {style=Paint.Style.STROKE;strokeWidth=density}
+    private val dotHalo=Paint(Paint.ANTI_ALIAS_FLAG).apply {style=Paint.Style.FILL;color=surfaceColor}
     private val dot=Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect=RectF()
     private class Label(val metric:ChartMetric) {
@@ -62,7 +69,7 @@ internal class LiveEndpointLabelLayer(context:Context,private val colorFor:(Char
             visible.add(label)
         }
         // Stable metric priority prevents crossing curves from swapping the entire label stack.
-        val fm=text.fontMetrics;val height=fm.descent-fm.ascent+8*density
+        val fm=text.fontMetrics;val height=fm.descent-fm.ascent+6*density
         var needsNextFrame=false
         canvas.save();canvas.clipRect(bounds)
         for(label in visible) {
@@ -77,11 +84,15 @@ internal class LiveEndpointLabelLayer(context:Context,private val colorFor:(Char
             if(kotlin.math.abs(box.top-target.top)>.5f) needsNextFrame=true
             occupied.add(box);rect.set(box.left,box.top,box.right,box.bottom)
             val color=colorFor(label.metric)
-            line.color=color;line.alpha=150
+            line.color=color;line.alpha=125
             canvas.drawLine(label.anchor.x,label.anchor.y,label.anchor.x.coerceIn(box.left,box.right),label.anchor.y.coerceIn(box.top,box.bottom),line)
-            canvas.drawRoundRect(rect,4*density,4*density,background)
-            text.color=color;canvas.drawText(label.caption,box.left+6*density,box.top+4*density-fm.ascent,text)
-            dot.color=color;canvas.drawCircle(label.anchor.x,label.anchor.y,2.5f*density,dot)
+            val radius=6*density
+            canvas.drawRoundRect(rect,radius,radius,background)
+            border.color=color;border.alpha=90
+            canvas.drawRoundRect(rect,radius,radius,border)
+            text.color=color;canvas.drawText(label.caption,box.left+6*density,box.top+3*density-fm.ascent,text)
+            canvas.drawCircle(label.anchor.x,label.anchor.y,4f*density,dotHalo)
+            dot.color=color;canvas.drawCircle(label.anchor.x,label.anchor.y,2.6f*density,dot)
         }
         canvas.restore()
         return needsNextFrame

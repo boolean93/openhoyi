@@ -422,7 +422,20 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     fun attachLiveReadouts(parent: LinearLayout) {
         check(liveCompactChrome)
         (legend.parent as? ViewGroup)?.removeView(legend)
-        parent.addView(legend, if(parent.orientation==VERTICAL) LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f))
+        if (parent.orientation == VERTICAL) {
+            visual?.palette?.let { style ->
+                legend.background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(style.surface)
+                    cornerRadius = dp(12f)
+                    setStroke(dp(1f).toInt().coerceAtLeast(1), style.border)
+                }
+                legend.setPadding(dp(4f).toInt(), dp(2f).toInt(), dp(4f).toInt(), dp(2f).toInt())
+                legend.keepOwnBackdropTreatment()
+            }
+            parent.addView(legend, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8f).toInt() })
+        } else {
+            parent.addView(legend, LinearLayout.LayoutParams(0, -2, 1f))
+        }
     }
 
     private fun configureLiveChrome() {
@@ -433,21 +446,23 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             tile.background = null
             val body = tile.getChildAt(0) as LinearLayout
             body.orientation = HORIZONTAL; body.gravity = android.view.Gravity.CENTER_VERTICAL
-            body.setPadding(dp(2f).toInt(),0,dp(2f).toInt(),0)
+            body.setPadding(dp(8f).toInt(),0,dp(8f).toInt(),0)
             body.layoutParams = android.widget.FrameLayout.LayoutParams(-1,-2,android.view.Gravity.CENTER_VERTICAL)
             val name = body.getChildAt(0) as TextView
             // Vertical LinearLayout gave this label MATCH_PARENT width; it must not consume a horizontal row.
             name.layoutParams = LayoutParams(-2,-2)
-            name.compoundDrawablePadding = dp(3f).toInt()
-            requireNotNull(visual).palette.apply(name, TaskProductVisualStyle.Type(15,400,22))
+            name.compoundDrawablePadding = dp(5f).toInt()
+            requireNotNull(visual).palette.apply(name, TaskProductVisualStyle.Type(14,400,20))
             liveValues[metric]?.let { (number, unit) ->
-                requireNotNull(visual).palette.apply(number, TaskProductVisualStyle.Type(18,500,26))
-                requireNotNull(visual).palette.apply(unit, TaskProductVisualStyle.Type(15,400,22))
-                number.setTextColor(if(liveCompactChrome) requireNotNull(visual).palette.ink else metricColor(metric)); unit.setTextColor(if(liveCompactChrome) requireNotNull(visual).palette.ink else metricColor(metric))
+                requireNotNull(visual).palette.apply(number, TaskProductVisualStyle.Type(17,500,24))
+                number.fontFeatureSettings = "tnum"
+                requireNotNull(visual).palette.apply(unit, TaskProductVisualStyle.Type(13,400,20))
+                number.setTextColor(if(liveCompactChrome) requireNotNull(visual).palette.ink else metricColor(metric))
+                unit.setTextColor(if(liveCompactChrome) requireNotNull(visual).palette.muted else metricColor(metric))
             }
-            name.setTextColor(if(liveCompactChrome) requireNotNull(visual).palette.ink else metricColor(metric))
+            name.setTextColor(if(liveCompactChrome) requireNotNull(visual).palette.muted else metricColor(metric))
             val quantity = body.getChildAt(1) as LinearLayout
-            quantity.layoutParams = LayoutParams(-2,-2).apply { marginStart = dp(6f).toInt() }
+            quantity.layoutParams = LayoutParams(-2,-2).apply { marginStart = dp(5f).toInt() }
             quantity.visibility = VISIBLE
             liveRanges[metric]?.visibility = GONE
         }
@@ -710,7 +725,13 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                 series?.range?.high ?: 12f,paused)
             val range = series?.range?.let { "${format(it.low)}–${format(it.high)} ${displayUnit(metric)}" }
                 ?: context.getString(R.string.task_chart_missing_scale)
-            liveValues[metric]?.first?.let { if (it.text.toString() != value) it.text = value }
+            liveValues[metric]?.first?.let { numberView ->
+                if (numberView.text.toString() != value) numberView.text = value
+                if (liveCompactChrome) {
+                    val palette = requireNotNull(visual).palette
+                    numberView.setTextColor(if (value == "—") palette.muted else palette.ink)
+                }
+            }
             liveRanges[metric]?.let { if (it.text.toString() != range) it.text = range }
             val name = if (metric == ChartMetric.WEIGHT) context.getString(R.string.task_extraction_scale) else metricName(metric)
             button.contentDescription = "$name $value ${displayUnit(metric)}; $range; " +
@@ -762,6 +783,8 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                 val name=(tile.getChildAt(0) as LinearLayout).getChildAt(0) as TextView
                 val face=TaskTypography.face(context,if(focused) 500 else 400)
                 if(name.typeface!==face) name.typeface=face
+                val palette=requireNotNull(visual).palette
+                name.setTextColor(if(focused) palette.ink else palette.muted)
                 val marker=if(focused) focusIndicators.getOrPut(metric) {MetricFocusIndicator(metric)} else null
                 if(tile.foreground!==marker) tile.foreground=marker
             }
@@ -940,37 +963,41 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         return Color.parseColor(when (metric) {
-            ChartMetric.PRESSURE -> if (dark) "#80B4FF" else "#176BD1"
-            ChartMetric.WATER -> if (dark) "#FFAE78" else "#C05A13"
-            ChartMetric.WEIGHT, ChartMetric.YIELD -> if (dark) "#FF8DB9" else "#C33F78"
-            ChartMetric.FLOW -> if (dark) "#64DEA3" else "#168A55"
-            ChartMetric.TEMPERATURE -> if (dark) "#A994FF" else "#654ACC"
+            ChartMetric.PRESSURE -> if (dark) "#6EA8FF" else "#1F6FD6"
+            ChartMetric.WATER -> if (dark) "#A89BFF" else "#6D5BD0"
+            ChartMetric.WEIGHT, ChartMetric.YIELD -> if (dark) "#F485B1" else "#B83B6E"
+            ChartMetric.FLOW -> if (dark) "#4CD8A7" else "#0D9468"
+            ChartMetric.TEMPERATURE -> if (dark) "#F6B655" else "#D97706"
         })
     }
 
     private inner class MetricFocusIndicator(private val metric: ChartMetric):Drawable() {
-        private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {strokeWidth=dp(1.5f);strokeCap=Paint.Cap.ROUND}
+        private val fillPaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {style=Paint.Style.FILL}
+        private val strokePaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {style=Paint.Style.STROKE;strokeWidth=dp(1f)}
+        private val rect=RectF()
         override fun draw(canvas:Canvas) {
-            paint.color=metricColor(metric)
-            canvas.drawLine(dp(2f),bounds.bottom-dp(3f),dp(30f),bounds.bottom-dp(3f),paint)
+            val insetX=dp(1f)
+            val insetY=dp(6f).coerceAtMost(bounds.height() * 0.18f)
+            rect.set(bounds.left+insetX,bounds.top+insetY,bounds.right-insetX,bounds.bottom-insetY)
+            if(rect.width()<=0f || rect.height()<=0f) return
+            val base=metricColor(metric)
+            fillPaint.color=(base and 0x00ffffff) or 0x1a000000
+            strokePaint.color=(base and 0x00ffffff) or 0x4d000000
+            val r=dp(8f)
+            canvas.drawRoundRect(rect,r,r,fillPaint)
+            canvas.drawRoundRect(rect,r,r,strokePaint)
         }
-        override fun setAlpha(alpha:Int) {paint.alpha=alpha}
-        override fun setColorFilter(filter:android.graphics.ColorFilter?) {paint.colorFilter=filter}
+        override fun setAlpha(alpha:Int) {fillPaint.alpha=alpha;strokePaint.alpha=alpha}
+        override fun setColorFilter(filter:android.graphics.ColorFilter?) {fillPaint.colorFilter=filter;strokePaint.colorFilter=filter}
         @Deprecated("Deprecated in Android") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
     }
 
     private inner class MetricSwatch(private val metric: ChartMetric) : Drawable() {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(2f) }
-        init { setBounds(0, 0, dp(18f).toInt(), dp(12f).toInt()) }
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        init { setBounds(0, 0, dp(8f).toInt(), dp(8f).toInt()) }
         override fun draw(canvas: Canvas) {
             paint.color = metricColor(metric)
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.pathEffect = if (!liveChart) null else when (metric) {
-                ChartMetric.WATER -> DashPathEffect(floatArrayOf(dp(9f), dp(5f)), 0f)
-                ChartMetric.TEMPERATURE -> DashPathEffect(floatArrayOf(dp(1f), dp(4f)), 0f)
-                else -> null
-            }
-            canvas.drawLine(bounds.left.toFloat(), bounds.exactCenterY(), bounds.right.toFloat(), bounds.exactCenterY(), paint)
+            canvas.drawCircle(bounds.exactCenterX(), bounds.exactCenterY(), dp(3.5f), paint)
         }
         override fun setAlpha(alpha: Int) { paint.alpha = alpha }
         override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
@@ -1009,8 +1036,11 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         override fun dispatchDraw(canvas: Canvas) {
             super.dispatchDraw(canvas)
             if(liveCompactChrome && naturalRow) for(i in 1 until childCount) {
-                val x=getChildAt(i).left-dp(3f)
-                canvas.drawLine(x,height/2f-dp(8f),x,height/2f+dp(8f),separatorPaint)
+                val prev = getChildAt(i - 1)
+                val curr = getChildAt(i)
+                if (prev.foreground != null || curr.foreground != null) continue
+                val x = curr.left.toFloat()
+                canvas.drawLine(x, height / 2f - dp(8f), x, height / 2f + dp(8f), separatorPaint)
             }
         }
         private val gap get() = dp(4f).toInt()
