@@ -3596,6 +3596,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 if (mock != null) {
                     mock.endSequenceMode()
                     refreshMock(mock, elapsedNow())
+                } else {
+                    cancelSequenceInterPourPreheat(seq)
                 }
                 event(ResourceMessage(if (mock != null) R.string.service_shot_mock_stopped
                     else R.string.service_shot_stop_requested), "sequence.stopped_in_rest")
@@ -3682,6 +3684,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 } else if (mock != null) {
                     mock.endSequenceMode()
                     refreshMock(mock, now)
+                } else {
+                    cancelSequenceInterPourPreheat(seq)
                 }
                 return
             }
@@ -3710,15 +3714,32 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     seq.markBoilerTemperatureDispatched(targetC)
                 }
             }
-            val studio = snapshot.settings?.let { it.flags and 0x04 != 0 } == true
+            val settings = snapshot.settings
+            val studio = settings?.let { it.flags and 0x04 != 0 } == true
+            val effectiveStudio = if (mock != null) false else studio
+            val correctedTemp = currentCorrectedBrewTemperature()
+            if (effectiveStudio) {
+                seq.pendingInterPourPreheatTarget(
+                    studioMode = true,
+                    boilerSetpointC = settings?.brewTemperatureC,
+                    correctedHundredthsC = correctedTemp,
+                    boilerHeatingEnabled = settings?.brewHeating,
+                    firmwareInteger = settings?.firmwareInteger,
+                )?.let { targetC ->
+                    dispatchSequenceInterPourPreheat(seq, seq.currentRunIndex + 1, targetC, now)
+                }
+            }
             when (val action = seq.evaluateRestTick(
                 nowMs = now,
                 coffeeReady = snapshot.coffeeState == DeviceState.READY,
-                studioMode = if (mock != null) false else studio,
-                correctedHundredthsC = currentCorrectedBrewTemperature(),
+                studioMode = effectiveStudio,
+                correctedHundredthsC = correctedTemp,
+                boilerHeatingEnabled = settings?.brewHeating,
+                firmwareInteger = settings?.firmwareInteger,
             )) {
                 SequenceExecutionController.RestTickAction.KeepWaiting -> Unit
                 is SequenceExecutionController.RestTickAction.AbortFailed -> {
+                    cancelSequenceInterPourPreheat(seq)
                     mock?.endSequenceMode()
                 }
                 is SequenceExecutionController.RestTickAction.DispatchNextRun -> {
@@ -3730,6 +3751,108 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         dispatchRealSequenceSubPour(seq, action.run, action.effectiveParameters, now)
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Issues an at-most-once temporary `0x11 brewWait(targetC)` during [SequenceExecutionController.Phase.RESTING]
+     * in Studio Mode so the machine actively reheats/holds [targetC] without modifying its global boiler setpoint.
+     */
+    private fun dispatchSequenceInterPourPreheat(
+        seq: SequenceExecutionController,
+        nextRunIndex: Int,
+        targetC: Int,
+        now: Long,
+    ) {
+        if (targetC !in 75..105) return
+        val current = hub ?: return
+        val owner = appRecoveryOwner ?: return
+        val coffeeAddress = current.coffeeAddress ?: return
+        if (hub !== owner.hub || !coffeeAddress.equals(owner.address, ignoreCase = true)) return
+        if (snapshot.coffeeState != DeviceState.READY || manualShotActive) return
+        if (ShotGate.active(current.extraction.state)) return
+        if (!holdsMachineWriter() || !shotRecovery.owns(owner.shot)) return
+        if (settingWriteUnresolved || sleepNowUnresolved || cupResetBusy || scheduleBusy ||
+            temperatureWrite.busy || brewPreparation.active) return
+        if (blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK)) return
+        if (sleepNow.state in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP)) return
+        val idle = snapshot.coffee as? IdleTelemetry ?: return
+        if (idle.sleepStateRaw != 0 || !TelemetryFreshness.isFresh(snapshot.coffeeAt, now) ||
+            !io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(idle.alarmBits)) return
+        val settings = snapshot.settings ?: return
+        if (!machineBrewSettingsAvailable || settings.flags and 0x04 == 0 || !settings.brewHeating) return
+        if (settings.firmwareInteger == 0x114 && targetC > 96) return
+        if (!seq.markInterPourPreheatRequesting(nextRunIndex, targetC)) return
+
+        logs.record("sequence.inter_pour_preheat.request", mapOf(
+            "ownerId" to ownerId,
+            "runIndex" to nextRunIndex.toString(),
+            "targetC" to targetC.toString(),
+        ))
+        current.setBrewWait(targetC, {
+            sequenceController === seq &&
+                seq.phase == SequenceExecutionController.Phase.RESTING &&
+                seq.currentRunIndex == nextRunIndex - 1 &&
+                seq.currentInterPourPreheatState == SequenceExecutionController.InterPourPreheatState.REQUESTING &&
+                holdsMachineWriter() && shotRecovery.owns(owner.shot) &&
+                hub === current && coffeeAddress.equals(current.coffeeAddress, ignoreCase = true) &&
+                snapshot.coffeeState == DeviceState.READY && !manualShotActive &&
+                !ShotGate.active(current.extraction.state)
+        }) done@{ result ->
+            when (result) {
+                is OperationResult.Success -> {
+                    if (seq.phase != SequenceExecutionController.Phase.RESTING) {
+                        if (seq.consumeInterPourPreheatForCancel()) {
+                            sendSequenceInterPourPreheatCancel(current, coffeeAddress)
+                        }
+                        return@done
+                    }
+                    seq.markInterPourPreheatResult(nextRunIndex, targetC, succeeded = true, unknown = false)
+                    event(ResourceMessage(R.string.service_shot_preheat_written), "sequence.inter_pour_preheat.written",
+                        display = false)
+                }
+                is OperationResult.Unknown -> {
+                    seq.markInterPourPreheatResult(nextRunIndex, targetC, succeeded = false, unknown = true)
+                    event(ResourceMessage(R.string.service_shot_preheat_unknown), "sequence.inter_pour_preheat.unknown")
+                    refreshSafetyNotification()
+                }
+                is OperationResult.Failed, is OperationResult.Cancelled -> {
+                    seq.markInterPourPreheatResult(nextRunIndex, targetC, succeeded = false, unknown = false)
+                    event(ResourceMessage(R.string.service_shot_preheat_not_written), "sequence.inter_pour_preheat.failed",
+                        display = false)
+                }
+            }
+        }
+    }
+
+    private fun cancelSequenceInterPourPreheat(seq: SequenceExecutionController) {
+        if (!seq.consumeInterPourPreheatForCancel()) return
+        val current = hub ?: return
+        val coffeeAddress = current.coffeeAddress ?: return
+        sendSequenceInterPourPreheatCancel(current, coffeeAddress)
+    }
+
+    private fun sendSequenceInterPourPreheatCancel(current: NativeDeviceHub, coffeeAddress: String) {
+        if (hub !== current || !coffeeAddress.equals(current.coffeeAddress, ignoreCase = true)) return
+        if (snapshot.coffeeState != DeviceState.READY || manualShotActive) return
+        if (ShotGate.active(current.extraction.state)) return
+        logs.record("sequence.inter_pour_preheat.cancel_request", mapOf("ownerId" to ownerId))
+        current.setBrewWait(0, {
+            hub === current && coffeeAddress.equals(current.coffeeAddress, ignoreCase = true) &&
+                snapshot.coffeeState == DeviceState.READY && !manualShotActive &&
+                !ShotGate.active(current.extraction.state)
+        }) done@{ result ->
+            when (result) {
+                is OperationResult.Success ->
+                    event(ResourceMessage(R.string.service_shot_cancel_written), "sequence.inter_pour_preheat.cancelled",
+                        display = false)
+                is OperationResult.Unknown -> {
+                    event(ResourceMessage(R.string.service_shot_cancel_unknown), "sequence.inter_pour_preheat.cancel_unknown")
+                    refreshSafetyNotification()
+                }
+                is OperationResult.Failed, is OperationResult.Cancelled ->
+                    logs.record("sequence.inter_pour_preheat.cancel_failed", mapOf("ownerId" to ownerId))
             }
         }
     }
@@ -3761,6 +3884,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 CustomCurveFirmwarePolicy.permits(parameters, coffeeFirmware)
         }
         if (!started || current.extraction.state == ExtractionState.IDLE) {
+            cancelSequenceInterPourPreheat(seq)
             seq.markDispatchFailed("后续段未达到启动条件", unknown = false)
             return
         }

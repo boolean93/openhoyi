@@ -34,6 +34,15 @@ internal class SequenceExecutionController(
         OUTCOME_UNKNOWN,
     }
 
+    /** Tracks at-most-once temporary Studio Mode `0x11 brewWait` preheat during [Phase.RESTING]. */
+    enum class InterPourPreheatState {
+        NONE,
+        REQUESTING,
+        ACTIVE,
+        FAILED,
+        UNKNOWN,
+    }
+
     data class LiveStatus(
         val sequenceId: String,
         val sequenceName: String,
@@ -72,8 +81,21 @@ internal class SequenceExecutionController(
     private var steppedBoilerTargetC: Int? = null
     private var pendingBoilerTargetC: Int? = null
     private var boilerChangeScheduledForRun: Int = -1
+    private var interPourPreheatState: InterPourPreheatState = InterPourPreheatState.NONE
+    private var interPourPreheatTargetC: Int? = null
+    private var interPourPreheatRunIndex: Int = -1
     var terminalReason: String? = null
         private set
+
+    val currentInterPourPreheatState: InterPourPreheatState
+        get() = interPourPreheatState
+
+    val currentInterPourPreheatTargetC: Int?
+        get() = interPourPreheatTargetC
+
+    val hasActiveInterPourPreheat: Boolean
+        get() = interPourPreheatState == InterPourPreheatState.ACTIVE ||
+            interPourPreheatState == InterPourPreheatState.REQUESTING
 
     val active: Boolean
         get() = phase in setOf(Phase.POURING, Phase.RESTING, Phase.STOPPING)
@@ -176,6 +198,86 @@ internal class SequenceExecutionController(
     }
 
     /**
+     * Returns the target temperature (°C) if [Phase.RESTING] in Studio Mode should issue a temporary
+     * `0x11 brewWait` preheat for the upcoming pour without altering the machine's global boiler setpoint.
+     *
+     * Dispatched at most once per upcoming run so failed or unknown writes are never auto-retried.
+     */
+    fun pendingInterPourPreheatTarget(
+        studioMode: Boolean,
+        boilerSetpointC: Int?,
+        correctedHundredthsC: Int?,
+        boilerHeatingEnabled: Boolean?,
+        firmwareInteger: Int?,
+    ): Int? {
+        if (phase != Phase.RESTING || !studioMode) return null
+        if (pendingBoilerTargetC != null) return null
+        val nextIndex = currentRunIndex + 1
+        if (nextIndex >= runs.size) return null
+        val nextRun = runs[nextIndex]
+        val targetC = nextRun.desiredTemperatureC
+        if (targetC !in 75..105) return null
+        if (nextRun.stepBoilerTemperatureTo != null) return null
+        val initialTempC = runs.first().desiredTemperatureC
+        if (targetC < initialTempC) return null
+        if (boilerHeatingEnabled == false) return null
+        if (firmwareInteger == 0x114 && targetC > 96) return null
+        if (interPourPreheatRunIndex == nextIndex && interPourPreheatState != InterPourPreheatState.NONE) return null
+
+        val setpointMismatch = boilerSetpointC != null && boilerSetpointC != targetC
+        val tempOutOfBand = correctedHundredthsC != null && !BrewPreparation.isAtTarget(correctedHundredthsC, targetC)
+        return targetC.takeIf { setpointMismatch || tempOutOfBand }
+    }
+
+    /** Marks that a temporary `0x11 brewWait` write for [runIndex] has been queued to the machine. */
+    fun markInterPourPreheatRequesting(runIndex: Int, targetC: Int): Boolean {
+        if (phase != Phase.RESTING || runIndex != currentRunIndex + 1) return false
+        if (interPourPreheatRunIndex == runIndex && interPourPreheatState != InterPourPreheatState.NONE) return false
+        interPourPreheatRunIndex = runIndex
+        interPourPreheatTargetC = targetC
+        interPourPreheatState = InterPourPreheatState.REQUESTING
+        return true
+    }
+
+    /** Applies the terminal transport result for an in-flight inter-pour `0x11 brewWait` write. */
+    fun markInterPourPreheatResult(runIndex: Int, targetC: Int, succeeded: Boolean, unknown: Boolean) {
+        if (interPourPreheatRunIndex != runIndex || interPourPreheatTargetC != targetC) return
+        if (interPourPreheatState != InterPourPreheatState.REQUESTING) return
+        when {
+            succeeded -> {
+                interPourPreheatState = InterPourPreheatState.ACTIVE
+            }
+            unknown -> {
+                interPourPreheatState = InterPourPreheatState.UNKNOWN
+                if (phase == Phase.RESTING) {
+                    waitingTemperatureC = null
+                    phase = Phase.OUTCOME_UNKNOWN
+                    terminalReason = "段间预热结果未知"
+                }
+            }
+            else -> {
+                interPourPreheatState = InterPourPreheatState.FAILED
+            }
+        }
+    }
+
+    /**
+     * Consumes any active/in-flight inter-pour `brewWait` state so the caller sends at most one
+     * `brewWait(0)` cancellation when aborting or stopping out of [Phase.RESTING].
+     */
+    fun consumeInterPourPreheatForCancel(): Boolean {
+        val needsCancel = hasActiveInterPourPreheat
+        clearInterPourPreheat()
+        return needsCancel
+    }
+
+    private fun clearInterPourPreheat() {
+        interPourPreheatState = InterPourPreheatState.NONE
+        interPourPreheatTargetC = null
+        interPourPreheatRunIndex = -1
+    }
+
+    /**
      * Called when the underlying single-curve engine transitions while [Phase.POURING] or [Phase.STOPPING].
      * Returns an optional boiler temperature target (°C) to apply upon entering idle rest.
      */
@@ -222,6 +324,7 @@ internal class SequenceExecutionController(
                     }
                     phase = Phase.RESTING
                     waitingTemperatureC = null
+                    clearInterPourPreheat()
                     val nextRun = runs[currentRunIndex + 1]
                     if (nextRun.stepBoilerTemperatureTo != null && boilerChangeScheduledForRun != currentRunIndex + 1) {
                         boilerChangeScheduledForRun = currentRunIndex + 1
@@ -265,12 +368,20 @@ internal class SequenceExecutionController(
         coffeeReady: Boolean,
         studioMode: Boolean,
         correctedHundredthsC: Int?,
+        boilerHeatingEnabled: Boolean? = null,
+        firmwareInteger: Int? = null,
     ): RestTickAction {
         if (phase != Phase.RESTING) return RestTickAction.KeepWaiting
         if (!coffeeReady) {
             phase = Phase.OUTCOME_UNKNOWN
             terminalReason = "段间连接中断"
             return RestTickAction.AbortFailed("段间连接中断")
+        }
+        if (interPourPreheatState == InterPourPreheatState.UNKNOWN) {
+            waitingTemperatureC = null
+            phase = Phase.OUTCOME_UNKNOWN
+            terminalReason = "段间预热结果未知"
+            return RestTickAction.AbortFailed("段间预热结果未知")
         }
         if (nowMs < nextRunAtMs) return RestTickAction.KeepWaiting
 
@@ -280,7 +391,23 @@ internal class SequenceExecutionController(
         val isIntentionalCooling = nextRun.desiredTemperatureC < initialTempC
 
         if (studioMode) {
+            if (interPourPreheatState == InterPourPreheatState.REQUESTING) {
+                if (nowMs - nextRunAtMs > 90_000L) {
+                    waitingTemperatureC = null
+                    phase = Phase.ENDED_OBSERVED
+                    terminalReason = "段间等待温度超时"
+                    return RestTickAction.AbortFailed("段间等待温度超时")
+                }
+                waitingTemperatureC = nextRun.desiredTemperatureC
+                return RestTickAction.KeepWaiting
+            }
             if (correctedHundredthsC == null) {
+                if (nowMs - nextRunAtMs > 90_000L) {
+                    waitingTemperatureC = null
+                    phase = Phase.ENDED_OBSERVED
+                    terminalReason = "段间等待温度超时"
+                    return RestTickAction.AbortFailed("段间等待温度超时")
+                }
                 waitingTemperatureC = nextRun.desiredTemperatureC
                 return RestTickAction.KeepWaiting
             }
@@ -293,7 +420,26 @@ internal class SequenceExecutionController(
                     val aligned = nextRun.parameters.copy(temperatureC = actualWholeC.coerceIn(75, 105))
                     return RestTickAction.DispatchNextRun(nextRun, aligned)
                 }
+                if (boilerHeatingEnabled == false) {
+                    waitingTemperatureC = null
+                    phase = Phase.ENDED_OBSERVED
+                    terminalReason = "段间锅炉未开启加热"
+                    return RestTickAction.AbortFailed("段间锅炉未开启加热")
+                }
+                if (firmwareInteger == 0x114 && nextRun.desiredTemperatureC > 96) {
+                    waitingTemperatureC = null
+                    phase = Phase.ENDED_OBSERVED
+                    terminalReason = "当前固件段间预热上限 96°C"
+                    return RestTickAction.AbortFailed("当前固件段间预热上限 96°C")
+                }
+                if (interPourPreheatState == InterPourPreheatState.FAILED) {
+                    waitingTemperatureC = null
+                    phase = Phase.ENDED_OBSERVED
+                    terminalReason = "段间预热未发送"
+                    return RestTickAction.AbortFailed("段间预热未发送")
+                }
                 if (nowMs - nextRunAtMs > 90_000L) {
+                    waitingTemperatureC = null
                     phase = Phase.ENDED_OBSERVED
                     terminalReason = "段间等待温度超时"
                     return RestTickAction.AbortFailed("段间等待温度超时")
@@ -313,6 +459,7 @@ internal class SequenceExecutionController(
         currentSubCurveWaterTenthsMl = 0
         pendingBoilerTargetC = null
         waitingTemperatureC = null
+        clearInterPourPreheat()
         val elapsedMs = (nowMs - sequenceStartedAtMs).coerceAtLeast(0L)
         if (pourStartElapsedMs.size <= runIndex) {
             pourStartElapsedMs += elapsedMs
