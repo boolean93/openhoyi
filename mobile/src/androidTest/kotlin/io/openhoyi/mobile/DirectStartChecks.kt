@@ -44,7 +44,7 @@ internal class DirectStartChecks(private val test: Instrumentation) {
         val original = recoveryField.get(service)
         val render = fragment.javaClass.getDeclaredMethod("render").apply { isAccessible = true }
         val noticesField = fragment.javaClass.getDeclaredField("statusNotices").apply { isAccessible = true }
-        val disabledColor = ExtractionHistoryVisualStyle(fragment.requireContext()).palette.disabled
+        val protectedFill = ExtractionHistoryVisualStyle(fragment.requireContext()).liveProtectedFill
         val state = service.shotState
         val trace = service.chartTraceIdentity
         val cases = mapOf(
@@ -70,7 +70,10 @@ internal class DirectStartChecks(private val test: Instrumentation) {
                     fragment.requireView().findViewWithTag<Button>("product/extraction/start-protected"))
                 check(protectedStart.isShown && protectedStart.isEnabled && !start.isShown)
                 check(protectedStart.text.toString() == fragment.getString(R.string.extraction_start))
-                check(protectedStart.backgroundTintList?.defaultColor == disabledColor &&
+                // The protected tone is a ripple over a solid muted-slate surface (not a tint list).
+                val surface = (protectedStart.background as android.graphics.drawable.RippleDrawable)
+                    .getDrawable(0) as android.graphics.drawable.GradientDrawable
+                check(surface.color?.defaultColor == protectedFill &&
                     protectedStart.contentDescription.contains(notice))
                 check(protectedStart.performClick())
                 check(service.shotState == state && service.chartTraceIdentity == trace && recovery.kind == kind && writes == 0)
