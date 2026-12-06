@@ -24,14 +24,14 @@ internal class HomePresetBinding(private val style: TaskProductVisualStyle) {
     ): Slot {
         val empty = id == PresetSlots.EMPTY
         val canStart = item?.let(library::canStart) == true
-        val unavailable = id.startsWith("draft-") && !canStart
+        val unavailable = (id.startsWith("draft-") || CurveSequenceDocument.isSequenceId(id)) && !canStart
         val fallback = when {
             empty -> context.getString(R.string.curve_slot_choose)
             unavailable -> context.getString(R.string.curve_slot_invalid)
             else -> null
         }
         val name = fallback ?: HomePresetName.resolve(
-            item?.customDocument?.name, item?.name, context.getString(R.string.home_slot_unconfigured))
+            item?.customDocument?.name ?: item?.sequenceDocument?.name, item?.name, context.getString(R.string.home_slot_unconfigured))
         val listLabel = context.getString(R.string.home_slot_curve, PresetSlots.label(slot),
             fallback ?: item?.name ?: id)
         return Slot(name, listLabel, unavailable, empty || unavailable || canStart, HomePresetPreview.from(item, scale))

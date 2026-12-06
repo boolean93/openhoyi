@@ -64,6 +64,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write
@@ -94,13 +95,24 @@ jobs:
           python3 scripts/release_update_index.py generate \
             --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt" \
             --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner"
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
       # One complete site artifact: never deploy just updates/ over the homepage.
-      - uses: actions/upload-pages-artifact@v4
+      - name: Upload complete site artifact
+        id: pages_artifact
+        uses: actions/upload-pages-artifact@v5
         with:
           path: site
+      - name: Wait for GitHub Pages artifact metadata visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          ARTIFACT_ID: ${{ steps.pages_artifact.outputs.artifact_id }}
+        run: |
+          python3 scripts/release_update_index.py wait-artifact \
+            --run-id "$RUN_ID" \
+            --artifact-id "$ARTIFACT_ID"
       - name: Deploy product site and update index atomically
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
       - name: Confirm public index bytes (including CDN propagation)
         run: python3 scripts/release_update_index.py verify-public

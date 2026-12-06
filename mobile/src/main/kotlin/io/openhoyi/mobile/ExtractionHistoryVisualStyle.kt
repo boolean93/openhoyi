@@ -40,20 +40,37 @@ internal class ExtractionHistoryVisualStyle(val context: Context) {
         ChartMetric.YIELD -> pick("#C33F78", "#FF8DB9")
         ChartMetric.TEMPERATURE -> temperature
     }
-    /** The live four-line palette; History keeps its established metric colors. */
+    /** Harmonious, hue-distinct live five-line palette; History keeps its established metric colors. */
     fun liveMetric(metric: ChartMetric) = pick(when (metric) {
-        ChartMetric.PRESSURE -> "#176BD1"
-        ChartMetric.WATER -> "#C05A13"
-        ChartMetric.WEIGHT, ChartMetric.YIELD -> "#C33F78"
-        ChartMetric.FLOW -> "#168A55"
-        ChartMetric.TEMPERATURE -> "#654ACC"
+        ChartMetric.PRESSURE -> "#1F6FD6"
+        ChartMetric.WATER -> "#6D5BD0"
+        ChartMetric.WEIGHT, ChartMetric.YIELD -> "#B83B6E"
+        ChartMetric.FLOW -> "#0D9468"
+        ChartMetric.TEMPERATURE -> "#D97706"
     }, when (metric) {
-        ChartMetric.PRESSURE -> "#80B4FF"
-        ChartMetric.WATER -> "#FFAE78"
-        ChartMetric.WEIGHT, ChartMetric.YIELD -> "#FF8DB9"
-        ChartMetric.FLOW -> "#64DEA3"
-        ChartMetric.TEMPERATURE -> "#A994FF"
+        ChartMetric.PRESSURE -> "#6EA8FF"
+        ChartMetric.WATER -> "#A89BFF"
+        ChartMetric.WEIGHT, ChartMetric.YIELD -> "#F485B1"
+        ChartMetric.FLOW -> "#4CD8A7"
+        ChartMetric.TEMPERATURE -> "#F6B655"
     })
+    val livePlotCanvas = pick("#FCFDFF", "#141D1F")
+    val livePlotFrame = pick("#EAEEF4", "#2F3F41")
+    val liveStageChipFill = pick("#F2F5F9", "#233033")
+    val liveStageChipStroke = pick("#DCE3EC", "#3A4B4E")
+    val liveProtectedFill = pick("#EFF2F6", "#232F32")
+    val liveProtectedBorder = pick("#CFD7E2", "#3D4E51")
+    val liveProtectedInk = pick("#5A6879", "#9FB0AF")
+    val livePreheatingFill = pick("#FFF6E8", "#2A2013")
+    val livePreheatingBorder = pick("#E8BA73", "#7A5626")
+    val livePreheatingInk = pick("#8F4D06", "#FACB7A")
+    val livePreheatingProgress = pick("#E58517", "#F5A63A")
+    val liveCoolingFill = pick("#EEF5FF", "#162638")
+    val liveCoolingBorder = pick("#97BFE9", "#345C88")
+    val liveCoolingInk = pick("#185296", "#8DC3FF")
+    val liveCoolingProgress = pick("#2574DB", "#6EA8FF")
+    val liveHeaderChipFill = pick("#F5F7FA", "#222E30")
+    val liveHeaderChipBorder = pick("#DDE4ED", "#394A4D")
     fun choiceAdapter(activity: ThemedActivity, labels: List<String>) = object : android.widget.ArrayAdapter<String>(activity, android.R.layout.simple_spinner_dropdown_item, labels) {
         private fun present(view: android.view.View, selected: Boolean) = (view as android.widget.TextView).apply {
             palette.apply(this, TaskProductVisualStyle.body)
@@ -83,20 +100,39 @@ internal class ExtractionHistoryVisualStyle(val context: Context) {
 /** Independent M5 Paint and actual-draw evidence; consumes the existing validated projection only. */
 internal class ProductHistoryChartRenderer(private val context: Context, private val style: ExtractionHistoryVisualStyle,
     private val liveMode: Boolean = false, private val standaloneAxes: Boolean = false,
-    private val embeddedHistory: Boolean = false,
+    private val embeddedHistory: Boolean = false, private val compactLiveAxes: Boolean = false,
 ) {
+    private val axisLabelSp get() = if (compactLiveAxes && liveMode) 12 else 14
     private val labels = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = TaskTypography.face(context, 400); textSize = this@ProductHistoryChartRenderer.style.palette.sp(14); isFakeBoldText = false
+        typeface = TaskTypography.face(context, 400); textSize = this@ProductHistoryChartRenderer.style.palette.sp(axisLabelSp); isFakeBoldText = false
         letterSpacingCompat()
     }
     private fun Paint.letterSpacingCompat() { textScaleX = 1f; textSkewX = 0f }
-    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = this@ProductHistoryChartRenderer.style.palette.border; strokeWidth = dp(1f); strokeCap = Paint.Cap.BUTT }
+    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = this@ProductHistoryChartRenderer.style.palette.border
+        strokeWidth = dp(if (liveMode) 0.75f else 1f)
+        strokeCap = Paint.Cap.BUTT
+        if (liveMode) alpha = 95
+    }
     /** Half-step grid; lighter and thinner than a main tick, never labeled. */
     private val minorGrid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = this@ProductHistoryChartRenderer.style.palette.border
-        strokeWidth = dp(0.5f); strokeCap = Paint.Cap.BUTT; alpha = 110
+        strokeWidth = dp(0.5f); strokeCap = Paint.Cap.BUTT; alpha = if (liveMode) 38 else 110
     }
-    private val axis = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = this@ProductHistoryChartRenderer.style.palette.muted; strokeWidth = dp(1f); strokeCap = Paint.Cap.BUTT }
+    private val axis = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (liveMode) this@ProductHistoryChartRenderer.style.livePlotFrame else this@ProductHistoryChartRenderer.style.palette.muted
+        strokeWidth = dp(1f); strokeCap = Paint.Cap.BUTT
+    }
+    private val plotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = this@ProductHistoryChartRenderer.style.livePlotCanvas
+    }
+    private val plotFrame = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = this@ProductHistoryChartRenderer.style.livePlotFrame
+        strokeWidth = dp(1f)
+    }
+    private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ink = Rect()
     var evidence = JSONArray()
@@ -116,6 +152,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
     private fun number(value: Float) = String.format(Locale.ROOT, "%.1f", value)
     private fun axisNumber(value: Float) = if (value == value.toLong().toFloat()) value.toLong().toString() else number(value)
     private fun seconds(value: Long) = String.format(Locale.ROOT, "%.1f", value / 1000.0)
+    private fun timeSeconds(value: Long) = if (value % 1000L == 0L) (value / 1000L).toString() else seconds(value)
     private fun extent(text: String): Float { labels.getTextBounds(text, 0, text.length, ink)
         return maxOf(labels.measureText(text), ink.right.toFloat()) - minOf(0f, ink.left.toFloat()) }
     private fun metricName(metric: ChartMetric) = context.getString(when (metric) {
@@ -131,8 +168,9 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
     // The live renderer is also reused in full-screen History. Leave that chart's
     // separately governed headings and historical/comparison geometry unchanged.
     private val stackedLiveAxes get() = liveMode && !standaloneAxes
-    private val liveOuter get() = dp(6f)
-    private val liveTickGap get() = dp(6f)
+    private val liveOuter get() = dp(if (compactLiveAxes) 6f else 10f)
+    private val liveTickGap get() = dp(if (compactLiveAxes) 6f else 8f)
+    private val liveColumnGap get() = dp(if (compactLiveAxes) 6f else 10f)
     /**
      * Target layout state while the realtime axis animates. Tick labels still interpolate, but the
      * axis column width stays on the final labels so the gutter does not jitter horizontally.
@@ -144,14 +182,22 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
      * While the axis animates the target labels reserve room, but the current interpolated labels
      * are also measured so a transient wider value (e.g. "1.25") cannot overflow the gutter.
      */
+    private fun tickContentWidth(series: MetricChartSeries): Float {
+        val current = ChartAxisScale.majorTicks(series.range, series.step).map { tickText(series, it) }
+        val target = layoutAxis?.ranges?.get(series.metric)?.let { range ->
+            ChartAxisScale.majorTicks(range, layoutAxis?.steps?.get(series.metric) ?: series.step)
+                .map { tickText(series, it) }
+        }.orEmpty()
+        return (current + target).maxOf(::extent)
+    }
     private fun column(series: MetricChartSeries, compact: Boolean = false): Float {
+        if (stackedLiveAxes) return tickContentWidth(series) + liveTickGap
         val current = ChartAxisScale.majorTicks(series.range, series.step).map { tickText(series, it) }
         val target = layoutAxis?.ranges?.get(series.metric)?.let { range ->
             ChartAxisScale.majorTicks(range, layoutAxis?.steps?.get(series.metric) ?: series.step)
                 .map { tickText(series, it) }
         }.orEmpty()
         val ticks = current + target
-        if (stackedLiveAxes) return ticks.maxOf(::extent) + liveTickGap
         return (ticks + (if (compact || standaloneAxes) displayUnit(series.metric) else axisTitle(series.metric)))
             .maxOf(::extent) + dp(if (liveMode || embeddedHistory) 12f else 16f)
     }
@@ -165,37 +211,53 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         else -> liveMode || allAxes(width, data)
     }
     private data class LiveAxis(val series: MetricChartSeries, val x: Float, val align: Paint.Align,
-        val captionCenter: Float, val captionBand: Int)
-    private data class LiveAxes(val left: Float, val right: Float, val axes: List<LiveAxis>, val all: Boolean)
+        val captionCenter: Float, val captionBand: Int, val rightSide: Boolean)
+    private data class LiveAxes(val left: Float, val right: Float, val axes: List<LiveAxis>, val all: Boolean, val rightCount: Int)
     private fun liveAxes(width: Int, data: FourMetricChartData, focused: ChartMetric): LiveAxes {
-        val columns = data.series.associate { it.metric to column(it) }
-        val all = width - columns.values.sum() - 2 * liveOuter >= dp(96f)
+        val contentWidths = data.series.associate { it.metric to tickContentWidth(it) }
         fun axes(order: List<ChartMetric>) = order.mapNotNull { metric -> data.series.firstOrNull { it.metric == metric } }
-        val leftAxes = if (all) axes(listOf(ChartMetric.TEMPERATURE, ChartMetric.PRESSURE)) else axes(listOf(focused))
-        val rightAxes = if (all) axes(listOf(ChartMetric.FLOW, ChartMetric.YIELD, ChartMetric.WATER)) else emptyList()
-        val right = (width - liveOuter) - rightAxes.sumOf { columns.getValue(it.metric).toDouble() }.toFloat()
+        val allLeft = axes(listOf(ChartMetric.TEMPERATURE, ChartMetric.PRESSURE))
+        val allRight = axes(listOf(ChartMetric.FLOW, ChartMetric.YIELD, ChartMetric.WATER))
+        val narrow = compactLiveAxes || width < dp(480f)
+        val outer = dp(if (narrow) 6f else 10f)
+        val tickGap = dp(if (narrow) 5f else 8f)
+        val prefColGap = dp(if (narrow) 6f else 10f)
+        fun sideWidth(list: List<MetricChartSeries>, colGap: Float): Float =
+            if (list.isEmpty()) 0f
+            else list.sumOf { contentWidths.getValue(it.metric).toDouble() }.toFloat() +
+                tickGap + (list.size - 1) * colGap
+        val colGap = if (width - sideWidth(allLeft, prefColGap) - sideWidth(allRight, prefColGap) - 2 * outer >= dp(96f))
+            prefColGap else dp(5f)
+        val all = width - sideWidth(allLeft, colGap) - sideWidth(allRight, colGap) - 2 * outer >= dp(96f)
+        val leftAxes = if (all) allLeft else axes(listOf(focused))
+        val rightAxes = if (all) allRight else emptyList()
+        val rightTotal = sideWidth(rightAxes, colGap)
+        val right = (width - outer) - rightTotal
         val planned = mutableListOf<LiveAxis>()
-        var x = liveOuter
-        leftAxes.forEach { series ->
-            val size = columns.getValue(series.metric)
-            x += size
-            planned += LiveAxis(series, x - liveTickGap, Paint.Align.RIGHT, x - size / 2, 0)
+        var x = outer
+        leftAxes.forEachIndexed { index, series ->
+            val content = contentWidths.getValue(series.metric)
+            val trail = if (index == leftAxes.lastIndex) tickGap else colGap
+            planned += LiveAxis(series, x + content, Paint.Align.RIGHT, x + content / 2f, 0, rightSide = false)
+            x += content + trail
         }
         val left = x
         x = right
-        rightAxes.forEach { series ->
-            val size = columns.getValue(series.metric)
-            planned += LiveAxis(series, x + liveTickGap, Paint.Align.LEFT, x + size / 2, 0)
-            x += size
+        rightAxes.forEachIndexed { index, series ->
+            val lead = if (index == 0) tickGap else colGap
+            val content = contentWidths.getValue(series.metric)
+            val start = x + lead
+            planned += LiveAxis(series, start + content, Paint.Align.RIGHT, start + content / 2f, 0, rightSide = true)
+            x = start + content
         }
-        if (right - left < dp(96f)) return LiveAxes(left, right, emptyList(), all)
+        if (right - left < dp(96f)) return LiveAxes(left, right, emptyList(), all, rightAxes.size)
         val placements = LiveAxisHeaders.pack(planned.map { axis ->
             LiveAxisHeaders.Caption(axis.captionCenter, maxOf(extent(metricName(axis.series.metric)),
                 extent(displayUnit(axis.series.metric))) + dp(2f))
-        }, liveOuter, width - liveOuter, dp(6f))
+        }, liveOuter, width - liveOuter, dp(if (compactLiveAxes) 6f else 8f))
         return LiveAxes(left, right, planned.zip(placements) { axis, caption ->
             axis.copy(captionCenter = caption.center, captionBand = caption.band)
-        }, all)
+        }, all, rightAxes.size)
     }
     private val liveCaptionBandHeight get() = line * 2 + dp(2f)
     private fun liveCaptionExtra(axes: LiveAxes): Float =
@@ -245,9 +307,19 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         dp(52f) + line / 2 - HistoryPlotBudget.top(line, context.resources.displayMetrics.density, liveMode)) else 0f
     fun standaloneTitleExtra(width: Int, data: FourMetricChartData): Float =
         if (standaloneAxes) (captions(width, data).maxOfOrNull { it.row } ?: 0) * line else 0f
+    private fun liveTopMargin(axes: LiveAxes): Float {
+        if (!compactLiveAxes || !liveMode) {
+            return HistoryPlotBudget.top(line, context.resources.displayMetrics.density, true) + liveCaptionExtra(axes)
+        }
+        val bandsExtra = if (axes.axes.isEmpty()) 0f else axes.axes.maxOf { it.captionBand } * liveCaptionBandHeight
+        return dp(4f) + line * 2.5f + bandsExtra
+    }
+    private fun liveBottomMargin(): Float =
+        if (compactLiveAxes && liveMode) line * 1.35f + dp(6f)
+        else HistoryPlotBudget.bottom(line, context.resources.displayMetrics.density, true)
     private fun liveBounds(axes: LiveAxes, height: Int) = RectF(axes.left,
-        HistoryPlotBudget.top(line, context.resources.displayMetrics.density, true) + liveCaptionExtra(axes),
-        axes.right, height - HistoryPlotBudget.bottom(line, context.resources.displayMetrics.density, true))
+        liveTopMargin(axes),
+        axes.right, height - liveBottomMargin())
     fun bounds(width: Int, height: Int, data: FourMetricChartData, focused: ChartMetric, comparison: Boolean): RectF {
         if (stackedLiveAxes && !comparison) return liveBounds(liveAxes(width, data, focused), height)
         val compactAxes = compactAxes(width, data)
@@ -263,7 +335,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             else RectF(left, HistoryPlotBudget.top(line, context.resources.displayMetrics.density, liveMode) + standaloneTitleExtra(width, data) + standaloneLegendExtra(),
                 right, height - HistoryPlotBudget.bottom(line, context.resources.displayMetrics.density, liveMode))
     }
-    private data class Label(val text: String, val x: Float, val baseline: Float, val align: Paint.Align, val color: Int, val role: String, val sizeSp: Int = 14, val metric: ChartMetric? = null)
+    private data class Label(val text: String, val x: Float, val baseline: Float, val align: Paint.Align, val color: Int, val role: String, val sizeSp: Int = 14, val metric: ChartMetric? = null, val alpha: Int = 255)
     private fun glyph(label: Label): RectF {
         val oldSize = labels.textSize
         labels.textSize = style.palette.sp(label.sizeSp)
@@ -278,7 +350,8 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
     private fun color(value: Int) = String.format(Locale.ROOT, "#%08X", value)
     fun draw(canvas: Canvas, width: Int, height: Int, data: FourMetricChartData, focused: ChartMetric,
         selected: ChartMetric?, comparison: Boolean, inspectedTime: Long? = null,
-        revealThroughMs: Long? = null, unavailableMetrics: Set<ChartMetric> = emptySet(), simpleLivePresentation: Boolean = false): RectF {
+        revealThroughMs: Long? = null, unavailableMetrics: Set<ChartMetric> = emptySet(), simpleLivePresentation: Boolean = false,
+        stageMarkersMs: List<Long> = emptyList()): RectF {
         evidence = JSONArray()
         if (liveMode && data.pauseBaselineMs.isNotEmpty()) evidence.put(JSONObject()
             .put("operation","phase-zero-baseline").put("timesMs",JSONArray(data.pauseBaselineMs.toList()))
@@ -295,28 +368,41 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         // Main rows are labeled only where the number still fits; extra minor grid lines keep
         // the cells fine when the plot is too short for every main tick to be readable.
         val maxMainLabels = ((box.height() / (line * 1.5f)).toInt() + 1).coerceIn(2, 6)
-        fun labeled(ticks: List<Float>): List<Float> {
-            if (ticks.size <= maxMainLabels) return ticks
-            val stride = kotlin.math.ceil((ticks.size - 1).toDouble() / (maxMainLabels - 1)).toInt().coerceAtLeast(1)
+        fun labeled(ticks: List<Float>, sparse: Boolean = false): List<Float> {
+            val limit = if (sparse) minOf(maxMainLabels, 3) else maxMainLabels
+            if (ticks.size <= limit) return ticks
+            if (sparse) {
+                return if (ticks.size % 2 == 1 && ticks.size >= 3) listOf(ticks.first(), ticks[ticks.size / 2], ticks.last())
+                else listOf(ticks.first(), ticks.last())
+            }
+            val stride = kotlin.math.ceil((ticks.size - 1).toDouble() / (limit - 1)).toInt().coerceAtLeast(1)
             val result = mutableListOf<Float>()
             var index = 0
             while (index < ticks.lastIndex) { result += ticks[index]; index += stride }
             result += ticks.last()
             return result
         }
+        val rightAxisCount = liveAxes?.rightCount ?: 0
         fun planAxis(item: MetricChartSeries, x: Float, align: Paint.Align = Paint.Align.LEFT, stacked: LiveAxis? = null) {
             val metricInk = if (liveMode) style.liveMetric(item.metric) else style.metric(item.metric)
+            val isPrimary = stacked == null || item.metric == focused ||
+                (stacked.rightSide && focused !in setOf(ChartMetric.FLOW, ChartMetric.YIELD, ChartMetric.WATER) && item.metric == ChartMetric.FLOW)
+            val captionAlpha = if (stacked != null && !isPrimary) 220 else 255
+            val tickAlpha = if (stacked != null && !isPrimary) 185 else 255
+            val sparseTicks = stacked != null && stacked.rightSide && rightAxisCount >= 3 &&
+                item.metric != focused && item.metric in setOf(ChartMetric.YIELD, ChartMetric.WATER)
             if (stacked != null) {
-                val nameBaseline = dp(4f) - fm.ascent + stacked.captionBand * liveCaptionBandHeight
+                val captionTop = dp(if (compactLiveAxes && liveMode) 2f else 5f)
+                val nameBaseline = captionTop - fm.ascent + stacked.captionBand * liveCaptionBandHeight
                 texts += Label(metricName(item.metric), stacked.captionCenter, nameBaseline, Paint.Align.CENTER,
-                    metricInk, "axis-name", metric = item.metric)
+                    metricInk, "axis-name", sizeSp = axisLabelSp, metric = item.metric, alpha = captionAlpha)
                 texts += Label(displayUnit(item.metric), stacked.captionCenter, nameBaseline + line, Paint.Align.CENTER,
-                    metricInk, "axis-unit", metric = item.metric)
-            } else if (!standaloneAxes) texts += Label(if (compactAxes) displayUnit(item.metric) else axisTitle(item.metric), x, dp(4f) - fm.ascent, Paint.Align.LEFT, metricInk, "axis-unit", metric = item.metric)
+                    metricInk, "axis-unit", sizeSp = axisLabelSp, metric = item.metric, alpha = captionAlpha)
+            } else if (!standaloneAxes) texts += Label(if (compactAxes) displayUnit(item.metric) else axisTitle(item.metric), x, dp(4f) - fm.ascent, Paint.Align.LEFT, metricInk, "axis-unit", sizeSp = axisLabelSp, metric = item.metric)
             // The first and last labeled ticks always equal range.low and range.high.
-            for (value in labeled(ChartAxisScale.majorTicks(item.range, item.step))) {
+            for (value in labeled(ChartAxisScale.majorTicks(item.range, item.step), sparse = sparseTicks)) {
                 val py = box.bottom - box.height() * (value - item.range.low) / (item.range.high - item.range.low)
-                texts += Label(tickText(item, value), x, py - (fm.ascent + fm.descent) / 2, align, metricInk, "axis-tick", metric = item.metric)
+                texts += Label(tickText(item, value), x, py - (fm.ascent + fm.descent) / 2, align, metricInk, "axis-tick", sizeSp = axisLabelSp, metric = item.metric, alpha = tickAlpha)
             }
         }
         if (standaloneAxes) captions(width, data).forEach { caption ->
@@ -332,7 +418,9 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             x = box.right + dp(8f)
             rightAxes.forEach { planAxis(it, x); x += column(it, compactAxes) }
         }
-        val timeBaseline = box.bottom + (if (embeddedHistory) line * .25f + dp(2f) else line / 2 + dp(8f)) - fm.ascent
+        val timeBaseline = box.bottom + (if (embeddedHistory) line * .25f + dp(2f)
+            else if (compactLiveAxes && liveMode) line * .25f + dp(4f)
+            else line / 2 + dp(8f)) - fm.ascent
         // Shared time grid on a nice seconds step; the final tick keeps the established
         // "<seconds> s" endpoint contract in live/comparison charts.
         // projection already snapped historical/comparison timeEndMs; never re-round here so the
@@ -355,9 +443,9 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             val label = when {
                 isEnd -> seconds(timeAxis.endMs) + if (comparison || liveMode || embeddedHistory) " s" else ""
                 tick == 0L -> "0"
-                else -> seconds(tick)
+                else -> if (liveMode) timeSeconds(tick) else seconds(tick)
             }
-            timeLabels += Label(label, tickX, timeBaseline, align, style.palette.muted, "time-tick")
+            timeLabels += Label(label, tickX, timeBaseline, align, style.palette.muted, "time-tick", sizeSp = axisLabelSp)
         }
         // Keep the first and last labels as anchors; an intermediate label is kept only when its
         // real glyph keeps the 8dp gap to every kept label, including the usually wider end label.
@@ -378,10 +466,16 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         }
         if (!comparison && !liveMode && !embeddedHistory) texts += Label(context.getString(R.string.live_time_axis), box.centerX(), height - dp(2f) - fm.descent, Paint.Align.CENTER, style.palette.muted, "time-unit")
         if ((data.observedThroughMs == null && data.series.all { it.reference.isEmpty() }) || data.series.isEmpty()) {
-            val empty = context.getString(if (simpleLivePresentation && data.series.isEmpty()) R.string.chart_series_yield_unavailable
-                else if(simpleLivePresentation) R.string.live_chart_no_data else R.string.chart_empty_title)
-            if (extent(empty) <= box.width()) texts += Label(empty, box.centerX(), box.centerY() - (fm.ascent + fm.descent) / 2,
-                Paint.Align.CENTER, style.palette.muted, "empty-notice")
+            val emptyRes = when {
+                simpleLivePresentation && data.series.isEmpty() -> R.string.chart_series_yield_unavailable
+                simpleLivePresentation -> null
+                else -> R.string.chart_empty_title
+            }
+            if (emptyRes != null) {
+                val empty = context.getString(emptyRes)
+                if (extent(empty) <= box.width()) texts += Label(empty, box.centerX(), box.centerY() - (fm.ascent + fm.descent) / 2,
+                    Paint.Align.CENTER, style.palette.muted, "empty-notice")
+            }
         }
         val protections = texts.map { glyph(it).apply { inset(-dp(2f), -dp(2f)) } }
         protections.forEachIndexed { index, r -> evidence.put(JSONObject().put("operation", "textProtection").put("textIndex", index)
@@ -408,6 +502,9 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             evidence.put(JSONObject().put("operation", "gridSegmentPlan").put("gridId", id).put("originalEndpointsPx", JSONArray(listOf(a,b,c,d)))
                 .put("visibleSegmentsPx", visible).put("strokeWidthPx", paint.strokeWidth).put("strokeCap", paint.strokeCap.name))
         }
+        if (liveMode) {
+            canvas.drawRoundRect(box, dp(6f), dp(6f), plotFill)
+        }
         // Main grid follows the focused physical scale; half-step minor lines keep cells fine.
         val focusAxis = data.series.firstOrNull { it.metric == focused } ?: series.firstOrNull()
         if (focusAxis != null) {
@@ -426,6 +523,9 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         timeAxis.majorTicks.forEachIndexed { index, tick ->
             gridLine("v$index", timePx(tick), box.top, timePx(tick), box.bottom)
         }
+        if (liveMode) {
+            canvas.drawRoundRect(box, dp(6f), dp(6f), plotFrame)
+        }
         canvas.drawLine(box.left, box.top, box.left, box.bottom, axis)
         evidence.put(JSONObject().put("operation", "line").put("role", "axis").put("endpointsPx", JSONArray(listOf(box.left,box.top,box.left,box.bottom))))
         canvas.drawLine(box.left, box.bottom, box.right, box.bottom, axis)
@@ -433,8 +533,74 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         fun px(ms: Long) = timePx(ms)
         fun py(value: Float, range: ChartRange) = box.bottom - box.height() * (value - range.low) / (range.high - range.low)
         canvas.save(); canvas.clipRect(box)
+        if (!comparison && stageMarkersMs.isNotEmpty()) {
+            val savedStrokeColor = stroke.color
+            val savedStrokeAlpha = stroke.alpha
+            val savedStrokeWidth = stroke.strokeWidth
+            val savedStrokeEffect = stroke.pathEffect
+            val savedLabelSize = labels.textSize
+            val savedLabelColor = labels.color
+            val savedLabelAlign = labels.textAlign
+            val savedLabelAlpha = labels.alpha
+
+            stroke.reset(); stroke.isAntiAlias = true; stroke.style = Paint.Style.STROKE
+            stroke.color = style.palette.muted; stroke.alpha = 95; stroke.strokeWidth = dp(1f)
+            stroke.pathEffect = DashPathEffect(floatArrayOf(dp(3f), dp(4f)), 0f)
+
+            labels.textSize = style.palette.sp(10)
+            labels.color = style.palette.muted
+            labels.alpha = 230
+            labels.textAlign = Paint.Align.LEFT
+            val tagFm = labels.fontMetrics
+            val padH = dp(4.5f)
+            val padV = dp(2f)
+            val chipTop = box.top + dp(5f)
+            val chipHeight = (tagFm.descent - tagFm.ascent) + padV * 2
+            val tagBaseline = chipTop + padV - tagFm.ascent
+            val chipRect = RectF()
+            var lastLabelRight = Float.NEGATIVE_INFINITY
+
+            stageMarkersMs.forEachIndexed { index, markerMs ->
+                if (markerMs in timeStart..timeEnd) {
+                    val mx = px(markerMs)
+                    if (mx > box.left + dp(1f) && mx < box.right - dp(1f)) {
+                        canvas.drawLine(mx, box.top, mx, box.bottom, stroke)
+                    }
+                    val tag = "#${index + 1}"
+                    val tagWidth = labels.measureText(tag)
+                    val chipWidth = tagWidth + padH * 2
+                    val chipLeft = (mx + dp(4f)).coerceAtLeast(box.left + dp(6f))
+                    if (chipLeft >= lastLabelRight + dp(4f) && chipLeft + chipWidth <= box.right - dp(4f)) {
+                        chipRect.set(chipLeft, chipTop, chipLeft + chipWidth, chipTop + chipHeight)
+                        accentPaint.style = Paint.Style.FILL
+                        accentPaint.color = style.liveStageChipFill
+                        accentPaint.alpha = 228
+                        canvas.drawRoundRect(chipRect, dp(4f), dp(4f), accentPaint)
+                        accentPaint.style = Paint.Style.STROKE
+                        accentPaint.strokeWidth = dp(0.75f)
+                        accentPaint.color = style.liveStageChipStroke
+                        accentPaint.alpha = 200
+                        canvas.drawRoundRect(chipRect, dp(4f), dp(4f), accentPaint)
+                        accentPaint.style = Paint.Style.FILL
+                        canvas.drawText(tag, chipLeft + padH, tagBaseline, labels)
+                        lastLabelRight = chipLeft + chipWidth
+                    }
+                }
+            }
+
+            stroke.color = savedStrokeColor; stroke.alpha = savedStrokeAlpha
+            stroke.strokeWidth = savedStrokeWidth; stroke.pathEffect = savedStrokeEffect
+            labels.textSize = savedLabelSize; labels.color = savedLabelColor
+            labels.textAlign = savedLabelAlign; labels.alpha = savedLabelAlpha
+        }
         fun segments(item: MetricChartSeries, historic: Boolean) {
-            val values = if (historic) item.reference else item.current
+            val rawValues = if (historic) item.reference else item.current
+            // Suppress isolated 1-3 sample sub-0.35 g/s zero-chatter specks on live flow when
+            // meaningful flow exists elsewhere in the cup; preserves real flow and never blanks data.
+            val values = if (liveMode && !historic && item.metric == ChartMetric.FLOW &&
+                rawValues.any { seg -> seg.size > 3 || seg.any { it.value >= 0.35f } }) {
+                rawValues.filter { seg -> seg.size > 3 || seg.any { it.value >= 0.35f } }
+            } else rawValues
             canvas.save()
             if (liveMode && !historic && revealThroughMs != null)
                 canvas.clipRect(box.left,box.top,px(revealThroughMs).coerceIn(box.left,box.right),box.bottom)
@@ -445,15 +611,24 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 historic -> style.palette.muted
                 else -> style.metric(item.metric)
             }
-            stroke.alpha = if (liveMode && historic) 135 else if (liveMode && selected != null && selected != item.metric) 190
-                else if (historic && !comparison) 125 else 255
-            stroke.strokeWidth = dp(if (liveMode && historic) 1.5f else if (liveMode) 2f
-                else if (historic && !comparison) 1f else if (selected == item.metric && !comparison) 3f else 2f)
+            val emphasized = liveMode && !historic && (selected == item.metric || (selected == null && item.metric == focused))
+            stroke.alpha = when {
+                liveMode && historic -> 135
+                liveMode && selected != null && selected != item.metric -> 175
+                liveMode && !emphasized -> 230
+                historic && !comparison -> 125
+                else -> 255
+            }
+            stroke.strokeWidth = dp(when {
+                liveMode && historic -> 1.5f
+                liveMode && emphasized -> 2.25f
+                liveMode -> 1.75f
+                historic && !comparison -> 1f
+                selected == item.metric && !comparison -> 3f
+                else -> 2f
+            })
             stroke.strokeCap = if (liveMode || item.metric == ChartMetric.TEMPERATURE && !comparison) Paint.Cap.ROUND else Paint.Cap.BUTT
             val dash = when {
-                liveMode && historic -> floatArrayOf(dp(5f), dp(4f))
-                liveMode && item.metric == ChartMetric.WATER -> floatArrayOf(dp(9f), dp(5f))
-                liveMode && item.metric == ChartMetric.TEMPERATURE -> floatArrayOf(dp(1f), dp(4f))
                 liveMode -> null
                 comparison && historic -> floatArrayOf(dp(8f), dp(5f))
                 historic -> null
@@ -490,22 +665,30 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                         controls.put(JSONArray(listOf(x1,y1,x2,y2)))
                     }
                 }
-                if (liveMode && !historic && segment.size > 1 &&
-                    item.metric in setOf(ChartMetric.PRESSURE,ChartMetric.WATER)) {
+                val drawLiveArea = liveMode && !historic && segment.size > 1 &&
+                    item.metric in setOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.FLOW)
+                val drawIdleRefArea = liveMode && historic && data.observedThroughMs == null && segment.size > 1 &&
+                    item.metric in setOf(ChartMetric.PRESSURE, ChartMetric.WATER)
+                if (drawLiveArea || drawIdleRefArea) {
                     val area = Path(path).apply {
-                        lineTo(px(segment.last().elapsedMs),box.bottom)
-                        lineTo(px(segment.first().elapsedMs),box.bottom); close()
+                        lineTo(px(segment.last().elapsedMs), box.bottom)
+                        lineTo(px(segment.first().elapsedMs), box.bottom); close()
+                    }
+                    val topAlpha = when {
+                        drawIdleRefArea -> 20
+                        emphasized -> 40
+                        else -> 24
                     }
                     val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.FILL
                         val rgb = stroke.color and 0x00FFFFFF
-                        shader = android.graphics.LinearGradient(0f,box.top,0f,box.bottom,
-                            intArrayOf(rgb or 0x18000000,rgb or 0x02000000),null,android.graphics.Shader.TileMode.CLAMP)
+                        shader = android.graphics.LinearGradient(0f, box.top, 0f, box.bottom,
+                            intArrayOf(rgb or (topAlpha shl 24), rgb or 0x02000000), null, android.graphics.Shader.TileMode.CLAMP)
                     }
-                    canvas.drawPath(area,fill)
-                    evidence.put(JSONObject().put("operation","gradient-area").put("metric",item.metric.name)
-                        .put("fromMs",segment.first().elapsedMs).put("toMs",segment.last().elapsedMs)
-                        .put("topAlpha",24).put("bottomAlpha",2))
+                    canvas.drawPath(area, fill)
+                    if (drawLiveArea) evidence.put(JSONObject().put("operation", "gradient-area").put("metric", item.metric.name)
+                        .put("fromMs", segment.first().elapsedMs).put("toMs", segment.last().elapsedMs)
+                        .put("topAlpha", topAlpha).put("bottomAlpha", 2))
                 }
                 canvas.drawPath(path, stroke)
                 evidence.put(JSONObject().put("operation", "path").put("role", "data").put("metric", item.metric.name).put("reference", historic)
@@ -565,7 +748,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         texts.forEachIndexed { index, text ->
             labels.textSize = style.palette.sp(text.sizeSp)
             val textFm = labels.fontMetrics
-            labels.color = text.color; labels.textAlign = text.align; labels.alpha = 255; labels.pathEffect = null
+            labels.color = text.color; labels.textAlign = text.align; labels.alpha = text.alpha; labels.pathEffect = null
             canvas.drawText(text.text, text.x, text.baseline, labels)
             evidence.put(JSONObject().put("operation", "text").put("role", text.role).put("text", text.text).put("textIndex",index).put("metric",text.metric?.name ?: JSONObject.NULL)
                 .put("positionPx", JSONArray(listOf(text.x,text.baseline))).put("glyphBoundsPx",rect(glyph(text)))

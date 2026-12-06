@@ -326,6 +326,19 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         }
         scaleControl.tare({beforeDispatch() && DeviceConnectionGate.mayChangeScale(extraction.state)},done)
     }
+    /** Urgent stop for a right-lever automatic recipe shot (`0x80` `slotOrPhase == 9`). */
+    fun stopRightLeverAutoShot(expectedAddress:String?,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
+        usable()
+        if(DeviceConnectionGate.unsettled(extraction.state)) {
+            done(OperationResult.Failed("app extraction active"));return
+        }
+        coffee.session.stopExtraction(
+            7,
+            expectedAddress,
+            { beforeDispatch() && !DeviceConnectionGate.unsettled(extraction.state) },
+            done,
+        )
+    }
     /** GATT completion is not confirmation that the persisted recipe matches. */
     fun writeStoredLeverRecipe(parameters:StartParameters,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) =
         writeStoredLeverRecipe(parameters,beforeDispatch,{},done)
@@ -426,6 +439,18 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
             done(OperationResult.Failed("extraction active"));return
         }
         coffee.session.resetCupCount(expectedCount,beforeDispatch,done)
+    }
+    val canRefreshCupResetSettings get() = !closed && coffee.session.canRefreshCupResetSettings &&
+        !DeviceConnectionGate.unsettled(extraction.state)
+    /** Authenticated time-sync after successful 0x0A transport; never retries 0x0A. */
+    fun refreshCupResetSettings(beforeDispatch:()->Boolean,done:(OperationResult)->Unit){
+        usable()
+        if(extraction.state in listOf(ExtractionState.STARTING,ExtractionState.RUNNING,
+                ExtractionState.STOP_REQUESTED,ExtractionState.OUTCOME_UNKNOWN)){
+            done(OperationResult.Failed("extraction active"));return
+        }
+        coffee.session.refreshCupResetSettings({ beforeDispatch() &&
+            !DeviceConnectionGate.unsettled(extraction.state) },done)
     }
     fun setBrewWait(targetC:Int,beforeDispatch:()->Boolean,done:(OperationResult)->Unit){
         usable()

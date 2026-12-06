@@ -1,0 +1,4 @@
+<resources>
+    <string name="extraction_nav_locked">%1$s (unavailable during extraction)</string>
+    <string name="extraction_nav_locked_toast">Extraction in progress; page switching is locked</string>
+</resources>

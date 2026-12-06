@@ -38,6 +38,7 @@ class BrewAudioInstrumentation : Instrumentation() {
     private var liveShortcutChecks = false
     private var shortcutTheme: Boolean? = null
     private var machineLeverRecipeChecks = false
+    private var rightLeverAutoVisualPrefix: String? = null
     private var customShortcutChecks = false
     private var customShortcutPickerOnly = false
     private var customShortcutLegacyRoute = false
@@ -152,6 +153,7 @@ class BrewAudioInstrumentation : Instrumentation() {
         customShortcutPickerOnly = arguments?.getString("customShortcutPickerOnly") == "true"
         customShortcutLegacyRoute = arguments?.getString("customShortcutLegacyRoute") == "true"
         machineLeverRecipeChecks = arguments?.getString("machineLeverRecipeChecks") == "true"
+        rightLeverAutoVisualPrefix = arguments?.getString("rightLeverAutoVisualPrefix")
         liveScaleReadoutChecks = arguments?.getString("liveScaleReadoutChecks") == "true"
         shortcutDirectStartChecks = arguments?.getString("shortcutDirectStartChecks") == "true"
         liveShortcutChecks = arguments?.getString("liveShortcutChecks") == "true"
@@ -286,6 +288,11 @@ class BrewAudioInstrumentation : Instrumentation() {
             if (machineLeverRecipeChecks) {
                 MachineLeverRecipeWindowChecks(this).run()
                 report.putString("stream", "MACHINE_LEVER_RECIPE_WINDOW_PASSED cancel=true confirm=true firstCard=true unknown=true failed=true deviceIsolation=true noBle=true noShot=true journalPreserved=true\n")
+                finish(Activity.RESULT_OK, report); return
+            }
+            rightLeverAutoVisualPrefix?.let { prefix ->
+                RightLeverAutoVisualChecks(this).run(prefix)
+                report.putString("stream", "RIGHT_LEVER_AUTO_VISUAL_PASSED prefix=$prefix noBle=true restored=true\n")
                 finish(Activity.RESULT_OK, report); return
             }
             if (customShortcutChecks) {
@@ -775,6 +782,7 @@ class BrewAudioInstrumentation : Instrumentation() {
     private fun verifyFeedbackService(initialHome: MainActivity) {
         var home = initialHome
         fun homePage() = MainPageTestHost(this, home).active("root:BREW") as HomeFragment
+        fun extractionPage() = MainPageTestHost(this, home).active("extraction") as ExtractionFragment
         fun settingsCard(page: AppSettingsFragment): BrewFeedbackPreferencesCard =
             requireNotNull(AppSettingsFragment::class.java.getDeclaredField("feedbackCard")
                 .apply { isAccessible = true }.get(page) as? BrewFeedbackPreferencesCard)
@@ -863,7 +871,7 @@ class BrewAudioInstrumentation : Instrumentation() {
             awaitMain(40000) {
                 owner.get()?.shotState == ExtractionState.ENDED_OBSERVED && owner.get()?.brewFeedbackResult != null
             }
-            awaitMain(5000) { homePage().feedbackUi.isShowing }
+            awaitMain(5000) { extractionPage().feedbackUi.isShowing }
             val beforeRecreation = autoplayCount()
             check(beforeRecreation > 0)
             val monitor = addMonitor(MainActivity::class.java.name, null, false)
@@ -871,7 +879,8 @@ class BrewAudioInstrumentation : Instrumentation() {
             home = waitForMonitorWithTimeout(monitor, 10000) as? MainActivity
                 ?: error("Home recreation not observed")
             removeMonitor(monitor)
-            awaitMain(5000) { homePage().feedbackUi.isShowing }
+            waitForIdleSync()
+            awaitMain(5000) { extractionPage().feedbackUi.isShowing }
             check(autoplayCount() == beforeRecreation) { "Recreation replayed feedback" }
             runOnMainSync {
                 val result = requireNotNull(owner.get()!!.brewFeedbackResult)
@@ -886,7 +895,7 @@ class BrewAudioInstrumentation : Instrumentation() {
                 check(owner.get()!!.startShot("factory-v3-002", owner.get()!!.snapshot.scaleState == io.openhoyi.session.DeviceState.READY, 7) == null)
                 check(owner.get()!!.brewFeedbackResult == null)
             }
-            awaitMain(5000) { owner.get()?.snapshot?.coffee is ExtractionTelemetry && !homePage().feedbackUi.isShowing }
+            awaitMain(5000) { owner.get()?.snapshot?.coffee is ExtractionTelemetry && !extractionPage().feedbackUi.isShowing }
             Thread.sleep(250)
             runOnMainSync { owner.get()!!.stopShot() }
             awaitMain(5000) { owner.get()?.shotState == ExtractionState.ENDED_OBSERVED &&

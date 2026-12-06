@@ -114,21 +114,24 @@ internal class CurvePreviewMetrics(private val activity:ThemedActivity,
         }
     }
     fun present(item:CurveLibraryItem) {
+        val sequence=item.sequenceDocument
         val draft=item.customDocument
         val factory=item.factoryCurve
         val captured=item.controlProfile
         val waterLimit = if (waterSummary) CurveRecipePlan.from(item).totalWaterLimitMl else null
-        val temperature=draft?.temperatureC ?: factory?.temperatureC ?: captured?.temperatureC
-        val weight=draft?.targetHundredthsGram ?: factory?.weightTenthsGram?.times(10) ?: captured?.targetHundredthsGram
-        val stages=draft?.stages?.size ?: factory?.segmentCount ?: captured?.parameters?.segmentCount
-        val formatted=listOf(temperature?.let { "$it °C" } ?: "—",
+        val temperature=sequence?.initialTemperatureC ?: draft?.temperatureC ?: factory?.temperatureC ?: captured?.temperatureC
+        val tempDisplay=if (sequence != null && sequence.initialTemperatureC != sequence.finalTemperatureC)
+            "${sequence.initialTemperatureC}→${sequence.finalTemperatureC}" else temperature?.toString()
+        val weight=sequence?.targetHundredthsGram ?: draft?.targetHundredthsGram ?: factory?.weightTenthsGram?.times(10) ?: captured?.targetHundredthsGram
+        val stages=sequence?.totalRunsCount ?: draft?.stages?.size ?: factory?.segmentCount ?: captured?.parameters?.segmentCount
+        val formatted=listOf(tempDisplay?.let { "$it °C" } ?: "—",
             if (waterSummary) waterLimit?.let { "$it mL" } ?: "—" else
                 weight?.let { if(it==0) activity.getString(R.string.curve_details_no_weight)
                     else String.format(Locale.getDefault(),"%.2f g",it/100.0) } ?: "—",
             stages?.toString() ?: "—")
         values.zip(formatted).forEachIndexed { index, (view,value) ->
             val unit = when {
-                index == 0 && temperature != null -> "°C"
+                index == 0 && tempDisplay != null -> "°C"
                 index == 1 && waterSummary -> if (waterLimit != null) "mL" else null
                 index == 1 && weight != null && weight != 0 -> "g"
                 else -> null
@@ -136,7 +139,7 @@ internal class CurvePreviewMetrics(private val activity:ThemedActivity,
             if (productVisualStyle == null) view.text = curveMetricText(activity, value, unit)
             else {
                 view.text = when (index) {
-                    0 -> temperature?.toString() ?: "—"
+                    0 -> tempDisplay ?: "—"
                     1 -> if (waterSummary) waterLimit?.toString() ?: "—" else
                         weight?.let { if (it == 0) activity.getString(R.string.curve_details_no_weight)
                             else String.format(Locale.getDefault(), "%.2f", it / 100.0) } ?: "—"

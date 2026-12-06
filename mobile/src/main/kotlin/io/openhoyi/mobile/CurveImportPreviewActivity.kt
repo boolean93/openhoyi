@@ -7,6 +7,7 @@ import android.widget.ScrollView
 class CurveImportPreviewActivity : ThemedActivity() {
     companion object { const val DOCUMENT = "curveDocument" }
     private var document: CustomCurveDocument? = null
+    private var sequenceDocument: CurveSequenceDocument? = null
     private var finishedSave = false
     val productLayoutEvidence = org.json.JSONObject()
 
@@ -18,7 +19,8 @@ class CurveImportPreviewActivity : ThemedActivity() {
             set(value) { if (field != value) { field = value; forceLayout() } }
         init {
             isBaselineAligned = false; setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
-            background = style.shape(style.surface, true)
+            background = style.shape(style.page, true)
+            keepOwnBackdropTreatment()
             addView(label, LayoutParams(-1, -2)); addView(quantity, LayoutParams(-1, -2))
         }
         fun inlineFits(): Boolean {
@@ -42,18 +44,87 @@ class CurveImportPreviewActivity : ThemedActivity() {
         super.onCreate(savedInstanceState)
         finishedSave = savedInstanceState?.getBoolean("finishedSave") ?: false
         if (finishedSave) { finish(); return }
-        document = runCatching { CustomCurveDocument.decode(intent.getStringExtra(DOCUMENT).orEmpty()) }.getOrNull()
-        render()
+        val raw = intent.getStringExtra(DOCUMENT).orEmpty()
+        document = runCatching { CustomCurveDocument.decode(raw) }.getOrNull()
+        sequenceDocument = if (document == null) runCatching { CurveSequenceDocument.decode(raw) }.getOrNull() else null
+        if (sequenceDocument != null) renderSequence() else render()
+    }
+
+    private fun renderSequence(conflicting: CurveSequenceDocument? = null) {
+        val style = TaskProductVisualStyle(this)
+        val body = style.page(this, getString(R.string.profiles_import_preview), getString(R.string.profiles_compatibility))
+        (body.tag as BeanPageRegions).header.apply {
+            protectPhotoSection(style)
+            (layoutParams as LinearLayout.LayoutParams).bottomMargin = style.dp(8)
+        }
+        val seq = sequenceDocument ?: return
+        val store = (application as MobileApplication).curveSequencesResult.getOrNull() ?: run {
+            HoyiUi.label(this, HoyiUi.card(this, body), getString(R.string.profiles_unavailable), 17, true)
+            return
+        }
+        val existing = conflicting ?: store.find(seq.id)?.takeIf { it != seq }
+        val workspace = TaskWorkspaceLayout(this, supportingWidthFraction = .35f, supportingMaxWidthDp = 400, boundedSecondaryViewport = true, unifiedPortrait = true)
+        body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))
+        listOf(workspace.primaryBody, workspace.secondaryBody).forEach { pane ->
+            pane.setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
+            pane.background = style.shape(style.surface, true, 16)
+            pane.keepOwnBackdropTreatment()
+        }
+        val preview = style.column("product/import-preview/sequence-content")
+        style.add(preview, style.text(seq.name, TaskProductVisualStyle.title))
+        style.add(preview, style.text(CurveSequencePresentation.waveformHeadline(this, seq), TaskProductVisualStyle.auxiliary, secondary = true), 4)
+        preview.addView(SequenceWaveformView(this, style).apply { sequence = seq }, LinearLayout.LayoutParams(-1, style.dp(172)).apply { topMargin = style.dp(10) })
+        style.add(preview, style.text(CurveSequencePresentation.howItRunsLines(this, seq).joinToString("\n• ", prefix = "• "), TaskProductVisualStyle.body), 12)
+        workspace.primaryBody.addView(ScrollView(this).apply { addView(preview) }, LinearLayout.LayoutParams(-1, -1))
+
+        val decisions = workspace.secondaryBody
+        style.add(decisions, style.text(CurveSequencePresentation.decompressionNotice(this, seq), TaskProductVisualStyle.auxiliary, secondary = !seq.hasHighPressureChannelingRisk))
+        val dock = TaskActionDock(this, edgeInsetDp = 0, fullWidthContent = true).apply {
+            setPadding(0, 0, 0, 0)
+            keepOwnBackdropTreatment()
+        }
+        decisions.addView(dock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+        if (existing != null) {
+            val copy = HoyiUi.button(this, dock, getString(R.string.profiles_save_copy), primary = true) {}.apply {
+                style.button(this, primary = true); layoutParams = LinearLayout.LayoutParams(-1, -2)
+            }
+            copy.setOnClickListener {
+                if (finishedSave) return@setOnClickListener
+                copy.isEnabled = false
+                if (runCatching { store.saveCopy(seq) }.isSuccess) { finishedSave = true; finish() } else copy.isEnabled = true
+            }
+        } else {
+            val save = HoyiUi.button(this, dock, getString(R.string.profiles_import_save), primary = true) {}.apply {
+                style.button(this, primary = true); layoutParams = LinearLayout.LayoutParams(-1, -2)
+            }
+            save.setOnClickListener {
+                if (finishedSave) return@setOnClickListener
+                save.isEnabled = false
+                val result = runCatching { store.importDocument(seq) }
+                result.onSuccess {
+                    if (it.status == CurveSequenceStore.ImportStatus.CONFLICT) renderSequence(it.document)
+                    else { finishedSave = true; finish() }
+                }.onFailure { save.isEnabled = true }
+            }
+        }
     }
     private fun render(conflicting: CustomCurveDocument? = null) {
         val style = TaskProductVisualStyle(this)
         val body = style.page(this, getString(R.string.profiles_import_preview), getString(R.string.profiles_compatibility))
         (body.tag as BeanPageRegions).header.apply {
             tag = "product/import-preview/header"
+            protectPhotoSection(style)
             (layoutParams as LinearLayout.LayoutParams).bottomMargin = style.dp(8)
         }
         val doc = document
-        if (doc == null) { style.add(body, style.text(getString(R.string.profiles_import_invalid), TaskProductVisualStyle.body)); return }
+        if (doc == null) {
+            style.add(body, style.text(getString(R.string.profiles_import_invalid), TaskProductVisualStyle.body).apply {
+                setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
+                background = style.shape(style.surface, true, 16)
+                keepOwnBackdropTreatment()
+            })
+            return
+        }
         val controlPreview = CurveStageParameters.preview(doc)
         val store = profileStore(body) ?: return
         val existing = conflicting ?: store.find(doc.id)?.takeIf { it != doc }
@@ -61,7 +132,9 @@ class CurveImportPreviewActivity : ThemedActivity() {
             boundedSecondaryViewport = true)
         body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))
         listOf(workspace.primaryBody, workspace.secondaryBody).forEach { pane ->
-            pane.setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16)); pane.background = style.shape(style.surface, true)
+            pane.setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
+            pane.background = style.shape(style.surface, true, 16)
+            pane.keepOwnBackdropTreatment()
         }
         val preview = style.column("product/import-preview/content")
         val previewScroll = ScrollView(this).apply {
@@ -156,9 +229,20 @@ class CurveImportPreviewActivity : ThemedActivity() {
                 .put("contentNaturalPx", allocation.contentHeight)
             allocation.contentHeight + workspace.primaryBody.paddingTop + workspace.primaryBody.paddingBottom
         }
-        val dock = TaskActionDock(this, edgeInsetDp = 0, fullWidthContent = true).apply { tag = "product/import-preview/dock"; setPadding(0, 0, 0, 0) }
+        val dock = TaskActionDock(this, edgeInsetDp = 0, fullWidthContent = true).apply {
+            tag = "product/import-preview/dock"
+            setPadding(0, 0, 0, 0)
+            keepOwnBackdropTreatment()
+        }
         decisions.addView(dock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
-        val error = TaskProductFormStyle(this).error(beanError(body))
+        val error = TaskProductFormStyle(this).error(beanError(body)).apply {
+            protectPhotoSection(style)
+            visibility = android.view.View.GONE
+        }
+        fun showSaveError() {
+            error.setText(R.string.profiles_save_failed)
+            error.visibility = android.view.View.VISIBLE
+        }
         if (existing != null) {
             HoyiUi.label(this, information, getString(R.string.profiles_conflict), TaskVisualTokens.SECTION_SP, true).apply {
                 style.apply(this, TaskProductVisualStyle.section)
@@ -181,7 +265,7 @@ class CurveImportPreviewActivity : ThemedActivity() {
                 if (finishedSave) return@setOnClickListener
                 copy.isEnabled = false
                 if (runCatching { store.saveCopy(doc) }.isSuccess) { finishedSave = true; finish() }
-                else { error.setText(R.string.profiles_save_failed); copy.isEnabled = true }
+                else { showSaveError(); copy.isEnabled = true }
             }
             HoyiUi.button(this, dock, getString(R.string.profiles_keep_existing)) { finish() }.apply {
                 style.button(this); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
@@ -197,7 +281,7 @@ class CurveImportPreviewActivity : ThemedActivity() {
                 result.onSuccess {
                     if (it.status == CustomCurveStore.ImportStatus.CONFLICT) render(it.document)
                     else { finishedSave = true; finish() }
-                }.onFailure { error.setText(R.string.profiles_save_failed); save.isEnabled = true }
+                }.onFailure { showSaveError(); save.isEnabled = true }
             }
         }
         pressureCaption?.let { style.add(information, it, 16) }
@@ -222,10 +306,21 @@ class CurveImportPreviewActivity : ThemedActivity() {
             previewScroll.removeView(preview)
             (information.parent as android.view.ViewGroup).removeView(information)
             (dock.parent as android.view.ViewGroup).removeView(dock)
-            val continuous = style.column("product/import-preview/continuous-content").apply {
+            preview.apply {
                 setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
+                background = style.shape(style.surface, true, 16)
+                keepOwnBackdropTreatment()
+            }
+            information.apply {
+                setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
+                background = style.shape(style.surface, true, 16)
+                keepOwnBackdropTreatment()
+                if (childCount > 0) (getChildAt(0).layoutParams as? LinearLayout.LayoutParams)?.topMargin = 0
+            }
+            val continuous = style.column("product/import-preview/continuous-content").apply {
+                setPadding(0, style.dp(4), 0, style.dp(8))
                 addView(preview, LinearLayout.LayoutParams(-1, -2))
-                addView(information, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(16) })
+                addView(information, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
             }
             body.addView(ScrollView(this).apply {
                 tag = "product/import-preview/continuous-scroll"; addView(continuous)
@@ -237,6 +332,7 @@ class CurveImportPreviewActivity : ThemedActivity() {
     private fun stageTable(doc: CustomCurveDocument) = LinearLayout(this).apply {
         val style = TaskProductVisualStyle(this@CurveImportPreviewActivity)
         orientation = LinearLayout.VERTICAL; tag = "import-stage-table"
+        keepOwnBackdropTreatment()
         fun row(values: List<String>, heading: Boolean, stageIndex: Int? = null) {
             val line = style.row(if (heading) "product/import-preview/table/header" else "product/import-preview/table/row${requireNotNull(stageIndex) + 1}")
             addView(line, LinearLayout.LayoutParams(-1, -2))

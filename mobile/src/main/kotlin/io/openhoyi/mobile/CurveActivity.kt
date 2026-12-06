@@ -13,10 +13,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 /** Library browsing and selection are local only; no BLE command is sent here. */
 class CurveActivity : ThemedActivity() {
     private val libraryDialogs = CurveLibraryDialogState()
-    private var revealSavedCurve: (String) -> Unit = {}
+    private var revealSavedCurve: (String, Boolean) -> Unit = { _, _ -> }
     private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK)
-            result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID)?.let(revealSavedCurve)
+        if (result.resultCode == RESULT_OK) {
+            val savedId = result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID) ?: return@registerForActivityResult
+            val useAfterSave = result.data?.getBooleanExtra(CurveSequenceEditorActivity.USE_AFTER_SAVE, false) == true
+            revealSavedCurve(savedId, useAfterSave)
+        }
     }
     private data class RowViews(val title: TextView, val usage: TextView, val subtitle: TextView, val preview: CurveStageView)
     private lateinit var productStyle: TaskProductVisualStyle
@@ -474,8 +477,8 @@ class CurveActivity : ThemedActivity() {
                 savedInstanceState.getBoolean("detailVisible")) == true
             renderPreview(item, detailRequested || libraryDialogs.hasRestoreFor(item), resetDetailScroll = true)
         }
-        revealSavedCurve = reveal@{ id ->
-            val item = library.find(id)?.takeIf { it.customDocument != null } ?: return@reveal
+        revealSavedCurve = reveal@{ id, useAfterSave ->
+            val item = library.find(id)?.takeIf { it.customDocument != null || it.sequenceDocument != null } ?: return@reveal
             val (visibleCategory, visibleQuery) = CurveSearch.filtersToReveal(item, category, search.text.toString())
             category = visibleCategory
             updateFilterChips()
@@ -484,6 +487,11 @@ class CurveActivity : ThemedActivity() {
             val position = visibleItems.indexOf(item)
             if (position >= 0 && position !in curveList.firstVisiblePosition..curveList.lastVisiblePosition)
                 curveList.setSelection(position)
+            if (useAfterSave && library.canStart(item)) {
+                getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", item.id).apply()
+                setResult(RESULT_OK, Intent().putExtra("autoPreheatCurveId", item.id))
+                finish()
+            }
         }
     }
 
@@ -587,6 +595,7 @@ class CurveActivity : ThemedActivity() {
         val controlPreview = CurveStageParameters.preview(item)
         stageChart.preview = controlPreview
         val draft = item.customDocument
+        val sequence = item.sequenceDocument
         previewMetrics.present(item)
         previewMetrics.visibility=View.VISIBLE
         val hasPressureSchematic = controlPreview.renderable
@@ -604,15 +613,25 @@ class CurveActivity : ThemedActivity() {
         if (resetDetailScroll) detailScroll.scrollTo(0, 0)
         val canStart = library.canStart(item)
         detailTitle.text = item.name
-        detailCategory.text = if (draft != null) getString(R.string.profiles_category) else CurveCategoryFilter.display(this, item.category)
-        baseAvailabilityText = if (draft != null) profileExecutionSummary(draft) else if (canStart) getString(R.string.curve_verified) else getString(R.string.curve_unavailable)
+        detailCategory.text = when {
+            sequence != null -> CurveSequencePresentation.modeLabel(this, sequence)
+            draft != null -> getString(R.string.profiles_category)
+            else -> CurveCategoryFilter.display(this, item.category)
+        }
+        baseAvailabilityText = when {
+            sequence != null -> getString(if (sequence.hasHighPressureChannelingRisk) R.string.sequence_availability_risky else R.string.sequence_availability_ready)
+            draft != null -> profileExecutionSummary(draft)
+            canStart -> getString(R.string.curve_verified)
+            else -> getString(R.string.curve_unavailable)
+        }
         updateAvailabilityFeedback()
-        val copyable = runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull()
-        editDraft.text = getString(if (draft != null) R.string.profiles_edit else R.string.profiles_edit_copy)
+        val copyable = if (sequence == null) runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull() else null
+        editDraft.text = getString(if (draft != null || sequence?.isUserEditable == true) R.string.profiles_edit else R.string.profiles_edit_copy)
         editDraft.visibility = View.VISIBLE
-        editDraft.isEnabled = (application as MobileApplication).customCurvesResult.isSuccess && copyable?.isEditable == true
+        editDraft.isEnabled = if (sequence != null) (application as MobileApplication).curveSequencesResult.isSuccess
+            else (application as MobileApplication).customCurvesResult.isSuccess && copyable?.isEditable == true
         shareParameters.visibility = View.VISIBLE
-        shareParameters.isEnabled = copyable != null
+        shareParameters.isEnabled = copyable != null || sequence != null
         directEdit.text = editDraft.text
         directEdit.isEnabled = editDraft.isEnabled
         directShare.isEnabled = shareParameters.isEnabled
@@ -623,7 +642,7 @@ class CurveActivity : ThemedActivity() {
         select.visibility = View.VISIBLE
         parameterShortcut.visibility = View.VISIBLE
         select.text = if (canStart) getString(R.string.curve_use) else getString(R.string.curve_cannot_start)
-        assignPreset.visibility = if (item.factoryCurve != null || item.customDocument != null) View.VISIBLE else View.GONE
+        assignPreset.visibility = if (item.factoryCurve != null || item.customDocument != null || sequence != null) View.VISIBLE else View.GONE
         assignPreset.isEnabled = PresetSlots.canAssign(item, library)
         adapter.notifyDataSetChanged()
         viewport?.let { curveList.onRestoreInstanceState(it) }

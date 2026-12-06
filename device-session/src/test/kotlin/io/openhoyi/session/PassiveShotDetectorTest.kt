@@ -244,4 +244,26 @@ class PassiveShotDetectorTest {
         assertEquals(1, committed.commits().size)
         assertTrue(detector.isCommitted)
     }
+
+    @Test fun rightLeverAutoSlot9IsDistinguishedFromManualSlot7AndDowngradesConservatively() {
+        val detector = PassiveShotDetector()
+        fun frame(slot: Int, seconds: Int, water: Int, valve: Boolean = true) =
+            ExtractionTelemetry(slot, seconds, 80, water, 9200, 15, if (valve) 64 else 0, 92, raw)
+
+        assertTrue(events(detector, frame(9, 0, 1), 1000).isEmpty())
+        val started = events(detector, frame(9, 1, 5), 1800).single() as PassiveShotDetector.Event.Started
+        assertEquals(PassiveShotDetector.Kind.RIGHT_LEVER_AUTO, started.kind)
+        assertEquals(PassiveShotDetector.Kind.RIGHT_LEVER_AUTO, detector.kind)
+
+        // Closing tail frame (slot 10, valve=false) does not downgrade kind
+        events(detector, frame(10, 2, 10, valve = false), 2200)
+        assertEquals(PassiveShotDetector.Kind.RIGHT_LEVER_AUTO, detector.kind)
+
+        // Active manual lever frame (slot 7, valve=true) downgrades to MANUAL
+        events(detector, frame(7, 3, 15, valve = true), 2600)
+        assertEquals(PassiveShotDetector.Kind.MANUAL, detector.kind)
+
+        assertEquals(PassiveShotDetector.Event.Ended, events(detector, idle, 6000).single())
+        assertNull(detector.kind)
+    }
 }

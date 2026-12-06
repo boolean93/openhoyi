@@ -1,0 +1,4 @@
+<resources>
+    <string name="extraction_nav_locked">%1$s（萃取中不可切换）</string>
+    <string name="extraction_nav_locked_toast">萃取进行中，暂不可切换页面</string>
+</resources>

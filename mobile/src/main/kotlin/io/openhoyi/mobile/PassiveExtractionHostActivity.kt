@@ -6,7 +6,9 @@ import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
 import android.view.View
+import android.widget.Button
 import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
 
 /** Pushes the actual extraction Fragment above a standalone Activity without replacing its task. */
 class PassiveExtractionHostActivity : ThemedActivity() {
@@ -15,10 +17,22 @@ class PassiveExtractionHostActivity : ThemedActivity() {
     private var shown = false
     private var bound = false
     private var service: MobileService? = null
+    private var dismissButton: Button? = null
     private val observers = mutableSetOf<(MobileService?) -> Unit>()
     private val examine = Runnable { presentIfEligible() }
     private val changed: () -> Unit = ::schedule
     private var containerId = View.NO_ID
+    private val navigationLocked: Boolean
+        get() = service?.let {
+            ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight)
+        } == true
+    private fun syncLockButton() {
+        val locked = navigationLocked
+        dismissButton?.let { button ->
+            button.isEnabled = !locked
+            button.visibility = if (locked) View.GONE else View.VISIBLE
+        }
+    }
     internal override val extractionPageHost = object : ExtractionPageHost {
         override val observeOnly = true
         override fun visibleService(candidate:MobileService?):MobileService? {
@@ -54,7 +68,15 @@ class PassiveExtractionHostActivity : ThemedActivity() {
         containerId=savedInstanceState?.getInt("container",View.NO_ID)?.takeIf {it!=View.NO_ID} ?: View.generateViewId()
         val style=TaskProductVisualStyle(this)
         val root=android.widget.LinearLayout(this).apply { orientation=android.widget.LinearLayout.VERTICAL }
-        HoyiUi.button(this,root,getString(android.R.string.cancel)) { finish() }
+        dismissButton = HoyiUi.button(this,root,getString(android.R.string.cancel)) {
+            if (!navigationLocked) finish()
+        }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!navigationLocked) finish()
+            }
+        })
+        syncLockButton()
         root.addView(FrameLayout(this).apply {this.id=containerId;setBackgroundColor(style.page)},
             android.widget.LinearLayout.LayoutParams(-1,0,1f))
         setContentView(root)
@@ -84,6 +106,7 @@ class PassiveExtractionHostActivity : ThemedActivity() {
         window.decorView.post(examine)
     }
     private fun presentIfEligible() {
+        syncLockButton()
         if (!manualWindowForeground()) return
         val id=observation ?: return
         if (shown) {

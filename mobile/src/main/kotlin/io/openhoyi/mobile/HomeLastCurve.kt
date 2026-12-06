@@ -25,6 +25,11 @@ internal sealed interface HomeLastCurve {
                 val current = runCatching { CustomCurveFingerprint.of(document) }.getOrNull()
                 if (use.fingerprint == null || current != use.fingerprint)
                     return Unavailable(Reason.MUTABLE_DRAFT)
+            } else if (CurveSequenceDocument.isUserId(use.curveId)) {
+                val sequence = item.sequenceDocument ?: return Unavailable(Reason.MUTABLE_DRAFT)
+                val current = runCatching { CurveSequenceDocument.fingerprint(sequence) }.getOrNull()
+                if (use.fingerprint == null || current != use.fingerprint)
+                    return Unavailable(Reason.MUTABLE_DRAFT)
             }
             if (!canStart(item)) return Unavailable(Reason.NOT_STARTABLE)
             return Ready(item, CurveStageParameters.preview(item).takeIf { it.renderable })

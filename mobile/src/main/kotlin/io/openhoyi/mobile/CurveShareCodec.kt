@@ -1,0 +1,564 @@
+package io.openhoyi.mobile
+
+import java.io.ByteArrayOutputStream
+import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.util.Base64
+import java.util.UUID
+
+/**
+ * Thrown when a valid OpenHOYI curve share payload carries a newer protocol version
+ * than this build supports, so callers can prompt the user to update OpenHOYI.
+ */
+internal class UnsupportedCurveShareVersionException(
+    val foundVersion: Int,
+    val maxSupportedVersion: Int = CurveShareCodec.MAX_SUPPORTED_VERSION,
+) : IllegalArgumentException(
+    "Unsupported curve share protocol version: v$foundVersion (max supported: v$maxSupportedVersion)",
+)
+
+/** Unified result of decoding an OpenHOYI curve or multi-curve sequence share payload. */
+internal sealed interface DecodedCurveShare {
+    data class SingleCurve(val document: CustomCurveDocument) : DecodedCurveShare
+    data class Sequence(val document: CurveSequenceDocument) : DecodedCurveShare
+
+    fun encodeAsJson(): String = when (this) {
+        is SingleCurve -> document.encode()
+        is Sequence -> document.encode()
+    }
+}
+
+/**
+ * Lossless compact binary codec + share URL parser for [CustomCurveDocument] (v1)
+ * and [CurveSequenceDocument] (v2, Auto Pour-Over & Multi-Curve Custom Groups).
+ *
+ * Permanent framing invariant (v1 and all future versions):
+ * - byte[0]: protocol version (1..255; v1 = single curve, v2 = multi-curve sequence).
+ *   Any incompatible format bump increments this byte.
+ * - last 2 bytes: big-endian CRC-16/CCITT-FALSE over all preceding bytes.
+ *   Older clients verify CRC-16 before checking byte[0] so genuine future versions reliably
+ *   trigger an upgrade notice while corrupted/random payloads still report invalid format.
+ *
+ * Wire format v1 (single [CustomCurveDocument], big-endian, before Base64URL-without-padding):
+ * - byte[0]: version = 0x01
+ * - byte[1]: flags1:
+ *     bits 0..1: schema (1, 2, 3)
+ *     bits 2..3: controlMode (0 = PRESSURE, 1 = FLOW, 2 = FLOW_RAW)
+ *     bits 4..5: stageCount - 1 (0..3 -> 1..4)
+ *     bit  6:    hasTotalWaterLimit (1 = uint16 follows targetHundredthsGram)
+ *     bit  7:    hasUuid (0 = deterministic draft UUID derived from payload; 1 = 16-byte UUID follows flags1)
+ * - [if hasUuid]: 16 bytes UUID (msb, lsb)
+ * - uint8: temperatureC (75..105)
+ * - uint16: targetHundredthsGram (0..20000)
+ * - [if hasTotalWaterLimit]: uint16 totalWaterLimitMl (1..65535)
+ * - [if schema == 3]:
+ *     uint8 configFlags (bit0 pressureLogic, bit1 variableFlowLogic, bit2 firstSegmentFlowMode)
+ *     uint8 preinfusionSeconds (0..127)
+ *     uint8 firstDurationSeconds (0..255)
+ *     int16 compensationHundredthsGram (-10000..10000)
+ * - stages: (schema == 3 ? 4 : stageCount) entries, each:
+ *     uint8 target (0..255)
+ *     uint16 waterTenthsMl (0..65535)
+ * - uint16 nameLength (1..300) + UTF-8 bytes of name
+ * - uint16 CRC-16/CCITT-FALSE over all preceding bytes
+ *
+ * Wire format v2 (multi-curve [CurveSequenceDocument], big-endian, before Base64URL-without-padding):
+ * - byte[0]: version = 0x02
+ * - byte[1]: seqFlags (bit 0: 0 = AUTO_POUR, 1 = CUSTOM_GROUP; bits 1..7 reserved 0)
+ * - uint16: targetHundredthsGram (0..60000, multiple of 10)
+ * - uint16: nameLength (1..300) + UTF-8 bytes of name
+ * - [if AUTO_POUR]:
+ *     uint8 apFlags (bit0 hasFirstPourMl, bit1 hasFirstCycleSeconds, bit2 hasLaterTemperatureC; bits 3..7 = 0)
+ *     uint8 pours (2..10)
+ *     uint8 waterPerPourMl (10..200)
+ *     [if hasFirstPourMl] uint8 firstPourMl (10..200)
+ *     uint8 flowTenthsMlPerSecond (10..100)
+ *     uint8 cycleEverySeconds (10..180)
+ *     [if hasFirstCycleSeconds] uint8 firstCycleSeconds (10..180)
+ *     uint8 startTemperatureC (75..105)
+ *     [if hasLaterTemperatureC] uint8 laterTemperatureC (75..105)
+ *     uint8 changeAtPour (2..pours)
+ *     uint16 doseTenthsGram (50..500)
+ * - [if CUSTOM_GROUP]:
+ *     uint8 groupRepeatCount (1..5)
+ *     uint8 stepCount (1..10)
+ *     steps[stepCount]:
+ *       uint8 repeatCount (1..10)
+ *       uint8 restAfterSeconds (4..180)
+ *       uint16 stepNameLen (1..300) + UTF-8 bytes of stepName
+ *       uint16 curveV1BodyLen + raw v1 bytes (from byte[0]=0x01 through name bytes, without inner CRC-16)
+ * - uint16 CRC-16/CCITT-FALSE over all preceding bytes
+ */
+internal object CurveShareCodec {
+    private const val VERSION_V1 = 0x01
+    private const val VERSION_V2 = 0x02
+    const val MAX_SUPPORTED_VERSION = VERSION_V2
+    private const val MAX_PAYLOAD_CHARS = 2048
+    private const val MAX_NAME_BYTES = 300
+
+    const val PAGES_BASE_URL = "https://boolean93.github.io/openhoyi/curve/#"
+    const val DEEP_LINK_PREFIX = "openhoyi://curve#"
+
+    fun encodePayload(document: CustomCurveDocument, includeUuid: Boolean = false): String {
+        val body = encodeV1Body(document, includeUuid)
+        return finalizeFrame(body)
+    }
+
+    fun encodePayload(sequence: CurveSequenceDocument): String {
+        sequence.validate()
+        val nameBytes = sequence.name.toByteArray(Charsets.UTF_8)
+        require(nameBytes.isNotEmpty() && nameBytes.size <= MAX_NAME_BYTES) { "Sequence name UTF-8 size out of range" }
+        val out = ByteArrayOutputStream(96 + nameBytes.size)
+        out.write(VERSION_V2)
+        val seqFlags = when (sequence.mode) {
+            CurveSequenceDocument.Mode.AUTO_POUR -> 0x00
+            CurveSequenceDocument.Mode.CUSTOM_GROUP -> 0x01
+        }
+        out.write(seqFlags)
+        writeU16(out, sequence.targetHundredthsGram)
+        writeU16(out, nameBytes.size)
+        out.write(nameBytes)
+
+        when (sequence.mode) {
+            CurveSequenceDocument.Mode.AUTO_POUR -> {
+                val c = requireNotNull(sequence.autoPour)
+                val apFlags = (if (c.firstPourMl != null) 0x01 else 0) or
+                    (if (c.firstCycleSeconds != null) 0x02 else 0) or
+                    (if (c.laterTemperatureC != null) 0x04 else 0)
+                out.write(apFlags)
+                out.write(c.pours and 0xFF)
+                out.write(c.waterPerPourMl and 0xFF)
+                c.firstPourMl?.let { out.write(it and 0xFF) }
+                out.write(c.flowTenthsMlPerSecond and 0xFF)
+                out.write(c.cycleEverySeconds and 0xFF)
+                c.firstCycleSeconds?.let { out.write(it and 0xFF) }
+                out.write(c.startTemperatureC and 0xFF)
+                c.laterTemperatureC?.let { out.write(it and 0xFF) }
+                out.write(c.changeAtPour and 0xFF)
+                writeU16(out, c.doseTenthsGram)
+            }
+            CurveSequenceDocument.Mode.CUSTOM_GROUP -> {
+                val g = requireNotNull(sequence.customGroup)
+                out.write(g.groupRepeatCount and 0xFF)
+                out.write(g.steps.size and 0xFF)
+                g.steps.forEach { step ->
+                    val stepNameBytes = step.stepName.toByteArray(Charsets.UTF_8)
+                    require(stepNameBytes.isNotEmpty() && stepNameBytes.size <= MAX_NAME_BYTES) {
+                        "Step name UTF-8 size out of range"
+                    }
+                    val curveBody = encodeV1Body(step.curve, includeUuid = false)
+                    out.write(step.repeatCount and 0xFF)
+                    out.write(step.restAfterSeconds and 0xFF)
+                    writeU16(out, stepNameBytes.size)
+                    out.write(stepNameBytes)
+                    writeU16(out, curveBody.size)
+                    out.write(curveBody)
+                }
+            }
+        }
+        return finalizeFrame(out.toByteArray())
+    }
+
+    fun encodeShareUrl(document: CustomCurveDocument): String = PAGES_BASE_URL + encodePayload(document)
+
+    fun encodeShareUrl(sequence: CurveSequenceDocument): String = PAGES_BASE_URL + encodePayload(sequence)
+
+    fun encodeDeepLink(document: CustomCurveDocument): String = DEEP_LINK_PREFIX + encodePayload(document)
+
+    fun encodeDeepLink(sequence: CurveSequenceDocument): String = DEEP_LINK_PREFIX + encodePayload(sequence)
+
+    fun decodePayload(payload: String): CustomCurveDocument = when (val decoded = decodeSharePayload(payload)) {
+        is DecodedCurveShare.SingleCurve -> decoded.document
+        is DecodedCurveShare.Sequence -> throw IllegalArgumentException("Expected single curve payload, got sequence")
+    }
+
+    fun decodeSharePayload(payload: String): DecodedCurveShare {
+        val trimmed = payload.trim()
+        require(trimmed.isNotEmpty() && trimmed.length <= MAX_PAYLOAD_CHARS) { "Invalid curve payload length" }
+        require(trimmed.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }) {
+            "Invalid base64url character in curve payload"
+        }
+        val bytes = try {
+            Base64.getUrlDecoder().decode(trimmed)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException("Invalid curve payload encoding", e)
+        }
+        require(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) == trimmed) {
+            "Non-canonical base64url payload"
+        }
+        require(bytes.size >= 4) { "Curve payload truncated" }
+        val limit = bytes.size - 2
+        val expectedCrc = readU16(bytes, limit)
+        val actualCrc = crc16(bytes, limit)
+        require(expectedCrc == actualCrc) { "Curve payload checksum mismatch" }
+
+        val version = bytes[0].toInt() and 0xFF
+        if (version > MAX_SUPPORTED_VERSION) {
+            throw UnsupportedCurveShareVersionException(foundVersion = version, maxSupportedVersion = MAX_SUPPORTED_VERSION)
+        }
+        return when (version) {
+            VERSION_V1 -> DecodedCurveShare.SingleCurve(decodeV1Body(bytes, 0, limit))
+            VERSION_V2 -> DecodedCurveShare.Sequence(decodeV2Body(bytes, 0, limit))
+            else -> throw IllegalArgumentException("Unsupported curve share version: $version")
+        }
+    }
+
+    /**
+     * Extract payload from a supported OpenHOYI curve share URL or deep link, or return null if [raw] is not a link.
+     * Supports:
+     * - https://boolean93.github.io/openhoyi/curve/#<payload>
+     * - https://boolean93.github.io/openhoyi/curve#<payload>
+     * - openhoyi://curve#<payload>
+     * - openhoyi://curve?d=<payload>
+     */
+    fun extractPayloadFromLink(raw: String): String? {
+        val text = raw.trim()
+        if (text.isEmpty() || text.length > MAX_PAYLOAD_CHARS + 128) return null
+        val uri = runCatching { URI(text) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val host = uri.host?.lowercase()
+        val path = uri.path.orEmpty()
+        val matchesTarget = when (scheme) {
+            "openhoyi" -> host == "curve" && (path.isEmpty() || path == "/")
+            "https" -> host == "boolean93.github.io" &&
+                (path == "/openhoyi/curve" || path == "/openhoyi/curve/" || path == "/openhoyi/curve/index.html")
+            else -> false
+        }
+        if (!matchesTarget) return null
+        val fragment = uri.rawFragment?.takeIf { it.isNotBlank() }
+        if (fragment != null) return fragment.removePrefix("c=").removePrefix("d=").trim()
+        val query = uri.rawQuery ?: return null
+        return query.split('&')
+            .mapNotNull { part ->
+                val idx = part.indexOf('=')
+                if (idx <= 0) null else part.substring(0, idx) to part.substring(idx + 1)
+            }
+            .firstOrNull { (key, _) -> key == "d" || key == "c" }
+            ?.second
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Single-curve import decoder (retained for backward compatibility with single-curve callers/tests). */
+    fun decodeImportInput(raw: String): CustomCurveDocument = when (val share = decodeAnyImportInput(raw)) {
+        is DecodedCurveShare.SingleCurve -> share.document
+        is DecodedCurveShare.Sequence -> throw IllegalArgumentException("Expected single curve input, got sequence")
+    }
+
+    /** Unified import decoder: accepts v1/v2 share links, deep links, single-curve JSON, or sequence JSON. */
+    fun decodeAnyImportInput(raw: String): DecodedCurveShare {
+        val trimmed = raw.trim()
+        require(trimmed.isNotEmpty()) { "Empty curve input" }
+        val linkPayload = extractPayloadFromLink(trimmed)
+        if (linkPayload != null) return decodeSharePayload(linkPayload)
+        val single = runCatching { CustomCurveDocument.decode(trimmed) }.getOrNull()
+        if (single != null) return DecodedCurveShare.SingleCurve(single)
+        return DecodedCurveShare.Sequence(CurveSequenceDocument.decode(trimmed))
+    }
+
+    private fun encodeV1Body(document: CustomCurveDocument, includeUuid: Boolean): ByteArray {
+        document.validate()
+        val nameBytes = document.name.toByteArray(Charsets.UTF_8)
+        require(nameBytes.isNotEmpty() && nameBytes.size <= MAX_NAME_BYTES) { "Curve name UTF-8 size out of range" }
+        val schema = when {
+            document.configuration != null -> 3
+            document.totalWaterLimitMl != null -> 2
+            else -> 1
+        }
+        val modeBits = when (document.controlMode) {
+            CustomCurveDocument.ControlMode.PRESSURE -> 0
+            CustomCurveDocument.ControlMode.FLOW -> 1
+            CustomCurveDocument.ControlMode.FLOW_RAW -> 2
+        }
+        val hasLimit = document.totalWaterLimitMl != null
+        val flags1 = (schema and 0x03) or
+            ((modeBits and 0x03) shl 2) or
+            (((document.stages.size - 1) and 0x03) shl 4) or
+            (if (hasLimit) 0x40 else 0) or
+            (if (includeUuid) 0x80 else 0)
+
+        val out = ByteArrayOutputStream(64 + nameBytes.size)
+        out.write(VERSION_V1)
+        out.write(flags1)
+        if (includeUuid) {
+            val uuid = UUID.fromString(document.id.removePrefix("draft-"))
+            writeLong(out, uuid.mostSignificantBits)
+            writeLong(out, uuid.leastSignificantBits)
+        }
+        out.write(document.temperatureC and 0xFF)
+        writeU16(out, document.targetHundredthsGram)
+        document.totalWaterLimitMl?.let { writeU16(out, it) }
+
+        val config = document.configuration
+        if (config != null) {
+            val configFlags = (if (config.pressureLogic) 0x01 else 0) or
+                (if (config.variableFlowLogic) 0x02 else 0) or
+                (if (config.firstSegmentFlowMode) 0x04 else 0)
+            out.write(configFlags)
+            out.write(config.preinfusionSeconds and 0xFF)
+            out.write(config.firstDurationSeconds and 0xFF)
+            writeU16(out, config.compensationHundredthsGram and 0xFFFF)
+        }
+
+        val stagesToWrite = if (schema == 3) document.allStages else document.stages
+        stagesToWrite.forEach { stage ->
+            out.write(stage.target and 0xFF)
+            writeU16(out, stage.waterTenthsMl)
+        }
+
+        writeU16(out, nameBytes.size)
+        out.write(nameBytes)
+        return out.toByteArray()
+    }
+
+    private fun decodeV1Body(bytes: ByteArray, start: Int, end: Int): CustomCurveDocument {
+        val bodyLen = end - start
+        require(bodyLen >= 10) { "Curve payload truncated" }
+        var offset = start
+        fun need(count: Int) { require(offset + count <= end) { "Curve payload truncated" } }
+        fun nextU8(): Int { need(1); return bytes[offset++].toInt() and 0xFF }
+        fun nextU16(): Int { need(2); val value = readU16(bytes, offset); offset += 2; return value }
+        fun nextI16(): Int = nextU16().toShort().toInt()
+        fun nextLong(): Long {
+            need(8)
+            var result = 0L
+            repeat(8) { result = (result shl 8) or (bytes[offset++].toLong() and 0xFFL) }
+            return result
+        }
+
+        val version = nextU8()
+        require(version == VERSION_V1) { "Invalid v1 curve version: $version" }
+        val flags1 = nextU8()
+        val schema = flags1 and 0x03
+        require(schema in 1..3) { "Unsupported curve schema: $schema" }
+        val mode = when ((flags1 ushr 2) and 0x03) {
+            0 -> CustomCurveDocument.ControlMode.PRESSURE
+            1 -> CustomCurveDocument.ControlMode.FLOW
+            2 -> CustomCurveDocument.ControlMode.FLOW_RAW
+            else -> throw IllegalArgumentException("Unsupported control mode")
+        }
+        val stageCount = ((flags1 ushr 4) and 0x03) + 1
+        val hasLimit = (flags1 and 0x40) != 0
+        val hasUuid = (flags1 and 0x80) != 0
+
+        val id = if (hasUuid) {
+            "draft-${UUID(nextLong(), nextLong())}"
+        } else {
+            val prefix = "openhoyi-share-v1:".toByteArray(Charsets.UTF_8)
+            val seed = ByteArray(prefix.size + bodyLen)
+            prefix.copyInto(seed, 0)
+            bytes.copyInto(seed, prefix.size, start, end)
+            "draft-${UUID.nameUUIDFromBytes(seed)}"
+        }
+
+        val temperatureC = nextU8()
+        val targetHundredthsGram = nextU16()
+        val totalWaterLimitMl = if (hasLimit) nextU16() else null
+        require(!(schema == 1 && hasLimit)) { "Schema 1 cannot carry totalWaterLimitMl" }
+        require(!(schema == 2 && !hasLimit)) { "Schema 2 requires totalWaterLimitMl" }
+
+        val configHeader = if (schema == 3) {
+            val configFlags = nextU8()
+            require((configFlags and 0xF8) == 0) { "Unknown configuration flag bits" }
+            val preinfusion = nextU8()
+            val firstDuration = nextU8()
+            val compensation = nextI16()
+            ConfigHeader(
+                pressureLogic = (configFlags and 0x01) != 0,
+                variableFlowLogic = (configFlags and 0x02) != 0,
+                firstSegmentFlowMode = (configFlags and 0x04) != 0,
+                preinfusionSeconds = preinfusion,
+                firstDurationSeconds = firstDuration,
+                compensationHundredthsGram = compensation,
+            )
+        } else null
+
+        val stageTotal = if (schema == 3) 4 else stageCount
+        val rawStages = List(stageTotal) {
+            val target = nextU8()
+            val water = nextU16()
+            CustomCurveDocument.Stage(target, water)
+        }
+        val activeStages = rawStages.take(stageCount)
+        val configuration = configHeader?.let { header ->
+            CustomCurveDocument.Configuration(
+                pressureLogic = header.pressureLogic,
+                variableFlowLogic = header.variableFlowLogic,
+                firstSegmentFlowMode = header.firstSegmentFlowMode,
+                preinfusionSeconds = header.preinfusionSeconds,
+                firstDurationSeconds = header.firstDurationSeconds,
+                compensationHundredthsGram = header.compensationHundredthsGram,
+                inactiveStages = rawStages.drop(stageCount),
+            )
+        }
+
+        val nameLen = nextU16()
+        require(nameLen in 1..MAX_NAME_BYTES) { "Invalid curve name length" }
+        need(nameLen)
+        val name = decodeUtf8(bytes, offset, nameLen)
+        offset += nameLen
+        require(offset == end) { "Unexpected trailing bytes in curve payload" }
+
+        return CustomCurveDocument(
+            id = id,
+            name = name,
+            temperatureC = temperatureC,
+            targetHundredthsGram = targetHundredthsGram,
+            controlMode = mode,
+            stages = activeStages,
+            totalWaterLimitMl = totalWaterLimitMl,
+            configuration = configuration,
+        ).also { it.validate() }
+    }
+
+    private fun decodeV2Body(bytes: ByteArray, start: Int, end: Int): CurveSequenceDocument {
+        val bodyLen = end - start
+        require(bodyLen >= 10) { "Sequence payload truncated" }
+        var offset = start
+        fun need(count: Int) { require(offset + count <= end) { "Sequence payload truncated" } }
+        fun nextU8(): Int { need(1); return bytes[offset++].toInt() and 0xFF }
+        fun nextU16(): Int { need(2); val value = readU16(bytes, offset); offset += 2; return value }
+
+        val version = nextU8()
+        require(version == VERSION_V2) { "Invalid v2 sequence version: $version" }
+        val seqFlags = nextU8()
+        require((seqFlags and 0xFE) == 0) { "Unknown sequence flag bits" }
+        val mode = if ((seqFlags and 0x01) == 0) CurveSequenceDocument.Mode.AUTO_POUR else CurveSequenceDocument.Mode.CUSTOM_GROUP
+        val targetHundredthsGram = nextU16()
+        val nameLen = nextU16()
+        require(nameLen in 1..MAX_NAME_BYTES) { "Invalid sequence name length" }
+        need(nameLen)
+        val name = decodeUtf8(bytes, offset, nameLen)
+        offset += nameLen
+
+        val prefix = "openhoyi-share-v2:".toByteArray(Charsets.UTF_8)
+        val seed = ByteArray(prefix.size + bodyLen)
+        prefix.copyInto(seed, 0)
+        bytes.copyInto(seed, prefix.size, start, end)
+        val id = "seq-${UUID.nameUUIDFromBytes(seed)}"
+
+        val doc = when (mode) {
+            CurveSequenceDocument.Mode.AUTO_POUR -> {
+                val apFlags = nextU8()
+                require((apFlags and 0xF8) == 0) { "Unknown auto-pour flag bits" }
+                val pours = nextU8()
+                val waterPerPourMl = nextU8()
+                val firstPourMl = if ((apFlags and 0x01) != 0) nextU8() else null
+                val flowTenths = nextU8()
+                val cycleEvery = nextU8()
+                val firstCycle = if ((apFlags and 0x02) != 0) nextU8() else null
+                val startTemp = nextU8()
+                val laterTemp = if ((apFlags and 0x04) != 0) nextU8() else null
+                val changeAtPour = nextU8()
+                val doseTenths = nextU16()
+                CurveSequenceDocument(
+                    id = id,
+                    name = name,
+                    targetHundredthsGram = targetHundredthsGram,
+                    mode = CurveSequenceDocument.Mode.AUTO_POUR,
+                    autoPour = CurveSequenceDocument.AutoPourConfig(
+                        pours = pours,
+                        waterPerPourMl = waterPerPourMl,
+                        firstPourMl = firstPourMl,
+                        flowTenthsMlPerSecond = flowTenths,
+                        cycleEverySeconds = cycleEvery,
+                        firstCycleSeconds = firstCycle,
+                        startTemperatureC = startTemp,
+                        laterTemperatureC = laterTemp,
+                        changeAtPour = changeAtPour,
+                        doseTenthsGram = doseTenths,
+                    ),
+                )
+            }
+            CurveSequenceDocument.Mode.CUSTOM_GROUP -> {
+                val groupRepeatCount = nextU8()
+                val stepCount = nextU8()
+                require(stepCount in 1..CurveSequenceDocument.MAX_GROUP_STEPS) { "Sequence step count out of range" }
+                val steps = List(stepCount) {
+                    val repeatCount = nextU8()
+                    val restAfter = nextU8()
+                    val stepNameLen = nextU16()
+                    require(stepNameLen in 1..MAX_NAME_BYTES) { "Invalid step name length" }
+                    need(stepNameLen)
+                    val stepName = decodeUtf8(bytes, offset, stepNameLen)
+                    offset += stepNameLen
+                    val curveBodyLen = nextU16()
+                    require(curveBodyLen >= 10) { "Invalid embedded curve length" }
+                    need(curveBodyLen)
+                    val curve = decodeV1Body(bytes, offset, offset + curveBodyLen)
+                    offset += curveBodyLen
+                    CurveSequenceDocument.GroupStep(
+                        sourceCurveId = null,
+                        stepName = stepName,
+                        curve = curve,
+                        repeatCount = repeatCount,
+                        restAfterSeconds = restAfter,
+                    )
+                }
+                CurveSequenceDocument(
+                    id = id,
+                    name = name,
+                    targetHundredthsGram = targetHundredthsGram,
+                    mode = CurveSequenceDocument.Mode.CUSTOM_GROUP,
+                    customGroup = CurveSequenceDocument.CustomGroupConfig(
+                        steps = steps,
+                        groupRepeatCount = groupRepeatCount,
+                    ),
+                )
+            }
+        }
+        require(offset == end) { "Unexpected trailing bytes in sequence payload" }
+        return doc.also { it.validate() }
+    }
+
+    private fun finalizeFrame(body: ByteArray): String {
+        val frame = ByteArray(body.size + 2)
+        body.copyInto(frame, 0)
+        val crc = crc16(body, body.size)
+        frame[body.size] = ((crc ushr 8) and 0xFF).toByte()
+        frame[body.size + 1] = (crc and 0xFF).toByte()
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(frame)
+        require(encoded.length <= MAX_PAYLOAD_CHARS) { "Encoded share payload exceeds QR limit" }
+        return encoded
+    }
+
+    private fun decodeUtf8(bytes: ByteArray, offset: Int, length: Int): String = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes, offset, length))
+        .toString()
+
+    private data class ConfigHeader(
+        val pressureLogic: Boolean,
+        val variableFlowLogic: Boolean,
+        val firstSegmentFlowMode: Boolean,
+        val preinfusionSeconds: Int,
+        val firstDurationSeconds: Int,
+        val compensationHundredthsGram: Int,
+    )
+
+    private fun writeU16(out: ByteArrayOutputStream, value: Int) {
+        out.write((value ushr 8) and 0xFF)
+        out.write(value and 0xFF)
+    }
+
+    private fun writeLong(out: ByteArrayOutputStream, value: Long) {
+        for (shift in 56 downTo 0 step 8) out.write(((value ushr shift) and 0xFFL).toInt())
+    }
+
+    private fun readU16(bytes: ByteArray, offset: Int): Int =
+        ((bytes[offset].toInt() and 0xFF) shl 8) or (bytes[offset + 1].toInt() and 0xFF)
+
+    internal fun crc16(bytes: ByteArray, length: Int): Int {
+        var crc = 0xFFFF
+        for (index in 0 until length) {
+            crc = crc xor ((bytes[index].toInt() and 0xFF) shl 8)
+            repeat(8) {
+                crc = if ((crc and 0x8000) != 0) ((crc shl 1) xor 0x1021) and 0xFFFF
+                else (crc shl 1) and 0xFFFF
+            }
+        }
+        return crc
+    }
+}

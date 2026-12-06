@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 import urllib.error
 
+from develop_release_store import ApiError
 import release_update_index as updater
 
 SHA, CERT = "a" * 40, "b" * 64
@@ -225,6 +226,54 @@ class UpdateIndexTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     updater.verify_public(updater.INDEX_URL, path, attempts=1)
 
+    def test_wait_for_artifact_retries_lag_and_transient_errors(self):
+        class ArtifactAPI:
+            def __init__(self, responses):
+                self.responses = list(responses)
+                self.calls = []
+
+            def pages(self, path, key=None):
+                self.calls.append((path, key))
+                item = self.responses.pop(0)
+                if isinstance(item, Exception):
+                    raise item
+                return item
+
+        expected = {"id": 15701417438, "name": "github-pages", "expired": False}
+        api = ArtifactAPI([[], ApiError(503, method="GET"), RuntimeError("timeout"), [expected]])
+        with patch.object(updater.time, "sleep") as sleep:
+            found = updater.wait_for_artifact(api, 47070825255, 15701417438, attempts=4, delay=5, initial_delay=3)
+        self.assertEqual(found, expected)
+        self.assertEqual(api.calls, [("actions/runs/47070825255/artifacts?name=github-pages", "artifacts")] * 4)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [3, 5, 5, 5])
+
+    def test_wait_for_artifact_rejects_auth_duplicate_timeout_and_bad_args(self):
+        class ArtifactAPI:
+            def __init__(self, responses):
+                self.responses = list(responses)
+
+            def pages(self, path, key=None):
+                item = self.responses.pop(0)
+                if isinstance(item, Exception):
+                    raise item
+                return item
+
+        with patch.object(updater.time, "sleep"):
+            with self.assertRaises(ApiError):
+                updater.wait_for_artifact(ArtifactAPI([ApiError(403, method="GET")]), 1, 2, attempts=3, initial_delay=0)
+            dup = [{"id": 2, "name": "github-pages", "expired": False},
+                   {"id": 3, "name": "github-pages", "expired": False}]
+            with self.assertRaisesRegex(ValueError, "Multiple"):
+                updater.wait_for_artifact(ArtifactAPI([dup]), 1, 2, attempts=3, initial_delay=0)
+            with self.assertRaisesRegex(ValueError, "not visible"):
+                updater.wait_for_artifact(ArtifactAPI([[], [{"id": 2, "name": "github-pages", "expired": True}]]),
+                                          1, 2, attempts=2, initial_delay=0)
+            for args in ((0, 2), (1, 0), (1, None)):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    updater.wait_for_artifact(ArtifactAPI([]), *args, initial_delay=0)
+            with self.assertRaises(ValueError):
+                updater.wait_for_artifact(ArtifactAPI([]), 1, 2, artifact_name="other", initial_delay=0)
+
     def test_workflow_unprivileged_pr_and_current_develop_only(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/product-pages.yml").read_text()
         self.assertIn("workflows: [Develop APK prerelease]", workflow)
@@ -232,10 +281,15 @@ class UpdateIndexTests(unittest.TestCase):
         self.assertNotIn("conclusion == 'success'", workflow)
         self.assertNotIn("actions/download-artifact", workflow)
         self.assertIn("path: site", workflow)
+        self.assertIn("python3 scripts/release_update_index.py wait-artifact", workflow)
         self.assertIn("python3 scripts/release_update_index.py verify-public", workflow)
+        self.assertLess(workflow.index("upload-pages-artifact@v5"), workflow.index("wait-artifact"))
+        self.assertLess(workflow.index("wait-artifact"), workflow.index("deploy-pages@v5"))
+        self.assertNotIn("continue-on-error", workflow)
         validate = workflow.split("  validate:", 1)[1].split("  deploy:", 1)[0]
         self.assertNotIn("pages: write", validate)
         self.assertNotIn("id-token: write", validate)
+        self.assertNotIn("actions: read", validate)
 
 
 if __name__ == "__main__":

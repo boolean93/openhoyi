@@ -113,6 +113,13 @@ jobs:
             ${{ runner.temp }}/develop-dist/${{ matrix.code }}/OpenHOYI-curve-import-prompt.zh-CN.txt
           if-no-files-found: error
           retention-days: 14
+      - name: Archive private R8 mapping for retrace
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: develop-mapping-${{ github.run_attempt }}-${{ matrix.code }}
+          path: source/mobile/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: warn
+          retention-days: 90
 
   publish:
     needs: [plan, build]

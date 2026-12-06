@@ -46,4 +46,32 @@ class CupFlowProjectionTest {
         assertFalse(CurveUseEvidence.matches(frame.copy(statusBits = 64 or 32)))
         assertFalse(CurveUseEvidence.matches(frame.copy(statusBits = 0)))
     }
+    @Test fun smallScaleJitterDuringDrawdownStaysContinuousAtZeroInsteadOfBreaking() {
+        val points = listOf(
+            point(0, 4500),
+            point(400, 4520),
+            point(800, 4510),  // -0.10 g scale jitter
+            point(1200, 4500), // -0.10 g slight drift
+            point(1600, 4510), // +0.10 g rebound
+            point(2000, 4500), // -0.10 g jitter
+            point(2400, 4530), // slow drip resumes
+        )
+        val flow = CupFlowProjection.values(points)
+        assertNull(flow.first())
+        flow.drop(1).forEach { value ->
+            assertNotNull("Expected continuous non-null flow across small scale jitter", value)
+            assertTrue("Expected non-negative clamped flow, got $value", value!! >= 0f)
+        }
+        assertEquals(0f, flow[3]!!, .001f)
+        assertTrue(flow.last()!! > 0f)
+    }
+    @Test fun realTareAndGradualCupLiftStillBreakFlowEstimate() {
+        // Tare near zero from > 0.80 g
+        assertNull(CupFlowProjection.values(listOf(point(0, 90), point(500, 0))).last())
+        // Single-step >= 1.00 g drop
+        assertNull(CupFlowProjection.values(listOf(point(0, 4520), point(500, 4420))).last())
+        // Multi-step cumulative >= 1.00 g cup lift within the 1s window
+        val lift = CupFlowProjection.values(listOf(point(0, 4520), point(400, 4460), point(800, 4400)))
+        assertNull(lift.last())
+    }
 }

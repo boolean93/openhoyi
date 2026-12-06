@@ -107,7 +107,7 @@ internal class ManualLiveNavigationChecks(private val test: Instrumentation) {
                 } else {
                     gate.ended()
                     val now = MobileMonotonicClock.elapsedRealtime()
-                    requireNotNull(series).begin(name, now - 450, "manual")
+                    requireNotNull(series).begin(name, now - 450, "manual", passive = true)
                     series.machine(frame(1), now - 450, null, null)
                     series.machine(frame(2), now, null, null)
                     gate.started(name)
@@ -204,11 +204,18 @@ internal class ManualLiveNavigationChecks(private val test: Instrumentation) {
                 modal.dismiss()
             }
             await("modal closed while same cup remains active") { foregroundPage() === existingExtraction }
+            if (clock != null) {
+                test.runOnMainSync { main.onBackPressedDispatcher.onBackPressed() }
+                SystemClock.sleep(150)
+                test.runOnMainSync { check(foregroundPage() === existingExtraction && main.extractionNavigationLocked) }
+                flushEnd()
+                await("navigation unlocks once passive cup ends") { !main.extractionNavigationLocked }
+            }
             test.runOnMainSync { main.onBackPressedDispatcher.onBackPressed() }
             await("Back restores retained history") { foregroundPage()===history }
             SystemClock.sleep(250)
             test.runOnMainSync { check(foregroundPage()===history && noOldPopup()) }
-            flushEnd()
+            if (clock == null) flushEnd()
 
             if (includeDraftEditors) {
                 fun preservedBelowLive(owner: ThemedActivity, verifyDraft: () -> Unit) {

@@ -7,10 +7,14 @@ import android.bluetooth.BluetoothManager
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.ServiceConnection
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.WindowInsets
 import android.widget.FrameLayout
@@ -19,9 +23,11 @@ import android.widget.Toast
 import android.content.SharedPreferences
 import android.app.AlertDialog
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.CoffeeSessionFailure
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
 
@@ -78,9 +84,20 @@ class MainActivity : ThemedActivity() {
         override fun run() {
             shortcutStart?.allows()
             if (::shellStatus.isInitialized) shellStatus.present(service)
+            coffeeWizard?.render(service)
             scheduleManualExtraction()
+            syncExtractionNavigationLock()
             if (foreground) handler.postDelayed(this, 250)
         }
+    }
+    private var coffeeWizard: CoffeeConnectionWizardDialog? = null
+    private var blePermissionRequestedOnce = false
+    private val wizardPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        blePermissionRequestedOnce = true
+        coffeeWizard?.resumeAfterSystemAction()
+    }
+    private val wizardBluetooth = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        coffeeWizard?.resumeAfterSystemAction()
     }
     private var shortcutStart: ShortcutStartPermit? = null
     private val shortcutPreferences by lazy { ShortcutStartPreferences(this) }
@@ -139,6 +156,34 @@ class MainActivity : ThemedActivity() {
         shortcutStart?.allows()
         subscribers.toList().forEach { it(service) }
         if (::shellStatus.isInitialized) shellStatus.present(service)
+        coffeeWizard?.render(service)
+        syncExtractionNavigationLock()
+    }
+
+    internal val extractionNavigationLocked: Boolean
+        get() {
+            val owner = service ?: return false
+            return ExtractionNavigationLock.isLocked(
+                shotState = owner.shotState,
+                manualShotActive = owner.manualShotActive,
+                scalePreflight = owner.scalePreflight,
+            )
+        }
+
+    internal fun syncExtractionNavigationLock() {
+        val locked = extractionNavigationLocked
+        if (locked && !extractionVisible && foreground && !isFinishing &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+            !supportFragmentManager.isStateSaved &&
+            service?.manualShotActive != true
+        ) {
+            extractionVisible = true
+            libraryPreview = null
+            showCurrent()
+        }
+        if (::frame.isInitialized) {
+            frame.navigation.setNavigationLocked(locked && extractionVisible)
+        }
     }
 
     internal override val extractionPageHost: ExtractionPageHost = object : ExtractionPageHost {
@@ -191,7 +236,7 @@ class MainActivity : ThemedActivity() {
         val entry = manualEntryId
         val entryOutcome = entry?.let(manualGate::terminalFor)?.outcome
         if (manualEntryUntouched && entry != null && extractionVisible && entry != manualGate.activeId &&
-            entryOutcome == null && service?.chartCurveId == "manual") {
+            entryOutcome == null && service?.chartIsPassive == true) {
             restoreManualEntryOrigin()
             return
         }
@@ -248,6 +293,82 @@ class MainActivity : ThemedActivity() {
         if (manualEntryId != null) manualEntryUntouched = false
         if(foreground)service?.requestCoffeeRecoverySoon()
     }
+    internal fun hasRememberedCoffee(): Boolean = !BuildConfig.MOCK_MODE &&
+        getSharedPreferences("devices", MODE_PRIVATE).getString("coffee", null)
+            ?.takeIf(BluetoothAdapter::checkBluetoothAddress) != null
+
+    internal fun coffeeConnectionPrereq(): CoffeeConnectionGuidance.Prereq {
+        val adapter = runCatching { getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull()
+        val requiresLocation = Build.VERSION.SDK_INT < 31
+        val locationEnabled = if (!requiresLocation) true else runCatching {
+            val manager = getSystemService(LocationManager::class.java)
+            if (Build.VERSION.SDK_INT >= 28) manager.isLocationEnabled
+            else manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }.getOrDefault(false)
+        val bluetoothEnabled = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
+        return CoffeeConnectionGuidance.prereq(
+            mockMode = BuildConfig.MOCK_MODE,
+            bluetoothSupported = adapter != null,
+            missingPermissions = missingBle().isNotEmpty(),
+            requiresLocationService = requiresLocation,
+            locationEnabled = locationEnabled,
+            bluetoothEnabled = bluetoothEnabled,
+        )
+    }
+
+    internal fun blePermissionsPermanentlyDenied(): Boolean {
+        val missing = missingBle()
+        if (missing.isEmpty() || !blePermissionRequestedOnce) return false
+        return missing.none { shouldShowRequestPermissionRationale(it) }
+    }
+
+    internal fun requestBlePermissionsForWizard() {
+        val missing = missingBle()
+        if (missing.isEmpty()) { coffeeWizard?.resumeAfterSystemAction(); return }
+        blePermissionRequestedOnce = true
+        wizardPermissions.launch(missing.toTypedArray())
+    }
+
+    internal fun requestEnableBluetoothForWizard() {
+        runCatching { wizardBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+            .onFailure { Toast.makeText(this, getString(R.string.coffee_guide_bluetooth_required), Toast.LENGTH_LONG).show() }
+    }
+
+    internal fun openAppPermissionSettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null)))
+        }
+    }
+
+    internal fun openLocationSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+    }
+
+    internal fun openCoffeeConnectionHelp() {
+        trackDialog(CoffeeConnectionHelpDialog.show(this))
+    }
+
+    internal fun openCoffeeConnectionWizard(
+        initialPasswordAddress: String? = null,
+        initialDeviceName: String? = null,
+        startInAuthFailure: Boolean = false,
+    ) {
+        if (isFinishing || isDestroyed || (extractionVisible && extractionNavigationLocked)) return
+        coffeeWizard?.dismiss()
+        coffeeWizard = CoffeeConnectionWizardDialog(
+            host = this,
+            initialPasswordAddress = initialPasswordAddress,
+            initialDeviceName = initialDeviceName,
+            startInAuthFailure = startInAuthFailure,
+        ).also { it.show() }
+    }
+
+    internal fun onCoffeeWizardDismissed(instance: CoffeeConnectionWizardDialog) {
+        if (coffeeWizard === instance) coffeeWizard = null
+    }
+
     internal fun reconnectCoffee() = reconnectCoffee(afterSleep = false)
     private fun reconnectAfterSleep() {
         // Recheck on click: a stale rendered button must not interrupt a newer operation.
@@ -255,17 +376,29 @@ class MainActivity : ThemedActivity() {
         reconnectCoffee(afterSleep = true)
     }
     private fun reconnectCoffee(afterSleep: Boolean) {
+        val snapshot = service?.snapshot
+        if (!afterSleep && snapshot?.coffeeState == DeviceState.FAILED &&
+            snapshot.coffeeFailure == CoffeeSessionFailure.AUTH) {
+            val targetAddress = service?.lastAttemptedCoffeeAddress
+                ?: getSharedPreferences("devices", MODE_PRIVATE).getString("coffee", null)
+                    ?.takeIf(BluetoothAdapter::checkBluetoothAddress)
+            openCoffeeConnectionWizard(
+                initialPasswordAddress = targetAddress,
+                startInAuthFailure = true,
+            )
+            return
+        }
         val address=getSharedPreferences("devices",MODE_PRIVATE).getString("coffee",null)
             ?.takeIf(BluetoothAdapter::checkBluetoothAddress)
-        if(address==null){openSettingsSection("devices");return}
+        if(address==null){openCoffeeConnectionWizard();return}
         if(missingBle().isNotEmpty()){
-            openSettingsSection("devices")
-            Toast.makeText(this,getString(R.string.coffee_connection_permission_hint),Toast.LENGTH_LONG).show();return
+            openCoffeeConnectionWizard()
+            return
         }
         val bluetoothReady=runCatching {getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled==true}.getOrDefault(false)
         if(!bluetoothReady){
-            openSettingsSection("devices")
-            Toast.makeText(this,getString(R.string.coffee_connection_bluetooth_hint),Toast.LENGTH_LONG).show();return
+            openCoffeeConnectionWizard()
+            return
         }
         val owner=service
         if(owner==null || !owner.running){
@@ -302,6 +435,7 @@ class MainActivity : ThemedActivity() {
         shellStatus.present(service)
     }
     private fun openScale() {
+        if (extractionVisible && extractionNavigationLocked) return
         if (service?.snapshot?.scaleState == DeviceState.READY) select(TaskDestination.SCALE)
         else startActivity(Intent(this, ScaleConnectionActivity::class.java))
     }
@@ -523,6 +657,7 @@ class MainActivity : ThemedActivity() {
         if(service==null) { if(!startRememberedScaleService())bindExisting() }
         foreground = true
         handler.post(shellRefresh)
+        coffeeWizard?.resumeAfterSystemAction()
     }
     override fun onPause() {
         if(BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)clearManualBleActions()
@@ -536,6 +671,8 @@ class MainActivity : ThemedActivity() {
     }
 
     override fun onDestroy() {
+        coffeeWizard?.dismiss()
+        coffeeWizard = null
         revokeShortcutStart()
         shortcutPreferenceFiles.forEach { it.unregisterOnSharedPreferenceChangeListener(shortcutPreferenceListener) }
         stopShortcutPreferenceObserver?.invoke(); stopShortcutPreferenceObserver = null
@@ -557,16 +694,19 @@ class MainActivity : ThemedActivity() {
     private var settingsOrigin:TaskDestination?=null
     private var scaleSettingsReturn = false
     internal fun openSettingsSection(key: String) {
+        if (extractionVisible && extractionNavigationLocked) return
         val origin=destination.takeIf {it!=TaskDestination.SETTINGS}
         select(TaskDestination.SETTINGS)
         if(origin!=null)settingsOrigin=origin
         (supportFragmentManager.primaryNavigationFragment as? AppSettingsFragment)?.openSection(key)
     }
     internal fun openScaleFromSettings() {
+        if (extractionVisible && extractionNavigationLocked) return
         select(TaskDestination.SCALE)
         scaleSettingsReturn = true
     }
     internal fun select(next: TaskDestination) {
+        if (extractionVisible && extractionNavigationLocked) return
         if (aiCurveReturnToChat && next != TaskDestination.CURVES) {
             aiCurveReturnToChat = false
             // Let the origin close itself and route to the ordinary shell. CLEAR_TOP here
@@ -630,7 +770,9 @@ class MainActivity : ThemedActivity() {
         // Loading history migrates positively observed uses into the permanent ledger first.
         val history = runCatching { app.history }.getOrNull() ?: return null
         val ledger = app.curveUsageResult.getOrNull() ?: return null
-        val recent = history.entries.firstOrNull { it.curveId != "manual" && it.observedRunning }
+        val recent = history.entries.firstOrNull {
+            !ShotHistory.isPassiveCurveId(it.curveId) && it.slot != ShotHistory.RIGHT_LEVER_SLOT && it.observedRunning
+        }
             ?.let { CurveUsage(it.id, it.curveId, it.startedAtMs) }
         return HomeLastCurve.Reference(ledger.latest(), recent)
     }
@@ -681,7 +823,7 @@ class MainActivity : ThemedActivity() {
         return LiveShortcutSession(owner, device, liveServiceRevision, livePresetRevision, liveShortcutLibraryRevision())
     }
 
-    private fun liveShortcutLibraryRevision() = (application as MobileApplication).customCurvesResult.getOrNull()?.revision
+    private fun liveShortcutLibraryRevision() = (application as MobileApplication).libraryRevision
 
     private fun matchesLiveShortcutSession(session: LiveShortcutSession<MobileService>): Boolean =
         session.matches(service, service?.shortcutDeviceIdentity, liveServiceRevision, livePresetRevision, liveShortcutLibraryRevision())
@@ -770,7 +912,7 @@ class MainActivity : ThemedActivity() {
         val expected = owner?.let { library.resolve(route.curveId, it.snapshot.scaleState == DeviceState.READY, route.wireSlot) }
         val expectedItem = library.find(route.curveId)
         val app = application as MobileApplication
-        val curveRevision = app.customCurvesResult.getOrNull()?.revision
+        val curveRevision = app.libraryRevision
         val configurationRevision = owner?.shortcutConfigurationRevision
         val settings = owner?.snapshot?.settings
         val device = owner?.shortcutDeviceIdentity
@@ -814,7 +956,7 @@ class MainActivity : ThemedActivity() {
             isLiveShortcutContext(fragment) && service === owner && owner.running &&
                 device != null && owner.shortcutDeviceIdentity == device && owner.snapshot.settings == settings &&
                 owner.shortcutConfigurationRevision == configurationRevision &&
-                app.customCurvesResult.getOrNull()?.revision == curveRevision &&
+                app.libraryRevision == curveRevision &&
                 extractionSlot == route.wireSlot && sourceValid() &&
                 (route.wireSlot != 7 || getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null) == route.curveId) &&
                 library.resolve(route.curveId, owner.snapshot.scaleState == DeviceState.READY, route.wireSlot) == expected &&
@@ -913,6 +1055,7 @@ class MainActivity : ThemedActivity() {
         }
         transaction.setPrimaryNavigationFragment(selected)
         transaction.commitNow()
+        frame.navigation.setNavigationLocked(extractionNavigationLocked && extractionVisible)
         frame.navigation.refreshSelection()
     }
 
@@ -963,6 +1106,7 @@ class MainActivity : ThemedActivity() {
         aiCurveReturnToChat = false
         setIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_EXTRACTION, false)) showExtraction(intent.getIntExtra(PresetSlots.EXTRA_SLOT, 7))
+        else if (extractionVisible && extractionNavigationLocked) return
         else if(!intent.hasExtra("settingsSection")) intent.getStringExtra(EXTRA_INITIAL_DESTINATION)?.let { name ->
             runCatching { TaskDestination.valueOf(name) }.getOrNull()?.let(::select)
         }
@@ -1021,6 +1165,7 @@ class MainActivity : ThemedActivity() {
     }
 
     private fun navigateBack() {
+        if (extractionVisible && extractionNavigationLocked) return
         revokeShortcutStart()
         if (returnToAiCurveChat()) return
         val current = supportFragmentManager.primaryNavigationFragment

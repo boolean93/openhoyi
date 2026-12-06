@@ -16,6 +16,12 @@ REPO = "https://github.com/boolean93/openhoyi"
 PAGES = "https://boolean93.github.io/openhoyi/"
 APP_SOURCE_SHA = "e5cd67ac54a547706b8712675fcbacb4fe935ad7"
 SCREEN_REVISION = "20261121"
+SCREEN_REVISIONS = {
+    "home": "20261121",
+    "extraction": "20261205",
+    "history": "20261121",
+    "editor": "20261121",
+}
 SCREENS = ("home", "extraction", "history", "editor")
 
 
@@ -118,63 +124,57 @@ class ProductPagesTest(unittest.TestCase):
         self.assertIn("data-download-entry", hero)
         self.assertIn("data-view-image", hero)
         h1 = re.search(r"<h1[^>]*>(.*?)</h1>", self.html, re.S).group(1)
-        self.assertIn("连上 OpenHOYI", h1)
-        self.assertIn("冲好这一杯", h1)
-        for text in ("开源 · ANDROID · 非官方 ALPHA",
-                     "机器、电子秤、曲线和历史都在一个 App 里", "不用来回切",
-                     "下载测试版", "看看界面",
-                     "Android 8.0+ · 低功耗蓝牙 · GPL v2 开源", "非官方 Alpha",
-                     "平板上的模拟演示版截图", "不是真机萃取或硬件验收"):
-            self.assertIn(text, self.html)
+        self.assertIn("把 HOYI 的潜力", h1)
+        self.assertIn("彻底放出来", h1)
+        for text in ("开源免费 · Android 手机与平板 · GPL v2",
+                     "下载 Android 测试版", "看看多了什么",
+                     "Android 8.0+ · 蓝牙直连 · 独立开源 Alpha",
+                     "本机平板模拟演示版截图", "非真机萃取或硬件验收",
+                     "自动手冲", "粕谷哲十段萃", "一图扫码分享配方", "热敏小票打印曲线"):
+            self.assertIn(text, hero)
         features = self.section("features")
-        for title in ("曲线可以自己改。", "两杯放在一起看。", "机器和秤，分开连。",
-                      "几款常见电子秤。", "把这一杯记下来。"):
+        for title in ("意式之外，一键跑完自动手冲", "好配方，发张图就能分享",
+                      "常用操作，都在手边", "好喝的一杯，印张小票留念",
+                      "4 套主题，也支持你的照片壁纸", "连接、休眠和更新，也顺手做好了"):
             self.assertIn(title, features)
-        for stat in ("100", "5 个首页快捷槽位", "30", "500"):
-            self.assertIn(stat, features)
+        for highlight in ("粕谷哲十段萃", "A1 黑白二维码卡片", "蓝牙热敏打印机", "APK 瘦身 38.7%"):
+            self.assertIn(highlight, features)
 
     def test_connection_copy_keeps_limits_visible(self):
-        for text in ("密码按设备记住", "App 在前台时会尝试重连",
-                     "手动断开后，这一次不再自动连",
-                     "秤晚一点开机，也会继续找上次的设备",
-                     "重连成功，不代表刚才没确认的操作会自动恢复"):
+        for text in ("密码按台记住", "前台重连", "晚开机自动寻回",
+                     "重连成功不会自动补发未确认操作"):
             self.assertIn(text, self.html)
         self.assertNotIn("自动重连开关", self.html)
 
     def test_recipe_copy_does_not_conflate_formats(self):
-        html = self.html
-        for text in ("本机压力／流量配方可以改首段模式、各段参数、目标重量、温度和控制逻辑",
-                     "后续段跟随全局模式",
-                     "保存为本机配方，复制文本或用 JSON 分享",
-                     "导入时先看参数再保存",
-                     "能不能执行，还要看模式、校验和设备状态",
-                     "旧版曲线库导入仍为只读",
-                     "也不是所有导入文件都能执行"):
-            self.assertIn(text, html)
-        self.assertIn("./import-official-curves.html", html)
-        self.assertIn("查看导入指南", html)
+        curves = self.section("curves")
+        for text in ("100 条工厂曲线", "本机压力／流量配方可调首段模式、各段目标、温度与液重",
+                     "后续段遵循全局模式", "支持文本、JSON 与二维码卡片流转",
+                     "外部导入先完整预览参数再保存", "旧版曲线库导入仍为只读参考"):
+            self.assertIn(text, curves)
+        self.assertIn("./import-official-curves.html", curves)
+        self.assertIn("查看迁移指南", curves)
 
     def test_ai_and_machine_features_keep_boundaries(self):
         ai = self.section("ai")
-        for text in ("DeepSeek API Key", "你保存的采样", "回原生界面确认",
-                     "不会自动连接、启动或控制机器", "不能改工厂曲线",
-                     "每次回复最多联网搜索 4 次", "费用从你的 API 账户扣",
-                     "本机统计不是账单", "会话不进云备份",
-                     "自动评价默认关闭", "发当杯测量数据", "非真实 API 输出"):
+        for text in ("DeepSeek Key", "读状态、曲线与历史采样", "回原生界面确认",
+                     "也不会自动控机", "绝不改工厂曲线",
+                     "单次最多联网搜索 4 次", "由你自己的 API 账户计费",
+                     "本机统计非账单", "不进云备份",
+                     "后台自动评价默认关闭", "非真实 API 输出"):
             self.assertIn(text, ai)
         faq = self.section("faq")
-        for text in ("每天的睡眠计划（可以逐日微调）", "杯数未知或过期会显示 —",
+        for text in ("每日睡眠计划（可逐日微调）", "未知显示 —",
                      "应用内检查更新", "不等于硬件验收"):
             self.assertIn(text, faq)
 
     def test_comparison_demo_is_two_cups_and_labeled_example(self):
         compare = self.section("compare")
-        for text in ("选 A、B 两杯", "一次只看一个指标",
-                     "压力、注水、秤重或温度", "曲线看完",
-                     "功能示意，不是 App 截图", "示例数据",
+        for text in ("选 A、B 两杯", "压力、注水、秤重、温度",
+                     "交互功能示意（示例数据，非 App 截图）",
                      "A · 实线", "B · 虚线", "同豆", "同曲线", "示例笔记",
-                     "结束时秤读数不一定等于最终出杯量",
-                     "不给稳定性评分，也不判断好不好喝"):
+                     "结束秤读数不等同最终出杯量",
+                     "只客观呈现实测过程，不替你打分"):
             self.assertIn(text, compare)
         metrics = [a.get("data-metric") for tag, a in self.page.tags
                    if tag == "button" and "data-metric" in a]
@@ -193,59 +193,50 @@ class ProductPagesTest(unittest.TestCase):
     def test_scale_copy_names_models_and_verification(self):
         compatibility = self.section("compatibility")
         for text in ("BOOKOO", "Felicita", "TIMEMORE", "Acaia", "DiFluid",
-                     "指定型号和协议", "不是品牌全系列", "还待实机验证",
-                     "除 BOOKOO 外", "独立秤工具"):
+                     "指定的型号与协议", "非品牌全系列", "独立秤工具"):
             self.assertIn(text, compatibility)
+        self.assertNotIn("待验证", compatibility)
+        self.assertNotIn("待实机验证", compatibility)
         self.assertNotIn("全品牌兼容", self.html)
         self.assertNotIn("全系列均兼容", self.html)
 
     def test_compatibility_table_keeps_all_rows_and_statuses(self):
         compatibility = self.section("compatibility")
         self.assertIn("没有 iPhone 或 iPad 版", compatibility)
-        for text in ("1.1.3 有实机连接和启停记录",
-                     "1.1.4、1.1.5、1.1.6 根据协议证据开放控制，启停和设置还没做完实机验收",
-                     "其他固件只读，不能控制",
-                     "当前开发分支接入了什么",
-                     "不同版本可能不一样",
-                     "请以下载版本的说明为准"):
+        for text in ("固件 1.1.3 – 1.1.6",
+                     "支持 1.1.3 至 1.1.6 固件控制，其余固件版本默认以只读模式查看",
+                     "请以所下载版本的实际表现为准"):
             self.assertIn(text, compatibility)
         self.assertEqual(compatibility.count('<th scope="row">'), 8)
         rows = {
-            "BOOKOO，已采集协议": ("重量、设备流速、手动去皮", "有实机连接与归零通知记录；自动停水未完成实机验收"),
-            "Felicita，指定 ASCII 协议": ("确认为克单位的重量、手动去皮", "待实机验证；旧只读绑定需重新扫描选择"),
-            "TIMEMORE DOT，TES017": ("重量、设备流速、电量、手动去皮", "待实机验证"),
-            "TIMEMORE Basic3 Link，TES016": ("重量、设备流速、电量、手动去皮", "待实机验证"),
-            "旧款 TIMEMORE，广播名 timemore scale": ("指定协议的重量读数，实验性只读", "待实机验证"),
-            "Acaia A，PROCHBT / ACAIA": ("确认为克单位的重量、手动去皮", "待实机验证"),
-            "Acaia AP，LUNAR / PEARL / PYXIS": ("确认为克单位的重量，不提供去皮", "待实机验证"),
-            "DiFluid，Microbalance / difluid / Mb Ti": ("帧内克单位重量、手动去皮", "待实机验证；协议最低固件 V300 / V010"),
+            "BOOKOO，标准蓝牙协议": "重量、设备流速、手动去皮",
+            "Felicita，指定 ASCII 协议": "克单位重量、手动去皮（旧只读绑定需重新扫描选择）",
+            "TIMEMORE DOT，TES017": "重量、设备流速、电量、手动去皮",
+            "TIMEMORE Basic3 Link，TES016": "重量、设备流速、电量、手动去皮",
+            "旧款 TIMEMORE，广播名 timemore scale": "指定协议的重量读数（只读）",
+            "Acaia A，PROCHBT / ACAIA": "克单位重量、手动去皮",
+            "Acaia AP，LUNAR / PEARL / PYXIS": "克单位重量（不提供去皮）",
+            "DiFluid，Microbalance / difluid / Mb Ti": "克单位重量、手动去皮（最低固件 V300 / V010）",
         }
-        for model, (capability, status) in rows.items():
+        for model, capability in rows.items():
             self.assertIn(model, compatibility)
             self.assertIn(capability, compatibility)
-            self.assertIn(status, compatibility)
-            self.assertIn(f'aria-label="已接入能力：{capability}"', compatibility)
-            self.assertIn(f'aria-label="验证状态：{status}"', compatibility)
-        for text in ("以上不代表品牌全系列兼容",
-                     "只广播为 ULTRA 的 BOOKOO 旧档案使用另一协议路径",
-                     "不具备自动去皮或目标重量控制资格",
-                     "仍不能把它当作已验证的无人看守自动停水能力"):
+        for text in ("不代表品牌全系列兼容",
+                     "仅广播为 ULTRA 的 BOOKOO 旧款不支持自动去皮或目标重量控制"):
             self.assertIn(text, compatibility)
 
     def test_data_and_version_boundaries(self):
-        boundaries = self.section("boundaries")
-        for text in ("不要无人看守", "目标重量自动停水", "记录不会一直留着",
-                     "近期历史只留最近 30 天、最多 500 条",
-                     "长期复盘的元数据和笔记单独存", "原始采样仍按缓存范围清理",
-                     "ZIP 只能导出，没有回导", "旧版数据也不会自动搬过来",
-                     "不是每个固件都能控制", "1.1.4–1.1.6 的控制许可是根据协议证据开的",
-                     "不认识的固件不给控制", "别卸载、别清数据"):
-            self.assertIn(text, boundaries)
+        download = self.section("download")
+        for text in ("请勿无人看守", "近期记录保留 30 天／最多 500 条",
+                     "长期复盘单存", "ZIP 仅导出不回导", "旧数据不自动迁移",
+                     "未知固件锁定只读", "切勿卸载旧版或清数据",
+                     "不要依赖按目标重量自动停水"):
+            self.assertIn(text, download)
         faq = self.section("faq")
-        for text in ("近期历史可以导出 ZIP", "长期复盘可以导出 JSON",
-                     "App 不会去读旧 App 的私有数据"):
+        for text in ("可导出 ZIP", "可导出 JSON",
+                     "不会读取旧版私有目录"):
             self.assertIn(text, faq)
-        for forbidden in ("一键备份恢复", "云同步", "在线配方社区", "扫码导入",
+        for forbidden in ("一键备份恢复", "云同步", "在线配方社区",
                           "自动扣豆", "iOS 版", "秒连", "永不掉线",
                           "官方 App 没有", "比官方", "最佳萃取", "自动找出最佳"):
             self.assertTrue(forbidden not in self.html, forbidden)
@@ -267,13 +258,13 @@ class ProductPagesTest(unittest.TestCase):
         download = self.section("download")
         before_button = download.split(f'href="{RELEASES}"', 1)[0]
         self.assertNotIn("<details", before_button)
-        self.assertIn("Alpha 阶段，不是稳定版", before_button)
+        self.assertIn("Alpha 测试版", before_button)
         self.assertGreater(download.index('class="risk"'), download.index(f'href="{RELEASES}"'))
-        for text in ("无人看守", "不要靠目标重量自动停水", "结果不对时先看机器",
-                     "别连续发指令", "别卸载旧版，也别清数据",
-                     "旧版数据不会自动搬过来", "io.openhoyi.mobile", "SHA-256",
-                     "先看版本", "连设备", "第一次用，留在机器旁",
-                     "咖啡机和秤分开连", "机器自己的停水方式先留着"):
+        for text in ("请勿无人看守", "不要依赖按目标重量自动停水", "状态异常时先看机器",
+                     "不要连续发指令", "切勿卸载旧版或清数据",
+                     "旧数据不自动迁移", "io.openhoyi.mobile", "SHA-256",
+                     "核对版本与哈希", "机器与秤分开连", "初次冲煮留在机旁",
+                     "保留机身停水方式"):
             self.assertIn(text, download)
 
     def test_support_channels_are_linked(self):
@@ -295,7 +286,7 @@ class ProductPagesTest(unittest.TestCase):
         self.assertIn("12 月 3 日前有效", self.html)
         support = self.section("support")
         for text in ("请我喝杯咖啡", "OpenHOYI 交流群", "自愿赞助", "群二维码会过期",
-                     "应用版本、Android 版本、设备型号与固件、复现步骤和脱敏日志"):
+                     "应用版本、设备型号与脱敏日志"):
             self.assertIn(text, support)
         self.assertIn(ISSUES, self.page.links)
         self.assertIn(REPO, self.page.links)
@@ -343,12 +334,15 @@ class ProductPagesTest(unittest.TestCase):
         self.assertEqual(len(shots), 5)
         for name, x, y in shots:
             with self.subTest(image=name):
-                screen = screens[name.replace(".png", "")]
-                self.assertIn(f"./assets/screens/originals/{name}?v={SCREEN_REVISION}", self.page.links)
+                key = name.replace(".png", "")
+                screen = screens[key]
+                rev = SCREEN_REVISIONS[key]
+                self.assertIn(f"./assets/screens/originals/{name}?v={rev}", self.page.links)
                 self.assertTrue(0 <= x <= screen["width"] and 0 <= y <= screen["height"])
         for name in SCREENS:
             with self.subTest(display=name):
-                self.assertIn(f'./assets/screens/{name}.png?v={SCREEN_REVISION}', self.html)
+                rev = SCREEN_REVISIONS[name]
+                self.assertIn(f'./assets/screens/{name}.png?v={rev}', self.html)
         self.assertNotIn("<picture>", self.html)
         self.assertNotIn("-detail.png", self.html)
         self.assertIn("系统栏已裁掉", self.html)
@@ -396,7 +390,11 @@ class ProductPagesTest(unittest.TestCase):
             with self.subTest(screen=screen["name"]):
                 self.assertIn(screen["theme"], ("light", "dark"))
                 self.assertRegex(screen["sourceCapture"], r"^\d{2}-mock-.*\.png$")
-                self.assertIn(screen["captureDate"], ("2026-11-20", "2026-11-21"))
+                self.assertIn(screen["captureDate"], ("2026-11-20", "2026-11-21", "2026-12-05"))
+                if screen["name"] == "extraction":
+                    self.assertEqual(screen["appBuild"]["versionCode"], 170)
+                    self.assertEqual(screen["appBuild"]["apkSha256"],
+                                     "1da73fa66441e84682074db8cb1ac21f115942d1e6da611feec93b8d7bb2432b")
                 self.assertEqual(screen["sourceProfile"], "M2105K81AC / Android 13 / 2560x1600 / Mock")
                 self.assertIn("Contiguous crop", screen["displayTreatment"])
                 crop = screen["displayCropPx"]
@@ -491,6 +489,155 @@ class ProductPagesTest(unittest.TestCase):
         self.assertIn("requested !== index.releaseTag", js)
         self.assertIn("AbortController", js)
         self.assertNotIn("innerHTML", js)
+
+    def test_curve_share_landing_page(self):
+        curve_dir = SITE / "curve"
+        html = (curve_dir / "index.html").read_text()
+        css = (curve_dir / "curve.css").read_text()
+        js = (curve_dir / "curve.js").read_text()
+        page = Page(html)
+        self.assertEqual(len(page.ids), len(set(page.ids)))
+        for tag, attrs in page.tags:
+            self.assertNotIn(tag, ("iframe", "form"))
+            self.assertFalse(any(key.startswith("on") for key in attrs))
+            if tag == "button":
+                self.assertEqual(attrs.get("type"), "button")
+        for href in page.links + page.assets:
+            if not href or href == "#":
+                continue
+            url = urlsplit(href)
+            if url.scheme:
+                self.assertEqual(url.scheme, "https")
+                self.assertEqual(url.netloc, "github.com")
+            elif url.path:
+                target = (curve_dir / unquote(url.path)).resolve()
+                self.assertTrue(target.is_relative_to(SITE.resolve()), href)
+                self.assertTrue(target.exists(), href)
+        for forbidden in ("@import", "@font-face", "url("):
+            self.assertNotIn(forbidden, css)
+        self.assertIn("[hidden] { display: none !important; }", css)
+        self.assertNotIn("innerHTML", js)
+        self.assertNotIn("releases/latest", html + js)
+        self.assertIn('href="../#download"', html)
+        self.assertIn('src="../assets/brand/icon-release-256.png"', html)
+        self.assertIn("openhoyi://curve#", js)
+        self.assertIn("MicroMessenger", js)
+        self.assertIn("UNSUPPORTED_VERSION", js)
+        self.assertIn("配方数据仅存本地链接片段（#），不会上传到任何服务器", html)
+        # Cross-platform binary golden vector (v1) + v2 sequence codecs + future v3 check against Kotlin CurveShareCodecTest.
+        import shutil, subprocess
+        node = shutil.which("node")
+        if node:
+            vector = "AXddDtgAZAIECP-DHgCWIAD6GAD6EADIABzmtYXng5joirHpppkgwrcg5Y-Y5rWB5riQ6ZmNnIA"
+            probe = (
+                "const c = require(process.argv[1]);"
+                "const b64u = (u8) => Buffer.from(u8).toString('base64').replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');"
+                "const fromB64u = (s) => { let p = s.replace(/-/g,'+').replace(/_/g,'/'); while (p.length % 4) p += '='; return new Uint8Array(Buffer.from(p, 'base64')); };"
+                "const frame = (body) => {"
+                "  const out = new Uint8Array(body.length + 2);"
+                "  out.set(body, 0);"
+                "  const crc = c.crc16(out, body.length);"
+                "  out[body.length] = (crc >> 8) & 0xff; out[body.length + 1] = crc & 0xff;"
+                "  return out;"
+                "};"
+                "const d = c.decodePayload(process.argv[2]);"
+                "if (d.kind !== 'curve' || d.version !== 1) process.exit(1);"
+                "let bad = false;"
+                "try { c.decodePayload(process.argv[2].slice(0, -1) + 'B'); } catch (_) { bad = true; }"
+                "if (!bad) process.exit(2);"
+                # 1. v2 auto-pour payload matching CurveShareCodec.kt wire format
+                "const apName = Buffer.from('浅烘五段变温', 'utf8');"
+                "const apBody = new Uint8Array(["
+                "  2, 0, 0x4e, 0x20, (apName.length >> 8) & 0xff, apName.length & 0xff, ...apName,"
+                "  0x07, 5, 45, 50, 40, 30, 35, 96, 90, 3, 0x00, 0x96"
+                "]);"
+                "const apDecoded = c.decodePayload(b64u(frame(apBody)));"
+                "const apSummary = c.summarizeSequence(apDecoded);"
+                # 2. v2 custom-group payload embedding the Kotlin golden v1 body + a low-pressure v1 body
+                "const goldenBytes = fromB64u(process.argv[2]);"
+                "const goldenBody = goldenBytes.slice(0, goldenBytes.length - 2);"
+                "const step1Name = Buffer.from('润湿', 'utf8');"
+                "const step1CurveName = Buffer.from('Gentle', 'utf8');"
+                "const step1Body = new Uint8Array(["
+                "  1, 0x11, 92, 0x00, 0x00,"
+                "  15, 0x01, 0x90, 20, 0x01, 0x90,"
+                "  (step1CurveName.length >> 8) & 0xff, step1CurveName.length & 0xff, ...step1CurveName"
+                "]);"
+                "const step2Name = Buffer.from('主萃', 'utf8');"
+                "const grpName = Buffer.from('混合多曲线编排', 'utf8');"
+                "const grpBody = new Uint8Array(["
+                "  2, 1, 0x00, 0x00, (grpName.length >> 8) & 0xff, grpName.length & 0xff, ...grpName,"
+                "  2, 2,"
+                "  1, 15, (step1Name.length >> 8) & 0xff, step1Name.length & 0xff, ...step1Name,"
+                "  (step1Body.length >> 8) & 0xff, step1Body.length & 0xff, ...step1Body,"
+                "  2, 10, (step2Name.length >> 8) & 0xff, step2Name.length & 0xff, ...step2Name,"
+                "  (goldenBody.length >> 8) & 0xff, goldenBody.length & 0xff, ...goldenBody"
+                "]);"
+                "const grpDecoded = c.decodePayload(b64u(frame(grpBody)));"
+                "const grpSummary = c.summarizeSequence(grpDecoded);"
+                # 3. Future v3 with valid CRC -> UNSUPPORTED_VERSION (foundVersion=3, maxSupportedVersion=2)
+                "const v3 = frame(new Uint8Array([3, 1, 2, 3]));"
+                "let vErr = null;"
+                "try { c.decodePayload(b64u(v3)); } catch (e) { vErr = e; }"
+                "if (!vErr || vErr.code !== 'UNSUPPORTED_VERSION' || vErr.foundVersion !== 3 || vErr.maxSupportedVersion !== 2) process.exit(3);"
+                # 4. Corrupted-CRC v3 must NOT throw UNSUPPORTED_VERSION
+                "v3[v3.length - 1] ^= 0xff;"
+                "let badErr = null;"
+                "try { c.decodePayload(b64u(v3)); } catch (e) { badErr = e; }"
+                "if (!badErr || badErr.code === 'UNSUPPORTED_VERSION') process.exit(4);"
+                # 5. Version 0 with valid CRC must NOT throw UNSUPPORTED_VERSION
+                "const v0 = frame(new Uint8Array([0, 1, 2, 3]));"
+                "let v0Err = null;"
+                "try { c.decodePayload(b64u(v0)); } catch (e) { v0Err = e; }"
+                "if (!v0Err || v0Err.code === 'UNSUPPORTED_VERSION') process.exit(5);"
+                "console.log(JSON.stringify({ v1: d, autoPour: apDecoded, autoPourSummary: apSummary, customGroup: grpDecoded, customGroupSummary: grpSummary }));"
+            )
+            out = subprocess.check_output([node, "-e", probe, str(curve_dir / "curve.js"), vector], text=True)
+            result = json.loads(out)
+            parsed = result["v1"]
+            self.assertEqual(parsed["kind"], "curve")
+            self.assertEqual(parsed["version"], 1)
+            self.assertEqual(parsed["name"], "浅烘花香 · 变流渐降")
+            self.assertEqual(parsed["temperatureC"], 93)
+            self.assertEqual(parsed["targetHundredthsGram"], 3800)
+            self.assertEqual(parsed["totalWaterLimitMl"], 100)
+            self.assertEqual(parsed["controlMode"], "flow")
+            self.assertEqual(len(parsed["stages"]), 4)
+            self.assertEqual(parsed["configuration"]["compensationHundredthsGram"], -125)
+
+            ap = result["autoPour"]
+            ap_sum = result["autoPourSummary"]
+            self.assertEqual(ap["kind"], "sequence")
+            self.assertEqual(ap["version"], 2)
+            self.assertEqual(ap["mode"], "auto-pour")
+            self.assertEqual(ap["name"], "浅烘五段变温")
+            self.assertEqual(ap["targetHundredthsGram"], 20000)
+            self.assertEqual(ap["autoPour"]["pours"], 5)
+            self.assertEqual(ap["autoPour"]["firstPourMl"], 50)
+            self.assertEqual(ap["autoPour"]["firstCycleSeconds"], 35)
+            self.assertEqual(ap["autoPour"]["startTemperatureC"], 96)
+            self.assertEqual(ap["autoPour"]["laterTemperatureC"], 90)
+            self.assertEqual(ap["autoPour"]["changeAtPour"], 3)
+            self.assertEqual(ap["autoPour"]["doseTenthsGram"], 150)
+            self.assertEqual(ap_sum["totalPlannedWaterMl"], 230)
+            self.assertEqual(ap_sum["estimatedTotalSeconds"], 136)
+            self.assertEqual(len(ap_sum["segments"]), 9)
+            self.assertFalse(ap_sum["hasHighPressureChannelingRisk"])
+
+            grp = result["customGroup"]
+            grp_sum = result["customGroupSummary"]
+            self.assertEqual(grp["kind"], "sequence")
+            self.assertEqual(grp["version"], 2)
+            self.assertEqual(grp["mode"], "custom-group")
+            self.assertEqual(grp["name"], "混合多曲线编排")
+            self.assertEqual(grp["customGroup"]["groupRepeatCount"], 2)
+            self.assertEqual(len(grp["customGroup"]["steps"]), 2)
+            self.assertEqual(grp["customGroup"]["steps"][0]["stepName"], "润湿")
+            self.assertEqual(grp["customGroup"]["steps"][1]["curve"]["name"], "浅烘花香 · 变流渐降")
+            self.assertEqual(grp_sum["totalRunsCount"], 6)
+            self.assertEqual(grp_sum["totalPlannedWaterMl"], 560)
+            self.assertEqual(grp_sum["maxPressureTenthsBar"], 30)
+            self.assertTrue(grp_sum["hasHighPressureChannelingRisk"])
 
     def test_deployment_scope(self):
         workflow = (ROOT / ".github/workflows/product-pages.yml").read_text()

@@ -46,6 +46,9 @@ internal object CurveStageParameters {
     })
 
     fun preview(item: CurveLibraryItem): Preview {
+        item.sequenceDocument?.let { sequence ->
+            return sequence.sparklinePreview()
+        }
         item.customDocument?.let { document ->
             return preview(document)
         }

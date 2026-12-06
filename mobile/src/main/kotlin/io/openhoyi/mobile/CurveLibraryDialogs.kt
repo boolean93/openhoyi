@@ -100,6 +100,8 @@ internal class CurveLibraryDialogState {
 
     private fun draftRevision(item: CurveLibraryItem): String? = item.customDocument?.let {
         "${it.name}\n${CustomCurveFingerprint.of(it)}"
+    } ?: item.sequenceDocument?.let {
+        "${it.name}\n${CurveSequenceDocument.fingerprint(it)}"
     }
 
     companion object { private const val STATE_KEY = "curve_library_dialog" }
@@ -116,9 +118,14 @@ internal fun Context.curveParameterSections(
     latestAssignedSlot: Int?,
 ): List<CurveDetailsText.Section> {
     val draft = item.customDocument
-    val category = if (draft != null) getString(R.string.profiles_category)
-        else CurveCategoryFilter.display(this, item.category)
+    val sequence = item.sequenceDocument
+    val category = when {
+        sequence != null -> CurveSequencePresentation.modeLabel(this, sequence)
+        draft != null -> getString(R.string.profiles_category)
+        else -> CurveCategoryFilter.display(this, item.category)
+    }
     val compatibility = when {
+        sequence != null -> CurveSequencePresentation.decompressionNotice(this, sequence)
         draft != null -> profileExecutionSummary(draft)
         item.factoryCurve == null && item.controlProfile == null -> getString(R.string.curve_unavailable)
         else -> null

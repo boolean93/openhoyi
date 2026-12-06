@@ -247,8 +247,11 @@ internal fun ThemedActivity.journalStatus(value: String): String = getString(whe
     else -> R.string.extraction_state_unknown
 })
 internal fun ThemedActivity.journalDate(value: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(value))
-internal fun ThemedActivity.journalCurve(id: String): String = if (id == "manual") getString(R.string.extraction_manual_label)
-    else runCatching { (application as MobileApplication).historicalCurveName(id) }.getOrNull() ?: id
+internal fun ThemedActivity.journalCurve(id: String): String = when (id) {
+    ShotHistory.MANUAL_CURVE_ID -> getString(R.string.extraction_manual_label)
+    ShotHistory.LEVER_AUTO_CURVE_ID -> getString(R.string.lever_auto_label)
+    else -> runCatching { (application as MobileApplication).historicalCurveName(id) }.getOrNull() ?: id
+}
 internal fun ThemedActivity.journalField(parent: LinearLayout, label: Int, value: String?) {
     HoyiUi.label(this, parent, getString(R.string.journal_field_value, getString(label), value?.takeIf { it.isNotEmpty() } ?: getString(R.string.journal_optional)), 16)
         .setPadding(0, HoyiUi.dp(this, 10), 0, 0)

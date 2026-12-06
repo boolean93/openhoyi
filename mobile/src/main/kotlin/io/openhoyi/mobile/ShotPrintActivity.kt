@@ -98,13 +98,8 @@ class ShotPrintActivity : ThemedActivity() {
         }
         shotEntry = entry
         notes = permanent?.notes
-        curveTitle = if (entry.curveId == "manual") {
-            getString(R.string.extraction_manual_label)
-        } else {
-            runCatching { app.historicalCurveName(entry.curveId) }.getOrNull()
-                ?: CurveCatalog.find(entry.curveId)?.name ?: entry.curveId
-        }
-        val libraryItem = if (entry.curveId == "manual") null else runCatching { app.curves.find(entry.curveId) }.getOrNull()
+        curveTitle = historyShotTitle(this, app, entry)
+        val libraryItem = if (ShotHistory.isPassiveCurveId(entry.curveId)) null else runCatching { app.curves.find(entry.curveId) }.getOrNull()
         if (libraryItem != null) {
             val presentation = HomeRecipePresentation.from(libraryItem)
             recipeHeadline = presentation.compact(this)

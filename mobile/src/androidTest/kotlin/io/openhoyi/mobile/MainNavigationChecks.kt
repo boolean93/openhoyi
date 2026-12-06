@@ -708,6 +708,14 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
             legacy?.let { test.runOnMainSync { it.finish() } }
             test.waitForIdleSync()
         }
+        val resumeDeadline = SystemClock.elapsedRealtime() + 5000
+        var historyResumed = false
+        while (!historyResumed && SystemClock.elapsedRealtime() < resumeDeadline) {
+            test.runOnMainSync {
+                historyResumed = runCatching { host.active("root:HISTORY") === history }.getOrDefault(false)
+            }
+            if (!historyResumed) SystemClock.sleep(50)
+        }
         check(host.active("root:HISTORY") === history)
         test.runOnMainSync { check(source(R.string.journal_tab).isSelected) }
         test.runOnMainSync { check(source(R.string.history_local_tab).performClick()) }
@@ -772,6 +780,14 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
         val previousSelection = preferences.getString("selected", null)
         val completed = host.active("extraction") as ExtractionFragment
         test.waitForIdleSync()
+        val traceDeadline = SystemClock.elapsedRealtime() + 3000
+        var renderedTrace = false
+        while (!renderedTrace && SystemClock.elapsedRealtime() < traceDeadline) {
+            renderedTrace = BoundedInstrumentationMain.run("Wait for finished Mock cup trace") {
+                host.viewField<ExtractionOverlayView>(completed, "chart").points.isNotEmpty()
+            }
+            if (!renderedTrace) SystemClock.sleep(50)
+        }
         val (completedId, completedCurve, completedPoints) = BoundedInstrumentationMain.run("Finished Mock cup") {
             check(service.shotState == ExtractionState.ENDED_OBSERVED)
             check(host.viewField<ExtractionOverlayView>(completed, "chart").points.isNotEmpty()) {
@@ -916,16 +932,34 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
                 }
                 val trace = requireNotNull(service.chartTraceIdentity)
                 val points = service.chartPoints.size
-                compactHomeGeometry(host, activeCup = true)
                 host.extraction()
-                host.select(TaskDestination.CURVES)
-                host.select(TaskDestination.HISTORY)
-                host.select(TaskDestination.BEANS)
-                check(beans.view === beanView) { "Bean inventory tab was rebuilt by tab navigation" }
-                host.extraction()
-                check(activity.currentService === service && service.running) { "Tab switch restarted the service" }
+                test.runOnMainSync {
+                    activity.syncExtractionNavigationLock()
+                    check(activity.extractionNavigationLocked) {
+                        "Navigation must remain locked while extraction is actively running"
+                    }
+                    for (blocked in listOf(
+                        TaskDestination.BREW,
+                        TaskDestination.CURVES,
+                        TaskDestination.HISTORY,
+                        TaskDestination.BEANS,
+                    )) {
+                        activity.select(blocked)
+                        check(activity.supportFragmentManager.primaryNavigationFragment is ExtractionFragment) {
+                            "Navigation lock failed to block tab switch to $blocked during active extraction"
+                        }
+                    }
+                    activity.onBackPressedDispatcher.onBackPressed()
+                    check(activity.supportFragmentManager.primaryNavigationFragment is ExtractionFragment) {
+                        "Navigation lock failed to block Back during active extraction"
+                    }
+                }
+                test.sendStatus(0, Bundle().apply {
+                    putString("stream", "MAIN_EXTRACTION_NAV_LOCK_PASS locked=true tabsBlocked=4 backBlocked=true\n")
+                })
+                check(activity.currentService === service && service.running) { "Locked navigation attempt restarted the service" }
                 check(service.chartTraceIdentity == trace && service.chartPoints.size >= points) {
-                    "Tab switch reset the extraction series"
+                    "Locked navigation attempt reset the extraction series"
                 }
             } finally {
                 test.runOnMainSync { service.stopShot() }
@@ -937,8 +971,14 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
             while (ShotGate.active(service.shotState) && SystemClock.elapsedRealtime() < idleDeadline)
                 SystemClock.sleep(50)
             check(!ShotGate.active(service.shotState)) { "Mock stop did not return to idle" }
+            test.runOnMainSync {
+                activity.syncExtractionNavigationLock()
+                check(!activity.extractionNavigationLocked) { "Navigation must unlock immediately after stop" }
+            }
             checkLibraryPreparationAfterCompletedCup(host, service)
             compactHomeGeometry(host, activeCup = false, lastCurveRecorded = true)
+            host.select(TaskDestination.BEANS)
+            check(beans.view === beanView) { "Bean inventory tab was rebuilt after unlocking navigation" }
             host.select(TaskDestination.CURVES)
             check(search?.text?.toString() == "navigation-state") { "Curve filter state was lost" }
             host.select(TaskDestination.HISTORY)

@@ -132,9 +132,12 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
             ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,clock())
     }
     fun start(parameters:StartParameters,targetHundredthsGram:Int,compensationHundredthsGram:Int):Boolean =
-        start(parameters,targetHundredthsGram,compensationHundredthsGram,{true})
+        start(parameters,targetHundredthsGram,compensationHundredthsGram,false,{true})
     fun start(parameters:StartParameters,targetHundredthsGram:Int,compensationHundredthsGram:Int,
-              beforeDispatch:()->Boolean):Boolean {
+              beforeDispatch:()->Boolean):Boolean =
+        start(parameters,targetHundredthsGram,compensationHundredthsGram,false,beforeDispatch)
+    fun start(parameters:StartParameters,targetHundredthsGram:Int,compensationHundredthsGram:Int,
+              suppressAutomaticTare:Boolean,beforeDispatch:()->Boolean):Boolean {
         if(!permitted(beforeDispatch))return false
         if(state!=ExtractionState.IDLE&&state!=ExtractionState.ENDED_OBSERVED)return false
         if(runCatching { CoffeeCommands.start(parameters) }.isFailure)return false
@@ -147,7 +150,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         displayOutcomeWasUnknown = false
         clearDisplayBaseline()
         clearStopIdleEvidence()
-        started=now;lastActiveFrame=null;startNotSubmitted=false;stopWrittenAt=null;firstStopWrittenAt=null;automaticStopResends=0;target=targetHundredthsGram;postStartTareSent=false;stopReason=null
+        started=now;lastActiveFrame=null;startNotSubmitted=false;stopWrittenAt=null;firstStopWrittenAt=null;automaticStopResends=0;target=targetHundredthsGram;postStartTareSent=suppressAutomaticTare;stopReason=null
         state=ExtractionState.STARTING
         if(targetHundredthsGram>0){
             pendingStart=PendingStart(parameters,targetHundredthsGram,compensationHundredthsGram,now+5000,beforeDispatch)

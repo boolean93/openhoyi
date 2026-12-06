@@ -122,4 +122,28 @@ class ShotSeriesTest {
         assertEquals(listOf(250L,750L,1250L,1750L),points.map {it.elapsedMs})
     }
 
+    @Test fun updateCurveIdReclassifiesActiveSeriesWithoutDroppingPoints() {
+        val series = ShotSeries()
+        series.begin("lever-1", 1_000, "factory-v3-001", passive = true, slot = ShotHistory.RIGHT_LEVER_SLOT)
+        series.machine(frameOf(), 1_100, null, null)
+        series.updateCurveId(ShotHistory.LEVER_AUTO_CURVE_ID)
+        assertEquals(ShotHistory.LEVER_AUTO_CURVE_ID, series.curveId)
+        assertEquals(1, series.points.size)
+        series.finish()
+        series.updateCurveId("factory-v3-002")
+        assertEquals(ShotHistory.LEVER_AUTO_CURVE_ID, series.curveId)
+    }
+
+    @Test fun passiveCurveIdsMarkSeriesPassiveByDefault() {
+        val series = ShotSeries()
+        series.begin("manual-1", 1_000, ShotHistory.MANUAL_CURVE_ID)
+        assertTrue(series.isPassive)
+        series.begin("lever-1", 2_000, ShotHistory.LEVER_AUTO_CURVE_ID)
+        assertTrue(series.isPassive)
+        series.begin("app-1", 3_000, "factory-v3-001")
+        assertFalse(series.isPassive)
+        series.begin("lever-named-1", 4_000, "factory-v3-001", passive = true, slot = ShotHistory.RIGHT_LEVER_SLOT)
+        assertTrue(series.isPassive)
+    }
+
 }

@@ -7,6 +7,7 @@ object MachineWriteDispatchPermit {
         data class BoilerSettingsRefresh(val tracker:SettingsWriteTracker):Request
         data class BoilerSettingsRecovery(val tracker:SettingsWriteTracker):Request
         data class CupReset(val tracker:CupResetTracker):Request
+        data class CupResetSettingsRefresh(val tracker:CupResetTracker):Request
         data class Sleep(val tracker:SleepNowTracker):Request
         data class Schedule(val tracker:SleepScheduleWriteTracker):Request
     }
@@ -15,7 +16,7 @@ object MachineWriteDispatchPermit {
     fun allows(token:Long,request:Request,context:Context):Boolean {
         val kind=when(request) {
             is Request.Setting,is Request.BoilerSettingsRefresh,is Request.BoilerSettingsRecovery->MachineWriteRecoveryState.Kind.SETTING
-            is Request.CupReset->MachineWriteRecoveryState.Kind.CUP_RESET
+            is Request.CupReset,is Request.CupResetSettingsRefresh->MachineWriteRecoveryState.Kind.CUP_RESET
             is Request.Sleep->MachineWriteRecoveryState.Kind.SLEEP_NOW
             is Request.Schedule->MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE
         }
@@ -24,6 +25,7 @@ object MachineWriteDispatchPermit {
             is Request.BoilerSettingsRefresh->request.tracker.permitsBoilerRefresh(token)
             is Request.BoilerSettingsRecovery->request.tracker.permitsBoilerRecovery(token)
             is Request.CupReset->request.tracker.permitsWrite(token)
+            is Request.CupResetSettingsRefresh->request.tracker.permitsSettingsRefresh(token)
             is Request.Sleep->request.tracker.permitsWrite(token)
             is Request.Schedule->request.tracker.permitsWrite(token)
         }

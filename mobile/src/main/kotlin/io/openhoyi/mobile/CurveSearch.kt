@@ -18,7 +18,7 @@ object CurveSearch {
     fun filter(items: List<CurveLibraryItem>, category: String, query: String, customOnly: Boolean = false): List<CurveLibraryItem> {
         val needle = query.trim().lowercase(Locale.ROOT)
         return items.filter { item ->
-            (!customOnly || item.customDocument != null) &&
+            (!customOnly || item.customDocument != null || item.sequenceDocument?.isUserEditable == true) &&
                 (category == "全部" || item.category == category) &&
                 (needle.isEmpty() || item.name.lowercase(Locale.ROOT).contains(needle) ||
                     item.id.lowercase(Locale.ROOT).contains(needle))

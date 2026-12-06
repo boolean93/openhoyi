@@ -79,6 +79,39 @@ class TaskLayoutPolicyTest {
         assertFalse(TaskLayoutPolicy.compactHome(1138, portrait = true))
     }
 
+    @Test
+    fun compactLandscapeExtractionAppliesOnlyToShortLandscapeWindows() {
+        assertTrue(TaskLayoutPolicy.compactLandscapeExtraction(320, portrait = false))
+        assertTrue(TaskLayoutPolicy.compactLandscapeExtraction(360, portrait = false))
+        assertTrue(TaskLayoutPolicy.compactLandscapeExtraction(412, portrait = false))
+        assertTrue(TaskLayoutPolicy.compactLandscapeExtraction(500, portrait = false))
+        assertFalse(TaskLayoutPolicy.compactLandscapeExtraction(501, portrait = false))
+        assertFalse(TaskLayoutPolicy.compactLandscapeExtraction(711, portrait = false))
+        assertFalse(TaskLayoutPolicy.compactLandscapeExtraction(360, portrait = true))
+        assertFalse(TaskLayoutPolicy.compactLandscapeExtraction(800, portrait = true))
+    }
+
+    @Test
+    fun phoneOnlyCurveAndHistoryDetailRulesLeaveTabletsUnchanged() {
+        assertTrue(TaskLayoutPolicy.isPhone(360))
+        assertTrue(TaskLayoutPolicy.isPhone(412))
+        assertFalse(TaskLayoutPolicy.isPhone(0))
+        assertFalse(TaskLayoutPolicy.isPhone(600))
+        assertFalse(TaskLayoutPolicy.isPhone(800))
+
+        // Tablet landscape keeps existing split/fixed layout; phone landscape switches to continuous scroll and inline back.
+        assertFalse(TaskLayoutPolicy.continuousCurveDetail(portrait = false, smallestScreenWidthDp = 800))
+        assertFalse(TaskLayoutPolicy.continuousCurveDetail(portrait = false, smallestScreenWidthDp = 600))
+        assertTrue(TaskLayoutPolicy.continuousCurveDetail(portrait = true, smallestScreenWidthDp = 800))
+        assertTrue(TaskLayoutPolicy.continuousCurveDetail(portrait = false, smallestScreenWidthDp = 392))
+        assertTrue(TaskLayoutPolicy.continuousCurveDetail(portrait = true, smallestScreenWidthDp = 392))
+
+        assertFalse(TaskLayoutPolicy.inlineHistoryDetailBack(portrait = false, smallestScreenWidthDp = 800))
+        assertTrue(TaskLayoutPolicy.inlineHistoryDetailBack(portrait = true, smallestScreenWidthDp = 800))
+        assertTrue(TaskLayoutPolicy.inlineHistoryDetailBack(portrait = false, smallestScreenWidthDp = 392))
+        assertTrue(TaskLayoutPolicy.inlineHistoryDetailBack(portrait = true, smallestScreenWidthDp = 392))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun negativeDimensionsAreNotValidLayoutEvidence() {
         TaskLayoutPolicy.decide(-1, 600)

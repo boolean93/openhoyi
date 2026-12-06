@@ -22,10 +22,17 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
         productDrawEvidence = drawGlyph(context, canvas, width, height, kind, tint, tag, strokeDp, solidAccents)
     }
     companion object {
-        fun buttonIcon(button: android.widget.Button, kind: String, atEnd: Boolean = false) {
+        fun buttonIcon(
+            button: android.widget.Button,
+            kind: String,
+            atEnd: Boolean = false,
+            iconSizeDp: Int = 24,
+            gapDp: Int = 8,
+            strokeDp: Float = 1f,
+        ) {
             if (atEnd) {
-                val gap = (8 * button.resources.displayMetrics.density).toInt()
-                val size = (24 * button.resources.displayMetrics.density).toInt()
+                val gap = (gapDp * button.resources.displayMetrics.density).toInt()
+                val size = (iconSizeDp * button.resources.displayMetrics.density).toInt()
                 button.gravity = android.view.Gravity.CENTER
                 button.compoundDrawablePadding = gap
                 button.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
@@ -45,11 +52,11 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
                         }, mirrorHorizontally = {
                             (kind == "back" && button.layoutDirection != View.LAYOUT_DIRECTION_RTL) ||
                                 (kind == "chevron" && button.layoutDirection == View.LAYOUT_DIRECTION_RTL)
-                        }), null)
+                        }, strokeDp = strokeDp, sizeDp = iconSizeDp), null)
                 return
             }
-            val gap = (8 * button.resources.displayMetrics.density).toInt()
-            val size = (24 * button.resources.displayMetrics.density).toInt()
+            val gap = (gapDp * button.resources.displayMetrics.density).toInt()
+            val size = (iconSizeDp * button.resources.displayMetrics.density).toInt()
             button.gravity = android.view.Gravity.CENTER
             button.compoundDrawablePadding = gap
             button.setCompoundDrawablesRelativeWithIntrinsicBounds(drawable(button.context, kind, button.currentTextColor,
@@ -68,12 +75,12 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
                             textLeft - gap - size - button.paddingLeft
                         }
                     }
-                }), null, null, null)
+                }, strokeDp = strokeDp, sizeDp = iconSizeDp), null, null, null)
         }
         fun drawable(context: Context, kind: String, tint: Int, currentTint: (() -> Int)? = null,
             horizontalOffset: (() -> Float)? = null, mirrorHorizontally: (() -> Boolean)? = null,
-            strokeDp: Float = 1f, solidAccents: Boolean = false): Drawable = object : Drawable() {
-            private val size = (24 * context.resources.displayMetrics.density).toInt()
+            strokeDp: Float = 1f, solidAccents: Boolean = false, sizeDp: Int = 24): Drawable = object : Drawable() {
+            private val size = (sizeDp * context.resources.displayMetrics.density).toInt()
             override fun getIntrinsicWidth() = size
             override fun getIntrinsicHeight() = size
             override fun draw(canvas: Canvas) {
@@ -168,9 +175,34 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
             "statusDot" -> { paint.style = Paint.Style.FILL; canvas.drawCircle(12f, 12f, 11f, paint) }
             "temperature" -> { canvas.drawRoundRect(RectF(8f, 2f, 14f, 16f), 3f, 3f, paint); canvas.drawCircle(11f, 18f, 4f, paint); line(11f, 7f, 11f, 18f); line(17f, 6f, 21f, 6f); line(17f, 10f, 20f, 10f) }
             "stages" -> { line(2f, 20f, 8f, 20f); line(8f, 20f, 8f, 14f); line(8f, 14f, 14f, 14f); line(14f, 14f, 14f, 8f); line(14f, 8f, 21f, 8f); line(21f, 8f, 21f, 2f) }
+            "sequence" -> {
+                line(2f, 18f, 4f, 18f); line(4f, 18f, 4f, 7f); line(4f, 7f, 8f, 7f); line(8f, 7f, 8f, 18f)
+                line(8f, 18f, 11f, 18f); line(11f, 18f, 11f, 7f); line(11f, 7f, 15f, 7f); line(15f, 7f, 15f, 18f)
+                line(15f, 18f, 18f, 18f); line(18f, 18f, 18f, 7f); line(18f, 7f, 22f, 7f); line(22f, 7f, 22f, 18f)
+            }
             "coffeeMachine" -> { canvas.drawRoundRect(RectF(3f, 2f, 21f, 22f), 2f, 2f, paint); line(4f, 7f, 20f, 7f); line(8f, 11f, 16f, 11f); line(12f, 11f, 12f, 14f); canvas.drawRect(RectF(8f, 16f, 16f, 20f), paint); canvas.drawCircle(17f, 4.5f, .8f, paint) }
             "info" -> { canvas.drawCircle(12f, 12f, 9f, paint); line(12f, 10f, 12f, 17f); line(12f, 6f, 12f, 7f) }
             "share" -> { canvas.drawCircle(5f,12f,3f,paint); canvas.drawCircle(19f,5f,3f,paint); canvas.drawCircle(19f,19f,3f,paint); line(8f,10.5f,16f,6.5f); line(8f,13.5f,16f,17.5f) }
+            "qr" -> {
+                canvas.drawRect(RectF(3f,3f,10f,10f),paint); canvas.drawRect(RectF(14f,3f,21f,10f),paint); canvas.drawRect(RectF(3f,14f,10f,21f),paint)
+                line(14f,14f,17f,14f); line(17f,14f,17f,17f); line(21f,14f,21f,21f); line(14f,21f,21f,21f); line(14f,18f,14f,21f)
+            }
+            "scan" -> {
+                line(4f,9f,4f,4f); line(4f,4f,9f,4f); line(15f,4f,20f,4f); line(20f,4f,20f,9f)
+                line(4f,15f,4f,20f); line(4f,20f,9f,20f); line(15f,20f,20f,20f); line(20f,20f,20f,15f)
+                line(6f,12f,18f,12f)
+            }
+            "image" -> {
+                canvas.drawRoundRect(RectF(3f,4f,21f,20f),2f,2f,paint)
+                canvas.drawCircle(8.5f,9f,1.5f,paint)
+                line(5f,17f,11f,12f); line(11f,12f,15f,15.5f); line(15f,15.5f,17.5f,13f); line(17.5f,13f,20f,16.5f)
+            }
+            "link" -> {
+                canvas.save(); canvas.rotate(-45f, 12f, 12f)
+                canvas.drawRoundRect(RectF(3f,8.5f,12.5f,15.5f),3.5f,3.5f,paint)
+                canvas.drawRoundRect(RectF(11.5f,8.5f,21f,15.5f),3.5f,3.5f,paint)
+                canvas.restore()
+            }
             "copy" -> { canvas.drawRoundRect(RectF(8f,3f,21f,17f),2f,2f,paint); canvas.drawRoundRect(RectF(3f,8f,16f,22f),2f,2f,paint) }
             "export" -> { line(12f,2f,12f,15f); line(7f,10f,12f,15f); line(12f,15f,17f,10f); line(3f,16f,3f,22f); line(3f,22f,21f,22f); line(21f,22f,21f,16f) }
             "print" -> {
@@ -223,6 +255,9 @@ internal data class HomeRecipePresentation(val temperatureC: Int?, val weightHun
         context.getString(R.string.home_visual_stage_count, stages?.toString() ?: "—")).joinToString(" · ")
     companion object {
         fun from(item: CurveLibraryItem): HomeRecipePresentation {
+            item.sequenceDocument?.let { seq ->
+                return HomeRecipePresentation(seq.initialTemperatureC, seq.targetHundredthsGram, seq.totalRunsCount, false)
+            }
             val draft = item.customDocument; val factory = item.factoryCurve; val captured = item.controlProfile
             return HomeRecipePresentation(draft?.temperatureC ?: factory?.temperatureC ?: captured?.temperatureC,
                 draft?.targetHundredthsGram ?: factory?.weightTenthsGram?.times(10) ?: captured?.targetHundredthsGram,
