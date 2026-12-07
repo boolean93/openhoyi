@@ -45,6 +45,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
     private var groupSteps: MutableList<CurveSequenceDocument.GroupStep> = mutableListOf()
     private var groupRepeatCount: Int = 1
     private var targetHundredthsGram: Int = 0
+    private var groupDoseTenthsGram: Int? = null
+    private var brewNoteText: String = ""
     private var initialDraftSnapshot: String? = null
     private var discardDialog: AlertDialog? = null
 
@@ -325,6 +327,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
     private fun loadDocumentFields(doc: CurveSequenceDocument) {
         mode = doc.mode
         targetHundredthsGram = doc.targetHundredthsGram
+        groupDoseTenthsGram = doc.effectiveDoseTenthsGram
+        brewNoteText = doc.brewNote.orEmpty()
         doc.autoPour?.let { autoConfig = it }
         doc.customGroup?.let { group ->
             groupRepeatCount = group.groupRepeatCount
@@ -374,6 +378,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
 
     private fun currentDraftDocument(): CurveSequenceDocument {
         val cleanName = titleInput.text.toString().trim().ifEmpty { getString(R.string.sequence_default_name) }.take(100)
+        val cleanNote = brewNoteText.trim().take(CurveSequenceDocument.MAX_BREW_NOTE_CHARS).ifEmpty { null }
         return when (mode) {
             CurveSequenceDocument.Mode.AUTO_POUR -> {
                 val safeChangeAt = autoConfig.changeAtPour.coerceIn(2, autoConfig.pours)
@@ -383,6 +388,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
                     targetHundredthsGram = targetHundredthsGram,
                     mode = CurveSequenceDocument.Mode.AUTO_POUR,
                     autoPour = autoConfig.copy(changeAtPour = safeChangeAt),
+                    brewNote = cleanNote,
                 )
             }
             CurveSequenceDocument.Mode.CUSTOM_GROUP -> {
@@ -400,6 +406,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
                         steps = normalizedSteps,
                         groupRepeatCount = groupRepeatCount,
                     ),
+                    doseTenthsGram = groupDoseTenthsGram,
+                    brewNote = cleanNote,
                 )
             }
         }
@@ -681,6 +689,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         val expandBtn = HoyiUi.button(this, parent, getString(R.string.sequence_expand_to_group)) {
             val converted = currentDraftDocument().toCustomGroupDocument(sequenceId)
             groupSteps = converted.customGroup?.steps.orEmpty().toMutableList()
+            groupDoseTenthsGram = converted.doseTenthsGram
             groupRepeatCount = 1
             mode = CurveSequenceDocument.Mode.CUSTOM_GROUP
             renderAll()
@@ -876,6 +885,64 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             globalRow.addView(cutoffCell, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
         }
         parent.addView(globalRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+
+        val doseDisplay = groupDoseTenthsGram?.let { String.format(Locale.ROOT, "%.1f g", it / 10.0) }
+            ?: getString(R.string.sequence_value_unset)
+        val doseCell = stepperCell(
+            title = getString(R.string.sequence_field_dose),
+            value = doseDisplay,
+            onMinus = {
+                groupDoseTenthsGram = when (val current = groupDoseTenthsGram) {
+                    null -> null
+                    in Int.MIN_VALUE..55 -> null
+                    else -> (current - 5).coerceAtLeast(50)
+                }
+                renderAll()
+            },
+            onPlus = {
+                groupDoseTenthsGram = when (val current = groupDoseTenthsGram) {
+                    null -> 150
+                    else -> (current + 5).coerceAtMost(500)
+                }
+                renderAll()
+            },
+        )
+        parent.addView(doseCell, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+
+        val noteCard = style.column("product/sequence-editor/brew-note-card").apply {
+            setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
+            background = style.shape(style.surface, true)
+        }
+        noteCard.addView(
+            style.text(getString(R.string.sequence_field_brew_note), TaskProductVisualStyle.auxiliary, secondary = true),
+            LinearLayout.LayoutParams(-1, -2),
+        )
+        val noteInput = EditText(this).apply {
+            tag = "product/sequence-editor/brew-note"
+            setText(brewNoteText)
+            hint = getString(R.string.sequence_field_brew_note_hint)
+            setTextColor(style.ink)
+            setHintTextColor(style.muted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = TaskTypography.face(this@CurveSequenceEditorActivity, 400)
+            background = style.shape(style.page, true, 10)
+            setPadding(style.dp(10), style.dp(8), style.dp(10), style.dp(8))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+            maxLines = 4
+            gravity = Gravity.TOP or Gravity.START
+            filters = arrayOf(android.text.InputFilter.LengthFilter(CurveSequenceDocument.MAX_BREW_NOTE_CHARS))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    brewNoteText = s?.toString().orEmpty()
+                    refreshPreviewOnly()
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+        }
+        noteCard.addView(noteInput, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+        parent.addView(noteCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
     }
 
     private fun View.topMargin(px: Int) {

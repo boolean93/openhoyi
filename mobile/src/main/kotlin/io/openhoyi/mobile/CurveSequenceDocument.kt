@@ -25,6 +25,10 @@ data class CurveSequenceDocument(
     val mode: Mode,
     val autoPour: AutoPourConfig? = null,
     val customGroup: CustomGroupConfig? = null,
+    /** Optional persisted reference dry coffee dose in tenths of a gram (50..500, e.g. 150 = 15.0 g). */
+    val doseTenthsGram: Int? = null,
+    /** Optional persisted brew preparation / reference note (e.g. grind, bypass, source notes). */
+    val brewNote: String? = null,
 ) {
     enum class Mode { AUTO_POUR, CUSTOM_GROUP }
 
@@ -110,11 +114,16 @@ data class CurveSequenceDocument(
 
     val isPreset: Boolean get() = isPresetId(id)
     val isUserEditable: Boolean get() = isUserId(id)
+    val effectiveDoseTenthsGram: Int? get() = autoPour?.doseTenthsGram ?: doseTenthsGram
 
     fun validate() {
         require(isSequenceId(id)) { "Invalid sequence ID: $id" }
         require(name.isNotBlank() && name.length <= 100) { "Invalid sequence name" }
         require(targetHundredthsGram in 0..60000 && targetHundredthsGram % 10 == 0) { "Invalid sequence target weight" }
+        require(doseTenthsGram == null || doseTenthsGram in 50..500) { "Dose must be 5.0..50.0 g" }
+        require(brewNote == null || (brewNote.isNotBlank() && brewNote.length <= MAX_BREW_NOTE_CHARS)) {
+            "Invalid brew note"
+        }
         when (mode) {
             Mode.AUTO_POUR -> {
                 require(customGroup == null) { "AUTO_POUR must not carry customGroup" }
@@ -251,6 +260,8 @@ data class CurveSequenceDocument(
     val totalPlannedWaterMl: Int get() = buildRuns().sumOf { it.plannedWaterMl }
     val initialTemperatureC: Int get() = buildRuns().first().desiredTemperatureC
     val finalTemperatureC: Int get() = buildRuns().last().desiredTemperatureC
+    val minTemperatureC: Int get() = buildRuns().minOf { it.desiredTemperatureC }
+    val maxTemperatureC: Int get() = buildRuns().maxOf { it.desiredTemperatureC }
 
     val estimatedTotalSeconds: Int get() {
         val runs = buildRuns()
@@ -428,6 +439,8 @@ data class CurveSequenceDocument(
             targetHundredthsGram = targetHundredthsGram,
             mode = Mode.CUSTOM_GROUP,
             customGroup = CustomGroupConfig(steps = steps, groupRepeatCount = 1),
+            doseTenthsGram = c.doseTenthsGram,
+            brewNote = brewNote,
         ).also { it.validate() }
     }
 
@@ -444,6 +457,8 @@ data class CurveSequenceDocument(
             .put("name", name)
             .put("targetHundredthsGram", targetHundredthsGram)
             .put("mode", when (mode) { Mode.AUTO_POUR -> "auto-pour"; Mode.CUSTOM_GROUP -> "custom-group" })
+        doseTenthsGram?.let { root.put("doseTenthsGram", it) }
+        brewNote?.let { root.put("brewNote", it) }
         when (mode) {
             Mode.AUTO_POUR -> {
                 val c = requireNotNull(autoPour)
@@ -483,6 +498,7 @@ data class CurveSequenceDocument(
         const val MAX_BYTES = 128 * 1024
         const val MIN_SETTLE_SECONDS = 4
         const val MAX_GROUP_STEPS = 10
+        const val MAX_BREW_NOTE_CHARS = 500
         const val HIGH_PRESSURE_WARNING_TENTHS_BAR = 20
 
         fun newId(): String = "seq-${UUID.randomUUID()}"
@@ -516,9 +532,18 @@ data class CurveSequenceDocument(
             val id = CurveDocumentJson.string(root, "id")
             val name = CurveDocumentJson.string(root, "name")
             val target = CurveDocumentJson.number(root, "targetHundredthsGram")
+            val optionalDose = if (root.has("doseTenthsGram") && !root.isNull("doseTenthsGram")) {
+                CurveDocumentJson.number(root, "doseTenthsGram")
+            } else null
+            val optionalNote = if (root.has("brewNote") && !root.isNull("brewNote")) {
+                CurveDocumentJson.string(root, "brewNote")
+            } else null
             return when (modeText) {
                 "auto-pour" -> {
-                    CurveDocumentJson.keys(root, setOf("schema", "kind", "id", "name", "targetHundredthsGram", "mode", "autoPour"))
+                    val requiredKeys = setOf("schema", "kind", "id", "name", "targetHundredthsGram", "mode", "autoPour")
+                    val allowedKeys = requiredKeys + setOf("doseTenthsGram", "brewNote")
+                    require(requiredKeys.all(root::has)) { "Missing required sequence fields" }
+                    require(root.keys().asSequence().all { it in allowedKeys }) { "Unexpected sequence fields" }
                     val c = root.getJSONObject("autoPour")
                     CurveDocumentJson.keys(c, setOf(
                         "pours", "waterPerPourMl", "firstPourMl", "flowTenthsMlPerSecond",
@@ -542,10 +567,15 @@ data class CurveSequenceDocument(
                             changeAtPour = CurveDocumentJson.number(c, "changeAtPour"),
                             doseTenthsGram = CurveDocumentJson.number(c, "doseTenthsGram"),
                         ),
+                        doseTenthsGram = optionalDose,
+                        brewNote = optionalNote,
                     ).also { it.validate() }
                 }
                 "custom-group" -> {
-                    CurveDocumentJson.keys(root, setOf("schema", "kind", "id", "name", "targetHundredthsGram", "mode", "customGroup"))
+                    val requiredKeys = setOf("schema", "kind", "id", "name", "targetHundredthsGram", "mode", "customGroup")
+                    val allowedKeys = requiredKeys + setOf("doseTenthsGram", "brewNote")
+                    require(requiredKeys.all(root::has)) { "Missing required sequence fields" }
+                    require(root.keys().asSequence().all { it in allowedKeys }) { "Unexpected sequence fields" }
                     val g = root.getJSONObject("customGroup")
                     CurveDocumentJson.keys(g, setOf("groupRepeatCount", "steps"))
                     val stepsJson = g.getJSONArray("steps")
@@ -570,6 +600,8 @@ data class CurveSequenceDocument(
                             steps = steps,
                             groupRepeatCount = CurveDocumentJson.number(g, "groupRepeatCount"),
                         ),
+                        doseTenthsGram = optionalDose,
+                        brewNote = optionalNote,
                     ).also { it.validate() }
                 }
                 else -> error("Unsupported sequence mode: $modeText")
