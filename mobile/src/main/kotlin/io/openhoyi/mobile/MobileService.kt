@@ -2382,6 +2382,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         ?: (applicationContext as MobileApplication)).leverRecipes
     private var leverInFlight: String? = null
     internal val leverDeviceAddress: String? get() = if (mock != null) "00:00:00:00:00:01" else hub?.coffeeAddress
+    internal fun leverRecipeScaleMode(): Boolean = MachineLeverRecipeResolver.scaleMode(
+        snapshot.scaleState,
+        hub?.scaleCapabilities ?: snapshot.scaleCapabilities,
+        mockMode = mock != null,
+    )
     private val leverWriteBlock: String? get() = if (leverStore.blocked)
         getString(if (leverStore.active) R.string.lever_sending else R.string.lever_unresolved) else null
 
@@ -2422,8 +2427,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (!CustomCurveFirmwarePolicy.permitsStoredRecipe(profile.parameters, coffeeFirmware))
             return getString(R.string.lever_firmware_unsupported)
         val library = controlledCurveLibrary()
+        val expectedScaleMode = profile.scaleMode ?: return getString(R.string.lever_changed)
+        val resolved = MachineLeverRecipeResolver.resolve(library, profile.id, expectedScaleMode)
         if (leverDeviceAddress != expectedAddress || coffeeFirmware.toString() != expectedFirmware ||
-            library.resolve(profile.id, false, 7) != profile || !library.validated(profile))
+            expectedScaleMode != leverRecipeScaleMode() || resolved == null || resolved.wireProfile != profile)
             return getString(R.string.lever_changed)
         val frame = runCatching { io.openhoyi.protocol.StoredLeverRecipeFormat.candidate(profile.parameters).hex() }
             .getOrNull() ?: return getString(R.string.lever_changed)
@@ -2431,8 +2438,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val generation = current?.coffeeGeneration
         val token = leverStore.begin(MachineLeverRecipeStore.Snapshot(expectedAddress, profile.id, profile.name,
             frame, System.currentTimeMillis(), expectedFirmware,
-            targetHundredthsGram = profile.targetHundredthsGram,
-            compensationHundredthsGram = profile.compensationHundredthsGram)) ?: return getString(R.string.lever_record_failed)
+            targetHundredthsGram = resolved.targetHundredthsGram,
+            compensationHundredthsGram = resolved.compensationHundredthsGram)) ?: return getString(R.string.lever_record_failed)
         leverInFlight = token
         event(ResourceMessage(R.string.lever_sending), "lever_recipe.requested")
         fun complete(result: OperationResult) {
@@ -2475,7 +2482,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             leverInFlight == token && leverStore.pending(token) && hub === current &&
                 current.coffeeGeneration == generation && leverDeviceAddress == expectedAddress &&
                 coffeeFirmware.toString() == expectedFirmware && leverRecipeConditions() == null &&
-                library.resolve(profile.id, false, 7) == profile && library.validated(profile)
+                expectedScaleMode == leverRecipeScaleMode() &&
+                MachineLeverRecipeResolver.resolve(library, profile.id, expectedScaleMode)?.wireProfile == profile
         }, { snapshot = snapshot.copy(settingsAt = null) }, ::complete)
         } catch (_: Exception) { complete(OperationResult.Unknown("recipe submission interrupted")) }
         return null
