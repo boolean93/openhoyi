@@ -9,7 +9,7 @@ internal object MachineLeverRecipeUi {
         val service = host.currentService ?: return toast(host, host.getString(R.string.service_unavailable))
         service.leverRecipeWriteBlock()?.let { return toast(host, it) }
         val library = (host.application as MobileApplication).curves
-        val profile = library.resolve(item.id, false, 7)
+        val profile = MachineLeverRecipeResolver.resolve(library, item.id, service.leverRecipeScaleMode())?.wireProfile
             ?: return toast(host, host.getString(R.string.lever_changed))
         val address = service.leverDeviceAddress ?: return toast(host, host.getString(R.string.start_block_coffee_not_ready))
         val firmware = service.coffeeFirmware?.toString() ?: return toast(host, host.getString(R.string.settings_missing))
