@@ -475,11 +475,11 @@ private fun ThemedActivity.historyShotActions(
             }
         }, "edit")
         addAction(style.button(Button(context), outline = true).apply {
-            setText(R.string.shot_print_entry)
+            setText(R.string.shot_share_entry)
             tag = "product/history/print"
-            HomeVisualIcon.buttonIcon(this, "print")
-            setOnClickListener { startActivity(ShotPrintActivity.intent(this@historyShotActions, shotId)) }
-        }, "print")
+            HomeVisualIcon.buttonIcon(this, "share")
+            setOnClickListener { startActivity(ShotShareActivity.intent(this@historyShotActions, shotId)) }
+        }, "share")
     }
 }
 
@@ -1271,6 +1271,9 @@ private fun ThemedActivity.showDetails(original: ShotHistory.Entry, curve: Strin
     HoyiUi.label(this, content, entry.reason?.let(::reasonLabel) ?: getString(R.string.history_no_reason), 15, true)
     if (permanent != null) journalNotes(HoyiUi.card(this, content, getString(R.string.journal_notes_title)), permanent.notes)
     else HoyiUi.label(this, content, getString(if (journal.isFailure) R.string.journal_unavailable else R.string.journal_migrate_hint), 14)
+    HoyiUi.button(this, content, getString(R.string.shot_share_title)) {
+        startActivity(ShotShareActivity.intent(this, entry.id))
+    }
     HoyiUi.button(this, content, getString(R.string.shot_print_title)) {
         startActivity(ShotPrintActivity.intent(this, entry.id))
     }

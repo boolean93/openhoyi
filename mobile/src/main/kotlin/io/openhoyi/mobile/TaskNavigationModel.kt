@@ -9,7 +9,7 @@ internal object TaskNavigationModel {
         fun group(destination: TaskDestination, names: String) = names.split(' ').forEach { put(it + "Activity", destination) }
         group(TaskDestination.BREW, "Home Extraction")
         group(TaskDestination.CURVES, "Curve CurveEditor CurveShare CurveImport CurveImportPreview LegacyCurve")
-        group(TaskDestination.HISTORY, "History HistoryDetail BrewComparison BrewReview LegacyHistory LegacyHistoryDetail")
+        group(TaskDestination.HISTORY, "History HistoryDetail ShotShare ShotPrint BrewComparison BrewReview LegacyHistory LegacyHistoryDetail")
         group(TaskDestination.BEANS, "BeanInventory BeanEntry BeanBatch BeanLedger BeanPreparation")
         group(TaskDestination.SCALE, "Scale ScaleConnection ScaleSettings")
         group(TaskDestination.SETTINGS, "MachineSettings AppSettings")

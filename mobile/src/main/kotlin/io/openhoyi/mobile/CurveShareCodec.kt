@@ -204,17 +204,35 @@ internal object CurveShareCodec {
         }
     }
 
+    private val EMBEDDED_LINK_REGEX = Regex(
+        """(?:https://boolean93\.github\.io/openhoyi/curve(?:/index\.html|/)?(?:\?[^\s#]*)?#[A-Za-z0-9_=+-]+|openhoyi://curve(?:/|\?[^\s#]*)?#[A-Za-z0-9_=+-]+|openhoyi://curve\?(?:d|c)=[A-Za-z0-9_-]+)""",
+        RegexOption.IGNORE_CASE,
+    )
+
     /**
-     * Extract payload from a supported OpenHOYI curve share URL or deep link, or return null if [raw] is not a link.
+     * Extract payload from a supported OpenHOYI curve share URL, deep link, or a human-readable
+     * share message containing one. Returns null if no supported link is found.
      * Supports:
      * - https://boolean93.github.io/openhoyi/curve/#<payload>
      * - https://boolean93.github.io/openhoyi/curve#<payload>
      * - openhoyi://curve#<payload>
      * - openhoyi://curve?d=<payload>
+     * - multi-line share messages containing any of the above links
      */
     fun extractPayloadFromLink(raw: String): String? {
         val text = raw.trim()
-        if (text.isEmpty() || text.length > MAX_PAYLOAD_CHARS + 128) return null
+        if (text.isEmpty() || text.length > MAX_PAYLOAD_CHARS + 1024) return null
+        extractPayloadFromExactUri(text)?.let { return it }
+        // Support pasting a full chat message that wraps the share link with readable recipe summary.
+        if (text.any(Char::isWhitespace)) {
+            val match = EMBEDDED_LINK_REGEX.find(text)?.value ?: return null
+            return extractPayloadFromExactUri(match)
+        }
+        return null
+    }
+
+    private fun extractPayloadFromExactUri(text: String): String? {
+        if (text.length > MAX_PAYLOAD_CHARS + 128) return null
         val uri = runCatching { URI(text) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase() ?: return null
         val host = uri.host?.lowercase()
@@ -238,6 +256,25 @@ internal object CurveShareCodec {
             ?.second
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Formats a human-readable recipe summary + share URL that round-trips through [decodeAnyImportInput]. */
+    fun formatShareMessage(
+        headerLine: String,
+        summaryLine: String,
+        brewNote: String?,
+        footerLine: String,
+        shareUrl: String,
+    ): String = buildString {
+        append(headerLine.trim())
+        if (summaryLine.isNotBlank()) {
+            append('\n').append(summaryLine.trim())
+        }
+        brewNote?.trim()?.takeIf(String::isNotBlank)?.let {
+            append('\n').append(it)
+        }
+        append('\n').append(footerLine.trim())
+        append('\n').append(shareUrl.trim())
     }
 
     /** Single-curve import decoder (retained for backward compatibility with single-curve callers/tests). */

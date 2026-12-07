@@ -287,4 +287,35 @@ class CurveShareCodecTest {
         val zeroError = runCatching { CurveShareCodec.decodeSharePayload(zeroVersion) }.exceptionOrNull()
         assertTrue(zeroError is IllegalArgumentException && zeroError !is UnsupportedCurveShareVersionException)
     }
+
+    @Test
+    fun sharePassphraseWithSummaryAndNoteRoundTripsCleanly() {
+        val doc = CustomCurveDocument(
+            id = "draft-11111111-2222-3333-4444-555555555555",
+            name = "浅烘花香降压",
+            temperatureC = 93,
+            targetHundredthsGram = 4000,
+            stages = listOf(
+                CustomCurveDocument.Stage(30, 150),
+                CustomCurveDocument.Stage(90, 450),
+                CustomCurveDocument.Stage(60, 250),
+            ),
+            totalWaterLimitMl = 85,
+            controlMode = CustomCurveDocument.ControlMode.PRESSURE,
+        )
+        val url = CurveShareCodec.encodeShareUrl(doc)
+        val message = CurveShareCodec.formatShareMessage(
+            headerLine = "【OpenHOYI 配方】${doc.name}",
+            summaryLine = "93°C · 40g · 3段压力",
+            brewNote = "推荐 18g 粉 · 28s 出杯",
+            footerLine = "复制整条消息打开 OpenHOYI 即可导入：",
+            shareUrl = url,
+        )
+        val decoded = CurveShareCodec.decodeAnyImportInput(message)
+        assertTrue(decoded is DecodedCurveShare.SingleCurve)
+        val single = (decoded as DecodedCurveShare.SingleCurve).document
+        assertEquals(doc.name, single.name)
+        assertEquals(doc.temperatureC, single.temperatureC)
+        assertEquals(doc.stages, single.stages)
+    }
 }
