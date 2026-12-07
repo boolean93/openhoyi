@@ -17,31 +17,45 @@ import java.util.Locale
 /** M5-only visual input. No state, sampling or projection is changed here. */
 internal class ExtractionHistoryVisualStyle(val context: Context) {
     val palette = TaskProductVisualStyle(context)
-    val embeddedChartSurface = androidx.core.graphics.ColorUtils.blendARGB(palette.page, palette.surface, .72f)
+    val embeddedChartSurface = if (palette.studio) palette.page
+        else androidx.core.graphics.ColorUtils.blendARGB(palette.page, palette.surface, .72f)
     // A contrasting dash remains visible over A's metric ink when both samples coincide.
     val comparisonReferenceInk = palette.ink
     val focus = TaskProductVisualStyle.Type(48, 700, 72)
     val focusUnit = TaskProductVisualStyle.Type(22, 400, 34)
     private val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    val isDark: Boolean get() = dark
     private fun pick(light: String, night: String) = android.graphics.Color.parseColor(if (dark) night else light)
-    val water = pick("#007E89", "#66CAD3")
-    val weight = pick("#00685F", "#83D6B9")
-    val temperature = pick("#A46500", "#F2C16D")
+    val water = if (palette.studio) pick("#3C4A63", "#9BA6BD") else pick("#007E89", "#66CAD3")
+    val weight = if (palette.studio) pick("#2F8057", "#8CC2A0") else pick("#00685F", "#83D6B9")
+    val temperature = if (palette.studio) pick("#A66E1B", "#E5B97B") else pick("#A46500", "#F2C16D")
     val warningSurface = pick("#FFF5E8", "#382F22")
     val warningBorder = pick("#D7B782", "#A78B52")
     val warningInk = pick("#795119", "#EACB87")
-    val liveSeparator = pick("#DFE5E1", "#3B4B4C")
-    val liveStart = AppPalette(context).liveStart
+    val liveSeparator = if (palette.studio) palette.border else pick("#DFE5E1", "#3B4B4C")
+    val liveStart = if (palette.studio) palette.primary else AppPalette(context).liveStart
     val stop = android.graphics.Color.parseColor("#B5302D")
     fun metric(metric: ChartMetric) = when (metric) {
         ChartMetric.PRESSURE -> palette.pressure
         ChartMetric.WATER -> water
         ChartMetric.WEIGHT, ChartMetric.FLOW -> weight
-        ChartMetric.YIELD -> pick("#C33F78", "#FF8DB9")
+        ChartMetric.YIELD -> if (palette.studio) pick("#B8652F", "#D98A56") else pick("#C33F78", "#FF8DB9")
         ChartMetric.TEMPERATURE -> temperature
     }
     /** Harmonious, hue-distinct live five-line palette; History keeps its established metric colors. */
-    fun liveMetric(metric: ChartMetric) = pick(when (metric) {
+    fun liveMetric(metric: ChartMetric) = if (palette.studio) pick(when (metric) {
+        ChartMetric.PRESSURE -> "#2B62D6"
+        ChartMetric.WATER -> "#3C4A63"
+        ChartMetric.WEIGHT, ChartMetric.YIELD -> "#B8652F"
+        ChartMetric.FLOW -> "#2F8057"
+        ChartMetric.TEMPERATURE -> "#A66E1B"
+    }, when (metric) {
+        ChartMetric.PRESSURE -> "#5B8FF9"
+        ChartMetric.WATER -> "#9BA6BD"
+        ChartMetric.WEIGHT, ChartMetric.YIELD -> "#D98A56"
+        ChartMetric.FLOW -> "#8CC2A0"
+        ChartMetric.TEMPERATURE -> "#E5B97B"
+    }) else pick(when (metric) {
         ChartMetric.PRESSURE -> "#1F6FD6"
         ChartMetric.WATER -> "#6D5BD0"
         ChartMetric.WEIGHT, ChartMetric.YIELD -> "#B83B6E"
@@ -54,13 +68,13 @@ internal class ExtractionHistoryVisualStyle(val context: Context) {
         ChartMetric.FLOW -> "#4CD8A7"
         ChartMetric.TEMPERATURE -> "#F6B655"
     })
-    val livePlotCanvas = pick("#FCFDFF", "#141D1F")
-    val livePlotFrame = pick("#EAEEF4", "#2F3F41")
-    val liveStageChipFill = pick("#F2F5F9", "#233033")
-    val liveStageChipStroke = pick("#DCE3EC", "#3A4B4E")
-    val liveProtectedFill = pick("#EFF2F6", "#232F32")
-    val liveProtectedBorder = pick("#CFD7E2", "#3D4E51")
-    val liveProtectedInk = pick("#5A6879", "#9FB0AF")
+    val livePlotCanvas = if (palette.studio) palette.page else pick("#FCFDFF", "#141D1F")
+    val livePlotFrame = if (palette.studio) android.graphics.Color.TRANSPARENT else pick("#EAEEF4", "#2F3F41")
+    val liveStageChipFill = if (palette.studio) palette.surface else pick("#F2F5F9", "#233033")
+    val liveStageChipStroke = if (palette.studio) palette.border else pick("#DCE3EC", "#3A4B4E")
+    val liveProtectedFill = if (palette.studio) palette.surface else pick("#EFF2F6", "#232F32")
+    val liveProtectedBorder = if (palette.studio) palette.border else pick("#CFD7E2", "#3D4E51")
+    val liveProtectedInk = if (palette.studio) palette.muted else pick("#5A6879", "#9FB0AF")
     val livePreheatingFill = pick("#FFF6E8", "#2A2013")
     val livePreheatingBorder = pick("#E8BA73", "#7A5626")
     val livePreheatingInk = pick("#8F4D06", "#FACB7A")
@@ -69,8 +83,8 @@ internal class ExtractionHistoryVisualStyle(val context: Context) {
     val liveCoolingBorder = pick("#97BFE9", "#345C88")
     val liveCoolingInk = pick("#185296", "#8DC3FF")
     val liveCoolingProgress = pick("#2574DB", "#6EA8FF")
-    val liveHeaderChipFill = pick("#F5F7FA", "#222E30")
-    val liveHeaderChipBorder = pick("#DDE4ED", "#394A4D")
+    val liveHeaderChipFill = if (palette.studio) palette.surface else pick("#F5F7FA", "#222E30")
+    val liveHeaderChipBorder = if (palette.studio) palette.border else pick("#DDE4ED", "#394A4D")
     fun choiceAdapter(activity: ThemedActivity, labels: List<String>) = object : android.widget.ArrayAdapter<String>(activity, android.R.layout.simple_spinner_dropdown_item, labels) {
         private fun present(view: android.view.View, selected: Boolean) = (view as android.widget.TextView).apply {
             palette.apply(this, TaskProductVisualStyle.body)
@@ -112,7 +126,8 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         color = this@ProductHistoryChartRenderer.style.palette.border
         strokeWidth = dp(if (liveMode) 0.75f else 1f)
         strokeCap = Paint.Cap.BUTT
-        if (liveMode) alpha = 95
+        if (liveMode) alpha = if (this@ProductHistoryChartRenderer.style.palette.studio) 42 else 95
+        else if (this@ProductHistoryChartRenderer.style.palette.studio) alpha = 52
     }
     /** Half-step grid; lighter and thinner than a main tick, never labeled. */
     private val minorGrid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -387,8 +402,17 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             val metricInk = if (liveMode) style.liveMetric(item.metric) else style.metric(item.metric)
             val isPrimary = stacked == null || item.metric == focused ||
                 (stacked.rightSide && focused !in setOf(ChartMetric.FLOW, ChartMetric.YIELD, ChartMetric.WATER) && item.metric == ChartMetric.FLOW)
-            val captionAlpha = if (stacked != null && !isPrimary) 220 else 255
-            val tickAlpha = if (stacked != null && !isPrimary) 185 else 255
+            val captionAlpha = when {
+                stacked != null && !isPrimary && style.palette.studio -> if (style.isDark) 180 else 225
+                stacked != null && !isPrimary -> 220
+                else -> 255
+            }
+            val tickAlpha = when {
+                stacked != null && !isPrimary && style.palette.studio -> if (style.isDark) 150 else 198
+                stacked != null && !isPrimary -> 185
+                stacked != null && style.palette.studio -> 240
+                else -> 255
+            }
             val sparseTicks = stacked != null && stacked.rightSide && rightAxisCount >= 3 &&
                 item.metric != focused && item.metric in setOf(ChartMetric.YIELD, ChartMetric.WATER)
             if (stacked != null) {
@@ -506,24 +530,27 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             canvas.drawRoundRect(box, dp(6f), dp(6f), plotFill)
         }
         // Main grid follows the focused physical scale; half-step minor lines keep cells fine.
-        val focusAxis = data.series.firstOrNull { it.metric == focused } ?: series.firstOrNull()
-        if (focusAxis != null) {
-            ChartAxisScale.minorTicks(focusAxis.range, focusAxis.step).forEachIndexed { index, value ->
-                val y = box.bottom - box.height() * (value - focusAxis.range.low) / (focusAxis.range.high - focusAxis.range.low)
-                gridLine("hm$index", box.left, y, box.right, y, minorGrid)
+        // Studio mode uses an ultra-minimal oscilloscope aesthetic: vertical time ticks only.
+        if (!style.palette.studio) {
+            val focusAxis = data.series.firstOrNull { it.metric == focused } ?: series.firstOrNull()
+            if (focusAxis != null) {
+                ChartAxisScale.minorTicks(focusAxis.range, focusAxis.step).forEachIndexed { index, value ->
+                    val y = box.bottom - box.height() * (value - focusAxis.range.low) / (focusAxis.range.high - focusAxis.range.low)
+                    gridLine("hm$index", box.left, y, box.right, y, minorGrid)
+                }
+                ChartAxisScale.majorTicks(focusAxis.range, focusAxis.step).forEachIndexed { index, value ->
+                    val y = box.bottom - box.height() * (value - focusAxis.range.low) / (focusAxis.range.high - focusAxis.range.low)
+                    gridLine("h$index", box.left, y, box.right, y)
+                }
             }
-            ChartAxisScale.majorTicks(focusAxis.range, focusAxis.step).forEachIndexed { index, value ->
-                val y = box.bottom - box.height() * (value - focusAxis.range.low) / (focusAxis.range.high - focusAxis.range.low)
-                gridLine("h$index", box.left, y, box.right, y)
+            timeAxis.minorTicks.forEachIndexed { index, tick ->
+                gridLine("vm$index", timePx(tick), box.top, timePx(tick), box.bottom, minorGrid)
             }
-        }
-        timeAxis.minorTicks.forEachIndexed { index, tick ->
-            gridLine("vm$index", timePx(tick), box.top, timePx(tick), box.bottom, minorGrid)
         }
         timeAxis.majorTicks.forEachIndexed { index, tick ->
             gridLine("v$index", timePx(tick), box.top, timePx(tick), box.bottom)
         }
-        if (liveMode) {
+        if (liveMode && !style.palette.studio) {
             canvas.drawRoundRect(box, dp(6f), dp(6f), plotFrame)
         }
         canvas.drawLine(box.left, box.top, box.left, box.bottom, axis)
@@ -611,6 +638,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 historic -> style.palette.muted
                 else -> style.metric(item.metric)
             }
+            val studioMode = style.palette.studio
             val emphasized = liveMode && !historic && (selected == item.metric || (selected == null && item.metric == focused))
             stroke.alpha = when {
                 liveMode && historic -> 135
@@ -620,14 +648,16 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 else -> 255
             }
             stroke.strokeWidth = dp(when {
-                liveMode && historic -> 1.5f
-                liveMode && emphasized -> 2.25f
-                liveMode -> 1.75f
+                liveMode && historic -> if (studioMode) 1.4f else 1.5f
+                liveMode && emphasized -> if (studioMode) 2.8f else 2.25f
+                liveMode -> if (studioMode) 2.15f else 1.75f
                 historic && !comparison -> 1f
                 selected == item.metric && !comparison -> 3f
+                studioMode -> 2.4f
                 else -> 2f
             })
-            stroke.strokeCap = if (liveMode || item.metric == ChartMetric.TEMPERATURE && !comparison) Paint.Cap.ROUND else Paint.Cap.BUTT
+            stroke.strokeCap = if (liveMode || studioMode || item.metric == ChartMetric.TEMPERATURE && !comparison) Paint.Cap.ROUND else Paint.Cap.BUTT
+            if (studioMode) stroke.strokeJoin = Paint.Join.ROUND
             val dash = when {
                 liveMode -> null
                 comparison && historic -> floatArrayOf(dp(8f), dp(5f))
@@ -637,7 +667,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 else -> null
             }
             stroke.pathEffect = dash?.let { DashPathEffect(it, 0f) }
-            for (segment in values) {
+            values.forEachIndexed { segIndex, segment ->
                 val path = Path(); val vertices = JSONArray()
                 segment.forEachIndexed { index, value ->
                     val xx = px(value.elapsedMs); val yy = py(value.value, item.range)
@@ -666,16 +696,22 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                     }
                 }
                 val drawLiveArea = liveMode && !historic && segment.size > 1 &&
-                    item.metric in setOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.FLOW)
+                    item.metric in if (studioMode) setOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.FLOW, ChartMetric.WEIGHT, ChartMetric.YIELD)
+                    else setOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.FLOW)
                 val drawIdleRefArea = liveMode && historic && data.observedThroughMs == null && segment.size > 1 &&
                     item.metric in setOf(ChartMetric.PRESSURE, ChartMetric.WATER)
-                if (drawLiveArea || drawIdleRefArea) {
+                val drawStudioHistoryArea = studioMode && !liveMode && !historic && !comparison && segment.size > 1 &&
+                    item.metric == (selected ?: focused)
+                if (drawLiveArea || drawIdleRefArea || drawStudioHistoryArea) {
                     val area = Path(path).apply {
                         lineTo(px(segment.last().elapsedMs), box.bottom)
                         lineTo(px(segment.first().elapsedMs), box.bottom); close()
                     }
                     val topAlpha = when {
+                        drawStudioHistoryArea -> 38
                         drawIdleRefArea -> 20
+                        studioMode && emphasized -> 54
+                        studioMode -> 16
                         emphasized -> 40
                         else -> 24
                     }
@@ -691,6 +727,24 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                         .put("topAlpha", topAlpha).put("bottomAlpha", 2))
                 }
                 canvas.drawPath(path, stroke)
+                if (studioMode && liveMode && !historic && segIndex == values.lastIndex && segment.size > 1 && data.observedThroughMs != null) {
+                    val tip = if (revealThroughMs != null) segment.lastOrNull { it.elapsedMs <= revealThroughMs } else segment.last()
+                    if (tip != null) {
+                        val ex = px(tip.elapsedMs)
+                        val ey = py(tip.value, item.range)
+                        accentPaint.style = Paint.Style.FILL
+                        accentPaint.color = stroke.color
+                        accentPaint.alpha = if (emphasized) 72 else 36
+                        canvas.drawCircle(ex, ey, dp(if (emphasized) 7.5f else 5.5f), accentPaint)
+                        accentPaint.alpha = if (emphasized) 255 else 210
+                        canvas.drawCircle(ex, ey, dp(if (emphasized) 3.8f else 2.8f), accentPaint)
+                        if (emphasized) {
+                            accentPaint.color = if (style.palette.page == android.graphics.Color.BLACK) android.graphics.Color.WHITE else style.palette.page
+                            accentPaint.alpha = 235
+                            canvas.drawCircle(ex, ey, dp(1.4f), accentPaint)
+                        }
+                    }
+                }
                 evidence.put(JSONObject().put("operation", "path").put("role", "data").put("metric", item.metric.name).put("reference", historic)
                     .put("verticesPx", vertices).put("cubicControlsPx", controls)
                     .put("interpolation", if (liveMode && segment.size > 2) "monotone-hermite" else "linear").put("colorArgb", color(stroke.color)).put("alpha", stroke.alpha)

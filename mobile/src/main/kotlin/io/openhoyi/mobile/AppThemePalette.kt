@@ -46,6 +46,19 @@ internal fun Context.themePalette(): AppThemePalette {
     return AppThemePalette.CLASSIC
 }
 
+internal fun Context.interfaceStyle(): AppInterfaceStyle {
+    var current = this
+    while (current is ContextWrapper) {
+        if (current is AppAppearanceContext) return current.appearance.interfaceStyle
+        val base = current.baseContext ?: break
+        if (base === current) break
+        current = base
+    }
+    return AppInterfaceStyle.CLASSIC
+}
+
+internal fun Context.isStudioStyle(): Boolean = interfaceStyle() == AppInterfaceStyle.STUDIO
+
 /** Legacy resource-based views share the palette, but only these three explicit brand roles.
  * Chart, warning, success and danger resources still resolve verbatim.
  */

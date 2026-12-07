@@ -334,15 +334,20 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 }
             val decrease = stepButton(-1, "−", R.string.home_boiler_target_decrease, "decrease")
             val increase = stepButton(1, "+", R.string.home_boiler_target_increase, "increase")
-            val dial = BoilerTemperatureDial(host, heading, value, target, pressure, toggle,
-                steam = steam, decrease = decrease, increase = increase,
-                compactLandscape = compactLandscape).apply { keepOwnBackdropTreatment() }
-            boilerDials += dial
-            val initialDiameter = dp(if (spaciousHome) 200 else if (compactLandscape)
-                HomeLandscapeBudget.minimumDial(resources.configuration.fontScale) else 176)
-            card.addView(dial, LinearLayout.LayoutParams(initialDiameter, initialDiameter).apply {
-                gravity = android.view.Gravity.CENTER_HORIZONTAL
-            })
+            if (productStyle.studio) {
+                val panel = StudioBoilerPanel(host, productStyle, heading, value, target, pressure, toggle, decrease, increase)
+                card.addView(panel, LinearLayout.LayoutParams(-1, -2))
+            } else {
+                val dial = BoilerTemperatureDial(host, heading, value, target, pressure, toggle,
+                    steam = steam, decrease = decrease, increase = increase,
+                    compactLandscape = compactLandscape).apply { keepOwnBackdropTreatment() }
+                boilerDials += dial
+                val initialDiameter = dp(if (spaciousHome) 200 else if (compactLandscape)
+                    HomeLandscapeBudget.minimumDial(resources.configuration.fontScale) else 176)
+                card.addView(dial, LinearLayout.LayoutParams(initialDiameter, initialDiameter).apply {
+                    gravity = android.view.Gravity.CENTER_HORIZONTAL
+                })
+            }
             boilerExceptions[toggle] = button(card, "") {
                 val retry = toggle.readbackRetry
                 if (retry != null) retry() else refreshBoilerSettings()
@@ -378,15 +383,28 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         if (!phoneHome) {
             val modeGroup = productStyle.row("product/home/compact-mode-group").apply {
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                addView(productStyle.text(getString(R.string.machine_mode_title), TaskProductVisualStyle.auxiliary).apply {
-                    protectRoundedBackdropContent(productStyle.surface, dp(8), horizontalOutset = dp(4), omitForPhoto = true)
-                }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
-                addView(machineModes, LinearLayout.LayoutParams(-2, -2))
+                if (productStyle.studio) {
+                    setPadding(dp(16), dp(8), dp(14), dp(8))
+                    background = productStyle.shape(productStyle.surface, outline = true, radius = 14)
+                    keepOwnBackdropTreatment()
+                    addView(productStyle.text(getString(R.string.machine_mode_title), TaskProductVisualStyle.auxiliary, secondary = true),
+                        LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(12) })
+                    addView(machineModes, LinearLayout.LayoutParams(-2, -2))
+                } else {
+                    addView(productStyle.text(getString(R.string.machine_mode_title), TaskProductVisualStyle.auxiliary).apply {
+                        protectRoundedBackdropContent(productStyle.surface, dp(8), horizontalOutset = dp(4), omitForPhoto = true)
+                    }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+                    addView(machineModes, LinearLayout.LayoutParams(-2, -2))
+                }
             }
-            content.addView(modeGroup, content.indexOfChild(quickRow), LinearLayout.LayoutParams(-2, -2).apply {
-                gravity = android.view.Gravity.END
-                marginStart = -shortcutOutset; marginEnd = -shortcutOutset
-            })
+            if (productStyle.studio) {
+                boilerRow.setStudioControlFooter(modeGroup)
+            } else {
+                content.addView(modeGroup, content.indexOfChild(quickRow), LinearLayout.LayoutParams(-2, -2).apply {
+                    gravity = android.view.Gravity.END
+                    marginStart = -shortcutOutset; marginEnd = -shortcutOutset
+                })
+            }
         }
         directPresets = HomePresetGrid(host, productStyle, phoneHome, shortHome,
             columnInsetPx = 2 * (dp(22) - pageSide), onSlotClick = { slot ->

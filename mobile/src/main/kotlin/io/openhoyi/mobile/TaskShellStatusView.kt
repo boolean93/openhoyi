@@ -250,7 +250,7 @@ internal class TaskShellStatusView(
         setPadding(style.dp(8), if (next == TaskNavigationMode.RAIL) style.dp(12) else style.dp(4),
             style.dp(8), if (next == TaskNavigationMode.RAIL) style.dp(8) else style.dp(4))
         if (next == TaskNavigationMode.RAIL) {
-            addView(divider, LayoutParams(-1, style.dp(1)))
+            if (!style.studio) addView(divider, LayoutParams(-1, style.dp(1)))
             addView(coffeeGroup, LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
             addView(scaleGroup, LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
         } else {

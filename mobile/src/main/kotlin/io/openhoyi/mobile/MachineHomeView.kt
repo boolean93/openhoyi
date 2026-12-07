@@ -23,11 +23,19 @@ internal class MachineHomeView(
     private val density = resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).toInt()
     private val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+    private val studio = context.isStudioStyle()
+    private val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
     private val machineHero = createMachineHero()
     private val boilers = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
+    private val rightColumn: LinearLayout? = if (studio && !portrait) LinearLayout(context).apply {
+        orientation = VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+    } else null
+    private var studioFooter: View? = null
 
     init {
         orientation = if(portrait) VERTICAL else HORIZONTAL
@@ -35,7 +43,19 @@ internal class MachineHomeView(
         val heroParams = if (portrait) LayoutParams(-1, dp(156)).apply { bottomMargin = dp(12) }
             else LayoutParams(0, -1)
         addView(machineHero, heroParams)
-        addView(boilers, LayoutParams(-1, -2))
+        if (rightColumn != null) {
+            rightColumn.addView(boilers, LayoutParams(-1, -2))
+            addView(rightColumn, LayoutParams(0, -2, 1f))
+        } else {
+            addView(boilers, LayoutParams(-1, -2))
+        }
+    }
+
+    fun setStudioControlFooter(footer: View) {
+        val col = rightColumn ?: return
+        studioFooter?.let { col.removeView(it) }
+        studioFooter = footer
+        col.addView(footer, LayoutParams(-1, -2).apply { topMargin = dp(12) })
     }
 
     private fun createMachineHero(): View {
@@ -53,13 +73,17 @@ internal class MachineHomeView(
         val style = TaskProductVisualStyle(context)
         val hint = style.text("$title ↗", TaskProductVisualStyle.Type(14, 500, 20)).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(2), dp(10), dp(2))
-            background = style.shape(style.surface, outline = true)
+            if (style.studio) {
+                StudioCapsuleGeometry.applyTo(this, heightDp = 30f, verticalPaddingDp = 5, baseTextMarginDp = 12f)
+            } else {
+                setPadding(dp(10), dp(2), dp(10), dp(2))
+            }
+            background = style.shape(style.surface, outline = true, radius = if (style.studio) 999 else 12)
             keepOwnBackdropTreatment()
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         photo.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        return object : LinearLayout(context) {
+        val heroCol = object : LinearLayout(context) {
             override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
         }.apply {
             tag = heroTag
@@ -69,14 +93,47 @@ internal class MachineHomeView(
             contentDescription = "$description · $title"
             tooltipText = title
             style.clickable(this)
+            if (style.studio) {
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = object : android.graphics.drawable.Drawable() {
+                    private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                    private val rect = android.graphics.RectF()
+                    override fun draw(canvas: android.graphics.Canvas) {
+                        val w = bounds.width().toFloat()
+                        val h = bounds.height().toFloat()
+                        if (w <= 0f || h <= 0f) return
+                        val r = maxOf(w, h) * 0.56f
+                        p.shader = android.graphics.RadialGradient(
+                            w * 0.48f, h * 0.52f, r.coerceAtLeast(1f),
+                            if (dark) intArrayOf(0x20FFFFFF, 0x08FFFFFF, 0x00000000)
+                            else intArrayOf(0xE0FFFFFF.toInt(), 0x55FFFFFF, 0x00FFFFFF),
+                            floatArrayOf(0f, 0.52f, 1f),
+                            android.graphics.Shader.TileMode.CLAMP,
+                        )
+                        rect.set(0f, 0f, w, h)
+                        canvas.drawRoundRect(rect, dp(18).toFloat(), dp(18).toFloat(), p)
+                    }
+                    override fun setAlpha(alpha: Int) { p.alpha = alpha }
+                    override fun setColorFilter(cf: android.graphics.ColorFilter?) { p.colorFilter = cf }
+                    @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+                }
+                val badge = style.text("OpenHOYI  [Studio]", TaskProductVisualStyle.Type(11, 700, 16), secondary = true).apply {
+                    gravity = Gravity.START
+                    letterSpacing = 0.04f
+                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                addView(badge, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            }
             // Give the caption its natural height; only the illustration yields space.
             addView(photo, LayoutParams(-1, 0, 1f))
             addView(hint, LayoutParams(-2, -2).apply {
                 marginStart = dp(4)
                 marginEnd = dp(4)
+                if (style.studio) topMargin = dp(4)
             })
             setOnClickListener { open() }
         }
+        return heroCol
     }
 
     fun portraitDialLimit(): Int? = if (inlinePortrait)
@@ -90,6 +147,39 @@ internal class MachineHomeView(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (portrait && studio) {
+            val width = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+            val contentWidthDp = (width / density).toInt()
+            val stackBoilers = contentWidthDp < 520
+            inlinePortrait = false
+            tightInlinePortrait = false
+            orientation = VERTICAL
+            boilers.orientation = if (stackBoilers) VERTICAL else HORIZONTAL
+            (machineHero.layoutParams as LayoutParams).apply {
+                this.width = -1
+                height = dp(if (stackBoilers) 164 else 204)
+                marginEnd = 0
+                bottomMargin = dp(12)
+            }
+            (boilers.layoutParams as LayoutParams).apply {
+                this.width = -1
+                height = -2
+                weight = 0f
+            }
+            for (index in 0 until boilers.childCount) {
+                val card = boilers.getChildAt(index)
+                card.setPadding(0, card.paddingTop, 0, card.paddingBottom)
+                (card.layoutParams as LayoutParams).apply {
+                    this.width = if (stackBoilers) -1 else 0
+                    weight = if (stackBoilers) 0f else 1f
+                    marginStart = if (!stackBoilers && index > 0) dp(12) else 0
+                    topMargin = if (stackBoilers && index > 0) dp(10) else 0
+                    resolveLayoutDirection(card.layoutDirection)
+                }
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
         if (portrait && HomePortraitBudget.compactTypography(
                 resources.configuration.screenWidthDp, resources.configuration.screenHeightDp)) {
             val width = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
@@ -141,7 +231,8 @@ internal class MachineHomeView(
             bottomMargin = if (budget.stacked) dp(8) else 0
             resolveLayoutDirection(machineHero.layoutDirection)
         }
-        (boilers.layoutParams as LayoutParams).apply {
+        val controlsHost = rightColumn ?: boilers
+        (controlsHost.layoutParams as LayoutParams).apply {
             this.width = if (budget.stacked) -1 else 0
             height = if (budget.stacked) -2 else -1
             weight = if (budget.stacked) 0f else 1f
@@ -153,11 +244,12 @@ internal class MachineHomeView(
         var naturalCardHeight = 0
         for (index in 0 until boilers.childCount) {
             val card = boilers.getChildAt(index)
-            card.setPadding(dp(budget.cardPadding), card.paddingTop, dp(budget.cardPadding), card.paddingBottom)
+            val cardPad = if (studio) dp(4) else dp(budget.cardPadding)
+            card.setPadding(cardPad, card.paddingTop, cardPad, card.paddingBottom)
             (card.layoutParams as LayoutParams).apply {
                 this.width = if (stackCards) -1 else 0
                 weight = if (stackCards) 0f else 1f
-                marginStart = if (!stackCards && index > 0) dp(budget.cardGap) else 0
+                marginStart = if (!stackCards && index > 0) dp(if (studio) 12 else budget.cardGap) else 0
                 topMargin = if (stackCards && index > 0) dp(8) else 0
                 resolveLayoutDirection(card.layoutDirection)
             }
@@ -166,16 +258,21 @@ internal class MachineHomeView(
             naturalCardHeight = if (stackCards) naturalCardHeight + card.measuredHeight + (if (index > 0) dp(8) else 0)
                 else maxOf(naturalCardHeight, card.measuredHeight)
         }
+        val footerHeight = studioFooter?.let { footer ->
+            footer.measure(MeasureSpec.makeMeasureSpec(boilerWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            footer.measuredHeight + dp(12)
+        } ?: 0
         val stackedImageHeight = if (budget.stacked) dp(188) else 0
-        val naturalHeight = naturalCardHeight + stackedImageHeight + paddingTop + paddingBottom
+        val naturalHeight = naturalCardHeight + footerHeight + stackedImageHeight + paddingTop + paddingBottom
         // Center the tools above the bottom shortcuts when there is room.
         // If the instruments need more than the viewport, keep their natural
         // height and let the page scroll.
         val availableHeight = landscapeHeightBudget ?: if (compactLandscape) 0 else dp(340)
         val desiredHeight = maxOf(availableHeight, naturalHeight)
         val measuredHeight = resolveSize(desiredHeight, heightMeasureSpec)
-        val heroHeight = if (compactLandscape) minOf(naturalCardHeight, measuredHeight) else measuredHeight
-        machineHero.layoutParams.height = if (budget.stacked) dp(180) else (minOf(heroHeight, dp(340)) * .99f).toInt()
+        val heroHeight = if (compactLandscape) minOf(naturalCardHeight + footerHeight, measuredHeight) else measuredHeight
+        machineHero.layoutParams.height = if (budget.stacked) dp(180) else (minOf(heroHeight, dp(380)) * .99f).toInt()
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
     }
 

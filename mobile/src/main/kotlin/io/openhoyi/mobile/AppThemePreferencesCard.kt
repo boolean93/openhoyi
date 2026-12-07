@@ -26,6 +26,7 @@ internal class AppThemePreferencesCard(
     private var restoringToggle = false
     internal var writeDark: (Boolean) -> Boolean = { preferences.selectDark(it) != AppAppearancePreference.Selection.SAVE_FAILED }
     internal var writePalette: (AppThemePalette) -> AppAppearancePreference.Selection = preferences::selectPalette
+    internal var writeInterfaceStyle: (AppInterfaceStyle) -> AppAppearancePreference.Selection = preferences::selectInterfaceStyle
     internal var dialog: AlertDialog? = null
         private set
     val themeCheckBox = HoyiSwitch(activity).apply {
@@ -37,12 +38,47 @@ internal class AppThemePreferencesCard(
     val themeError = errorLabel("product/settings/app/theme/error")
 
     init {
+        val styleChoices = style.row().apply {
+            tag = "settings/appearance/interface-styles"
+            val pad = style.dp(3)
+            setPadding(pad, pad, pad, pad)
+            background = style.shape(style.surface, outline = !style.studio, radius = 12)
+        }
+        for (choice in AppInterfaceStyle.entries) {
+            val selected = preferences.current.interfaceStyle == choice
+            styleChoices.addView(settingsPreviewButton(activity, style, activity.getString(choice.label), selected).apply {
+                minimumWidth = style.dp(68)
+                minWidth = minimumWidth
+                tag = "settings/appearance/style/${choice.key}"
+                if (selected) {
+                    background = style.shape(style.accent, radius = 10)
+                    setTextColor(style.onAccent)
+                }
+                setOnClickListener {
+                    when (runCatching { writeInterfaceStyle(choice) }.getOrDefault(AppAppearancePreference.Selection.SAVE_FAILED)) {
+                        AppAppearancePreference.Selection.UNCHANGED -> Unit
+                        AppAppearancePreference.Selection.APPLIED -> { themeError.visibility = View.GONE; onApplied() }
+                        AppAppearancePreference.Selection.SAVE_FAILED -> showError(themeError, R.string.app_settings_theme_failed)
+                    }
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (choice == AppInterfaceStyle.CLASSIC) marginEnd = style.dp(4)
+            })
+        }
         if (inlineSwatches) {
+            val stylePanel = SettingsAppearanceSurface(activity, style,
+                activity.getString(R.string.settings_interface_style_title), styleChoices, minWideDp = 460,
+                maxContentDp = 220).apply {
+                tag = "settings/appearance/style-surface"
+                minimumHeight = 0
+            }
+            style.add(parent, stylePanel)
+
             val modes = style.row().apply {
                 tag = "settings/appearance/modes"
                 val pad = style.dp(3)
                 setPadding(pad, pad, pad, pad)
-                background = style.shape(style.surface, outline = true, radius = 10)
+                background = style.shape(style.surface, outline = !style.studio, radius = 10)
             }
             for ((dark, name) in listOf(false to R.string.theme_palette_light_preview, true to R.string.theme_palette_dark_preview)) {
                 val selected = preferences.current.dark == dark
@@ -71,7 +107,7 @@ internal class AppThemePreferencesCard(
             }
             themeCheckBox.visibility = View.GONE // Original validation remains the owner of the mode change.
             style.add(parent, themeCheckBox)
-            style.add(parent, modePanel)
+            style.add(parent, modePanel, 8)
 
             val choices = SettingsPreviewOptions(activity, AppThemePalette.entries.size, style).apply {
                 tag = "settings/appearance/palette-swatches"
@@ -95,7 +131,9 @@ internal class AppThemePreferencesCard(
             style.add(parent, SettingsAppearanceSurface(activity, style,
                 activity.getString(R.string.theme_palette_title), choices), 8)
         } else {
-            style.add(parent, themeCheckBox)
+            style.add(parent, visual.pair(style.text(activity.getString(R.string.settings_interface_style_title)),
+                styleChoices, "product/settings/app/style/row"))
+            style.add(parent, themeCheckBox, 8)
             val paletteName = activity.getString(preferences.current.palette.label)
             val choose = visual.action(Button(activity).apply {
                 text = paletteName

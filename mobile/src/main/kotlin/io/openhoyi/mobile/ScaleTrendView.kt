@@ -80,9 +80,11 @@ private class ScaleTrendProductRenderer(private val context:Context,private val 
     private val labels=Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface=TaskTypography.face(context,400);textSize=this@ScaleTrendProductRenderer.style.sp(14);isFakeBoldText=false;textScaleX=1f;textSkewX=0f
     }
+    private val dark = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private val traceColor = if (style.studio) (if (dark) 0xFF8CC2A0.toInt() else 0xFF2F8057.toInt()) else style.scaleMetric
     private val grid=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=this@ScaleTrendProductRenderer.style.border;strokeWidth=dp(1f);strokeCap=Paint.Cap.BUTT}
-    private val data=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=this@ScaleTrendProductRenderer.style.scaleMetric;strokeWidth=dp(2f);strokeCap=Paint.Cap.BUTT}
-    private val fill=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=this@ScaleTrendProductRenderer.style.scaleMetric;alpha=kotlin.math.round(255*.12f).toInt()}
+    private val data=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=traceColor;strokeWidth=dp(2f);strokeCap=Paint.Cap.BUTT}
+    private val fill=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=traceColor;alpha=kotlin.math.round(255*.12f).toInt()}
     var evidence=org.json.JSONArray();private set
     private fun dp(value:Float)=value*context.resources.displayMetrics.density
     private fun rect(value:android.graphics.RectF)=org.json.JSONArray(listOf(value.left,value.top,value.right,value.bottom))
@@ -130,7 +132,8 @@ private class ScaleTrendProductRenderer(private val context:Context,private val 
             evidence.put(org.json.JSONObject().put("operation","gridSegmentPlan").put("gridId",id)
                 .put("originalEndpointsPx",org.json.JSONArray(listOf(x1,y1,x2,y2))).put("visibleSegmentsPx",visible).put("strokeWidthPx",grid.strokeWidth).put("colorArgb",argb(grid.color)))
         }
-        (0..2).forEach {i->val y=box.bottom-box.height()*i/2;gridLine("h$i",box.left,y,box.right,y)
+        (0..2).forEach {i->
+            if (!style.studio) { val y=box.bottom-box.height()*i/2;gridLine("h$i",box.left,y,box.right,y) }
             val x=box.left+box.width()*i/2;gridLine("v$i",x,box.top,x,box.bottom)}
         labels.color=style.muted
         text.forEach {label->

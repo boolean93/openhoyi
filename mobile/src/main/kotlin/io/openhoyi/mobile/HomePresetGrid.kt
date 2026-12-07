@@ -36,11 +36,11 @@ internal class HomePresetGrid(
     data class Visual(val button: Button, val name: TextView, val sparkline: CurveLibrarySparklineView, val label: TextView)
     private val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
         android.content.res.Configuration.UI_MODE_NIGHT_YES
-    private val labelInk = if (dark) style.ink else 0xff101938.toInt()
-    private val surface = wallpaperTint(style.surface, if (dark) 219 else 184)
-    private val separator = wallpaperTint(style.ink, if (dark) 48 else 23)
-    private val rim = if (dark) wallpaperTint(style.ink, 29) else 0x50ffffff
-    private val radius = if (portrait) 10 else 15
+    private val labelInk = if (style.studio) style.muted else if (dark) style.ink else 0xff101938.toInt()
+    private val surface = if (style.studio) style.surface else wallpaperTint(style.surface, if (dark) 219 else 184)
+    private val separator = if (style.studio) style.border else wallpaperTint(style.ink, if (dark) 48 else 23)
+    private val rim = if (style.studio) style.border else if (dark) wallpaperTint(style.ink, 29) else 0x50ffffff
+    private val radius = if (style.studio) (if (portrait) 14 else 16) else if (portrait) 10 else 15
     private val endGap = if (short) 7 else 17
     private val airyHeight = if (portrait) 59 else 66
     private val minHeightDp = if (short) 48 else airyHeight
@@ -53,13 +53,13 @@ internal class HomePresetGrid(
     private val slots = (listOf(0) + PresetSlots.userFacing).map { slot ->
         val title = if (slot == 0) context.getString(R.string.lever_title)
             else context.getString(R.string.home_shortcut_preset, PresetSlots.label(slot))
-        Tile("$tagPrefix/direct-preset/$slot", title, if (slot == 0) Glyph.LEVER else Glyph.BOOKMARK) {
+        Tile("$tagPrefix/direct-preset/$slot", title, if (slot == 0) Glyph.LEVER else Glyph.BOOKMARK, studioSlot = slot) {
             onSlotClick(slot)
         }
     }
     private val previous = onLastClick?.let { click ->
         Tile("$tagPrefix/last-curve", context.getString(R.string.home_shortcut_previous),
-            Glyph.CLOCK, "$tagPrefix/quick-launch", "$tagPrefix/quick-recipe", click)
+            Glyph.CLOCK, "$tagPrefix/quick-launch", "$tagPrefix/quick-recipe", studioSlot = HomeDirectPresetSlots.LAST, click = click)
     }
     val visuals = slots.map(Tile::visual)
     val last get() = requireNotNull(previous).visual
@@ -71,7 +71,7 @@ internal class HomePresetGrid(
         tag = "$tagPrefix/preset-group"
         background = cardSurface()
         clipToOutline = true
-        elevation = if (dark) dp(3).toFloat() else 0f
+        elevation = if (dark && !style.studio) dp(3).toFloat() else 0f
     }
 
     init {
@@ -142,6 +142,10 @@ internal class HomePresetGrid(
     // Draw the contact shadow in the parent so the card's rounded ripple clipping
     // cannot cut it off. Tablet A–D has a single contact shadow around the group.
     override fun dispatchDraw(canvas: Canvas) {
+        if (style.studio) {
+            super.dispatchDraw(canvas)
+            return
+        }
         for (rowIndex in 0 until childCount) {
             val child = getChildAt(rowIndex)
             if (child is Tile) {
@@ -185,7 +189,7 @@ internal class HomePresetGrid(
     }
 
     private fun cardSurface() = style.shape(surface, radius = radius).apply {
-        if (dark) {
+        if (dark && !style.studio) {
             orientation = GradientDrawable.Orientation.TOP_BOTTOM
             // A small palette-derived top lift reads above the shadow on a near-black
             // solid background, without a bright full outline or sacrificing contrast.
@@ -194,7 +198,7 @@ internal class HomePresetGrid(
                 surface,
             )
         }
-        setStroke(dp(1), rim)
+        setStroke(dp(1).coerceAtLeast(1), rim)
     }
 
     private fun row() = style.row().apply {
@@ -216,7 +220,7 @@ internal class HomePresetGrid(
             arranged = visible
             columns = fit
         }
-        if (!portrait && fit == visible.size) sizeWideTiles(visible, widthPx)
+        if (!portrait && !style.studio && fit == visible.size) sizeWideTiles(visible, widthPx)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
@@ -267,7 +271,7 @@ internal class HomePresetGrid(
         (group.parent as? android.view.ViewGroup)?.removeView(group)
         group.removeAllViews()
         removeAllViews()
-        if (!portrait && fit == visible.size) {
+        if (!portrait && !style.studio && fit == visible.size) {
             val strip = row()
             addView(strip, LayoutParams(-1, -2))
             if (hasLever) {
@@ -283,6 +287,13 @@ internal class HomePresetGrid(
             if (hasLast) previous?.let {
                 it.standalone(true)
                 strip.addView(it, LayoutParams(0, -1).withStart(endGap))
+            }
+        } else if (style.studio && !portrait && fit == visible.size) {
+            val strip = row()
+            addView(strip, LayoutParams(-1, -2))
+            visible.forEachIndexed { idx, slot ->
+                tile(slot).standalone(true)
+                strip.addView(tile(slot), LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).withStart(if (idx == 0) 0 else 8))
             }
         } else {
             visible.chunked(fit).forEachIndexed { rowIndex, entries ->
@@ -318,7 +329,8 @@ internal class HomePresetGrid(
     }
 
     private inner class Tile(
-        id: String, title: String, glyph: Glyph, actionId: String = id, nameId: String = "$id/name", click: () -> Unit,
+        id: String, title: String, glyph: Glyph, actionId: String = id, nameId: String = "$id/name",
+        private val studioSlot: Int = -1, click: () -> Unit,
     ) : FrameLayout(context) {
         private val mask = style.shape(Color.WHITE, radius = 0)
         private val ripple = ColorStateList.valueOf(wallpaperTint(style.ink, if (dark) 40 else 24))
@@ -348,31 +360,78 @@ internal class HomePresetGrid(
                     setPaddingRelative(0, 0, dp(previewInset), 0)
                 }
                 override fun onMeasure(w: Int, h: Int) {
-                    // Read intrinsic text width without changing the real child's measure spec.
-                    // A speculative measure can clear isLaidOut even when the final bounds are cached.
-                    val labelWidth = kotlin.math.ceil(android.text.Layout.getDesiredWidth(label.text, label.paint)).toInt()
-                    val total = MeasureSpec.getSize(w)
-                    val available = total - paddingStart - paddingEnd - labelWidth - dp(21)
-                    // Decorative previews have lower priority than the full slot label.
-                    val max = dp(if (portrait) 40 else 46)
-                    val target = if (available >= dp(18)) (available - dp(4)).coerceIn(0, max) else 0
-                    (spark.layoutParams as LinearLayout.LayoutParams).apply { width = target; marginStart = if (target > 0) dp(4) else 0 }
+                    if (!style.studio) {
+                        // Read intrinsic text width without changing the real child's measure spec.
+                        // A speculative measure can clear isLaidOut even when the final bounds are cached.
+                        val labelWidth = kotlin.math.ceil(android.text.Layout.getDesiredWidth(label.text, label.paint)).toInt()
+                        val total = MeasureSpec.getSize(w)
+                        val available = total - paddingStart - paddingEnd - labelWidth - dp(21)
+                        // Decorative previews have lower priority than the full slot label.
+                        val max = dp(if (portrait) 40 else 46)
+                        val target = if (available >= dp(18)) (available - dp(4)).coerceAtLeast(0).coerceAtMost(max) else 0
+                        (spark.layoutParams as? LinearLayout.LayoutParams)?.apply { width = target; marginStart = if (target > 0) dp(4) else 0 }
+                    }
                     super.onMeasure(w, h)
                 }
             }
-            header.addView(PresetGlyph(context, glyph, labelInk), LinearLayout.LayoutParams(dp(16), dp(16)))
-            header.addView(label, LinearLayout.LayoutParams(0, -2, 1f).withStart(5))
-            header.addView(spark, LinearLayout.LayoutParams(dp(40), dp(16)))
+            if (style.studio) {
+                val chipColor = when (studioSlot) {
+                    0 -> StudioMorandiPalette.mistLavender
+                    1 -> StudioMorandiPalette.dustyBlue
+                    2 -> StudioMorandiPalette.sageGreen
+                    3 -> StudioMorandiPalette.warmOat
+                    4 -> StudioMorandiPalette.softBlush
+                    else -> if (dark) 0xFF35373E.toInt() else 0xFFD6D6D2.toInt()
+                }
+                val chipText = when (studioSlot) {
+                    0 -> "L"
+                    in 1..4 -> PresetSlots.label(studioSlot)
+                    else -> "↺"
+                }
+                val chipInk = if (studioSlot in 0..4) 0xC8101214.toInt() else style.ink
+                val chip = object : View(context) {
+                    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = chipColor }
+                    private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = chipInk
+                        textAlign = Paint.Align.LEFT
+                        typeface = TaskTypography.face(context, 700)
+                        textSize = AppTextUnits.pixels(resources, if (studioSlot in 0..4) 12f else 13f)
+                    }
+                    private val bounds = android.graphics.Rect()
+                    private val rect = android.graphics.RectF()
+                    override fun onDraw(canvas: Canvas) {
+                        val r = dp(7).toFloat()
+                        rect.set(0f, 0f, width.toFloat(), height.toFloat())
+                        canvas.drawRoundRect(rect, r, r, bg)
+                        tp.getTextBounds(chipText, 0, chipText.length, bounds)
+                        canvas.drawText(chipText, width / 2f - bounds.exactCenterX(), height / 2f - bounds.exactCenterY(), tp)
+                    }
+                }.apply {
+                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                label.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                header.addView(chip, LinearLayout.LayoutParams(dp(26), dp(26)))
+                header.addView(label, LinearLayout.LayoutParams(0, -2, 1f).withStart(6))
+                spark.visibility = GONE
+            } else {
+                header.addView(PresetGlyph(context, glyph, labelInk), LinearLayout.LayoutParams(dp(16), dp(16)))
+                header.addView(label, LinearLayout.LayoutParams(0, -2, 1f).withStart(5))
+                header.addView(spark, LinearLayout.LayoutParams(dp(40), dp(16)))
+            }
             words.addView(header, LinearLayout.LayoutParams(-1, -2))
             // The reference longest name is 133dp wide on a 360dp screen.
             // Noto Sans SC 550 measures ~132dp at 13sp; preserve app font scaling and a 1dp
             // allowance for physical-pixel rounding on the 360dp acceptance viewport.
-            val titleSp = if (portrait) 13 else if (short) 14 else 15
+            val titleSp = if (style.studio) (if (portrait) 13 else 14) else if (portrait) 13 else if (short) 14 else 15
             val name = style.text("", TaskProductVisualStyle.Type(titleSp, 550, titleSp + 5), nameId).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 setPaddingRelative(dp(nameInset), 0, 0, 0)
+                if (style.studio) {
+                    setSingleLine(true)
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
             }
-            words.addView(name, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (short) 0 else 3) })
+            words.addView(name, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (style.studio) 8 else if (short) 0 else 3) })
             val button = Button(context).apply {
                 tag = actionId
                 setPadding(0, 0, 0, 0)
@@ -388,7 +447,10 @@ internal class HomePresetGrid(
                     addState(intArrayOf(android.R.attr.state_focused),
                         RippleDrawable(ripple, style.shape(wallpaperTint(style.accent, 44), radius = 0), style.shape(Color.WHITE, radius = 0)))
                     addState(intArrayOf(android.R.attr.state_selected),
-                        RippleDrawable(ripple, style.shape(wallpaperTint(style.accent, 18), radius = 0), style.shape(Color.WHITE, radius = 0)))
+                        if (style.studio) RippleDrawable(ripple, style.shape(Color.TRANSPARENT, radius = radius).apply {
+                            setStroke(dp(2).coerceAtLeast(2), style.primary)
+                        }, style.shape(Color.WHITE, radius = radius))
+                        else RippleDrawable(ripple, style.shape(wallpaperTint(style.accent, 18), radius = 0), style.shape(Color.WHITE, radius = 0)))
                     addState(intArrayOf(), RippleDrawable(ripple, null, mask))
                 }
             }
@@ -404,7 +466,7 @@ internal class HomePresetGrid(
         }
         fun standalone(value: Boolean) {
             background = if (value) cardSurface() else null
-            elevation = if (value && dark) dp(3).toFloat() else 0f
+            elevation = if (value && dark && !style.studio) dp(3).toFloat() else 0f
         }
     }
 

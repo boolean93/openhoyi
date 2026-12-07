@@ -17,17 +17,18 @@ internal class SettingsBinaryChoice(
     init {
         orientation = HORIZONTAL
         isBaselineAligned = false
-        background = style.shape(style.page, radius = 10)
-        setPadding(style.dp(2), style.dp(2), style.dp(2), style.dp(2))
+        background = style.shape(style.page, radius = if (style.studio) 12 else 10)
+        val pad = style.dp(if (style.studio) 3 else 2)
+        setPadding(pad, pad, pad, pad)
         listOf(first, second).forEachIndexed { index, caption ->
             val choice = style.button(Button(context)).apply {
                 gravity = Gravity.CENTER
                 text = caption
                 style.apply(this, TaskProductVisualStyle.auxiliary)
                 gravity = Gravity.CENTER
-                minHeight = style.dp(48); minimumHeight = minHeight
-                minWidth = style.dp(64); minimumWidth = minWidth
-                setPaddingRelative(style.dp(6), style.dp(4), style.dp(6), style.dp(4))
+                minHeight = style.dp(if (style.studio) 42 else 48); minimumHeight = minHeight
+                minWidth = style.dp(if (style.studio) 72 else 64); minimumWidth = minWidth
+                setPaddingRelative(style.dp(if (style.studio) 12 else 6), style.dp(4), style.dp(if (style.studio) 12 else 6), style.dp(4))
                 setOnClickListener {
                     if (this@SettingsBinaryChoice.isEnabled && observed != null && observed != (index == 1))
                         request(index == 1)
@@ -53,10 +54,23 @@ internal class SettingsBinaryChoice(
                 val active = observed == (index == 1)
                 isSelected = active
                 isEnabled = this@SettingsBinaryChoice.isEnabled && observed != null
-                setTextColor(if (active) style.accent else if (isEnabled) style.ink else style.muted)
-                background = RippleDrawable(ColorStateList.valueOf(style.selected),
-                    style.shape(if (active) style.selected else Color.TRANSPARENT, radius = 8),
-                    style.shape(Color.WHITE, radius = 8))
+                if (style.studio) {
+                    setTextColor(when {
+                        active && isEnabled -> style.onAccent
+                        active -> style.muted
+                        isEnabled -> style.ink
+                        else -> style.muted
+                    })
+                    val fill = if (active) (if (isEnabled) style.accent else style.selected) else Color.TRANSPARENT
+                    background = RippleDrawable(ColorStateList.valueOf(style.selected),
+                        style.shape(fill, radius = 9),
+                        style.shape(Color.WHITE, radius = 9))
+                } else {
+                    setTextColor(if (active) style.accent else if (isEnabled) style.ink else style.muted)
+                    background = RippleDrawable(ColorStateList.valueOf(style.selected),
+                        style.shape(if (active) style.selected else Color.TRANSPARENT, radius = 8),
+                        style.shape(Color.WHITE, radius = 8))
+                }
             }
         }
     }

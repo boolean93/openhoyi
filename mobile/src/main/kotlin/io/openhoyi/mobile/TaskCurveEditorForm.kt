@@ -16,8 +16,9 @@ internal class TaskCurveEditorForm(private val activity: ThemedActivity, body: L
     private fun dp(value: Int) = style.dp(value)
     private fun cell() = style.visual.column("bean-full-field")
     private fun panel() = cell().apply {
-        background = style.visual.shape(style.visual.surface, true)
-        setPadding(dp(16), dp(8), dp(16), dp(8))
+        val studio = style.visual.studio
+        background = style.visual.shape(style.visual.surface, true, if (studio) 16 else 12)
+        setPadding(dp(16), dp(if (studio) 12 else 8), dp(16), dp(if (studio) 12 else 8))
     }
     private inner class MetadataCell : LinearLayout(activity) {
         init { tag = "bean-full-field"; orientation = HORIZONTAL; isBaselineAligned = false; gravity = android.view.Gravity.CENTER_VERTICAL
@@ -90,9 +91,10 @@ internal class TaskCurveEditorForm(private val activity: ThemedActivity, body: L
         (parent as ViewGroup).removeView(this)
         textSize = 20f; gravity = android.view.Gravity.CENTER
         minimumHeight = dp(180)
+        if (style.visual.studio) setTextColor(style.visual.muted)
         background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(style.visual.surface); cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), style.visual.accent, dp(5).toFloat(), dp(4).toFloat())
+            setColor(style.visual.surface); cornerRadius = dp(if (style.visual.studio) 16 else 14).toFloat()
+            setStroke(dp(1), if (style.visual.studio) style.visual.border else style.visual.accent, dp(5).toFloat(), dp(4).toFloat())
         }
     }
     private val removes = mutableListOf<android.widget.Button>()
@@ -236,7 +238,8 @@ internal class TaskCurveEditorForm(private val activity: ThemedActivity, body: L
             shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(colors.ink(flow))
         }
         stageModes[index].setTextColor(colors.ink(flow))
-        stageModes[index].background = style.visual.shape(colors.tint(flow), false, 6)
+        stageModes[index].background = style.visual.shape(colors.tint(flow), false, if (style.visual.studio) 999 else 6)
+        if (style.visual.studio) stageModes[index].setPadding(dp(10), dp(2), dp(10), dp(2))
     }
     fun onStageCountChanged(action: (Int) -> Unit) { changeCount = action }
     fun setStageCount(count: Int) {

@@ -300,13 +300,18 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             sleepCard.removeView(allDays)
             scheduleButtons += allDays
             val batch = android.widget.FrameLayout(this).apply {
-                addView(allDays, android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.CENTER_VERTICAL))
+                addView(allDays, android.widget.FrameLayout.LayoutParams(-2, -2,
+                    (if (style.studio) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL))
+            }
+            if (style.studio) {
+                allDays.background = style.shape(style.page, outline = true, radius = 10)
+                allDays.setPaddingRelative(dp(12), dp(6), dp(10), dp(6))
             }
             // SettingsPairLayout needs a finite measure width. Nesting it as the
             // natural-size child of another pair gave it width 0 and made the
             // weekly action label consume several invisible lines at the landing.
             style.add(sleepCard, SettingsColumns(this, style, toggleRow, batch, org.json.JSONObject(),
-                firstFraction = .30f, minimumFirstWidth = { dp(190) }, minimumSecondWidth = { dp(96) },
+                firstFraction = if (style.studio) .45f else .30f, minimumFirstWidth = { dp(190) }, minimumSecondWidth = { dp(96) },
                 gapDp = 16, stackGapDp = 4).apply { tag = "settings/machine/weekly-actions" }, 2)
         } else scheduleButtons += action(sleepCard, getString(R.string.machine_settings_schedule_every_day)) {
             editScheduleDay(null, getString(R.string.machine_settings_schedule_every_day))
@@ -412,7 +417,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             embeddedStandbyDelay = standbyDelay
             standbyCard.removeView(standbyDelay)
             standbyCard.removeView(standbyRow)
-            val standbyGrid = SettingsWideGrid(this, style, 2, 240, 560, 12) { columns ->
+            val standbyGrid = SettingsWideGrid(this, style, 2, 240, 560, if (style.studio) 28 else 12) { columns ->
                 standbyRow.setWideDraftLayout(columns > 1)
             }.apply {
                 tag = "settings/machine/standby-grid"
@@ -420,6 +425,10 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                     TaskProductVisualStyle.action), standbyDelay, "settings/machine/standby-delay")
                 standbyDelay.minimumWidth = dp(112)
                 visual.action(standbyDelay, outline = true, icon = "chevron", atEnd = true)
+                if (style.studio) {
+                    standbyDelay.background = style.shape(style.page, outline = true, radius = 10)
+                    standbyDelay.setPaddingRelative(dp(12), dp(6), dp(10), dp(6))
+                }
                 addView(delay)
                 addView(standbyRow)
             }
@@ -437,10 +446,10 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             }
             val pairs=listOf(brewHeatingButton to R.string.settings_hig_brew_heat,steamHeatingButton to R.string.setting_steam_heating,
                 lightButton to R.string.setting_light,waterSupplyButton to R.string.machine_settings_supply_label,runModeButton to R.string.machine_settings_run_mode_label)
-            val functionGrid = SettingsWideGrid(this, style, 3, 102, 322, 8).apply {
+            val functionGrid = SettingsWideGrid(this, style, 3, if (style.studio) 132 else 102, if (style.studio) 420 else 322, if (style.studio) 10 else 8).apply {
                 tag = "settings/machine/function-grid"
             }
-            val choiceGrid = SettingsWideGrid(this, style, 2, 158, 326, 12).apply {
+            val choiceGrid = SettingsWideGrid(this, style, if (style.studio) 1 else 2, 158, if (style.studio) 9999 else 326, 12).apply {
                 tag = "settings/machine/setting-choices"
             }
             pairs.forEach {(button,label)->
@@ -451,9 +460,16 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                     R.string.machine_settings_run_mode_label -> R.string.settings_hig_run_short
                     else -> label
                 }
-                val row = visual.pair(style.text(getString(caption),TaskProductVisualStyle.Type(16, 550, 24)), control,
-                    "settings/machine/function/$label", gapDp = if (button is HoyiSwitch) 4 else 6)
-                row.setPadding(0, 0, 0, 0)
+                val row = visual.pair(style.text(getString(caption),TaskProductVisualStyle.Type(if (style.studio && button is HoyiSwitch) 14 else 16, 550, 22)), control,
+                    "settings/machine/function/$label", gapDp = if (button is HoyiSwitch) (if (style.studio) 8 else 4) else (if (style.studio) 12 else 6))
+                if (style.studio && button is HoyiSwitch) {
+                    row.background = style.shape(style.page, radius = 12)
+                    row.setPadding(dp(12), dp(2), dp(8), dp(2))
+                } else if (style.studio) {
+                    row.setPadding(0, dp(4), 0, dp(4))
+                } else {
+                    row.setPadding(0, 0, 0, 0)
+                }
                 (if (button is HoyiSwitch) functionGrid else choiceGrid).addView(row)
             }
             style.add(functionsCard, functionGrid, 4)
