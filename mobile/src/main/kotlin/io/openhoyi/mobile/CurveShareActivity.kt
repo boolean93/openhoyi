@@ -3,35 +3,71 @@ package io.openhoyi.mobile
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputFilter
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.FileProvider
+import java.util.concurrent.atomic.AtomicInteger
 
 class CurveShareActivity : ThemedActivity() {
     companion object {
         const val CURVE_ID = "curveId"
-        private const val EXPORT = 61
-        private const val SAVE_CARD = 63
+        private const val EXPORT_JSON = 61
+        private const val SAVE_CARD_SAF = 63
+        private const val PREFS_NAME = "curve_share_workbench"
+        private const val KEY_THEME = "theme"
+        private const val KEY_INCLUDE_QR = "include_qr"
+        private const val MAX_NOTE_CHARS = 120
     }
+
     private var document: CustomCurveDocument? = null
     private var sequenceDocument: CurveSequenceDocument? = null
     private var exportedUri: Uri? = null
-    private var sharingCard = false
+    private var busyAction = false
+
+    private var cardTheme: ShareCardTheme = ShareCardTheme.PORCELAIN
+    private var includeQr: Boolean = true
+    private var showNote: Boolean = false
+    private var brewNote: String = ""
+
+    private val renderGeneration = AtomicInteger(0)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingRenderRunnable: Runnable? = null
+
+    private lateinit var style: TaskProductVisualStyle
+    private lateinit var previewView: ShareCardPreviewView
+    private lateinit var specLabel: TextView
+    private lateinit var porcelainOption: LinearLayout
+    private lateinit var obsidianOption: LinearLayout
+    private lateinit var qrChip: LinearLayout
+    private lateinit var noteChip: LinearLayout
+    private lateinit var noteSection: LinearLayout
+    private lateinit var noteInput: EditText
     private lateinit var shareCardButton: Button
-    private lateinit var shareFile: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val style = TaskProductVisualStyle(this)
-        val body = style.page(this, getString(R.string.profiles_share_title), getString(R.string.profiles_text_hint))
-        // One page-level 8dp gap, not the legacy header's 12dp plus another 8dp.
+        style = TaskProductVisualStyle(this)
+        val body = style.page(this, getString(R.string.curve_share_workbench_title))
         (body.tag as BeanPageRegions).header.apply {
             protectPhotoSection(style)
             (layoutParams as LinearLayout.LayoutParams).bottomMargin = style.dp(8)
         }
+
         val requestedId = intent.getStringExtra(CURVE_ID)
         val seq = runCatching {
             savedInstanceState?.getString("sequenceDocument")?.let(CurveSequenceDocument::decode)
@@ -41,112 +77,320 @@ class CurveShareActivity : ThemedActivity() {
             savedInstanceState?.getString("document")?.let(CustomCurveDocument::decode)
                 ?: profileDocument(requestedId)
         }.getOrNull() else null
-        if (doc == null && seq == null) { HoyiUi.label(this, body, getString(R.string.profiles_missing), 17); return }
+        if (doc == null && seq == null) {
+            HoyiUi.label(this, body, getString(R.string.profiles_missing), 17)
+            return
+        }
         document = doc
         sequenceDocument = seq
         exportedUri = savedInstanceState?.getString("exportedUri")?.let(Uri::parse)
-        val workspace = TaskWorkspaceLayout(this, supportingWidthFraction = .38f, supportingMaxWidthDp = 440, boundedSecondaryViewport = true, unifiedPortrait = true).apply {
+
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        cardTheme = ShareCardTheme.fromKey(savedInstanceState?.getString("cardTheme") ?: prefs.getString(KEY_THEME, null))
+        includeQr = savedInstanceState?.getBoolean("includeQr", prefs.getBoolean(KEY_INCLUDE_QR, true))
+            ?: prefs.getBoolean(KEY_INCLUDE_QR, true)
+        showNote = savedInstanceState?.getBoolean("showNote", false) ?: false
+        brewNote = savedInstanceState?.getString("brewNote").orEmpty()
+
+        val workspace = TaskWorkspaceLayout(
+            this,
+            supportingWidthFraction = .40f,
+            supportingMaxWidthDp = 420,
+            boundedSecondaryViewport = true,
+            unifiedPortrait = true,
+        ).apply {
             fillSecondaryViewport = true
             listOf(primaryBody, secondaryBody).forEach { pane ->
-                pane.setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
-                pane.background = style.shape(style.surface, true, 16)
-                pane.keepOwnBackdropTreatment()
+                pane.setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(14))
+                pane.protectPhotoSection(style)
             }
         }
         body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))
-        if (seq != null) sequenceSharePreview(workspace, seq, style) else sharePreview(workspace, requireNotNull(doc))
-        val actions = workspace.secondaryBody.apply { tag = "product/share/actions" }
-        style.add(actions, style.text(getString(R.string.profiles_share_methods), TaskProductVisualStyle.section))
-        val json = seq?.encode() ?: requireNotNull(doc).encode()
-        val exportId = seq?.id ?: requireNotNull(doc).id
-        val shareName = seq?.name ?: requireNotNull(doc).name
 
-        val shareUrl = seq?.let(CurveShareCodec::encodeShareUrl)
-            ?: CurveShareCodec.encodeShareUrl(requireNotNull(doc))
-        shareCardButton = style.action(actions, getString(R.string.curve_share_card_action), "product/share/card", primary = true, top = 12) {
-            shareRecipeCard(doc, seq, shareName)
-        }
-        style.action(actions, getString(R.string.curve_share_link_copy), "product/share/link", outline = true, top = 8) {
-            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(
-                ClipData.newPlainText(shareName, shareUrl),
-            )
-            Toast.makeText(this, R.string.curve_share_link_copied, Toast.LENGTH_SHORT).show()
-        }
-        style.action(actions, getString(R.string.curve_share_card_save), "product/share/save-card", outline = true, top = 8) {
-            startActivityForResult(
-                Intent(Intent.ACTION_CREATE_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("image/png")
-                    .putExtra(Intent.EXTRA_TITLE, "openhoyi-$exportId.png"),
-                SAVE_CARD,
-            )
-        }
-        style.divider(actions)
+        buildPreviewPane(workspace)
+        buildControlPane(workspace, doc, seq)
+        syncControlStates()
+        scheduleCardRender(immediate = true)
+    }
 
-        val support = style.column("product/share/support")
-        style.add(support, style.text(getString(R.string.curve_share_more_formats), TaskProductVisualStyle.auxiliary, secondary = true))
-        style.action(support, getString(R.string.profiles_export_file), "product/share/export", top = 6) {
-            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-                .putExtra(Intent.EXTRA_TITLE, "openhoyi-$exportId.json"), EXPORT)
+    private fun buildPreviewPane(workspace: TaskWorkspaceLayout) {
+        val headerRow = style.row("product/share/preview-header").apply {
+            gravity = Gravity.CENTER_VERTICAL
         }
-        shareFile = style.action(support, getString(R.string.profiles_share_file), "product/share/file", outline = true, top = 6) {
-            exportedUri?.let { uri ->
-                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, uri)
-                    .apply { clipData = ClipData.newUri(contentResolver, getString(R.string.profiles_json), uri) }
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), getString(R.string.profiles_share_title)))
+        val hint = style.text(getString(R.string.share_workbench_preview_label), TaskProductVisualStyle.auxiliary, secondary = true)
+        specLabel = style.text("", TaskProductVisualStyle.auxiliary, "product/share/spec", secondary = true).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        headerRow.addView(hint, LinearLayout.LayoutParams(0, -2, 1f))
+        headerRow.addView(specLabel, LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(8) })
+        style.add(workspace.primaryBody, headerRow)
+
+        previewView = ShareCardPreviewView(this).apply {
+            tag = "product/share/card-preview"
+            setPadding(style.dp(4), style.dp(10), style.dp(4), style.dp(6))
+            isClickable = true
+            isFocusable = true
+            contentDescription = getString(R.string.share_workbench_preview_label)
+            setOnClickListener {
+                currentBitmap()?.let { showFullCardPreviewDialog(it) }
             }
-        }.apply { isEnabled = exportedUri != null }
+        }
+        val previewLp = if (workspace.portraitScroll) {
+            LinearLayout.LayoutParams(-1, style.dp(420)).apply { topMargin = style.dp(4) }
+        } else {
+            LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = style.dp(4) }
+        }
+        workspace.primaryBody.addView(previewView, previewLp)
+    }
 
-        listOf(
-            "card" to "qr",
-            "link" to "link",
-            "save-card" to "image",
-            "text" to "share",
-            "export" to "export",
-            "file" to "share",
-        ).forEach { (id, glyph) ->
-            val target = actions.findViewWithTag<Button>("product/share/$id")
-                ?: support.findViewWithTag<Button>("product/share/$id")
-            target?.let { HomeVisualIcon.buttonIcon(it, glyph) }
+    private fun buildControlPane(
+        workspace: TaskWorkspaceLayout,
+        doc: CustomCurveDocument?,
+        seq: CurveSequenceDocument?,
+    ) {
+        val controls = style.column("product/share/actions")
+        val shareName = seq?.name ?: requireNotNull(doc).name
+        val exportId = seq?.id ?: requireNotNull(doc).id
+        val json = seq?.encode() ?: requireNotNull(doc).encode()
+        val shareUrl = seq?.let(CurveShareCodec::encodeShareUrl) ?: CurveShareCodec.encodeShareUrl(requireNotNull(doc))
+
+        // 1. Style selector
+        style.add(controls, style.text(getString(R.string.share_workbench_section_style), TaskProductVisualStyle.auxiliary, secondary = true))
+        val styleRow = style.row("product/share/style-row")
+        porcelainOption = ShareWorkbenchControls.styleOption(
+            this, style, getString(R.string.share_workbench_style_porcelain),
+            Color.parseColor("#FCFBF8"), Color.parseColor("#DDE8E4"), "product/share/style-porcelain",
+        ) { selectTheme(ShareCardTheme.PORCELAIN) }
+        obsidianOption = ShareWorkbenchControls.styleOption(
+            this, style, getString(R.string.share_workbench_style_obsidian),
+            Color.parseColor("#13191D"), Color.parseColor("#2A5E9E"), "product/share/style-obsidian",
+        ) { selectTheme(ShareCardTheme.OBSIDIAN) }
+        styleRow.addView(porcelainOption, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(6) })
+        styleRow.addView(obsidianOption, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(6) })
+        style.add(controls, styleRow, top = 8)
+
+        // 2. Content toggles
+        style.add(controls, style.text(getString(R.string.share_workbench_section_content), TaskProductVisualStyle.auxiliary, secondary = true), top = 14)
+        val chipFlow = ShareChipFlowLayout(this, style.dp(8), style.dp(8))
+        qrChip = ShareWorkbenchControls.toggleChip(
+            this, style, getString(R.string.curve_share_chip_qr), tagName = "product/share/chip-qr",
+        ) {
+            includeQr = !includeQr
+            persistPreferences()
+            syncControlStates()
+            scheduleCardRender(immediate = true)
         }
-        style.add(support, style.text(getString(R.string.profiles_export_first), TaskProductVisualStyle.auxiliary, secondary = true), 6)
-        val compatText = if (seq != null) CurveSequencePresentation.decompressionNotice(this, seq) else profileExecutionSummary(requireNotNull(doc))
-        style.add(support, style.text(compatText, TaskProductVisualStyle.auxiliary,
-            "product/share/compatibility", true), 8)
-        style.action(support, getString(R.string.ui_full_details), "product/share/details", top = 6) {
-            val detailSummary = if (seq != null) CurveSequencePresentation.howItRunsLines(this, seq).joinToString("\n") else profileSummary(requireNotNull(doc))
-            beanDetails(shareName, detailSummary + "\n\n" + json)
+        noteChip = ShareWorkbenchControls.toggleChip(
+            this, style, getString(R.string.curve_share_chip_note), tagName = "product/share/chip-note",
+        ) {
+            showNote = !showNote
+            syncControlStates()
+            scheduleCardRender(immediate = true)
         }
-        if (!workspace.portraitScroll) support.addView(android.view.View(this), LinearLayout.LayoutParams(1, 0, 1f))
-        style.add(support, style.text(getString(R.string.profiles_text_hint), TaskProductVisualStyle.auxiliary,
-            "product/share/privacy", true), 8)
-        if (workspace.portraitScroll) actions.addView(support, LinearLayout.LayoutParams(-1, -2))
-        else actions.addView(android.widget.ScrollView(this).apply {
-            tag = "product/share/support-scroll"; isFillViewport = true; addView(support)
-        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        chipFlow.addView(qrChip)
+        chipFlow.addView(noteChip)
+        style.add(controls, chipFlow, top = 8)
+
+        // Optional inline brew note editor
+        noteSection = style.column("product/share/note-section")
+        style.add(noteSection, style.text(getString(R.string.curve_share_note_label), TaskProductVisualStyle.auxiliary, secondary = true))
+        noteInput = EditText(this).apply {
+            tag = "product/share/note-input"
+            style.apply(this, TaskProductVisualStyle.auxiliary)
+            hint = getString(R.string.curve_share_note_hint)
+            setHintTextColor(style.muted)
+            background = style.shape(style.page, outline = true, radius = 10)
+            setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
+            minHeight = style.dp(48)
+            filters = arrayOf(InputFilter.LengthFilter(MAX_NOTE_CHARS))
+            setText(brewNote)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    brewNote = s?.toString().orEmpty()
+                    scheduleCardRender(immediate = false)
+                }
+            })
+        }
+        style.add(noteSection, noteInput, top = 6)
+        style.add(controls, noteSection, top = 10)
+
+        style.divider(controls, top = 14, bottom = 14)
+
+        // 3. Primary + 2 secondary actions
+        shareCardButton = style.action(
+            controls,
+            getString(R.string.curve_share_action_card),
+            "product/share/card",
+            primary = true,
+            top = 0,
+        ) { shareRecipeCard(doc, seq, shareName) }.also {
+            HomeVisualIcon.buttonIcon(it, "share")
+        }
+
+        val pairRow = ShareEqualPairRow(this, style.dp(8))
+        val saveBtn = style.button(Button(this), outline = true).apply {
+            text = getString(R.string.share_workbench_save_gallery)
+            tag = "product/share/save-card"
+            HomeVisualIcon.buttonIcon(this, "image")
+            setOnClickListener { saveCardToGallery(doc, seq, exportId) }
+        }
+        val copyBtn = style.button(Button(this), outline = true).apply {
+            text = getString(R.string.curve_share_action_copy_passphrase)
+            tag = "product/share/link"
+            HomeVisualIcon.buttonIcon(this, "link")
+            setOnClickListener {
+                val summaryLine = buildReadableSummaryLine(doc, seq)
+                val message = CurveShareCodec.formatShareMessage(
+                    headerLine = getString(R.string.curve_share_passphrase_header, shareName),
+                    summaryLine = summaryLine,
+                    brewNote = if (showNote) brewNote else null,
+                    footerLine = getString(R.string.curve_share_passphrase_footer),
+                    shareUrl = shareUrl,
+                )
+                (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(
+                    ClipData.newPlainText(shareName, message),
+                )
+                Toast.makeText(this@CurveShareActivity, R.string.curve_share_passphrase_copied, Toast.LENGTH_SHORT).show()
+            }
+        }
+        pairRow.addView(saveBtn)
+        pairRow.addView(copyBtn)
+        style.add(controls, pairRow, top = 8)
+
+        // 4. Collapsible More Formats / Pro Output
+        val moreSection = ShareWorkbenchControls.collapsibleMoreSection(this, style, "product/share") { more ->
+            style.action(more, getString(R.string.curve_share_action_json_direct), "product/share/file", outline = true, top = 4) {
+                shareJsonDirectly(exportId, shareName, json)
+            }.also { HomeVisualIcon.buttonIcon(it, "share") }
+
+            style.action(more, getString(R.string.curve_share_action_json_save), "product/share/export", outline = true, top = 6) {
+                startActivityForResult(
+                    Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("application/json")
+                        .putExtra(Intent.EXTRA_TITLE, "openhoyi-${ShareMediaHelper.safeSlug(exportId, "curve")}.json"),
+                    EXPORT_JSON,
+                )
+            }.also { HomeVisualIcon.buttonIcon(it, "export") }
+
+            style.action(more, getString(R.string.ui_full_details), "product/share/details", outline = false, top = 4) {
+                val detailSummary = if (seq != null) CurveSequencePresentation.howItRunsLines(this, seq).joinToString("\n")
+                else profileSummary(requireNotNull(doc))
+                beanDetails(shareName, "$detailSummary\n\n$json")
+            }
+
+            val compatText = if (seq != null) CurveSequencePresentation.decompressionNotice(this, seq)
+            else profileExecutionSummary(requireNotNull(doc))
+            style.add(more, style.text(compatText, TaskProductVisualStyle.auxiliary, "product/share/compatibility", secondary = true), top = 6)
+            style.add(more, style.text(getString(R.string.profiles_text_hint), TaskProductVisualStyle.auxiliary, "product/share/privacy", secondary = true), top = 4)
+        }
+        style.add(controls, moreSection, top = 12)
+
+        if (workspace.portraitScroll) {
+            workspace.secondaryBody.addView(controls, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            workspace.secondaryBody.addView(
+                ScrollView(this).apply {
+                    tag = "product/share/support-scroll"
+                    isFillViewport = true
+                    addView(controls, ViewGroup.LayoutParams(-1, -2))
+                },
+                LinearLayout.LayoutParams(-1, 0, 1f),
+            )
+        }
+    }
+
+    private fun currentCardOptions(): CurveShareCardOptions = CurveShareCardOptions(
+        theme = cardTheme,
+        includeQr = includeQr,
+        brewNote = if (showNote) brewNote.trim() else "",
+    )
+
+    private fun selectTheme(next: ShareCardTheme) {
+        if (cardTheme == next) return
+        cardTheme = next
+        persistPreferences()
+        syncControlStates()
+        scheduleCardRender(immediate = true)
+    }
+
+    private fun persistPreferences() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putString(KEY_THEME, cardTheme.key)
+            .putBoolean(KEY_INCLUDE_QR, includeQr)
+            .apply()
+    }
+
+    private fun syncControlStates() {
+        ShareWorkbenchControls.bindStyleSelected(porcelainOption, style, cardTheme == ShareCardTheme.PORCELAIN)
+        ShareWorkbenchControls.bindStyleSelected(obsidianOption, style, cardTheme == ShareCardTheme.OBSIDIAN)
+        ShareWorkbenchControls.bindChipSelected(qrChip, style, includeQr)
+        ShareWorkbenchControls.bindChipSelected(noteChip, style, showNote)
+        noteSection.visibility = if (showNote) View.VISIBLE else View.GONE
+        val themeName = getString(
+            if (cardTheme == ShareCardTheme.PORCELAIN) R.string.share_workbench_style_porcelain
+            else R.string.share_workbench_style_obsidian,
+        )
+        specLabel.text = "$themeName · PNG"
+    }
+
+    private fun scheduleCardRender(immediate: Boolean) {
+        pendingRenderRunnable?.let(mainHandler::removeCallbacks)
+        val task = Runnable { renderPreviewAsync() }
+        pendingRenderRunnable = task
+        if (immediate) mainHandler.post(task) else mainHandler.postDelayed(task, 180L)
+    }
+
+    private fun renderPreviewAsync() {
+        val doc = document
+        val seq = sequenceDocument
+        if (doc == null && seq == null) return
+        val options = currentCardOptions()
+        val gen = renderGeneration.incrementAndGet()
+        Thread({
+            val rendered = runCatching {
+                if (seq != null) CurveShareCardRenderer.render(applicationContext, seq, options)
+                else CurveShareCardRenderer.render(applicationContext, requireNotNull(doc), options)
+            }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed || gen != renderGeneration.get()) {
+                    rendered?.takeUnless { it.isRecycled }?.recycle()
+                    return@runOnUiThread
+                }
+                if (rendered != null) {
+                    previewView.setCardBitmap(rendered)
+                }
+            }
+        }, "curve-card-preview").start()
     }
 
     private fun shareRecipeCard(doc: CustomCurveDocument?, seq: CurveSequenceDocument?, shareName: String) {
-        if (sharingCard) return
-        sharingCard = true
+        if (busyAction) return
+        busyAction = true
         shareCardButton.isEnabled = false
+        val options = currentCardOptions()
         Thread({
             val result = runCatching {
-                val file = if (seq != null) CurveShareCardRenderer.writeSharedPng(applicationContext, seq)
-                else CurveShareCardRenderer.writeSharedPng(applicationContext, requireNotNull(doc))
-                FileProvider.getUriForFile(applicationContext, "${applicationContext.packageName}.curveshare", file)
+                val file = if (seq != null) CurveShareCardRenderer.writeSharedPng(applicationContext, seq, options)
+                else CurveShareCardRenderer.writeSharedPng(applicationContext, requireNotNull(doc), options)
+                ShareMediaHelper.fileUri(applicationContext, file)
             }
             runOnUiThread {
-                sharingCard = false
+                busyAction = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 shareCardButton.isEnabled = true
                 result.onSuccess { uri ->
-                    val intent = Intent(Intent.ACTION_SEND)
-                        .setType("image/png")
-                        .putExtra(Intent.EXTRA_STREAM, uri)
-                        .apply { clipData = ClipData.newUri(contentResolver, shareName, uri) }
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    startActivity(Intent.createChooser(intent, getString(R.string.curve_share_card_action)))
+                    startActivity(
+                        ShareMediaHelper.shareFileIntent(
+                            this,
+                            uri,
+                            "image/png",
+                            shareName,
+                            getString(R.string.curve_share_action_card),
+                        ),
+                    )
                 }.onFailure {
                     Toast.makeText(this, R.string.curve_share_card_failed, Toast.LENGTH_LONG).show()
                 }
@@ -154,13 +398,92 @@ class CurveShareActivity : ThemedActivity() {
         }, "curve-card-share").start()
     }
 
+    private fun saveCardToGallery(doc: CustomCurveDocument?, seq: CurveSequenceDocument?, exportId: String) {
+        if (doc == null && seq == null) return
+        val options = currentCardOptions()
+        val fileName = "openhoyi-${ShareMediaHelper.safeSlug(exportId, "curve")}-${System.currentTimeMillis() % 100000}.png"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Thread({
+                val res = runCatching {
+                    val bitmap = if (seq != null) CurveShareCardRenderer.render(applicationContext, seq, options)
+                    else CurveShareCardRenderer.render(applicationContext, requireNotNull(doc), options)
+                    try {
+                        ShareMediaHelper.savePngToGallery(applicationContext, fileName, bitmap).getOrThrow()
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (res.isSuccess) {
+                        Toast.makeText(this, R.string.share_workbench_saved_gallery, Toast.LENGTH_SHORT).show()
+                    } else {
+                        launchSafCardSave(fileName)
+                    }
+                }
+            }, "curve-card-gallery").start()
+        } else {
+            launchSafCardSave(fileName)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchSafCardSave(fileName: String) {
+        startActivityForResult(
+            Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/png")
+                .putExtra(Intent.EXTRA_TITLE, fileName),
+            SAVE_CARD_SAF,
+        )
+    }
+
+    private fun shareJsonDirectly(exportId: String, shareName: String, json: String) {
+        Thread({
+            val res = runCatching {
+                val file = ShareMediaHelper.writeCacheTextFile(
+                    applicationContext,
+                    "openhoyi-${ShareMediaHelper.safeSlug(exportId, "curve")}.json",
+                    json,
+                )
+                ShareMediaHelper.fileUri(applicationContext, file)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                res.onSuccess { uri ->
+                    exportedUri = uri
+                    startActivity(
+                        ShareMediaHelper.shareFileIntent(
+                            this,
+                            uri,
+                            "application/json",
+                            shareName,
+                            getString(R.string.curve_share_action_json_direct),
+                        ),
+                    )
+                }.onFailure {
+                    Toast.makeText(this, R.string.profiles_export_failed, Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "curve-json-share").start()
+    }
+
+    private fun buildReadableSummaryLine(doc: CustomCurveDocument?, seq: CurveSequenceDocument?): String =
+        if (seq != null) {
+            CurveSequencePresentation.waveformHeadline(this, seq)
+        } else {
+            val d = requireNotNull(doc)
+            val mode = profileModeLabel(d)
+            "${d.temperatureC}°C · ${CurveDraftNumber.format(d.targetHundredthsGram, 2)}g · ${d.stages.size}段$mode"
+        }
+
     @Deprecated("Platform activity results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         when (requestCode) {
-            EXPORT -> {
+            EXPORT_JSON -> {
                 val json = sequenceDocument?.encode() ?: document?.encode() ?: return
                 Thread({
                     val result = runCatching {
@@ -169,19 +492,24 @@ class CurveShareActivity : ThemedActivity() {
                     }
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
-                        if (result.isSuccess) { exportedUri = uri; shareFile.isEnabled = true }
-                        Toast.makeText(this, if (result.isSuccess) R.string.profiles_export_success else R.string.profiles_export_failed, Toast.LENGTH_LONG).show()
+                        if (result.isSuccess) exportedUri = uri
+                        Toast.makeText(
+                            this,
+                            if (result.isSuccess) R.string.profiles_export_success else R.string.profiles_export_failed,
+                            Toast.LENGTH_LONG,
+                        ).show()
                     }
                 }, "curve-document-export").start()
             }
-            SAVE_CARD -> {
+            SAVE_CARD_SAF -> {
                 val doc = document
                 val seq = sequenceDocument
                 if (doc == null && seq == null) return
+                val options = currentCardOptions()
                 Thread({
                     val result = runCatching {
-                        val bitmap = if (seq != null) CurveShareCardRenderer.render(applicationContext, seq)
-                        else CurveShareCardRenderer.render(applicationContext, requireNotNull(doc))
+                        val bitmap = if (seq != null) CurveShareCardRenderer.render(applicationContext, seq, options)
+                        else CurveShareCardRenderer.render(applicationContext, requireNotNull(doc), options)
                         try {
                             val output = contentResolver.openOutputStream(uri) ?: error("No image output")
                             output.use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
@@ -191,7 +519,11 @@ class CurveShareActivity : ThemedActivity() {
                     }
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
-                        Toast.makeText(this, if (result.isSuccess) R.string.curve_share_card_saved else R.string.curve_share_card_failed, Toast.LENGTH_LONG).show()
+                        Toast.makeText(
+                            this,
+                            if (result.isSuccess) R.string.curve_share_card_saved else R.string.curve_share_card_failed,
+                            Toast.LENGTH_LONG,
+                        ).show()
                     }
                 }, "curve-card-save").start()
             }
@@ -203,6 +535,15 @@ class CurveShareActivity : ThemedActivity() {
         document?.let { outState.putString("document", it.encode()) }
         sequenceDocument?.let { outState.putString("sequenceDocument", it.encode()) }
         outState.putString("exportedUri", exportedUri?.toString())
+        outState.putString("cardTheme", cardTheme.key)
+        outState.putBoolean("includeQr", includeQr)
+        outState.putBoolean("showNote", showNote)
+        outState.putString("brewNote", brewNote)
+    }
+
+    override fun onDestroy() {
+        pendingRenderRunnable?.let(mainHandler::removeCallbacks)
+        super.onDestroy()
     }
 }
 
@@ -212,31 +553,18 @@ internal fun ThemedActivity.sequenceProfileDocument(id: String?): CurveSequenceD
     return app.curves.find(id)?.sequenceDocument
 }
 
-private fun ThemedActivity.sequenceSharePreview(
-    workspace: TaskWorkspaceLayout,
-    seq: CurveSequenceDocument,
-    style: TaskProductVisualStyle,
-) {
-    val content = style.column("product/share/sequence-preview")
-    style.add(content, style.text(seq.name, TaskProductVisualStyle.title))
-    style.add(content, style.text(CurveSequencePresentation.waveformHeadline(this, seq), TaskProductVisualStyle.auxiliary, secondary = true), 4)
-    content.addView(SequenceWaveformView(this, style).apply { sequence = seq }, LinearLayout.LayoutParams(-1, style.dp(176)).apply { topMargin = style.dp(12) })
-    style.add(content, style.text(CurveSequencePresentation.howItRunsLines(this, seq).joinToString("\n• ", prefix = "• "), TaskProductVisualStyle.body), 12)
-    workspace.primaryBody.addView(android.widget.ScrollView(this).apply {
-        isFillViewport = false
-        addView(content, android.widget.FrameLayout.LayoutParams(-1, -2))
-    }, LinearLayout.LayoutParams(-1, -1))
-}
+internal fun ThemedActivity.profileStore(body: LinearLayout): CustomCurveStore? =
+    (application as MobileApplication).customCurvesResult.getOrNull().also {
+        if (it == null) HoyiUi.label(this, HoyiUi.card(this, body), getString(R.string.profiles_unavailable), 17, true)
+    }
 
-internal fun ThemedActivity.profileStore(body: LinearLayout): CustomCurveStore? = (application as MobileApplication).customCurvesResult.getOrNull().also {
-    if (it == null) HoyiUi.label(this, HoyiUi.card(this, body), getString(R.string.profiles_unavailable), 17, true)
-}
 internal fun ThemedActivity.profileDocument(id: String?): CustomCurveDocument? {
     if (id == null) return null
     val app = application as MobileApplication
     if (id.startsWith("draft-")) return app.customCurvesResult.getOrThrow().find(id)
     return app.curves.find(id)?.let { CustomCurveDocument.fromLibraryItem(it) }
 }
+
 internal fun ThemedActivity.profileSummary(doc: CustomCurveDocument): String = buildString {
     val preview = CurveStageParameters.preview(doc)
     append(getString(R.string.profiles_summary, doc.temperatureC, CurveDraftNumber.format(doc.targetHundredthsGram, 2), doc.stages.size))
@@ -244,17 +572,26 @@ internal fun ThemedActivity.profileSummary(doc: CustomCurveDocument): String = b
         append('\n').append(profileWaterLimitSummary(doc))
     doc.stages.forEachIndexed { index, stage ->
         append('\n')
-        append(when (preview.stages[index].unit) {
-            CurveStageParameters.Unit.PRESSURE_BAR -> getString(R.string.profiles_stage_pressure_summary, index + 1,
-                CurveDraftNumber.format(stage.target, 1), CurveDraftNumber.format(stage.waterTenthsMl, 1))
-            CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> getString(R.string.flow_curve_stage_flow_summary, index + 1,
-                CurveDraftNumber.format(stage.target, 1), CurveDraftNumber.format(stage.waterTenthsMl, 1))
-            CurveStageParameters.Unit.RAW_UNKNOWN -> getString(R.string.profiles_stage_raw_summary, index + 1,
-                stage.target, CurveDraftNumber.format(stage.waterTenthsMl, 1))
-        })
+        append(
+            when (preview.stages[index].unit) {
+                CurveStageParameters.Unit.PRESSURE_BAR -> getString(
+                    R.string.profiles_stage_pressure_summary, index + 1,
+                    CurveDraftNumber.format(stage.target, 1), CurveDraftNumber.format(stage.waterTenthsMl, 1),
+                )
+                CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> getString(
+                    R.string.flow_curve_stage_flow_summary, index + 1,
+                    CurveDraftNumber.format(stage.target, 1), CurveDraftNumber.format(stage.waterTenthsMl, 1),
+                )
+                CurveStageParameters.Unit.RAW_UNKNOWN -> getString(
+                    R.string.profiles_stage_raw_summary, index + 1,
+                    stage.target, CurveDraftNumber.format(stage.waterTenthsMl, 1),
+                )
+            },
+        )
     }
     profileConfigurationSummary(doc)?.let { append('\n').append(it) }
 }
+
 internal fun ThemedActivity.profileWaterLimitSummary(doc: CustomCurveDocument): String = doc.totalWaterLimitMl?.let {
     getString(R.string.curve_plan_total_limit, it)
 } ?: getString(R.string.profiles_total_water_limit_auto, CurveDraftNumber.format(doc.assignedWaterTenthsMl, 1))
@@ -267,10 +604,13 @@ internal fun ThemedActivity.profileCard(body: LinearLayout, doc: CustomCurveDocu
     card.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))
     workspace.onPrimarySpaceAvailable = { _, budget -> minOf(budget, HoyiUi.dp(this, 240)) }
     val primary = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    workspace.primaryBody.addView(android.widget.ScrollView(this).apply {
-        tag = "profile-preview-scroll"
-        addView(primary, android.widget.FrameLayout.LayoutParams(-1, -2))
-    }, LinearLayout.LayoutParams(-1, -1))
+    workspace.primaryBody.addView(
+        ScrollView(this).apply {
+            tag = "profile-preview-scroll"
+            addView(primary, android.widget.FrameLayout.LayoutParams(-1, -2))
+        },
+        LinearLayout.LayoutParams(-1, -1),
+    )
     val support = workspace.secondaryBody
     HoyiUi.label(this, primary, doc.name, 20, true).apply {
         maxLines = Int.MAX_VALUE; ellipsize = null
@@ -279,10 +619,13 @@ internal fun ThemedActivity.profileCard(body: LinearLayout, doc: CustomCurveDocu
     HoyiUi.label(this, primary, profileExecutionSummary(doc), 14, true)
     val controlPreview = CurveStageParameters.preview(doc)
     if (controlPreview.renderable) {
-        primary.addView(CurveStageView(this).apply {
-            preview = controlPreview
-            targets = if (controlPreview.hasFlow) emptyList() else doc.stages.map { it.target }
-        }, LinearLayout.LayoutParams(-1, HoyiUi.dp(this, 160)))
+        primary.addView(
+            CurveStageView(this).apply {
+                preview = controlPreview
+                targets = if (controlPreview.hasFlow) emptyList() else doc.stages.map { it.target }
+            },
+            LinearLayout.LayoutParams(-1, HoyiUi.dp(this, 160)),
+        )
         HoyiUi.label(this, primary, profileStageCaption(doc), 14, muted = true)
     } else {
         HoyiUi.label(this, primary, getString(R.string.flow_curve_missing_modes), 15, muted = true)
@@ -292,7 +635,10 @@ internal fun ThemedActivity.profileCard(body: LinearLayout, doc: CustomCurveDocu
 }
 
 internal fun ThemedActivity.profilePreviewDialog(doc: CustomCurveDocument) {
-    val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; minimumHeight = (resources.displayMetrics.heightPixels * 0.55f).toInt() }
+    val content = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        minimumHeight = (resources.displayMetrics.heightPixels * 0.55f).toInt()
+    }
     profileCard(content, doc)
     val dialog = android.app.AlertDialog.Builder(this).setTitle(R.string.profiles_preview).setView(content)
         .setPositiveButton(android.R.string.ok, null).create()

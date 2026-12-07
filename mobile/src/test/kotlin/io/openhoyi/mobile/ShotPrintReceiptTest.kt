@@ -159,4 +159,27 @@ class ShotPrintReceiptTest {
         assertEquals("AA:BB:CC:DD:EE:FF", restored.printerAddress)
         assertEquals("Gprinter GP-80", restored.printerName)
     }
+
+    @Test
+    fun formatShotCsvAndThemeMappingWork() {
+        assertEquals(ShareCardTheme.PORCELAIN, ShareCardTheme.fromKey(null))
+        assertEquals(ShareCardTheme.OBSIDIAN, ShareCardTheme.fromKey("obsidian"))
+        val csv = ShotShareCardRenderer.formatShotCsv(
+            listOf(
+                ShotPoint(
+                    elapsedMs = 1500L,
+                    pressureTenthsBar = 87,
+                    temperatureHundredthsC = 9310,
+                    waterTenthsMl = 120,
+                    machineFlowTenthsMlPerSecond = 22,
+                    scaleFlowHundredths = 115,
+                    weightHundredthsGram = 320,
+                    brewing = true,
+                ),
+            ),
+        )
+        val lines = csv.trim().lines()
+        assertEquals("elapsed_s,pressure_bar,water_flow_ml_s,weight_g,scale_flow_g_s,temperature_c", lines[0])
+        assertEquals("1.50,8.70,2.20,3.20,1.15,93.1", lines[1])
+    }
 }
