@@ -17,6 +17,7 @@ from apk_distribution import inspect_apk, compare_upgrade
 from develop_release_policy import (REQUIRED_WORKFLOWS, allocate_version, select_successful_runs,
                                     validate_jobs, validate_manifest, validate_reservation)
 from develop_release_store import ApiError, GitHub, Ledger, check_protection, output, sha256
+from pr_verify_scope import has_app_release_impact, is_non_mock_path, changed_paths, ScopeError
 
 ROOT = Path(__file__).resolve().parent.parent
 POLICY_PATH = ".github/develop-apk.json"
@@ -49,8 +50,6 @@ def services():
 def authorized_event(event, name):
     if event.get("repository", {}).get("full_name") != REPO:
         return False
-    if name == "push":
-        return event.get("ref") == "refs/heads/develop" and not event.get("deleted")
     if name == "workflow_dispatch":
         return os.environ.get("GITHUB_REF") == "refs/heads/develop"
     if name == "workflow_run":
@@ -81,23 +80,62 @@ def successful_ci(api, source):
     return evidence
 
 
-def inventory(api):
-    """Include draft/RC/stable manifests in the global high-water mark."""
-    releases = list(api.pages("releases"))
-    records = []
+def _release_assets(api, release):
+    embedded = release.get("assets")
+    if isinstance(embedded, list) and 0 < len(embedded) < 30:
+        return embedded
+    return list(api.pages(f"releases/{release['id']}/assets"))
+
+
+def _record_from_release(api, release):
+    assets = _release_assets(api, release)
+    package_records = []
+    for asset in assets:
+        if asset["name"] == "distribution.json" or asset["name"].endswith("-manifest.json"):
+            raw = api.asset(asset)
+            record = json.loads(raw)
+            if record.get("packageName") == "io.openhoyi.mobile":
+                record = {**record, "_release": release, "_assets": assets, "_manifestHash": sha256(raw)}
+                package_records.append(record)
+    if len(package_records) > 1:
+        raise PublisherError("Ambiguous main-package manifests in release")
+    return package_records[0] if package_records else None
+
+
+def _select_recent_releases(releases):
+    """Pick only the latest public dev release, recent non-dev public releases, and recent drafts."""
+    dev_public = []
+    other_public = []
+    drafts = []
     for release in releases:
-        assets = list(api.pages(f"releases/{release['id']}/assets"))
-        package_records = []
-        for asset in assets:
-            if asset["name"] == "distribution.json" or asset["name"].endswith("-manifest.json"):
-                raw = api.asset(asset)
-                record = json.loads(raw)
-                if record.get("packageName") == "io.openhoyi.mobile":
-                    record = {**record, "_release": release, "_assets": assets, "_manifestHash": sha256(raw)}
-                    package_records.append(record)
-        if len(package_records) > 1:
-            raise PublisherError("Ambiguous main-package manifests in release")
-        records.extend(package_records)
+        if release.get("draft"):
+            if len(drafts) < 5:
+                drafts.append(release)
+            continue
+        tag = release.get("tag_name") or ""
+        if re.fullmatch(r"dev-[1-9][0-9]*", tag):
+            dev_public.append((int(tag[4:]), release))
+        elif len(other_public) < 3:
+            other_public.append(release)
+    selected = []
+    if dev_public:
+        selected.append(max(dev_public, key=lambda pair: pair[0])[1])
+    selected.extend(other_public)
+    selected.extend(drafts)
+    return selected
+
+
+def inventory(api):
+    """Inspect only recent/top releases instead of downloading every historical release manifest."""
+    if hasattr(api, "page"):
+        releases = api.page("releases", per_page=30, page=1)
+    else:
+        releases = list(api.pages("releases"))
+    records = []
+    for release in _select_recent_releases(releases):
+        record = _record_from_release(api, release)
+        if record is not None:
+            records.append(record)
     return records
 
 
@@ -116,32 +154,72 @@ def previous_public(records, certificate):
             "versionCode": previous["versionCode"], "sourceCommit": previous["declaredSourceCommit"]}
 
 
-def pending_sources(policy, state):
+def _latest_published_source(policy, state):
+    published = [r for r in state["allocations"].values() if r.get("status") == "published"]
+    if not published:
+        return policy["startAfterCommit"]
+    return max(published, key=lambda r: r["versionCode"])["sourceCommit"]
+
+
+def _commit_runs_mock(source):
+    """Return True if this single commit is eligible to have run full mock push checks."""
+    try:
+        parent = git("rev-parse", "--verify", f"{source}^1")
+    except subprocess.CalledProcessError:
+        return True
+    try:
+        paths = changed_paths(parent, source, ROOT)
+    except ScopeError:
+        return True
+    if not paths:
+        return False
+    return any(not is_non_mock_path(path) for path in paths)
+
+
+def pending_sources(policy, state, *, baseline_source=None):
+    """Return at most one latest unpublished develop commit with real App/prompt impact."""
     git("merge-base", "--is-ancestor", policy["startAfterCommit"], "origin/develop")
+    baseline = baseline_source or _latest_published_source(policy, state)
     history = git("rev-list", "--first-parent", "--reverse", policy["startAfterCommit"] + "..origin/develop").splitlines()
     published = {r["sourceCommit"] for r in state["allocations"].values() if r.get("status") == "published"}
-    sources = []
-    for source in history:
+    for source in reversed(history):
         if source in published:
-            continue
+            break
         # Do not retroactively publish commits from before the approved publisher existed.
         exists = subprocess.run(["git", "cat-file", "-e", f"{source}:{POLICY_PATH}"], cwd=ROOT,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-        if exists:
-            sources.append(source)
-    return sources
+        if not exists:
+            continue
+        if not _commit_runs_mock(source):
+            # Pure docs/site commits skip emulator workflows; walk back to the latest tested commit.
+            continue
+        if not has_app_release_impact(baseline, source, ROOT):
+            print(f"Skipping {source[:12]}: no App binary or curve-import prompt changes since {baseline[:12]}.")
+            return []
+        return [source]
+    return []
 
 
 def check_published(api, state, records):
+    """Reconcile unconfirmed allocations and verify only the latest public record in records."""
     by_tag = {r["_release"]["tag_name"]: r for r in records if not r["_release"]["draft"]}
     recovered = []
     for reservation in state["allocations"].values():
-        record = by_tag.get("dev-" + str(reservation["versionCode"]))
-        if reservation.get("status") != "published" and record is None:
+        status = reservation.get("status")
+        tag = "dev-" + str(reservation["versionCode"])
+        record = by_tag.get(tag)
+        if status == "published" and record is None:
+            # Historical published tags are protected by immutable rulesets; do not re-fetch every old tag.
+            continue
+        if record is None and status == "prepared":
+            remote_release = api.optional("releases/tags/" + tag)
+            if remote_release is not None and not remote_release.get("draft"):
+                record = _record_from_release(api, remote_release)
+        if record is None:
             continue
         # Prepared hashes are persisted BEFORE the visibility transition. A lost
         # PATCH response can therefore be reconciled without another build/tag.
-        if (record is None or record["_manifestHash"] != reservation.get("manifestSha256")
+        if (record["_manifestHash"] != reservation.get("manifestSha256")
                 or record["declaredSourceCommit"] != reservation["sourceCommit"]):
             raise PublisherError("Published release was changed or its outcome is unverified")
         actual_tag = tag_record(api, record["_release"]["tag_name"])
@@ -154,7 +232,7 @@ def check_published(api, state, records):
                           reservation["versionName"], reservation["signerCertificateSha256"])
         if record["_release"].get("prerelease") is not True:
             raise PublisherError("Develop release must remain a prerelease")
-        if reservation.get("status") != "published":
+        if status != "published":
             recovered.append((str(reservation["versionCode"]), record["_release"]["id"]))
         for name, digest in reservation["assetHashes"].items():
             assets = [a for a in record["_assets"] if a["name"] == name]
@@ -175,6 +253,7 @@ def plan():
     if not authorized_event(event, os.environ["GITHUB_EVENT_NAME"]):
         raise PublisherError("Untrusted publisher wake-up event")
     output("has_work", False)
+    output("lease_acquired", False)
     if os.environ.get("DEVELOP_APK_ENABLED") != "true":
         print("Develop APK publishing is paused/not configured; no key access or publication.")
         return
@@ -183,9 +262,21 @@ def plan():
     if not re.fullmatch(r"[0-9a-f]{64}", cert) or not re.fullmatch(r"0|[1-9][0-9]*", floor_text):
         raise PublisherError("Explicit signing certificate and confirmed distribution version floor are required")
     api, identity = services()
-    check_protection(api)
     ledger = Ledger(api, *identity)
+    # Fast read-only preflight: never write a lease commit or scan releases when nothing is ready.
+    _, readonly_state = ledger.read()
+    has_prepared = any(r.get("status") == "prepared" for r in readonly_state["allocations"].values())
+    ready = []
+    for source in pending_sources(policy, readonly_state):
+        evidence = successful_ci(api, source)
+        if evidence:
+            ready.append((source, evidence))
+    if not ready and not has_prepared:
+        print("No unpublished App-impacting commit with all required push checks; skipping without lease.")
+        return
+    check_protection(api)
     snapshot = ledger.acquire()
+    output("lease_acquired", True)
     records = inventory(api)
     recovered = check_published(api, snapshot, records)
     for number, release_id in recovered:
@@ -196,16 +287,15 @@ def plan():
     if (int(floor_text) < policy["minimumKnownVersionCode"]
             or (not snapshot["allocations"] and int(floor_text) < previous["versionCode"])):
         raise PublisherError("Confirmed initial installed/distributed floor is below the known public baseline")
+    # Re-evaluate candidate under the lock against the actual public baseline.
     ready = []
-    for source in pending_sources(policy, snapshot):
+    for source in pending_sources(policy, snapshot, baseline_source=previous["sourceCommit"]):
         evidence = successful_ci(api, source)
         if evidence:
             ready.append((source, evidence))
     if not ready:
-        print("No unpublished merged commits with four successful push checks.")
+        print("No unpublished App-impacting commit remaining after reconciliation.")
         return
-    if len(ready) > 256:
-        raise PublisherError("Backlog exceeds one Actions matrix; explicit recovery required, no commits discarded")
     state = snapshot
     plans = []
     for source, evidence in ready:
@@ -223,7 +313,7 @@ def plan():
     Path(os.environ["RUNNER_TEMP"], "develop-plans.json").write_text(json.dumps(plans))
     output("matrix", {"include": plans})
     output("has_work", True)
-    print(f"Reserved {len(plans)} immutable source/version assignments; failures burn their numbers.")
+    print(f"Reserved {len(plans)} immutable source/version assignment; failures burn their numbers.")
 
 
 def check_attempt(item, identity):
@@ -480,11 +570,18 @@ def publish_one(api, ledger, item, directory):
             api.request(f"releases/{release['id']}/assets", "POST", path.read_bytes(), upload_name=path.name)
         else:
             raise PublisherError("Public release is incomplete; never modify its assets")
+    sizes = {p.name: p.stat().st_size for p in files}
     uploaded = list(api.pages(f"releases/{release['id']}/assets"))
     if {a["name"] for a in uploaded} != set(hashes) or len(uploaded) != len(hashes):
         raise PublisherError("Release attachment set is not exact")
     for asset in uploaded:
-        if sha256(api.asset(asset)) != hashes[asset["name"]]:
+        expected_hash = hashes[asset["name"]]
+        remote_digest = asset.get("digest")
+        remote_size = asset.get("size")
+        if remote_digest:
+            if remote_digest != "sha256:" + expected_hash or (remote_size is not None and remote_size != sizes[asset["name"]]):
+                raise PublisherError("Uploaded attachment digest mismatch")
+        elif sha256(api.asset(asset)) != expected_hash:
             raise PublisherError("Uploaded attachment read-back mismatch")
     if release["draft"]:
         if os.environ.get("DEVELOP_APK_ENABLED") != "true":

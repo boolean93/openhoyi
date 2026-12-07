@@ -168,7 +168,7 @@ def validate_verify_shape() -> list[str]:
         issues.append("verify.yml must not use workflow-level paths filters")
     if jobs(text).get("verify") != "verify":
         issues.append("verify job context must remain exactly verify")
-    for mode in ("fast-site", "fast-docs", "fast-policy", "full"):
+    for mode in ("fast-site", "fast-docs", "fast-policy", "full", "release-config"):
         if "run: scripts/verify-pr-checks " + mode + "\n" not in text:
             issues.append("verify.yml lost shared checks: " + mode)
     shared = (ROOT / "scripts/verify-pr-checks").read_text(encoding="utf-8")
@@ -180,6 +180,8 @@ def validate_verify_shape() -> list[str]:
             issues.append("shared checks lost required command: " + command)
     if "if: steps.scope.outputs.mode == 'full'" not in text:
         issues.append("verify.yml must gate the complete path on the classifier")
+    if "steps.scope.outputs.release_config == 'true'" not in text:
+        issues.append("verify.yml must gate release-config fixture check on release_config scope")
     branches = trigger_branches(text, "push")
     for branch in ("main", "develop", "release/**", "hotfix/**"):
         if branch not in branches:
@@ -190,7 +192,6 @@ def validate_verify_shape() -> list[str]:
 def validate_release_gate() -> list[str]:
     required = _required_workflows()
     expected = {
-        "branch-policy.yml": "branch-policy",
         "verify.yml": "verify",
         "mock-lifecycle.yml": "lifecycle",
         "mock-upgrade.yml": "upgrade",
@@ -206,14 +207,18 @@ def validate_release_gate() -> list[str]:
     trigger = trigger_block(text)
     if "workflow_run:" not in trigger:
         issues.append("develop-apk.yml lost its workflow_run wake-up")
+    if trigger_branches(text, "push"):
+        issues.append("develop-apk.yml must not trigger redundant empty runs on develop push")
     for filename, job_name in expected.items():
         display = read_workflow(filename)
         name_match = re.search(r"(?m)^name:\s*(.+?)\s*$", display)
         workflow_name = name_match.group(1) if name_match else filename
         if workflow_name not in trigger:
             issues.append("develop-apk.yml no longer waits for " + workflow_name)
-    if "develop" not in trigger_branches(text, "push"):
-        issues.append("develop-apk.yml no longer listens to develop pushes")
+    if "Branch policy" in trigger:
+        issues.append("develop-apk.yml must not wait for no-op Branch policy push runs")
+    if "release-list-notice:" in text:
+        issues.append("develop-apk.yml must not run release-list-notice across historical releases")
     for command in ("scripts/develop_release.py plan",
                     "scripts/develop_release.py publish",
                     "scripts/develop_release.py release-lease"):

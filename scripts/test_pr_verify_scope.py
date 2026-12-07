@@ -88,6 +88,27 @@ class ClassifyPathsTests(unittest.TestCase):
         self.assertEqual(scope.normalize_path(" docs/a.md"), "")
         self.assertEqual(scope.normalize_path("docs/a.md"), "docs/a.md")
 
+    def test_release_config_and_mock_and_app_impact_classification(self):
+        # Regular Kotlin UI change runs full verify + mock, but skips disposable R8 release fixture.
+        ui = scope.classify_paths(["mobile/src/main/kotlin/io/openhoyi/mobile/HomeScreen.kt"])
+        self.assertEqual((ui.mode, ui.release_config, ui.run_mock), ("full", False, True))
+        # Gradle / proguard / release script change enables disposable R8 release fixture.
+        for path in ("mobile/build.gradle.kts", "mobile/proguard-rules.pro",
+                     "gradle/libs.versions.toml", "scripts/develop_release.py",
+                     ".github/workflows/verify.yml"):
+            with self.subTest(path=path):
+                res = scope.classify_paths([path])
+                self.assertEqual((res.mode, res.release_config), ("full", True))
+        # AndroidTest-only change still runs mock emulator, but does not impact release APK.
+        test_only = scope.classify_paths(["mobile/src/androidTest/kotlin/io/openhoyi/mobile/Checks.kt"])
+        self.assertEqual((test_only.mode, test_only.release_config, test_only.run_mock), ("full", False, True))
+        self.assertTrue(scope.is_non_app_release_path("mobile/src/androidTest/kotlin/io/openhoyi/mobile/Checks.kt"))
+        self.assertTrue(scope.is_non_app_release_path("docs/ble-protocol.md"))
+        self.assertTrue(scope.is_non_app_release_path("site/index.html"))
+        # Curve-import prompt docs are shipped as release attachments, so they DO impact releases.
+        self.assertFalse(scope.is_non_app_release_path("docs/curve-import/contract.json"))
+        self.assertFalse(scope.is_non_app_release_path("mobile/src/main/kotlin/App.kt"))
+
 
 class ClassifyDiffTests(unittest.TestCase):
     def test_docs_rename_and_delete_are_fast(self):
@@ -207,7 +228,8 @@ class DocsCheckTests(unittest.TestCase):
 
 
 class ClassifyCommandTests(unittest.TestCase):
-    def test_push_event_stays_full_for_docs_only_diff(self):
+    def test_non_develop_push_stays_full_while_develop_docs_push_is_fast(self):
+        import json
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
             init_repo(root)
@@ -216,16 +238,38 @@ class ClassifyCommandTests(unittest.TestCase):
             base = commit(root)
             (root / "docs/a.md").write_text("b\n", encoding="utf-8")
             head = commit(root)
+            # Without a develop push event payload, push stays conservatively full.
             output = pathlib.Path(temp) / "github-output"
             with mock.patch.dict(os.environ, {
                     "GITHUB_OUTPUT": str(output),
-                    "GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": ""}):
+                    "GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": "", "GITHUB_REF": "refs/heads/main"}):
                 code = scope.main(["classify", "--base", base, "--head", head,
                                    "--root", str(root)])
             self.assertEqual(code, 0)
             text = output.read_text(encoding="utf-8")
             self.assertIn("mode=full", text)
-            self.assertIn("non-PR event: push", text)
+            self.assertIn("release_config=true", text)
+            self.assertIn("run_mock=true", text)
+
+            # A docs-only push to develop uses fast-docs and skips emulator runs.
+            event_file = pathlib.Path(temp) / "push-develop.json"
+            event_file.write_text(json.dumps({
+                "ref": "refs/heads/develop", "deleted": False,
+                "before": base, "after": head,
+            }), encoding="utf-8")
+            dev_output = pathlib.Path(temp) / "dev-output"
+            with mock.patch.dict(os.environ, {
+                    "GITHUB_OUTPUT": str(dev_output),
+                    "GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": str(event_file),
+                    "GITHUB_REF": "refs/heads/develop"}):
+                code = scope.main(["classify", "--root", str(root)])
+            self.assertEqual(code, 0)
+            dev_text = dev_output.read_text(encoding="utf-8")
+            self.assertIn("mode=fast", dev_text)
+            self.assertIn("docs=true", dev_text)
+            self.assertIn("release_config=false", dev_text)
+            self.assertIn("run_mock=false", dev_text)
+            self.assertFalse(scope.has_app_release_impact(base, head, root))
 
     def test_reason_output_clears_crlf_and_control_characters(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -233,11 +277,11 @@ class ClassifyCommandTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
                 scope._write_scope(scope.Scope("full", reason="line1\r\nline2\x00"))
             lines = output.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(len(lines), 4)
-            self.assertTrue(lines[3].startswith("reason="))
-            self.assertNotIn("\x00", lines[3])
-            self.assertIn("line1", lines[3])
-            self.assertIn("line2", lines[3])
+            self.assertEqual(len(lines), 8)
+            self.assertTrue(lines[-1].startswith("reason="))
+            self.assertNotIn("\x00", lines[-1])
+            self.assertIn("line1", lines[-1])
+            self.assertIn("line2", lines[-1])
 
 
 if __name__ == "__main__":

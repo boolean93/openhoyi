@@ -52,6 +52,8 @@ case "${1:-}" in
       --alpha mobile/build/outputs/apk/debug/mobile-debug.apk \
       --mock mobile/build/outputs/apk/mock/mobile-mock.apk
     python3 -m unittest discover -s scripts -p test_release_fixture_diagnostics.py
+    ;;
+  release-config)
     python3 scripts/check_release_configuration.py \
       --assemble-fixture --sdk "$ANDROID_HOME" \
       --failure-log build/reports/release-fixture-failure.log

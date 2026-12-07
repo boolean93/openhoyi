@@ -37,16 +37,17 @@ class NoticeTests(unittest.TestCase):
         for old, new in zip(before, api.releases):
             self.assertEqual({k:v for k,v in old.items() if k != 'body'}, {k:v for k,v in new.items() if k != 'body'})
 
-    def test_new_first_and_previous_notice_both_advance(self):
+    def test_ordered_newest_first_performs_zero_writes_and_never_touches_history(self):
         api = API()
         notice.sync_notice(api)
+        self.assertEqual(len(api.writes), 1)
         newer = fixture(105)[2]
         newer['body'] = '## 本次更新\n\n- 新版\n'
         api.releases.insert(0, newer)
         notice.sync_notice(api)
-        for r in api.releases[:2]:
-            self.assertEqual(r['body'].count(notice.START), 1)
-            self.assertIn('/releases/tag/dev-105', r['body'])
+        # When newest is already first, do not patch newer or rewrite historical releases.
+        self.assertEqual(len(api.writes), 1)
+        self.assertNotIn(notice.START, api.releases[0]['body'])
 
     def test_refuse_stable_first_or_ambiguous_notice(self):
         api = API()

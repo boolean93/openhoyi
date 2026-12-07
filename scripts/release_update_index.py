@@ -19,7 +19,7 @@ from curve_import_prompt import validate_metadata, MAX_BYTES
 from apk_distribution import inspect_apk
 from develop_release import tag_record
 from develop_release_policy import validate_manifest, validate_reservation
-from develop_release_store import ApiError, GitHub, SafeRedirect
+from develop_release_store import ApiError, GitHub, SafeRedirect, output as gh_output
 
 REPO = "boolean93/openhoyi"
 BASE = "https://github.com/" + REPO
@@ -38,8 +38,8 @@ def authorize_event(event, name, ref):
         allowed = True
     elif name == "workflow_run":
         run = event.get("workflow_run", {})
-        # Failed/cancelled publishers may already have made some APKs public.
         allowed = (event.get("action") == "completed" and run.get("status") == "completed"
+                   and run.get("conclusion") == "success"
                    and run.get("repository", {}).get("full_name") == REPO
                    and run.get("head_repository", {}).get("full_name") == REPO
                    and run.get("head_branch") == "develop" and run.get("path") == WORKFLOW
@@ -103,8 +103,34 @@ def asset_bytes(assets, tag, name, limit, download):
     return data, url
 
 
-def build_index(api, certificate, aapt, apksigner, download=public_bytes, inspect=inspect_apk, prompt_index=None):
-    release = newest_release(api.pages("releases"))
+def _recent_releases(api):
+    if hasattr(api, "page"):
+        return api.page("releases", per_page=30, page=1)
+    return list(api.pages("releases"))
+
+
+def _release_assets(api, release):
+    embedded = release.get("assets")
+    if isinstance(embedded, list) and 0 < len(embedded) < 30:
+        return embedded
+    return list(api.pages(f"releases/{release['id']}/assets"))
+
+
+def check_deployment_needed(api, event_name, download=public_bytes):
+    """Return True when Pages must deploy (site/manual trigger or newer dev release)."""
+    if event_name != "workflow_run":
+        return True
+    release = newest_release(_recent_releases(api))
+    try:
+        raw = download(INDEX_URL + "?check=" + str(time.time_ns()), 1024 * 1024)
+        current = json.loads(raw)
+    except (urllib.error.HTTPError, OSError, ValueError):
+        return True
+    return current.get("releaseTag") != release["tag_name"]
+
+
+def build_index(api, certificate, aapt=None, apksigner=None, download=public_bytes, inspect=inspect_apk, prompt_index=None):
+    release = newest_release(_recent_releases(api))
     tag = release["tag_name"]
     record = tag_record(api, tag)
     if record is None:
@@ -113,7 +139,7 @@ def build_index(api, certificate, aapt, apksigner, download=public_bytes, inspec
     validate_reservation(tag, reservation, source, REPO)
     if reservation["signerCertificateSha256"] != certificate:
         raise ValueError("Release signer differs from approved signer")
-    assets = list(api.pages(f"releases/{release['id']}/assets"))
+    assets = _release_assets(api, release)
     if any(not isinstance(asset, dict) for asset in assets):
         raise ValueError("Invalid release assets")
     raw, manifest_url = asset_bytes(assets, tag, "distribution.json", 1024 * 1024, download)
@@ -122,10 +148,35 @@ def build_index(api, certificate, aapt, apksigner, download=public_bytes, inspec
     validate_manifest(manifest, source, int(tag[4:]), version, certificate)
     if manifest.get("channel") != "develop-test":
         raise ValueError("Wrong distribution channel")
-    apk, apk_url = asset_bytes(assets, tag, manifest["apkFile"], 256 * 1024 * 1024, download)
+    apk_matches = [asset for asset in assets if asset.get("name") == manifest["apkFile"]]
+    if len(apk_matches) != 1:
+        raise ValueError("Release asset is missing or ambiguous")
+    apk_asset = apk_matches[0]
+    apk_url = BASE + "/releases/download/" + tag + "/" + manifest["apkFile"]
+    if (apk_asset.get("browser_download_url") != apk_url or apk_asset.get("state") != "uploaded"
+            or type(apk_asset.get("size")) is not int or not 0 < apk_asset["size"] <= 256 * 1024 * 1024):
+        raise ValueError("Invalid public release asset")
+    if aapt and apksigner:
+        apk, apk_url = asset_bytes(assets, tag, manifest["apkFile"], 256 * 1024 * 1024, download)
+        apk_size = len(apk)
+        apk_digest = hashlib.sha256(apk).hexdigest()
+        with tempfile.TemporaryDirectory(prefix="openhoyi-index-") as directory:
+            path = Path(directory, manifest["apkFile"])
+            path.write_bytes(apk)
+            actual = inspect(path, aapt, apksigner, "alpha", certificate, source)
+        validate_manifest(actual, source, int(tag[4:]), version, certificate)
+        if actual["apkSha256"] != manifest["apkSha256"] or actual["apkSha256"] != apk_digest:
+            raise ValueError("Actual APK hash differs from manifest")
+    else:
+        # Fast metadata+digest verification: avoid re-downloading the 23MB APK and installing JDK/SDK.
+        remote_digest = apk_asset.get("digest")
+        if remote_digest != "sha256:" + manifest["apkSha256"]:
+            raise ValueError("Public APK asset digest missing or differs from manifest")
+        apk_size = apk_asset["size"]
+        apk_digest = manifest["apkSha256"]
     sums, sums_url = asset_bytes(assets, tag, "SHA256SUMS.txt", 65536, download)
-    expected_sums = "".join(hashlib.sha256(data).hexdigest() + "  " + name + "\n"
-                            for name, data in ((manifest["apkFile"], apk), ("distribution.json", raw)))
+    expected_sums = (f"{apk_digest}  {manifest['apkFile']}\n"
+                     f"{hashlib.sha256(raw).hexdigest()}  distribution.json\n")
     if sums.decode("utf-8") != expected_sums:
         raise ValueError("Checksum inventory differs from public APK and manifest")
     prompt_info = {"schemaVersion": 1, "available": False,
@@ -143,15 +194,8 @@ def build_index(api, certificate, aapt, apksigner, download=public_bytes, inspec
         prompt_info.update(available=True, downloadUrl=prompt_url,
                            declaredSourceCommit=source,
                            **{k: metadata[k] for k in ("schema", "revision", "sha256")})
-    with tempfile.TemporaryDirectory(prefix="openhoyi-index-") as directory:
-        path = Path(directory, manifest["apkFile"])
-        path.write_bytes(apk)
-        actual = inspect(path, aapt, apksigner, "alpha", certificate, source)
-    validate_manifest(actual, source, int(tag[4:]), version, certificate)
-    if actual["apkSha256"] != manifest["apkSha256"] or actual["apkSha256"] != hashlib.sha256(apk).hexdigest():
-        raise ValueError("Actual APK hash differs from manifest")
     # A publication racing the download must never silently produce a lower index.
-    if newest_release(api.pages("releases"))["id"] != release["id"]:
+    if newest_release(_recent_releases(api))["id"] != release["id"]:
         raise ValueError("Public channel advanced during verification; rerun Pages")
     if prompt_index is not None:
         prompt_index.update(prompt_info)
@@ -159,7 +203,7 @@ def build_index(api, certificate, aapt, apksigner, download=public_bytes, inspec
             **{key: manifest[key] for key in ("packageName", "versionCode", "versionName", "apkSha256",
                 "signerCertificateSha256", "declaredSourceCommit", "sourceCommitVerified")},
             "releaseTag": tag, "publishedAt": release["published_at"], "releaseUrl": release["html_url"],
-            "apkFile": manifest["apkFile"], "apkSize": len(apk),
+            "apkFile": manifest["apkFile"], "apkSize": apk_size,
             "downloadUrl": apk_url, "distributionUrl": manifest_url, "checksumsUrl": sums_url}
 
 
@@ -266,7 +310,7 @@ def verify_public(url, expected, attempts=12, delay=10):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("generate", "wait-artifact", "verify-public", "authorize"))
+    parser.add_argument("mode", choices=("generate", "wait-artifact", "verify-public", "authorize", "check-needed"))
     parser.add_argument("--output", type=Path, default=Path("site/updates/dev.json"))
     parser.add_argument("--aapt", type=Path)
     parser.add_argument("--apksigner", type=Path)
@@ -281,14 +325,21 @@ def main():
                     os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"])
     if args.mode == "authorize":
         return
+    if args.mode == "check-needed":
+        needed = check_deployment_needed(GitHub(REPO, os.environ["GH_TOKEN"]), os.environ["GITHUB_EVENT_NAME"])
+        gh_output("needed", needed)
+        print("Pages deployment needed: " + str(needed).lower())
+        return
     if args.mode == "wait-artifact":
         wait_for_artifact(GitHub(REPO, os.environ["GH_TOKEN"]), args.run_id, args.artifact_id,
                           initial_delay=args.initial_delay)
         print("Confirmed github-pages artifact: " + str(args.artifact_id))
         return
     cert = os.environ.get("HOYI_RELEASE_CERT_SHA256", "").lower()
-    if not re.fullmatch(r"[0-9a-f]{64}", cert) or not args.aapt or not args.apksigner:
-        raise ValueError("Approved certificate and APK inspection tools are required")
+    if not re.fullmatch(r"[0-9a-f]{64}", cert):
+        raise ValueError("Approved certificate is required")
+    if bool(args.aapt) != bool(args.apksigner):
+        raise ValueError("Provide both --aapt and --apksigner or omit both")
     prompt_index = {}
     index = build_index(GitHub(REPO, os.environ["GH_TOKEN"]), cert, args.aapt, args.apksigner,
                         prompt_index=prompt_index)
@@ -302,4 +353,5 @@ if __name__ == "__main__":
     try:
         main()
     except (ValueError, KeyError, TypeError, OSError, RuntimeError, subprocess.SubprocessError) as error:
-        raise SystemExit("Update index rejected: " + type(error).__name__) from None
+        detail = str(error) if isinstance(error, (ApiError, ValueError)) else type(error).__name__
+        raise SystemExit("Update index rejected: " + detail) from None

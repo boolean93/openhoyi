@@ -45,7 +45,7 @@ def manifest(**changes):
 class DevelopReleasePolicyTests(unittest.TestCase):
     def test_required_workflows_and_latest_push_runs(self):
         self.assertEqual(REQUIRED_WORKFLOWS, {
-            "branch-policy.yml": "branch-policy", "verify.yml": "verify",
+            "verify.yml": "verify",
             "mock-lifecycle.yml": "lifecycle", "mock-upgrade.yml": "upgrade",
         })
         lists = {filename: [
