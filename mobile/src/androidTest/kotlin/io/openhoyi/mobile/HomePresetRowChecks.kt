@@ -100,8 +100,8 @@ internal object HomePresetRowChecks {
             fun all(view: View): List<View> = listOf(view) + if (view is ViewGroup) {
                 (0 until view.childCount).flatMap { all(view.getChildAt(it)) }
             } else emptyList()
-            fun verifyRows(lever: Boolean) {
-                val slots = HomeDirectPresetSlots.visible(lever)
+            fun verifyRows(lever: Boolean, includeLast: Boolean = true) {
+                val slots = HomeDirectPresetSlots.visible(lever, includeLast = includeLast)
                 check(all(grid).filter { v -> visuals.values.any { it.button === v } } == slots.map { visuals.getValue(it).button })
                 for (index in slots) {
                     val visual = visuals.getValue(index)
@@ -186,6 +186,10 @@ internal object HomePresetRowChecks {
                 check((grid.findViewWithTag<View>("product/home/preset-group") != null) == (!portrait &&
                     HomeDirectPresetSlots.columns(columnWidthDp, visible.size, portrait, scale) == visible.size))
             }
+            grid.showSlots(lever = false, showLast = false)
+            measure()
+            verifyRows(lever = false, includeLast = false)
+            check(grid.findViewWithTag<View>("product/home/quick-launch") == null)
         }
     }
 }

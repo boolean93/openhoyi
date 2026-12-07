@@ -64,6 +64,7 @@ internal class HomePresetGrid(
     val visuals = slots.map(Tile::visual)
     val last get() = requireNotNull(previous).visual
     private var hasLever = false
+    private var hasLast = onLastClick != null
     private var arranged: List<Int> = emptyList()
     private var columns = 0
     private val group = row().apply {
@@ -81,12 +82,16 @@ internal class HomePresetGrid(
         keepOwnBackdropTreatment()
     }
 
-    fun showSlots(lever: Boolean) {
-        val next = lever && includeLever
-        if (hasLever == next) return
-        hasLever = next
+    fun showSlots(lever: Boolean, showLast: Boolean = true) {
+        val nextLever = lever && includeLever
+        val nextLast = showLast && previous != null
+        if (hasLever == nextLever && hasLast == nextLast) return
+        hasLever = nextLever
+        hasLast = nextLast
         requestLayout()
     }
+
+    fun showLast(visible: Boolean) = showSlots(hasLever, showLast = visible)
 
     private val contactPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val contactCutout = Path()
@@ -200,7 +205,7 @@ internal class HomePresetGrid(
     private fun tile(slot: Int) = if (slot == HomeDirectPresetSlots.LAST) requireNotNull(previous) else slots[slot]
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val visible = HomeDirectPresetSlots.visible(hasLever, includeLever = includeLever, includeLast = previous != null)
+        val visible = HomeDirectPresetSlots.visible(hasLever, includeLever = includeLever, includeLast = hasLast)
         val widthPx = MeasureSpec.getSize(widthMeasureSpec)
         // Keep the established column breakpoints when the page reduces its side
         // padding; tiles and previews still get the full width after picking a layout.
@@ -275,7 +280,7 @@ internal class HomePresetGrid(
                 slots[index].standalone(false)
                 group.addView(slots[index], LayoutParams(0, -1))
             }
-            previous?.let {
+            if (hasLast) previous?.let {
                 it.standalone(true)
                 strip.addView(it, LayoutParams(0, -1).withStart(endGap))
             }

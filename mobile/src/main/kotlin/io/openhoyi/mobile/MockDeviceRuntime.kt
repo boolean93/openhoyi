@@ -22,6 +22,7 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
     /** Fixture state only: never controls a Bluetooth connection. */
     var coffeeState: DeviceState = DeviceState.READY
     var coffeeFailure: CoffeeSessionFailure? = null
+    var hasPairedCoffeeOnce: Boolean = false
     var scaleConnected = true
     private val emptyFrame = ByteFrame(byteArrayOf())
     private var schedule = WeeklySleepSchedule(List(7) { index ->

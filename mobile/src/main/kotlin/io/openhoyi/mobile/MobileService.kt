@@ -963,7 +963,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 }
                 hub?.coffeeAddress?.let { address ->
                     recentReadyCoffeeAddress=address
-                    if(!getSharedPreferences("devices",MODE_PRIVATE).edit().putString("coffee",address).commit())
+                    if(!getSharedPreferences("devices",MODE_PRIVATE).edit()
+                            .putString("coffee",address)
+                            .putBoolean("coffeeEverConnected",true)
+                            .commit())
                         event(ResourceMessage(R.string.service_event_credential_save_failed),"coffee.address_save_failed")
                 }
                 pendingCoffeeCredential?.let { credential ->
@@ -1622,6 +1625,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
 
     internal var lastAttemptedCoffeeAddress: String? = null
         private set
+    internal val mockCoffeePaired: Boolean get() = mock?.hasPairedCoffeeOnce == true
 
     fun scan(owner: Any? = null) {
         if (mock != null) {
@@ -1709,6 +1713,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             if (password == CoffeeConnectionGuidance.FACTORY_DEFAULT_PASSWORD) {
                 mock.coffeeState = DeviceState.READY
                 mock.coffeeFailure = null
+                mock.hasPairedCoffeeOnce = true
                 refreshMock(mock)
                 event(ResourceMessage(R.string.service_coffee_mock), "mock.connect.ready")
             } else {

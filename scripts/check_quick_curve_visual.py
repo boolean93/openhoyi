@@ -39,11 +39,15 @@ def validate_capture(image, geometry, width, height, dpi, theme, background="wal
             geometry["portrait"] == (height > width), "Android view proof did not match expected configuration")
     require(geometry["wallpaper"] == (background == "wallpaper"), "Wrong captured backdrop")
     cards = geometry["items"]
-    if no_lever:
-        require(geometry["noLever"] and geometry["emptyRecent"] == empty_recent and len(cards) == 5 and
+    if no_lever and empty_recent:
+        require(geometry["noLever"] and geometry["emptyRecent"] and len(cards) == 4 and
+                cards[2]["name"] == "HOYI Limit Extraction",
+                "Expected A–D only when last-cup history is empty")
+    elif no_lever:
+        require(geometry["noLever"] and not geometry["emptyRecent"] and len(cards) == 5 and
                 cards[2]["name"] == "HOYI Limit Extraction" and
-                cards[4]["label"] == ("上一杯" if empty_recent else "复用上一杯"),
-                "Expected A–D and the correct last-cup state")
+                cards[4]["label"] == "复用上一杯",
+                "Expected A–D and the reusable last-cup slot")
         require(cards[4]["rect"][0] == cards[2]["rect"][0] and cards[4]["rect"][2] == cards[3]["rect"][2],
                 "Expected Last to span both phone columns")
     else:

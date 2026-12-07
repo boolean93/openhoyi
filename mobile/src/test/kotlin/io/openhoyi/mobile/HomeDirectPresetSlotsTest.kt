@@ -9,6 +9,11 @@ class HomeDirectPresetSlotsTest {
         assertEquals(listOf(1, 2, 3, 4), HomeDirectPresetSlots.visible(true, includeLever = false, includeLast = false))
     }
 
+    @Test fun homeOmitsLastSlotWhenNoRecentRecordExists() {
+        assertEquals(listOf(1, 2, 3, 4), HomeDirectPresetSlots.visible(false, includeLever = true, includeLast = false))
+        assertEquals(listOf(0, 1, 2, 3, 4), HomeDirectPresetSlots.visible(true, includeLever = true, includeLast = false))
+    }
+
     @Test fun onlySameDeviceSentMakesLeverCardVisible() {
         val store = MachineLeverRecipeStore(object : MachineLeverRecipeStore.Storage {
             override fun read(): String? = null

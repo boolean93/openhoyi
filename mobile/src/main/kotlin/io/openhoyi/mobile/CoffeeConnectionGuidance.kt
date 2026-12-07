@@ -60,10 +60,12 @@ internal object CoffeeConnectionGuidance {
 
     fun shouldShowHomeBanner(
         coffeeState: DeviceState,
+        hasConnectedCoffeeBefore: Boolean,
         shotActive: Boolean,
         manualShotActive: Boolean,
         hasRecoveryNotice: Boolean,
-    ): Boolean = coffeeState != DeviceState.READY &&
+    ): Boolean = !hasConnectedCoffeeBefore &&
+        coffeeState != DeviceState.READY &&
         !TaskShellDeviceStatus.connecting(coffeeState) &&
         !shotActive &&
         !manualShotActive &&

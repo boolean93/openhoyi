@@ -8,7 +8,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 
-/** Compact Home banner shown only while the coffee machine is disconnected and idle. */
+/** Compact Home onboarding banner shown only for first-time users who have never connected a coffee machine. */
 internal class HomeConnectBanner(
     private val style: TaskProductVisualStyle,
     onConnect: () -> Unit,

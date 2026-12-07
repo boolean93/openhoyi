@@ -116,7 +116,7 @@ def main(cases):
             if not (texts & {"冲泡锅炉", "Brew boiler"} and texts & {"蒸汽锅炉", "Steam boiler"} and
                     any(n.get("clickable") == "true" and "HOYI.AI" in n.get("content-desc", "") for n in home_nodes)):
                 raise RuntimeError("Short landscape Home is missing a boiler or the machine's AI entry")
-            for labels in (("设置", "Settings"), ("上一杯", "Last cup")):
+            for labels in (("设置", "Settings"), ("预设 A", "Preset A")):
                 targets = [bounds(n) for n in home_nodes if n.get("clickable") == "true" and
                            n.get("content-desc", "").split(" · ")[0] in labels]
                 if len(targets) != 1 or targets[0][3] - targets[0][1] < 60:  # 48dp at 200dpi

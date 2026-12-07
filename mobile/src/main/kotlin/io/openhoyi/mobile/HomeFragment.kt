@@ -394,7 +394,9 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         }, onNameLongClick = { fullName ->
             AlertDialog.Builder(host).setTitle(R.string.home_preset_full_name)
                 .setMessage(fullName).setPositiveButton(android.R.string.ok, null).let(::showTransient)
-        }, onLastClick = ::useLastCurve)
+        }, onLastClick = ::useLastCurve).apply {
+            showSlots(lever = false, showLast = false)
+        }
         quickRow.addView(directPresets, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(if (shortHome) 0 else if (phoneHome) 2 else 10 - shortcutBottomBreathingRoom)
         })
@@ -848,6 +850,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val shotActiveNow = owner?.shotState?.let(ShotGate::active) == true
         connectBanner.present(CoffeeConnectionGuidance.shouldShowHomeBanner(
             coffeeState = s.coffeeState,
+            hasConnectedCoffeeBefore = host.hasConnectedCoffeeBefore(),
             shotActive = shotActiveNow,
             manualShotActive = owner?.manualShotActive == true,
             hasRecoveryNotice = recoveryNotice.visibility == View.VISIBLE,
@@ -1157,7 +1160,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val leverAddress = service?.leverDeviceAddress
         val leverAttempt = leverAddress?.let(leverStore::attemptFor)
         val leverRecord = leverAddress?.let(leverStore::recordFor)
-        directPresets.showSlots(leverRecord != null)
+        directPresets.showSlots(leverRecord != null, showLast = lastCurveState != HomeLastCurve.Empty)
         presetBinding.bindLever(directPresets.visuals.first(), leverRecord, leverAttempt)
         if (presetVisualsDirty) {
             val presetPrefs = getSharedPreferences("presets", MODE_PRIVATE)
@@ -1199,6 +1202,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             CurveStageParameters.SharedScale.from((application as MobileApplication).curves.items)
         }
         presetBinding.bindPrevious(directPresets.last, state, scale)
+        directPresets.showLast(state != HomeLastCurve.Empty)
     }
     private fun useLastCurve() {
         val reference = host.lastCurveReference()

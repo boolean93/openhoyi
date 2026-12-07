@@ -93,7 +93,13 @@ internal class HomeWorkbenchChecks(private val test: Instrumentation) {
                         check(android.graphics.Color.alpha(fill) in 180..225)
                     }
                     check(kotlin.math.abs(activity.resources.configuration.fontScale-expectedFontScale)<.01f)
-                    val action=requireNotNull(root.findViewWithTag<View>("product/home/quick-launch"))
+                    val hasLastCurve = app.curveUsageResult.getOrThrow().latest() != null
+                    val action = if (hasLastCurve) requireNotNull(root.findViewWithTag<View>("product/home/quick-launch")) else {
+                        check(root.findViewWithTag<View>("product/home/quick-launch") == null) {
+                            "Empty last-cup shortcut must stay hidden when no curve usage is recorded"
+                        }
+                        requireNotNull(root.findViewWithTag<View>("product/home/direct-preset/1"))
+                    }
                     val bounds=complete(action);val config=activity.resources.configuration
                     File(directory,"selected-window.txt").writeText("screenDp=${config.screenWidthDp}x${config.screenHeightDp} font=${config.fontScale} curve=${chosen.id} complete=true bounds=$bounds noStart=true\n")
                     invariant()
@@ -126,7 +132,17 @@ internal class HomeWorkbenchChecks(private val test: Instrumentation) {
                 capture("devices-inline")
                 main {activity.onBackPressedDispatcher.onBackPressed()};test.waitForIdleSync()
                 await {activity.supportFragmentManager.primaryNavigationFragment is HomeFragment && activity.hasWindowFocus()}
-                main {check(page.active("root:BREW")===home);complete(requireNotNull(home.requireView().findViewWithTag<View>("product/home/quick-launch")));invariant()}
+                main {
+                    check(page.active("root:BREW")===home)
+                    val restoredRoot = home.requireView()
+                    val restoredTarget = if (app.curveUsageResult.getOrThrow().latest() != null)
+                        requireNotNull(restoredRoot.findViewWithTag<View>("product/home/quick-launch"))
+                    else {
+                        check(restoredRoot.findViewWithTag<View>("product/home/quick-launch") == null)
+                        requireNotNull(restoredRoot.findViewWithTag<View>("product/home/direct-preset/1"))
+                    }
+                    complete(restoredTarget);invariant()
+                }
                 capture("home-restored")
                 main {ScaleTrendPanelChecks.verify(activity,directory);invariant()}
                 File(directory,"route.txt").writeText("actualConnect=true devicesAnchor=true returnedHome=true sameService=true dataUnchanged=true noCommands=true\n")
