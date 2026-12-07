@@ -1230,5 +1230,8 @@
   "sequence_live_resting_guidance": "Pour %1$d/%2$d done · waiting interval (%3$ds to next)",
   "sequence_live_reheating_guidance": "Pour %1$d/%2$d done · waiting for boiler %3$d °C",
   "sequence_live_preparing_next_guidance": "Interval elapsed · starting pour %1$d/%2$d",
-  "sequence_live_boiler_stepped": "Boiler set to %1$d °C"
+  "sequence_live_boiler_stepped": "Boiler set to %1$d °C",
+  "settings_interface_style_title": "Interface style",
+  "settings_interface_style_classic": "Classic",
+  "settings_interface_style_studio": "Studio"
 }

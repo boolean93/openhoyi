@@ -703,7 +703,7 @@ class ExtractionActivity : ThemedActivity() {
         val startProtected = blocked != null || studioBlocked != null || settingBusy || sleepBusy
         start.backgroundTintList = android.content.res.ColorStateList.valueOf(
             if (startProtected) style.disabled else visual.liveStart)
-        start.setTextColor(if (startProtected) style.onDisabled else android.graphics.Color.WHITE)
+        start.setTextColor(if (startProtected) style.onDisabled else if (style.studio) style.onPrimary else android.graphics.Color.WHITE)
         val showPreheatStatus = AutoPreheatPresentation.showStudioStatus(snapshot.settings?.flags,
             owner?.autoPreheatInitialTemperature != null && preparation != BrewPreparation.State.IDLE,
             owner?.autoPreheatMessage)

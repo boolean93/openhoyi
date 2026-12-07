@@ -31,15 +31,26 @@ internal class ChartSeriesSelector(private val chart: ExtractionOverlayView, pri
         setOnClickListener { show() }
     }
     private fun updateButtonSurface(filtered: Boolean) {
+        val chipRadius = dp(if (style.studio) 999 else 10).toFloat()
         val pill = GradientDrawable().apply {
             setColor(if (filtered) androidx.core.graphics.ColorUtils.setAlphaComponent(style.accent, 22) else visual.liveHeaderChipFill)
-            cornerRadius = dp(10).toFloat()
+            cornerRadius = chipRadius
             setStroke(dp(1).coerceAtLeast(1), if (filtered) androidx.core.graphics.ColorUtils.setAlphaComponent(style.accent, 110) else visual.liveHeaderChipBorder)
         }
-        val mask = GradientDrawable().apply { setColor(android.graphics.Color.WHITE); cornerRadius = dp(10).toFloat() }
+        val mask = GradientDrawable().apply { setColor(android.graphics.Color.WHITE); cornerRadius = chipRadius }
         val ripple = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(style.selected), pill, mask)
         button.background = android.graphics.drawable.InsetDrawable(ripple, 0, dp(6), 0, dp(6))
-        button.setPadding(dp(if (compactButton) 15 else 14), dp(6), dp(if (compactButton) 15 else 14), dp(6))
+        if (style.studio && !compactButton) {
+            StudioCapsuleGeometry.applyTo(
+                button,
+                heightDp = 36f,
+                verticalPaddingDp = 6,
+                baseTextMarginDp = 12f,
+                leadingIconDp = 18f,
+            )
+        } else {
+            button.setPadding(dp(if (compactButton) 15 else 14), dp(6), dp(if (compactButton) 15 else 14), dp(6))
+        }
         button.setTextColor(if (filtered) style.accent else style.ink)
     }
     private var compactButton = false

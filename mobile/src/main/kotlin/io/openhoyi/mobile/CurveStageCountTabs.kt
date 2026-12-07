@@ -37,7 +37,7 @@ internal class CurveStageCountTabs(private val activity: ThemedActivity, selecte
             button.isSelected = count == selectedCount
             if (productStyle != null) {
                 val visual = productStyle.visual
-                button.setTextColor(if (button.isSelected) android.graphics.Color.WHITE else visual.accent)
+                button.setTextColor(if (button.isSelected) (if (visual.studio) visual.onPrimary else android.graphics.Color.WHITE) else visual.accent)
                 button.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(visual.selected),
                     android.graphics.drawable.StateListDrawable().apply {
                         addState(intArrayOf(android.R.attr.state_focused), visual.shape(if (button.isSelected) visual.primary else android.graphics.Color.TRANSPARENT, true, 8))

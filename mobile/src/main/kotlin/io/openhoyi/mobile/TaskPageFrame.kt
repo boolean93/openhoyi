@@ -14,9 +14,22 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
         else TaskNavigationView(activity, productVisualStyle, destinationProvider, onDestination)
     private val railScroll = ScrollView(activity).apply {
         tag = "task-rail-scroll"; isFillViewport = true
-        val surface = activity.getColor(R.color.task_shell_surface)
-        setBackgroundColor(surface)
-        (activity as? ThemedActivity)?.installPageBackdrop(this, surface, navigation = true)
+        val chrome = TaskShellVisualStyle(activity)
+        setBackgroundColor(chrome.surface)
+        if (chrome.studio) {
+            foreground = object : android.graphics.drawable.Drawable() {
+                private val paint = android.graphics.Paint().apply { color = chrome.border }
+                override fun draw(canvas: android.graphics.Canvas) {
+                    val w = resources.displayMetrics.density.coerceAtLeast(1f)
+                    val x = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) 0f else bounds.right - w
+                    canvas.drawRect(x, 0f, x + w, bounds.bottom.toFloat(), paint)
+                }
+                override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+                override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
+                @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+            }
+        }
+        (activity as? ThemedActivity)?.installPageBackdrop(this, chrome.surface, navigation = true)
     }
     private val railColumn = LinearLayout(activity).apply { tag = "task-rail-column"; orientation = VERTICAL }
     private var shellStatus: View? = null

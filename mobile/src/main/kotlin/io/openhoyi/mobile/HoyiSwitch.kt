@@ -285,6 +285,23 @@ internal class HoyiSwitch(context: Context, private val interactive: Boolean = t
             position = if (rtl) 1f - nativePosition else nativePosition
         }
         val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        if (context.isStudioStyle()) {
+            val trackOff = if (dark) 0xFF28282C.toInt() else 0xFFD4D4D0.toInt()
+            val trackOn = if (dark) Color.WHITE else 0xFF111113.toInt()
+            val fill = blend(trackOff, trackOn, position)
+            val radius = capsule.height() / 2f
+            paint.shader = null
+            paint.style = Paint.Style.FILL
+            paint.color = fill
+            paint.alpha = if (fullInk) 255 else 110
+            canvas.drawRoundRect(capsule, radius, radius, paint)
+            val x = left + halfThumb + travel * if (rtl) 1f - position else position
+            paint.color = if (dark) blend(0xFF9A9AA0.toInt(), Color.BLACK, position) else Color.WHITE
+            paint.alpha = if (fullInk) 255 else 180
+            canvas.drawCircle(x, capsule.centerY(), radius * 0.78f, paint)
+            paint.alpha = 255
+            return
+        }
         if (dialTrackHeight > 0) {
             val fill = if (!dark && palette.choice == AppThemePalette.CLASSIC)
                 blend(0xffb0c4bc.toInt(), 0xff145442.toInt(), position)

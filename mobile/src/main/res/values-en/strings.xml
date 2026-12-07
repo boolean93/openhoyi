@@ -1021,6 +1021,9 @@
     <string name="settings_change_water">"Water supply: %1$s"</string>
     <string name="settings_filter_absent">"Not installed"</string>
     <string name="settings_filter_installed">"Installed"</string>
+    <string name="settings_interface_style_classic">"Classic"</string>
+    <string name="settings_interface_style_studio">"Studio"</string>
+    <string name="settings_interface_style_title">"Interface style"</string>
     <string name="settings_lever_missing">"Lever mode: no settings received yet"</string>
     <string name="settings_lever_prefix">"Lever mode: "</string>
     <string name="settings_lever_unknown">"Unknown combination (raw %1$s)"</string>

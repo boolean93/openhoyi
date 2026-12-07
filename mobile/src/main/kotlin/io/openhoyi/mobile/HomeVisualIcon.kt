@@ -107,6 +107,15 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
         fun line(x: Float, y: Float, x2: Float, y2: Float) {
             canvas.drawLine(x, y, x2, y2, paint); operations.put(JSONObject().put("line24", JSONArray(listOf(x,y,x2,y2))))
         }
+        if (context.isStudioStyle() && StudioActionIcons.draw(canvas, kind, tint)) {
+            canvas.restore()
+            return JSONObject().put("operation", "nativeIcon").put("semanticId", id).put("kind", kind)
+                .put("boundsPx", JSONArray(listOf(0, 0, width, height))).put("coordinateScaleFrom24", scale)
+                .put("colorArgb", String.format(Locale.ROOT, "#%08X", tint))
+                .put("strokeWidthPx", 1.85f * scale).put("solidAccents", solidAccents)
+                .put("style", "STUDIO_ACTION").put("lineOperations24", operations)
+                .put("pathSource", "StudioActionIcons.draw").put("status", "actual_production_draw")
+        }
         // Opt-in night chrome: solid accents preserve each glyph's open body and internal marks.
         if (solidAccents) {
             paint.style = Paint.Style.FILL

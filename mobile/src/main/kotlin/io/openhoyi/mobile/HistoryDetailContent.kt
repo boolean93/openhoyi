@@ -284,7 +284,7 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
     // This is a sample observation, not an inferred final outcome or stored new field.
     val sampledWater = metric(R.string.m5_last_sample_water, "—", null, "product/history/sampled-water")
     val chart = ShotChartView(this, visual, standalonePlotMinimumDp = 160f).apply {
-        background = style.shape(style.surface)
+        background = style.shape(if (style.studio) style.page else style.surface)
         clipToOutline = true
         keepOwnBackdropTreatment()
         tag = "product/history/chart"
@@ -314,7 +314,7 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
         TaskProductVisualStyle.auxiliary, "product/history/journal-status", true), 4)
     if (!reviewFields.isNullOrEmpty()) {
         val notes = style.column("product/history/personal-review").apply {
-            background = style.shape(style.surface)
+            background = style.shape(style.surface, radius = if (style.studio) 16 else 12)
             keepOwnBackdropTreatment()
             setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
         }
@@ -402,7 +402,11 @@ private fun ThemedActivity.styleCompactPhoneHistoryAction(
     button.minHeight = style.dp(48)
     button.minimumHeight = style.dp(48)
     button.minimumWidth = style.dp(48)
-    button.setPadding(style.dp(10), style.dp(6), style.dp(10), style.dp(6))
+    if (style.studio) {
+        StudioCapsuleGeometry.applyTo(button, heightDp = 38f, verticalPaddingDp = 6, baseTextMarginDp = 12f, leadingIconDp = 16f)
+    } else {
+        button.setPadding(style.dp(10), style.dp(6), style.dp(10), style.dp(6))
+    }
     button.setTextColor(android.content.res.ColorStateList(
         arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
         intArrayOf(style.onDisabled, if (primary) style.onPrimary else style.accent),
@@ -411,18 +415,19 @@ private fun ThemedActivity.styleCompactPhoneHistoryAction(
     val verticalInset = style.dp(5)
     fun pill(fill: Int, outline: Boolean): android.graphics.drawable.Drawable =
         android.graphics.drawable.InsetDrawable(
-            style.shape(fill, outline = outline, radius = 10),
+            style.shape(fill, outline = outline, radius = if (style.studio) 999 else 10),
             0, verticalInset, 0, verticalInset,
         )
     fun buildBackground(photo: Boolean): android.graphics.drawable.Drawable {
         val normalFill = when {
             primary -> style.primary
+            style.studio -> style.surface
             photo -> wallpaperTint(style.surface)
             else -> android.graphics.Color.TRANSPARENT
         }
         fun ripple(fill: Int, border: Boolean) = android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(if (primary) 0x33FFFFFF else style.selected),
-            pill(fill, border),
+            pill(fill, border && !style.studio),
             pill(android.graphics.Color.WHITE, false),
         )
         return android.graphics.drawable.StateListDrawable().apply {
@@ -454,7 +459,25 @@ private fun ThemedActivity.historyShotActions(
             } else {
                 button.minHeight = style.dp(48)
                 button.minimumHeight = style.dp(48)
-                button.protectRoundedBackdropContent(style.surface, style.dp(12))
+                if (style.studio) {
+                    val fill = if (primary) style.primary else style.surface
+                    fun capsule(color: Int, outlined: Boolean) = style.shape(color, outline = outlined, radius = 999)
+                    fun ripple(color: Int, outlined: Boolean) = android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(if (primary) 0x33888888 else style.selected),
+                        capsule(color, outlined),
+                        capsule(android.graphics.Color.WHITE, false),
+                    )
+                    button.background = android.graphics.drawable.StateListDrawable().apply {
+                        addState(intArrayOf(-android.R.attr.state_enabled), capsule(style.disabled, false))
+                        addState(intArrayOf(android.R.attr.state_focused), ripple(if (primary) style.primary else style.selected, true))
+                        addState(intArrayOf(), ripple(fill, false))
+                    }
+                    HomeVisualIcon.buttonIcon(button, iconKind, iconSizeDp = 20, gapDp = 8)
+                    StudioCapsuleGeometry.applyTo(button, heightDp = 48f, verticalPaddingDp = 8, baseTextMarginDp = 16f, leadingIconDp = 20f)
+                    button.keepOwnBackdropTreatment()
+                } else {
+                    button.protectRoundedBackdropContent(style.surface, style.dp(12))
+                }
             }
             addView(button, android.view.ViewGroup.LayoutParams(-2, -2))
         }
@@ -623,6 +646,13 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
         more, meta, warning, style, compactPhoneLandscape = phoneLandscape)
     style.add(preview.content, header)
     val metrics = preview.metrics
+    val metricsView: View = if (style.studio) LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(style.dp(16), style.dp(10), style.dp(16), style.dp(10))
+        background = style.shape(style.surface, outline = true, radius = 14)
+        keepOwnBackdropTreatment()
+        addView(metrics, LinearLayout.LayoutParams(-1, -2))
+    } else metrics
     fun metric(label: Int, number: String, unit: String?, id: String): HistoryQuantity {
         val labelView = style.text(getString(label), TaskProductVisualStyle.auxiliary, "$id/label", true)
         val quantity = HistoryQuantity(this, visual, id, large = false).apply { present(number, unit) }
@@ -639,7 +669,7 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
     metric(R.string.history_end_scale, entry.weightHundredthsGram?.let { "%.2f".format(Locale.ROOT, it / 100.0) } ?: "—",
         if (entry.weightHundredthsGram != null) "g" else null, "product/history/weight")
     val sampledWater = metric(R.string.m5_last_sample_water, "—", null, "product/history/sampled-water")
-    if (!preview.portrait) style.add(preview.content, metrics, if (phoneLandscape) 4 else 8)
+    if (!preview.portrait) style.add(preview.content, metricsView, if (phoneLandscape) 4 else 8)
     val chartTitle = style.text(getString(R.string.extraction_chart), TaskProductVisualStyle.action, "product/history/chart-title").apply {
         setPaddingRelative(style.dp(12), 0, 0, 0)
         if (openFullPage != null) minimumHeight = style.dp(48)
@@ -685,7 +715,7 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
     })
     if (preview.portrait) {
         style.add(preview.content, chartStatus, 8)
-        style.add(preview.content, metrics, 12)
+        style.add(preview.content, metricsView, 12)
     }
     val notes = if (reviewFields != null) {
         EmbeddedHistoryReview(this, style).apply { bind(reviewFields) }

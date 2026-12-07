@@ -45,7 +45,9 @@ internal class TaskExtractionWorkspace(context: Context, private val visual: Ext
     fun setFooter(view: View) {
         check(footer == null)
         footer = view
-        supporting.addView(view, LayoutParams(-1, -2))
+        supporting.addView(view, LayoutParams(-1, -2).apply {
+            if (visual?.palette?.studio == true) topMargin = visual.palette.dp(4)
+        })
     }
     fun setPresetDock(view: View, minimumChartHeight: (Int) -> Int) {
         check(visual != null && presetDock == null)

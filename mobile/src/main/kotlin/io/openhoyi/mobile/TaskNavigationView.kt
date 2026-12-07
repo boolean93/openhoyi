@@ -42,11 +42,19 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             typeface = TaskTypography.face(activity, 500)
         }
         val widest = (TaskNavigationModel.primary + TaskNavigationModel.tools).maxOf { destination ->
-            val id = if (activity is MainActivity && destination == TaskDestination.BREW)
-                R.string.task_home_tab else label(destination)
+            val id = when {
+                activity is MainActivity && destination == TaskDestination.BREW -> R.string.task_home_tab
+                chrome.studio && destination == TaskDestination.SCALE -> R.string.task_scale_studio_tab
+                else -> label(destination)
+            }
             paint.measureText(activity.getString(id))
         }
-        return kotlin.math.ceil(widest + HoyiUi.dp(activity, 24 + 8 + 16)).toInt()
+        val extraDp = if (chrome.studio) {
+            val startDp = StudioCapsuleGeometry.iconPaddingDp(50f, 22f)
+            val endDp = StudioCapsuleGeometry.textPaddingDp(50f, 15f)
+            startDp + 22 + 8 + endDp + 16
+        } else 24 + 8 + 16
+        return kotlin.math.ceil(widest + HoyiUi.dp(activity, extraDp)).toInt()
     }
     fun refreshSelection() { rendered = null; requestLayout() }
     fun render(mode: TaskNavigationMode, includeTools: Boolean, compactRailGapDp: Int? = null) {
@@ -57,13 +65,17 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         orientation = if (mode == TaskNavigationMode.RAIL) VERTICAL else HORIZONTAL
         gravity = Gravity.CENTER
         val styledRail = productVisualStyle != null && mode == TaskNavigationMode.RAIL
+        val studioRail = chrome.studio && mode == TaskNavigationMode.RAIL
+        val studioBottom = chrome.studio && mode == TaskNavigationMode.BOTTOM
         val shellRail = styledRail && activity is MainActivity
         val shortRail = shellRail && compactRailGapDp != null
-        val railGap = HoyiUi.dp(activity, compactRailGapDp ?: 8)
-        setPadding(if (styledRail) HoyiUi.dp(activity, 8) else 0,
-            if (shellRail) railGap else if (styledRail) HoyiUi.dp(activity, 16) else 0,
-            if (styledRail) HoyiUi.dp(activity, 8) else 0,
-            if (styledRail) railGap else 0)
+        val railGap = HoyiUi.dp(activity, compactRailGapDp ?: if (studioRail) 6 else 8)
+        setPadding(
+            if (styledRail) HoyiUi.dp(activity, 8) else if (studioBottom) HoyiUi.dp(activity, 6) else 0,
+            if (shellRail) railGap else if (styledRail) HoyiUi.dp(activity, 16) else if (studioBottom) HoyiUi.dp(activity, 4) else 0,
+            if (styledRail) HoyiUi.dp(activity, 8) else if (studioBottom) HoyiUi.dp(activity, 6) else 0,
+            if (styledRail) railGap else if (studioBottom) HoyiUi.dp(activity, 4) else 0,
+        )
         if (styledRail && !shellRail) addView(productVisualStyle!!.text("HOYI", TaskProductVisualStyle.action, "product/nav/brand").apply {
             gravity = Gravity.CENTER; minimumHeight = HoyiUi.dp(activity, 32)
         }, LayoutParams(-1, -2).apply { bottomMargin = HoyiUi.dp(activity, 16) })
@@ -76,15 +88,27 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 addView(View(activity), LayoutParams(-1, 0, 1f))
             }
             val active = destinationProvider() == destination
-            val tint = if (active) chrome.selectedInk else chrome.ink
+            val tint = if (active) chrome.selectedInk else if (chrome.studio) chrome.muted else chrome.ink
+            val itemHeightDp = if (shellRail) if (shortRail) 48 else if (studioRail) 50 else 60 else if (styledRail) 64 else if (studioBottom) 46 else 48
+            val glyphDp = if (studioRail) 22 else if (styledRail && (!shellRail || !shortRail)) 24 else 20
             val item = LinearLayout(activity).apply {
                 tag = "task-nav:${destination.name}"
                 orientation = if (mode == TaskNavigationMode.RAIL) HORIZONTAL else VERTICAL
                 gravity = Gravity.CENTER
-                minimumHeight = HoyiUi.dp(activity, if (shellRail) if (shortRail) 48 else 60 else if (styledRail) 64 else 48)
+                minimumHeight = HoyiUi.dp(activity, itemHeightDp)
                 minimumWidth = HoyiUi.dp(activity, 48)
-                setPadding(0, HoyiUi.dp(activity, if (shortRail) 0 else 4), 0,
-                    HoyiUi.dp(activity, if (shortRail) 0 else 4))
+                if (studioRail) {
+                    StudioCapsuleGeometry.applyTo(
+                        this,
+                        heightDp = itemHeightDp.toFloat(),
+                        verticalPaddingDp = if (shortRail) 0 else 4,
+                        baseTextMarginDp = 15f,
+                        leadingIconDp = glyphDp.toFloat(),
+                    )
+                } else {
+                    setPadding(0, HoyiUi.dp(activity, if (shortRail) 0 else 4), 0,
+                        HoyiUi.dp(activity, if (shortRail) 0 else 4))
+                }
                 contentDescription = if (navigationLocked)
                     activity.getString(R.string.extraction_nav_locked, activity.getString(labelId))
                 else activity.getString(labelId)
@@ -93,7 +117,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 isClickable = true
                 isFocusable = true
                 alpha = 1f
-                background = chrome.navigationBackground(active)
+                background = chrome.navigationBackground(active, bottomBar = studioBottom)
                 setOnClickListener {
                     if (navigationLocked) {
                         lockedToast?.cancel()
@@ -103,7 +127,11 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                     }
                 }
             }
-            val glyph: View = if (productVisualStyle != null) HomeVisualIcon(activity, when (destination) {
+            val glyph: View = if (chrome.studio) {
+                StudioNavIconView(activity, destination, tint).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+            } else if (productVisualStyle != null) HomeVisualIcon(activity, when (destination) {
                 TaskDestination.BREW -> "coffee"
                 TaskDestination.CURVES -> "curve"
                 TaskDestination.HISTORY -> "history"
@@ -114,15 +142,19 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 setImageResource(icon(destination)); imageTintList = ColorStateList.valueOf(tint)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
-            val glyphSize = HoyiUi.dp(activity, if (styledRail && (!shellRail || !shortRail)) 24 else 20)
+            val glyphSize = HoyiUi.dp(activity, glyphDp)
             item.addView(glyph, LayoutParams(glyphSize, glyphSize))
             item.addView(TextView(activity).apply {
-                text = activity.getString(if (mode == TaskNavigationMode.BOTTOM && destination == TaskDestination.SCALE)
-                    R.string.task_scale_bottom_tab else labelId); textSize = if (mode == TaskNavigationMode.RAIL) 16f else 14f; gravity = Gravity.CENTER
+                text = activity.getString(when {
+                    mode == TaskNavigationMode.BOTTOM && destination == TaskDestination.SCALE -> R.string.task_scale_bottom_tab
+                    studioRail && destination == TaskDestination.SCALE -> R.string.task_scale_studio_tab
+                    else -> labelId
+                }); textSize = if (mode == TaskNavigationMode.RAIL) 16f else if (studioBottom) 11f else 14f; gravity = Gravity.CENTER
+                if (studioBottom) setSingleLine(true)
                 productVisualStyle?.apply(this, TaskProductVisualStyle.Type(
-                    if (mode == TaskNavigationMode.RAIL) 16 else 14, 500,
-                    if (mode == TaskNavigationMode.RAIL) 24 else 22))
-                typeface = TaskTypography.face(activity, 500)
+                    if (mode == TaskNavigationMode.RAIL) 16 else if (studioBottom) 11 else 14, 500,
+                    if (mode == TaskNavigationMode.RAIL) 24 else if (studioBottom) 16 else 22))
+                typeface = TaskTypography.face(activity, if ((studioRail || studioBottom) && active) 700 else 500)
                 if (shellRail) {
                     setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f)
                     val line = productVisualStyle!!.sp(24).toInt()
@@ -136,9 +168,15 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             }, LayoutParams(if (mode == TaskNavigationMode.RAIL) -2 else -1, -2).apply {
                 if (mode == TaskNavigationMode.RAIL) marginStart = HoyiUi.dp(activity, 8)
             })
-            addView(item, if (mode == TaskNavigationMode.RAIL) LayoutParams(-1, -2).apply {
+            addView(item, if (mode == TaskNavigationMode.RAIL) LayoutParams(if (studioRail) -2 else -1, -2).apply {
+                if (studioRail) gravity = Gravity.CENTER_HORIZONTAL
                 if (styledRail && destination != items.first() && destination != TaskDestination.SCALE) topMargin = railGap
-            } else LayoutParams(0, -2, 1f))
+            } else LayoutParams(0, -2, 1f).apply {
+                if (studioBottom) {
+                    marginStart = HoyiUi.dp(activity, 2)
+                    marginEnd = HoyiUi.dp(activity, 2)
+                }
+            })
         }
     }
     companion object {

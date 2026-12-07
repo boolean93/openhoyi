@@ -1,4 +1,10 @@
 <resources>
     <string name="ui_beans">Beans</string>
     <string name="task_scale_bottom_tab">Scale</string>
+    <string name="task_scale_studio_tab">Scale</string>
+    <string name="studio_stage_idle">Stages · %1$d total</string>
+    <string name="studio_stage_running">Stage %1$d/%2$d · Active</string>
+    <string name="studio_stage_completed">Done · %1$d/%1$d</string>
+    <string name="studio_expand_plan">Expand</string>
+    <string name="studio_collapse_plan">Collapse</string>
 </resources>

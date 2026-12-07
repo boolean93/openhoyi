@@ -18,7 +18,11 @@ import kotlin.math.roundToInt
 /** Local, wide Settings material; no view elevation or out-of-bounds painting. */
 internal fun settingsRaisedGroup(context: Context, style: TaskProductVisualStyle, horizontalInsetDp: Int = 4,
     topInsetDp: Int = 2): Drawable =
-    SettingsRaisedGroup(context, style.surface, horizontalInsetDp, topInsetDp)
+    if (style.studio) android.graphics.drawable.GradientDrawable().apply {
+        setColor(style.surface)
+        cornerRadius = style.dp(16).toFloat()
+        setStroke(style.dp(1).coerceAtLeast(1), style.border)
+    } else SettingsRaisedGroup(context, style.surface, horizontalInsetDp, topInsetDp)
 
 internal fun View.markSettingsGroupMaterial(style: TaskProductVisualStyle, raiseOnWide: Boolean = true) {
     val outline = style.shape(Color.TRANSPARENT, outline = true, radius = 14)
