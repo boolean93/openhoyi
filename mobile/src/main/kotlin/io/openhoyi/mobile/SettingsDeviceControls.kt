@@ -113,7 +113,7 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
         // The approved wide control band gives the precision switch its own breathing room
         // ahead of the two related links, with a closer visual link to the trailing stop action.
         roleActions.getValue(DeviceRole.BOOKOO).preferredHorizontalGaps =
-            if (wide) listOf(60, 38, 28).map(style::dp) else emptyList()
+            if (wide) (if (style.studio) listOf(6, 28, 16) else listOf(60, 38, 28)).map(style::dp) else emptyList()
         if (wide) {
             val actions = roleActions.getValue(DeviceRole.BOOKOO)
             helpers.forEachIndexed { index, view ->

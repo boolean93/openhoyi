@@ -83,7 +83,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             protectRoundedBackdropContent(productStyle.surface, radius,
                 group = headerGroup.takeIf { hasSeparateTools }, clipContent = !hasSeparateTools, photoFill = photoFill)
             tag = "product/inventory/header"; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
-            foreground = inventoryRules(bottom = true)
+            foreground = if (productStyle.studio) null else inventoryRules(bottom = true)
         }
         header.installInventorySummary(productStyle, batches)
         (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = 0
@@ -117,6 +117,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             startActivity(Intent(host,BeanEntryActivity::class.java))
         }.apply {
             tag = "product/inventory/add"
+            if (productStyle.studio) productStyle.button(this, primary = true)
             maxWidth = HoyiUi.dp(host, 200)
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                 marginStart = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
@@ -125,13 +126,14 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         inventoryLink(tools,getString(R.string.beans_ledger)) {
             startActivity(Intent(host,BeanLedgerActivity::class.java))
         }.apply {
+            if (productStyle.studio) productStyle.button(this, outline = true)
             maxWidth = HoyiUi.dp(host, 200)
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                 marginStart = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
             }
         }
         val panes = TaskCollectionLayout(host).also { collection = it }
-        panes.foreground = inventoryRules(vertical = {
+        if (!productStyle.studio) panes.foreground = inventoryRules(vertical = {
             if (panes.orientation == LinearLayout.HORIZONTAL && panes.browserBody.isShown && panes.detailBody.isShown) {
                 val browser = panes.browserBody; val detail = panes.detailBody
                 listOf(if (browser.left < detail.left) (browser.right + detail.left) / 2f else (detail.right + browser.left) / 2f)
@@ -212,7 +214,20 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 "product/inventory/balance").apply {
                 contentDescription = getString(R.string.beans_balance, BeanQuantity.formatGrams(item.balanceMg))
             }
-            balance.addView(quantity, LinearLayout.LayoutParams(0, -2, 1f))
+            if (productStyle.studio) {
+                quantity.visibility = View.GONE
+                balance.addView(quantity, LinearLayout.LayoutParams(0, 0))
+                val dotRow = productStyle.row().apply { gravity = Gravity.BOTTOM }
+                dotRow.addView(StudioDotMatrixView(host, dotPitchSp = 5.4f, dotColor = productStyle.ink, alignStart = true).apply {
+                    value = BeanQuantity.formatGrams(item.balanceMg)
+                    contentDescription = quantity.contentDescription
+                }, LinearLayout.LayoutParams(-2, -2))
+                dotRow.addView(productStyle.text("g", TaskProductVisualStyle.section, secondary = true),
+                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = productStyle.dp(6) })
+                balance.addView(dotRow, LinearLayout.LayoutParams(0, -2, 1f))
+            } else {
+                balance.addView(quantity, LinearLayout.LayoutParams(0, -2, 1f))
+            }
             val initial = productStyle.column("product/inventory/initial")
             productStyle.add(initial, productStyle.text(getString(R.string.beans_balance_label), TaskProductVisualStyle.auxiliary, secondary = true))
             productStyle.add(initial, productStyle.text(getString(R.string.beans_initial, BeanQuantity.formatGrams(item.batch.initialMg)), TaskProductVisualStyle.body))
@@ -235,7 +250,14 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             })
             productStyle.add(metadata, progress)
             productStyle.divider(metadata, 2, 2)
-            val dates = productStyle.row("product/inventory/dates").apply { if (portrait) orientation = LinearLayout.VERTICAL }
+            val dates = productStyle.row("product/inventory/dates").apply {
+                if (portrait) orientation = LinearLayout.VERTICAL
+                if (productStyle.studio) {
+                    setPadding(productStyle.dp(14), productStyle.dp(12), productStyle.dp(14), productStyle.dp(12))
+                    background = productStyle.shape(productStyle.surface, radius = 16)
+                    keepOwnBackdropTreatment()
+                }
+            }
             listOf(R.string.beans_purchased to item.batch.purchasedOn, R.string.beans_roasted to item.batch.roastedOn,
                 R.string.beans_opened to item.batch.openedOn).forEachIndexed { index, (label, date) ->
                 val cell = productStyle.column("product/inventory/dates/$index").apply {
@@ -247,28 +269,36 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     "product/inventory/dates/$index/value"), 8)
                 dates.addView(cell, if (portrait) LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (index == 0) 0 else productStyle.dp(12) } else LinearLayout.LayoutParams(0, -2, 1f))
             }
-            dates.foreground = inventoryRules(vertical = {
+            if (!productStyle.studio) dates.foreground = inventoryRules(vertical = {
                 if (portrait) emptyList() else (1 until dates.childCount).map { index -> dates.getChildAt(index).let {
                     if (dates.layoutDirection == View.LAYOUT_DIRECTION_RTL) it.right.toFloat() else it.left.toFloat()
                 } }
             })
-            productStyle.add(metadata, dates)
-            productStyle.divider(metadata, 12, 8)
-            productStyle.add(metadata, productStyle.text(getString(R.string.batch_recent_events), TaskProductVisualStyle.section,
+            productStyle.add(metadata, dates, if (productStyle.studio) 8 else 0)
+            if (!productStyle.studio) productStyle.divider(metadata, 12, 8)
+            val eventsHost = if (productStyle.studio) productStyle.column().apply {
+                setPadding(productStyle.dp(14), productStyle.dp(12), productStyle.dp(14), productStyle.dp(10))
+                background = productStyle.shape(productStyle.surface, outline = true, radius = 16)
+                keepOwnBackdropTreatment()
+            }.also { productStyle.add(metadata, it, 12) } else metadata
+            productStyle.add(eventsHost, productStyle.text(getString(R.string.batch_recent_events), TaskProductVisualStyle.section,
                 "product/inventory/events/title"))
             val ledgerHeadings = productStyle.row("product/inventory/events/header").apply {
-                setPaddingRelative(productStyle.dp(8), productStyle.dp(4), productStyle.dp(8), productStyle.dp(4))
-                setBackgroundColor(productStyle.disabled)
-                useParentBeanWallpaper(host)
-                foreground = inventoryRules(bottom = true)
+                val verticalPad = productStyle.dp(if (productStyle.studio) 6 else 4)
+                setPaddingRelative(productStyle.dp(8), verticalPad, productStyle.dp(8), verticalPad)
+                if (!productStyle.studio) {
+                    setBackgroundColor(productStyle.disabled)
+                    useParentBeanWallpaper(host)
+                    foreground = inventoryRules(bottom = true)
+                }
             }
-            productStyle.add(metadata, ledgerHeadings, 4)
+            productStyle.add(eventsHost, ledgerHeadings, 4)
             listOf(R.string.ledger_type, R.string.ledger_change, R.string.beans_reason).forEachIndexed { index, label ->
                 ledgerHeadings.addView(productStyle.text(getString(label), TaskProductVisualStyle.auxiliary, secondary = true),
                     LinearLayout.LayoutParams(0, -2, if (index == 2) 2f else 1f).apply { marginEnd = productStyle.dp(8) })
             }
             val events = inventory.events().asReversed().filter { it.batchId == item.batch.id }.take(3)
-            if (events.isEmpty()) HoyiUi.label(host, metadata, getString(R.string.beans_ledger_empty), TaskVisualTokens.BODY_SP, muted = true)
+            if (events.isEmpty()) HoyiUi.label(host, eventsHost, getString(R.string.beans_ledger_empty), TaskVisualTokens.BODY_SP, muted = true)
             events.forEach { event ->
                 val kind = getString(when (event.kind) {
                     io.openhoyi.bean.InventoryEventKind.ADD -> R.string.beans_event_add
@@ -291,7 +321,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                         listOf(kind, delta, reason, getString(R.string.beans_event_balance,
                             BeanQuantity.formatGrams(event.balanceMg))).joinToString("\n")) }
                 }
-                metadata.addView(line, LinearLayout.LayoutParams(-1, -2))
+                eventsHost.addView(line, LinearLayout.LayoutParams(-1, -2))
                 listOf(kind, delta, reason).forEachIndexed { index, value ->
                     productStyle.text(value, TaskProductVisualStyle.body,
                         "product/inventory/events/${event.eventId}/${listOf("type", "change", "reason")[index]}").apply {
@@ -314,10 +344,12 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             }.also { HomeVisualIcon.buttonIcon(it, "history") }
             rowButtons.forEach { (id, button) ->
                 button.isActivated = id == selectedBatchId
-                button.foreground = if (id == selectedBatchId) null else inventoryRules(bottom = true)
+                button.foreground = if (id == selectedBatchId || productStyle.studio) null else inventoryRules(bottom = true)
+                val activeBg = if (productStyle.studio) productStyle.surface else productStyle.selected
                 button.background = android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(productStyle.selected),
-                    productStyle.shape(if (id == selectedBatchId) productStyle.selected else android.graphics.Color.TRANSPARENT), null)
+                    productStyle.shape(if (id == selectedBatchId) activeBg else android.graphics.Color.TRANSPARENT,
+                        radius = if (productStyle.studio) 14 else 12), null)
             }
         }
         batches.forEach { item ->
@@ -326,7 +358,8 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             val row = productStyle.row("inventory-batch-${item.batch.id}").apply {
                 gravity = Gravity.CENTER_VERTICAL
                 productStyle.clickable(this)
-                setPadding(productStyle.dp(16), productStyle.dp(8), productStyle.dp(16), productStyle.dp(8))
+                setPadding(productStyle.dp(if (productStyle.studio) 12 else 16), productStyle.dp(8),
+                    productStyle.dp(if (productStyle.studio) 12 else 16), productStyle.dp(8))
                 minimumHeight = productStyle.dp(64)
                 contentDescription = description
                 if (Build.VERSION.SDK_INT >= 28) isScreenReaderFocusable = true
@@ -335,8 +368,16 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 }
             }
             val semantic = "product/inventory/list/${item.batch.id}"
-            row.addView(HomeVisualIcon(host, "bean", productStyle.muted).apply { tag = "$semantic/icon" },
-                LinearLayout.LayoutParams(productStyle.dp(24), productStyle.dp(24)).apply { marginEnd = productStyle.dp(12) })
+            if (productStyle.studio) {
+                row.addView(MorandiCoverBadgeView(host).apply {
+                    tag = "$semantic/icon"
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    bindText("BEAN", host.beanBatchNumber(inventory, item.batch.id).toString(), item.batch.id)
+                }, LinearLayout.LayoutParams(productStyle.dp(46), productStyle.dp(46)).apply { marginEnd = productStyle.dp(12) })
+            } else {
+                row.addView(HomeVisualIcon(host, "bean", productStyle.muted).apply { tag = "$semantic/icon" },
+                    LinearLayout.LayoutParams(productStyle.dp(24), productStyle.dp(24)).apply { marginEnd = productStyle.dp(12) })
+            }
             val identity = productStyle.column("$semantic/identity")
             productStyle.add(identity, productStyle.text(item.batch.bean.name, TaskProductVisualStyle.body, "$semantic/name"))
             productStyle.add(identity, productStyle.text(getString(R.string.beans_batch_id, host.beanBatchNumber(inventory, item.batch.id)),

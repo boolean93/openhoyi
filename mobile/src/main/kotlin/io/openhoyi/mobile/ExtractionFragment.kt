@@ -132,6 +132,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var chartHost: FrameLayout
     private lateinit var liveHeading: TextView
     private lateinit var modeBadge: TextView
+    private var studioTelemetry: StudioLiveTelemetryPanel? = null
     // Chrome compaction must not depend on height that this same chrome consumes.
     // The workspace independently uses its actual remaining width and height.
     private val compactChrome get() = resources.configuration.screenHeightDp < 500 || resources.configuration.screenWidthDp < 840
@@ -308,14 +309,18 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         if(!portraitHeader) listOf(compactIdentity, compactClock, compactElapsed, compactTemperature, compactMode, compactGuidance).forEach { headerWords.addView(it) }
         pageHeader.addView(headerWords, 0, LinearLayout.LayoutParams(0, -2, 1f))
-        pageHeader.minimumHeight = dp(if (compactLandscape) 44 else 56)
-        pageHeader.background = android.graphics.drawable.LayerDrawable(arrayOf(
-            android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT),
-            android.graphics.drawable.ColorDrawable(visual.liveSeparator),
-        )).apply {
-            setLayerGravity(1, android.view.Gravity.BOTTOM)
-            setLayerHeight(1, dp(1).coerceAtLeast(1))
-            setLayerInset(1, dp(if (portraitLive) 12 else 14), 0, dp(if (portraitLive) 12 else 14), 0)
+        pageHeader.minimumHeight = dp(if (compactLandscape) 44 else if (style.studio) 42 else 56)
+        pageHeader.background = if (style.studio) {
+            null
+        } else {
+            android.graphics.drawable.LayerDrawable(arrayOf(
+                android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT),
+                android.graphics.drawable.ColorDrawable(visual.liveSeparator),
+            )).apply {
+                setLayerGravity(1, android.view.Gravity.BOTTOM)
+                setLayerHeight(1, dp(1).coerceAtLeast(1))
+                setLayerInset(1, dp(if (portraitLive) 12 else 14), 0, dp(if (portraitLive) 12 else 14), 0)
+            }
         }
         pageHeader.setPadding(
             dp(if (compactLandscape) 10 else if (portraitLive) 12 else 16),
@@ -339,6 +344,15 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         val workspace = TaskExtractionWorkspace(host, visual).also { extractionWorkspace = it }
+        if (style.studio && !compactLandscape) {
+            compactElapsed.visibility = View.GONE
+            compactTemperature.visibility = View.GONE
+            studioTelemetry = StudioLiveTelemetryPanel(host, style).also { panel ->
+                content.addView(panel, LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = dp(6)
+                })
+            }
+        }
         content.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 0 })
         val plotColumn = workspace.primaryBody
         val sidePanel = workspace.secondaryBody.apply {
@@ -392,10 +406,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val cardRadius = dp(16).toFloat()
         val borderWidth = dp(1).coerceAtLeast(1)
         val chartCardSurface = android.graphics.drawable.GradientDrawable().apply {
-            setColor(style.surface)
+            setColor(if (style.studio) style.page else style.surface)
             cornerRadii = if (portraitLive) floatArrayOf(cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius)
                 else floatArrayOf(cardRadius, cardRadius, cardRadius, cardRadius, 0f, 0f, 0f, 0f)
-            setStroke(borderWidth, style.border)
+            if (!style.studio) setStroke(borderWidth, style.border)
         }
         chartHost = FrameLayout(host).apply {
             tag = "product/extraction/chart-host"
@@ -451,19 +465,24 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             minWidth = 0; minimumWidth = dp(48); minHeight = dp(48); minimumHeight = dp(48)
             gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(4), dp(14), dp(4))
+            val chipRadius = dp(if (style.studio) 999 else 10).toFloat()
             val pill = android.graphics.drawable.GradientDrawable().apply {
                 setColor(visual.liveHeaderChipFill)
-                cornerRadius = dp(10).toFloat()
+                cornerRadius = chipRadius
                 setStroke(borderWidth, visual.liveHeaderChipBorder)
             }
             val mask = android.graphics.drawable.GradientDrawable().apply {
-                setColor(android.graphics.Color.WHITE); cornerRadius = dp(10).toFloat()
+                setColor(android.graphics.Color.WHITE); cornerRadius = chipRadius
             }
             background = android.graphics.drawable.InsetDrawable(
                 android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected), pill, mask),
                 0, dp(6), 0, dp(6),
             )
-            setPadding(dp(14), dp(6), dp(14), dp(6))
+            if (style.studio) {
+                StudioCapsuleGeometry.applyTo(this, heightDp = 36f, verticalPaddingDp = 6, baseTextMarginDp = 12f, leadingIconDp = 18f)
+            } else {
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+            }
             setCompoundDrawablesRelativeWithIntrinsicBounds(ExtractionToolsDrawable(resources.displayMetrics.density, style.ink), null, null, null)
             compoundDrawablePadding = dp(6)
             setOnClickListener { showTools() }
@@ -617,7 +636,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val compactPortrait = portraitLive && resources.configuration.screenHeightDp <= 720
         val actionDockSurface = android.graphics.drawable.GradientDrawable().apply {
             setColor(style.surface)
-            cornerRadii = if (portraitLive) floatArrayOf(cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius)
+            cornerRadii = if (portraitLive || style.studio) floatArrayOf(cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius, cardRadius)
                 else floatArrayOf(0f, 0f, 0f, 0f, cardRadius, cardRadius, cardRadius, cardRadius)
             setStroke(borderWidth, style.border)
         }
@@ -625,7 +644,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             orientation = if(portraitLive) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             minimumHeight = dp(if (compactLandscape) 48 else 64)
-            background = if (portraitLive) actionDockSurface else android.graphics.drawable.LayerDrawable(arrayOf(
+            background = if (portraitLive || style.studio) actionDockSurface else android.graphics.drawable.LayerDrawable(arrayOf(
                 actionDockSurface,
                 android.graphics.drawable.ColorDrawable(visual.liveSeparator),
             )).apply {
@@ -653,12 +672,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         controls.addView(scaleReadout, LinearLayout.LayoutParams(
             if (compactPortrait || compactLandscape) dp(156) else if (portraitLive) -1 else dp(148), -2)
             .apply { marginStart = if (portraitLive) 0 else dp(if (compactLandscape) 4 else 8) })
+        if (studioTelemetry != null) scaleReadout.visibility = View.GONE
         if (compactLandscape) controls.addView(View(host), LinearLayout.LayoutParams(0, 0, 1f))
         val actionButtons = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }.also {
             actionButtonsContainer = it
         }
-        controls.addView(actionButtons, if (compactPortrait) LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) }
-            else LinearLayout.LayoutParams(if(portraitLive) -1 else dp(if (compactLandscape) 180 else 190), -2).apply { if(portraitLive) topMargin=dp(12) else marginStart=dp(12) })
+        controls.addView(actionButtons, if (compactPortrait) LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = if (studioTelemetry != null) 0 else dp(8) }
+            else LinearLayout.LayoutParams(if(portraitLive) -1 else dp(if (compactLandscape) 180 else 190), -2).apply { if(portraitLive) topMargin=if (studioTelemetry != null) 0 else dp(12) else marginStart=dp(12) })
         workspace.setFooter(actionDock)
         recipeDock = ExtractionRecipeDock(this, host, style, application as MobileApplication, taskHost) { fullName ->
             AlertDialog.Builder(host).setTitle(R.string.home_preset_full_name).setMessage(fullName)
@@ -711,10 +731,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         stop.tag = "product/extraction/stop"
         actionDock.tag = "product/extraction/actions"
         actionDock.setPadding(
-            dp(12),
-            dp(if (compactLandscape) 4 else if (portraitLive && !compactPortrait) 10 else 6),
-            dp(12),
-            dp(if (compactLandscape) 4 else if (portraitLive && !compactPortrait) 10 else 6),
+            dp(if (style.studio && !compactLandscape) 10 else 12),
+            dp(if (compactLandscape) 4 else if (portraitLive && !compactPortrait) 10 else if (style.studio) 8 else 6),
+            dp(if (style.studio && !compactLandscape) 10 else 12),
+            dp(if (compactLandscape) 4 else if (portraitLive && !compactPortrait) 10 else if (style.studio) 8 else 6),
         )
         render()
         return root
@@ -1196,9 +1216,99 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             is IdleTelemetry -> String.format(Locale.ROOT, "%.1f", frame.brewPressureTenthsBar / 10.0)
             else -> "—"
         }))
-        scaleReadout.present(cupOwner?.extractionScaleValue(now)
-            ?: ExtractionScaleReadout.live(snapshot.scaleObservation, snapshot.scaleState, now))
+        val scaleDisplay = cupOwner?.extractionScaleValue(now)
+            ?: ExtractionScaleReadout.live(snapshot.scaleObservation, snapshot.scaleState, now)
+        scaleReadout.present(scaleDisplay)
         val scale = LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now)?.hundredthsGram
+        studioTelemetry?.let { panel ->
+            val pTenths = when (frame) {
+                is ExtractionTelemetry -> frame.pressureTenthsBar
+                is IdleTelemetry -> frame.brewPressureTenthsBar
+                else -> null
+            }
+            val stagesCount = seqLive?.totalRuns ?: item?.let(StudioMorandiPalette::stagesForCurve) ?: 3
+            val seqRunning = seqLive != null && seqLive.phase in setOf(
+                SequenceExecutionController.Phase.POURING,
+                SequenceExecutionController.Phase.RESTING,
+            )
+            val stagePhase = when {
+                seqRunning || displayState == ExtractionState.RUNNING -> StudioStagePhase.RUNNING
+                seqLive?.phase == SequenceExecutionController.Phase.ENDED_OBSERVED ||
+                    displayState == ExtractionState.ENDED_OBSERVED -> StudioStagePhase.COMPLETED
+                else -> StudioStagePhase.IDLE
+            }
+            var stageProgress = when (stagePhase) {
+                StudioStagePhase.IDLE -> 0f
+                StudioStagePhase.COMPLETED -> 1f
+                StudioStagePhase.RUNNING -> 0.1f
+            }
+            val activeStage = when (stagePhase) {
+                StudioStagePhase.IDLE -> -1
+                StudioStagePhase.COMPLETED -> stagesCount
+                StudioStagePhase.RUNNING -> if (seqRunning) {
+                    val runIdx = seqLive!!.currentRunIndex.coerceIn(0, (stagesCount - 1).coerceAtLeast(0))
+                    val runWaterTenths = (frame as? ExtractionTelemetry)?.takeUnless { it.brewWait }?.totalWaterTenthsMl
+                    val plannedTenths = (seqLive.currentRunWaterMl * 10).coerceAtLeast(1)
+                    stageProgress = when {
+                        seqLive.phase == SequenceExecutionController.Phase.RESTING -> 0.95f
+                        runWaterTenths != null && runWaterTenths > 0 ->
+                            (runWaterTenths.toFloat() / plannedTenths.toFloat()).coerceIn(0.10f, 0.96f)
+                        else -> (((elapsed ?: 0) % 20) / 20f).coerceIn(0.12f, 0.96f)
+                    }
+                    runIdx
+                } else {
+                    val waterTenths = (frame as? ExtractionTelemetry)?.takeUnless { it.brewWait }?.totalWaterTenthsMl
+                    val stageWaters: List<Int>? = (item?.customDocument?.stages?.map { it.waterTenthsMl }
+                        ?: profile?.parameters?.let { p ->
+                            listOf(p.firstFlowTenths, p.secondFlowTenths, p.thirdFlowTenths, p.fourthFlowTenths).take(stagesCount)
+                        })?.takeIf { it.size == stagesCount && it.any { w -> w > 0 } }
+                    val weightTargetHg = (if (observedCup) cupOwner?.activeShotTargetHundredthsGram else profile?.targetHundredthsGram)
+                        ?.takeIf { it > 0 }
+                    val totalWaterCeilingMl = stageWaters?.sum()?.div(10f)
+                    val useWeightProgress = weightTargetHg != null &&
+                        (totalWaterCeilingMl == null || totalWaterCeilingMl > (weightTargetHg / 100f) * 1.25f)
+                    val cupYieldG = scaleDisplay.number.toFloatOrNull()?.takeIf { it >= 0f }
+                    if (useWeightProgress && cupYieldG != null && weightTargetHg != null) {
+                        val overall = (cupYieldG / (weightTargetHg / 100f)).coerceIn(0f, 1f)
+                        val weights = stageWaters?.map { it.coerceAtLeast(1).toFloat() } ?: List(stagesCount) { 1f }
+                        val sumW = weights.sum().coerceAtLeast(1f)
+                        var accFrac = 0f
+                        var idx = 0
+                        for (i in weights.indices) {
+                            val segFrac = weights[i] / sumW
+                            val prevFrac = accFrac
+                            accFrac += segFrac
+                            if (overall <= accFrac || i == weights.lastIndex) {
+                                idx = i
+                                stageProgress = ((overall - prevFrac) / segFrac.coerceAtLeast(0.01f)).coerceIn(0.10f, 1f)
+                                break
+                            }
+                        }
+                        idx
+                    } else if (waterTenths != null && waterTenths > 0 && stageWaters != null) {
+                        var acc = 0
+                        var idx = 0
+                        for (i in stageWaters.indices) {
+                            val stageVol = stageWaters[i].coerceAtLeast(1)
+                            val prevAcc = acc
+                            acc += stageVol
+                            if (waterTenths <= acc || i == stageWaters.lastIndex) {
+                                idx = i
+                                stageProgress = ((waterTenths - prevAcc).toFloat() / stageVol.toFloat()).coerceIn(0.10f, 1f)
+                                break
+                            }
+                        }
+                        idx
+                    } else {
+                        val sec = elapsed ?: 0
+                        val idx = (sec / 10).coerceIn(0, (stagesCount - 1).coerceAtLeast(0))
+                        stageProgress = ((sec % 10) / 10f).coerceIn(0.10f, 0.98f)
+                        idx
+                    }
+                }
+            }
+            panel.present(elapsed, pTenths, scale, headerTemp.text, stagesCount, activeStage, scaleDisplay.number, stagePhase, stageProgress)
+        }
         chart.unavailableLiveMetrics = buildSet {
             if (frame == null) addAll(listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.TEMPERATURE))
             if (scale == null) addAll(listOf(ChartMetric.FLOW, ChartMetric.YIELD))
@@ -1352,7 +1462,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 startMask,
             )
             startAction.setTextColor(when (startTone) {
-                StartButtonTone.READY -> android.graphics.Color.WHITE
+                StartButtonTone.READY -> if (style.studio) style.onPrimary else android.graphics.Color.WHITE
                 StartButtonTone.PREHEATING -> visual.livePreheatingInk
                 StartButtonTone.COOLING -> visual.liveCoolingInk
                 StartButtonTone.BLOCKED -> visual.liveProtectedInk

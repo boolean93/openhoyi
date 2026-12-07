@@ -21,7 +21,8 @@ internal class MachineModeControls(context: Context, private val submit: (Machin
     }
     private fun paintSettingsSegments() {
         listOf(mode, logic).forEach {
-            if (widePanel && light) it.colors(style.selected, style.selected, ink = style.ink, stroke = style.accent)
+            if (style.studio) it.colors(style.primary, style.primary, ink = style.onPrimary)
+            else if (widePanel && light) it.colors(style.selected, style.selected, ink = style.ink, stroke = style.accent)
             else it.colors(style.primary, style.primary)
         }
     }
@@ -79,10 +80,12 @@ internal class MachineModeControls(context: Context, private val submit: (Machin
         pressure = settings?.flags?.and(0x80) != 0 && settings != null
         flow = settings?.flags?.and(0x40) != 0 && settings != null
         mode.select(flow); logic.select(pressure)
-        if (!settingsPanel) mode.colors(palette.pressureFill, palette.flowFill)
+        if (style.studio) mode.colors(style.primary, style.primary, ink = style.onPrimary)
+        else if (!settingsPanel) mode.colors(palette.pressureFill, palette.flowFill)
         logic.labels(context.getString(if (flow) R.string.curve_control_slow else R.string.curve_control_constant),
             context.getString(if (flow) R.string.curve_control_fast else R.string.curve_control_follow))
-        if (settingsPanel) paintSettingsSegments() else logic.colors(palette.fill(flow), palette.fill(flow))
+        if (style.studio) logic.colors(style.primary, style.primary, ink = style.onPrimary)
+        else if (settingsPanel) paintSettingsSegments() else logic.colors(palette.fill(flow), palette.fill(flow))
         val known = settings != null
         val enabled = known && MachineSettingsEditGate.allowed(owner)
         listOf(mode, logic).forEach { toggle ->

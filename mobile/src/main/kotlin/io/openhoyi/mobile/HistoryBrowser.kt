@@ -30,13 +30,14 @@ internal class HistoryBrowserSources(
     onSource: (journal: Boolean) -> Unit,
 ) : LinearLayout(activity) {
     private val source = if (journal) R.string.journal_tab else R.string.history_local_tab
+    private val activeTabInk = if (style.studio) style.onPrimary else style.accent
     private val count = style.text("", TaskProductVisualStyle.auxiliary, "product/history/count").apply {
         minWidth = style.dp(48)
         minHeight = style.dp(48)
         gravity = Gravity.CENTER
-        setTextColor(style.accent)
+        setTextColor(activeTabInk)
         setPaddingRelative(style.dp(4), 0, style.dp(4), 0)
-        setCompoundDrawablesRelative(null, null, HomeVisualIcon.drawable(activity, "info", style.accent).apply {
+        setCompoundDrawablesRelative(null, null, HomeVisualIcon.drawable(activity, "info", activeTabInk).apply {
             setBounds(0, 0, style.dp(16), style.dp(16))
         }, null)
         compoundDrawablePadding = style.dp(2)
@@ -53,27 +54,39 @@ internal class HistoryBrowserSources(
         tag = "product/history/sources"
         setPadding(style.dp(4), style.dp(4), style.dp(4), style.dp(4))
         protectRoundedBackdropContent(style.surface, style.dp(12), photoFill = wallpaperTint(style.surface, 228))
-        val tabs = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
+        val tabs = style.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            if (style.studio) {
+                setPadding(style.dp(3), style.dp(3), style.dp(3), style.dp(3))
+                background = style.shape(style.surface, radius = 999)
+            }
+        }
         addView(tabs, LayoutParams(0, -2, 1f))
         val labels = listOf(R.string.history_local_tab, R.string.journal_tab)
         labels.forEach { resource ->
             val isJournal = resource == R.string.journal_tab
             val active = isJournal == journal
             val label = activity.getString(resource)
+            val studioTextPad = if (style.studio) style.dp(StudioCapsuleGeometry.textPaddingDp(48f, 10f)) else style.dp(6)
             val tab = style.text(label, TaskProductVisualStyle.auxiliary, secondary = !active).apply {
                 minWidth = style.dp(48)
                 minHeight = style.dp(48)
-                setPaddingRelative(style.dp(6), 0, if (active) 0 else style.dp(6), 0)
+                setPaddingRelative(studioTextPad, 0, if (active) 0 else studioTextPad, 0)
                 gravity = Gravity.CENTER
                 isSelected = active
                 contentDescription = activity.getString(R.string.ui_tab_description, label,
                     if (active) activity.getString(R.string.ui_current_page_suffix) else "")
             }
             if (active) {
-                tab.setTextColor(style.accent)
+                tab.setTextColor(activeTabInk)
+                if (style.studio) {
+                    val trailingIconPad = style.dp(StudioCapsuleGeometry.iconPaddingDp(48f, 18f))
+                    count.setPaddingRelative(style.dp(6), 0, trailingIconPad, 0)
+                }
                 tabs.addView(style.row().apply {
                     gravity = Gravity.CENTER_VERTICAL
-                    background = style.shape(style.selected, radius = 8)
+                    background = if (style.studio) style.shape(style.primary, radius = 999)
+                        else style.shape(style.selected, radius = 8)
                     addView(tab, LayoutParams(0, -2, 1f))
                     addView(count, LayoutParams(-2, -2))
                 }, LayoutParams(0, -2, 3f))
@@ -119,8 +132,13 @@ internal fun historyBrowserList(activity: ThemedActivity, style: TaskProductVisu
     protectRoundedBackdropContent(style.surface, style.dp(12), clipContent = true, photoContentEnd = {
         if (lastVisiblePosition == count - 1 && childCount > 0) getChildAt(childCount - 1) else null
     })
-    divider = ColorDrawable(style.border)
-    dividerHeight = style.dp(1)
+    if (style.studio) {
+        divider = null
+        dividerHeight = style.dp(4)
+    } else {
+        divider = ColorDrawable(style.border)
+        dividerHeight = style.dp(1)
+    }
 }
 
 internal fun TaskProductVisualStyle.addEmptyHistoryCompare(activity: ThemedActivity, parent: LinearLayout): Button =
@@ -144,7 +162,8 @@ internal class HistoryBrowserAdapter(
     private val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
     private var currentYear = ""
     private data class RowViews(val title: TextView, val time: TextView, val metadata: HistoryVisualFlow,
-        val timing: TextView, val scale: TextView, val slot: TextView, val status: TextView, val taste: TextView)
+        val timing: TextView, val scale: TextView, val slot: TextView, val status: TextView, val taste: TextView,
+        val morandiAccent: View? = null)
 
     fun replaceRows(rows: List<ShotHistory.Entry>) {
         currentYear = timestamp.format(Date()).substringBefore('-')
@@ -182,21 +201,39 @@ internal class HistoryBrowserAdapter(
         views.taste.tag = "$prefix/metadata/taste"
         val taste = if (journal) app.journalResult.getOrNull()?.find(entry.id)?.notes?.taste?.takeIf { it.isNotBlank() } else null
         views.taste.showText(taste?.let { activity.getString(R.string.journal_field_value, activity.getString(R.string.journal_taste), it) })
+        views.morandiAccent?.background = style.shape(StudioMorandiPalette.forSeed(entry.curveId ?: entry.id), radius = 999)
         return row
     }
 
-    private fun createRow() = style.column().apply {
-        background = StateListDrawable().apply {
-            val active = LayerDrawable(arrayOf(ColorDrawable(style.selected), style.shape(style.accent, radius = 2))).apply {
-                setLayerWidth(1, style.dp(3))
-                setLayerGravity(1, Gravity.START or Gravity.FILL_VERTICAL)
-                setLayerInset(1, 0, style.dp(8), 0, style.dp(8))
+    private fun createRow(): View {
+        val outer = if (style.studio) style.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_activated), style.shape(style.surface, outline = true, radius = 14))
+                addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
             }
-            addState(intArrayOf(android.R.attr.state_activated), active)
-            addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+            minimumHeight = style.dp(66)
+            setPadding(style.dp(10), style.dp(10), style.dp(12), style.dp(10))
+        } else style.column().apply {
+            background = StateListDrawable().apply {
+                val active = LayerDrawable(arrayOf(ColorDrawable(style.selected), style.shape(style.accent, radius = 2))).apply {
+                    setLayerWidth(1, style.dp(3))
+                    setLayerGravity(1, Gravity.START or Gravity.FILL_VERTICAL)
+                    setLayerInset(1, 0, style.dp(8), 0, style.dp(8))
+                }
+                addState(intArrayOf(android.R.attr.state_activated), active)
+                addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+            }
+            minimumHeight = style.dp(64)
+            setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
         }
-        minimumHeight = style.dp(64)
-        setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+        val accentBar = if (style.studio) View(activity).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            outer.addView(this, LinearLayout.LayoutParams(style.dp(8), style.dp(34)).apply { marginEnd = style.dp(12) })
+        } else null
+        val content = if (style.studio) style.column().also {
+            outer.addView(it, LinearLayout.LayoutParams(0, -2, 1f))
+        } else outer
         val title = style.text("", TaskProductVisualStyle.action)
         val time = style.text("", TaskProductVisualStyle.auxiliary, secondary = true).apply {
             fontFeatureSettings = "'tnum'"
@@ -205,17 +242,18 @@ internal class HistoryBrowserAdapter(
             // Keep room for the name; stack instead of compressing it in narrow or large-text windows.
             minOf(style.dp(104), ceil(title.paint.measureText(title.text.toString())).toInt())
         }.apply { addView(title); addView(time) }
-        style.add(this, identity)
+        style.add(content, identity)
         val metadata = HistoryVisualFlow(activity, style.dp(12), style.dp(2))
         val timing = style.text("", TaskProductVisualStyle.auxiliary, secondary = true)
         val scale = style.text("", TaskProductVisualStyle.auxiliary, secondary = true)
         val slot = style.text("", TaskProductVisualStyle.auxiliary, secondary = true)
         val status = style.text("", TaskProductVisualStyle.auxiliary)
         listOf(timing, scale, slot, status).forEach { metadata.addView(it) }
-        style.add(this, metadata, 2)
+        style.add(content, metadata, 2)
         val taste = style.text("", TaskProductVisualStyle.auxiliary, secondary = true)
-        style.add(this, taste, 2)
-        tag = RowViews(title, time, metadata, timing, scale, slot, status, taste)
+        style.add(content, taste, 2)
+        outer.tag = RowViews(title, time, metadata, timing, scale, slot, status, taste, accentBar)
+        return outer
     }
 
     private fun TextView.showText(value: String?) {

@@ -72,10 +72,23 @@ class ScaleFragment : Fragment() {
         val readingLabel=style.text(getString(R.string.scale_current_weight),TaskProductVisualStyle.auxiliary,secondary=true).apply {
             gravity=android.view.Gravity.CENTER
         }
-        val quantity=style.row("product/scale/quantity").apply {isBaselineAligned=true;gravity=android.view.Gravity.CENTER_HORIZONTAL or android.view.Gravity.TOP}
+        val quantity=style.row("product/scale/quantity").apply {
+            isBaselineAligned = !style.studio
+            gravity = if (style.studio) android.view.Gravity.CENTER_HORIZONTAL or android.view.Gravity.BOTTOM
+                else android.view.Gravity.CENTER_HORIZONTAL or android.view.Gravity.TOP
+        }
         weight=style.text(getString(R.string.scale_unavailable),if(resources.configuration.screenWidthDp>=840)visual.largeReading else visual.narrowReading,
             "product/scale/weight/number")
-        quantity.addView(weight,LinearLayout.LayoutParams(-2,-2))
+        if (style.studio) {
+            weight.visibility = View.GONE
+            quantity.addView(weight, LinearLayout.LayoutParams(0, 0))
+            val weightDots = StudioDotMatrixView(host, dotPitchSp = if (resources.configuration.screenWidthDp >= 840) 7.4f else 5.6f, dotColor = style.ink).apply {
+                mirrorText(weight)
+            }
+            quantity.addView(weightDots, LinearLayout.LayoutParams(-2, -2))
+        } else {
+            quantity.addView(weight,LinearLayout.LayoutParams(-2,-2))
+        }
         weightUnit=style.text("",visual.unit,"product/scale/weight/unit",true)
         quantity.addView(weightUnit,LinearLayout.LayoutParams(-2,-2).apply {marginStart=style.dp(8)})
         freshness=style.text("",TaskProductVisualStyle.auxiliary,"product/scale/freshness",true).apply {gravity=android.view.Gravity.CENTER}
@@ -134,27 +147,56 @@ class ScaleFragment : Fragment() {
         }
         val supportGroups = ScaleSupportGroups(host, style)
         style.add(secondary, supportGroups)
-        val timerCard=style.column("product/scale/timer")
+        val timerCard=style.column("product/scale/timer").apply {
+            if (style.studio) {
+                setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
+                background = style.shape(style.surface, radius = 18)
+                keepOwnBackdropTreatment()
+            }
+        }
         style.add(supportGroups,timerCard)
-        val timerReadout = style.column().apply { protectRoundedBackdropContent(style.surface, style.dp(12)) }
+        val timerReadout = style.column().apply {
+            if (!style.studio) protectRoundedBackdropContent(style.surface, style.dp(12))
+        }
         style.add(timerCard,timerReadout)
         style.add(timerReadout,style.text(getString(R.string.scale_timer_title),TaskProductVisualStyle.section))
         timerValue=style.text("",TaskProductVisualStyle.largeValue,"product/scale/timer/value")
-        style.add(timerReadout,timerValue,16)
+        if (style.studio) {
+            timerValue.visibility = View.GONE
+            timerReadout.addView(timerValue, LinearLayout.LayoutParams(0, 0))
+            val timerDots = StudioDotMatrixView(host, dotPitchSp = 4.6f, dotColor = style.ink, alignStart = true).apply {
+                mirrorText(timerValue)
+            }
+            style.add(timerReadout, timerDots, 14)
+        } else {
+            style.add(timerReadout,timerValue,16)
+        }
         style.add(timerReadout,style.text(getString(R.string.scale_timer_help),TaskProductVisualStyle.auxiliary,secondary=true),8)
         // Keep the existing 16dp gap visible between the readout and these controls.
         val timerActions=style.row("product/scale/timer/actions").apply {
-            protectRoundedBackdropContent(style.surface, style.dp(12))
+            if (!style.studio) protectRoundedBackdropContent(style.surface, style.dp(12))
         }
         style.add(timerCard,timerActions,16)
         timerToggle=HoyiUi.button(host,timerActions,getString(R.string.scale_timer_start)) {
             if(timer.running)timer.pause(MobileMonotonicClock.elapsedRealtime())else timer.start(MobileMonotonicClock.elapsedRealtime());renderScale()
-        }.apply {style.button(this,outline=true);tag="product/scale/timer/toggle";layoutParams=LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=style.dp(16)}}
+        }.apply {
+            style.button(this, primary = style.studio, outline = !style.studio)
+            tag="product/scale/timer/toggle"
+            layoutParams=LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=style.dp(if (style.studio) 10 else 16)}
+        }
         val timerReset = toolLink(timerActions,getString(R.string.scale_timer_reset),centered=true) {timer.reset();renderScale()}.apply {
-            style.button(this);tag="product/scale/timer/reset";layoutParams=LinearLayout.LayoutParams(0,-2,1f)
+            style.button(this, outline = style.studio)
+            tag="product/scale/timer/reset"
+            layoutParams=LinearLayout.LayoutParams(0,-2,1f)
         }
         val device=style.column("product/scale/device").apply {
-            protectRoundedBackdropContent(style.surface, style.dp(12), photoFill = photoTint)
+            if (style.studio) {
+                setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
+                background = style.shape(style.surface, radius = 18)
+                keepOwnBackdropTreatment()
+            } else {
+                protectRoundedBackdropContent(style.surface, style.dp(12), photoFill = photoTint)
+            }
         }
         style.add(supportGroups,device)
         style.add(device,style.text(getString(R.string.scale_device_section),TaskProductVisualStyle.section))
@@ -191,8 +233,10 @@ class ScaleFragment : Fragment() {
             val inset = if (photo) style.dp(8) else 0
             val compactInset = if (photo) style.dp(4) else 0
             headerWords?.setPaddingRelative(inset, 0, inset, 0)
-            timerReadout.setPaddingRelative(inset, compactInset, inset, compactInset)
-            device.setPaddingRelative(inset, inset, inset, inset)
+            if (!style.studio) {
+                timerReadout.setPaddingRelative(inset, compactInset, inset, compactInset)
+                device.setPaddingRelative(inset, inset, inset, inset)
+            }
             tareStatus.setPaddingRelative(inset, compactInset, inset, compactInset)
             (tareStatus.layoutParams as LinearLayout.LayoutParams).apply {
                 width = if (photo) LinearLayout.LayoutParams.WRAP_CONTENT else LinearLayout.LayoutParams.MATCH_PARENT
@@ -202,12 +246,12 @@ class ScaleFragment : Fragment() {
                 // The button already paints its own enabled, disabled and focused states.
                 tare.keepOwnBackdropTreatment()
                 tareStatus.protectRoundedBackdropContent(style.surface, style.dp(12))
-                timerActions.setTag(R.id.page_backdrop_content, null)
+                if (!style.studio) timerActions.setTag(R.id.page_backdrop_content, null)
             } else {
                 listOf(tare, tareStatus).forEach {
                     it.protectRoundedBackdropContent(style.surface, style.dp(12), group = tareGroup)
                 }
-                timerActions.protectRoundedBackdropContent(style.surface, style.dp(12))
+                if (!style.studio) timerActions.protectRoundedBackdropContent(style.surface, style.dp(12))
             }
             root.requestLayout()
         }

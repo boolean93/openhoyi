@@ -1,4 +1,10 @@
 <resources>
     <string name="ui_beans">豆子</string>
     <string name="task_scale_bottom_tab">秤</string>
+    <string name="task_scale_studio_tab">称重</string>
+    <string name="studio_stage_idle">萃取阶段 · 共 %1$d 段</string>
+    <string name="studio_stage_running">第 %1$d/%2$d 段 · 进行中</string>
+    <string name="studio_stage_completed">已完成 · %1$d/%1$d 段</string>
+    <string name="studio_expand_plan">展开详情</string>
+    <string name="studio_collapse_plan">收起详情</string>
 </resources>

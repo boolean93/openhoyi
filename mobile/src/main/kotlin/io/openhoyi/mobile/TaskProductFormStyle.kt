@@ -28,11 +28,11 @@ internal class TaskProductFormStyle(val activity: ThemedActivity) {
         setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
         backgroundTintList = null
         background = StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), visual.shape(visual.disabled, true, 10))
+            addState(intArrayOf(-android.R.attr.state_enabled), visual.shape(visual.disabled, !visual.studio, if (visual.studio) 14 else 10))
             addState(intArrayOf(android.R.attr.state_focused), android.graphics.drawable.GradientDrawable().apply {
-                setColor(visual.surface); cornerRadius = dp(10).toFloat(); setStroke(dp(1), visual.accent)
+                setColor(visual.surface); cornerRadius = dp(if (visual.studio) 14 else 10).toFloat(); setStroke(dp(1), visual.accent)
             })
-            addState(intArrayOf(), visual.shape(visual.surface, true, 10))
+            addState(intArrayOf(), visual.shape(visual.surface, !visual.studio, if (visual.studio) 14 else 10))
         }
     }
     fun label(view: TextView, belowGap: Boolean = true) = visual.apply(view, TaskProductVisualStyle.auxiliary, true).apply {

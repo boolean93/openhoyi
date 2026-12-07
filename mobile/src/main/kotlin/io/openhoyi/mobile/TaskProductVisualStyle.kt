@@ -41,26 +41,28 @@ internal class TaskProductVisualStyle(val context: Context) {
         val largeValue = Type(40, 700, 60)
     }
     private val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    val studio = context.isStudioStyle()
     private fun pick(light: String, night: String) = Color.parseColor(if (dark) night else light)
-    val page = pick("#F9FAF9", "#11191A")
-    val surface = pick("#FFFFFF", "#1B2526")
-    val ink = pick("#101820", "#EDF3F2")
-    val muted = pick("#657183", "#A9B9B8")
-    val border = pick("#DDE3E7", "#3B4B4C")
+    val page = if (studio) pick("#F2F2EF", "#000000") else pick("#F9FAF9", "#11191A")
+    val surface = if (studio) pick("#FFFFFF", "#161618") else pick("#FFFFFF", "#1B2526")
+    val studioCard = pick("#FFFFFF", "#1E1E21")
+    val ink = if (studio) pick("#0D0D0F", "#FFFFFF") else pick("#101820", "#EDF3F2")
+    val muted = if (studio) pick("#66666B", "#9A9AA0") else pick("#657183", "#A9B9B8")
+    val border = if (studio) pick("#E4E4E0", "#2A2A2E") else pick("#DDE3E7", "#3B4B4C")
     private val brand = AppPalette(context)
-    val primary = brand.productPrimary
-    val onPrimary = brand.onPrimary
-    val accent = brand.productAccent
-    val onAccent: Int get() = if (ColorUtils.calculateContrast(Color.WHITE, accent) >= 4.5) Color.WHITE else Color.BLACK
-    val selected = brand.productSelected
-    val disabled = pick("#ECEFF1", "#263234")
-    val onDisabled = pick("#8A95A3", "#7D908F")
+    val primary = if (studio) pick("#111113", "#FFFFFF") else brand.productPrimary
+    val onPrimary = if (studio) pick("#FFFFFF", "#000000") else brand.onPrimary
+    val accent = if (studio) pick("#111113", "#FFFFFF") else brand.productAccent
+    val onAccent: Int get() = if (studio) onPrimary else if (ColorUtils.calculateContrast(Color.WHITE, accent) >= 4.5) Color.WHITE else Color.BLACK
+    val selected = if (studio) pick("#E6E6E2", "#26262A") else brand.productSelected
+    val disabled = if (studio) pick("#EAEAE6", "#1C1C1F") else pick("#ECEFF1", "#263234")
+    val onDisabled = if (studio) pick("#9C9CA2", "#5A5A60") else pick("#8A95A3", "#7D908F")
     // Background/neutral surface and ink stay independent of the brand palette.
-    val homePage = pick("#FAFCFA", "#11191A")
-    val homeAccent = brand.homeAccent
-    val homePrimary = brand.homePrimary
-    val homeSelected = brand.homeSelected
-    val homePresetText = brand.homePresetText
+    val homePage = if (studio) pick("#F2F2EF", "#000000") else pick("#FAFCFA", "#11191A")
+    val homeAccent = if (studio) accent else brand.homeAccent
+    val homePrimary = if (studio) primary else brand.homePrimary
+    val homeSelected = if (studio) selected else brand.homeSelected
+    val homePresetText = if (studio) ink else brand.homePresetText
     val homeDialInk = pick("#151A17", "#EDF3F2")
     val homeDialBorder = pick("#EDF0EE", "#3B4B4C")
     val homeDialTrack = pick("#E2E6E3", "#3B4B4C")
@@ -106,18 +108,25 @@ internal class TaskProductVisualStyle(val context: Context) {
         apply(this, action)
         isAllCaps = false; gravity = Gravity.CENTER
         minHeight = dp(if (primary) 56 else 48); minimumHeight = minHeight; minimumWidth = dp(48)
-        setPadding(dp(8), dp(8), dp(8), dp(8))
+        setPadding(dp(if (studio) 14 else 8), dp(8), dp(if (studio) 14 else 8), dp(8))
         elevation = 0f; stateListAnimator = null; backgroundTintList = null
         setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
             intArrayOf(onDisabled, if (primary) onPrimary else accent)))
+        val radius = if (studio) 14 else 12
         fun enabledBackground(fill: Int, border: Boolean) = RippleDrawable(
-            ColorStateList.valueOf(if (primary) 0x33FFFFFF else selected),
-            shape(fill, border), shape(Color.WHITE))
+            ColorStateList.valueOf(if (primary) 0x33888888 else selected),
+            shape(fill, border, radius), shape(Color.WHITE, radius = radius))
+        val idleFill = when {
+            primary -> this@TaskProductVisualStyle.primary
+            studio && outline -> surface
+            else -> Color.TRANSPARENT
+        }
+        val idleBorder = outline && !studio
         background = StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), shape(disabled))
+            addState(intArrayOf(-android.R.attr.state_enabled), shape(disabled, radius = radius))
             addState(intArrayOf(android.R.attr.state_focused),
                 enabledBackground(if (primary) this@TaskProductVisualStyle.primary else selected, true))
-            addState(intArrayOf(), enabledBackground(if (primary) this@TaskProductVisualStyle.primary else Color.TRANSPARENT, outline))
+            addState(intArrayOf(), enabledBackground(idleFill, idleBorder))
         }
     }
     fun action(parent: LinearLayout, value: String, id: String, primary: Boolean = false, outline: Boolean = false,

@@ -13,13 +13,19 @@ import android.widget.TextView
 internal class CurveEditorSegments(context: Context, private val style: TaskProductVisualStyle,
     first: String, second: String) : FrameLayout(context) {
     private var selectedColors = listOf(style.primary, style.primary)
-    private var selectedInk = Color.WHITE
+    private var selectedInk = style.onAccent
     private var selectedStroke: Int? = null
-    private val thumb = View(context).apply { background = style.shape(style.primary, false, 7) }
+    private val trackRadius = if (style.studio) 999 else 8
+    private val thumbRadius = if (style.studio) 999 else 7
+    private val thumb = View(context).apply { background = style.shape(style.primary, false, thumbRadius) }
     private val row = LinearLayout(context).apply { isBaselineAligned = false }
     private val choices = List(2) { index -> style.text(if (index == 0) first else second, TaskProductVisualStyle.action).apply {
         gravity = Gravity.CENTER; minimumHeight = style.dp(48); minimumWidth = style.dp(48)
-        setPadding(style.dp(8), style.dp(4), style.dp(8), style.dp(4))
+        if (style.studio) {
+            StudioCapsuleGeometry.applyTo(this, heightDp = 34f, verticalPaddingDp = 4, baseTextMarginDp = 10f)
+        } else {
+            setPadding(style.dp(8), style.dp(4), style.dp(8), style.dp(4))
+        }
         isClickable = true; isFocusable = true
         setOnClickListener { if (this@CurveEditorSegments.isEnabled && selected != (index == 1)) { select(index == 1, true); onSelected(index == 1) } }
     } }
@@ -28,7 +34,8 @@ internal class CurveEditorSegments(context: Context, private val style: TaskProd
     var onSelected: (Boolean) -> Unit = {}
     init {
         minimumWidth = style.dp(96)
-        background = android.graphics.drawable.InsetDrawable(style.shape(style.disabled, true, 8), 0, style.dp(7), 0, style.dp(7))
+        val trackColor = if (style.studio) style.page else style.disabled
+        background = android.graphics.drawable.InsetDrawable(style.shape(trackColor, !style.studio, trackRadius), 0, style.dp(7), 0, style.dp(7))
         // InsetDrawable padding is decorative; it must not add another 14dp to the 48dp touch row.
         setPadding(0, 0, 0, 0)
         addView(thumb, LayoutParams(0, 0))
@@ -43,7 +50,7 @@ internal class CurveEditorSegments(context: Context, private val style: TaskProd
         thumb.visibility = if (known) View.VISIBLE else View.INVISIBLE
         choices.forEachIndexed { index, choice ->
             choice.isSelected = known && selected == (index == 1)
-            choice.setTextColor(if (choice.isSelected) selectedInk else style.ink)
+            choice.setTextColor(if (choice.isSelected) selectedInk else if (style.studio) style.muted else style.ink)
         }
     }
     fun colors(first: Int, second: Int, ink: Int = Color.WHITE, stroke: Int? = null) {
@@ -52,10 +59,10 @@ internal class CurveEditorSegments(context: Context, private val style: TaskProd
         selectedInk = ink
         selectedStroke = stroke
         paintThumb()
-        choices.forEach { it.setTextColor(if (it.isSelected) selectedInk else style.ink) }
+        choices.forEach { it.setTextColor(if (it.isSelected) selectedInk else if (style.studio) style.muted else style.ink) }
     }
     private fun paintThumb() {
-        thumb.background = style.shape(selectedColors[if (selected) 1 else 0], false, 7).apply {
+        thumb.background = style.shape(selectedColors[if (selected) 1 else 0], false, thumbRadius).apply {
             selectedStroke?.let { setStroke(style.dp(1), it) }
         }
     }
@@ -65,7 +72,11 @@ internal class CurveEditorSegments(context: Context, private val style: TaskProd
             label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
             if (android.os.Build.VERSION.SDK_INT >= 28) label.setLineHeight(AppTextUnits.pixels(resources, 17f).toInt())
             label.setSingleLine(true)
-            label.setPadding(style.dp(5), style.dp(2), style.dp(5), style.dp(2))
+            if (style.studio) {
+                StudioCapsuleGeometry.applyTo(label, heightDp = 34f, verticalPaddingDp = 2, baseTextMarginDp = 6f)
+            } else {
+                label.setPadding(style.dp(5), style.dp(2), style.dp(5), style.dp(2))
+            }
         }
     }
     fun requiredWidth(): Int = choices.maxOf { label ->
@@ -87,7 +98,7 @@ internal class CurveEditorSegments(context: Context, private val style: TaskProd
         paintThumb()
         choices.forEachIndexed { index, label ->
             label.isSelected = value == (index == 1)
-            label.setTextColor(if (label.isSelected) selectedInk else style.ink)
+            label.setTextColor(if (label.isSelected) selectedInk else if (style.studio) style.muted else style.ink)
             label.accessibilityDelegate = object : View.AccessibilityDelegate() {
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)

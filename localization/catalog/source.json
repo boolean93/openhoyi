@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "0e1ef6cf6d3233c859bc28b43c10752a3de0c70100bfaf49c5c33060f4a48815",
+  "sha256": "41087edc02b7de465c16fc01cffc4f38786abe4902d86fc5ab940df7250de006",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
@@ -1263,6 +1263,9 @@
     "sequence_live_resting_guidance": "第 %1$d/%2$d 段已完成 · 等待段间间隔（距下一段 %3$ds）",
     "sequence_live_reheating_guidance": "第 %1$d/%2$d 段已完成 · 等待锅炉回温至 %3$d °C 后开始下一段",
     "sequence_live_preparing_next_guidance": "间隔已到 · 正在启动第 %1$d/%2$d 段注水",
-    "sequence_live_boiler_stepped": "冲煮锅炉已调至 %1$d °C"
+    "sequence_live_boiler_stepped": "冲煮锅炉已调至 %1$d °C",
+    "settings_interface_style_title": "界面风格",
+    "settings_interface_style_classic": "经典",
+    "settings_interface_style_studio": "Studio"
   }
 }

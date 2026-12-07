@@ -112,10 +112,23 @@ class ScaleActivity:ScaleOwnerActivity() {
         val readingLabel=style.text(getString(R.string.scale_current_weight),TaskProductVisualStyle.auxiliary,secondary=true).apply {
             gravity=android.view.Gravity.CENTER
         }
-        val quantity=style.row("product/scale/quantity").apply {isBaselineAligned=true;gravity=android.view.Gravity.CENTER_HORIZONTAL or android.view.Gravity.TOP}
+        val quantity=style.row("product/scale/quantity").apply {
+            isBaselineAligned = !style.studio
+            gravity = if (style.studio) android.view.Gravity.CENTER_HORIZONTAL or android.view.Gravity.BOTTOM
+                else android.view.Gravity.CENTER_HORIZONTAL or android.view.Gravity.TOP
+        }
         weight=style.text(getString(R.string.scale_unavailable),if(resources.configuration.screenWidthDp>=840)visual.largeReading else visual.narrowReading,
             "product/scale/weight/number")
-        quantity.addView(weight,LinearLayout.LayoutParams(-2,-2))
+        if (style.studio) {
+            weight.visibility = android.view.View.GONE
+            quantity.addView(weight, LinearLayout.LayoutParams(0, 0))
+            val weightDots = StudioDotMatrixView(this, dotPitchSp = if (resources.configuration.screenWidthDp >= 840) 7.4f else 5.6f, dotColor = style.ink).apply {
+                mirrorText(weight)
+            }
+            quantity.addView(weightDots, LinearLayout.LayoutParams(-2, -2))
+        } else {
+            quantity.addView(weight,LinearLayout.LayoutParams(-2,-2))
+        }
         weightUnit=style.text("",visual.unit,"product/scale/weight/unit",true)
         quantity.addView(weightUnit,LinearLayout.LayoutParams(-2,-2).apply {marginStart=style.dp(8)})
         freshness=style.text("",TaskProductVisualStyle.auxiliary,"product/scale/freshness",true).apply {gravity=android.view.Gravity.CENTER}
@@ -163,11 +176,26 @@ class ScaleActivity:ScaleOwnerActivity() {
                 .put("trendInline",trendHeight>0).put("trendBudget",trend.productLayoutEvidence)
             required+trendHeight
         }
-        val timerCard=style.column("product/scale/timer")
+        val timerCard=style.column("product/scale/timer").apply {
+            if (style.studio) {
+                setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
+                background = style.shape(style.surface, radius = 18)
+                keepOwnBackdropTreatment()
+            }
+        }
         style.add(secondary,timerCard)
         style.add(timerCard,style.text(getString(R.string.scale_timer_title),TaskProductVisualStyle.section))
         timerValue=style.text("",TaskProductVisualStyle.largeValue,"product/scale/timer/value")
-        style.add(timerCard,timerValue,16)
+        if (style.studio) {
+            timerValue.visibility = android.view.View.GONE
+            timerCard.addView(timerValue, LinearLayout.LayoutParams(0, 0))
+            val timerDots = StudioDotMatrixView(this, dotPitchSp = 4.6f, dotColor = style.ink, alignStart = true).apply {
+                mirrorText(timerValue)
+            }
+            style.add(timerCard, timerDots, 14)
+        } else {
+            style.add(timerCard,timerValue,16)
+        }
         style.add(timerCard,style.text(getString(R.string.scale_timer_help),TaskProductVisualStyle.auxiliary,secondary=true),8)
         val timerActions=style.row("product/scale/timer/actions")
         style.add(timerCard,timerActions,16)
@@ -179,7 +207,13 @@ class ScaleActivity:ScaleOwnerActivity() {
         }
         if(intent.getBooleanExtra(EXTRA_CAPTURE_BEAN_DOSE,false))
             style.add(secondary,style.text(getString(R.string.scale_dose_help),TaskProductVisualStyle.auxiliary,secondary=true),16)
-        val device=style.column("product/scale/device")
+        val device=style.column("product/scale/device").apply {
+            if (style.studio) {
+                setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
+                background = style.shape(style.surface, radius = 18)
+                keepOwnBackdropTreatment()
+            }
+        }
         style.add(secondary,device,24)
         style.add(device,style.text(getString(R.string.scale_device_section),TaskProductVisualStyle.section))
         var firstDeviceRow=true

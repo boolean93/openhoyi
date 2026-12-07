@@ -216,7 +216,7 @@ internal class ScaleVisualWorkspace(context: Context, private val style: ScaleVi
     }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (split) {
+        if (split && !style.palette.studio) {
             val x = if (layoutDirection == LAYOUT_DIRECTION_RTL) width - primaryWidth - style.palette.dp(12) else primaryWidth + style.palette.dp(12)
             canvas.drawLine(x.toFloat(), 0f, x.toFloat(), height.toFloat(), rule)
         }

@@ -31,7 +31,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private fun getColor(id:Int)=requireContext().getColor(id)
     private fun getSharedPreferences(name:String,mode:Int)=host.getSharedPreferences(name,mode)
     private val MODE_PRIVATE=android.content.Context.MODE_PRIVATE
-    private data class RowViews(val title: TextView, val usage: TextView, val subtitle: TextView, val preview: CurveLibrarySparklineView)
+    private data class RowViews(val title: TextView, val usage: TextView, val subtitle: TextView, val preview: CurveLibrarySparklineView, val cover: MorandiCoverBadgeView? = null)
     private lateinit var productStyle: TaskProductVisualStyle
     private lateinit var detailIdentity: LinearLayout
     val productLayoutEvidence = org.json.JSONObject()
@@ -136,7 +136,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val shieldRadius = dp(12)
         fun View.protectBrowserTools() = protectRoundedBackdropContent(productStyle.surface, shieldRadius,
             group = browserTools, photoFill = wallpaperTint(productStyle.surface))
-        collection.foreground = object : android.graphics.drawable.Drawable() {
+        if (!productStyle.studio) collection.foreground = object : android.graphics.drawable.Drawable() {
             private val paint = android.graphics.Paint().apply { color = productStyle.border; strokeWidth = resources.displayMetrics.density }
             override fun draw(canvas: android.graphics.Canvas) {
                 if (browserPane.visibility == View.VISIBLE && detailPanel.visibility == View.VISIBLE) {
@@ -230,6 +230,10 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             contentDescription = getString(R.string.curve_search_hint) + " · " + getString(R.string.profiles_name)
             setSingleLine(true)
             TaskProductFormStyle(host).input(this, "curve-library", "search")
+            if (productStyle.studio) {
+                background = productStyle.shape(productStyle.surface, outline = false, radius = 999)
+                StudioCapsuleGeometry.applyTo(this, heightDp = 48f, verticalPaddingDp = 8, baseTextMarginDp = 16f, leadingIconDp = 24f)
+            }
             setCompoundDrawablesRelativeWithIntrinsicBounds(HomeVisualIcon.drawable(host, "search", productStyle.muted), null, null, null)
             compoundDrawablePadding = dp(8)
         }
@@ -294,18 +298,29 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             filterChips.forEachIndexed { index, chip ->
                 val chosen = categories[index] == category
                 chip.isSelected = chosen
-                chip.setTextColor(if (chosen) productStyle.accent else productStyle.muted)
-                chip.background = productStyle.shape(if (chosen) productStyle.selected else productStyle.surface, true, 10)
+                if (productStyle.studio) {
+                    chip.setTextColor(if (chosen) productStyle.onPrimary else productStyle.muted)
+                    chip.background = productStyle.shape(if (chosen) productStyle.primary else productStyle.surface, outline = false, radius = 999)
+                } else {
+                    chip.setTextColor(if (chosen) productStyle.accent else productStyle.muted)
+                    chip.background = productStyle.shape(if (chosen) productStyle.selected else productStyle.surface, true, 10)
+                }
                 chip.contentDescription = getString(R.string.curve_filter_description, categories[index].label(host), if (chosen) getString(R.string.curve_filter_selected_suffix) else "")
             }
         }
         categories.forEach { name ->
             filterChips += TextView(host).apply {
                 text = name.label(host)
-                productStyle.apply(this, TaskProductVisualStyle.auxiliary)
+                productStyle.apply(this, if (productStyle.studio) TaskProductVisualStyle.Type(12, 500, 18) else TaskProductVisualStyle.auxiliary)
                 gravity = android.view.Gravity.CENTER
-                minHeight = dp(48); minimumHeight = dp(48); minimumWidth = dp(48)
-                setPadding(dp(16), dp(8), dp(16), dp(8))
+                minHeight = dp(if (productStyle.studio) 38 else 48)
+                minimumHeight = dp(if (productStyle.studio) 38 else 48)
+                minimumWidth = dp(48)
+                if (productStyle.studio) {
+                    StudioCapsuleGeometry.applyTo(this, heightDp = 38f, verticalPaddingDp = 4, baseTextMarginDp = 13f)
+                } else {
+                    setPadding(dp(16), dp(8), dp(16), dp(8))
+                }
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
@@ -313,7 +328,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                     updateFilterChips()
                     refreshList()
                 }
-                filterRow.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+                filterRow.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(if (productStyle.studio) 6 else 8) })
             }
         }
         updateFilterChips()
@@ -332,20 +347,32 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             protectRoundedBackdropContent(productStyle.surface, shieldRadius, clipContent = true, photoContentEnd = {
                 if (childCount > 0 && lastVisiblePosition == count - 1) getChildAt(childCount - 1) else null
             })
-            divider = android.graphics.drawable.ColorDrawable(productStyle.border)
-            dividerHeight = dp(1)
-            selector = productStyle.shape(productStyle.selected)
+            if (productStyle.studio) {
+                divider = null
+                dividerHeight = dp(4)
+                selector = productStyle.shape(productStyle.surface, radius = 14)
+            } else {
+                divider = android.graphics.drawable.ColorDrawable(productStyle.border)
+                dividerHeight = dp(1)
+                selector = productStyle.shape(productStyle.selected)
+            }
         }
         adapter = object : ArrayAdapter<String>(host, android.R.layout.simple_list_item_1, mutableListOf()) {
             override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
                 val row = convertView as? LinearLayout ?: LinearLayout(host).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = android.view.Gravity.CENTER_VERTICAL
-                    minimumHeight = dp(64)
-                    setPadding(dp(16), dp(6), dp(16), dp(6))
+                    minimumHeight = dp(if (productStyle.studio) 68 else 64)
+                    setPadding(dp(if (productStyle.studio) 12 else 16), dp(if (productStyle.studio) 8 else 6),
+                        dp(if (productStyle.studio) 12 else 16), dp(if (productStyle.studio) 8 else 6))
                     val thumbnail = CurveLibrarySparklineView(host, productStyle, stageBars = true).apply {
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        if (productStyle.studio) visibility = View.GONE
                     }
+                    val cover = if (productStyle.studio) MorandiCoverBadgeView(host).apply {
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        addView(this, LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginEnd = dp(12) })
+                    } else null
                     addView(thumbnail, LinearLayout.LayoutParams(dp(96), dp(40)).apply { marginEnd = dp(8) })
                     val words = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
                     addView(words, LinearLayout.LayoutParams(0, -2, 1f))
@@ -371,7 +398,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                     }
                     addView(HomeVisualIcon(host, "chevron", productStyle.muted),
                         LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(8) })
-                    tag = RowViews(title, usage, subtitle, thumbnail)
+                    tag = RowViews(title, usage, subtitle, thumbnail, cover)
                 }
                 val item = visibleItems[position]
                 val views = row.tag as RowViews
@@ -387,6 +414,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 views.subtitle.visibility = if (rowText.subtitle.isEmpty()) View.GONE else View.VISIBLE
                 views.preview.preview = preview
                 views.preview.scale = sharedSparklineScale
+                views.cover?.bindCurve(item)
                 row.contentDescription = listOfNotNull(
                     item.name,
                     rowText.subtitle.takeIf { it.isNotEmpty() },
@@ -396,16 +424,22 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                         if (library.canStart(item)) getString(R.string.home_curve_startable) else getString(R.string.curve_browse_only)),
                 ).joinToString(" · ")
                 row.isSelected = item.id == selected?.id
-                row.background = android.graphics.drawable.ColorDrawable(if (row.isSelected) productStyle.selected else android.graphics.Color.TRANSPARENT)
-                row.foreground = if (!row.isSelected) null else object : android.graphics.drawable.Drawable() {
-                    private val paint = android.graphics.Paint().apply { color = productStyle.accent }
-                    override fun draw(canvas: android.graphics.Canvas) {
-                        val x = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) bounds.right - dp(4) else 0
-                        canvas.drawRect(x.toFloat(), 0f, (x + dp(4)).toFloat(), bounds.bottom.toFloat(), paint)
+                if (productStyle.studio) {
+                    row.background = if (row.isSelected) productStyle.shape(productStyle.surface, outline = true, radius = 14)
+                        else android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+                    row.foreground = null
+                } else {
+                    row.background = android.graphics.drawable.ColorDrawable(if (row.isSelected) productStyle.selected else android.graphics.Color.TRANSPARENT)
+                    row.foreground = if (!row.isSelected) null else object : android.graphics.drawable.Drawable() {
+                        private val paint = android.graphics.Paint().apply { color = productStyle.accent }
+                        override fun draw(canvas: android.graphics.Canvas) {
+                            val x = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) bounds.right - dp(4) else 0
+                            canvas.drawRect(x.toFloat(), 0f, (x + dp(4)).toFloat(), bounds.bottom.toFloat(), paint)
+                        }
+                        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+                        override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
+                        @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
                     }
-                    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
-                    override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
-                    @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
                 }
                 return row
             }
@@ -437,6 +471,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val portraitDetail = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         detailTitle = HoyiUi.label(host, if (portraitDetail) detailPane else detailToolbar, getString(R.string.curve_detail_initial), TaskVisualTokens.TITLE_SP, true).apply {
             productStyle.apply(this, TaskProductVisualStyle.title)
+            if (productStyle.studio) visibility = if (portraitDetail) View.GONE else View.INVISIBLE
             layoutParams = if (portraitDetail) LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
                 else LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(16) }
             maxLines = if (portraitDetail) Int.MAX_VALUE else 2
@@ -505,11 +540,14 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             isVerticalScrollBarEnabled = false
             addView(LinearLayout(host).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(16), dp(16), dp(16))
+                if (productStyle.studio) setPadding(dp(4), dp(8), dp(4), dp(12))
+                else setPadding(dp(16), dp(16), dp(16), dp(16))
                 addView(recipePlan, LinearLayout.LayoutParams(-1, -2))
             }, FrameLayout.LayoutParams(-1, -2))
-            background = productStyle.shape(productStyle.surface, true)
-            keepOwnBackdropTreatment()
+            if (!productStyle.studio) {
+                background = productStyle.shape(productStyle.surface, true)
+                keepOwnBackdropTreatment()
+            }
         }
         detailPane.addView(detailScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
         previewFallback = productStyle.text("", TaskProductVisualStyle.auxiliary, "product/curve-library/fallback", true)
@@ -614,7 +652,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         selectionDock.addView(footer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         secondary.removeView(parameterDetails)
         parameterShortcut = parameterDetails.apply {
-            productStyle.button(this); HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true)
+            productStyle.button(this, outline = productStyle.studio); HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true)
             tag = "product/curve-library/full-parameters"
             visibility = View.GONE
         }
@@ -815,8 +853,13 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val sequence = item.sequenceDocument
         previewMetrics.present(item)
         usageDetails.text = host.curveUsageText(item.id)
-        usageDetails.visibility = View.VISIBLE
-        previewMetrics.visibility=View.VISIBLE
+        if (productStyle.studio) {
+            detailIdentity.visibility = View.GONE
+            previewMetrics.visibility = View.GONE
+        } else {
+            usageDetails.visibility = View.VISIBLE
+            previewMetrics.visibility = View.VISIBLE
+        }
         val hasPressureSchematic = preview.stages.isNotEmpty() || sequence != null
         val continuousDetail = TaskLayoutPolicy.continuousCurveDetail(
             resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT,
@@ -931,9 +974,9 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         directShare.visibility = View.VISIBLE
         if (continuousDetail) {
             shortPreview = false
-            detailTitle.visibility = View.VISIBLE
-            detailIdentity.visibility = View.VISIBLE
-            previewMetrics.visibility = View.VISIBLE
+            detailTitle.visibility = if (productStyle.studio) View.GONE else View.VISIBLE
+            detailIdentity.visibility = if (productStyle.studio) View.GONE else View.VISIBLE
+            previewMetrics.visibility = if (productStyle.studio) View.GONE else View.VISIBLE
             detailScroll.visibility = View.VISIBLE
             recipePlan.visibility = if (hasPressure) View.VISIBLE else View.GONE
             previewFallback.visibility = if (hasPressure) View.GONE else View.VISIBLE
@@ -956,7 +999,8 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         // Measure the full normal presentation, even when its metadata is currently in fallback.
         // Otherwise hiding metadata would make the next measure flip back into a too-short plot.
         val actionHeight = naturalHeightOf(detailToolbar) + naturalHeightOf(selectionDock)
-        val metadataHeight = listOf(detailIdentity, previewMetrics).sumOf(::naturalHeightOf) + if (portraitDetail) naturalHeightOf(detailTitle) else 0
+        val metadataHeight = if (productStyle.studio) 0
+            else listOf(detailIdentity, previewMetrics).sumOf(::naturalHeightOf) + if (portraitDetail) naturalHeightOf(detailTitle) else 0
         val contentMinimum = if (hasPressure) dp(160) + dp(8)
             else {
                 rawReasonMeasure.measure(exactWidth, naturalHeight)
@@ -968,7 +1012,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             .put("actionNaturalHeightPx", actionHeight).put("metadataNaturalHeightPx", metadataHeight)
             .put("contentMinimumPx", contentMinimum).put("shortPreview", shortPreview)
         listOf(detailIdentity, previewMetrics).forEach {
-            it.visibility = if (shortPreview) View.GONE else View.VISIBLE
+            it.visibility = if (shortPreview || productStyle.studio) View.GONE else View.VISIBLE
         }
         stageCaption.visibility = View.GONE
         stageHeading.visibility = View.GONE

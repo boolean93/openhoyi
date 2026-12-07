@@ -303,8 +303,9 @@ internal class AiChatPresentation(
         }
         inputFrame.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
         send = object : Button(context) {
-            private val sendIcon = ChatActionIcon(false, style.dp(20))
-            private val stopIcon = ChatActionIcon(true, style.dp(20))
+            private val iconInk = if (style.studio) style.onPrimary else Color.WHITE
+            private val sendIcon = ChatActionIcon(false, style.dp(20), iconInk)
+            private val stopIcon = ChatActionIcon(true, style.dp(20), iconInk)
             override fun onDraw(canvas: Canvas) {
                 super.onDraw(canvas)
                 val icon = if (busy) stopIcon else sendIcon
@@ -613,9 +614,16 @@ internal class AiChatPresentation(
             tag = if (user) "ai/chat/user" else "ai/chat/assistant"
             gravity = if (user) Gravity.END else Gravity.START
         }
-        val fill = if (user) style.primary else style.surface
+        val dark = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val fill = when {
+            user && style.studio && dark -> 0xFF262830.toInt()
+            user -> style.primary
+            else -> style.surface
+        }
+        val userTextColor = if (style.studio && !dark) style.onPrimary else Color.WHITE
         val message = style.text(text, TaskProductVisualStyle.body).apply {
-            setTextColor(if (user) Color.WHITE else style.ink)
+            setTextColor(if (user) userTextColor else style.ink)
             visibility = if (text.isBlank()) View.GONE else View.VISIBLE
             if (!user) {
                 val document = AiMarkdown.parse(text)
@@ -635,7 +643,7 @@ internal class AiChatPresentation(
             }
         }.apply {
             orientation = LinearLayout.VERTICAL
-            background = style.shape(fill, radius = 18)
+            background = style.shape(fill, outline = style.studio && (!user || dark), radius = 18)
             keepOwnBackdropTreatment()
             setPadding(assistantTextInset, style.dp(9), assistantTextInset, style.dp(9))
         }
@@ -946,13 +954,13 @@ internal class AiChatPresentation(
     }
 }
 
-private class ChatActionIcon(private val stop: Boolean, private val size: Int) : Drawable() {
+private class ChatActionIcon(private val stop: Boolean, private val size: Int, iconColor: Int = Color.WHITE) : Drawable() {
     private val arrow = Path().apply {
         moveTo(10f, 17f); lineTo(10f, 3f)
         moveTo(4f, 9f); lineTo(10f, 3f); lineTo(16f, 9f)
     }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 2.2f
+        color = iconColor; style = Paint.Style.STROKE; strokeWidth = 2.2f
         strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     override fun getIntrinsicWidth() = size

@@ -137,7 +137,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         ).apply {
             tag = "product/sequence-editor/mode-tabs"
             compact()
-            colors(editorColors.flowFill, editorColors.pressureFill)
+            if (style.studio) colors(style.accent, style.accent, style.onAccent)
+            else colors(editorColors.flowFill, editorColors.pressureFill)
             select(mode == CurveSequenceDocument.Mode.CUSTOM_GROUP)
             onSelected = { isGroup ->
                 switchMode(if (isGroup) CurveSequenceDocument.Mode.CUSTOM_GROUP else CurveSequenceDocument.Mode.AUTO_POUR)
@@ -171,8 +172,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         // Match TaskCurveEditorForm.panel() visual language: rounded surface card on left,
         // transparent grid host on right so wallpaper/page gaps stay crisp between parameter panels.
         val leftCard = style.column("product/sequence-editor/preview").apply {
-            background = style.shape(style.surface, true)
-            setPadding(style.dp(16), style.dp(10), style.dp(16), style.dp(12))
+            background = style.shape(style.surface, true, if (style.studio) 16 else 12)
+            setPadding(style.dp(16), style.dp(if (style.studio) 14 else 10), style.dp(16), style.dp(14))
         }
         val rightCard = style.column("product/sequence-editor/controls").apply {
             setPadding(0, 0, 0, style.dp(4))
@@ -467,17 +468,29 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             val chip = Button(this).apply {
                 text = getString(preset.shortLabelRes)
                 style.button(this, outline = true)
-                if (matched) {
+                if (style.studio) {
                     background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(style.selected)
-                        cornerRadius = style.dp(10).toFloat()
-                        setStroke(style.dp(1), style.accent)
+                        setColor(if (matched) style.accent else style.surface)
+                        cornerRadius = style.dp(999).toFloat()
+                        if (!matched) setStroke(style.dp(1), style.border)
                     }
-                    setTextColor(style.accent)
+                    setTextColor(if (matched) style.onAccent else style.ink)
+                    minimumHeight = style.dp(44)
+                    minimumWidth = style.dp(48)
+                    StudioCapsuleGeometry.applyTo(this, heightDp = 44f, verticalPaddingDp = 6, baseTextMarginDp = 12f)
+                } else {
+                    if (matched) {
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            setColor(style.selected)
+                            cornerRadius = style.dp(10).toFloat()
+                            setStroke(style.dp(1), style.accent)
+                        }
+                        setTextColor(style.accent)
+                    }
+                    minimumHeight = style.dp(48)
+                    minimumWidth = style.dp(48)
+                    setPadding(style.dp(14), style.dp(6), style.dp(14), style.dp(6))
                 }
-                minimumHeight = style.dp(48)
-                minimumWidth = style.dp(48)
-                setPadding(style.dp(14), style.dp(6), style.dp(14), style.dp(6))
                 setOnClickListener {
                     autoConfig = preset.config
                     if (editingExistingUserId == null) {
@@ -499,7 +512,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             onRightMinus: () -> Unit,
             onRightPlus: () -> Unit,
         ) {
-            val wide = resources.configuration.screenWidthDp >= 400
+            val wide = resources.configuration.screenWidthDp >= (if (style.studio) 520 else 400)
             val container = if (wide) style.row() else style.column()
             val c1 = stepperCell(leftTitle, leftValue, onLeftMinus, onLeftPlus)
             val c2 = stepperCell(rightTitle, rightValue, onRightMinus, onRightPlus)
@@ -682,11 +695,11 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             renderAll()
         }.apply {
             style.button(this, outline = true)
-            setTextColor(style.accent)
+            setTextColor(if (style.studio) style.ink else style.accent)
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(style.surface)
-                cornerRadius = style.dp(14).toFloat()
-                setStroke(style.dp(1), style.accent, style.dp(5).toFloat(), style.dp(4).toFloat())
+                cornerRadius = style.dp(if (style.studio) 16 else 14).toFloat()
+                setStroke(style.dp(1), if (style.studio) style.border else style.accent, style.dp(5).toFloat(), style.dp(4).toFloat())
             }
             minimumHeight = style.dp(48)
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
@@ -717,8 +730,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
 
         groupSteps.forEachIndexed { index, step ->
             val card = style.column("product/sequence-editor/step-$index").apply {
-                setPadding(style.dp(14), style.dp(8), style.dp(14), style.dp(10))
-                background = style.shape(style.surface, true)
+                setPadding(style.dp(14), style.dp(if (style.studio) 12 else 8), style.dp(14), style.dp(12))
+                background = style.shape(style.surface, true, if (style.studio) 16 else 12)
             }
             val topLine = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
             val preview = CurveStageParameters.preview(step.curve)
@@ -779,7 +792,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             )
             card.addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
 
-            val stepControls = style.row().apply { topMargin(style.dp(6)) }
+            val wideStep = !style.studio || resources.configuration.screenWidthDp >= 520
+            val stepControls = if (wideStep) style.row() else style.column()
             val repeatCell = stepperCell(
                 title = getString(R.string.sequence_step_repeat),
                 value = "×${step.repeatCount}",
@@ -813,14 +827,20 @@ class CurveSequenceEditorActivity : ThemedActivity() {
                 },
                 nested = true,
             )
-            stepControls.addView(repeatCell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(6) })
-            stepControls.addView(restCell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(6) })
+            if (wideStep) {
+                stepControls.addView(repeatCell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(6) })
+                stepControls.addView(restCell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(6) })
+            } else {
+                stepControls.addView(repeatCell, LinearLayout.LayoutParams(-1, -2))
+                stepControls.addView(restCell, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+            }
             card.addView(stepControls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
 
             parent.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
         }
 
-        val globalRow = style.row()
+        val wideGlobal = !style.studio || resources.configuration.screenWidthDp >= 520
+        val globalRow = if (wideGlobal) style.row() else style.column()
         val groupLoopCell = stepperCell(
             title = getString(R.string.sequence_group_repeat),
             value = "×$groupRepeatCount",
@@ -857,8 +877,13 @@ class CurveSequenceEditorActivity : ThemedActivity() {
                 renderAll()
             },
         )
-        globalRow.addView(groupLoopCell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(6) })
-        globalRow.addView(cutoffCell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(6) })
+        if (wideGlobal) {
+            globalRow.addView(groupLoopCell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(6) })
+            globalRow.addView(cutoffCell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(6) })
+        } else {
+            globalRow.addView(groupLoopCell, LinearLayout.LayoutParams(-1, -2))
+            globalRow.addView(cutoffCell, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+        }
         parent.addView(globalRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
 
         val doseDisplay = groupDoseTenthsGram?.let { String.format(Locale.ROOT, "%.1f g", it / 10.0) }
@@ -956,8 +981,9 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         nested: Boolean = false,
     ): LinearLayout = style.row().apply {
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(style.dp(12), style.dp(5), style.dp(6), style.dp(5))
-        background = if (nested) style.shape(style.page, true, 10) else style.shape(style.surface, true)
+        setPadding(style.dp(12), style.dp(if (style.studio) 6 else 5), style.dp(6), style.dp(if (style.studio) 6 else 5))
+        background = if (nested) style.shape(style.page, true, if (style.studio) 12 else 10)
+        else style.shape(style.surface, true, if (style.studio) 16 else 12)
         val textCol = style.column()
         val label = style.text(title, TaskProductVisualStyle.auxiliary, secondary = true).apply {
             maxLines = 1
@@ -966,32 +992,27 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         val valueText = style.text(value, TaskProductVisualStyle.Type(16, 700, 20)).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
+            if (style.studio) fontFeatureSettings = "tnum"
         }
         textCol.addView(label, LinearLayout.LayoutParams(-1, -2))
         textCol.addView(valueText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(1) })
         addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(4) })
-        val minus = Button(this@CurveSequenceEditorActivity).apply {
-            text = "−"
-            contentDescription = "$title −"
+        fun stepBtn(symbol: String, desc: String, onClick: () -> Unit) = Button(this@CurveSequenceEditorActivity).apply {
+            text = symbol
+            contentDescription = desc
             style.button(this, outline = true)
+            if (style.studio) {
+                background = style.shape(if (nested) style.surface else style.page, outline = true, radius = 10)
+            }
             setPadding(0, 0, 0, 0)
             minimumWidth = style.dp(48)
             minimumHeight = style.dp(48)
             minWidth = style.dp(48)
             minHeight = style.dp(48)
-            setOnClickListener { onMinus() }
+            setOnClickListener { onClick() }
         }
-        val plus = Button(this@CurveSequenceEditorActivity).apply {
-            text = "+"
-            contentDescription = "$title +"
-            style.button(this, outline = true)
-            setPadding(0, 0, 0, 0)
-            minimumWidth = style.dp(48)
-            minimumHeight = style.dp(48)
-            minWidth = style.dp(48)
-            minHeight = style.dp(48)
-            setOnClickListener { onPlus() }
-        }
+        val minus = stepBtn("−", "$title −", onMinus)
+        val plus = stepBtn("+", "$title +", onPlus)
         addView(minus, LinearLayout.LayoutParams(style.dp(48), style.dp(48)))
         addView(plus, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply { marginStart = style.dp(4) })
     }

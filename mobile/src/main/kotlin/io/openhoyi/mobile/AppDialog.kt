@@ -45,7 +45,8 @@ internal object AppDialog {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 setColor(style.surface)
-                cornerRadius = style.dp(16).toFloat()
+                cornerRadius = style.dp(if (style.studio) 20 else 16).toFloat()
+                if (style.studio) setStroke(style.dp(1).coerceAtLeast(1), style.border)
             }
         }
         val heading = style.text(title, TaskProductVisualStyle.section).apply {
@@ -176,7 +177,7 @@ internal object AppDialog {
         val metrics = context.resources.displayMetrics
         val width = minOf(style.dp(maxWidthDp), metrics.widthPixels - style.dp(32)).coerceAtLeast(1)
         dialog.window?.apply {
-            setBackgroundDrawable(style.shape(style.surface, radius = 16))
+            setBackgroundDrawable(style.shape(style.surface, outline = style.studio, radius = if (style.studio) 20 else 16))
             decorView.clipToOutline = true
             setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT)
             var cappedHeight = 0
