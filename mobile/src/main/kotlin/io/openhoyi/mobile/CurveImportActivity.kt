@@ -25,6 +25,8 @@ class CurveImportActivity : ThemedActivity() {
     private var rawRestoreCancelOwner: Any? = null
     private lateinit var text: EditText
     private lateinit var error: TextView
+    private var previewButton: android.widget.Button? = null
+    private var activeXBloomRequestToken: Long = 0L
     private var formScroll: android.widget.ScrollView? = null
     val productLayoutEvidence = org.json.JSONObject()
     val productRestoreEvidence = org.json.JSONObject()
@@ -143,9 +145,12 @@ class CurveImportActivity : ThemedActivity() {
             layoutParams = LinearLayout.LayoutParams(-2, -2)
             isEnabled = this@CurveImportActivity.text.text.isNotEmpty()
         }
+        previewButton = previewAction
         text.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(value: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(value: CharSequence?, start: Int, before: Int, count: Int) {
+                activeXBloomRequestToken++
+                previewAction.setText(R.string.profiles_import_preview)
                 // Only empty input is unavailable. Every nonempty value still uses the original decode on click.
                 previewAction.isEnabled = !value.isNullOrEmpty()
             }
@@ -270,7 +275,49 @@ class CurveImportActivity : ThemedActivity() {
             showUnsupportedVersionNotice(err)
             return
         }
+        if (XBloomLinkParser.parse(value) != null) {
+            fetchAndPreviewXBloomLink(value)
+            return
+        }
         error.setText(R.string.profiles_import_invalid)
+    }
+
+    private fun fetchAndPreviewXBloomLink(rawLink: String) {
+        val token = ++activeXBloomRequestToken
+        error.text = ""
+        previewButton?.apply {
+            isEnabled = false
+            setText(R.string.xbloom_import_loading)
+        }
+        Thread({
+            val result = runCatching { XBloomCurveImporter.importFromLink(rawLink) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || token != activeXBloomRequestToken) return@runOnUiThread
+                previewButton?.apply {
+                    setText(R.string.profiles_import_preview)
+                    isEnabled = this@CurveImportActivity.text.text.isNotEmpty()
+                }
+                result.onSuccess { imported ->
+                    error.text = ""
+                    startActivity(
+                        Intent(this, CurveImportPreviewActivity::class.java)
+                            .putExtra(CurveImportPreviewActivity.DOCUMENT, imported.share.encodeAsJson())
+                            .putExtra(CurveImportPreviewActivity.IMPORT_NOTICE, imported.formatImportNotice(this)),
+                    )
+                }.onFailure { failure ->
+                    if (failure is XBloomImportError) {
+                        error.text = XBloomCurveImporter.formatErrorMessage(this, failure)
+                    } else {
+                        error.setText(R.string.xbloom_import_err_malformed)
+                    }
+                }
+            }
+        }, "xbloom-link-import").start()
+    }
+
+    override fun onDestroy() {
+        activeXBloomRequestToken++
+        super.onDestroy()
     }
 
     private fun showUnsupportedVersionNotice(err: UnsupportedCurveShareVersionException) {
@@ -307,6 +354,10 @@ class CurveImportActivity : ThemedActivity() {
                         if (isFinishing || isDestroyed) return@runOnUiThread
                         when (outcome) {
                             is QrCurveDecodeOutcome.CurveFound -> {
+                                text.setText(outcome.rawLink)
+                                preview(outcome.rawLink)
+                            }
+                            is QrCurveDecodeOutcome.ExternalLinkFound -> {
                                 text.setText(outcome.rawLink)
                                 preview(outcome.rawLink)
                             }

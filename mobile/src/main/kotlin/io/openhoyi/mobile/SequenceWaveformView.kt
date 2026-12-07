@@ -270,9 +270,9 @@ internal object CurveSequencePresentation {
     }
 
     fun ratioText(doc: CurveSequenceDocument): String? {
-        val c = doc.autoPour ?: return null
-        if (c.doseTenthsGram <= 0) return null
-        val ratio = doc.totalPlannedWaterMl * 10.0 / c.doseTenthsGram
+        val doseTenths = doc.effectiveDoseTenthsGram ?: return null
+        if (doseTenths <= 0) return null
+        val ratio = doc.totalPlannedWaterMl * 10.0 / doseTenths
         return String.format(Locale.ROOT, "1:%.1f", ratio)
     }
 
@@ -309,7 +309,8 @@ internal object CurveSequencePresentation {
                     }
                 )
                 add(context.getString(R.string.sequence_how_dripper_setup))
-                CurveSequenceCatalog.preparationNoteRes(doc)?.let { add(context.getString(it)) }
+                doc.brewNote?.takeIf { it.isNotBlank() }?.let(::add)
+                    ?: CurveSequenceCatalog.preparationNoteRes(doc)?.let { add(context.getString(it)) }
                 val tempSec = c.temperatureChangeSeconds
                 if (c.laterTemperatureC != null && c.laterTemperatureC != c.startTemperatureC && tempSec != null) {
                     add(
@@ -337,10 +338,25 @@ internal object CurveSequencePresentation {
                         doc.estimatedTotalSeconds,
                     )
                 )
+                doc.effectiveDoseTenthsGram?.let { doseTenths ->
+                    add(
+                        context.getString(
+                            R.string.sequence_how_dose_ratio,
+                            String.format(Locale.ROOT, "%.1f", doseTenths / 10.0),
+                            ratioText(doc) ?: "—",
+                        )
+                    )
+                }
                 add(context.getString(R.string.sequence_how_dripper_setup))
-                if (doc.initialTemperatureC != doc.finalTemperatureC) {
-                    add(context.getString(R.string.sequence_how_group_temp_range, doc.initialTemperatureC, doc.finalTemperatureC))
-                    add(context.getString(R.string.sequence_how_temp_residual, doc.finalTemperatureC))
+                doc.brewNote?.takeIf { it.isNotBlank() }?.let(::add)
+                val minTemp = doc.minTemperatureC
+                val maxTemp = doc.maxTemperatureC
+                if (minTemp != maxTemp) {
+                    val tempFlow = doc.buildRuns().map { "${it.desiredTemperatureC}°C" }.joinToString(" → ")
+                    add(context.getString(R.string.sequence_how_group_temp_sequence, minTemp, maxTemp, tempFlow))
+                    if (doc.initialTemperatureC != doc.finalTemperatureC) {
+                        add(context.getString(R.string.sequence_how_temp_residual, doc.finalTemperatureC))
+                    }
                 } else {
                     add(context.getString(R.string.sequence_how_temp_constant, doc.initialTemperatureC))
                 }

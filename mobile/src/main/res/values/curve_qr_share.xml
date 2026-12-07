@@ -35,7 +35,7 @@
     <string name="curve_import_pick_image">相册选图</string>
     <string name="curve_import_paste_short">粘贴链接/JSON</string>
     <string name="curve_import_open_file_short">打开文件</string>
-    <string name="curve_import_input_hint">支持扫描或选择配方卡片图，也可直接粘贴分享链接或 JSON。</string>
+    <string name="curve_import_input_hint">支持扫描或选择配方卡片图，也可粘贴 OpenHOYI 分享链接、JSON 或 xBloom 分享链接。</string>
     <string name="curve_import_qr_not_found">未在图片中识别到有效的 OpenHOYI 曲线二维码。</string>
     <string name="curve_import_qr_unrecognized">此二维码不是有效的 OpenHOYI 曲线分享码。</string>
     <string name="curve_import_qr_reading">正在识别二维码…</string>

@@ -5,9 +5,13 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 
 class CurveImportPreviewActivity : ThemedActivity() {
-    companion object { const val DOCUMENT = "curveDocument" }
+    companion object {
+        const val DOCUMENT = "curveDocument"
+        const val IMPORT_NOTICE = "importNotice"
+    }
     private var document: CustomCurveDocument? = null
     private var sequenceDocument: CurveSequenceDocument? = null
+    private var importNotice: String? = null
     private var finishedSave = false
     val productLayoutEvidence = org.json.JSONObject()
 
@@ -45,6 +49,7 @@ class CurveImportPreviewActivity : ThemedActivity() {
         finishedSave = savedInstanceState?.getBoolean("finishedSave") ?: false
         if (finishedSave) { finish(); return }
         val raw = intent.getStringExtra(DOCUMENT).orEmpty()
+        importNotice = intent.getStringExtra(IMPORT_NOTICE)?.trim()?.takeIf { it.isNotEmpty() }
         document = runCatching { CustomCurveDocument.decode(raw) }.getOrNull()
         sequenceDocument = if (document == null) runCatching { CurveSequenceDocument.decode(raw) }.getOrNull() else null
         if (sequenceDocument != null) renderSequence() else render()
@@ -73,6 +78,13 @@ class CurveImportPreviewActivity : ThemedActivity() {
         val preview = style.column("product/import-preview/sequence-content")
         style.add(preview, style.text(seq.name, TaskProductVisualStyle.title))
         style.add(preview, style.text(CurveSequencePresentation.waveformHeadline(this, seq), TaskProductVisualStyle.auxiliary, secondary = true), 4)
+        importNotice?.let { notice ->
+            style.add(preview, style.text(notice, TaskProductVisualStyle.auxiliary, "product/import-preview/source-notice").apply {
+                setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
+                background = style.shape(style.selected, radius = 12)
+                keepOwnBackdropTreatment()
+            }, 8)
+        }
         preview.addView(SequenceWaveformView(this, style).apply { sequence = seq }, LinearLayout.LayoutParams(-1, style.dp(172)).apply { topMargin = style.dp(10) })
         style.add(preview, style.text(CurveSequencePresentation.howItRunsLines(this, seq).joinToString("\n• ", prefix = "• "), TaskProductVisualStyle.body), 12)
         workspace.primaryBody.addView(ScrollView(this).apply { addView(preview) }, LinearLayout.LayoutParams(-1, -1))
@@ -289,6 +301,13 @@ class CurveImportPreviewActivity : ThemedActivity() {
             style.add(information, style.text(it, TaskProductVisualStyle.auxiliary, "product/import-preview/configuration", true), 16)
         }
         style.add(information, style.text(getString(R.string.profiles_compatibility), TaskProductVisualStyle.auxiliary, "product/import-preview/compatibility", true), 16)
+        importNotice?.let { notice ->
+            style.add(information, style.text(notice, TaskProductVisualStyle.auxiliary, "product/import-preview/source-notice").apply {
+                setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
+                background = style.shape(style.selected, radius = 12)
+                keepOwnBackdropTreatment()
+            }, 12)
+        }
         style.add(information, style.text(profileExecutionSummary(doc), TaskProductVisualStyle.auxiliary, "product/import-preview/ability"), 16)
         HoyiUi.button(this, information, getString(R.string.ui_full_details)) {
             beanDetails(doc.name, profileSummary(doc) + "\n\n" + doc.encode())

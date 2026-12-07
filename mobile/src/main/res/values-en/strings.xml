@@ -712,6 +712,8 @@
     <string name="sequence_editor_title">"Auto Pour &amp; Multi-Curve Group"</string>
     <string name="sequence_expand_to_group">"Expand into Custom Curve Steps"</string>
     <string name="sequence_field_bloom_cycle">"Bloom Every"</string>
+    <string name="sequence_field_brew_note">"Brew Reference Note"</string>
+    <string name="sequence_field_brew_note_hint">"Optional grind reference, bypass water, dripper, or source notes"</string>
     <string name="sequence_field_change_at">"Change At"</string>
     <string name="sequence_field_cycle_every">"Every"</string>
     <string name="sequence_field_dose">"Dose"</string>
@@ -725,11 +727,13 @@
     <string name="sequence_group_repeat">"Group Loop"</string>
     <string name="sequence_how_auto_rhythm">"%1$d pours in total: %2$s, repeating every %3$ds for %4$d mL total (ratio %5$s)."</string>
     <string name="sequence_how_auto_rhythm_bloom">"%1$d pours in total: %2$s, first bloom cycle %3$ds, then every %4$ds for %5$d mL total (ratio %6$s)."</string>
+    <string name="sequence_how_dose_ratio">"Reference dose %1$s g (ratio %2$s)."</string>
     <string name="sequence_how_dripper_setup">"Setup: Remove portafilter and drip tray. Place dripper and server on the scale (open zero-pressure drip)."</string>
     <string name="sequence_how_first_custom">"first bloom %1$d mL (~%2$ds)"</string>
     <string name="sequence_how_first_same">"%1$d mL each (~%2$ds)"</string>
     <string name="sequence_how_group_rhythm">"%1$d curve steps expanded into %2$d sequential runs, %3$d mL total (~%4$ds)."</string>
     <string name="sequence_how_group_temp_range">"Brew temperature transitions from %1$d °C to %2$d °C."</string>
+    <string name="sequence_how_group_temp_sequence">"Sequence temperature range %1$d–%2$d °C (pours: %3$s)."</string>
     <string name="sequence_how_heading">"How It Runs &amp; Setup"</string>
     <string name="sequence_how_scale_cutoff">"With a Bluetooth scale connected, stops automatically at %1$s g total weight."</string>
     <string name="sequence_how_temp_constant">"Maintains %1$d °C target brew temperature throughout."</string>
@@ -764,6 +768,16 @@
     <string name="sequence_preset_kasuya_ten_short">"Kasuya 10-Pour"</string>
     <string name="sequence_preset_light_five_name">"Light Roast 5-Pour Auto"</string>
     <string name="sequence_preset_light_short">"Light 5-Pour"</string>
+    <string name="sequence_preset_xbloom_dark_name">"xBloom Dark Roast"</string>
+    <string name="sequence_preset_xbloom_dark_note">"Adapted from xBloom Dark Roast default: 15.0 g dose (1:16), xBloom grind ref #68 (120 RPM). Soft 88–90 °C extraction; executed vertically on HOYI."</string>
+    <string name="sequence_preset_xbloom_iced_name">"xBloom Iced Brew"</string>
+    <string name="sequence_preset_xbloom_iced_note">"Adapted from xBloom Iced Brew: 15.0 g dose (xBloom grind ref #52, finer), 210 mL hot pours. Place about 70–90 g of ice in the server beforehand for flash chilling."</string>
+    <string name="sequence_preset_xbloom_light_name">"xBloom Light Roast"</string>
+    <string name="sequence_preset_xbloom_light_note">"Adapted from xBloom Light Roast default: 15.0 g dose (1:16), xBloom grind ref #63 (120 RPM). HOYI pours vertically through the fixed dispersion screen without spiral motion or agitation."</string>
+    <string name="sequence_preset_xbloom_medium_name">"xBloom Medium Roast"</string>
+    <string name="sequence_preset_xbloom_medium_note">"Adapted from xBloom Medium Roast default: 15.0 g dose (1:16), xBloom grind ref #65 (120 RPM). Gentle temperature step-down reduces bitterness; executed vertically on HOYI."</string>
+    <string name="sequence_preset_xbloom_omni_name">"xBloom Omni Dripper"</string>
+    <string name="sequence_preset_xbloom_omni_note">"Adapted from xBloom Brew on Omni Dripper: 15.0 g dose (1:17), xBloom grind ref #62 (120 RPM). Constant 93 °C suits flat-bottom or general pour-over drippers."</string>
     <string name="sequence_presets_heading">"Roast &amp; Method Presets"</string>
     <string name="sequence_save_action">"Save Only"</string>
     <string name="sequence_save_and_use_action">"Save &amp; Use"</string>
@@ -778,6 +792,7 @@
     <string name="sequence_value_by_water">"By Water"</string>
     <string name="sequence_value_pour_at_sec">"Pour #%1$d (%2$ds)"</string>
     <string name="sequence_value_same">"Same"</string>
+    <string name="sequence_value_unset">"Not set"</string>
     <string name="sequence_warning_high_pressure_channeling">"Channeling risk: contains up to %1$s bar pressure! Solenoid decompression between sub-curves fractures espresso pucks and causes severe channeling. Prefer flow or ≤2.0 bar curves."</string>
     <string name="sequence_waveform_auto_summary">"%1$d pours · every %2$ds · %3$d mL"</string>
     <string name="sequence_waveform_group_summary">"%1$d runs · %2$d mL · ~%3$ds"</string>
@@ -1232,4 +1247,19 @@
     <string name="update_title">"Develop test builds"</string>
     <string name="update_verifying">"Verifying the installation package…"</string>
     <string name="update_view_release">"View release page"</string>
+    <string name="xbloom_import_err_invalid_link">"Unrecognized xBloom share link. Paste the complete link and try again."</string>
+    <string name="xbloom_import_err_invalid_stage">"This xBloom recipe has water volume or flow parameters outside HOYI\'s supported range."</string>
+    <string name="xbloom_import_err_malformed">"xBloom returned unexpected recipe data and could not be imported."</string>
+    <string name="xbloom_import_err_network">"Could not reach xBloom right now. Check your network connection and try again."</string>
+    <string name="xbloom_import_err_not_found">"xBloom recipe not found. The link may have expired or been removed."</string>
+    <string name="xbloom_import_err_pour_count">"This xBloom recipe has %1$d pours, outside the supported range (1–%2$d)."</string>
+    <string name="xbloom_import_err_tea_unsupported">"This is an xBloom tea steeping recipe and cannot be imported as a pour-over coffee curve."</string>
+    <string name="xbloom_import_err_temp_span">"This xBloom recipe spans %1$d–%2$d °C (%3$d °C spread), exceeding the %4$d °C temperature span limit."</string>
+    <string name="xbloom_import_err_temp_too_high">"This xBloom recipe contains a %1$d °C pour above the %2$d °C maximum temperature limit."</string>
+    <string name="xbloom_import_err_temp_too_low">"This xBloom recipe contains a %1$d °C pour below the %2$d °C minimum temperature limit."</string>
+    <string name="xbloom_import_loading">"Fetching xBloom recipe…"</string>
+    <string name="xbloom_import_notice_bypass">"Original recipe includes +%1$d mL bypass water (%2$d °C); add manually after brewing rather than pouring through the grounds."</string>
+    <string name="xbloom_import_notice_fixed_showerhead">"HOYI pours vertically through its fixed dispersion screen without xBloom spiral paths or dripper agitation."</string>
+    <string name="xbloom_import_notice_header">"Converted from an xBloom link into an OpenHOYI multi-pour sequence (dose and reference notes are saved with the recipe)"</string>
+    <string name="xbloom_import_notice_pause_clamped">"Short inter-pour pauses below HOYI\'s settling floor were raised to %1$d s."</string>
 </resources>

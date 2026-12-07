@@ -9,6 +9,7 @@ import zxingcpp.BarcodeReader
 
 internal sealed interface QrCurveDecodeOutcome {
     data class CurveFound(val rawLink: String, val share: DecodedCurveShare) : QrCurveDecodeOutcome
+    data class ExternalLinkFound(val rawLink: String) : QrCurveDecodeOutcome
     data class UnsupportedVersion(val rawLink: String, val foundVersion: Int, val maxSupportedVersion: Int) : QrCurveDecodeOutcome
     data class NonCurveQrFound(val rawText: String) : QrCurveDecodeOutcome
     data object NoQrFound : QrCurveDecodeOutcome
@@ -51,6 +52,7 @@ internal object CurveQrDecoder {
             val attempt = runCatching { CurveShareCodec.decodeAnyImportInput(text) }
             val share = attempt.getOrNull()
             if (share != null) return QrCurveDecodeOutcome.CurveFound(text, share)
+            if (XBloomLinkParser.parse(text) != null) return QrCurveDecodeOutcome.ExternalLinkFound(text)
             val err = attempt.exceptionOrNull()
             if (err is UnsupportedCurveShareVersionException && unsupported == null) {
                 unsupported = QrCurveDecodeOutcome.UnsupportedVersion(text, err.foundVersion, err.maxSupportedVersion)
