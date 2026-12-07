@@ -141,7 +141,8 @@ internal class MachineLeverRecipeWindowChecks(private val test: Instrumentation)
                 check((1..4).all { root.findViewWithTag<View>("product/home/direct-preset/$it") != null })
                 val container = root.findViewWithTag<ViewGroup>("product/home/direct-presets")
                 val cards = views(container).filter { it.tag?.toString()?.matches(Regex("product/home/(direct-preset/[0-4]|quick-launch)")) == true }
-                check(cards.size == 5) { "Empty lever card retained layout space" }
+                val expectedCards = if (host.resolveLastCurve() == HomeLastCurve.Empty) 4 else 5
+                check(cards.size == expectedCards) { "Empty lever card retained layout space" }
             }
             await("empty lever hidden") {
                 page.active("root:BREW").requireView().findViewWithTag<View>("product/home/direct-preset/0") == null

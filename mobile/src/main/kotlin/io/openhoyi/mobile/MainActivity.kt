@@ -297,6 +297,13 @@ class MainActivity : ThemedActivity() {
         getSharedPreferences("devices", MODE_PRIVATE).getString("coffee", null)
             ?.takeIf(BluetoothAdapter::checkBluetoothAddress) != null
 
+    internal fun hasConnectedCoffeeBefore(): Boolean = if (BuildConfig.MOCK_MODE) {
+        service?.mockCoffeePaired == true
+    } else {
+        getSharedPreferences("devices", MODE_PRIVATE).getBoolean("coffeeEverConnected", false) ||
+            hasRememberedCoffee()
+    }
+
     internal fun coffeeConnectionPrereq(): CoffeeConnectionGuidance.Prereq {
         val adapter = runCatching { getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull()
         val requiresLocation = Build.VERSION.SDK_INT < 31

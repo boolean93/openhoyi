@@ -32,12 +32,14 @@ internal class QuickCurveVisualChecks(private val test: Instrumentation) {
         val app = context.applicationContext as MobileApplication
         val ids = listOf("factory-v3-050", "factory-v3-001", "factory-v3-002", "factory-v3-004", "factory-v3-005", "factory-v3-004")
         val fixtureNames = listOf("浅烘Slayer长预浸", "Espresso深烘", "SOE浅烘", "HOYI Limit Extraction", "Hyper Ex 超萃手冲", "HOYI Limit Extraction")
-        val tags = (if (noLever) 1..4 else 0..4).map { "product/home/direct-preset/$it" } + "product/home/last-curve"
-        val titleTags = tags.dropLast(1).map { "$it/name" } + "product/home/quick-recipe"
-        val names = if (noLever) fixtureNames.drop(1) else fixtureNames
+        val tags = (if (noLever) 1..4 else 0..4).map { "product/home/direct-preset/$it" } +
+            (if (emptyRecent) emptyList() else listOf("product/home/last-curve"))
+        val titleTags = (if (emptyRecent) tags else tags.dropLast(1)).map { "$it/name" } +
+            (if (emptyRecent) emptyList() else listOf("product/home/quick-recipe"))
+        val names = (if (noLever) fixtureNames.drop(1) else fixtureNames).let { if (emptyRecent) it.dropLast(1) else it }
         val presetLabels = listOf("预设 A", "预设 B", "预设 C", "预设 D")
         val labels = (if (noLever) emptyList() else listOf("拨杆配方")) + presetLabels +
-            (if (emptyRecent) "上一杯" else "复用上一杯")
+            (if (emptyRecent) emptyList() else listOf("复用上一杯"))
         val presets = context.getSharedPreferences("presets", Context.MODE_PRIVATE)
         val storedFifth = "factory-v3-005"
         main {
@@ -113,8 +115,7 @@ internal class QuickCurveVisualChecks(private val test: Instrumentation) {
 
         val page = MainPageTestHost.launch(test, timeoutMs = 15000)
         val host = page.activity
-        fun titleAt(index: Int) =
-            if (emptyRecent && index == tags.lastIndex) host.getString(R.string.task_brew_usage_empty) else names[index]
+        fun titleAt(index: Int) = names[index]
         val out = File(context.filesDir, "quick-curve-visual").apply { check(mkdirs() || isDirectory) }
         try {
             val deadline = SystemClock.elapsedRealtime() + 12000
@@ -173,7 +174,7 @@ internal class QuickCurveVisualChecks(private val test: Instrumentation) {
                     val layout = requireNotNull(title.layout)
                     val label = requireNotNull(root.findViewWithTag<TextView>("$tag/label"))
                     check(label.text.toString() == labels[index]) { "Unexpected slot label: ${label.text}" }
-                    check((shortPortrait || emptyRecent && index == tags.lastIndex || layout.lineCount == 1) &&
+                    check((shortPortrait || layout.lineCount == 1) &&
                         layout.height <= title.height - title.compoundPaddingTop - title.compoundPaddingBottom &&
                         (0 until layout.lineCount).all { line ->
                             layout.getEllipsisCount(line) == 0 &&
@@ -183,8 +184,7 @@ internal class QuickCurveVisualChecks(private val test: Instrumentation) {
                             "viewHeight=${title.height}, width=${title.width}, lineWidths=${(0 until layout.lineCount).map(layout::getLineWidth)}"
                     }
                     val preview = requireNotNull(root.findViewWithTag<View>("$tag/preview"))
-                    if (emptyRecent && index == tags.lastIndex) check(preview.visibility == View.GONE)
-                    else check(preview.isShown && preview.width > 0 && preview.height > 0)
+                    check(preview.isShown && preview.width > 0 && preview.height > 0)
                     val card = bounds[index]
                     val heightDp = card.height() / density
                     val expectedHeight = if (portrait) 59f else 66f
@@ -193,7 +193,7 @@ internal class QuickCurveVisualChecks(private val test: Instrumentation) {
                     }
                     val titleBounds = Rect().also { check(title.getGlobalVisibleRect(it)) }
                     val labelBounds = Rect().also { check(label.getGlobalVisibleRect(it)) }
-                    val tapTag = if (index == tags.lastIndex) "product/home/quick-launch" else tag
+                    val tapTag = if (!emptyRecent && index == tags.lastIndex) "product/home/quick-launch" else tag
                     val control = requireNotNull(root.findViewWithTag<View>(tapTag))
                     check(control.isClickable && control.isEnabled && control.width >= 48 * density && control.height >= 48 * density) {
                         "$tapTag must be a direct action ≥48dp"
@@ -208,7 +208,18 @@ internal class QuickCurveVisualChecks(private val test: Instrumentation) {
                         .put("labelOffsetPx", JSONArray(listOf(labelBounds.left - card.left, labelBounds.top - card.top)))
                         .put("previewPx", JSONArray(listOf(preview.width, preview.height))))
                 }
-                if (portrait && noLever) {
+                if (emptyRecent) {
+                    check(root.findViewWithTag<View>("product/home/last-curve") == null &&
+                        root.findViewWithTag<View>("product/home/quick-launch") == null) {
+                        "Empty last-cup shortcut must stay hidden"
+                    }
+                }
+                if (portrait && noLever && emptyRecent) {
+                    check(bounds.size == 4 && bounds[0].top == bounds[1].top && bounds[2].top == bounds[3].top &&
+                        bounds[0].top < bounds[2].top &&
+                        bounds[0].right < bounds[1].left && bounds[2].right < bounds[3].left
+                    ) { "Empty-recent phone must render a clean 2x2 A–D grid: $bounds" }
+                } else if (portrait && noLever) {
                     check(bounds[0].top == bounds[1].top && bounds[2].top == bounds[3].top &&
                         bounds[0].top < bounds[2].top && bounds[2].top < bounds.last().top &&
                         bounds[0].right < bounds[1].left &&

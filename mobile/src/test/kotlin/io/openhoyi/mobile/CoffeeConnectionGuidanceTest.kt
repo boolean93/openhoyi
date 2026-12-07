@@ -78,27 +78,45 @@ class CoffeeConnectionGuidanceTest {
     }
 
     @Test
-    fun homeBannerShowsOnlyWhenDisconnectedIdleAndUnobstructed() {
+    fun homeBannerShowsOnlyForFirstTimeUsersWhoNeverConnectedCoffee() {
         assertTrue(CoffeeConnectionGuidance.shouldShowHomeBanner(
             coffeeState = DeviceState.DISCONNECTED,
+            hasConnectedCoffeeBefore = false,
+            shotActive = false,
+            manualShotActive = false,
+            hasRecoveryNotice = false,
+        ))
+        assertFalse(CoffeeConnectionGuidance.shouldShowHomeBanner(
+            coffeeState = DeviceState.DISCONNECTED,
+            hasConnectedCoffeeBefore = true,
+            shotActive = false,
+            manualShotActive = false,
+            hasRecoveryNotice = false,
+        ))
+        assertFalse(CoffeeConnectionGuidance.shouldShowHomeBanner(
+            coffeeState = DeviceState.FAILED,
+            hasConnectedCoffeeBefore = true,
             shotActive = false,
             manualShotActive = false,
             hasRecoveryNotice = false,
         ))
         assertFalse(CoffeeConnectionGuidance.shouldShowHomeBanner(
             coffeeState = DeviceState.READY,
+            hasConnectedCoffeeBefore = false,
             shotActive = false,
             manualShotActive = false,
             hasRecoveryNotice = false,
         ))
         assertFalse(CoffeeConnectionGuidance.shouldShowHomeBanner(
             coffeeState = DeviceState.CONNECTING,
+            hasConnectedCoffeeBefore = false,
             shotActive = false,
             manualShotActive = false,
             hasRecoveryNotice = false,
         ))
         assertFalse(CoffeeConnectionGuidance.shouldShowHomeBanner(
             coffeeState = DeviceState.DISCONNECTED,
+            hasConnectedCoffeeBefore = false,
             shotActive = false,
             manualShotActive = false,
             hasRecoveryNotice = true,
@@ -167,6 +185,7 @@ class CoffeeConnectionGuidanceTest {
     @Test
     fun mockRuntimeClearsLiveReadingsWhileCoffeeIsDisconnected() {
         val runtime = MockDeviceRuntime { "" }
+        assertFalse(runtime.hasPairedCoffeeOnce)
         runtime.coffeeState = DeviceState.DISCONNECTED
         runtime.coffeeFailure = null
         val disconnected = runtime.sample(1_000L)
