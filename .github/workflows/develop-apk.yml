@@ -1,10 +1,8 @@
 name: Develop APK prerelease
 
 on:
-  push:
-    branches: [develop]
   workflow_run:
-    workflows: [Branch policy, Verify native app, Verify Mock lifecycle, Verify Mock upgrade data]
+    workflows: [Verify native app, Verify Mock lifecycle, Verify Mock upgrade data]
     branches: [develop]
     types: [completed]
   workflow_dispatch:
@@ -38,6 +36,7 @@ jobs:
       actions: read
     outputs:
       has_work: ${{ steps.queue.outputs.has_work }}
+      lease_acquired: ${{ steps.queue.outputs.lease_acquired }}
       matrix: ${{ steps.queue.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -84,10 +83,11 @@ jobs:
           ref: ${{ matrix.source }}
           path: source
           persist-credentials: false
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6; no shared build cache
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
@@ -97,7 +97,6 @@ jobs:
         run: python3 controller/scripts/develop_release.py download-previous
       - name: Build and verify persistent-key release APK
         env:
-          GRADLE_USER_HOME: ${{ runner.temp }}/gradle
           HOYI_RELEASE_KEYSTORE_BASE64: ${{ secrets.HOYI_RELEASE_KEYSTORE_BASE64 }}
           HOYI_RELEASE_STORE_PASSWORD: ${{ secrets.HOYI_RELEASE_STORE_PASSWORD }}
           HOYI_RELEASE_KEY_ALIAS: ${{ secrets.HOYI_RELEASE_KEY_ALIAS }}
@@ -163,7 +162,7 @@ jobs:
 
   cleanup:
     needs: [plan, build, publish]
-    if: always() && needs.plan.result != 'skipped'
+    if: always() && needs.plan.outputs.lease_acquired == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -178,22 +177,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/develop_release.py release-lease
-
-  release-list-notice:
-    needs: [plan, publish, cleanup]
-    if: >-
-      always() && !cancelled() && needs.plan.result == 'success' &&
-      vars.DEVELOP_APK_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - name: Link the first visible release to the newest public test version
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release_list_notice.py

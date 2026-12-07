@@ -460,23 +460,33 @@ class DevelopReleaseRunnerTests(unittest.TestCase):
         with self.assertRaises(ApiError):
             runner.successful_ci(api, old)
 
-    def test_pending_sources_backfills_missing_event_on_first_parent_history(self):
+    def test_pending_sources_selects_latest_app_impacting_commit_and_skips_docs_only(self):
         baseline, a, b, c = (letter * 40 for letter in "0abc")
         snapshot = state()
         snapshot["allocations"][str(CODE)]["sourceCommit"] = a
         snapshot["allocations"][str(CODE)]["status"] = "published"
         policy = {"startAfterCommit": baseline}
-        # Only C woke the runner; scanning A,B,C must still include B. A is published.
+        # Only the latest eligible commit is published (backlog collapses to HEAD).
         for c_has_policy in (True, False):
             with self.subTest(c_has_policy=c_has_policy), \
-                    mock.patch.object(runner, "git", side_effect=["", "\n".join((a, b, c))]) as git, \
+                    mock.patch.object(runner, "git", side_effect=["", "\n".join((a, b, c))]), \
+                    mock.patch.object(runner, "_commit_runs_mock", return_value=True), \
+                    mock.patch.object(runner, "has_app_release_impact", return_value=True), \
                     mock.patch.object(runner.subprocess, "run", side_effect=lambda args, **kw:
-                                      mock.Mock(returncode=0 if args[-1].startswith(b + ":") or c_has_policy else 1)) as cat_file:
-                self.assertEqual(runner.pending_sources(policy, snapshot), [b, c] if c_has_policy else [b])
-                self.assertEqual(git.call_args_list[-1], mock.call(
-                    "rev-list", "--first-parent", "--reverse", baseline + "..origin/develop"))
-                self.assertEqual([call.args[0][-1] for call in cat_file.call_args_list],
-                                 [b + ":" + runner.POLICY_PATH, c + ":" + runner.POLICY_PATH])
+                                      mock.Mock(returncode=0 if args[-1].startswith(b + ":") or c_has_policy else 1)):
+                self.assertEqual(runner.pending_sources(policy, snapshot), [c] if c_has_policy else [b])
+        # A trailing docs-only commit C walks back to App-impacting B instead of bypassing mock checks.
+        with mock.patch.object(runner, "git", side_effect=["", "\n".join((a, b, c))]), \
+                mock.patch.object(runner, "_commit_runs_mock", side_effect=lambda sha: sha == b), \
+                mock.patch.object(runner, "has_app_release_impact", return_value=True), \
+                mock.patch.object(runner.subprocess, "run", return_value=mock.Mock(returncode=0)):
+            self.assertEqual(runner.pending_sources(policy, snapshot), [b])
+        # When no App/prompt files changed since baseline, no empty APK is queued.
+        with mock.patch.object(runner, "git", side_effect=["", "\n".join((a, b))]), \
+                mock.patch.object(runner, "_commit_runs_mock", return_value=True), \
+                mock.patch.object(runner, "has_app_release_impact", return_value=False), \
+                mock.patch.object(runner.subprocess, "run", return_value=mock.Mock(returncode=0)):
+            self.assertEqual(runner.pending_sources(policy, snapshot), [])
 
     def test_bad_artifact_or_corrupt_upload_stays_private_and_never_overwrites(self):
         for failure in ("local-checksum", "uploaded-hash", "existing-hash"):
@@ -518,18 +528,26 @@ class DevelopReleaseRunnerTests(unittest.TestCase):
             self.assertEqual(runner.check_published(api, ledger.state, [record]), [(str(CODE), 7)])
             inventory.return_value = [record]
             event = directory / "event.json"
-            event.write_text(json.dumps({"repository": {"full_name": runner.REPO}, "ref": "refs/heads/develop"}))
-            env = dict(GITHUB_EVENT_PATH=str(event), GITHUB_EVENT_NAME="push", HOYI_RELEASE_CERT_SHA256=CERT,
-                       HOYI_DISTRIBUTION_VERSION_FLOOR=str(CODE))
+            event.write_text(json.dumps({
+                "repository": {"full_name": runner.REPO},
+                "workflow_run": {
+                    "event": "push", "head_branch": "develop",
+                    "head_repository": {"full_name": runner.REPO},
+                },
+            }))
+            env = dict(GITHUB_EVENT_PATH=str(event), GITHUB_EVENT_NAME="workflow_run",
+                       HOYI_RELEASE_CERT_SHA256=CERT, HOYI_DISTRIBUTION_VERSION_FLOOR=str(CODE))
             policy = dict(startAfterCommit="0" * 40, minimumKnownVersionCode=41)
             with mock.patch.dict(os.environ, env), mock.patch.object(runner, "configuration", return_value=policy), \
                     mock.patch.object(runner, "services", return_value=(api, (123, 1))), \
                     mock.patch.object(runner, "check_protection"), mock.patch.object(runner, "Ledger", return_value=ledger), \
-                    mock.patch.object(runner, "git", side_effect=["", SOURCE]), \
+                    mock.patch.object(runner, "git", side_effect=["", SOURCE, "", SOURCE]), \
+                    mock.patch.object(runner, "_commit_runs_mock", return_value=True), \
+                    mock.patch.object(runner, "has_app_release_impact", return_value=True), \
+                    mock.patch.object(runner, "successful_ci", return_value=None), \
                     mock.patch.object(runner.subprocess, "run") as process, \
                     mock.patch.object(runner, "build") as build:
                 runner.plan()
-                process.assert_not_called()  # Already published: not even a source policy lookup.
                 build.assert_not_called()
             self.assertEqual(ledger.state["allocations"][str(CODE)]["status"], "published")
             inspect.assert_called_once()
@@ -620,6 +638,61 @@ class DevelopReleaseRunnerTests(unittest.TestCase):
         self.assertEqual(text.count("name: develop-plans-${{ github.run_attempt }}"), 2)
         self.assertIn("name: develop-apk-${{ github.run_attempt }}-${{ matrix.code }}", text)
         self.assertIn("pattern: develop-apk-${{ github.run_attempt }}-*", text)
+
+
+    def test_plan_no_work_never_acquires_lease_or_scans_inventory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            event = directory / "event.json"
+            event.write_text(json.dumps({
+                "repository": {"full_name": runner.REPO},
+                "workflow_run": {
+                    "event": "push", "head_branch": "develop",
+                    "head_repository": {"full_name": runner.REPO},
+                },
+            }))
+            gh_out = directory / "output"
+            initial = state()
+            initial["lease"] = None
+            initial["allocations"][str(CODE)]["status"] = "published"
+            ledger = MemoryLedger(mock.Mock(), initial=initial)
+            env = dict(GITHUB_EVENT_PATH=str(event), GITHUB_EVENT_NAME="workflow_run",
+                       GITHUB_OUTPUT=str(gh_out), DEVELOP_APK_ENABLED="true",
+                       HOYI_RELEASE_CERT_SHA256=CERT, HOYI_DISTRIBUTION_VERSION_FLOOR=str(CODE))
+            policy = dict(startAfterCommit="0" * 40, minimumKnownVersionCode=41)
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(runner, "configuration", return_value=policy), \
+                    mock.patch.object(runner, "services", return_value=(mock.Mock(), (123, 1))), \
+                    mock.patch.object(runner, "Ledger", return_value=ledger), \
+                    mock.patch.object(runner, "pending_sources", return_value=[]), \
+                    mock.patch.object(runner, "inventory") as inv, \
+                    mock.patch.object(runner, "check_protection") as prot:
+                runner.plan()
+            self.assertEqual(ledger.writes, [])
+            inv.assert_not_called()
+            prot.assert_not_called()
+            out_text = gh_out.read_text()
+            self.assertIn("has_work=false", out_text)
+            self.assertIn("lease_acquired=false", out_text)
+
+    def test_inventory_inspects_only_latest_public_dev_release(self):
+        releases = [
+            {"id": n, "tag_name": f"dev-{n}", "draft": False, "assets": [
+                {"id": n * 10, "name": "distribution.json", "size": 50}
+            ]}
+            for n in range(150, 100, -1)
+        ]
+        downloaded_ids = []
+        class FakeAPI:
+            def page(self, path, per_page=30, page=1, key=None):
+                assert path == "releases"
+                return releases[:per_page]
+            def asset(self, asset):
+                downloaded_ids.append(asset["id"])
+                return json.dumps({"packageName": "io.openhoyi.mobile", "versionCode": asset["id"] // 10}).encode()
+        records = runner.inventory(FakeAPI())
+        self.assertEqual([r["versionCode"] for r in records], [150])
+        self.assertEqual(downloaded_ids, [1500])
 
 
 if __name__ == "__main__":

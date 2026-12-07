@@ -83,14 +83,18 @@ class GitHub:
                 return None
             raise
 
+    def page(self, path, per_page=30, page=1, key=None):
+        separator = "&" if "?" in path else "?"
+        result = self.request(f"{path}{separator}per_page={per_page}&page={page}")
+        values = result[key] if key else result
+        if not isinstance(values, list):
+            raise ValueError("Invalid paginated GitHub response")
+        return values
+
     def pages(self, path, key=None):
         page = 1
         while True:
-            separator = "&" if "?" in path else "?"
-            result = self.request(f"{path}{separator}per_page=100&page={page}")
-            values = result[key] if key else result
-            if not isinstance(values, list):
-                raise ValueError("Invalid paginated GitHub response")
+            values = self.page(path, per_page=100, page=page, key=key)
             yield from values
             if len(values) < 100:
                 break

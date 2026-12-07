@@ -42,9 +42,6 @@ def check_pr(head, base, body):
         match = re.search(r'^## ' + section + r'\s*\n(.*?)(?=^## |\Z)', body, re.M | re.S)
         if not match or not re.sub(r'<!--.*?-->', '', match[1], flags=re.S).strip():
             raise ValueError('PR needs a nonempty section: ' + section)
-    plans = re.findall(r'docs/(?:superpowers/plans|superpowers/specs|plans)/[A-Za-z0-9_./-]+\.md', body)
-    if not any((ROOT / p).is_file() and (ROOT / p).resolve().is_relative_to(ROOT / 'docs') for p in plans):
-        raise ValueError('PR must link an existing repository plan/spec')
 
 
 def check_tag(tag, on_main, on_release):

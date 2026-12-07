@@ -103,6 +103,8 @@ def main(argv=None):
             modes.append('fast-docs')
         if scope.site:
             modes.append('fast-site')
+    elif scope.release_config:
+        modes.append('release-config')
     env = dict(os.environ, BASE_SHA=base, HEAD_SHA=head)
     evidence = []
     for mode in modes:

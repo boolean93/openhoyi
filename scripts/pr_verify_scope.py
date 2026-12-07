@@ -29,7 +29,59 @@ DOCS_FILES = frozenset({"README.md", "AGENTS.md"})
 SITE_PREFIXES = ("site/",)
 SITE_FILES = frozenset({"scripts/test_product_pages.py"})
 
+RELEASE_CONFIG_EXACT_FILES = frozenset({
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "gradle.properties",
+    "gradlew",
+    "gradlew.bat",
+    "scripts/check_release_configuration.py",
+    "scripts/apk_distribution.py",
+    "scripts/test_release_fixture_diagnostics.py",
+    "scripts/test_apk_distribution.py",
+    "scripts/verify-pr-checks",
+    ".github/workflows/verify.yml",
+    ".github/workflows/develop-apk.yml",
+    ".github/develop-apk.json",
+})
+RELEASE_CONFIG_PREFIXES = (
+    "gradle/",
+    "scripts/develop_release",
+)
+RELEASE_CONFIG_BASENAMES = frozenset({
+    "build.gradle",
+    "build.gradle.kts",
+    "proguard-rules.pro",
+    "consumer-rules.pro",
+})
+
+NON_APP_RELEASE_EXACT_FILES = frozenset({
+    "README.md",
+    "AGENTS.md",
+    ".github/pull_request_template.md",
+    ".github/workflows/product-pages.yml",
+    ".github/workflows/branch-policy.yml",
+})
+NON_APP_RELEASE_PREFIXES = (
+    "site/",
+    ".github/rulesets/",
+    "mobile/src/androidTest/",
+    "mobile/src/test/",
+    "scripts/test_",
+)
+NON_APP_DOCS_EXCLUDED_PREFIXES = ("docs/releases/", "docs/curve-import/")
+
+NON_MOCK_EXACT_FILES = frozenset({
+    ".github/pull_request_template.md",
+    ".github/workflows/product-pages.yml",
+    ".github/workflows/branch-policy.yml",
+})
+NON_MOCK_PREFIXES = (".github/rulesets/",)
+
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+_HEX40 = re.compile(r"[0-9a-f]{40}")
 
 
 class ScopeError(Exception):
@@ -42,6 +94,10 @@ class Scope:
     site: bool = False
     docs: bool = False
     reason: str = ""
+    release_config: bool = True
+    run_mock: bool = True
+    base_sha: str = ""
+    head_sha: str = ""
 
 
 def is_canonical_path(path: str) -> bool:
@@ -92,6 +148,48 @@ def is_site(path: str) -> bool:
     return value in SITE_FILES or any(value.startswith(prefix) for prefix in SITE_PREFIXES)
 
 
+def is_release_config_path(path: str) -> bool:
+    """Return True when a path touches Gradle, signing, proguard or release workflows.
+
+    Fail-closed: non-canonical paths always require the release configuration check.
+    """
+    value = normalize_path(path)
+    if not value:
+        return True
+    if value in RELEASE_CONFIG_EXACT_FILES:
+        return True
+    if any(value.startswith(prefix) for prefix in RELEASE_CONFIG_PREFIXES):
+        return True
+    basename = value.rsplit("/", 1)[-1]
+    return basename in RELEASE_CONFIG_BASENAMES
+
+
+def is_non_app_release_path(path: str) -> bool:
+    """Return True only when a path cannot affect the APK binary or curve-import prompt."""
+    value = normalize_path(path)
+    if not value:
+        return False
+    if value in NON_APP_RELEASE_EXACT_FILES:
+        return True
+    if any(value.startswith(prefix) for prefix in NON_APP_RELEASE_PREFIXES):
+        return True
+    if value.startswith(DOCS_PREFIXES):
+        return not any(value.startswith(prefix) for prefix in NON_APP_DOCS_EXCLUDED_PREFIXES)
+    return False
+
+
+def is_non_mock_path(path: str) -> bool:
+    """Return True only when a path cannot affect the App or its Mock instrumentation tests."""
+    value = normalize_path(path)
+    if not value:
+        return False
+    if is_docs(value) or is_site(value):
+        return True
+    if value in NON_MOCK_EXACT_FILES:
+        return True
+    return any(value.startswith(prefix) for prefix in NON_MOCK_PREFIXES)
+
+
 def classify_paths(paths: list[str]) -> Scope:
     """Classify a full changed-path list without consulting the network."""
     cleaned: list[str] = []
@@ -100,7 +198,7 @@ def classify_paths(paths: list[str]) -> Scope:
         if value not in cleaned:
             cleaned.append(value)
     if not cleaned:
-        return Scope("full", reason="no changed paths")
+        return Scope("full", reason="no changed paths", release_config=True, run_mock=True)
 
     docs = [path for path in cleaned if is_docs(path)]
     site = [path for path in cleaned if is_site(path)]
@@ -108,11 +206,16 @@ def classify_paths(paths: list[str]) -> Scope:
     if unknown:
         sample = ", ".join(unknown[:5])
         extra = "" if len(unknown) <= 5 else ", ..."
-        return Scope("full", reason="paths outside fast allowlist: " + sample + extra)
+        release_config = any(is_release_config_path(path) for path in cleaned)
+        run_mock = any(not is_non_mock_path(path) for path in cleaned)
+        return Scope("full", reason="paths outside fast allowlist: " + sample + extra,
+                     release_config=release_config, run_mock=run_mock)
     if not docs and not site:
-        return Scope("full", reason="no allowlisted docs/site paths")
+        return Scope("full", reason="no allowlisted docs/site paths",
+                     release_config=True, run_mock=True)
     return Scope("fast", site=bool(site), docs=bool(docs),
-                 reason="strict docs/site allowlist")
+                 reason="strict docs/site allowlist",
+                 release_config=False, run_mock=False)
 
 
 def _git(args: list[str], root: Path, *, text: bool = True) -> subprocess.CompletedProcess:
@@ -183,7 +286,7 @@ def changed_paths(base: str, head: str, root: Path) -> list[str]:
 
 
 def classify_pr(base: str, head: str, root: Path | str = ".") -> Scope:
-    """Classify a PR range, falling back to full verification on any doubt."""
+    """Classify a PR or develop push range, falling back to full verification on any doubt."""
     root = Path(root)
     try:
         if is_shallow(root):
@@ -193,10 +296,44 @@ def classify_pr(base: str, head: str, root: Path | str = ".") -> Scope:
         if not base_sha or not head_sha:
             return Scope("full", reason="base or head commit is unavailable")
         if base_sha == head_sha:
-            return Scope("full", reason="empty diff")
-        return classify_paths(changed_paths(base_sha, head_sha, root))
+            return Scope("full", reason="empty diff", base_sha=base_sha, head_sha=head_sha)
+        classified = classify_paths(changed_paths(base_sha, head_sha, root))
+        return Scope(classified.mode, site=classified.site, docs=classified.docs,
+                     reason=classified.reason, release_config=classified.release_config,
+                     run_mock=classified.run_mock, base_sha=base_sha, head_sha=head_sha)
     except ScopeError as error:
         return Scope("full", reason="classification failed: " + str(error))
+
+
+def has_app_release_impact(base: str, head: str, root: Path | str = ".") -> bool:
+    """Return True when commits between base and head can affect the release APK or prompt.
+
+    Fail-closed: missing commits, shallow clones, or git errors return True.
+    """
+    root = Path(root)
+    try:
+        if is_shallow(root):
+            return True
+        base_sha = resolve_commit(base, root)
+        head_sha = resolve_commit(head, root)
+        if not base_sha or not head_sha:
+            return True
+        if base_sha == head_sha:
+            return False
+        result = _git(["diff", "--name-status", "-z", "--find-renames", "--no-ext-diff",
+                       base_sha, head_sha], root, text=False)
+        if result.returncode != 0:
+            return True
+        paths: list[str] = []
+        for _status, names in _parse_name_status(result.stdout):
+            for name in names:
+                if name not in paths:
+                    paths.append(name)
+        if not paths:
+            return False
+        return any(not is_non_app_release_path(path) for path in paths)
+    except ScopeError:
+        return True
 
 
 def check_changed_docs(base: str, head: str, root: Path | str = ".") -> int:
@@ -240,6 +377,22 @@ def _event_pull_request_shas(event_path: str) -> tuple[str, str]:
         return "", ""
 
 
+def _event_push_develop_shas(event_path: str) -> tuple[str, str]:
+    if not event_path:
+        return "", ""
+    try:
+        event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+        if event.get("ref") != "refs/heads/develop" or event.get("deleted"):
+            return "", ""
+        before = str(event.get("before") or "")
+        after = str(event.get("after") or "")
+        if not _HEX40.fullmatch(before) or not _HEX40.fullmatch(after) or before == "0" * 40:
+            return "", ""
+        return before, after
+    except (OSError, KeyError, TypeError, ValueError):
+        return "", ""
+
+
 def _output_safe(value: str, limit: int = 500) -> str:
     """Keep GITHUB_OUTPUT single-line and UTF-8 encodable.
 
@@ -255,6 +408,10 @@ def _write_scope(scope: Scope) -> None:
         "mode": scope.mode,
         "site": "true" if scope.site else "false",
         "docs": "true" if scope.docs else "false",
+        "release_config": "true" if scope.release_config else "false",
+        "run_mock": "true" if scope.run_mock else "false",
+        "base_sha": _output_safe(scope.base_sha, 64),
+        "head_sha": _output_safe(scope.head_sha, 64),
         "reason": _output_safe(scope.reason),
     }
     output = os.environ.get("GITHUB_OUTPUT")
@@ -269,14 +426,27 @@ def _classify_command(args: argparse.Namespace) -> int:
     event = args.event if args.event is not None else os.environ.get("GITHUB_EVENT_NAME", "")
     base = args.base or os.environ.get("BASE_SHA", "")
     head = args.head or os.environ.get("HEAD_SHA", "")
+    event_path = args.event_path or os.environ.get("GITHUB_EVENT_PATH", "")
     if not event:
         # Local/offline invocation: an explicit base/head pair is a PR range.
         event = "pull_request" if base and head else ""
-    if event and event != "pull_request":
-        _write_scope(Scope("full", reason="non-PR event: " + event))
+    if event == "pull_request":
+        if not base or not head:
+            base, head = _event_pull_request_shas(event_path)
+    elif event == "push":
+        ref = os.environ.get("GITHUB_REF", "")
+        if event_path:
+            base, head = _event_push_develop_shas(event_path)
+        elif ref == "refs/heads/develop" and base and head:
+            pass
+        else:
+            base, head = "", ""
+        if not base or not head:
+            _write_scope(Scope("full", reason="non-develop or unclassifiable push event"))
+            return 0
+    else:
+        _write_scope(Scope("full", reason="non-PR event: " + (event or "unknown")))
         return 0
-    if not base or not head:
-        base, head = _event_pull_request_shas(args.event_path or os.environ.get("GITHUB_EVENT_PATH", ""))
     if not base or not head:
         _write_scope(Scope("full", reason="pull request base/head is unavailable"))
         return 0
@@ -292,8 +462,11 @@ def _classify_command(args: argparse.Namespace) -> int:
 def _check_docs_command(args: argparse.Namespace) -> int:
     base = args.base or os.environ.get("BASE_SHA", "")
     head = args.head or os.environ.get("HEAD_SHA", "")
+    event_path = args.event_path or os.environ.get("GITHUB_EVENT_PATH", "")
     if not base or not head:
-        base, head = _event_pull_request_shas(args.event_path or os.environ.get("GITHUB_EVENT_PATH", ""))
+        base, head = _event_pull_request_shas(event_path)
+    if not base or not head:
+        base, head = _event_push_develop_shas(event_path)
     if not base or not head:
         print("docs fast check needs base and head commits", file=sys.stderr)
         return 1

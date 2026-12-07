@@ -31,10 +31,11 @@ class GitPolicyTests(unittest.TestCase):
         for head,base in [('feature/scale','main'),('develop','main'),('main','develop'),('fix/stop','release/1.2.3'),('feature/scale','feature/other')]:
             with self.subTest(head=head,base=base), self.assertRaises(ValueError): policy.check_pr(head,base,BODY)
 
-    def test_pr_needs_real_plan_and_all_sections(self):
-        for body in ['', BODY.replace('## 验证证据','## Evidence'), BODY.replace('2026-10-09-git-governance.md','missing.md')]:
-            with self.assertRaises(ValueError): policy.check_pr('chore/ci','develop',body)
-        policy.check_pr('chore/ci','develop',BODY)
+    def test_pr_needs_all_sections_without_mandatory_plan_file(self):
+        for body in ['', BODY.replace('## 验证证据', '## Evidence')]:
+            with self.assertRaises(ValueError): policy.check_pr('chore/ci', 'develop', body)
+        policy.check_pr('chore/ci', 'develop', BODY)
+        policy.check_pr('fix/small-copy', 'develop', BODY.replace('Plan: docs/superpowers/plans/2026-10-09-git-governance.md', '局部文案调整，无独立大规划'))
 
     def test_release_note_requires_one_visible_chinese_line(self):
         for note in ('', '<!-- 中文提示 -->', 'English only', '一行\n另一行', '字' * 241):

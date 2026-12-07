@@ -37,13 +37,13 @@ concurrency:
 
 jobs:
   validate:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          # Never execute workflow_run.head_sha or download a triggering artifact.
-          ref: ${{ github.event_name == 'pull_request' && github.ref || 'refs/heads/develop' }}
+          ref: ${{ github.ref }}
           persist-credentials: false
       - name: Validate static product site and offline update fixtures
         run: |
@@ -56,13 +56,13 @@ jobs:
       github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' &&
       github.repository == 'boolean93/openhoyi' &&
       (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.repository.full_name == github.repository &&
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.repository.full_name == github.repository &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.head_branch == 'develop' &&
         github.event.workflow_run.path == '.github/workflows/develop-apk.yml'))
-    needs: validate
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read
@@ -77,32 +77,32 @@ jobs:
           # Resolve the current protected branch inside the deployment lock.
           ref: refs/heads/develop
           persist-credentials: false
-      - name: Verify trusted wake-up before any deployment
-        run: python3 scripts/release_update_index.py authorize
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: 'build-tools;35.0.0'
-      - name: Revalidate current site and verify latest public APK before staging
+      - name: Verify trusted wake-up and check whether deployment is needed
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_update_index.py check-needed
+      - name: Validate site and refresh update index from verified release metadata
+        if: steps.gate.outputs.needed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           HOYI_RELEASE_CERT_SHA256: ${{ vars.HOYI_RELEASE_CERT_SHA256 }}
         run: |
           python3 -m unittest discover -s scripts -p test_product_pages.py -v
-          python3 scripts/release_update_index.py generate \
-            --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt" \
-            --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner"
-      - uses: actions/configure-pages@v6
+          python3 -m unittest discover -s scripts -p test_release_update_index.py -v
+          python3 -m unittest discover -s scripts -p test_curve_import_prompt.py -v
+          python3 scripts/release_update_index.py generate
+      - if: steps.gate.outputs.needed == 'true'
+        uses: actions/configure-pages@v6
       # One complete site artifact: never deploy just updates/ over the homepage.
       - name: Upload complete site artifact
         id: pages_artifact
+        if: steps.gate.outputs.needed == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
           path: site
       - name: Wait for GitHub Pages artifact metadata visibility
+        if: steps.gate.outputs.needed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
@@ -113,6 +113,8 @@ jobs:
             --artifact-id "$ARTIFACT_ID"
       - name: Deploy product site and update index atomically
         id: deployment
+        if: steps.gate.outputs.needed == 'true'
         uses: actions/deploy-pages@v5
       - name: Confirm public index bytes (including CDN propagation)
+        if: steps.gate.outputs.needed == 'true'
         run: python3 scripts/release_update_index.py verify-public

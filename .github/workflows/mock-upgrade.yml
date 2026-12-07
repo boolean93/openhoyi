@@ -15,16 +15,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && 0 || 1 }}
           persist-credentials: false
+      - name: Check whether Mock upgrade verification is needed
+        id: scope
+        run: python3 scripts/pr_verify_scope.py classify
       - uses: actions/setup-java@v6
+        if: steps.scope.outputs.run_mock == 'true'
         with:
           distribution: temurin
           java-version: '17'
           cache: gradle
       - uses: android-actions/setup-android@v4
+        if: steps.scope.outputs.run_mock == 'true'
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - name: Build same-source Mock versions
+        if: steps.scope.outputs.run_mock == 'true'
         run: |
           python3 -m unittest discover -s scripts -p test_mock_upgrade.py
           mkdir -p build/mock-upgrade-apks
@@ -34,11 +41,13 @@ jobs:
           cp mobile/build/outputs/apk/mock/mobile-mock.apk build/mock-upgrade-apks/new.apk
           cp mobile/build/outputs/apk/androidTest/mock/mobile-mock-androidTest.apk build/mock-upgrade-apks/test.apk
       - name: Enable KVM
+        if: steps.scope.outputs.run_mock == 'true'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Verify actual Mock update with targeted logs
+        if: steps.scope.outputs.run_mock == 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -49,7 +58,7 @@ jobs:
           emulator-options: -port 5554 -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: bash scripts/check_mock_upgrade_ci.sh
       - name: Upload upgrade logs
-        if: always()
+        if: always() && steps.scope.outputs.run_mock == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: mock-upgrade

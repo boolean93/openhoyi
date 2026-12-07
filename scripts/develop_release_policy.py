@@ -7,7 +7,6 @@ import re
 
 
 REQUIRED_WORKFLOWS = {
-    "branch-policy.yml": "branch-policy",
     "verify.yml": "verify",
     "mock-lifecycle.yml": "lifecycle",
     "mock-upgrade.yml": "upgrade",

@@ -28,22 +28,25 @@ def notice_body(body, tag):
 
 
 def sync_notice(api):
-    releases = list(api.pages('releases'))
+    releases = api.page('releases', per_page=30, page=1) if hasattr(api, 'page') else list(api.pages('releases'))
     latest = newest_release(releases)  # Numeric version, not GitHub list order.
     public = [r for r in releases if r.get('draft') is False]
     first = public[0]
     if first.get('prerelease') is not True or not re.fullmatch(r'dev-[1-9][0-9]*', first.get('tag_name', '')):
         raise ValueError('First public release is not a Develop prerelease')
-    targets = [r for r in public if r['id'] == first['id'] or START in (r.get('body') or '')]
-    for release in targets:
-        path = f"releases/{release['id']}"
-        current = api.request(path)  # Preserve the most recently edited notes.
-        if (current.get('draft') is not False or current.get('prerelease') is not True
-                or current.get('tag_name') != release['tag_name']):
-            raise ValueError('Release identity changed')
-        body = notice_body(current.get('body'), latest['tag_name'])
-        if body != current['body']:
-            api.request(path, 'PATCH', {'body': body})  # Never change tags, assets or channel.
+    # Only touch the top visible release when GitHub ordering lags behind the newest dev-N tag.
+    # Never iterate over every historical release body.
+    if first['id'] == latest['id']:
+        print('Release list already ordered at latest: ' + latest['tag_name'])
+        return
+    path = f"releases/{first['id']}"
+    current = api.request(path)  # Preserve the most recently edited notes.
+    if (current.get('draft') is not False or current.get('prerelease') is not True
+            or current.get('tag_name') != first['tag_name']):
+        raise ValueError('Release identity changed')
+    body = notice_body(current.get('body'), latest['tag_name'])
+    if body != current['body']:
+        api.request(path, 'PATCH', {'body': body})  # Never change tags, assets or channel.
         if api.request(path).get('body') != body:
             raise ValueError('Release notice readback failed')
     print('Release list notice verified: ' + latest['tag_name'])

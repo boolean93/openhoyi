@@ -26,7 +26,7 @@ slug仅小写字母、数字与单横杠，不嵌套；版本为无前导零的�
 2. 从来源分支建短分支，例如 `git switch -c feature/scale-reconnect origin/develop`。写任务规划，引用本规则及 docs/plans/task-template.md。
 3. 新克隆/新工作树启用本地提前检查：`git config --local core.hooksPath .githooks`。先检查现有hook设置；已有用户hook不得默默替换，改由组合调用本hook。本地hook可以被绕过，不能代替服务端保护。
 4. 执行与改动相关的验证，只提交本任务文件。`git push -u origin feature/scale-reconnect`，不使用force或no-verify。
-5. PR目标默认develop，正文必须有一行面向用户的中文「本次更新」，并填写非空的规划与范围、验证证据、协议与设备风险、发布与回退，并链接仓库内实际存在的规划。
+5. PR目标默认develop，正文必须有一行面向用户的中文「本次更新」，并填写非空的规划与范围、验证证据、协议与设备风险、发布与回退；涉及较大方案取舍时可在规划与范围中链接仓库内规划文档，小修复或局部改动不强制新建独立 plan 文件。
 6. main/develop合并的PR必需检查只有branch-policy、verify两项，必须由精确头提交产生并通过，基线更新后需重新通过，讨论须解决。lifecycle、upgrade及visual AVD不再作为PR必需项：lifecycle/upgrade只在受保护分支push与手动入口运行，作为合并后及Develop自动预发布的前置证据；visual AVD改为手动。日常PR不运行任何AVD，见下节。单人仓库不要求无法自批的人工review计数，但协议改动必须在PR记录独立代码审查与设备证据。不能将模拟写入等同物理停水。
 7. PR通过后合并；合并完成才清理工作分支。release/hotfix先完成双主干回合。删除远端分支通过GitHub审核清理，本地hook不开放删除推送。
 
@@ -47,10 +47,10 @@ slug仅小写字母、数字与单横杠，不嵌套；版本为无前导零的�
 
 ## Develop 自动测试预发布（独立例外）
 
-- 仅处理本仓库 `develop` 一阶合入历史中、通道建立后的固定源码 SHA。同 SHA 的 push 检查 `branch-policy`、`verify`、`lifecycle`、`upgrade` 必须最新 attempt 全部成功且实际 job 不得 skipped；不能拿 PR、fork、标签或手动 CI 的成功替代。CI 不等于实机验收。
+- 仅处理本仓库 `develop` 一阶合入历史中、通道建立后且包含 App 源码或曲线导入提示词变更的最新源码 SHA（跳过仅修改纯文档、官网或测试的提交，积压时只发布最新符合条件的提交）。同 SHA 的 push 检查 `verify`、`lifecycle`、`upgrade` 必须最新 attempt 全部成功且实际 job 不得 skipped；不能拿 PR、fork、标签或手动 CI 的成功替代。CI 不等于实机验收。
 - 经用户本次持续授权，配置完成并显式启用后，自动构建非 debuggable 的签名 Release APK，发布为 `dev-<versionCode>` 的 GitHub **prerelease**，不得设为 stable latest。此授权不包含稳定版、RC、安装、卸载、清数据或任何设备控制。
 - 机器状态专用分支 `automation/apk-publishing` 只存版本保留/运行锁/发布哈希，自动化通过 API 以 CAS fast-forward 追加，不作为源码分支，不允许手工直推。所有分配（含失败、取消）永久占号。`dev-*` annotated tag 仅在实际 APK 核验后创建，创建后禁止更新/删除；手工 pre-push 仍拒绝 `dev-*`，不放宽原 `v*` 规则。
-- Actions concurrency 只提供串行运行，不能当逐合入可靠队列；控制器按 develop 历史与持久账本补扫。失败不算已发布，四项 CI 未成功的源码不得发布。无新事件的失败由工作流手动重跑补偿；不接受任意源码输入。超过平台 matrix 上限时保留队列并停发，不能静默丢弃。
+- Actions concurrency 提供串行运行；控制器先只读检查待发提交与三项 push CI 是否就绪，无事可做时不获取持久锁也不写入账本。失败不算已发布，三项 CI 未成功的源码不得发布。无新事件的失败由工作流手动重跑补偿；不接受任意源码输入。
 - 初始下限须覆盖已安装/已分发及人工候选保留版本；每次分配取下限、账本和所有已有主包分发清单的高水位再加一，公开前重读公开高水位。持续使用既有批准的签名；缺少密钥/指纹/版本基线/远端保护时停发，不生成替代密钥。源码声明保留 `sourceCommitVerified=false`，不宣称验证了安装、数据保留或硬件。
 - **同包名跨通道的人工 RC/正式发版必须先暂停 Develop 入口，等待全部运行/待运行结束并确认持久锁已释放，再核对账本、所有分发/候选及安装版本。** 新人工候选版本必须高于全部已保留版本；把该人工保留版本纳入 `HOYI_DISTRIBUTION_VERSION_FLOOR` 后才可恢复 Develop。公开前再次排空/核对；被 Develop 超过的旧 RC 不得原样晋升为可覆盖升级的稳定版，须重新分配、构建和相称验收。这是人工发版窗口要求，不声称旧手工发布工具已自动取得共用锁；禁止绕过窗口并发发布。
 - 附件必须齐备并回读验哈希，预存预期哈希后才能将 draft 一次性公开；不覆盖已公开附件。未知写入结果先核对服务端记录，已公开且哈希一致则只读跳过；不一致停止，失败号码/裸标签/草稿保留审计，新产物用新号。不得因 token 不足换源码、放宽保护或偷偷引入 PAT。
@@ -60,9 +60,9 @@ slug仅小写字母、数字与单横杠，不嵌套；版本为无前导零的�
 
 - 必需context固定为`branch-policy`、`verify`，不使用workflow级`paths`过滤，避免文档/站点PR永久pending。
 - `verify`按PR完整`base...head`diff做严格allowlist分类：仅`docs/**/*.md`（`docs/releases/**`全部除外）、`README.md`、`AGENTS.md`，或仅`site/**`、`scripts/test_product_pages.py`时跑对应快速检查，不setup Android/Gradle；混合site+docs跑两者。`docs/`下脚本、JSON等非Markdown文件、未知路径、代码/CI改动、空diff、分类异常、base/head缺失或浅克隆一律回退完整非AVD验证，不得fail-open。路径按`git -z`返回的真实路径原样判断，不做去空白、反斜杠转斜杠等改写；非规范或含控制字符的路径保守回退完整验证。
-- 完整`verify`保留JVM/unit/编译、localization资源、lint及release signing guard；受保护分支push始终完整执行，不能拿PR轻量成功替代发布证据。
-- `lifecycle`、`upgrade`只保留`main`/`develop`/`release/**`/`hotfix/**`push与`workflow_dispatch`；合并后运行，不阻塞PR。其它visual workflow改为手动，不删除测试脚本、断言或证据上传。
-- Develop自动测试APK仍要求同SHA、同仓库、develop一阶push的四项workflow（`branch-policy`、`verify`、`lifecycle`、`upgrade`）最新attempt成功且实际job不得skipped；PR/fork/标签/手动CI成功不能替代。详见[Develop自动测试APK](develop-apk.md)。
+- 完整`verify`保留JVM/unit/编译、localization资源与lint；一次性假签名 release R8 预检（`release-config`）按路径在改动 Gradle/签名/混淆/发布配置或推送 `main`/`release/**`/`hotfix/**`/标签时运行，不再阻塞普通业务 PR。`develop` 分支纯文档/官网 push 同样适用快速路径并跳过模拟器。
+- `lifecycle`、`upgrade`只保留`main`/`develop`/`release/**`/`hotfix/**`push与`workflow_dispatch`；合并后运行，不阻塞PR。`develop` 纯文档/官网 push 自动跳过构建与模拟器；其它visual workflow改为手动，不删除测试脚本、断言或证据上传。
+- Develop自动测试APK要求同SHA、同仓库、develop一阶push的三项workflow（`verify`、`lifecycle`、`upgrade`）最新attempt成功且实际job不得skipped；PR/fork/标签/手动CI成功不能替代。详见[Develop自动测试APK](develop-apk.md)。
 
 ## 强制检查与边界
 

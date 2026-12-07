@@ -91,29 +91,37 @@ jobs:
           test "$UPDATE_CHECKS" = false
       - uses: actions/checkout@v7
         with:
+          fetch-depth: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && 0 || 1 }}
           persist-credentials: false
+      - name: Check whether Mock emulator verification is needed
+        id: scope
+        run: python3 scripts/pr_verify_scope.py classify
       - uses: actions/setup-java@v6
+        if: steps.scope.outputs.run_mock == 'true'
         with:
           distribution: temurin
           java-version: '17'
           cache: gradle
       - uses: android-actions/setup-android@v4
+        if: steps.scope.outputs.run_mock == 'true'
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - name: Build isolated Mock APK
-        if: env.UPDATE_CHECKS != 'true'
+        if: steps.scope.outputs.run_mock == 'true' && env.UPDATE_CHECKS != 'true'
         run: ./gradlew :mobile:assembleMock :mobile:assembleMockAndroidTest --no-daemon --console=plain
       - name: Build fixed isolated update acceptance
-        if: env.UPDATE_CHECKS == 'true'
+        if: steps.scope.outputs.run_mock == 'true' && env.UPDATE_CHECKS == 'true'
         run: |
           ./gradlew --no-daemon --console=plain -PhoyiUpdateChecks=true :mobile:assembleUpdateFixture :mobile:assembleUpdateFixtureAndroidTest
           python3 scripts/check_update_acceptance.py --sdk "$ANDROID_HOME" --verify-only
       - name: Enable KVM
+        if: steps.scope.outputs.run_mock == 'true'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Verify lifecycle with targeted logs
+        if: steps.scope.outputs.run_mock == 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -181,7 +189,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Upload lifecycle logs
-        if: always() && env.UPDATE_CHECKS != 'true' && env.PREHEAT_CHECKS != 'true' && env.AI_CARD_CHECKS != 'true' && env.AI_COPY_CHECKS != 'true' && env.THEME_PALETTE_CHECKS != 'true' && env.PAGE_BACKGROUND_CHECKS != 'true'
+        if: always() && steps.scope.outputs.run_mock == 'true' && env.UPDATE_CHECKS != 'true' && env.PREHEAT_CHECKS != 'true' && env.AI_CARD_CHECKS != 'true' && env.AI_COPY_CHECKS != 'true' && env.THEME_PALETTE_CHECKS != 'true' && env.PAGE_BACKGROUND_CHECKS != 'true'
         uses: actions/upload-artifact@v6
         with:
           name: mock-lifecycle

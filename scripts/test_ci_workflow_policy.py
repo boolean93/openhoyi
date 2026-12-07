@@ -30,7 +30,7 @@ class WorkflowPolicyTests(unittest.TestCase):
     def test_verify_is_stable_and_keeps_full_guards(self):
         self.assertEqual(policy.validate_verify_shape(), [])
 
-    def test_develop_prerelease_gate_keeps_four_push_workflows(self):
+    def test_develop_prerelease_gate_keeps_three_push_workflows(self):
         self.assertEqual(policy.validate_release_gate(), [])
 
     def test_no_blanket_continue_on_error(self):

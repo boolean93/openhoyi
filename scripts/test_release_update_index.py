@@ -201,20 +201,39 @@ class UpdateIndexTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             updater.guard_public_high_water(index, forbidden)
 
-    def test_wake_up_trust_and_failed_or_manual_publisher(self):
+    def test_wake_up_trust_and_success_or_manual_publisher(self):
         event = dict(repository={"full_name": updater.REPO}, action="completed",
                      workflow_run=dict(repository={"full_name": updater.REPO}, head_repository={"full_name": updater.REPO},
                                        head_branch="develop", path=updater.WORKFLOW, event="workflow_dispatch",
-                                       status="completed", conclusion="failure"))
+                                       status="completed", conclusion="success"))
         updater.authorize_event(event, "workflow_run", "refs/heads/develop")
         for key, value in (("head_repository", {"full_name": "attacker/fork"}), ("repository", {"full_name": "attacker/fork"}),
-                           ("path", ".github/workflows/evil.yml"), ("head_branch", "feature/evil"), ("event", "pull_request")):
+                           ("path", ".github/workflows/evil.yml"), ("head_branch", "feature/evil"),
+                           ("event", "pull_request"), ("conclusion", "failure"), ("conclusion", "cancelled")):
             bad = deepcopy(event)
             bad["workflow_run"][key] = value
-            with self.subTest(field=key), self.assertRaises(ValueError):
+            with self.subTest(field=key, value=value), self.assertRaises(ValueError):
                 updater.authorize_event(bad, "workflow_run", "refs/heads/develop")
         with self.assertRaises(ValueError):
             updater.authorize_event(event, "pull_request", "refs/heads/develop")
+
+    def test_check_deployment_needed_skips_unchanged_workflow_run_and_runs_for_push(self):
+        api = API()
+        current = json.dumps({"releaseTag": "dev-42"}).encode()
+        older = json.dumps({"releaseTag": "dev-41"}).encode()
+        self.assertFalse(updater.check_deployment_needed(api, "workflow_run", download=lambda *_: current))
+        self.assertTrue(updater.check_deployment_needed(api, "workflow_run", download=lambda *_: older))
+        self.assertTrue(updater.check_deployment_needed(api, "push", download=lambda *_: current))
+
+    def test_build_index_without_apk_download_uses_release_digest(self):
+        api = API()
+        downloaded = []
+        def download(url, limit):
+            downloaded.append(url)
+            return api.download(url, limit)
+        index = updater.build_index(api, CERT, download=download)
+        self.assertEqual(index["releaseTag"], "dev-42")
+        self.assertFalse(any(url.endswith(".apk") for url in downloaded))
 
     def test_public_readback_retries_then_requires_exact_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -278,7 +297,10 @@ class UpdateIndexTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/product-pages.yml").read_text()
         self.assertIn("workflows: [Develop APK prerelease]", workflow)
         self.assertIn("ref: refs/heads/develop", workflow)
-        self.assertNotIn("conclusion == 'success'", workflow)
+        self.assertIn("conclusion == 'success'", workflow)
+        self.assertIn("release_update_index.py check-needed", workflow)
+        self.assertNotIn("setup-java", workflow)
+        self.assertNotIn("setup-android", workflow)
         self.assertNotIn("actions/download-artifact", workflow)
         self.assertIn("path: site", workflow)
         self.assertIn("python3 scripts/release_update_index.py wait-artifact", workflow)
