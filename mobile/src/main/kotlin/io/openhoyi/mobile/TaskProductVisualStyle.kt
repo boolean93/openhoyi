@@ -149,7 +149,6 @@ internal class TaskProductVisualStyle(val context: Context) {
         navigation: Class<out Activity>? = null): LinearLayout {
         val (root, body) = createPage(activity, title, subtitle, navigation == null, true)
         TaskPageFrame.install(activity, root, this)
-        activity.window.statusBarColor = page; activity.window.navigationBarColor = surface
         activity.setContentView(root)
         return body
     }

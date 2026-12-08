@@ -28,7 +28,6 @@ internal class SettingsVisualStyle(val context:Context) {
     fun page(activity:ThemedActivity,title:Int,subtitle:Int,maxContentDp:Int?=null,pageId:String,persistentScrollIndicator:Boolean=false):LinearLayout {
         val (root, body) = createPage(activity,title,subtitle,maxContentDp,pageId,persistentScrollIndicator,back=true,applyInsets=true)
         TaskPageFrame.install(activity,root,palette)
-        activity.window.statusBarColor=palette.page;activity.window.navigationBarColor=palette.surface
         activity.setContentView(root)
         return body
     }

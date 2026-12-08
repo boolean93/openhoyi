@@ -328,7 +328,6 @@ class ExtractionActivity : ThemedActivity() {
         visual.stopButton(stop); stop.tag = "product/extraction/stop"
         actionDock.tag = "product/extraction/actions"; actionDock.setPadding(dp(16), dp(8), dp(16), 0)
         TaskPageFrame.install(this, root, style)
-        window.statusBarColor = style.page; window.navigationBarColor = style.surface
         render()
     }
     override fun onStart() {

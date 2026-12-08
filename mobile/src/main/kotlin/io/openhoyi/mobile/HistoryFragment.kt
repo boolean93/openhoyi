@@ -78,6 +78,7 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
         journalActions.clear()
         val (root,body) = style.fragmentPage(host, getString(R.string.home_history))
         pageHost.removeAllViews();pageHost.addView(root)
+        TaskPageFrame.refreshInsets(pageHost)
         val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         if (!portrait && TaskLayoutPolicy.isPhone(resources.configuration.smallestScreenWidthDp)) {
             (body.parent as? LinearLayout)?.setPadding(dp(16), dp(6), dp(16), dp(6))

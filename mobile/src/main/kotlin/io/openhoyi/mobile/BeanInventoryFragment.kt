@@ -70,6 +70,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         updateBack(false)
         val (root,body) = productStyle.fragmentPage(host, getString(R.string.beans_title), getString(R.string.beans_subtitle))
         pageHost.removeAllViews();pageHost.addView(root)
+        TaskPageFrame.refreshInsets(pageHost)
         val inventory = host.beanInventory(body) ?: return
         val batches = inventory.batches()
         val headerGroup = Any()

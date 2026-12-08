@@ -38,6 +38,25 @@ internal class TaskShellStatusView(
     private val style = TaskProductVisualStyle(host)
     private val chrome = TaskShellVisualStyle(host)
     private var mode: TaskNavigationMode? = null
+    private var basePadding = SystemBarInsets.ZERO
+    private var systemBarInsets = SystemBarInsets.ZERO
+
+    fun setSystemBarInsets(insets: SystemBarInsets) {
+        if (systemBarInsets == insets) return
+        systemBarInsets = insets
+        applyPadding()
+    }
+
+    private fun applyPadding() {
+        val extra = if (mode == TaskNavigationMode.BOTTOM) systemBarInsets else SystemBarInsets.ZERO
+        val left = basePadding.left + extra.left
+        val top = basePadding.top + extra.top
+        val right = basePadding.right + extra.right
+        val bottom = basePadding.bottom + extra.bottom
+        if (paddingLeft != left || paddingTop != top || paddingRight != right || paddingBottom != bottom) {
+            setPadding(left, top, right, bottom)
+        }
+    }
     private val divider = View(host).apply { tag = "task-shell-divider"; setBackgroundColor(style.border) }
     private fun statusText(id: String, ink: Boolean = false) = TextView(host).apply {
         tag = id
@@ -247,8 +266,13 @@ internal class TaskShellStatusView(
         arrangeGroup(scaleGroup, scaleFacts, reconnect, disconnect)
         orientation = if (next == TaskNavigationMode.RAIL) VERTICAL else HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(style.dp(8), if (next == TaskNavigationMode.RAIL) style.dp(12) else style.dp(4),
-            style.dp(8), if (next == TaskNavigationMode.RAIL) style.dp(8) else style.dp(4))
+        basePadding = SystemBarInsets(
+            style.dp(8),
+            if (next == TaskNavigationMode.RAIL) style.dp(12) else style.dp(4),
+            style.dp(8),
+            if (next == TaskNavigationMode.RAIL) style.dp(8) else style.dp(4),
+        )
+        applyPadding()
         if (next == TaskNavigationMode.RAIL) {
             if (!style.studio) addView(divider, LayoutParams(-1, style.dp(1)))
             addView(coffeeGroup, LayoutParams(-1, -2).apply { topMargin = style.dp(8) })

@@ -24,6 +24,25 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
     private var rendered: RenderState? = null
     private var navigationLocked = false
     private var lockedToast: Toast? = null
+    private var basePadding = SystemBarInsets.ZERO
+    private var systemBarInsets = SystemBarInsets.ZERO
+
+    fun setSystemBarInsets(insets: SystemBarInsets) {
+        if (systemBarInsets == insets) return
+        systemBarInsets = insets
+        applyPadding()
+    }
+
+    private fun applyPadding() {
+        val extra = if (rendered?.mode == TaskNavigationMode.BOTTOM) systemBarInsets else SystemBarInsets.ZERO
+        val left = basePadding.left + extra.left
+        val top = basePadding.top + extra.top
+        val right = basePadding.right + extra.right
+        val bottom = basePadding.bottom + extra.bottom
+        if (paddingLeft != left || paddingTop != top || paddingRight != right || paddingBottom != bottom) {
+            setPadding(left, top, right, bottom)
+        }
+    }
     /** Locks all top-level navigation items while live extraction is actively running. */
     fun setNavigationLocked(locked: Boolean) {
         if (navigationLocked == locked) return
@@ -77,12 +96,13 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         val shellRail = styledRail && activity is MainActivity
         val shortRail = shellRail && compactRailGapDp != null
         val railGap = HoyiUi.dp(activity, compactRailGapDp ?: if (compactStudioRail) 3 else if (studioRail) 6 else 8)
-        setPadding(
+        basePadding = SystemBarInsets(
             if (compactStudioRail) HoyiUi.dp(activity, 6) else if (styledRail) HoyiUi.dp(activity, 8) else if (studioBottom) HoyiUi.dp(activity, 6) else 0,
             if (shellRail) railGap else if (styledRail) HoyiUi.dp(activity, 16) else if (studioBottom) HoyiUi.dp(activity, 4) else 0,
             if (compactStudioRail) HoyiUi.dp(activity, 6) else if (styledRail) HoyiUi.dp(activity, 8) else if (studioBottom) HoyiUi.dp(activity, 6) else 0,
             if (styledRail) railGap else if (studioBottom) HoyiUi.dp(activity, 4) else 0,
         )
+        applyPadding()
         if (styledRail && !shellRail) addView(productVisualStyle!!.text("HOYI", TaskProductVisualStyle.action, "product/nav/brand").apply {
             gravity = Gravity.CENTER; minimumHeight = HoyiUi.dp(activity, 32)
         }, LayoutParams(-1, -2).apply { bottomMargin = HoyiUi.dp(activity, 16) })

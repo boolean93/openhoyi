@@ -13,7 +13,7 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
     val navigation = if (onDestination === NO_ACTION) TaskNavigationView(activity, productVisualStyle)
         else TaskNavigationView(activity, productVisualStyle, destinationProvider, onDestination)
     private val railScroll = ScrollView(activity).apply {
-        tag = "task-rail-scroll"; isFillViewport = true
+        tag = "task-rail-scroll"; isFillViewport = true; clipToPadding = false
         val chrome = TaskShellVisualStyle(activity)
         setBackgroundColor(chrome.surface)
         if (chrome.studio) {
@@ -53,6 +53,8 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
     private var configuredMode: TaskNavigationMode? = null
     private var allDestinations = false
     private var secondaryPage = false
+    private var rawSystemBarInsets = SystemBarInsets.ZERO
+    private var rawImeBottom = 0
     private val railWidthDp: Int get() {
         val baseline = if (allDestinations && activity is MainActivity) 104
             else if (productVisualStyle == null) TaskLayoutPolicy.RAIL_WIDTH_DP else 80
@@ -75,15 +77,78 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
     fun installShellStatus(view: View) {
         require(allDestinations) { "Shell status belongs to MainActivity only" }
         shellStatus = view
+        applyCurrentInsets()
         requestLayout()
+    }
+
+    fun setSystemBarInsets(bars: SystemBarInsets, imeBottom: Int = 0) {
+        val safeIme = imeBottom.coerceAtLeast(0)
+        if (rawSystemBarInsets == bars && rawImeBottom == safeIme) return
+        rawSystemBarInsets = bars
+        rawImeBottom = safeIme
+        applyCurrentInsets()
+        requestLayout()
+    }
+
+    private fun resolveInsetLayout(): TaskPageFrameInsetLayout = TaskPageFrameInsetPolicy.resolve(
+        mode = mode,
+        secondaryPage = secondaryPage,
+        hasShellStatus = shellStatus != null,
+        bars = rawSystemBarInsets,
+        imeBottom = rawImeBottom,
+        bottomNavHeight = if (mode == TaskNavigationMode.BOTTOM && navigation.visibility == VISIBLE) {
+            navigation.measuredHeight
+        } else {
+            0
+        },
+        rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL,
+    )
+
+    private fun railBaseInset(): Int =
+        if (allDestinations && activity is MainActivity && mode == TaskNavigationMode.RAIL &&
+            resources.configuration.smallestScreenWidthDp >= 600
+        ) HoyiUi.dp(activity, 4) else 0
+
+    fun applyCurrentInsets() {
+        val layout = resolveInsetLayout()
+        val railInset = railBaseInset()
+        val railLeft = railInset + layout.rail.left
+        val railTop = layout.rail.top
+        val railRight = railInset + layout.rail.right
+        val railBottom = layout.rail.bottom
+        if (railScroll.paddingLeft != railLeft || railScroll.paddingTop != railTop ||
+            railScroll.paddingRight != railRight || railScroll.paddingBottom != railBottom
+        ) {
+            railScroll.setPadding(railLeft, railTop, railRight, railBottom)
+        }
+        (shellStatus as? TaskShellStatusView)?.setSystemBarInsets(layout.topBar)
+        navigation.setSystemBarInsets(layout.bottomNav)
+        val tabContainer = pageContent.findViewWithTag<android.view.ViewGroup>("task-tab-content")
+        if (tabContainer != null) {
+            for (index in 0 until tabContainer.childCount) {
+                val fragmentRoot = tabContainer.getChildAt(index)
+                val target = if (fragmentRoot is android.widget.FrameLayout &&
+                    fragmentRoot.background !is PageBackdrop &&
+                    fragmentRoot.childCount == 1
+                ) {
+                    fragmentRoot.getChildAt(0)
+                } else {
+                    fragmentRoot
+                }
+                EdgeToEdgeWindow.applyPaddingPreservingBase(target, layout.content)
+            }
+        }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val density = resources.displayMetrics.density
         val height = MeasureSpec.getSize(heightMeasureSpec)
+        val usableHeight = (height - rawSystemBarInsets.top - rawSystemBarInsets.bottom).coerceAtLeast(0)
         val widthDp = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
-            resources.configuration.screenWidthDp else (MeasureSpec.getSize(widthMeasureSpec) / density).toInt()
-        val policy = TaskLayoutPolicy.decide(widthDp.coerceAtLeast(1), (height / density).toInt(),
+            resources.configuration.screenWidthDp
+        else ((MeasureSpec.getSize(widthMeasureSpec) - rawSystemBarInsets.left - rawSystemBarInsets.right)
+            .coerceAtLeast(1) / density).toInt()
+        val policy = TaskLayoutPolicy.decide(widthDp.coerceAtLeast(1), (usableHeight / density).toInt(),
             portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT)
         // Measure actual labels at the rail width; font scaling can require the compact tool menu.
         if (fullRailHeight < 0 || measuredFontScale != resources.configuration.fontScale || measuredRailWidthDp != railWidthDp) {
@@ -94,21 +159,19 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
             measuredRailWidthDp = railWidthDp
         }
         val compactTools = !secondaryPage && !allDestinations &&
-            (policy.toolsInTopBar || policy.navigation == TaskNavigationMode.RAIL && fullRailHeight > height)
+            (policy.toolsInTopBar || policy.navigation == TaskNavigationMode.RAIL && fullRailHeight > usableHeight)
         mode = policy.navigation
         toolsInTopBar = compactTools
-        val railInset = if (allDestinations && activity is MainActivity && mode == TaskNavigationMode.RAIL &&
-            resources.configuration.smallestScreenWidthDp >= 600) HoyiUi.dp(activity, 4) else 0
-        val railOuterWidth = HoyiUi.dp(activity, railWidthDp) + 2 * railInset
-        if (railScroll.paddingLeft != railInset || railScroll.paddingRight != railInset)
-            railScroll.setPadding(railInset, 0, railInset, 0)
+        val insetLayout = resolveInsetLayout()
+        val railInset = railBaseInset()
+        val railOuterWidth = HoyiUi.dp(activity, railWidthDp) + 2 * railInset + insetLayout.rail.left + insetLayout.rail.right
         val statusHeight = if (mode == TaskNavigationMode.RAIL)
             (shellStatus as? TaskShellStatusView)?.requiredRailHeight(HoyiUi.dp(activity, railWidthDp)) ?: 0 else 0
-        val compactRailGapDp = if (allDestinations && mode == TaskNavigationMode.RAIL && fullRailHeight + statusHeight > height) {
+        val compactRailGapDp = if (allDestinations && mode == TaskNavigationMode.RAIL && fullRailHeight + statusHeight > usableHeight) {
             // Fit the six page destinations before spending space on their gutters.
             // The device section stays in the same scrollable column.
             val count = TaskNavigationModel.primary.size + TaskNavigationModel.tools.size
-            (((height / density).toInt() - count * 48) / (count + 1)).coerceIn(0, 8)
+            (((usableHeight / density).toInt() - count * 48) / (count + 1)).coerceIn(0, 8)
         } else null
         navigation.render(mode, allDestinations || mode == TaskNavigationMode.RAIL && !compactTools,
             compactRailGapDp = compactRailGapDp)
@@ -160,12 +223,23 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
             host?.visibility = GONE
             fallbackTools.visibility = GONE
         }
+        applyCurrentInsets()
+        val beforeBottomNavHeight = navigation.measuredHeight
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (mode == TaskNavigationMode.BOTTOM && rawImeBottom > 0 && navigation.measuredHeight != beforeBottomNavHeight) {
+            applyCurrentInsets()
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
     }
 
     companion object {
         const val TAG = "task-page-frame"
         private val NO_ACTION: (TaskDestination) -> Unit = {}
+        fun refreshInsets(view: View) {
+            var current: Any? = view.parent
+            while (current is View && current !is TaskPageFrame) current = current.parent
+            (current as? TaskPageFrame)?.applyCurrentInsets()
+        }
         fun host(activity: Activity, style: TaskProductVisualStyle, selected: () -> TaskDestination,
             onDestination: (TaskDestination) -> Unit): TaskPageFrame =
             TaskPageFrame(activity, style, selected, onDestination).apply { allDestinations = true }

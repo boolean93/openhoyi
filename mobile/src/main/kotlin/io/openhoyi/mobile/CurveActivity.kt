@@ -106,7 +106,6 @@ class CurveActivity : ThemedActivity() {
         }
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         TaskPageFrame.install(this, root, productStyle)
-        window.statusBarColor = productStyle.page; window.navigationBarColor = productStyle.surface
         setContentView(root)
         val pageHeader = HoyiUi.header(this, body, getString(R.string.curve_title))
         pageHeader.tag = "product/curve-library/header"

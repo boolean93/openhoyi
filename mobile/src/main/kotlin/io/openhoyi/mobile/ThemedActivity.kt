@@ -72,6 +72,12 @@ abstract class ThemedActivity : FragmentActivity() {
         theme.applyStyle(appliedAppearance.palette.nativeOverlay, true)
         if (resources.configuration.locales[0].language == "zh") theme.applyStyle(R.style.MobileChineseTypography, true)
         super.onCreate(savedInstanceState)
+        EdgeToEdgeWindow.apply(this, appliedAppearance.dark)
+    }
+
+    override fun onPostCreate(savedInstanceState: Bundle?) {
+        super.onPostCreate(savedInstanceState)
+        EdgeToEdgeWindow.apply(this, appliedAppearance.dark)
     }
 
     override fun onResume() {
