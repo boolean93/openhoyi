@@ -15,60 +15,43 @@
   },
   "appBuild": {
     "package": "io.openhoyi.mobile.mock",
-    "versionName": "0.2.0-mock.164",
-    "versionCode": 164,
-    "apkSha256": "c3fed7072a9f0a1401461ccd8ccab43bad866697a6214cd1cd1635dc246ee254",
+    "versionName": "0.2.0-local.170",
+    "versionCode": 170,
+    "apkSha256": "5de8350790e140cb182701835ff2605d1bb9900420a11f0fdcfa6434e18e9505",
     "signerSha256": "c0f426397c43ff9a8a4ecd3d1159b124584161b6163c375338e84ca6966a0f54",
     "signerDn": "C=US, O=Android, CN=Android Debug",
     "binaryIdentityVerified": true,
-    "versionEvidence": "Mock build invoked with -PhoyiVersionCode=164 -PhoyiVersionName=0.2.0-mock.164; package, version, APK hash and signer were read back locally after build and install.",
-    "identityNotice": "Same debug signing identity as the previously installed Mock. adb install -r succeeded over versionCode 164 without uninstall or clear-data. This is not a public release or a reproducible-build claim."
+    "versionEvidence": "Captured from the locally pre-installed standard Mock package (lastUpdateTime 2026-12-08 16:16:16); base.apk was pulled from the tablet and verified locally with shasum and apksigner.",
+    "identityNotice": "Same debug signing identity as previous local Mock captures. No APK was installed or data cleared during capture. This is not a public release or a reproducible-build claim."
   },
-  "sourceSha": "e5cd67ac54a547706b8712675fcbacb4fe935ad7",
-  "sourceCommitVerified": true,
+  "sourceSha": "e5fa00909c641e5b1af3cc045203f2f8a1966853",
+  "sourceCommitVerified": false,
   "sourceVerification": {
-    "method": "Local git worktree comparison: App/application-source paths diffed against e5cd67ac (empty), then the Mock APK was built, hashed, verified with apksigner and installed on the tablet.",
-    "scope": "Application-source equivalence and local APK identity only; not a reproducible build, CI run, public-release certification, or hardware acceptance.",
-    "baseCommit": "e5cd67ac54a547706b8712675fcbacb4fe935ad7",
-    "worktreeHead": "05053987ea5dc9b3314852595c318e10a50f87cd",
-    "appSourceDiffEmpty": true,
-    "appSourcePaths": [
-      "app",
-      "mobile",
-      "bean-core",
-      "bluetooth-android",
-      "device-session",
-      "protocol-core",
-      "trace-core",
-      "localization",
-      "build.gradle.kts",
-      "settings.gradle.kts",
-      "gradle.properties",
-      "gradle",
-      "gradlew",
-      "gradlew.bat"
-    ],
-    "buildCommand": "ANDROID_USER_HOME=/Users/boolean93/workspace/hoyi_app/.android-home GRADLE_USER_HOME=/Users/boolean93/workspace/hoyi_app/.dsh-gradle GRADLE_RO_DEP_CACHE=/Users/boolean93/.gradle/caches ./gradlew :mobile:assembleMock -PhoyiVersionCode=164 -PhoyiVersionName=0.2.0-mock.164 --no-daemon"
+    "method": "Local tablet binary inspection: pulled installed io.openhoyi.mobile.mock base.apk, computed SHA-256 and verified debug signer with apksigner without rebuilding from source.",
+    "scope": "Installed local Mock APK binary identity only; not a reproducible build, binary-to-source attestation, CI run, public-release certification, or hardware acceptance.",
+    "referenceDevelopCommit": "e5fa00909c641e5b1af3cc045203f2f8a1966853"
   },
   "captureSession": {
-    "date": "2026-11-20/21",
+    "date": "2026-12-08",
     "timeZone": "Asia/Shanghai",
-    "themeSequence": "Dark screenshots were captured first on 2026-11-20; the theme was switched to light for the light screenshots. After the site moved to a light palette, the editor page was re-captured in light theme on 2026-11-21, then the Mock theme was restored to dark.",
-    "mockExtraction": "One simulated extraction was started and stopped in Mock to capture the live chart. Mock mode has no BLE connection and no real machine command was sent.",
-    "cleanup": "Mock was force-stopped and the real app was brought back to the foreground. Mock data was not cleared."
+    "interfaceStyle": "Studio (light warm-white theme)",
+    "themeSequence": "All four screenshots were captured in Studio light style on the physical Xiaomi Pad 5 in a single session on 2026-12-08.",
+    "mockExtraction": "One simulated extraction was started and stopped in Mock to capture the live Studio extraction chart. Mock mode has no BLE connection and no real machine command was sent.",
+    "cleanup": "Mock extraction was stopped and returned to idle Home. Mock data was not cleared."
   },
   "screens": [
     {
       "name": "home",
       "theme": "light",
+      "style": "studio",
       "original": "originals/home.png",
       "width": 2560,
       "height": 1600,
-      "captureDate": "2026-11-20",
+      "captureDate": "2026-12-08",
       "captureMethod": "adb exec-out screencap -p",
       "sourceProfile": "M2105K81AC / Android 13 / 2560x1600 / Mock",
-      "sourceCapture": "13-mock-home-light.png",
-      "sha256": "849c51b35c1716fa139cb297fc655ac2c90da582650340dc66044e7f9165216f",
+      "sourceCapture": "20-mock-home-studio-light.png",
+      "sha256": "9a0595c21358a2c6e9f5d975bbe685f332015ceef33f8e291a9e0b79d7ffa277",
       "display": "home.png",
       "displayCropPx": [
         0,
@@ -77,20 +60,21 @@
         1564
       ],
       "displayTreatment": "Contiguous crop of the Android status bar (top 0-60 px) and gesture bar (bottom 1564-1600 px); no App content was redrawn or composited.",
-      "displaySha256": "3b1055fd006126744129e8ac4ce8d3da3f58bce3a1fc75e2841dd26a1592fa8f",
-      "notes": "Mock home page; simulated data; no BLE/hardware behavior."
+      "displaySha256": "5c427997bb78d0474133492097c7fcd4f27cbda819af8390c03a7ae00ac19939",
+      "notes": "Mock Studio light home page with dot-matrix dual boiler cards, mode pills, HOYI.AI entry, and 6 shortcut slots (L, A-D, Reuse Last); simulated data; no BLE/hardware behavior."
     },
     {
       "name": "extraction",
       "theme": "light",
+      "style": "studio",
       "original": "originals/extraction.png",
       "width": 2560,
       "height": 1600,
-      "captureDate": "2026-12-05",
+      "captureDate": "2026-12-08",
       "captureMethod": "adb exec-out screencap -p",
       "sourceProfile": "M2105K81AC / Android 13 / 2560x1600 / Mock",
-      "sourceCapture": "19-mock-extraction-light-polish.png",
-      "sha256": "18c0f4379c115031a5d8059fe0a655675ad2f98a28f2cf4a4ce3e08b2566dfd7",
+      "sourceCapture": "23-mock-extraction-studio-light.png",
+      "sha256": "237468a39112a19c6d44799f455ccb23a9cb22cd34b81f1b156f7b80395a2220",
       "display": "extraction.png",
       "displayCropPx": [
         0,
@@ -99,27 +83,21 @@
         1564
       ],
       "displayTreatment": "Contiguous crop of the Android status bar (top 0-60 px) and gesture bar (bottom 1564-1600 px); no App content was redrawn or composited.",
-      "displaySha256": "33d1e68cb57ed6393479b3ccd6b5fd2b8188f5aa7b1811ecf77abc57d43bafd3",
-      "appBuild": {
-        "package": "io.openhoyi.mobile.mock",
-        "versionName": "0.2.0-local.170",
-        "versionCode": 170,
-        "apkSha256": "1da73fa66441e84682074db8cb1ac21f115942d1e6da611feec93b8d7bb2432b",
-        "sourceBranch": "feature/extraction-chart-polish"
-      },
-      "notes": "Mock extraction in progress (about 7.4 s, 7.4 bar, 5 curves with gradient fills, endpoint value pills, and top-bar live brew temperature); simulated data; started and stopped locally for capture."
+      "displaySha256": "891595241d744af59190904dad68086f0701816e9e8d7d34d1aad8c408c5b7c1",
+      "notes": "Mock Studio light extraction in progress (00:09, 9.0 bar, 6.6 g scale readout, 93.0 C brew temp in dot-matrix header, 5 curves with gradient fills and endpoint value pills); simulated data; started and stopped locally for capture."
     },
     {
       "name": "editor",
       "theme": "light",
+      "style": "studio",
       "original": "originals/editor.png",
       "width": 2560,
       "height": 1600,
-      "captureDate": "2026-11-21",
+      "captureDate": "2026-12-08",
       "captureMethod": "adb exec-out screencap -p",
       "sourceProfile": "M2105K81AC / Android 13 / 2560x1600 / Mock",
-      "sourceCapture": "22-mock-curve-editor-light.png",
-      "sha256": "06a0059b7aaf9077c9bb6c6d7715d5366fa10d75c99772da243c001f967f83cb",
+      "sourceCapture": "21-mock-editor-studio-light.png",
+      "sha256": "7c9b50b5650c40810b13eaa4c40fd15e2357fb5db12fa23f6680690eeec56193",
       "display": "editor.png",
       "displayCropPx": [
         0,
@@ -128,20 +106,21 @@
         1564
       ],
       "displayTreatment": "Contiguous crop of the Android status bar (top 0-60 px) and gesture bar (bottom 1564-1600 px); no App content was redrawn or composited.",
-      "displaySha256": "ee81ce465337ffad816169432ab13f3d8a8d38babe3698d022dd6ef83d079256",
-      "notes": "Mock curve editor; light theme; three pressure stages shown; no save was performed."
+      "displaySha256": "725f3d724bcdbeca4ba0a42fbb70d0de93340a260be523b3c148aea5c8c4fb26",
+      "notes": "Mock Studio light curve editor for Espresso浅烘; three pressure stages, preview chart, and extra settings shown; no save was performed."
     },
     {
       "name": "history",
       "theme": "light",
+      "style": "studio",
       "original": "originals/history.png",
       "width": 2560,
       "height": 1600,
-      "captureDate": "2026-11-20",
+      "captureDate": "2026-12-08",
       "captureMethod": "adb exec-out screencap -p",
       "sourceProfile": "M2105K81AC / Android 13 / 2560x1600 / Mock",
-      "sourceCapture": "15-mock-history-light.png",
-      "sha256": "998e7a75c7203203ec2a9418326d6d6b4ad7a80a068f8c66aa2c4f24cc03fcf2",
+      "sourceCapture": "22-mock-history-studio-light.png",
+      "sha256": "713eafb5a07d74eb888d0838b6680c4382de14bc94d2c995286a7dea57791e0a",
       "display": "history.png",
       "displayCropPx": [
         0,
@@ -150,9 +129,9 @@
         1564
       ],
       "displayTreatment": "Contiguous crop of the Android status bar (top 0-60 px) and gesture bar (bottom 1564-1600 px); no App content was redrawn or composited.",
-      "displaySha256": "ad05c199f40176127462a0303d2fdf93d1734782dbf8c3b7ae542574f9dc74f6",
-      "notes": "Mock history page; local Mock records only."
+      "displaySha256": "24db7944323dd83f4de54ae910349d61d78c67cd02544872f34481fd284b64f8",
+      "notes": "Mock Studio light history page with a 31 s Espresso深烘 record selected, showing AI review, two-cup comparison, personal review, share actions, metrics card, and 5-series curve replay; local Mock records only."
     }
   ],
-  "notice": "These are manually captured local Mock screenshots on a physical tablet. They are not the previous CI emulator artifact, not a reproducible build, and do not prove firmware control, scale behavior, extraction results, or hardware acceptance."
+  "notice": "These are manually captured local Mock screenshots on a physical tablet. They are not a CI emulator artifact, not a reproducible build, and do not prove firmware control, scale behavior, extraction results, or hardware acceptance."
 }
