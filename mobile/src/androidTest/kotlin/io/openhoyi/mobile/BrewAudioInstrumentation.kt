@@ -897,9 +897,19 @@ class BrewAudioInstrumentation : Instrumentation() {
             }
             awaitMain(5000) { owner.get()?.snapshot?.coffee is ExtractionTelemetry && !extractionPage().feedbackUi.isShowing }
             Thread.sleep(250)
+            val lastShotStateField = MobileService::class.java.getDeclaredField("lastShotState").apply { isAccessible = true }
+            val lastHistoryStateField = MobileService::class.java.getDeclaredField("lastHistoryState").apply { isAccessible = true }
+            val feedbackShotIdField = MobileService::class.java.getDeclaredField("feedbackShotId").apply { isAccessible = true }
             runOnMainSync { owner.get()!!.stopShot() }
-            awaitMain(5000) { owner.get()?.shotState == ExtractionState.ENDED_OBSERVED &&
-                owner.get()?.snapshot?.coffee !is ExtractionTelemetry }
+            awaitMain(5000) {
+                val service = owner.get()
+                service != null &&
+                    service.shotState == ExtractionState.ENDED_OBSERVED &&
+                    service.snapshot.coffee !is ExtractionTelemetry &&
+                    lastShotStateField.get(service) == ExtractionState.ENDED_OBSERVED &&
+                    lastHistoryStateField.get(service) == ExtractionState.ENDED_OBSERVED &&
+                    feedbackShotIdField.get(service) == null
+            }
             runOnMainSync { check(owner.get()!!.brewFeedbackResult == null) }
             val extraction = MainPageTestHost(this, home).extraction()
             waitForIdleSync()
