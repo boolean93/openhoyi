@@ -24,6 +24,7 @@ internal class MachineHomeView(
     private fun dp(value: Int) = (value * density).toInt()
     private val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
     private val studio = context.isStudioStyle()
+    private val compactStudioLandscape = context.isStudioCompactLandscape()
     private val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
         android.content.res.Configuration.UI_MODE_NIGHT_YES
     private val machineHero = createMachineHero()
@@ -55,7 +56,7 @@ internal class MachineHomeView(
         val col = rightColumn ?: return
         studioFooter?.let { col.removeView(it) }
         studioFooter = footer
-        col.addView(footer, LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        col.addView(footer, LayoutParams(-1, -2).apply { topMargin = dp(if (compactStudioLandscape) 6 else 12) })
     }
 
     private fun createMachineHero(): View {
@@ -71,10 +72,17 @@ internal class MachineHomeView(
         }
         val title = context.getString(R.string.ai_title)
         val style = TaskProductVisualStyle(context)
-        val hint = style.text("$title ↗", TaskProductVisualStyle.Type(14, 500, 20)).apply {
+        val hint = style.text(
+            "$title ↗",
+            if (compactStudioLandscape) TaskProductVisualStyle.Type(12, 500, 16) else TaskProductVisualStyle.Type(14, 500, 20),
+        ).apply {
             gravity = Gravity.CENTER
             if (style.studio) {
-                StudioCapsuleGeometry.applyTo(this, heightDp = 30f, verticalPaddingDp = 5, baseTextMarginDp = 12f)
+                if (compactStudioLandscape) {
+                    StudioCapsuleGeometry.applyTo(this, heightDp = 24f, verticalPaddingDp = 3, baseTextMarginDp = 10f)
+                } else {
+                    StudioCapsuleGeometry.applyTo(this, heightDp = 30f, verticalPaddingDp = 5, baseTextMarginDp = 12f)
+                }
             } else {
                 setPadding(dp(10), dp(2), dp(10), dp(2))
             }
@@ -94,7 +102,8 @@ internal class MachineHomeView(
             tooltipText = title
             style.clickable(this)
             if (style.studio) {
-                setPadding(dp(12), dp(10), dp(12), dp(10))
+                if (compactStudioLandscape) setPadding(dp(8), dp(4), dp(8), dp(4))
+                else setPadding(dp(12), dp(10), dp(12), dp(10))
                 background = object : android.graphics.drawable.Drawable() {
                     private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
                     private val rect = android.graphics.RectF()
@@ -244,12 +253,12 @@ internal class MachineHomeView(
         var naturalCardHeight = 0
         for (index in 0 until boilers.childCount) {
             val card = boilers.getChildAt(index)
-            val cardPad = if (studio) dp(4) else dp(budget.cardPadding)
+            val cardPad = if (studio) dp(if (compactStudioLandscape) 2 else 4) else dp(budget.cardPadding)
             card.setPadding(cardPad, card.paddingTop, cardPad, card.paddingBottom)
             (card.layoutParams as LayoutParams).apply {
                 this.width = if (stackCards) -1 else 0
                 weight = if (stackCards) 0f else 1f
-                marginStart = if (!stackCards && index > 0) dp(if (studio) 12 else budget.cardGap) else 0
+                marginStart = if (!stackCards && index > 0) dp(if (studio && !compactStudioLandscape) 12 else budget.cardGap) else 0
                 topMargin = if (stackCards && index > 0) dp(8) else 0
                 resolveLayoutDirection(card.layoutDirection)
             }
@@ -261,7 +270,7 @@ internal class MachineHomeView(
         val footerHeight = studioFooter?.let { footer ->
             footer.measure(MeasureSpec.makeMeasureSpec(boilerWidth, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-            footer.measuredHeight + dp(12)
+            footer.measuredHeight + dp(if (compactStudioLandscape) 6 else 12)
         } ?: 0
         val stackedImageHeight = if (budget.stacked) dp(188) else 0
         val naturalHeight = naturalCardHeight + footerHeight + stackedImageHeight + paddingTop + paddingBottom

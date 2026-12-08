@@ -335,7 +335,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             val decrease = stepButton(-1, "−", R.string.home_boiler_target_decrease, "decrease")
             val increase = stepButton(1, "+", R.string.home_boiler_target_increase, "increase")
             if (productStyle.studio) {
-                val panel = StudioBoilerPanel(host, productStyle, heading, value, target, pressure, toggle, decrease, increase)
+                val panel = StudioBoilerPanel(host, productStyle, heading, value, target, pressure, toggle, decrease, increase,
+                    compactLandscape = shortHome)
                 card.addView(panel, LinearLayout.LayoutParams(-1, -2))
             } else {
                 val dial = BoilerTemperatureDial(host, heading, value, target, pressure, toggle,
@@ -384,11 +385,17 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             val modeGroup = productStyle.row("product/home/compact-mode-group").apply {
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 if (productStyle.studio) {
-                    setPadding(dp(16), dp(8), dp(14), dp(8))
-                    background = productStyle.shape(productStyle.surface, outline = true, radius = 14)
+                    if (shortHome) {
+                        setPadding(dp(12), dp(3), dp(10), dp(3))
+                        background = productStyle.shape(productStyle.surface, outline = true, radius = 12)
+                    } else {
+                        setPadding(dp(16), dp(8), dp(14), dp(8))
+                        background = productStyle.shape(productStyle.surface, outline = true, radius = 14)
+                    }
                     keepOwnBackdropTreatment()
-                    addView(productStyle.text(getString(R.string.machine_mode_title), TaskProductVisualStyle.auxiliary, secondary = true),
-                        LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(12) })
+                    addView(productStyle.text(getString(R.string.machine_mode_title),
+                        if (shortHome) TaskProductVisualStyle.Type(12, 400, 16) else TaskProductVisualStyle.auxiliary, secondary = true),
+                        LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(if (shortHome) 8 else 12) })
                     addView(machineModes, LinearLayout.LayoutParams(-2, -2))
                 } else {
                     addView(productStyle.text(getString(R.string.machine_mode_title), TaskProductVisualStyle.auxiliary).apply {
