@@ -105,6 +105,8 @@ class MainActivity : ThemedActivity() {
     private val extractionDockPreference by lazy { ExtractionDockPreference(this) }
     private var extractionDockRevision = 0L
     private var stopExtractionDockPreferenceObserver: (() -> Unit)? = null
+    private val navigationVisibilityPreference by lazy { NavigationVisibilityPreference(this) }
+    private var stopNavigationVisibilityObserver: (() -> Unit)? = null
     private val shortcutPreferenceFiles by lazy {
         listOf("presets", "curves", "devices").map { getSharedPreferences(it, MODE_PRIVATE) }
     }
@@ -576,6 +578,9 @@ class MainActivity : ThemedActivity() {
         shortcutPreferenceFiles.forEach { it.registerOnSharedPreferenceChangeListener(shortcutPreferenceListener) }
         stopShortcutPreferenceObserver = shortcutPreferences.observe(::revokeShortcutStart)
         stopExtractionDockPreferenceObserver = extractionDockPreference.observe { extractionDockRevision++ }
+        stopNavigationVisibilityObserver = navigationVisibilityPreference.observe {
+            if (::frame.isInitialized) frame.refreshNavigationVisibility()
+        }
         destination = (savedInstanceState?.getString(STATE_DESTINATION)
             ?: intent.getStringExtra(EXTRA_INITIAL_DESTINATION))?.let { runCatching { TaskDestination.valueOf(it) }.getOrNull() }
             ?: TaskDestination.BREW
@@ -680,6 +685,7 @@ class MainActivity : ThemedActivity() {
         shortcutPreferenceFiles.forEach { it.unregisterOnSharedPreferenceChangeListener(shortcutPreferenceListener) }
         stopShortcutPreferenceObserver?.invoke(); stopShortcutPreferenceObserver = null
         stopExtractionDockPreferenceObserver?.invoke(); stopExtractionDockPreferenceObserver = null
+        stopNavigationVisibilityObserver?.invoke(); stopNavigationVisibilityObserver = null
         super.onDestroy()
     }
 

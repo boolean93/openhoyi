@@ -72,6 +72,7 @@ class AppSettingsFragment : Fragment() {
     private var feedbackCard: BrewFeedbackPreferencesCard? = null
     private var fontSizeCard: AppFontSizePreferencesCard? = null
     private var languageCard: AppLanguagePreferencesCard? = null
+    private var navigationVisibilityCard: NavigationVisibilityPreferencesCard? = null
     private var exportStatus: TextView? = null
     private var exportGeneration = 0L
     private var service: MobileService? = null
@@ -294,6 +295,7 @@ class AppSettingsFragment : Fragment() {
             service?.refreshNotificationDisplay(); activity.recreate()
         }
         fontSizeCard = AppFontSizePreferencesCard(activity, type, visual) { activity.recreate() }
+        navigationVisibilityCard = NavigationVisibilityPreferencesCard(activity, theme, visual, embedded = true)
         feedbackCard = BrewFeedbackPreferencesCard(activity, sections.getValue("feedback"), visual, grouped = true).also {
             root.brewingRow("feedback", R.string.settings_hig_feedback_complete, null, it.enabledSwitch)
         }
@@ -384,6 +386,7 @@ class AppSettingsFragment : Fragment() {
         refreshHandler.post(refreshCapabilities)
         machineControls?.start()
         feedbackCard?.start(); feedbackCard?.refresh()
+        navigationVisibilityCard?.refresh()
         updateCard?.resume(); diagnosticStorageCard?.resume()
     }
     override fun onPause() {
@@ -403,13 +406,13 @@ class AppSettingsFragment : Fragment() {
     }
     override fun onDestroyView() {
         stopShortcutPreferenceObserver?.invoke(); stopShortcutPreferenceObserver = null
-        feedbackCard?.stop(); languageCard?.close(); fontSizeCard?.close(); appearanceCard?.close()
+        feedbackCard?.stop(); languageCard?.close(); fontSizeCard?.close(); appearanceCard?.close(); navigationVisibilityCard?.close()
         machineControls?.let { controls -> machineState = Bundle().also { controls.save(it) } }
         documentState=Bundle().also { document?.save(it) }
         shortcutToggle = null; shortcutError = null; shortcutRetry = null
         document=null; deviceControls?.close(); deviceControls=null
         machineControls = null
-        feedbackCard = null; languageCard = null; fontSizeCard = null; appearanceCard = null; exportStatus = null
+        feedbackCard = null; languageCard = null; fontSizeCard = null; appearanceCard = null; navigationVisibilityCard = null; exportStatus = null
         updateCard?.close(); updateCard = null
         diagnosticStorageCard?.pause(); diagnosticStorageCard = null
         super.onDestroyView()

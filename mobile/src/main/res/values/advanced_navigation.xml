@@ -7,4 +7,8 @@
     <string name="studio_stage_completed">已完成 · %1$d/%1$d 段</string>
     <string name="studio_expand_plan">展开详情</string>
     <string name="studio_collapse_plan">收起详情</string>
+    <string name="settings_nav_visibility_title">导航栏显示</string>
+    <string name="settings_nav_visibility_hint">隐藏后可为手机导航栏腾出空间；随时可在此重新开启。</string>
+    <string name="settings_nav_show_beans">显示「豆子」</string>
+    <string name="settings_nav_show_scale">显示「称重」</string>
 </resources>

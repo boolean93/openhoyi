@@ -20,6 +20,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         val includeTools: Boolean,
         val compactRailGapDp: Int?,
         val locked: Boolean,
+        val visibility: NavigationVisibility,
     )
     private var rendered: RenderState? = null
     private var navigationLocked = false
@@ -62,7 +63,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             textSize = AppTextUnits.pixels(activity.resources, labelSp)
             typeface = TaskTypography.face(activity, 500)
         }
-        val widest = (TaskNavigationModel.primary + TaskNavigationModel.tools).maxOf { destination ->
+        val widest = activity.navigationVisibility().visibleAll().maxOf { destination ->
             val id = when {
                 activity is MainActivity && destination == TaskDestination.BREW -> R.string.task_home_tab
                 chrome.studio && destination == TaskDestination.SCALE -> R.string.task_scale_studio_tab
@@ -83,7 +84,8 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
     }
     fun refreshSelection() { rendered = null; requestLayout() }
     fun render(mode: TaskNavigationMode, includeTools: Boolean, compactRailGapDp: Int? = null) {
-        val next = RenderState(mode, includeTools, compactRailGapDp, navigationLocked)
+        val visibility = activity.navigationVisibility()
+        val next = RenderState(mode, includeTools, compactRailGapDp, navigationLocked, visibility)
         if (rendered == next) return
         rendered = next
         removeAllViews()
@@ -106,11 +108,13 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         if (styledRail && !shellRail) addView(productVisualStyle!!.text("HOYI", TaskProductVisualStyle.action, "product/nav/brand").apply {
             gravity = Gravity.CENTER; minimumHeight = HoyiUi.dp(activity, 32)
         }, LayoutParams(-1, -2).apply { bottomMargin = HoyiUi.dp(activity, 16) })
-        val items = TaskNavigationModel.primary + if (includeTools) TaskNavigationModel.tools else emptyList()
+        val visibleTools = visibility.visibleTools()
+        val firstTool = if (includeTools) visibleTools.firstOrNull() else null
+        val items = visibility.visible(includeTools)
         items.forEach { destination ->
             val labelId = if (activity is MainActivity && destination == TaskDestination.BREW)
                 R.string.task_home_tab else label(destination)
-            if (mode == TaskNavigationMode.RAIL && destination == TaskDestination.SCALE) {
+            if (mode == TaskNavigationMode.RAIL && destination == firstTool) {
                 addView(View(activity), LayoutParams(-1, railGap))
                 addView(View(activity), LayoutParams(-1, 0, 1f))
             }
@@ -197,7 +201,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             })
             addView(item, if (mode == TaskNavigationMode.RAIL) LayoutParams(if (studioRail) -2 else -1, -2).apply {
                 if (studioRail) gravity = Gravity.CENTER_HORIZONTAL
-                if (styledRail && destination != items.first() && destination != TaskDestination.SCALE) topMargin = railGap
+                if (styledRail && destination != items.first() && destination != firstTool) topMargin = railGap
             } else LayoutParams(0, -2, 1f).apply {
                 if (studioBottom) {
                     marginStart = HoyiUi.dp(activity, 2)
@@ -243,7 +247,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 setTextColor(activity.appColor(R.color.mobile_accent)); isClickable = true; isFocusable = true
                 contentDescription = text
                 setOnClickListener {
-                    val options = TaskNavigationModel.tools
+                    val options = activity.navigationVisibility().visibleTools()
                     val dialog = AppDialog.choices(activity, activity.getString(R.string.task_tools),
                         options.map { activity.getString(label(it)) }) { index ->
                         options.getOrNull(index)?.let(onDestination)

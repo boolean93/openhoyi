@@ -46,6 +46,7 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
     private var fullRailHeight = -1
     private var measuredFontScale = -1f
     private var measuredRailWidthDp = -1
+    private var measuredVisibility: NavigationVisibility? = null
     var mode = TaskNavigationMode.BOTTOM
         private set
     var toolsInTopBar = true
@@ -140,6 +141,13 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
         }
     }
 
+    fun refreshNavigationVisibility() {
+        measuredVisibility = null
+        fullRailHeight = -1
+        navigation.refreshSelection()
+        applyCurrentInsets()
+        requestLayout()
+    }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val density = resources.displayMetrics.density
         val height = MeasureSpec.getSize(heightMeasureSpec)
@@ -150,13 +158,16 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
             .coerceAtLeast(1) / density).toInt()
         val policy = TaskLayoutPolicy.decide(widthDp.coerceAtLeast(1), (usableHeight / density).toInt(),
             portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT)
-        // Measure actual labels at the rail width; font scaling can require the compact tool menu.
-        if (fullRailHeight < 0 || measuredFontScale != resources.configuration.fontScale || measuredRailWidthDp != railWidthDp) {
+        val visibility = activity.navigationVisibility()
+        // Measure actual labels at the rail width; font scaling or hidden tabs can change rail height.
+        if (fullRailHeight < 0 || measuredFontScale != resources.configuration.fontScale ||
+            measuredRailWidthDp != railWidthDp || measuredVisibility != visibility) {
             navigation.render(TaskNavigationMode.RAIL, true)
             navigation.measure(MeasureSpec.makeMeasureSpec(HoyiUi.dp(activity, railWidthDp), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
             fullRailHeight = navigation.measuredHeight
             measuredFontScale = resources.configuration.fontScale
             measuredRailWidthDp = railWidthDp
+            measuredVisibility = visibility
         }
         val compactTools = !secondaryPage && !allDestinations &&
             (policy.toolsInTopBar || policy.navigation == TaskNavigationMode.RAIL && fullRailHeight > usableHeight)
@@ -170,7 +181,7 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
         val compactRailGapDp = if (allDestinations && mode == TaskNavigationMode.RAIL && fullRailHeight + statusHeight > usableHeight) {
             // Fit the six page destinations before spending space on their gutters.
             // The device section stays in the same scrollable column.
-            val count = TaskNavigationModel.primary.size + TaskNavigationModel.tools.size
+            val count = visibility.visibleAll().size
             (((usableHeight / density).toInt() - count * 48) / (count + 1)).coerceIn(0, 8)
         } else null
         navigation.render(mode, allDestinations || mode == TaskNavigationMode.RAIL && !compactTools,
