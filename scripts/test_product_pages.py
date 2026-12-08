@@ -14,13 +14,13 @@ RELEASES = "https://github.com/boolean93/openhoyi/releases"
 ISSUES = "https://github.com/boolean93/openhoyi/issues"
 REPO = "https://github.com/boolean93/openhoyi"
 PAGES = "https://boolean93.github.io/openhoyi/"
-APP_SOURCE_SHA = "e5cd67ac54a547706b8712675fcbacb4fe935ad7"
-SCREEN_REVISION = "20261121"
+APP_SOURCE_SHA = "e5fa00909c641e5b1af3cc045203f2f8a1966853"
+SCREEN_REVISION = "20261208"
 SCREEN_REVISIONS = {
-    "home": "20261121",
-    "extraction": "20261205",
-    "history": "20261121",
-    "editor": "20261121",
+    "home": "20261208",
+    "extraction": "20261208",
+    "history": "20261208",
+    "editor": "20261208",
 }
 SCREENS = ("home", "extraction", "history", "editor")
 
@@ -281,9 +281,9 @@ class ProductPagesTest(unittest.TestCase):
                 self.assertIn(f'width="{size[0]}" height="{size[1]}"', self.html)
         group = SITE / "assets/community/wechat-group.png"
         self.assertEqual(hashlib.sha256(group.read_bytes()).hexdigest(),
-                         "5a5bad6c351a2e16592e8ffca4b5563f51912ffd4117f17ba9caad88b9216058")
-        self.assertIn('wechat-group.png?v=20261126', self.html)
-        self.assertIn("12 月 3 日前有效", self.html)
+                         "a39201f10e362218991dbe119fbdb1eeb43424262af308658686476a7a81c1ae")
+        self.assertIn('wechat-group.png?v=20261208', self.html)
+        self.assertIn("12 月 15 日前有效", self.html)
         support = self.section("support")
         for text in ("请我喝杯咖啡", "OpenHOYI 交流群", "自愿赞助", "群二维码会过期",
                      "应用版本、设备型号与脱敏日志"):
@@ -352,18 +352,11 @@ class ProductPagesTest(unittest.TestCase):
         self.assertEqual(self.provenance["schema"], 5)
         self.assertEqual(self.provenance["kind"], "local-tablet-mock-screenshots")
         self.assertEqual(self.provenance["sourceSha"], APP_SOURCE_SHA)
-        self.assertIs(self.provenance["sourceCommitVerified"], True)
+        self.assertIs(self.provenance["sourceCommitVerified"], False)
         verification = self.provenance["sourceVerification"]
-        self.assertIn("Local git worktree", verification["method"])
+        self.assertIn("Local tablet binary inspection", verification["method"])
         self.assertIn("not a reproducible build", verification["scope"])
-        self.assertEqual(verification["baseCommit"], APP_SOURCE_SHA)
-        self.assertEqual(verification["worktreeHead"], "05053987ea5dc9b3314852595c318e10a50f87cd")
-        self.assertIs(verification["appSourceDiffEmpty"], True)
-        self.assertEqual(set(verification["appSourcePaths"]), {
-            "app", "mobile", "bean-core", "bluetooth-android", "device-session",
-            "protocol-core", "trace-core", "localization", "build.gradle.kts",
-            "settings.gradle.kts", "gradle.properties", "gradle", "gradlew", "gradlew.bat"})
-        self.assertIn("assembleMock", verification["buildCommand"])
+        self.assertEqual(verification["referenceDevelopCommit"], APP_SOURCE_SHA)
         self.assertEqual(self.provenance["captureMethod"], "adb exec-out screencap -p")
         device = self.provenance["device"]
         self.assertEqual(device["model"], "M2105K81AC")
@@ -372,15 +365,15 @@ class ProductPagesTest(unittest.TestCase):
         self.assertEqual(device["densityDpi"], 360)
         app = self.provenance["appBuild"]
         self.assertEqual(app["package"], "io.openhoyi.mobile.mock")
-        self.assertEqual(app["versionName"], "0.2.0-mock.164")
-        self.assertEqual(app["versionCode"], 164)
-        self.assertEqual(app["apkSha256"], "c3fed7072a9f0a1401461ccd8ccab43bad866697a6214cd1cd1635dc246ee254")
+        self.assertEqual(app["versionName"], "0.2.0-local.170")
+        self.assertEqual(app["versionCode"], 170)
+        self.assertEqual(app["apkSha256"], "5de8350790e140cb182701835ff2605d1bb9900420a11f0fdcfa6434e18e9505")
         self.assertEqual(app["signerSha256"], "c0f426397c43ff9a8a4ecd3d1159b124584161b6163c375338e84ca6966a0f54")
         self.assertIs(app["binaryIdentityVerified"], True)
-        for text in ("本机 Xiaomi Pad 5（Android 13）", "versionCode 164",
-                     "源码基线 e5cd67ac", "APK SHA-256 c3fed707",
-                     "本地模拟采集", "不是 CI 流水线或可重现构建",
-                     "不是真机萃取或硬件验收", "模拟数据"):
+        for text in ("本机 Xiaomi Pad 5（Android 13）", "Studio 浅色风格",
+                     "versionCode 170", "对照开发基线 e5fa0090",
+                     "APK SHA-256 5de83507", "本地模拟采集",
+                     "不是 CI 流水线或可重现构建", "不是真机萃取或硬件验收", "模拟数据"):
             self.assertIn(text, self.html)
         self.assertNotIn("7a22e6cb", self.html)
         self.assertNotIn("云端", self.html)
@@ -389,12 +382,9 @@ class ProductPagesTest(unittest.TestCase):
         for screen in self.provenance["screens"]:
             with self.subTest(screen=screen["name"]):
                 self.assertIn(screen["theme"], ("light", "dark"))
+                self.assertEqual(screen["style"], "studio")
                 self.assertRegex(screen["sourceCapture"], r"^\d{2}-mock-.*\.png$")
-                self.assertIn(screen["captureDate"], ("2026-11-20", "2026-11-21", "2026-12-05"))
-                if screen["name"] == "extraction":
-                    self.assertEqual(screen["appBuild"]["versionCode"], 170)
-                    self.assertEqual(screen["appBuild"]["apkSha256"],
-                                     "1da73fa66441e84682074db8cb1ac21f115942d1e6da611feec93b8d7bb2432b")
+                self.assertEqual(screen["captureDate"], "2026-12-08")
                 self.assertEqual(screen["sourceProfile"], "M2105K81AC / Android 13 / 2560x1600 / Mock")
                 self.assertIn("Contiguous crop", screen["displayTreatment"])
                 crop = screen["displayCropPx"]
