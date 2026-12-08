@@ -39,7 +39,13 @@ class CurveImportActivity : ThemedActivity() {
         val host = beanWorkspace(body).apply { tag = "task-inline-form" }
         // beanInput inspects its attached ancestor chain synchronously, before
         // middle is attached to host below. Keep the inline contract here too.
-        val workspace = style.visual.column("task-inline-form")
+        val workspace = style.visual.column("task-inline-form").apply {
+            if (style.visual.studio) {
+                background = style.visual.shape(style.visual.surface, outline = true, radius = 16)
+                setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(16))
+                keepOwnBackdropTreatment()
+            }
+        }
         style.visual.add(workspace, style.visual.text(getString(R.string.curve_import_input_hint), TaskProductVisualStyle.body).apply {
             protectPhotoSection(style.visual)
         })

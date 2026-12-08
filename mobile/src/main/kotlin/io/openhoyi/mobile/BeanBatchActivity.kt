@@ -111,7 +111,13 @@ class BeanBatchActivity : ThemedActivity() {
         }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(16) }
             HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true) }
         val summary = style.row("product/batch/summary").apply {
-            protectPhotoSection(style)
+            if (style.studio) {
+                background = style.shape(style.surface, outline = true, radius = 16)
+                setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(14))
+                keepOwnBackdropTreatment()
+            } else {
+                protectPhotoSection(style)
+            }
             orientation = if (phone) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             if (!phone) foreground = rules(true)
         }
@@ -158,6 +164,11 @@ class BeanBatchActivity : ThemedActivity() {
         } else metrics.forEachIndexed { index, cell -> summary.addView(cell, LinearLayout.LayoutParams(0, -2, if (index == 2) 2f else 1f)) }
         val dates = style.row("product/batch/dates").apply {
             orientation = if (phone) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            if (style.studio) {
+                background = style.shape(style.surface, outline = true, radius = 16)
+                setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(12))
+                keepOwnBackdropTreatment()
+            }
             if (!phone) foreground = rules(true)
         }
         listOf(R.string.beans_purchased to item.batch.purchasedOn, R.string.beans_roasted to item.batch.roastedOn,
@@ -177,8 +188,19 @@ class BeanBatchActivity : ThemedActivity() {
         val recentHeading = pair(style.text(getString(R.string.batch_recent_events), TaskProductVisualStyle.section), ledgerButton, "recent-heading", true)
             .apply { protectPhotoSection(style) }
         fun eventRow(values: List<String>, heading: Boolean, key: String): LinearLayout = style.row(key).apply {
-            setPadding(0, style.dp(8), 0, style.dp(8)); foreground = rules()
-            if (heading) setBackgroundColor(style.disabled) else minimumHeight = style.dp(48)
+            val hPad = if (style.studio) style.dp(12) else 0
+            setPadding(hPad, style.dp(10), hPad, style.dp(10)); foreground = rules()
+            if (heading) {
+                if (style.studio) {
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(style.surface)
+                        val r = style.dp(14).toFloat()
+                        cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                        setStroke(style.dp(1).coerceAtLeast(1), style.border)
+                    }
+                    keepOwnBackdropTreatment()
+                } else setBackgroundColor(style.disabled)
+            } else minimumHeight = style.dp(48)
             values.forEachIndexed { index, value -> addView(style.text(value,
                 if (heading) TaskProductVisualStyle.auxiliary.copy(weight = 500) else TaskProductVisualStyle.body, secondary = heading).apply {
                 setPaddingRelative(style.dp(8), 0, style.dp(8), 0)

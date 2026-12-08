@@ -27,7 +27,13 @@ class BeanLedgerActivity : ThemedActivity() {
         batches[batchId]?.let { item ->
             val summary = style.row("product/ledger/summary").apply {
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                protectPhotoSection(style)
+                if (style.studio) {
+                    background = style.shape(style.surface, outline = true, radius = 16)
+                    setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(12))
+                    keepOwnBackdropTreatment()
+                } else {
+                    protectPhotoSection(style)
+                }
             }
             body.addView(summary, LinearLayout.LayoutParams(-1, -2))
             val identity = style.column()
@@ -123,7 +129,7 @@ class BeanLedgerActivity : ThemedActivity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             isBaselineAligned = false
-            setBackgroundColor(if (heading) style.disabled else style.surface)
+            setBackgroundColor(if (heading) (if (style.studio) style.page else style.disabled) else style.surface)
             tag = if (heading) "product/ledger/header" else null
             foreground = object : android.graphics.drawable.Drawable() {
                 private val paint = android.graphics.Paint().apply { color = this@BeanLedgerActivity.style.border; strokeWidth = resources.displayMetrics.density }
@@ -133,8 +139,9 @@ class BeanLedgerActivity : ThemedActivity() {
                 override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
                 @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
             }
-            setPadding(0, HoyiUi.dp(this@BeanLedgerActivity, if (heading) 8 else 16), 0,
-                HoyiUi.dp(this@BeanLedgerActivity, if (heading) 8 else 16))
+            val hPad = if (style.studio) HoyiUi.dp(this@BeanLedgerActivity, 14) else 0
+            setPadding(hPad, HoyiUi.dp(this@BeanLedgerActivity, if (heading) 10 else 16), hPad,
+                HoyiUi.dp(this@BeanLedgerActivity, if (heading) 10 else 16))
         }
         parent.addView(row, LinearLayout.LayoutParams(-1, -2))
         if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) {

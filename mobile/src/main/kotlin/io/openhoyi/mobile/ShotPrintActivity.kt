@@ -177,10 +177,10 @@ class ShotPrintActivity : ThemedActivity() {
             ellipsize = TextUtils.TruncateAt.END
         }
         val specBadge = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-print/spec-badge").apply {
-            setTextColor(style.accent)
-            background = style.shape(style.selected, outline = true, radius = 10)
+            setTextColor(if (style.studio) style.ink else style.accent)
+            background = style.shape(if (style.studio) style.page else style.selected, outline = true, radius = if (style.studio) 999 else 10)
             keepOwnBackdropTreatment()
-            setPadding(style.dp(10), style.dp(2), style.dp(10), style.dp(2))
+            setPadding(style.dp(if (style.studio) 12 else 10), style.dp(2), style.dp(if (style.studio) 12 else 10), style.dp(2))
         }
         specBadgeView = specBadge
         metaBar.addView(subtitle, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })

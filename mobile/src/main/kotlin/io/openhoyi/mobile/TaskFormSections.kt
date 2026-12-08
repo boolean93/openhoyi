@@ -20,7 +20,8 @@ internal class TaskFormSections(private val activity: ThemedActivity, body: Line
     private val content = style.visual.column("product/form/bean-entry/content")
     private val scroll = ScrollView(activity).apply { tag = "task-form-scroll"; addView(content) }
     private val card = style.visual.column().apply {
-        setPadding(dp(16), dp(16), dp(16), dp(16)); background = style.visual.shape(style.visual.surface, true)
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        background = style.visual.shape(style.visual.surface, true, if (style.visual.studio) 16 else 12)
     }
     var productLayoutEvidence = JSONObject()
         private set

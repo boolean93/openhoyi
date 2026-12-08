@@ -165,7 +165,12 @@ class ShotShareActivity : ThemedActivity() {
             fillSecondaryViewport = true
             listOf(primaryBody, secondaryBody).forEach { pane ->
                 pane.setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(14))
-                pane.protectPhotoSection(style)
+                if (style.studio) {
+                    pane.background = style.shape(style.surface, outline = true, radius = 16)
+                    pane.keepOwnBackdropTreatment()
+                } else {
+                    pane.protectPhotoSection(style)
+                }
             }
         }
         body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))

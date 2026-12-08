@@ -77,8 +77,8 @@ class BrewComparisonActivity : ThemedActivity() {
         fun cupSelector(label: Int, selected: String?, changed: (String?) -> Unit): (String?) -> Unit {
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(8), dp(16), dp(8))
-                background = style.shape(style.surface, true)
+                setPadding(dp(16), dp(if (style.studio) 10 else 8), dp(16), dp(if (style.studio) 10 else 8))
+                background = style.shape(style.surface, true, if (style.studio) 16 else 12)
             }
             selectors.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
             style.add(cell, style.text(getString(label), TaskProductVisualStyle.auxiliary, secondary = true))
@@ -120,7 +120,11 @@ class BrewComparisonActivity : ThemedActivity() {
             displaySecondSelection(secondId)
             refresh()
         }.apply {
-            tag = "comparison-swap"; style.button(this)
+            tag = "comparison-swap"; style.button(this, outline = style.studio)
+            if (style.studio) {
+                background = style.shape(style.surface, outline = true, radius = 999)
+                StudioCapsuleGeometry.applyTo(this, heightDp = 44f, verticalPaddingDp = 8, baseTextMarginDp = 14f)
+            }
             layoutParams = LinearLayout.LayoutParams(-2, -2)
             selectors.removeView(this)
             selectors.addView(this, 1)
@@ -153,7 +157,7 @@ class BrewComparisonActivity : ThemedActivity() {
             val cup = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(16), dp(16), dp(16))
-                background = style.shape(style.surface, true)
+                background = style.shape(style.surface, true, if (style.studio) 16 else 12)
             }
             sourceCards.addView(cup, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = dp(16) })
             sourceSummaries += HoyiUi.label(this, cup, "", 14).apply { tag = "comparison-source-${index + 1}" }

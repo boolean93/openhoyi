@@ -13,8 +13,20 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
     private val portrait = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
     private val pageScroll=ScrollView(activity).apply {tag="product/form/review/page-scroll"}
     private var selectedIndex = selected.coerceIn(labels.indices)
-    private val parameters = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-    private val notes = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val parameters = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        if (style.visual.studio) {
+            background = style.visual.shape(style.visual.surface, outline = true, radius = 16)
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+        }
+    }
+    private val notes = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        if (style.visual.studio) {
+            background = style.visual.shape(style.visual.surface, outline = true, radius = 16)
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+        }
+    }
     private var multilineFields = emptyList<EditText>()
     private val parameterScroll = object : ScrollView(activity) {
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -63,7 +75,7 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
         }
     }.apply {
         orientation = LinearLayout.HORIZONTAL
-        foreground = object : android.graphics.drawable.Drawable() {
+        foreground = if (style.visual.studio) null else object : android.graphics.drawable.Drawable() {
             private val paint = android.graphics.Paint().apply { color = this@TaskReviewSections.style.visual.border; strokeWidth = activity.resources.displayMetrics.density }
             override fun draw(canvas: android.graphics.Canvas) {
                 if (orientation == LinearLayout.HORIZONTAL) {

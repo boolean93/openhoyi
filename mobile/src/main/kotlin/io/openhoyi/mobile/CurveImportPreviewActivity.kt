@@ -23,7 +23,7 @@ class CurveImportPreviewActivity : ThemedActivity() {
             set(value) { if (field != value) { field = value; forceLayout() } }
         init {
             isBaselineAligned = false; setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
-            background = style.shape(style.page, true)
+            background = style.shape(style.page, true, if (style.studio) 14 else 12)
             keepOwnBackdropTreatment()
             addView(label, LayoutParams(-1, -2)); addView(quantity, LayoutParams(-1, -2))
         }
@@ -162,8 +162,15 @@ class CurveImportPreviewActivity : ThemedActivity() {
             maxLines = Int.MAX_VALUE; ellipsize = null
         }
         val mode = style.text(profileModeLabel(doc), TaskProductVisualStyle.auxiliary, "product/import-preview/mode").apply {
-            setTextColor(style.accent); setPadding(style.dp(8), 0, style.dp(8), 0)
-            background = style.shape(style.selected); contentDescription = doc.controlMode.name
+            if (style.studio) {
+                setTextColor(style.ink)
+                setPadding(style.dp(10), style.dp(2), style.dp(10), style.dp(2))
+                background = style.shape(style.page, outline = true, radius = 999)
+            } else {
+                setTextColor(style.accent); setPadding(style.dp(8), 0, style.dp(8), 0)
+                background = style.shape(style.selected)
+            }
+            contentDescription = doc.controlMode.name
         }
         val identity = object : LinearLayout(this) {
             init { isBaselineAligned = false; gravity = android.view.Gravity.CENTER_VERTICAL; addView(name); addView(mode, LayoutParams(-2, -2).apply { marginStart = style.dp(16) }) }

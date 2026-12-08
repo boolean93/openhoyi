@@ -53,8 +53,8 @@ internal class BrewCompletionDialog(
             BrewFeedbackClips.Level.LOW_FLOW -> R.string.completion_card_flow_slow
         })
         val flow = style.text(flowLabel, TaskProductVisualStyle.auxiliary, "completion-card/flow").apply {
-            background = style.shape(style.selected, outline = true, radius = 20)
-            setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
+            background = style.shape(if (style.studio) style.page else style.selected, outline = true, radius = if (style.studio) 999 else 20)
+            setPadding(style.dp(if (style.studio) 12 else 10), style.dp(4), style.dp(if (style.studio) 12 else 10), style.dp(4))
         }
         style.add(this, CompletionReadingsRow(activity, style.dp(12), weight, flow, alignEnd = true))
         style.add(this, style.text(activity.getString(R.string.feedback_note), TaskProductVisualStyle.auxiliary,
@@ -84,8 +84,8 @@ internal class BrewCompletionDialog(
 
     fun show() {
         AppDialog.show(dialog, styleCustomBody = false, maxWidthDp = 400)
-        val porcelain = ColorUtils.blendARGB(style.surface, style.selected, 0.12f)
-        dialog.window?.setBackgroundDrawable(style.shape(porcelain, radius = 22))
+        val surfaceFill = if (style.studio) style.surface else ColorUtils.blendARGB(style.surface, style.selected, 0.12f)
+        dialog.window?.setBackgroundDrawable(style.shape(surfaceFill, outline = style.studio, radius = 22))
         val review = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
         val done = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         style.button(review, outline = true)

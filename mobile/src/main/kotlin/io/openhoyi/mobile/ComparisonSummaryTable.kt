@@ -61,10 +61,18 @@ internal class ComparisonSummaryTable(private val activity: ThemedActivity, priv
             }
         }
         visual?.palette?.let { style ->
+            if (style.studio) {
+                background = style.shape(style.surface, outline = true, radius = 16)
+                clipToOutline = true
+            }
             for (i in 0 until childCount) {
                 val line = getChildAt(i) as? LinearLayout ?: continue
                 for (j in 0 until line.childCount) {
                     val cell = line.getChildAt(j)
+                    if (style.studio && cell is TextView) {
+                        cell.setPadding(dp(12), dp(8), dp(12), dp(8))
+                        cell.fontFeatureSettings = "tnum"
+                    }
                     cell.background = if (cell.tag != "full-text-details") style.shape(style.surface, false, 0) else
                         android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected),
                             android.graphics.drawable.StateListDrawable().apply {

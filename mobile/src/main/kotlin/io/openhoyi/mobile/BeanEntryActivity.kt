@@ -48,9 +48,15 @@ class BeanEntryActivity : ThemedActivity() {
         val modeRow = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL
             isBaselineAligned = false
-            background = style.visual.shape(style.visual.surface, true, 8)
+            if (style.visual.studio) {
+                val pad = style.dp(3)
+                setPadding(pad, pad, pad, pad)
+                background = style.visual.shape(style.visual.page, true, 999)
+            } else {
+                background = style.visual.shape(style.visual.surface, true, 8)
+            }
             sections.modeHost.addView(this, android.widget.LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = HoyiUi.dp(this@BeanEntryActivity, 8)
+                bottomMargin = HoyiUi.dp(this@BeanEntryActivity, if (style.visual.studio) 12 else 8)
             })
         }
         val selector = Spinner(this).apply {

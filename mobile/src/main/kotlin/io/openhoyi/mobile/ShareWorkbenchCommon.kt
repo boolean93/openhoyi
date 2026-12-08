@@ -529,6 +529,20 @@ internal object ShareWorkbenchControls {
     }
 
     fun bindStyleSelected(view: LinearLayout, style: TaskProductVisualStyle, selected: Boolean) {
+        if (style.studio) {
+            val border = if (selected) style.accent else style.border
+            val bg = GradientDrawable().apply {
+                setColor(style.surface)
+                cornerRadius = style.dp(14).toFloat()
+                setStroke(style.dp(if (selected) 2 else 1).coerceAtLeast(1), border)
+            }
+            view.background = RippleDrawable(ColorStateList.valueOf(style.selected), bg, style.shape(Color.WHITE, radius = 14))
+            val text = view.getChildAt(1) as? TextView
+            text?.setTextColor(if (selected) style.ink else style.muted)
+            text?.typeface = TaskTypography.face(view.context, if (selected) 700 else 500)
+            view.isSelected = selected
+            return
+        }
         val fill = if (selected) style.selected else Color.TRANSPARENT
         val border = if (selected) style.primary else style.border
         val bg = GradientDrawable().apply {
@@ -579,6 +593,30 @@ internal object ShareWorkbenchControls {
     }
 
     fun bindChipSelected(chip: LinearLayout, style: TaskProductVisualStyle, selected: Boolean) {
+        if (style.studio) {
+            val hasDot = chip.childCount > 1
+            val fill = when {
+                selected && !hasDot -> style.accent
+                else -> style.surface
+            }
+            val border = if (selected) style.accent else style.border
+            val strokePx = style.dp(if (selected && hasDot) 2 else 1).coerceAtLeast(1)
+            val bg = GradientDrawable().apply {
+                setColor(fill)
+                cornerRadius = style.dp(999).toFloat()
+                if (!selected || hasDot) setStroke(strokePx, border)
+            }
+            chip.background = RippleDrawable(ColorStateList.valueOf(style.selected), bg, style.shape(Color.WHITE, radius = 999))
+            val label = chip.getChildAt(chip.childCount - 1) as? TextView
+            label?.setTextColor(when {
+                selected && !hasDot -> style.onAccent
+                selected -> style.ink
+                else -> style.muted
+            })
+            label?.typeface = TaskTypography.face(chip.context, if (selected) 700 else 500)
+            chip.isSelected = selected
+            return
+        }
         val fill = if (selected) style.selected else Color.TRANSPARENT
         val border = if (selected) style.primary else style.border
         val bg = GradientDrawable().apply {
@@ -604,11 +642,17 @@ internal object ShareWorkbenchControls {
             visibility = View.GONE
         }
         buildChildren(content)
-        val toggle = style.button(Button(context), primary = false, outline = false).apply {
+        val toggle = style.button(Button(context), primary = false, outline = style.studio).apply {
             tag = "$tagPrefix/more-toggle"
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setPadding(style.dp(4), style.dp(8), style.dp(4), style.dp(8))
-            setTextColor(style.muted)
+            if (style.studio) {
+                setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
+                background = style.shape(style.surface, outline = true, radius = 14)
+                setTextColor(style.ink)
+            } else {
+                setPadding(style.dp(4), style.dp(8), style.dp(4), style.dp(8))
+                setTextColor(style.muted)
+            }
             val collapsedLabel = "${context.getString(R.string.share_workbench_more_toggle)} ▾"
             val expandedLabel = "${context.getString(R.string.share_workbench_more_toggle)} ▴"
             text = collapsedLabel

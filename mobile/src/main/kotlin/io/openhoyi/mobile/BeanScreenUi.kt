@@ -287,8 +287,9 @@ internal fun ThemedActivity.beanChoiceAdapter(labels: List<String>, selectedLabe
                 maxLines = if (selected) selectedMaxLines else Int.MAX_VALUE
                 ellipsize = if (selected && selectedMaxLines != Int.MAX_VALUE) android.text.TextUtils.TruncateAt.END else null
                 minHeight = HoyiUi.dp(this@beanChoiceAdapter, 48)
-                setTextColor(getColor(R.color.mobile_text))
-                setBackgroundColor(getColor(R.color.mobile_surface))
+                val studioStyle = if (this@beanChoiceAdapter.isStudioStyle()) TaskProductVisualStyle(this@beanChoiceAdapter) else null
+                setTextColor(studioStyle?.ink ?: getColor(R.color.mobile_text))
+                setBackgroundColor(studioStyle?.surface ?: getColor(R.color.mobile_surface))
                 contentDescription = text
                 if (selected) tag = "full-text-details"
                 layoutParams = layoutParams?.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }

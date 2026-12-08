@@ -11,12 +11,15 @@ internal fun ThemedActivity.beanRemainingRatio(parent: LinearLayout, balanceMg: 
     parent.addView(line, LinearLayout.LayoutParams(-1, -2))
     if (ratio != null) line.addView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 1000
-        fun track(color: Int) = android.graphics.drawable.GradientDrawable().apply {
-            setColor(this@beanRemainingRatio.appColor(color)); cornerRadius = HoyiUi.dp(this@beanRemainingRatio, 4).toFloat()
+        val studioStyle = if (this@beanRemainingRatio.isStudioStyle()) TaskProductVisualStyle(this@beanRemainingRatio) else null
+        fun trackColor(color: Int) = android.graphics.drawable.GradientDrawable().apply {
+            setColor(color); cornerRadius = HoyiUi.dp(this@beanRemainingRatio, 4).toFloat()
         }
+        val bgColor = studioStyle?.border ?: this@beanRemainingRatio.appColor(R.color.mobile_border)
+        val fgColor = studioStyle?.accent ?: this@beanRemainingRatio.appColor(R.color.mobile_accent)
         progressDrawable = android.graphics.drawable.LayerDrawable(arrayOf(
-            track(R.color.mobile_border),
-            android.graphics.drawable.ScaleDrawable(track(R.color.mobile_accent), Gravity.START, 1f, -1f)
+            trackColor(bgColor),
+            android.graphics.drawable.ScaleDrawable(trackColor(fgColor), Gravity.START, 1f, -1f)
         )).apply { setId(0, android.R.id.background); setId(1, android.R.id.progress) }
         progress = (ratio.coerceIn(0.0, 1.0) * max).toInt()
         setPadding(0, 0, 0, 0)

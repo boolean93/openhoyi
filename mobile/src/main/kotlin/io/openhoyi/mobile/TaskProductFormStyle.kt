@@ -28,11 +28,11 @@ internal class TaskProductFormStyle(val activity: ThemedActivity) {
         setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
         backgroundTintList = null
         background = StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), visual.shape(visual.disabled, !visual.studio, if (visual.studio) 14 else 10))
+            addState(intArrayOf(-android.R.attr.state_enabled), visual.shape(visual.disabled, true, if (visual.studio) 12 else 10))
             addState(intArrayOf(android.R.attr.state_focused), android.graphics.drawable.GradientDrawable().apply {
-                setColor(visual.surface); cornerRadius = dp(if (visual.studio) 14 else 10).toFloat(); setStroke(dp(1), visual.accent)
+                setColor(visual.surface); cornerRadius = dp(if (visual.studio) 12 else 10).toFloat(); setStroke(dp(1).coerceAtLeast(1), visual.accent)
             })
-            addState(intArrayOf(), visual.shape(visual.surface, !visual.studio, if (visual.studio) 14 else 10))
+            addState(intArrayOf(), visual.shape(if (visual.studio) visual.page else visual.surface, true, if (visual.studio) 12 else 10))
         }
     }
     fun label(view: TextView, belowGap: Boolean = true) = visual.apply(view, TaskProductVisualStyle.auxiliary, true).apply {
@@ -73,7 +73,7 @@ internal class TaskProductFormStyle(val activity: ThemedActivity) {
             // Spinner measures that LP literally; two natural lines need WRAP_CONTENT.
             layoutParams = (layoutParams ?: android.view.ViewGroup.LayoutParams(-1, -2)).apply { height = -2 }
             setPadding(dp(12), dp(8), dp(12), dp(8))
-            setBackgroundColor(visual.surface); contentDescription = text
+            setBackgroundColor(if (visual.studio && selected) Color.TRANSPARENT else visual.surface); contentDescription = text
             if (selected) tag = "full-text-details"
         }
         override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = present(super.getView(position, convertView, parent), true)
@@ -106,6 +106,15 @@ internal class TaskProductFormStyle(val activity: ThemedActivity) {
     }
     fun selected(button: android.widget.Button, selected: Boolean) {
         visual.button(button)
+        if (visual.studio) {
+            button.setTextColor(if (!button.isEnabled) visual.onDisabled else if (selected) visual.onAccent else visual.muted)
+            val fill = if (selected) visual.accent else Color.TRANSPARENT
+            button.background = RippleDrawable(ColorStateList.valueOf(visual.selected), StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), visual.shape(fill, true, 999))
+                addState(intArrayOf(), visual.shape(fill, false, 999))
+            }, visual.shape(Color.WHITE, radius = 999))
+            return
+        }
         button.setTextColor(if (!button.isEnabled) visual.onDisabled else if (selected) visual.accent else visual.muted)
         val fill = if (selected) visual.selected else Color.TRANSPARENT
         button.background = RippleDrawable(ColorStateList.valueOf(visual.selected), StateListDrawable().apply {

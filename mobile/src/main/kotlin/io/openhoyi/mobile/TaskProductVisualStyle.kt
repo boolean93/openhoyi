@@ -121,7 +121,7 @@ internal class TaskProductVisualStyle(val context: Context) {
             studio && outline -> surface
             else -> Color.TRANSPARENT
         }
-        val idleBorder = outline && !studio
+        val idleBorder = outline
         background = StateListDrawable().apply {
             addState(intArrayOf(-android.R.attr.state_enabled), shape(disabled, radius = radius))
             addState(intArrayOf(android.R.attr.state_focused),

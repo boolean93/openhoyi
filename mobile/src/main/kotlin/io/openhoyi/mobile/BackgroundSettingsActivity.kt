@@ -178,7 +178,20 @@ class BackgroundSettingsActivity : ThemedActivity() {
         val scroll = ScrollView(this).apply {
             id = R.id.page_background_editor_scroll
             tag = "product/background/scroll"
-            addView(body)
+            if (style.studio) {
+                isFillViewport = true
+                val container = object : android.widget.FrameLayout(this@BackgroundSettingsActivity) {
+                    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                        val actual = View.MeasureSpec.getSize(widthMeasureSpec)
+                        (getChildAt(0).layoutParams as LayoutParams).width = minOf(actual, style.dp(680))
+                        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                    }
+                }
+                container.addView(body, android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL))
+                addView(container)
+            } else {
+                addView(body)
+            }
         }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         style.add(body, style.text(getString(R.string.background_title), TaskProductVisualStyle.title).apply {
@@ -187,13 +200,18 @@ class BackgroundSettingsActivity : ThemedActivity() {
         style.add(body, style.text(getString(R.string.background_hint), TaskProductVisualStyle.auxiliary, secondary = true), 6)
 
         val sample = style.column("product/background/preview").apply {
-            setBackgroundColor(style.page)
+            if (style.studio) {
+                background = style.shape(style.page, outline = true, radius = 16)
+                clipToOutline = true
+            } else {
+                setBackgroundColor(style.page)
+            }
             setPadding(style.dp(20), style.dp(16), style.dp(20), style.dp(16))
             minimumHeight = style.dp(162)
             gravity = Gravity.CENTER_VERTICAL
         }
         val sampleCard = style.column("product/background/preview/card").apply {
-            background = style.shape(style.surface, outline = true)
+            background = style.shape(style.surface, outline = true, radius = if (style.studio) 14 else 12)
             setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
             protectBackdropContent()
         }
@@ -202,6 +220,12 @@ class BackgroundSettingsActivity : ThemedActivity() {
         style.add(sample, sampleCard)
         style.add(body, sample, 12)
         val backdrop = PageBackdropBinding(sample, style.page, HoyiUi.dark(this), preview = editor::currentPreview)
+
+        val controlsHost = if (style.studio) style.column().apply {
+            background = style.shape(style.surface, outline = true, radius = 16)
+            setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(16))
+            style.add(body, this, 12)
+        } else body
 
         val choices = RadioGroup(this).apply {
             orientation = RadioGroup.VERTICAL
@@ -221,6 +245,12 @@ class BackgroundSettingsActivity : ThemedActivity() {
                 tag = "product/background/choice/${option.key}"
                 text = getString(option.label)
                 style.apply(this, TaskProductVisualStyle.body)
+                if (style.studio) {
+                    buttonTintList = android.content.res.ColorStateList(
+                        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                        intArrayOf(style.accent, style.muted),
+                    )
+                }
                 minHeight = style.dp(48)
                 minimumHeight = minHeight
                 setPaddingRelative(style.dp(4), style.dp(4), style.dp(8), style.dp(4))
@@ -231,20 +261,25 @@ class BackgroundSettingsActivity : ThemedActivity() {
         choices.setOnCheckedChangeListener { _, id ->
             if (!rendering) options.firstOrNull { it.second.id == id }?.first?.choice()?.let(editor::choose)
         }
-        style.add(body, choices, 8)
-        val import = style.action(body, getString(R.string.background_choose_photo), "product/background/import", outline = true) {
+        style.add(controlsHost, choices, if (style.studio) 0 else 8)
+        val import = style.action(controlsHost, getString(R.string.background_choose_photo), "product/background/import", outline = true) {
             if (editor.beginPicker()) {
                 try { picker.launch("image/*") }
                 catch (_: android.content.ActivityNotFoundException) { editor.pickerFailedToLaunch() }
             }
         }
         val mask = style.text("", TaskProductVisualStyle.body, "product/background/mask/label")
-        style.add(body, mask, 12)
+        style.add(controlsHost, mask, 12)
         val slider = SeekBar(this).apply {
             tag = "product/background/mask"
             min = 100 - AppBackgroundConfig.MAX_STRENGTH
             max = 100 - AppBackgroundConfig.MIN_STRENGTH
             minimumHeight = style.dp(48)
+            if (style.studio) {
+                thumbTintList = android.content.res.ColorStateList.valueOf(style.accent)
+                progressTintList = android.content.res.ColorStateList.valueOf(style.accent)
+                progressBackgroundTintList = android.content.res.ColorStateList.valueOf(style.border)
+            }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                     if (fromUser && !rendering) editor.strength(100 - progress)
@@ -253,21 +288,29 @@ class BackgroundSettingsActivity : ThemedActivity() {
                 override fun onStopTrackingTouch(bar: SeekBar) = Unit
             })
         }
-        style.add(body, slider)
+        style.add(controlsHost, slider)
         val status = style.text("", TaskProductVisualStyle.auxiliary, "product/background/status").apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             visibility = View.GONE
         }
-        style.add(body, status, 4)
-        val reset = style.action(body, getString(R.string.background_restore), "product/background/restore") {
+        style.add(controlsHost, status, 4)
+        val reset = style.action(controlsHost, getString(R.string.background_restore), "product/background/restore") {
             editor.choose(AppBackground.Solid)
         }
 
         val actions = style.column("product/background/actions").apply {
             setBackgroundColor(style.surface)
-            setPadding(style.dp(16), style.dp(4), style.dp(16), style.dp(8))
+            if (style.studio) {
+                addView(View(this@BackgroundSettingsActivity).apply {
+                    setBackgroundColor(style.border)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(-1, style.dp(1).coerceAtLeast(1)))
+                setPadding(style.dp(16), style.dp(10), style.dp(16), style.dp(12))
+            } else {
+                setPadding(style.dp(16), style.dp(4), style.dp(16), style.dp(8))
+            }
         }
-        val cancel = style.button(Button(this)).apply {
+        val cancel = style.button(Button(this), outline = style.studio).apply {
             text = getString(R.string.background_cancel); tag = "product/background/cancel"
             setOnClickListener { if (editor.cancel()) finish() }
         }
@@ -279,7 +322,19 @@ class BackgroundSettingsActivity : ThemedActivity() {
             addView(cancel, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
             addView(apply, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        style.add(actions, row)
+        if (style.studio) {
+            val footerFrame = object : android.widget.FrameLayout(this) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val actual = View.MeasureSpec.getSize(widthMeasureSpec)
+                    (getChildAt(0).layoutParams as LayoutParams).width = minOf(actual, style.dp(648))
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }
+            footerFrame.addView(row, android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL))
+            style.add(actions, footerFrame)
+        } else {
+            style.add(actions, row)
+        }
         style.add(root, actions)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (editor.cancel()) finish() }
