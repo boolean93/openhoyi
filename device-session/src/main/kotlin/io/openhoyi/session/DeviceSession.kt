@@ -1146,11 +1146,19 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         return first.firstDaySundayIndex==0 && first.days == plan.days.take(4).map(WeeklySleepDay::time) &&
             plan.days.indices.all { ((bits and (0x80 shr it)) != 0) == plan.days[it].enabled }
     }
-    private fun canContinueSleepWrite(write:SleepWrite):Boolean = canControlFromIdle() &&
-        SettingsFreshness.isFresh(write.baselineAt,clock()) &&
-        (firstSleepMatches(write.expected) || firstSleepMatches(write.target)) &&
-        sleepSecond?.firstDaySundayIndex==4 &&
-        sleepSecond?.days == write.expected.days.drop(4).map(WeeklySleepDay::time)
+    private fun afterFirstSleepPacket(write:SleepWrite):WeeklySleepSchedule = WeeklySleepSchedule(
+        listOf(write.expected.days[0]) + write.target.days.subList(1,5) + write.expected.days.subList(5,7)
+    )
+    private fun canContinueSleepWrite(write:SleepWrite):Boolean {
+        if(!canControlFromIdle() || !SettingsFreshness.isFresh(write.baselineAt,clock()))return false
+        val second=sleepSecond?.takeIf { it.firstDaySundayIndex==4 } ?: return false
+        val afterFirst=afterFirstSleepPacket(write)
+        val secondIsExpected=second.days == write.expected.days.drop(4).map(WeeklySleepDay::time)
+        val secondIsAfterFirst=second.days == afterFirst.days.drop(4).map(WeeklySleepDay::time)
+        return (firstSleepMatches(write.expected) && secondIsExpected) ||
+            (firstSleepMatches(afterFirst) && (secondIsExpected || secondIsAfterFirst)) ||
+            (firstSleepMatches(write.target) && secondIsExpected)
+    }
     fun writeSleepSchedule(schedule:WeeklySleepSchedule,expected:WeeklySleepSchedule,callback:(OperationResult)->Unit)=
         writeSleepSchedule(schedule,expected,{true},callback)
     fun writeSleepSchedule(schedule:WeeklySleepSchedule,expected:WeeklySleepSchedule,beforeDispatch:()->Boolean,callback:(OperationResult)->Unit) {
@@ -1180,9 +1188,11 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             outcome(0,OperationResult.Failed("no eligible weekly sleep readback refresh"));return
         }
         readback.automaticStarted=true
+        // Firmware 0x01 resets S+0x2AE=0 and emits 0x83 0x40 then 0x83 0x80 on two 1Hz idle ticks (~1.8-2.0s total).
+        // Space the second bounded 0x01 at +3500ms (+3150ms after attempt 1) so it never resets S+0x2AE before 0x83 0x80.
         sleepScheduleRefreshTask=SleepScheduleRefreshTask(
             manual=false, deadline=readback.deadline,
-            due=listOf(readback.startedAt+350, readback.startedAt+1850),
+            due=listOf(readback.startedAt+350, readback.startedAt+3500),
             beforeDispatch=beforeDispatch, outcome=outcome)
     }
     val sleepScheduleRecoveryBusy:Boolean get()=sleepScheduleRefreshTask?.let {it.manual && clock()<it.deadline}==true
@@ -1210,7 +1220,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             sleepScheduleRefreshTask=null
             task.outcome(0,OperationResult.Unknown("weekly sleep readback refresh deadline"));return
         }
-        if(task.inFlight || task.next>=task.due.size || clock()<maxOf(task.due[task.next],task.lastDispatchAt?.plus(250) ?: 0) ||
+        if(task.inFlight || task.next>=task.due.size || clock()<maxOf(task.due[task.next],task.lastDispatchAt?.plus(3150) ?: 0) ||
             task.waitAfterIdle?.let {idleSerial<=it}==true)return
         if(!canControlFromIdle() || sleepWrite!=null) {
             task.waitAfterIdle=idleSerial;return

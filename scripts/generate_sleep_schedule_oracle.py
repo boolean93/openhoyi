@@ -20,6 +20,7 @@ def main() -> None:
                for name in ("setSleepArrTime", "ten2Hex")}
     harness = "(function(){return {" + ",".join(f"{name}: {body}" for name, body in methods.items()) + "};})()"
     cases = [
+        # Sunday-first schedules [Sun, Mon, Tue, Wed, Thu, Fri, Sat], matching WeeklySleepSchedule.
         ("all_enabled", [[1, 22, 15, 7, 30] for _ in range(7)]),
         ("all_disabled", [[0, 0, 0, 0, 0] for _ in range(7)]),
         ("distinct_days", [[i % 2, i + 1, i + 10, 12 + i, 40 + i] for i in range(7)]),
@@ -32,7 +33,9 @@ process.stdin.on('data',chunk=>input+=chunk).on('end',()=>{
   const rows=[];
   for(const [name,days] of cases){
     const writes=[];
-    const globalData={sleepArr:days.map(day=>({enable:day[0],time:day.slice(1)}))};
+    // Legacy globalData.sleepArr is Monday-first [Mon..Sat, Sun]; firmware 0x09 maps packet 1 to RAM[1..4] and packet 2 to RAM[5,6,0].
+    const mondayFirst=days.slice(1).concat([days[0]]);
+    const globalData={sleepArr:mondayFirst.map(day=>({enable:day[0],time:day.slice(1)}))};
     const legacy=vm.runInNewContext(harness,{e:()=>{},getApp:()=>({globalData})},{timeout:1000});
     legacy.BleWrite=(hex,size)=>writes.push([hex.toUpperCase(),size]);
     legacy.setSleepArrTime(1);
@@ -49,7 +52,7 @@ process.stdin.on('data',chunk=>input+=chunk).on('end',()=>{
                             text=True, capture_output=True, check=True, timeout=20)
     rows = json.loads(result.stdout)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text("# sleep-schedule-wire-v1\tsource-sha256=" + hashlib.sha256(bundle.read_bytes()).hexdigest() + "\n" +
+    output.write_text("# sleep-schedule-wire-v2\tsource-sha256=" + hashlib.sha256(bundle.read_bytes()).hexdigest() + "\n" +
                       "\n".join("\t".join(row) for row in rows) + "\n", encoding="utf-8")
     print(f"generated {len(rows)} legacy schedules: {output}")
 
