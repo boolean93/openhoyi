@@ -109,7 +109,7 @@ internal class SettingsVisualStyle(val context:Context) {
             addState(intArrayOf(android.R.attr.state_focused),android.graphics.drawable.GradientDrawable().apply {
                 setColor(palette.surface);cornerRadius=palette.dp(12).toFloat();setStroke(palette.dp(1),palette.accent)
             })
-            addState(intArrayOf(),palette.shape(palette.surface,true))
+            addState(intArrayOf(),palette.shape(if (palette.studio) palette.page else palette.surface,true))
         }
         view.setHintTextColor(palette.muted)
     }
@@ -130,7 +130,7 @@ internal class SettingsVisualStyle(val context:Context) {
     }
     fun dialog(dialog:AlertDialog,body:SettingsDialogViewport?=null) {
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        dialog.window?.setBackgroundDrawable(palette.shape(palette.surface))
+        dialog.window?.setBackgroundDrawable(palette.shape(palette.surface, outline = palette.studio, radius = if (palette.studio) 20 else 12))
         val titleId=context.resources.getIdentifier("alertTitle","id","android")
         dialog.findViewById<TextView>(titleId)?.let {palette.apply(it,TaskProductVisualStyle.section)}
         dialog.findViewById<TextView>(android.R.id.message)?.let {palette.apply(it,TaskProductVisualStyle.body)}

@@ -84,7 +84,7 @@ internal class CoffeeConnectionWizardDialog(
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 setColor(style.surface)
-                cornerRadius = style.dp(16).toFloat()
+                cornerRadius = style.dp(if (style.studio) 20 else 16).toFloat()
             }
             setPadding(style.dp(20), style.dp(18), style.dp(20), style.dp(18))
         }
@@ -488,22 +488,23 @@ internal class CoffeeConnectionWizardDialog(
             CoffeeConnectionGuidance.WizardStep.CONNECT_FAILED -> 2
             CoffeeConnectionGuidance.WizardStep.CONNECTED -> 3
         }
+        val stepRadius = if (style.studio) 999 else 10
         listOf(stepPrepareBadge, stepScanBadge, stepPasswordBadge).forEachIndexed { index, badge ->
             when {
                 index < activeIndex -> {
-                    badge.background = style.shape(style.selected, outline = false, radius = 10)
+                    badge.background = style.shape(style.selected, outline = false, radius = stepRadius)
                     badge.setTextColor(style.accent)
                 }
                 index == activeIndex -> {
                     badge.background = GradientDrawable().apply {
                         setColor(style.selected)
-                        cornerRadius = style.dp(10).toFloat()
+                        cornerRadius = style.dp(stepRadius).toFloat()
                         setStroke(style.dp(1), style.accent)
                     }
                     badge.setTextColor(style.ink)
                 }
                 else -> {
-                    badge.background = style.shape(style.page, outline = true, radius = 10)
+                    badge.background = style.shape(style.page, outline = true, radius = stepRadius)
                     badge.setTextColor(style.muted)
                 }
             }

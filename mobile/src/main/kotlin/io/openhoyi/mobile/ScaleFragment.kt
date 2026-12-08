@@ -317,6 +317,10 @@ class ScaleFragment : Fragment() {
     private fun toolLink(parent:LinearLayout, value:String, centered:Boolean=false, action:()->Unit):Button =
         HoyiUi.button(requireActivity() as MainActivity,parent,value,action=action).apply {
             gravity=if(centered)android.view.Gravity.CENTER else android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+            if ((requireActivity() as MainActivity).isStudioStyle()) {
+                asTaskTextAction()
+                return@apply
+            }
             setTextColor(android.content.res.ColorStateList(
                 arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),
                 intArrayOf(getColor(R.color.mobile_muted),appColor(R.color.mobile_accent))))

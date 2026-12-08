@@ -142,6 +142,10 @@ class BrewReviewActivity : ThemedActivity() {
         outcome.addView(style.visual.text(journalStatus(observation.status), TaskProductVisualStyle.auxiliary.copy(weight = 500),
             "product/form/review/observed-status").apply {
             setTextColor(if (observation.status == "UNKNOWN") getColor(R.color.mobile_danger) else style.visual.accent)
+            if (style.visual.studio) {
+                background = style.visual.shape(style.visual.surface, outline = true, radius = 999)
+                setPadding(style.dp(10), style.dp(3), style.dp(10), style.dp(3))
+            }
         })
         val back = header.getChildAt(0)
         val tools = (2 until header.childCount).map(header::getChildAt)
@@ -164,6 +168,10 @@ class BrewReviewActivity : ThemedActivity() {
             beanLabel.labelFor=this.id
             adapter = style.choiceAdapter(listOf(getString(R.string.journal_no_bean)) + beans.map { it.name })
             minimumHeight = HoyiUi.dp(this@BrewReviewActivity, 52)
+            if (style.visual.studio) {
+                val base = style.visual.shape(style.visual.page, outline = true, radius = 12)
+                background = background?.let { android.graphics.drawable.LayerDrawable(arrayOf(base, it)) } ?: base
+            }
             contentDescription = getString(R.string.journal_bean)
             card.addView(this)
         }
@@ -191,7 +199,11 @@ class BrewReviewActivity : ThemedActivity() {
         val grind = field("grind", R.string.journal_grind, entry.notes.grind)
         HoyiUi.button(this, sections.panels[1], getString(R.string.journal_detail)) {
             beanDetails(journalCurve(entry.observation.curveId), journalObservationText(entry.observation))
-        }.apply { style.visual.button(this); HomeVisualIcon.buttonIcon(this, "history") }
+        }.apply {
+            style.visual.button(this, outline = style.visual.studio)
+            HomeVisualIcon.buttonIcon(this, "history")
+            if (style.visual.studio) (layoutParams as? LinearLayout.LayoutParams)?.topMargin = style.dp(12)
+        }
         val expectation = field("expectation", R.string.journal_expectation, entry.notes.curveExpectation)
         val taste = field("taste", R.string.journal_taste, entry.notes.taste)
         val next = field("next", R.string.journal_next, entry.notes.nextAdjustment)

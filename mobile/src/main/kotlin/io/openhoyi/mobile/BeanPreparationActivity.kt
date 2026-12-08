@@ -59,7 +59,13 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         workspace.secondaryBody.setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
         workspace.primaryBody.tag = "product/preparation/choices-pane"
         workspace.secondaryBody.tag = "product/preparation/support-pane"
-        workspace.foreground = object : android.graphics.drawable.Drawable() {
+        if (style.studio) {
+            listOf(workspace.primaryBody, workspace.secondaryBody).forEach { pane ->
+                pane.background = style.shape(style.surface, outline = true, radius = 16)
+                pane.keepOwnBackdropTreatment()
+            }
+        }
+        workspace.foreground = if (style.studio) null else object : android.graphics.drawable.Drawable() {
             private val paint = android.graphics.Paint().apply { color = style.border; strokeWidth = resources.displayMetrics.density }
             override fun draw(canvas: android.graphics.Canvas) {
                 canvas.drawLine(0f, paint.strokeWidth / 2f, bounds.right.toFloat(), paint.strokeWidth / 2f, paint)

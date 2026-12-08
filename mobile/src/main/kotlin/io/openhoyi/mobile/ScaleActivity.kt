@@ -46,7 +46,7 @@ abstract class ScaleOwnerActivity: ThemedActivity() {
     protected fun scaleBody(title:Int,subtitle:Int,scrollable:Boolean=false,visual:ScaleVisualStyle?=null):LinearLayout {
         if (visual != null) return visual.page(this, title, subtitle)
         val root=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL;setBackgroundColor(getColor(R.color.mobile_background))
+            orientation=LinearLayout.VERTICAL;setBackgroundColor(if (isStudioStyle()) TaskProductVisualStyle(context).page else getColor(R.color.mobile_background))
             setOnApplyWindowInsetsListener {view,insets->
                 val area=if(Build.VERSION.SDK_INT>=30) {
                     val x=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
@@ -299,6 +299,10 @@ class ScaleActivity:ScaleOwnerActivity() {
     private fun toolLink(parent:LinearLayout, value:String, centered:Boolean=false, action:()->Unit):Button =
         HoyiUi.button(this,parent,value,action=action).apply {
             gravity=if(centered)android.view.Gravity.CENTER else android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+            if (isStudioStyle()) {
+                asTaskTextAction()
+                return@apply
+            }
             setTextColor(android.content.res.ColorStateList(
                 arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),
                 intArrayOf(getColor(R.color.mobile_muted),appColor(R.color.mobile_accent))))
