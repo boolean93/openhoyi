@@ -69,8 +69,7 @@ internal object PreheatToast {
             root.getLocationOnScreen(rootPosition); navigation.getLocationOnScreen(navigationPosition)
             root.height - (navigationPosition[1] - rootPosition[1]) + dp(8)
         } else {
-            @Suppress("DEPRECATION")
-            val systemBottom = root.rootWindowInsets?.systemWindowInsetBottom ?: 0
+            val systemBottom = root.rootWindowInsets?.let(EdgeToEdgeWindow::extractSystemBarInsets)?.bottom ?: 0
             systemBottom + dp(16)
         }
         root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {

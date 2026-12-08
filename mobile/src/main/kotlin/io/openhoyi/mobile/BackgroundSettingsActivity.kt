@@ -172,8 +172,6 @@ class BackgroundSettingsActivity : ThemedActivity() {
                 insets
             }
         }
-        window.statusBarColor = style.page
-        window.navigationBarColor = style.surface
         val body = style.column("product/background/body").apply {
             setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(12))
         }

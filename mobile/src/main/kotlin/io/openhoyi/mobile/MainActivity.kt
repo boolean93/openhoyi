@@ -607,22 +607,18 @@ class MainActivity : ThemedActivity() {
         scaleSettingsReturn = savedInstanceState?.getBoolean("settingsScaleReturn") ?: false
         settingsOrigin=savedInstanceState?.getString("settingsOrigin")?.let { runCatching {TaskDestination.valueOf(it)}.getOrNull() }
         val style = TaskProductVisualStyle(this)
+        frame = TaskPageFrame.host(this, style, { destination }, ::select)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(style.page)
-            setOnApplyWindowInsetsListener { view, insets ->
-                if (android.os.Build.VERSION.SDK_INT >= 30) {
-                    val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                } else {
-                    @Suppress("DEPRECATION")
-                    view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                        insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-                }
+            setOnApplyWindowInsetsListener { _, insets ->
+                frame.setSystemBarInsets(
+                    EdgeToEdgeWindow.extractSystemBarInsets(insets),
+                    EdgeToEdgeWindow.extractImeBottom(insets),
+                )
                 insets
             }
         }
-        frame = TaskPageFrame.host(this, style, { destination }, ::select)
         shellStatus = TaskShellStatusView(this, ::sleepNow, ::openScale, ::reconnectScale, ::disconnectScale, ::reconnectCoffee, ::reconnectAfterSleep)
         frame.installShellStatus(shellStatus)
         root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -1062,6 +1058,7 @@ class MainActivity : ThemedActivity() {
         }
         transaction.setPrimaryNavigationFragment(selected)
         transaction.commitNow()
+        frame.applyCurrentInsets()
         frame.navigation.setNavigationLocked(extractionNavigationLocked && extractionVisible)
         frame.navigation.refreshSelection()
     }

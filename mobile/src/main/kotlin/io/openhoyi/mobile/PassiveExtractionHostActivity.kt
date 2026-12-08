@@ -67,7 +67,16 @@ class PassiveExtractionHostActivity : ThemedActivity() {
         }
         containerId=savedInstanceState?.getInt("container",View.NO_ID)?.takeIf {it!=View.NO_ID} ?: View.generateViewId()
         val style=TaskProductVisualStyle(this)
-        val root=android.widget.LinearLayout(this).apply { orientation=android.widget.LinearLayout.VERTICAL }
+        val root=android.widget.LinearLayout(this).apply {
+            orientation=android.widget.LinearLayout.VERTICAL
+            setBackgroundColor(style.page)
+            installPageBackdrop(this, style.page)
+            setOnApplyWindowInsetsListener { view, insets ->
+                val bars = EdgeToEdgeWindow.extractSystemBarInsets(insets)
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+        }
         dismissButton = HoyiUi.button(this,root,getString(android.R.string.cancel)) {
             if (!navigationLocked) finish()
         }
