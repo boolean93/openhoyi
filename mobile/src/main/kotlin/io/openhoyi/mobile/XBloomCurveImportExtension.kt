@@ -23,8 +23,22 @@ import kotlin.math.roundToInt
  * from [CurveShareCodec] and the core curve store. Any upstream xBloom endpoint change
  * degrades cleanly inside this extension without affecting OpenHOYI native imports.
  */
+internal enum class XBloomRegion(
+    val recipeDetailEndpoint: String,
+    val shareReferer: String,
+) {
+    GLOBAL(
+        recipeDetailEndpoint = "https://client-api.xbloom.com/RecipeDetail.html",
+        shareReferer = "https://share-h5.xbloom.com/",
+    ),
+    CHINA(
+        recipeDetailEndpoint = "https://clientcn-api.xbloomcoffee.cn/RecipeDetail.html",
+        shareReferer = "https://share-h5.xbloomcoffee.cn/",
+    ),
+}
+
 internal sealed interface XBloomLinkTarget {
-    data class ShareId(val id: String) : XBloomLinkTarget
+    data class ShareId(val id: String, val region: XBloomRegion = XBloomRegion.GLOBAL) : XBloomLinkTarget
     data class CollectiveRecipeId(val communityRecipeId: Long) : XBloomLinkTarget
 }
 
@@ -74,7 +88,7 @@ internal object XBloomLinkParser {
     private const val MAX_SHARE_ID_LENGTH = 256
     private val URL_CANDIDATE_REGEX = Regex("""https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+""", RegexOption.IGNORE_CASE)
     private val COLLECTIVE_PATH_REGEX = Regex("""^/recipe/(\d+)/?$""")
-    private val XBLOOM_HOST_REGEX = Regex("""(^|\.)xbloom(coffee)?\.com$""", RegexOption.IGNORE_CASE)
+    private val XBLOOM_HOST_REGEX = Regex("""(^|\.)xbloom(coffee)?\.(com|cn)$""", RegexOption.IGNORE_CASE)
 
     fun parse(raw: String): XBloomLinkTarget? {
         val text = raw.trim()
@@ -106,7 +120,8 @@ internal object XBloomLinkParser {
                 ?.let { encoded -> runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrNull() }
                 ?.trim()
             if (!idParam.isNullOrEmpty() && idParam.length <= MAX_SHARE_ID_LENGTH) {
-                return XBloomLinkTarget.ShareId(idParam)
+                val region = if (host.endsWith(".cn")) XBloomRegion.CHINA else XBloomRegion.GLOBAL
+                return XBloomLinkTarget.ShareId(idParam, region)
             }
         }
 
@@ -134,9 +149,7 @@ internal object XBloomCurveImporter {
     private const val READ_TIMEOUT_MS = 8_000
     private const val MAX_RESPONSE_BYTES = 1024 * 1024
 
-    private const val RECIPE_DETAIL_ENDPOINT = "https://client-api.xbloom.com/RecipeDetail.html"
     private const val COLLECTIVE_DETAIL_ENDPOINT = "https://collective-api.xbloom.com/communityRecipe/recipe/detail"
-    private const val SHARE_REFERER = "https://share-h5.xbloom.com/"
     private const val PUBLIC_INTERFACE_VERSION = 19700101
     private const val PUBLIC_SKEY = "testskey"
 
@@ -197,15 +210,15 @@ internal object XBloomCurveImporter {
 
     fun importFromLink(rawInput: String, poster: HttpPoster = defaultPoster): XBloomImportedRecipe {
         val target = XBloomLinkParser.parse(rawInput) ?: throw XBloomImportError.InvalidLink()
-        val shareId = when (target) {
-            is XBloomLinkTarget.ShareId -> target.id
-            is XBloomLinkTarget.CollectiveRecipeId -> resolveCollectiveShareId(target.communityRecipeId, poster)
+        val shareTarget = when (target) {
+            is XBloomLinkTarget.ShareId -> target
+            is XBloomLinkTarget.CollectiveRecipeId -> resolveCollectiveShareTarget(target.communityRecipeId, poster)
         }
-        val rawDetail = fetchRecipeDetailJson(shareId, poster)
+        val rawDetail = fetchRecipeDetailJson(shareTarget, poster)
         return mapRecipeDetailJson(rawDetail)
     }
 
-    private fun resolveCollectiveShareId(communityRecipeId: Long, poster: HttpPoster): String {
+    private fun resolveCollectiveShareTarget(communityRecipeId: Long, poster: HttpPoster): XBloomLinkTarget.ShareId {
         val body = JSONObject()
             .put("id", communityRecipeId)
             .put("type", 1)
@@ -226,23 +239,22 @@ internal object XBloomCurveImporter {
         val data = root.optJSONObject("data")
             ?: throw XBloomImportError.MalformedPayload("Missing collective recipe data")
         val link = data.optString("shareRecipeLink").trim()
-        val resolved = XBloomLinkParser.parse(link) as? XBloomLinkTarget.ShareId
+        return XBloomLinkParser.parse(link) as? XBloomLinkTarget.ShareId
             ?: throw XBloomImportError.MalformedPayload("Collective recipe missing share link")
-        return resolved.id
     }
 
-    private fun fetchRecipeDetailJson(tableIdOfRsa: String, poster: HttpPoster): String {
+    private fun fetchRecipeDetailJson(target: XBloomLinkTarget.ShareId, poster: HttpPoster): String {
         val body = JSONObject()
-            .put("tableIdOfRSA", tableIdOfRsa)
+            .put("tableIdOfRSA", target.id)
             .put("interfaceVersion", PUBLIC_INTERFACE_VERSION)
             .put("skey", PUBLIC_SKEY)
             .toString()
         return poster.postJson(
-            url = RECIPE_DETAIL_ENDPOINT,
+            url = target.region.recipeDetailEndpoint,
             headers = mapOf(
                 "Content-Type" to "application/json",
                 "Accept" to "application/json, text/plain, */*",
-                "Referer" to SHARE_REFERER,
+                "Referer" to target.region.shareReferer,
             ),
             body = body,
         )

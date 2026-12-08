@@ -84,10 +84,16 @@ class XBloomCurveImportTest {
     @Test
     fun linkParserExtractsShareAndCollectiveLinksFromRawOrChatMessages() {
         val direct = XBloomLinkParser.parse("https://share-h5.xbloom.com/?id=yt6qpBQfZwsB0100lMbbkQ%3D%3D")
-        assertEquals(XBloomLinkTarget.ShareId("yt6qpBQfZwsB0100lMbbkQ=="), direct)
+        assertEquals(XBloomLinkTarget.ShareId("yt6qpBQfZwsB0100lMbbkQ==", XBloomRegion.GLOBAL), direct)
 
         val chat = XBloomLinkParser.parse("试试这个浅烘配方：https://share-h5.xbloom.com/?id=M5x%2FPZSbVGeaA2ho9fXXpg%3D%3D，味道不错！")
-        assertEquals(XBloomLinkTarget.ShareId("M5x/PZSbVGeaA2ho9fXXpg=="), chat)
+        assertEquals(XBloomLinkTarget.ShareId("M5x/PZSbVGeaA2ho9fXXpg==", XBloomRegion.GLOBAL), chat)
+
+        val cnDirect = XBloomLinkParser.parse("https://share-h5.xbloomcoffee.cn/?id=abc123%2B%2F%3D%3D")
+        assertEquals(XBloomLinkTarget.ShareId("abc123+/==", XBloomRegion.CHINA), cnDirect)
+
+        val cnChat = XBloomLinkParser.parse("国行配方分享：https://share-h5.xbloomcoffee.cn/?id=cnToken%3D%3D，推荐试冲")
+        assertEquals(XBloomLinkTarget.ShareId("cnToken==", XBloomRegion.CHINA), cnChat)
 
         val collective = XBloomLinkParser.parse("https://collective.xbloom.com/recipe/780826")
         assertEquals(XBloomLinkTarget.CollectiveRecipeId(780826L), collective)
@@ -95,6 +101,31 @@ class XBloomCurveImportTest {
         assertNull(XBloomLinkParser.parse("https://example.com/?id=abc"))
         assertNull(XBloomLinkParser.parse("openhoyi://curve#abc"))
         assertNull(XBloomLinkParser.parse("{\"schema\":1}"))
+    }
+
+    @Test
+    fun importerRoutesChinaLinksToChinaApiAndReferer() {
+        val requests = mutableListOf<Pair<String, Map<String, String>>>()
+        val poster = XBloomCurveImporter.HttpPoster { url, headers, _ ->
+            requests += url to headers
+            when {
+                url.contains("collective-api.xbloom.com") -> """
+                    {"code":200,"msg":"Operation Successful","data":{"communityRecipeId":999,"shareRecipeLink":"https://share-h5.xbloomcoffee.cn/?id=cnToken%3D%3D"}}
+                """.trimIndent()
+                else -> sampleLightRoastResponse
+            }
+        }
+        val direct = XBloomCurveImporter.importFromLink("https://share-h5.xbloomcoffee.cn/?id=cnToken%3D%3D", poster)
+        assertEquals("xBloom · Light Roast", direct.recipeName)
+        assertEquals(XBloomRegion.CHINA.recipeDetailEndpoint, requests[0].first)
+        assertEquals(XBloomRegion.CHINA.shareReferer, requests[0].second["Referer"])
+
+        requests.clear()
+        val viaCollective = XBloomCurveImporter.importFromLink("https://collective.xbloom.com/recipe/999", poster)
+        assertEquals("xBloom · Light Roast", viaCollective.recipeName)
+        assertEquals(2, requests.size)
+        assertEquals(XBloomRegion.CHINA.recipeDetailEndpoint, requests[1].first)
+        assertEquals(XBloomRegion.CHINA.shareReferer, requests[1].second["Referer"])
     }
 
     @Test
