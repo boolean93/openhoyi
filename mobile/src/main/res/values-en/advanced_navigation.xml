@@ -7,4 +7,8 @@
     <string name="studio_stage_completed">Done · %1$d/%1$d</string>
     <string name="studio_expand_plan">Expand</string>
     <string name="studio_collapse_plan">Collapse</string>
+    <string name="settings_nav_visibility_title">Navigation bar</string>
+    <string name="settings_nav_visibility_hint">Hide tabs to save space on phones; turn them back on here anytime.</string>
+    <string name="settings_nav_show_beans">Show Beans</string>
+    <string name="settings_nav_show_scale">Show Scale</string>
 </resources>

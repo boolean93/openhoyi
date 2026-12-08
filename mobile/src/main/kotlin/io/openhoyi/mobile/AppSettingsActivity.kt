@@ -19,6 +19,7 @@ class AppSettingsActivity : ThemedActivity() {
     internal lateinit var feedbackCard: BrewFeedbackPreferencesCard
         private set
     private var fontSizeCard: AppFontSizePreferencesCard? = null
+    private var navigationVisibilityCard: NavigationVisibilityPreferencesCard? = null
     private var diagnosticStorageCard: DiagnosticStorageCard? = null
     private lateinit var languageCard: AppLanguagePreferencesCard
     internal var appearanceCard: AppThemePreferencesCard? = null
@@ -52,6 +53,8 @@ class AppSettingsActivity : ThemedActivity() {
         settingsDivider(this, theme, visual)
         languageCard = AppLanguagePreferencesCard(this, theme, embedded = true, visual = visual) { invalidateExportResult();service?.refreshNotificationDisplay(); recreate() }
         fontSizeCard = AppFontSizePreferencesCard(this, theme, visual) { recreate() }
+        settingsDivider(this, theme, visual)
+        navigationVisibilityCard = NavigationVisibilityPreferencesCard(this, theme, visual)
         feedbackCard = BrewFeedbackPreferencesCard(this, body, visual)
         val info = settingsGroup(this, body, getString(R.string.application_info), visual)
         fun infoRow(label: Int, value: String, description: String = value, selectable: Boolean = false) {
@@ -118,7 +121,7 @@ class AppSettingsActivity : ThemedActivity() {
         exportStarted=false;invalidateExportResult()
         diagnosticStorageCard?.pause(); diagnosticStorageCard = null
         if (::feedbackCard.isInitialized) feedbackCard.stop()
-        if (::languageCard.isInitialized) languageCard.close(); fontSizeCard?.close(); appearanceCard?.close(); appearanceCard = null
+        if (::languageCard.isInitialized) languageCard.close(); fontSizeCard?.close(); appearanceCard?.close(); appearanceCard = null; navigationVisibilityCard?.close(); navigationVisibilityCard = null
         release()
         super.onDestroy()
     }
