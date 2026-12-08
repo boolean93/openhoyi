@@ -237,19 +237,26 @@ class CurveImportActivity : ThemedActivity() {
         formScroll = middle
         host.addView(middle, LinearLayout.LayoutParams(-1, -1))
         if (savedInstanceState?.containsKey("text") == true) restoreRawState(savedInstanceState, host)
-        else handleDeepLink(intent)
+        else handleIncomingIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleDeepLink(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleDeepLink(incoming: Intent?) {
-        if (incoming?.action != Intent.ACTION_VIEW) return
-        val raw = incoming.dataString?.trim().orEmpty()
+    private fun handleIncomingIntent(incoming: Intent?) {
+        val raw = when (incoming?.action) {
+            Intent.ACTION_VIEW -> incoming.dataString?.trim().orEmpty()
+            Intent.ACTION_SEND -> incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            else -> return
+        }
         if (raw.isEmpty()) return
+        if (raw.toByteArray(Charsets.UTF_8).size > CurveSequenceDocument.MAX_BYTES) {
+            error.setText(R.string.profiles_import_invalid)
+            return
+        }
         val attempt = runCatching { CurveShareCodec.decodeAnyImportInput(raw) }
         val decoded = attempt.getOrNull()
         if (decoded != null) {
@@ -261,6 +268,8 @@ class CurveImportActivity : ThemedActivity() {
             val err = attempt.exceptionOrNull()
             if (err is UnsupportedCurveShareVersionException) {
                 showUnsupportedVersionNotice(err)
+            } else if (XBloomLinkParser.parse(raw) != null) {
+                fetchAndPreviewXBloomLink(raw, finishOnSuccess = true)
             } else {
                 error.setText(R.string.profiles_import_invalid)
             }
@@ -288,7 +297,7 @@ class CurveImportActivity : ThemedActivity() {
         error.setText(R.string.profiles_import_invalid)
     }
 
-    private fun fetchAndPreviewXBloomLink(rawLink: String) {
+    private fun fetchAndPreviewXBloomLink(rawLink: String, finishOnSuccess: Boolean = false) {
         val token = ++activeXBloomRequestToken
         error.text = ""
         previewButton?.apply {
@@ -310,6 +319,7 @@ class CurveImportActivity : ThemedActivity() {
                             .putExtra(CurveImportPreviewActivity.DOCUMENT, imported.share.encodeAsJson())
                             .putExtra(CurveImportPreviewActivity.IMPORT_NOTICE, imported.formatImportNotice(this)),
                     )
+                    if (finishOnSuccess) finish()
                 }.onFailure { failure ->
                     if (failure is XBloomImportError) {
                         error.text = XBloomCurveImporter.formatErrorMessage(this, failure)

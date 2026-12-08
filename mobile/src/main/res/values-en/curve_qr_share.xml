@@ -36,6 +36,7 @@
     <string name="curve_import_paste_short">Paste Link / JSON</string>
     <string name="curve_import_open_file_short">Open File</string>
     <string name="curve_import_input_hint">Scan or pick a recipe card image, or paste an OpenHOYI share link, JSON, or xBloom share link.</string>
+    <string name="curve_import_share_target">Import Curve to OpenHOYI</string>
     <string name="curve_import_qr_not_found">No valid OpenHOYI curve QR code was found in that image.</string>
     <string name="curve_import_qr_unrecognized">This QR code is not a valid OpenHOYI curve share code.</string>
     <string name="curve_import_qr_reading">Reading QR code…</string>
