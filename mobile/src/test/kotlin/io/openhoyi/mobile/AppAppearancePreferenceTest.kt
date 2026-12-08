@@ -69,4 +69,20 @@ class AppAppearancePreferenceTest {
         // r = 18dp (36dp extraction header chip), 18dp icon => concentric start = 18 - 9 = 9dp
         assertEquals(9, StudioCapsuleGeometry.iconPaddingDp(heightDp = 36f, iconDp = 18f))
     }
+
+    @Test fun studioCompactLandscapeExcludesTabletsAndPortraitPhones() {
+        // Short phone landscape viewports (360dp, 390dp, 412dp, 520dp) activate compact Studio sizing.
+        assertEquals(true, StudioViewportPolicy.isCompactLandscape(portrait = false, screenHeightDp = 360))
+        assertEquals(true, StudioViewportPolicy.isCompactLandscape(portrait = false, screenHeightDp = 390))
+        assertEquals(true, StudioViewportPolicy.isCompactLandscape(portrait = false, screenHeightDp = 412))
+        assertEquals(true, StudioViewportPolicy.isCompactLandscape(portrait = false, screenHeightDp = 520))
+        // Tablet landscape (e.g. 600dp, 711dp Xiaomi Pad 5 Pro, 800dp) must never be affected.
+        assertEquals(false, StudioViewportPolicy.isCompactLandscape(portrait = false, screenHeightDp = 521))
+        assertEquals(false, StudioViewportPolicy.isCompactLandscape(portrait = false, screenHeightDp = 600))
+        assertEquals(false, StudioViewportPolicy.isCompactLandscape(portrait = false, screenHeightDp = 711))
+        assertEquals(false, StudioViewportPolicy.isCompactLandscape(portrait = false, screenHeightDp = 800))
+        // Portrait phones (even short ones) must never use landscape compaction.
+        assertEquals(false, StudioViewportPolicy.isCompactLandscape(portrait = true, screenHeightDp = 360))
+        assertEquals(false, StudioViewportPolicy.isCompactLandscape(portrait = true, screenHeightDp = 780))
+    }
 }

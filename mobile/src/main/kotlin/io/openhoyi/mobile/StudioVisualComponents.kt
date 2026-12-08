@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
@@ -18,6 +19,26 @@ import android.widget.TextView
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/**
+ * Compact landscape viewport rule for Studio mode: applies ONLY to short landscape windows
+ * such as phones (e.g. 800x360dp, 844x390dp). Tablets (screenHeightDp > 520), portrait phones,
+ * and Classic mode are never affected.
+ */
+internal object StudioViewportPolicy {
+    const val COMPACT_LANDSCAPE_MAX_HEIGHT_DP = 520
+
+    fun isCompactLandscape(portrait: Boolean, screenHeightDp: Int): Boolean =
+        !portrait && screenHeightDp in 1..COMPACT_LANDSCAPE_MAX_HEIGHT_DP
+}
+
+internal fun Context.isStudioCompactLandscape(): Boolean {
+    val cfg = resources.configuration
+    return isStudioStyle() && StudioViewportPolicy.isCompactLandscape(
+        portrait = cfg.orientation == Configuration.ORIENTATION_PORTRAIT,
+        screenHeightDp = cfg.screenHeightDp,
+    )
+}
 
 /**
  * Apple-grade capsule geometry rules for Studio full-pill controls:
@@ -543,14 +564,16 @@ internal class MorandiRecipeHeroView(context: Context, private val style: TaskPr
 
 /** xBloom-style 4-cell (or N-cell) centered matte hardware spec strip. */
 internal class StudioSpecStripView(context: Context, private val style: TaskProductVisualStyle) : LinearLayout(context) {
-    private val compact = resources.configuration.smallestScreenWidthDp < 600 &&
-        resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+    private val compact = (resources.configuration.smallestScreenWidthDp < 600 &&
+        resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) ||
+        context.isStudioCompactLandscape()
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         isBaselineAligned = false
         val hPad = style.dp(if (compact) 8 else 12)
-        setPadding(hPad, style.dp(12), hPad, style.dp(12))
+        val vPad = style.dp(if (context.isStudioCompactLandscape()) 8 else 12)
+        setPadding(hPad, vPad, hPad, vPad)
         background = style.shape(style.surface, outline = true, radius = 14)
         keepOwnBackdropTreatment()
     }
@@ -1059,19 +1082,33 @@ internal class StudioBoilerPanel(
     power: HoyiSwitch,
     decrease: View?,
     increase: View?,
+    private val compactLandscape: Boolean = false,
 ) : LinearLayout(context) {
     private val compactPhone = resources.configuration.smallestScreenWidthDp < 600 &&
         resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-    private val dotDisplay = StudioDotMatrixView(context, dotPitchSp = if (compactPhone) 5.0f else 5.6f, dotColor = style.ink, alignStart = true)
-    private val unitView = style.text("°C", TaskProductVisualStyle.auxiliary, secondary = true)
+    private val dotDisplay = StudioDotMatrixView(
+        context,
+        dotPitchSp = if (compactLandscape) 3.9f else if (compactPhone) 5.0f else 5.6f,
+        dotColor = style.ink,
+        alignStart = true,
+    )
+    private val unitView = style.text(
+        "°C",
+        if (compactLandscape) TaskProductVisualStyle.Type(12, 400, 16) else TaskProductVisualStyle.auxiliary,
+        secondary = true,
+    )
 
     init {
         orientation = VERTICAL
-        setPadding(style.dp(if (compactPhone) 14 else 18), style.dp(if (compactPhone) 12 else 16),
-            style.dp(if (compactPhone) 14 else 18), style.dp(if (compactPhone) 12 else 14))
+        setPadding(
+            style.dp(if (compactLandscape) 12 else if (compactPhone) 14 else 18),
+            style.dp(if (compactLandscape) 8 else if (compactPhone) 12 else 16),
+            style.dp(if (compactLandscape) 12 else if (compactPhone) 14 else 18),
+            style.dp(if (compactLandscape) 8 else if (compactPhone) 12 else 14),
+        )
         val panelBg = GradientDrawable().apply {
             setColor(style.surface)
-            cornerRadius = style.dp(18).toFloat()
+            cornerRadius = style.dp(if (compactLandscape) 14 else 18).toFloat()
             setStroke(style.dp(1).coerceAtLeast(1), style.border)
         }
         background = panelBg
@@ -1130,13 +1167,14 @@ internal class StudioBoilerPanel(
         }
         readoutRow.addView(dotDisplay, LayoutParams(-2, -2))
         readoutRow.addView(unitView, LayoutParams(-2, -2).apply { marginStart = readoutGap })
-        addView(readoutRow, LayoutParams(-1, -2).apply { topMargin = style.dp(12); bottomMargin = style.dp(12) })
+        val readoutMargin = style.dp(if (compactLandscape) 4 else 12)
+        addView(readoutRow, LayoutParams(-1, -2).apply { topMargin = readoutMargin; bottomMargin = readoutMargin })
 
         // Host the original pressure TextView invisibly so HomeFragment updates drive the split left/right bar!
         pressure.visibility = View.GONE
         addView(pressure, LayoutParams(0, 0))
-        val pressLabel = style.text("", TaskProductVisualStyle.Type(13, 400, 18), secondary = true)
-        val pressVal = style.text("—", TaskProductVisualStyle.Type(14, 700, 20)).apply {
+        val pressLabel = style.text("", TaskProductVisualStyle.Type(if (compactLandscape) 12 else 13, 400, if (compactLandscape) 16 else 18), secondary = true)
+        val pressVal = style.text("—", TaskProductVisualStyle.Type(if (compactLandscape) 13 else 14, 700, if (compactLandscape) 18 else 20)).apply {
             gravity = Gravity.END
             fontFeatureSettings = "tnum"
         }
@@ -1160,17 +1198,19 @@ internal class StudioBoilerPanel(
         val pressRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
         pressRow.addView(pressLabel, LayoutParams(0, -2, 1f))
         pressRow.addView(pressVal, LayoutParams(-2, -2))
-        addView(pressRow, LayoutParams(-1, -2).apply { bottomMargin = style.dp(12) })
+        addView(pressRow, LayoutParams(-1, -2).apply { bottomMargin = style.dp(if (compactLandscape) 6 else 12) })
 
         val stepper = style.row().apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(style.dp(4), style.dp(4), style.dp(4), style.dp(4))
+            val pad = style.dp(if (compactLandscape) 3 else 4)
+            setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
                 setColor(style.page)
-                cornerRadius = style.dp(12).toFloat()
+                cornerRadius = style.dp(if (compactLandscape) 10 else 12).toFloat()
             }
         }
-        val stepTouch = style.dp(48)
+        val stepWidth = style.dp(if (compactLandscape) 38 else 48)
+        val stepHeight = style.dp(if (compactLandscape) 40 else 48)
         val stepRipple = android.content.res.ColorStateList.valueOf(wallpaperTint(style.ink, 36))
         val stepInk = android.content.res.ColorStateList(
             arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
@@ -1178,30 +1218,38 @@ internal class StudioBoilerPanel(
         )
         val lightMode = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
         fun styleStep(btn: View) {
-            btn.minimumWidth = stepTouch
-            btn.minimumHeight = stepTouch
+            btn.minimumWidth = stepWidth
+            btn.minimumHeight = stepHeight
             val fill = GradientDrawable().apply {
                 setColor(style.surface)
-                cornerRadius = style.dp(9).toFloat()
+                cornerRadius = style.dp(if (compactLandscape) 8 else 9).toFloat()
                 if (lightMode) setStroke(style.dp(1).coerceAtLeast(1), style.border)
             }
             btn.background = android.graphics.drawable.RippleDrawable(stepRipple, fill, fill)
             if (btn is TextView) {
+                btn.minWidth = stepWidth
+                btn.minHeight = stepHeight
                 btn.gravity = Gravity.CENTER
                 btn.setTextColor(stepInk)
-                btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compactLandscape) 18f else 20f)
             }
         }
         decrease?.let {
             styleStep(it)
-            stepper.addView(it, LayoutParams(stepTouch, stepTouch))
+            stepper.addView(it, LayoutParams(stepWidth, stepHeight))
         }
         target.gravity = Gravity.CENTER
         target.setTextColor(style.ink)
+        if (compactLandscape) {
+            style.apply(target, TaskProductVisualStyle.Type(12, 500, 16))
+            target.setSingleLine(true)
+            target.ellipsize = TextUtils.TruncateAt.END
+            target.setPadding(style.dp(2), 0, style.dp(2), 0)
+        }
         stepper.addView(target, LayoutParams(0, -2, 1f))
         increase?.let {
             styleStep(it)
-            stepper.addView(it, LayoutParams(stepTouch, stepTouch))
+            stepper.addView(it, LayoutParams(stepWidth, stepHeight))
         }
         addView(stepper, LayoutParams(-1, -2))
     }

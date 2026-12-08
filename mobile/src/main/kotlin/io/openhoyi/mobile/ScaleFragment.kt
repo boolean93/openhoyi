@@ -77,12 +77,18 @@ class ScaleFragment : Fragment() {
             gravity = if (style.studio) android.view.Gravity.CENTER_HORIZONTAL or android.view.Gravity.BOTTOM
                 else android.view.Gravity.CENTER_HORIZONTAL or android.view.Gravity.TOP
         }
+        val compactStudioLandscape = host.isStudioCompactLandscape()
         weight=style.text(getString(R.string.scale_unavailable),if(resources.configuration.screenWidthDp>=840)visual.largeReading else visual.narrowReading,
             "product/scale/weight/number")
         if (style.studio) {
             weight.visibility = View.GONE
             quantity.addView(weight, LinearLayout.LayoutParams(0, 0))
-            val weightDots = StudioDotMatrixView(host, dotPitchSp = if (resources.configuration.screenWidthDp >= 840) 7.4f else 5.6f, dotColor = style.ink).apply {
+            val weightPitch = when {
+                compactStudioLandscape -> 4.6f
+                resources.configuration.screenWidthDp >= 840 -> 7.4f
+                else -> 5.6f
+            }
+            val weightDots = StudioDotMatrixView(host, dotPitchSp = weightPitch, dotColor = style.ink).apply {
                 mirrorText(weight)
             }
             quantity.addView(weightDots, LinearLayout.LayoutParams(-2, -2))
@@ -149,8 +155,9 @@ class ScaleFragment : Fragment() {
         style.add(secondary, supportGroups)
         val timerCard=style.column("product/scale/timer").apply {
             if (style.studio) {
-                setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
-                background = style.shape(style.surface, radius = 18)
+                val pad = style.dp(if (compactStudioLandscape) 10 else 16)
+                setPadding(pad, pad, pad, pad)
+                background = style.shape(style.surface, radius = if (compactStudioLandscape) 14 else 18)
                 keepOwnBackdropTreatment()
             }
         }
@@ -164,19 +171,19 @@ class ScaleFragment : Fragment() {
         if (style.studio) {
             timerValue.visibility = View.GONE
             timerReadout.addView(timerValue, LinearLayout.LayoutParams(0, 0))
-            val timerDots = StudioDotMatrixView(host, dotPitchSp = 4.6f, dotColor = style.ink, alignStart = true).apply {
+            val timerDots = StudioDotMatrixView(host, dotPitchSp = if (compactStudioLandscape) 3.6f else 4.6f, dotColor = style.ink, alignStart = true).apply {
                 mirrorText(timerValue)
             }
-            style.add(timerReadout, timerDots, 14)
+            style.add(timerReadout, timerDots, if (compactStudioLandscape) 8 else 14)
         } else {
             style.add(timerReadout,timerValue,16)
         }
-        style.add(timerReadout,style.text(getString(R.string.scale_timer_help),TaskProductVisualStyle.auxiliary,secondary=true),8)
+        style.add(timerReadout,style.text(getString(R.string.scale_timer_help),TaskProductVisualStyle.auxiliary,secondary=true), if (compactStudioLandscape) 4 else 8)
         // Keep the existing 16dp gap visible between the readout and these controls.
         val timerActions=style.row("product/scale/timer/actions").apply {
             if (!style.studio) protectRoundedBackdropContent(style.surface, style.dp(12))
         }
-        style.add(timerCard,timerActions,16)
+        style.add(timerCard,timerActions, if (compactStudioLandscape) 8 else 16)
         timerToggle=HoyiUi.button(host,timerActions,getString(R.string.scale_timer_start)) {
             if(timer.running)timer.pause(MobileMonotonicClock.elapsedRealtime())else timer.start(MobileMonotonicClock.elapsedRealtime());renderScale()
         }.apply {
@@ -191,8 +198,9 @@ class ScaleFragment : Fragment() {
         }
         val device=style.column("product/scale/device").apply {
             if (style.studio) {
-                setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
-                background = style.shape(style.surface, radius = 18)
+                val pad = style.dp(if (compactStudioLandscape) 10 else 16)
+                setPadding(pad, pad, pad, pad)
+                background = style.shape(style.surface, radius = if (compactStudioLandscape) 14 else 18)
                 keepOwnBackdropTreatment()
             } else {
                 protectRoundedBackdropContent(style.surface, style.dp(12), photoFill = photoTint)

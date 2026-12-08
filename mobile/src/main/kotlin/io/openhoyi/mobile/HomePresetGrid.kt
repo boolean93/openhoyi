@@ -348,7 +348,18 @@ internal class HomePresetGrid(
                 setPadding(dp(inner), dp(top), dp(inner), dp(bottom))
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             }
-            val label = style.text(title, TaskProductVisualStyle.Type(12, 500, 17), "$id/label").apply { setTextColor(labelInk) }
+            val compactStudioShort = style.studio && short
+            val label = style.text(
+                title,
+                if (compactStudioShort) TaskProductVisualStyle.Type(11, 500, 15) else TaskProductVisualStyle.Type(12, 500, 17),
+                "$id/label",
+            ).apply {
+                setTextColor(labelInk)
+                if (compactStudioShort) {
+                    setSingleLine(true)
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+            }
             val spark = CurveLibrarySparklineView(context, style, compact = true).apply {
                 tag = "$id/preview"; visibility = GONE
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -389,18 +400,21 @@ internal class HomePresetGrid(
                     else -> "↺"
                 }
                 val chipInk = if (studioSlot in 0..4) 0xC8101214.toInt() else style.ink
+                val chipSizeDp = if (compactStudioShort) 20 else 26
+                val chipRadiusDp = if (compactStudioShort) 6 else 7
+                val chipFontSp = if (compactStudioShort) (if (studioSlot in 0..4) 10.5f else 11.5f) else (if (studioSlot in 0..4) 12f else 13f)
                 val chip = object : View(context) {
                     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = chipColor }
                     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = chipInk
                         textAlign = Paint.Align.LEFT
                         typeface = TaskTypography.face(context, 700)
-                        textSize = AppTextUnits.pixels(resources, if (studioSlot in 0..4) 12f else 13f)
+                        textSize = AppTextUnits.pixels(resources, chipFontSp)
                     }
                     private val bounds = android.graphics.Rect()
                     private val rect = android.graphics.RectF()
                     override fun onDraw(canvas: Canvas) {
-                        val r = dp(7).toFloat()
+                        val r = dp(chipRadiusDp).toFloat()
                         rect.set(0f, 0f, width.toFloat(), height.toFloat())
                         canvas.drawRoundRect(rect, r, r, bg)
                         tp.getTextBounds(chipText, 0, chipText.length, bounds)
@@ -410,8 +424,8 @@ internal class HomePresetGrid(
                     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
                 label.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                header.addView(chip, LinearLayout.LayoutParams(dp(26), dp(26)))
-                header.addView(label, LinearLayout.LayoutParams(0, -2, 1f).withStart(6))
+                header.addView(chip, LinearLayout.LayoutParams(dp(chipSizeDp), dp(chipSizeDp)))
+                header.addView(label, LinearLayout.LayoutParams(0, -2, 1f).withStart(if (compactStudioShort) 4 else 6))
                 spark.visibility = GONE
             } else {
                 header.addView(PresetGlyph(context, glyph, labelInk), LinearLayout.LayoutParams(dp(16), dp(16)))
@@ -422,8 +436,8 @@ internal class HomePresetGrid(
             // The reference longest name is 133dp wide on a 360dp screen.
             // Noto Sans SC 550 measures ~132dp at 13sp; preserve app font scaling and a 1dp
             // allowance for physical-pixel rounding on the 360dp acceptance viewport.
-            val titleSp = if (style.studio) (if (portrait) 13 else 14) else if (portrait) 13 else if (short) 14 else 15
-            val name = style.text("", TaskProductVisualStyle.Type(titleSp, 550, titleSp + 5), nameId).apply {
+            val titleSp = if (compactStudioShort) 12 else if (style.studio) (if (portrait) 13 else 14) else if (portrait) 13 else if (short) 14 else 15
+            val name = style.text("", TaskProductVisualStyle.Type(titleSp, 550, titleSp + (if (compactStudioShort) 4 else 5)), nameId).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 setPaddingRelative(dp(nameInset), 0, 0, 0)
                 if (style.studio) {
@@ -431,7 +445,9 @@ internal class HomePresetGrid(
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 }
             }
-            words.addView(name, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (style.studio) 8 else if (short) 0 else 3) })
+            words.addView(name, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(if (compactStudioShort) 2 else if (style.studio) 8 else if (short) 0 else 3)
+            })
             val button = Button(context).apply {
                 tag = actionId
                 setPadding(0, 0, 0, 0)
