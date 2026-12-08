@@ -93,7 +93,7 @@ fun main() {
         ?: error("Missing legacy sleep schedule oracle")
     val scheduleLines = scheduleOracle.bufferedReader().use { it.readLines() }
     verify(scheduleLines.first() ==
-        "# sleep-schedule-wire-v1\tsource-sha256=b55c8b125d272fcb04e81a9b968dfa193202d94bbd1f1f245bacb33896164037")
+        "# sleep-schedule-wire-v2\tsource-sha256=38ec384065ae2b3752c8d0ff6ed84aa62bed5f2330805ea56cc75d99baae594c")
     verify(scheduleLines.size == 4)
     scheduleLines.drop(1).forEach { line ->
         val parts = line.split('\t')
@@ -108,6 +108,43 @@ fun main() {
         }
         val frames = CoffeeCommands.sleepSchedule(WeeklySleepSchedule(days))
         verify(frames.size == 2 && frames[0].frame.hex() == parts[2] && frames[1].frame.hex() == parts[3])
+    }
+    // Firmware 1.1.4 0x09 (0x08010946) stores packet 1 into RAM[1..4] (Mon-Thu) and packet 2 into RAM[5,6,0] (Fri,Sat,Sun),
+    // then 0x83 0x40/0x80 (0x0800FAAC) reads RAM[0..3] and RAM[4..6] back Sunday-first.
+    run {
+        val distinct = WeeklySleepSchedule(List(7) { i ->
+            WeeklySleepDay(i % 2 == 0, SleepDay(i + 1, i + 10, 12 + i, 30 + i))
+        })
+        val frames = CoffeeCommands.sleepSchedule(distinct).map { it.frame.toByteArray() }
+        val ramEnable = BooleanArray(7)
+        val ramTime = Array(7) { ByteArray(4) }
+        for (i in 0 until 4) {
+            val base = 2 + i * 4
+            ramEnable[i + 1] = (frames[0][base].toInt() and 0x80) != 0
+            ramTime[i + 1] = byteArrayOf((frames[0][base].toInt() and 0x7F).toByte(), frames[0][base + 1], frames[0][base + 2], frames[0][base + 3])
+        }
+        for (i in 0 until 2) {
+            val base = 2 + i * 4
+            ramEnable[i + 5] = (frames[1][base].toInt() and 0x80) != 0
+            ramTime[i + 5] = byteArrayOf((frames[1][base].toInt() and 0x7F).toByte(), frames[1][base + 1], frames[1][base + 2], frames[1][base + 3])
+        }
+        ramEnable[0] = (frames[1][10].toInt() and 0x80) != 0
+        ramTime[0] = byteArrayOf((frames[1][10].toInt() and 0x7F).toByte(), frames[1][11], frames[1][12], frames[1][13])
+        var bits = 0
+        for (i in 0 until 7) bits = (bits or (if (ramEnable[i]) 1 else 0)) shl 1
+        val firstRaw = ByteArray(20).apply {
+            this[0] = 0x83.toByte(); this[1] = 0x40; this[2] = (bits and 0xFF).toByte()
+            for (i in 0 until 4) System.arraycopy(ramTime[i], 0, this, 3 + i * 4, 4)
+            this[19] = (0 until 19).fold(0) { acc, idx -> acc xor (this[idx].toInt() and 0xFF) }.toByte()
+        }
+        val secondRaw = ByteArray(15).apply {
+            this[0] = 0x83.toByte(); this[1] = 0x80.toByte()
+            for (i in 0 until 3) System.arraycopy(ramTime[i + 4], 0, this, 2 + i * 4, 4)
+            this[14] = (0 until 14).fold(0) { acc, idx -> acc xor (this[idx].toInt() and 0xFF) }.toByte()
+        }
+        val decodedFirst = (HoyiCodec.decodeLive(firstRaw) as DecodeResult.Valid).value as SleepPart
+        val decodedSecond = (HoyiCodec.decodeLive(secondRaw) as DecodeResult.Valid).value as SleepPart
+        verify(WeeklySleepSchedule.fromReadback(decodedFirst, decodedSecond)?.days == distinct.days)
     }
     rejected { WeeklySleepSchedule(List(6) { WeeklySleepDay(true, SleepDay(10, 0, 7, 30)) }) }
     rejected { WeeklySleepSchedule(List(7) { WeeklySleepDay(true, SleepDay(24, 0, 7, 30)) }) }

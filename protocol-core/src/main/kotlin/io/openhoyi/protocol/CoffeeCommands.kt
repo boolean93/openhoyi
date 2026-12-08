@@ -120,9 +120,13 @@ object CoffeeCommands {
     fun sleepNow():EncodedCommand=command(32,1,165,165,33)
     /** Fixed legacy maintenance command; caller must require explicit confirmation. */
     fun resetCupCount(): EncodedCommand = command(10,1,165,165,0)
-    /** Legacy setSleepArrTime writes Sunday-Wednesday, then Thursday-Saturday. */
+    /** Legacy setSleepArrTime and firmware 0x09 write Monday-Thursday, then Friday-Sunday,
+     * while WeeklySleepSchedule and 0x83 0x40/0x80 readbacks are Sunday-first. */
     fun sleepSchedule(schedule: WeeklySleepSchedule): List<EncodedCommand> =
-        listOf(schedule.days.subList(0, 4), schedule.days.subList(4, 7)).map { days ->
+        listOf(
+            schedule.days.subList(1, 5),
+            schedule.days.subList(5, 7) + schedule.days[0],
+        ).map { days ->
             val bytes = mutableListOf(9, days.size * 4)
             days.forEach { day ->
                 bytes += day.time.sleepHour or (if (day.enabled) 0x80 else 0)
