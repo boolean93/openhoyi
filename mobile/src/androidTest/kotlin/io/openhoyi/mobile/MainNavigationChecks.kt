@@ -128,8 +128,15 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
         var geometryFailure: Throwable? = null
         test.runOnMainSync { try {
             val root = requireNotNull(home.view)
-            val viewport = Rect()
-            check(root.getGlobalVisibleRect(viewport) && !viewport.isEmpty)
+            val rootVisible = Rect()
+            check(root.getGlobalVisibleRect(rootVisible) && !rootVisible.isEmpty)
+            val viewport = Rect(
+                rootVisible.left + root.paddingLeft,
+                rootVisible.top + root.paddingTop,
+                rootVisible.right - root.paddingRight,
+                rootVisible.bottom - root.paddingBottom,
+            )
+            check(!viewport.isEmpty)
             check(root.findViewWithTag<View>("product/home/connect") == null) {
                 "Home must not duplicate the shell connection/retry controls"
             }
