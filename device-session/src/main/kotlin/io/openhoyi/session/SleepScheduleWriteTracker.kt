@@ -39,6 +39,12 @@ class SleepScheduleWriteTracker {
     /** Only the original operation in WRITING owns dispatch permission. */
     fun permitsWrite(token:Long):Boolean = token == serial && state == State.WRITING
 
+    /** Only the original successful weekly write may request authenticated 0x83 sleep refresh. */
+    fun permitsReadbackRefresh(token: Long): Boolean = token == serial && state == State.WAITING_READBACK
+
+    fun readbackRecoveryToken(): Long? = serial.takeIf { state == State.UNKNOWN }
+    fun permitsReadbackRecovery(token: Long): Boolean = readbackRecoveryToken() == token
+
     fun written(token: Long, result: OperationResult, firstSerial: Long, secondSerial: Long,
         first: SleepPart?, second: SleepPart?): Boolean {
         if (token != serial || state != State.WRITING) return false

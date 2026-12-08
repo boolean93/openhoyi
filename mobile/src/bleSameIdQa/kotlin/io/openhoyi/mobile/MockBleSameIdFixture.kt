@@ -104,8 +104,14 @@ internal object MockBleSameIdFixture {
         val refreshable = settings.filter { SettingsReadbackPolicy.supports(it.change) }
         for ((row, change, target) in refreshable) case("$row/active-sync") {
             bootstrap()
-            // Auth baseline is calibration only. In particular 0x14 needs ordinary companion evidence.
-            advance(1); observe(settings())
+            // Auth baseline is calibration only. In particular 0x14 needs ordinary companion evidence,
+            // and 0x15 needs a disabled baseline plus fresh weekly schedule parts.
+            val baseline = if (row == "15") settings(flags = 0xfc) else settings()
+            advance(1); observe(baseline)
+            if (row == "15") {
+                advance(1); observe(weeklyFirst())
+                advance(1); observe(weeklySecond())
+            }
             val command = CoffeeCommands.setting(change).frame.toByteArray()
             check(apply(change) == null)
             expectLastWrite(command)

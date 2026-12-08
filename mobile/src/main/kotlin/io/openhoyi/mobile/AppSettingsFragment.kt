@@ -175,6 +175,8 @@ class AppSettingsFragment : Fragment() {
             setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
             setTextColor(style.accent)
             background = style.shape(style.selected, radius = 9)
+            isFocusable = true
+            setOnClickListener { machineControls?.refreshReadback() }
         }
         val machineHeaderActions = root.machineStatus(machineSummary)
         machineControls=MachineSettingsControls(activity).also {

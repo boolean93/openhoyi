@@ -422,6 +422,18 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         }
         coffee.session.writeSleepSchedule(schedule,expected,beforeDispatch,done)
     }
+    /** Bounded authenticated 0x01 refresh for weekly sleep 0x83 0x40/0x80 readback; never replays 0x09. */
+    fun refreshSleepScheduleReadback(beforeDispatch:()->Boolean,outcome:(Int,OperationResult)->Unit) {
+        usable()
+        coffee.session.refreshSleepScheduleReadback({beforeDispatch() && !DeviceConnectionGate.unsettled(extraction.state)},outcome)
+    }
+    val sleepScheduleRecoveryBusy get()=coffee.session.sleepScheduleRecoveryBusy
+    val canRefreshUnknownSleepSchedule get()=coffee.session.canRefreshUnknownSleepSchedule &&
+        !DeviceConnectionGate.unsettled(extraction.state)
+    fun refreshUnknownSleepSchedule(beforeDispatch:()->Boolean,outcome:(Int,OperationResult)->Unit) {
+        usable()
+        coffee.session.refreshUnknownSleepSchedule({beforeDispatch() && !DeviceConnectionGate.unsettled(extraction.state)},outcome)
+    }
     fun enterSleep(done:(OperationResult)->Unit)=enterSleep({true},done)
     fun enterSleep(beforeDispatch:()->Boolean,done:(OperationResult)->Unit){
         usable()
