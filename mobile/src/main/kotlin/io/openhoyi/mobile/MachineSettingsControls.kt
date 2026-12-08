@@ -100,6 +100,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             service = (binder as MobileService.LocalBinder).service
+            if (!BuildConfig.MOCK_MODE) service?.requestMachineSettingsReadback(includeMissingSchedule = true)
             render()
         }
         override fun onServiceDisconnected(name: ComponentName) { service = null; render() }
@@ -546,7 +547,14 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     fun start() {
         visible = true
         if (!bound) bound = bindService(Intent(this, MobileService::class.java), connection, 0)
+        if (!BuildConfig.MOCK_MODE) service?.requestMachineSettingsReadback(includeMissingSchedule = true)
         handler.post(refresh)
+    }
+    fun refreshReadback(): Boolean {
+        if (BuildConfig.MOCK_MODE) return false
+        val started = service?.requestMachineSettingsReadback(includeMissingSchedule = true) == true
+        render()
+        return started
     }
     fun stop() {
         dialogs.forEach { it.dismiss() }; dialogs.clear()
@@ -596,14 +604,20 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         try { renderContent() } finally {
             if (::connectionState.isInitialized && ::writeStatus.isInitialized) {
                 val snapshot = service?.snapshot
-                val freshness = getString(if(snapshot?.settings == null) R.string.machine_settings_readback_missing
-                    else if(snapshot.coffeeState == DeviceState.READY && service?.machineSettingsFresh == true) R.string.machine_settings_readback_current
-                    else R.string.machine_settings_readback_stale)
+                val syncing = snapshot?.coffeeState == DeviceState.READY && service?.machineSettingsSyncPending == true
+                val effectiveFresh = snapshot?.coffeeState == DeviceState.READY &&
+                    (service?.machineSettingsFresh == true || (syncing && service?.settingsReadbackWithinWindow == true))
+                val freshness = getString(when {
+                    snapshot?.settings == null -> R.string.machine_settings_readback_missing
+                    effectiveFresh -> R.string.machine_settings_readback_current
+                    syncing -> R.string.machine_settings_sync_pending
+                    else -> R.string.machine_settings_readback_stale
+                })
                 val connection = if (BuildConfig.MOCK_MODE && documentMode) "Mock" else connectionState.text.toString()
                 val activityStatus = service?.let(::extractionStatus)
                 val base = listOfNotNull(connection, freshness, activityStatus).joinToString(" · ")
                 val ready = documentMode && snapshot?.coffeeState == DeviceState.READY &&
-                    snapshot.settings != null && service?.machineSettingsFresh == true && activityStatus == null
+                    snapshot.settings != null && effectiveFresh && activityStatus == null
                 val concise = if (ready) getString(R.string.settings_hig_machine_read_back) else base
                 val feedback = writeStatus.text.takeIf { it.isNotBlank() }
                 statusChanged(listOfNotNull(concise, feedback).joinToString("\n"))
@@ -630,10 +644,16 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 DeviceStatusText.label(this, snapshot.coffeeState), getString(if (ready)
                     R.string.machine_settings_authenticated else R.string.machine_settings_not_current)))
         val reported = snapshot.settings
+        val syncing = ready && owner?.machineSettingsSyncPending == true
+        val effectiveFresh = ready && (owner?.machineSettingsFresh == true ||
+            (syncing && owner?.settingsReadbackWithinWindow == true))
         settingsOverview.update(if (reported == null) getString(R.string.machine_settings_readback_missing) else
             getString(R.string.machine_settings_readback_summary,
-                getString(if (ready && owner?.machineSettingsFresh == true)
-                    R.string.machine_settings_readback_current else R.string.machine_settings_readback_stale),
+                getString(when {
+                    effectiveFresh -> R.string.machine_settings_readback_current
+                    syncing -> R.string.machine_settings_sync_pending
+                    else -> R.string.machine_settings_readback_stale
+                }),
                 if (reported.standbyMinutes == 0) getString(R.string.machine_settings_standby_never)
                     else getString(R.string.machine_settings_minutes, reported.standbyMinutes.toString()),
                 reported.cupCount.toString()))
@@ -752,9 +772,18 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             if (button is HoyiSwitch) {
                 val brew=button===brewHeatingButton
                 val boiler=brew || button===steamHeatingButton
-                val recovery=boiler && owner?.settingWriteState==SettingsWriteTracker.State.UNKNOWN &&
-                    (if(brew) owner.pendingSetting is MachineSettingChange.BrewHeating else owner.pendingSetting is MachineSettingChange.SteamHeating)
-                val retry=if(boiler && !editable && !BuildConfig.MOCK_MODE)owner?.captureBoilerReadbackRetry(recovery,brew) else null
+                val light=button===lightButton
+                val recovery=owner?.settingWriteState==SettingsWriteTracker.State.UNKNOWN && when {
+                    brew -> owner.pendingSetting is MachineSettingChange.BrewHeating
+                    button===steamHeatingButton -> owner.pendingSetting is MachineSettingChange.SteamHeating
+                    light -> owner.pendingSetting is MachineSettingChange.Light
+                    else -> false
+                }
+                val retry=if(!editable && !BuildConfig.MOCK_MODE) when {
+                    boiler -> owner?.captureBoilerReadbackRetry(recovery,brew)
+                    light -> owner?.captureSettingReadbackRetry(recovery) { it is MachineSettingChange.Light }
+                    else -> null
+                } else null
                 button.readbackRetry=retry?.let {action -> {if(service===owner){action();render()}}}
                 if(boiler && owner?.usesAutomaticBoilerSettingsSync==true) {
                     button.authoritativeToggleIdentity={service?.takeIf {it===owner}?.freshBoilerInteraction(brew)}
@@ -790,8 +819,15 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         status(runModeButton,R.string.machine_settings_run_mode_label,if(snapshot.settings?.flags?.and(0x04)==0x04)R.string.setting_run_studio else R.string.setting_run_cafe,R.string.setting_run_mode_status)
         machineModes?.render(service)
         if (sleepScheduleButton is HoyiSwitch) {
+            val switchControl = sleepScheduleButton as HoyiSwitch
+            val recovery = owner?.settingWriteState == SettingsWriteTracker.State.UNKNOWN &&
+                owner.pendingSetting is MachineSettingChange.SleepScheduleEnabled
+            val retry = if (!sleepScheduleButton.isEnabled && !BuildConfig.MOCK_MODE) {
+                owner?.captureSettingReadbackRetry(recovery) { it is MachineSettingChange.SleepScheduleEnabled }
+            } else null
+            switchControl.readbackRetry = retry?.let { action -> { if (service === owner) { action(); render() } } }
             (sleepScheduleButton.parent as SettingsObservedSwitch).present(
-                snapshot.settings?.let { it.flags and 0x01 == 1 }, sleepScheduleButton.isEnabled)
+                snapshot.settings?.let { it.flags and 0x01 == 1 }, sleepScheduleButton.isEnabled || retry != null)
         } else sleepScheduleButton.update(getString(when(snapshot.settings?.flags?.and(0x01)) {
             1->R.string.setting_sleep_schedule_on
             0->R.string.setting_sleep_schedule_off

@@ -12,8 +12,8 @@ object SettingsReadbackPolicy {
         is MachineSettingChange.StandbyDelay -> true
         else -> false
     }
-    // These writes do not reliably emit 0x83 on their own. Reuse the bounded,
-    // authenticated refresh; do not extend boiler-only reconnect/reconciliation.
-    fun supports(change: MachineSettingChange?): Boolean =
-        isBoiler(change) || change is MachineSettingChange.LeverMode || isTemperature(change)
+    // Firmware does not reliably emit 0x83 after any setting write (including Light,
+    // WaterSupply, RunMode, and SleepScheduleEnabled). Reuse the bounded authenticated
+    // refresh for every setting change; do not extend boiler-only reconnect/reconciliation.
+    fun supports(change: MachineSettingChange?): Boolean = change != null
 }

@@ -83,7 +83,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     private fun ownsCupResetRefresh(refresh:CupResetRefresh):Boolean =
         generation==refresh.generation && address==refresh.address &&
             coffeeAuthentication===refresh.authentication && clock()<refresh.deadline && canControlFromIdle() &&
-            sleepWrite==null && storedRecipeWrite==null && boilerRefreshTask==null && boilerReconnectLimit==null
+            sleepWrite==null && storedRecipeWrite==null && boilerRefreshTask==null && sleepScheduleRefreshTask==null && boilerReconnectLimit==null
     val canRefreshCupResetSettings:Boolean get()=stopAdmissionGeneration!=generation && !staleSettingsRefreshBusy &&
         !queue.inFlight && cupResetRefresh?.let(::ownsCupResetRefresh)==true
     private class StaleSettingsRefresh(val generation:Long,val address:String,val authentication:CoffeeAuthentication,
@@ -111,7 +111,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     /** Availability only; the caller still supplies its app-level control/recovery guard. */
     val canRefreshStaleSettings:Boolean get()=stopAdmissionGeneration!=generation && !staleSettingsRefreshBusy && !queue.inFlight &&
         coffeeAuthentication!=null && address!=null && canControlFromIdle() && sleepWrite==null &&
-        storedRecipeWrite==null && boilerRefreshTask==null && boilerReconnectLimit==null
+        storedRecipeWrite==null && boilerRefreshTask==null && sleepScheduleRefreshTask==null && boilerReconnectLimit==null
     private fun finishStaleSettingsRefresh(task:StaleSettingsRefresh,result:OperationResult) {
         if(staleSettingsRefresh!==task)return
         staleSettingsRefresh=null
@@ -120,7 +120,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     private fun ownsEligibleStaleRefresh(task:StaleSettingsRefresh):Boolean =
         stopAdmissionGeneration!=generation && staleSettingsRefresh===task && generation==task.generation && address==task.address &&
         coffeeAuthentication===task.authentication && clock()<task.deadline && canControlFromIdle() &&
-        sleepWrite==null && storedRecipeWrite==null && boilerRefreshTask==null && boilerReconnectLimit==null
+        sleepWrite==null && storedRecipeWrite==null && boilerRefreshTask==null && sleepScheduleRefreshTask==null && boilerReconnectLimit==null
     private fun staleRefreshEligible(task:StaleSettingsRefresh):Boolean =
         ownsEligibleStaleRefresh(task) && task.permitted() && ownsEligibleStaleRefresh(task)
     private fun settleStaleSettingsRefresh() {
@@ -176,7 +176,6 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         val deadline get()=startedAt+6000
     }
     private class BoilerRefreshTask(val manual:Boolean,val deadline:Long,val due:List<Long>,
-        val singleBoiler:Boolean=false,
         val beforeDispatch:()->Boolean,val outcome:(Int,OperationResult)->Unit) {
         var next=0
         var inFlight=false
@@ -185,6 +184,21 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     }
     private var boilerReadback:BoilerReadback?=null
     private var boilerRefreshTask:BoilerRefreshTask?=null
+    private class SleepScheduleReadback(val generation:Long,val address:String,val authentication:CoffeeAuthentication,
+        val startedAt:Long) {
+        var automaticStarted=false
+        var automaticCancelled=false
+        val deadline get()=startedAt+8000
+    }
+    private class SleepScheduleRefreshTask(val manual:Boolean,val deadline:Long,val due:List<Long>,
+        val beforeDispatch:()->Boolean,val outcome:(Int,OperationResult)->Unit) {
+        var next=0
+        var inFlight=false
+        var waitAfterIdle:Long?=null
+        var lastDispatchAt:Long?=null
+    }
+    private var sleepScheduleReadback:SleepScheduleReadback?=null
+    private var sleepScheduleRefreshTask:SleepScheduleRefreshTask?=null
     private var idleSerial=0L
     private class BoilerReconnectLimit(val generation:Long,val address:String,val deadline:Long,val mayExpire:()->Boolean)
     private var boilerReconnectLimit:BoilerReconnectLimit?=null
@@ -598,7 +612,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             }
             when(frame){
                 is IdleTelemetry -> {lastIdle=frame;lastIdleAtMs=now;idleSerial++}
-                is ExtractionTelemetry -> {lastIdle=null;lastIdleAtMs=null;boilerReadback?.automaticCancelled=true}
+                is ExtractionTelemetry -> {lastIdle=null;lastIdleAtMs=null;boilerReadback?.automaticCancelled=true;sleepScheduleReadback?.automaticCancelled=true}
                 is SleepPart -> if(frame.firstDaySundayIndex==0) {
                     sleepFirst=frame;sleepFirstAtMs=now;sleepSecondAtMs=null
                 } else {sleepSecond=frame;sleepSecondAtMs=now}
@@ -640,6 +654,12 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             if(write.secondDue?.let { clock() >= it } == true && write.generation == generation) {
                 write.secondDue = null
                 send(write.frames[1],DeviceRole.COFFEE,kind=CoffeeDeliveryKind.SCHEDULE_SECOND,beforeDispatch={write.beforeDispatch() && canContinueSleepWrite(write)}) { result ->
+                    if (result is OperationResult.Success && ownsInitialization(write.generation) && state == DeviceState.READY) {
+                        val target = address
+                        val authentication = coffeeAuthentication
+                        if (target != null && authentication != null)
+                            sleepScheduleReadback = SleepScheduleReadback(write.generation, target, authentication, clock())
+                    }
                     finishSleepWrite(write, if (result is OperationResult.Success) result
                         else OperationResult.Unknown("weekly sleep schedule may be partially applied"))
                 }
@@ -658,6 +678,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         }
         tickInitialSynchronization()
         tickBoilerSettingsRefresh()
+        tickSleepScheduleRefresh()
         tickScaleHeartbeat()
     }
     /** One bounded time synchronization, not a pure read and never a control retry. */
@@ -926,6 +947,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             !expectedAddress.isNullOrBlank() && canControlWithFreshSettings() &&
             lastSettings?.firmwareInteger in setOf(CoffeeFirmwareProfiles.FW_1_1_3,CoffeeFirmwareProfiles.FW_1_1_4,CoffeeFirmwareProfiles.FW_1_1_5,CoffeeFirmwareProfiles.FW_1_1_6) &&
             sleepWrite==null && boilerRefreshTask?.let { clock()<it.deadline }!=true &&
+            sleepScheduleRefreshTask?.let { clock()<it.deadline }!=true &&
             boilerReconnectLimit==null && knownRecipe()
         val command=runCatching { CoffeeCommands.storedLeverRecipe(parameters) }.getOrNull()
         if(command==null || storedRecipeWrite!=null || queue.inFlight || !conditions()) {
@@ -964,7 +986,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         storedRecipeRefresh=null // consumed even when conditions fail; never retry/reconnect
         fun eligible():Boolean = refresh!=null && generation==refresh.generation && address==refresh.address &&
             coffeeAuthentication===refresh.authentication && clock()<refresh.deadline && canControlFromIdle() &&
-            sleepWrite==null && storedRecipeWrite==null && boilerRefreshTask==null && boilerReconnectLimit==null
+            sleepWrite==null && storedRecipeWrite==null && boilerRefreshTask==null &&
+            sleepScheduleRefreshTask==null && boilerReconnectLimit==null
         if(refresh==null || queue.inFlight || !eligible()) {
             done(OperationResult.Failed("no eligible stored recipe settings refresh"));return
         }
@@ -1030,7 +1053,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         readback.automaticStarted=true
         val one=singleBoiler && readback.allowReconnect
         val due=if(one)listOf(readback.startedAt+350) else listOf(readback.startedAt+250,readback.startedAt+1250)
-        boilerRefreshTask=BoilerRefreshTask(false,readback.deadline,due,one,beforeDispatch,outcome)
+        boilerRefreshTask=BoilerRefreshTask(false,readback.deadline,due,beforeDispatch,outcome)
     }
     val boilerSettingsRecoveryBusy:Boolean get()=boilerRefreshTask?.let {it.manual && clock()<it.deadline}==true
     val canRefreshUnknownBoilerSettings:Boolean get()=boilerReadback?.let {
@@ -1044,7 +1067,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             outcome(0,OperationResult.Failed("no eligible boiler settings recovery"));return
         }
         val now=clock()
-        boilerRefreshTask=BoilerRefreshTask(true,now+6000,listOf(now+250),false,beforeDispatch,outcome)
+        boilerRefreshTask=BoilerRefreshTask(true,now+6000,listOf(now+250),beforeDispatch,outcome)
     }
     private fun tickBoilerSettingsRefresh() {
         val task=boilerRefreshTask ?: return
@@ -1061,7 +1084,9 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             task.waitAfterIdle?.let {idleSerial<=it}==true)return
         fun eligibleIdle()=if(readback.allowReconnect) boilerRecoveryIdleEligible() else canControlFromIdle()
         // Missing/stale idle waits for a genuinely newer report, not repeated failed writes.
-        if(!eligibleIdle() || (!task.manual && !task.singleBoiler && !canControlWithFreshSettings()) || sleepWrite!=null) {
+        // An accepted setting write already passed freshness admission; do not abort its readback
+        // if the pre-write 0x83 baseline crosses 180s during the short post-write grace window.
+        if(!eligibleIdle() || sleepWrite!=null) {
             task.waitAfterIdle=idleSerial;return
         }
         task.waitAfterIdle=null;task.inFlight=true
@@ -1069,8 +1094,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         var attempt=0
         send(readback.authentication.encodeAt(wallClock()),DeviceRole.COFFEE,kind=CoffeeDeliveryKind.SETTINGS_REFRESH,beforeDispatch={
             val allowed=boilerRefreshTask===task && ownsBoilerReadback(readback) && clock()<task.deadline &&
-                task.beforeDispatch() && sleepWrite==null && eligibleIdle() &&
-                (task.manual || task.singleBoiler || canControlWithFreshSettings())
+                task.beforeDispatch() && sleepWrite==null && eligibleIdle()
             if(allowed) {
                 dispatched=true;attempt=++task.next;readback.syncDispatched=true;task.lastDispatchAt=clock()
                 if(!task.manual)readback.syncAttempts++
@@ -1133,6 +1157,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         if (sleepWrite!=null || !canBeginSleepWrite(expected)) {
             callback(OperationResult.Failed("fresh unchanged full sleep readback and awake idle required"));return
         }
+        sleepScheduleReadback=null;sleepScheduleRefreshTask=null
         val write=SleepWrite(CoffeeCommands.sleepSchedule(schedule),generation,expected,schedule,
             minOf(sleepFirstAtMs!!,sleepSecondAtMs!!),beforeDispatch,callback)
         sleepWrite=write
@@ -1142,6 +1167,68 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                     write.secondDue=clock()+500
                 }
             } else finishSleepWrite(write,result)
+        }
+    }
+    private fun ownsSleepScheduleReadback(readback:SleepScheduleReadback):Boolean =
+        sleepScheduleReadback===readback && ownsInitialization(readback.generation) &&
+            address==readback.address && coffeeAuthentication===readback.authentication && state==DeviceState.READY
+    /** Bounded authenticated 0x01 sync after both 0x09 packets succeed so firmware emits 0x83 0x40/0x80.
+     * Never replays 0x09; waits a passive grace window first so natural readback sends no extra 0x01. */
+    fun refreshSleepScheduleReadback(beforeDispatch:()->Boolean,outcome:(Int,OperationResult)->Unit) {
+        val readback=sleepScheduleReadback
+        if(readback==null || !ownsSleepScheduleReadback(readback) || readback.automaticStarted || clock()>=readback.deadline) {
+            outcome(0,OperationResult.Failed("no eligible weekly sleep readback refresh"));return
+        }
+        readback.automaticStarted=true
+        sleepScheduleRefreshTask=SleepScheduleRefreshTask(
+            manual=false, deadline=readback.deadline,
+            due=listOf(readback.startedAt+350, readback.startedAt+1850),
+            beforeDispatch=beforeDispatch, outcome=outcome)
+    }
+    val sleepScheduleRecoveryBusy:Boolean get()=sleepScheduleRefreshTask?.let {it.manual && clock()<it.deadline}==true
+    val canRefreshUnknownSleepSchedule:Boolean get()=sleepScheduleReadback?.let {
+        ownsSleepScheduleReadback(it) && !sleepScheduleRecoveryBusy && canControlFromIdle() && sleepWrite==null
+    }==true
+    /** One bounded authenticated 0x01 sync to check machine sleep schedule after UNKNOWN; never replays 0x09. */
+    fun refreshUnknownSleepSchedule(beforeDispatch:()->Boolean,outcome:(Int,OperationResult)->Unit) {
+        if(!canRefreshUnknownSleepSchedule || !beforeDispatch()) {
+            outcome(0,OperationResult.Failed("no eligible weekly sleep readback recovery"));return
+        }
+        val now=clock()
+        sleepScheduleRefreshTask=SleepScheduleRefreshTask(
+            manual=true, deadline=now+8000, due=listOf(now+250),
+            beforeDispatch=beforeDispatch, outcome=outcome)
+    }
+    private fun tickSleepScheduleRefresh() {
+        val task=sleepScheduleRefreshTask ?: return
+        val readback=sleepScheduleReadback ?: run {sleepScheduleRefreshTask=null;return}
+        if(!ownsSleepScheduleReadback(readback) || !task.beforeDispatch() || (!task.manual && readback.automaticCancelled)) {
+            if(!task.manual)readback.automaticCancelled=true
+            sleepScheduleRefreshTask=null;return
+        }
+        if(clock()>=task.deadline) {
+            sleepScheduleRefreshTask=null
+            task.outcome(0,OperationResult.Unknown("weekly sleep readback refresh deadline"));return
+        }
+        if(task.inFlight || task.next>=task.due.size || clock()<maxOf(task.due[task.next],task.lastDispatchAt?.plus(250) ?: 0) ||
+            task.waitAfterIdle?.let {idleSerial<=it}==true)return
+        if(!canControlFromIdle() || sleepWrite!=null) {
+            task.waitAfterIdle=idleSerial;return
+        }
+        task.waitAfterIdle=null;task.inFlight=true
+        var dispatched=false
+        var attempt=0
+        send(readback.authentication.encodeAt(wallClock()),DeviceRole.COFFEE,kind=CoffeeDeliveryKind.SETTINGS_REFRESH,beforeDispatch={
+            val allowed=sleepScheduleRefreshTask===task && ownsSleepScheduleReadback(readback) && clock()<task.deadline &&
+                task.beforeDispatch() && sleepWrite==null && canControlFromIdle()
+            if(allowed) {
+                dispatched=true;attempt=++task.next;task.lastDispatchAt=clock()
+            }
+            allowed
+        }) {result->
+            task.inFlight=false
+            task.outcome(attempt,result)
+            if(sleepScheduleRefreshTask===task && !dispatched)task.waitAfterIdle=idleSerial
         }
     }
     fun enterSleep(callback:(OperationResult)->Unit)=enterSleep({true},callback)
@@ -1228,7 +1315,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         coffeeAuthenticationHandoffAt=null
         lastTelemetryCapturedAt=null
         lastScalePacketCapturedAt=null
-        coffeeAuthentication=null;boilerReadback=null;boilerRefreshTask=null;boilerReconnectLimit=null;cupResetRefresh=null
+        coffeeAuthentication=null;boilerReadback=null;boilerRefreshTask=null;boilerReconnectLimit=null;sleepScheduleReadback=null;sleepScheduleRefreshTask=null;cupResetRefresh=null
         activeAddress=null;lastIdle=null;lastIdleAtMs=null;lastSettingsAtMs=null;lastSettings=null;clearSleepReadback()
         try { setState(terminal) }
         finally {
