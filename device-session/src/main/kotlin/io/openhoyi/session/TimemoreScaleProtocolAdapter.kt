@@ -2,8 +2,8 @@ package io.openhoyi.session
 
 import io.openhoyi.protocol.*
 
-/** DOT TES017 / Basic3 Link TES016, public v1.0.3 protocol. No hardware/control validation.
- * Decode state (units, battery and fragmented packets) belongs to one connection, never a singleton. */
+/** DOT TES017 / Basic3 Link TES016 (public v1.0.3 protocol) and Black Mirror ESP TES015 (TIMEMORE 2.7.1).
+ * No hardware/control validation. Decode state (units, battery and fragmented packets) belongs to one connection. */
 abstract class TimemoreDocumentedScaleProtocolAdapter(final override val id:String):ScaleProtocolAdapter {
     override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true)
     override val writeEndpoint=Endpoint("0000fff0-0000-1000-8000-00805f9b34fb","0000fff2-0000-1000-8000-00805f9b34fb")
@@ -82,6 +82,9 @@ abstract class TimemoreDocumentedScaleProtocolAdapter(final override val id:Stri
 }
 object TimemoreDotScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdapter("timemore-dot")
 object TimemoreBasicLinkScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdapter("timemore-basic-link")
+object TimemoreEspScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdapter("timemore-esp") {
+    override val tareCommand get()=TimemoreCodec.tareEspro()
+}
 
 /** Experimental 181D/2A9D nine-byte dual-sensor profile. No heartbeat, tare or other writes.
  * Primary=second sensor on the wire; no claim that all Black Mirror 2/DUO firmware shares it. */

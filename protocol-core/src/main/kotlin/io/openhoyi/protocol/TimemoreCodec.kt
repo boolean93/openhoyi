@@ -21,6 +21,8 @@ object TimemoreCodec {
     fun setGrams(): EncodedCommand = encode(0x03, 0x06, byteArrayOf(0))
     fun readUnit(): EncodedCommand = encode(0x02, 0x06, byteArrayOf())
     fun tare(): EncodedCommand = encode(0x03, 0x0D, byteArrayOf())
+    /** Black Mirror ESP (TES015 / ESPRO) sends a two-byte zero payload for tare in TIMEMORE 2.7.1. */
+    fun tareEspro(): EncodedCommand = encode(0x03, 0x0D, byteArrayOf(0, 0))
 
     fun decode(bytes: ByteArray): DecodeResult<TimemoreMessage> {
         val raw = ByteFrame(bytes)

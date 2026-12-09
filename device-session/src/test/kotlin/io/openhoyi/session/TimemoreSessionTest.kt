@@ -65,8 +65,8 @@ class TimemoreSessionTest {
         assertEquals(StandaloneTare.State.UNKNOWN,tracker.state)
         assertEquals(3,f.writes().size)
     }
-    @Test fun bothDocumentedModelsRequireReadbackAndExactGattProperties() {
-        for(adapter in listOf(TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter)) {
+    @Test fun allDocumentedModelsRequireReadbackAndExactGattProperties() {
+        for(adapter in listOf(TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter,TimemoreEspScaleProtocolAdapter)) {
             val f=Fixture(adapter);f.start()
             assertEquals(listOf(TimemoreCodec.setGrams().frame,TimemoreCodec.readUnit().frame),f.writes().map {ByteFrame(it.bytes)})
             assertTrue(f.writes().all {!it.withResponse})
@@ -140,10 +140,23 @@ class TimemoreSessionTest {
     }
     @Test fun strictAllowlistAndLegacyReadOnlyRemainSeparate() {
         val adapter=TimemoreDotScaleProtocolAdapter
-        fun permits(operation:GattOperation.Write)=OutboundWritePolicy.permits(DeviceRole.BOOKOO,operation,adapter)
+        fun permits(operation:GattOperation.Write,target:ScaleProtocolAdapter=adapter)=OutboundWritePolicy.permits(DeviceRole.BOOKOO,operation,target)
         assertTrue(permits(GattOperation.Write(adapter.writeEndpoint!!,TimemoreCodec.tare().frame.toByteArray(),false)))
         assertFalse(permits(GattOperation.Write(adapter.writeEndpoint!!,TimemoreCodec.tare().frame.toByteArray(),true)))
         assertFalse(permits(GattOperation.Write(KnownGatt.bookooWrite,TimemoreCodec.tare().frame.toByteArray(),false)))
+        assertFalse(permits(GattOperation.Write(adapter.writeEndpoint!!,TimemoreCodec.tareEspro().frame.toByteArray(),false)))
+        val esp=TimemoreEspScaleProtocolAdapter
+        assertTrue(permits(GattOperation.Write(esp.writeEndpoint!!,TimemoreCodec.tareEspro().frame.toByteArray(),false),esp))
+        assertFalse(permits(GattOperation.Write(esp.writeEndpoint!!,TimemoreCodec.tareEspro().frame.toByteArray(),true),esp))
+        assertFalse(permits(GattOperation.Write(esp.writeEndpoint!!,TimemoreCodec.tare().frame.toByteArray(),false),esp))
+        val espSession=Fixture(esp);espSession.ready()
+        val tracker=StandaloneTare(clock={espSession.now});var serial=0L
+        espSession.observed={tracker.sample(++serial,it.hundredthsGram)}
+        val token=tracker.begin()!!
+        espSession.session.tare({true}) {tracker.written(token,it,serial)}
+        assertEquals(TimemoreCodec.tareEspro().frame,ByteFrame(espSession.writes().last().bytes))
+        espSession.complete();espSession.receive(ack(true));espSession.receive(weight())
+        assertEquals(StandaloneTare.State.CONFIRMED,tracker.state)
         val f=Fixture(TimemoreLegacyReadOnlyScaleProtocolAdapter);f.start()
         f.receive(byteArrayOf(0x10,20,0,0,0,30,0,0,0))
         assertEquals(DeviceState.READY,f.session.state);assertTrue(f.writes().isEmpty())

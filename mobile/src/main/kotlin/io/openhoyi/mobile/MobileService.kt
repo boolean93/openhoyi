@@ -1628,10 +1628,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     if(detail.startsWith("coffee.auto_reconnect.trigger=") || detail.startsWith("coffee.auto_reconnect.blocked="))
                         logs.record("coffee.auto_reconnect",mapOf("signal" to detail.removePrefix("coffee.auto_reconnect.")))
                     else if (detail.startsWith("scale.auto_reconnect.")) event(detail, "scale.auto_reconnect")
+                    else if (detail.startsWith("scale.scan.timemore="))
+                        logs.record("scale.scan.timemore", mapOf("detail" to detail.removePrefix("scale.scan.timemore=").take(512), "ownerId" to ownerId))
                     else if(detail.startsWith("coffee.auto_reconnect."))event(detail,"coffee.auto_reconnect")
                     else if(ConnectionDiagnosticDisplay.isInformational(detail))
                         logs.record("ble.diagnostic.info",mapOf("detail" to detail,"ownerId" to ownerId))
-                    else event(ResourceMessage(R.string.service_event_communication_error), "ble.diagnostic")
+                    else event(ResourceMessage(R.string.service_event_communication_error), "ble.diagnostic", extra = mapOf("detail" to detail.take(256)))
                 },
                 trace = { role, trace ->
                     logs.record("wire.${trace.kind}", buildMap {
@@ -4339,14 +4341,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     private fun resolvedMessage(resource: ResourceMessage): SnapshotMessage =
         SnapshotMessage.resource(resource) { id, args -> getString(id, *args) }
-    private fun event(resource: ResourceMessage, kind: String = "mobile.event", display: Boolean = true) =
-        recordMessage(resolvedMessage(resource), kind, display)
+    private fun event(resource: ResourceMessage, kind: String = "mobile.event", display: Boolean = true, extra: Map<String, String> = emptyMap()) =
+        recordMessage(resolvedMessage(resource), kind, display, extra)
     private fun event(message: String, kind: String = "mobile.event") =
         recordMessage(SnapshotMessage.raw(message), kind)
-    private fun recordMessage(message: SnapshotMessage, kind: String, display: Boolean = true) {
+    private fun recordMessage(message: SnapshotMessage, kind: String, display: Boolean = true, extra: Map<String, String> = emptyMap()) {
         (application as? MobileApplication)?.let { app -> runCatching { app.releaseUpdates.interruptionStateChanged() } }
         if(display)snapshot = snapshot.copy(message = message)
-        logs.record(kind, mapOf("message" to message.initialText, "ownerId" to ownerId))
+        logs.record(kind, extra + mapOf("message" to message.initialText, "ownerId" to ownerId))
         Log.i(TAG, message.initialText)
     }
     private fun connectionNotification(warning: String?): Notification = notificationDisplay.connection(warning, CHANNEL)

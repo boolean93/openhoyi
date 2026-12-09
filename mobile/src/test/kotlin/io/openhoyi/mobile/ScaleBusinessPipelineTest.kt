@@ -63,7 +63,7 @@ class ScaleBusinessPipelineTest {
             BookooScaleProtocolAdapter,BookooUltraLegacyScaleProtocolAdapter -> f.notify(bookoo())
             FelicitaScaleProtocolAdapter,FelicitaReadOnlyScaleProtocolAdapter -> f.notify(felicita())
             DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter -> f.notify(hex("DFDF03000D000002F800000000000A27B000A9"))
-            TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter ->
+            TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter,TimemoreEspScaleProtocolAdapter ->
                 f.notify(timemore(6,0)+timemore(1,0,0,0,123,0,0,0,1,0))
             AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter -> {
                 f.notify(hex("EFDD08035A02055A"));f.notify(hex("EFDD0C08053930000002004335"))
@@ -79,7 +79,7 @@ class ScaleBusinessPipelineTest {
         val adapters=listOf(BookooScaleProtocolAdapter,BookooUltraLegacyScaleProtocolAdapter,
             FelicitaScaleProtocolAdapter,FelicitaReadOnlyScaleProtocolAdapter,
             DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter,
-            TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter,
+            TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter,TimemoreEspScaleProtocolAdapter,
             AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter)
         for(adapter in adapters) {
             val f=read(adapter);val observation=f.read();val snapshot=f.snapshot
