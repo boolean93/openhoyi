@@ -49,6 +49,7 @@ class MobileApplication : Application() {
             offlinePreviewProcessReady = aiOfflinePreviewProcess(true, packageName, process)
             // Unknown names fail closed too: never initialize owners on an unverified Mock process.
             if (!aiMockOwnerInitializationAllowed(true, packageName, process)) return
+            MockFirmwareVm.attachApplication(this)
         }
         if (BuildConfig.MOCK_MODE) visibility.observe("mock-lifecycle-diagnostics") {
             android.util.Log.i("OpenHoyiLifecycle", if (it) "visible" else "hidden")

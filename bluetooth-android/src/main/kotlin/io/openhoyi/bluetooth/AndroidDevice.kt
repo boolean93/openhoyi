@@ -17,7 +17,8 @@ class AndroidDevice(context:Context,role:DeviceRole,stateChanged:(DeviceState)->
     customCurveStartPermit:(StartParameters)->Boolean = {false},
     synchronizationRefreshPermit:()->Boolean = {false},
     trackCoffeeDelivery:Boolean = false,
-    fixtureDriver:GattDriver?=null, fixtureClock:(()->Long)?=null) : AutoCloseable {
+    fixtureDriver:GattDriver?=null, fixtureClock:(()->Long)?=null,
+    runFixtureTicker:Boolean = false) : AutoCloseable {
     init {
         check(Looper.myLooper()==Looper.getMainLooper())
         require((fixtureDriver==null)==(fixtureClock==null))
@@ -33,7 +34,19 @@ class AndroidDevice(context:Context,role:DeviceRole,stateChanged:(DeviceState)->
         diagnostic,legacyVerifiedStartFrames,scaleAdapter,scaleObservation,
         customPressureStartPermit=customPressureStartPermit,customCurveStartPermit=customCurveStartPermit,synchronizationRefreshPermit=synchronizationRefreshPermit,trackCoffeeDelivery=trackCoffeeDelivery)
     private val ticker=object:Runnable {override fun run(){if(!closed){session.tick();handler.postDelayed(this,50)}}}
-    init {if(fixtureDriver==null)handler.post(ticker)}
+    init {
+        if (fixtureDriver is VirtualGattDriver) {
+            fixtureDriver.attach(object : VirtualGattEvents {
+                override fun onComplete(generation: Long, token: Long, result: OperationResult) =
+                    session.onComplete(generation, token, result)
+                override fun onDisconnected(generation: Long, reason: String) =
+                    session.onDisconnected(generation, reason)
+                override fun onNotification(generation: Long, endpoint: Endpoint, bytes: ByteArray, capturedAtMs: Long) =
+                    session.onNotification(generation, endpoint, bytes, capturedAtMs)
+            }, trace)
+        }
+        if (fixtureDriver == null || runFixtureTicker) handler.post(ticker)
+    }
     override fun close(){
         check(Looper.myLooper()==Looper.getMainLooper())
         closed=true

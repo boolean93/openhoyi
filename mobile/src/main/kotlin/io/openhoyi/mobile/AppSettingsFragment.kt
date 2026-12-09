@@ -342,6 +342,7 @@ class AppSettingsFragment : Fragment() {
         }
         style.add(diagnostics, diagnosticsCard)
         MockBleSameIdQaRow.attach(activity, diagnosticsCard, style)
+        MockFirmwareVm.attachSettingsRow(activity, diagnosticsCard, style)
         diagnosticState = style.text("", TaskProductVisualStyle.auxiliary,
             "product/settings/app/diagnostic-state", secondary = true)
         style.add(maintenanceDetails, requireNotNull(diagnosticState), 4)
