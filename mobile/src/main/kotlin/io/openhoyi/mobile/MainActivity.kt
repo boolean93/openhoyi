@@ -993,6 +993,9 @@ class MainActivity : ThemedActivity() {
         val activeNonMatchingPrep = owner.brewPreparationState != BrewPreparation.State.IDLE && !hadReadyPreparation
         val studioBlock = owner.studioStartBlock(expected)
         if (activeNonMatchingPrep || studioBlock != null) {
+            if (studioBlock != null && !owner.machineBrewSettingsAvailable) {
+                owner.refreshBrewSettingsIfStale()
+            }
             if (owner.brewPreparationState !in setOf(BrewPreparation.State.WRITING, BrewPreparation.State.WAITING_TEMP)) {
                 preheatPermit?.revoke()
                 if (shortcutStart === preheatPermit) shortcutStart = null
