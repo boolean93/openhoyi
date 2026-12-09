@@ -79,11 +79,31 @@ class BeanInventoryActivity : ThemedActivity() {
         val body = productStyle.page(this, getString(R.string.beans_title), getString(R.string.beans_subtitle), navigation = BeanInventoryActivity::class.java)
         val inventory = beanInventory(body) ?: return
         val batches = inventory.batches()
-        val header = (body.tag as BeanPageRegions).header.apply {
+        val regions = body.tag as BeanPageRegions
+        val tools = if (batches.isEmpty()) null else LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            inventoryLink(this, getString(R.string.beans_add)) {
+                startActivity(Intent(this@BeanInventoryActivity, BeanEntryActivity::class.java))
+            }.apply {
+                maxWidth = HoyiUi.dp(this@BeanInventoryActivity, 200)
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+            }
+            inventoryLink(this, getString(R.string.beans_ledger)) {
+                startActivity(Intent(this@BeanInventoryActivity, BeanLedgerActivity::class.java))
+            }.apply {
+                maxWidth = HoyiUi.dp(this@BeanInventoryActivity, 200)
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                    marginStart = HoyiUi.dp(this@BeanInventoryActivity, TaskVisualTokens.RELATED_GAP_DP)
+                }
+            }
+        }
+        val header = regions.header.installInventoryHeader(productStyle, batches, tools).apply {
             tag = "product/inventory/header"; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
             foreground = inventoryRules(bottom = true)
         }
-        header.installInventorySummary(productStyle, batches)
+        body.tag = regions.copy(header = header)
         if (batches.isEmpty()) {
             val dock=TaskActionDock(this,edgeInsetDp=0)
             beanActions(body).addView(dock,LinearLayout.LayoutParams(-1,-2))
@@ -100,26 +120,6 @@ class BeanInventoryActivity : ThemedActivity() {
         if (batches.none { it.batch.id == selectedBatchId }) {
             selectedBatchId = batches.first().batch.id
             detailRequested = false
-        }
-        val tools=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.END; isBaselineAligned=false }
-        val headerTools = resources.configuration.screenWidthDp >= 1000 && resources.configuration.fontScale <= 1.1f
-        val toolsParent = if (headerTools) (body.tag as BeanPageRegions).header else body
-        toolsParent.addView(tools, LinearLayout.LayoutParams(if (headerTools) -2 else -1, -2))
-        inventoryLink(tools,getString(R.string.beans_add)) {
-            startActivity(Intent(this,BeanEntryActivity::class.java))
-        }.apply {
-            maxWidth = HoyiUi.dp(this@BeanInventoryActivity, 200)
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                marginStart = HoyiUi.dp(this@BeanInventoryActivity, TaskVisualTokens.RELATED_GAP_DP)
-            }
-        }
-        inventoryLink(tools,getString(R.string.beans_ledger)) {
-            startActivity(Intent(this,BeanLedgerActivity::class.java))
-        }.apply {
-            maxWidth = HoyiUi.dp(this@BeanInventoryActivity, 200)
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                marginStart = HoyiUi.dp(this@BeanInventoryActivity, TaskVisualTokens.RELATED_GAP_DP)
-            }
         }
         val panes = TaskCollectionLayout(this).also { collection = it }
         panes.foreground = inventoryRules(vertical = {

@@ -12,7 +12,7 @@ class CurveLibraryMenu(
     private val changed: (CurveSortMode, Boolean) -> Unit,
 ) : Button(context) {
     init {
-        minimumHeight = (52 * resources.displayMetrics.density).toInt()
+        minimumHeight = (48 * resources.displayMetrics.density).toInt()
         tag = "product/curve-library/sort"
         updateLabel()
         setOnClickListener { createPopup().show() }

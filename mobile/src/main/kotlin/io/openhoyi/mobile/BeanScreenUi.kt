@@ -60,6 +60,167 @@ internal fun LinearLayout.installInventorySummary(style: TaskProductVisualStyle,
     addView(headerWords, index, params)
 }
 
+/**
+ * Replaces the standard header row with an adaptive bar that places action buttons inline
+ * whenever the available width fits both the heading/summary and the actions cleanly,
+ * wrapping actions onto a second right-aligned row only on narrow screens or large font scales.
+ */
+internal fun LinearLayout.installInventoryHeader(
+    style: TaskProductVisualStyle,
+    batches: List<BatchBalance>,
+    tools: View?,
+): LinearLayout {
+    installInventorySummary(style, batches)
+    if (tools == null) return this
+    val hostParent = parent as? ViewGroup ?: return this
+    val index = hostParent.indexOfChild(this)
+    val savedParams = layoutParams
+    val bar = BeanInventoryHeaderBar(context, style, tools).apply {
+        tag = this@installInventoryHeader.tag
+        contentDescription = this@installInventoryHeader.contentDescription
+    }
+    val existing = (0 until childCount).map(::getChildAt)
+    removeAllViews()
+    existing.forEach { child -> bar.addView(child) }
+    bar.addView(tools)
+    hostParent.removeViewAt(index)
+    hostParent.addView(bar, index, savedParams)
+    return bar
+}
+
+private class BeanInventoryHeaderBar(
+    context: android.content.Context,
+    private val style: TaskProductVisualStyle,
+    private val tools: View,
+) : LinearLayout(context) {
+    private val rects = mutableMapOf<View, android.graphics.Rect>()
+
+    init {
+        orientation = HORIZONTAL
+        isBaselineAligned = false
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val available = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+        val hasBoundedWidth = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED
+        val words = (0 until childCount).map(::getChildAt).firstOrNull { it.tag == "product/inventory/header-words" }
+        val chrome = (0 until childCount).map(::getChildAt)
+            .filter { it !== words && it !== tools && it.visibility != View.GONE }
+        val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+
+        var chromeWidth = 0
+        var chromeHeight = 0
+        chrome.forEach { child ->
+            val lp = child.layoutParams
+            val wSpec = if (lp != null && lp.width > 0) MeasureSpec.makeMeasureSpec(lp.width, MeasureSpec.EXACTLY) else natural
+            val hSpec = if (lp != null && lp.height > 0) MeasureSpec.makeMeasureSpec(lp.height, MeasureSpec.EXACTLY) else natural
+            child.measure(wSpec, hSpec)
+            chromeWidth += child.measuredWidth
+            chromeHeight = maxOf(chromeHeight, child.measuredHeight)
+        }
+
+        val toolsVisible = tools.visibility != View.GONE
+        val toolsNaturalWidth = if (toolsVisible) {
+            tools.measure(natural, natural)
+            tools.measuredWidth
+        } else 0
+
+        val minWordsWidth = if (words is ViewGroup && words.visibility != View.GONE) {
+            var maxLine = 0
+            for (i in 0 until words.childCount) {
+                val child = words.getChildAt(i)
+                if (child.visibility == View.GONE) continue
+                child.measure(natural, natural)
+                maxLine = maxOf(maxLine, child.measuredWidth)
+            }
+            maxLine
+        } else 0
+
+        val inlineGap = if (toolsVisible) style.dp(12) else 0
+        val chromeGap = if (toolsVisible && chrome.isNotEmpty()) style.dp(4) else 0
+        val inline = !toolsVisible || (hasBoundedWidth &&
+            available >= minWordsWidth + inlineGap + toolsNaturalWidth + chromeGap + chromeWidth)
+
+        rects.clear()
+        val startX = paddingLeft
+        val startY = paddingTop
+        if (inline) {
+            val wordsWidth = if (hasBoundedWidth) {
+                (available - inlineGap - toolsNaturalWidth - chromeGap - chromeWidth).coerceAtLeast(0)
+            } else {
+                minWordsWidth
+            }
+            var rowHeight = chromeHeight
+            if (words != null && words.visibility != View.GONE) {
+                words.measure(
+                    if (hasBoundedWidth) MeasureSpec.makeMeasureSpec(wordsWidth, MeasureSpec.EXACTLY) else natural,
+                    natural,
+                )
+                rowHeight = maxOf(rowHeight, words.measuredHeight)
+            }
+            if (toolsVisible) rowHeight = maxOf(rowHeight, tools.measuredHeight)
+
+            var x = startX
+            if (words != null && words.visibility != View.GONE) {
+                val top = startY + (rowHeight - words.measuredHeight) / 2
+                rects[words] = android.graphics.Rect(x, top, x + words.measuredWidth, top + words.measuredHeight)
+                x += words.measuredWidth
+            }
+            if (toolsVisible) {
+                x += inlineGap
+                val top = startY + (rowHeight - tools.measuredHeight) / 2
+                rects[tools] = android.graphics.Rect(x, top, x + tools.measuredWidth, top + tools.measuredHeight)
+                x += tools.measuredWidth + chromeGap
+            }
+            chrome.forEach { child ->
+                val top = startY + (rowHeight - child.measuredHeight) / 2
+                rects[child] = android.graphics.Rect(x, top, x + child.measuredWidth, top + child.measuredHeight)
+                x += child.measuredWidth
+            }
+            val measuredW = if (hasBoundedWidth) MeasureSpec.getSize(widthMeasureSpec) else x + paddingRight
+            setMeasuredDimension(measuredW, startY + rowHeight + paddingBottom)
+        } else {
+            val wordsWidth = if (hasBoundedWidth) (available - chromeWidth).coerceAtLeast(0) else minWordsWidth
+            var row1Height = chromeHeight
+            if (words != null && words.visibility != View.GONE) {
+                words.measure(
+                    if (hasBoundedWidth) MeasureSpec.makeMeasureSpec(wordsWidth, MeasureSpec.EXACTLY) else natural,
+                    natural,
+                )
+                row1Height = maxOf(row1Height, words.measuredHeight)
+            }
+            var x = startX
+            if (words != null && words.visibility != View.GONE) {
+                val top = startY + (row1Height - words.measuredHeight) / 2
+                rects[words] = android.graphics.Rect(x, top, x + words.measuredWidth, top + words.measuredHeight)
+                x += words.measuredWidth
+            }
+            chrome.forEach { child ->
+                val top = startY + (row1Height - child.measuredHeight) / 2
+                rects[child] = android.graphics.Rect(x, top, x + child.measuredWidth, top + child.measuredHeight)
+                x += child.measuredWidth
+            }
+            val row2Top = startY + row1Height + style.dp(8)
+            tools.measure(
+                if (hasBoundedWidth) MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST) else natural,
+                natural,
+            )
+            val toolsLeft = startX + (available - tools.measuredWidth).coerceAtLeast(0)
+            rects[tools] = android.graphics.Rect(toolsLeft, row2Top, toolsLeft + tools.measuredWidth, row2Top + tools.measuredHeight)
+            val measuredW = if (hasBoundedWidth) MeasureSpec.getSize(widthMeasureSpec) else maxOf(x, toolsLeft + tools.measuredWidth) + paddingRight
+            setMeasuredDimension(measuredW, row2Top + tools.measuredHeight + paddingBottom)
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+        rects.forEach { (child, rect) ->
+            if (rtl) child.layout(width - rect.right, rect.top, width - rect.left, rect.bottom)
+            else child.layout(rect.left, rect.top, rect.right, rect.bottom)
+        }
+    }
+}
+
 internal class BeanActionRows(private val activity: ThemedActivity) : LinearLayout(activity) {
     private var row: LinearLayout? = null
     init { orientation = VERTICAL }

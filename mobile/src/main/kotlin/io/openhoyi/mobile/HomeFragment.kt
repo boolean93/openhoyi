@@ -1199,8 +1199,10 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 val item = library.find(id)
                 val presentation = presetBinding.describeSlot(slot, id, item, library, presetScale)
                 if (button.text.toString() != presentation.listLabel) button.text = presentation.listLabel
+                // Home slots are direct-start shortcuts rather than a selection picker;
+                // do not highlight one slot with a persistent outline based on last preference.
                 presetBinding.bindSlot(directPresets.visuals[slot], presentation,
-                    selected = item != null && item.id == selected?.id, enabled = presentation.homeEnabled)
+                    selected = false, enabled = presentation.homeEnabled)
             }
             presetVisualsDirty = false
         }
