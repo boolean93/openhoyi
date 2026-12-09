@@ -44,7 +44,7 @@ internal class AppThemePreferencesCard(
             setPadding(pad, pad, pad, pad)
             background = style.shape(style.surface, outline = !style.studio, radius = 12)
         }
-        for (choice in AppInterfaceStyle.entries) {
+        AppInterfaceStyle.entries.forEachIndexed { index, choice ->
             val selected = preferences.current.interfaceStyle == choice
             styleChoices.addView(settingsPreviewButton(activity, style, activity.getString(choice.label), selected).apply {
                 minimumWidth = style.dp(68)
@@ -62,7 +62,7 @@ internal class AppThemePreferencesCard(
                     }
                 }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                if (choice == AppInterfaceStyle.CLASSIC) marginEnd = style.dp(4)
+                if (index < AppInterfaceStyle.entries.lastIndex) marginEnd = style.dp(4)
             })
         }
         if (inlineSwatches) {

@@ -54,7 +54,7 @@ internal fun Context.interfaceStyle(): AppInterfaceStyle {
         if (base === current) break
         current = base
     }
-    return AppInterfaceStyle.CLASSIC
+    return AppInterfaceStyle.STUDIO
 }
 
 internal fun Context.isStudioStyle(): Boolean = interfaceStyle() == AppInterfaceStyle.STUDIO

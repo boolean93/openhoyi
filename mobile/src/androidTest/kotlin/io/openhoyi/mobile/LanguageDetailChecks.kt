@@ -166,10 +166,19 @@ internal class LanguageDetailChecks(private val test: Instrumentation) {
                 val plan = value(activity, "recipePlan") as CurveRecipePlanView
                 if (scroll.isShown) {
                     val preview = CurveStageParameters.preview(item)
+                    val toggle = plan.findViewWithTag<View>("product/curve-library/recipe-plan-toggle")
+                    if (toggle != null) {
+                        check(toggle.isShown && toggle.isClickable && toggle.performClick()) {
+                            "$fixture detail=$kind Studio recipe plan toggle did not expand"
+                        }
+                    }
                     check(plan.isShown && preview.stages.isNotEmpty() &&
                         (0 until preview.stages.size).all { index ->
                             plan.findViewWithTag<View>("product/curve-library/stage/${index + 1}")?.isShown == true
                         }) { "$fixture detail=$kind stage cards do not match real stages" }
+                    if (toggle != null) check(toggle.performClick()) {
+                        "$fixture detail=$kind Studio recipe plan toggle did not collapse"
+                    }
                     check(scroll.height > 0)
                 } else {
                     val fallback = value(activity, "previewFallbackScroll") as ScrollView
