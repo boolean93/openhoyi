@@ -50,22 +50,41 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
     private var startedAtMs = 0L
     private var lastShotElapsedMs = 0L
     private var activeSlot = 1
+    private var singleCurveParameters: io.openhoyi.protocol.StartParameters? = null
+    private var singleLastSampleMs = 0L
+    private var singleFwState = 1 // 1=stage1, 2=bloom, 3=stage2, 4=stage3, 5=stage4
+    private var singleStageElapsedMs = 0L
+    private var singleWaterTenths = 0.0
+    private var singleV1ActualTenths = 0.0
+    private var singlePressureTenths = 0.0
+    private var singleWeightHundredths = 0.0
     private var sequencePourParameters: io.openhoyi.protocol.StartParameters? = null
     private var sequenceModeActive = false
     private var sequenceCompletedWaterTenths = 0
     private var sequenceLastSampleMs = 0L
     private var sequenceDrippedHundredths = 0
 
-    fun start(now: Long, slot: Int = 1) {
+    fun start(now: Long, slot: Int = 1, parameters: io.openhoyi.protocol.StartParameters? = null) {
         require(slot in 1..8)
         sequencePourParameters = null
         sequenceModeActive = false
+        singleCurveParameters = parameters
+        singleLastSampleMs = now
+        singleFwState = 1
+        singleStageElapsedMs = 0L
+        singleWaterTenths = 0.0
+        singleV1ActualTenths = 0.0
+        singlePressureTenths = 0.0
+        singleWeightHundredths = 0.0
         // Captured temporary slot 7 starts report telemetry phase 8.
         activeSlot = if (slot == 7) 8 else slot
         shotState = ExtractionState.RUNNING
         startedAtMs = now
         lastShotElapsedMs = 0L
         idleWeightHundredths = 0
+        if (parameters != null) {
+            brewTemperatureHundredths = parameters.temperatureC * 100 + settings.brewCompensationTenthsC * 10
+        }
     }
 
     fun startSequencePour(now: Long, parameters: io.openhoyi.protocol.StartParameters, firstPour: Boolean) {
@@ -99,6 +118,11 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
                 sequenceCompletedWaterTenths += subWater
             }
             idleWeightHundredths = sequenceDrippedHundredths
+            shotState = ExtractionState.ENDED_OBSERVED
+            return
+        }
+        if (singleCurveParameters != null) {
+            idleWeightHundredths = singleWeightHundredths.toInt()
             shotState = ExtractionState.ENDED_OBSERVED
             return
         }
@@ -281,6 +305,10 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
                 message = SnapshotMessage.resource(ResourceMessage(R.string.mock_runtime_sample_notice)) { id, _ -> text(id) },
             )
         }
+        val singleParams = singleCurveParameters
+        if (singleParams != null) {
+            return sampleSingleCurve(now, singleParams)
+        }
         // Synthetic value progress follows milliseconds; only the wire's elapsed-seconds field is integral.
         // Keep the existing 250ms Mock callback schedule and protocol-unit quantization.
         val elapsedMs = if (shotState == ExtractionState.RUNNING) (now - startedAtMs).coerceIn(0L, 32_000L) else 0L
@@ -316,6 +344,139 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
                 if (extracting) (elapsedMs * 70 / 1000).toInt() else idleWeightHundredths,
                 now, ScaleCapabilities(weight = true, deviceFlow = true),
                 ScaleEvidence.OFFLINE_CANDIDATE, if (extracting) 70 else 0, raw = emptyFrame) else null,
+            message = SnapshotMessage.resource(ResourceMessage(R.string.mock_runtime_sample_notice)) { id, _ -> text(id) },
+            coffeeFailure = coffeeFailure,
+        )
+    }
+
+    private fun sampleSingleCurve(now: Long, p: io.openhoyi.protocol.StartParameters): MobileSnapshot {
+        val dtMs = if (singleLastSampleMs > 0L) (now - singleLastSampleMs).coerceIn(0L, 1_500L) else 0L
+        singleLastSampleMs = now
+        val elapsedMs = if (shotState == ExtractionState.RUNNING) (now - startedAtMs).coerceAtLeast(0L) else lastShotElapsedMs
+        val elapsedSec = (elapsedMs / 1000L).toInt()
+        var currentFlowTenths = 0
+        var inBloom = false
+
+        if (shotState == ExtractionState.RUNNING) {
+            lastShotElapsedMs = elapsedMs
+            singleStageElapsedMs += dtMs
+            val segCount = p.segmentCount.coerceIn(1, 4)
+            val totalLimitTenths = (p.maximumWaterMl * 10).coerceAtLeast(100).toDouble()
+
+            when (singleFwState) {
+                1 -> {
+                    val isFlow = p.variableFlowLogic && p.firstSegmentFlowMode
+                    val target = p.target1.toDouble()
+                    val goalPressure = if (isFlow) (target * 0.45).coerceIn(4.0, 45.0) else target
+                    val flowTenths = if (isFlow) target.coerceAtLeast(10.0) else (12.0 + target * 0.28).coerceIn(14.0, 42.0)
+                    currentFlowTenths = flowTenths.toInt()
+                    singlePressureTenths += (goalPressure - singlePressureTenths) * (dtMs / 900.0).coerceAtMost(1.0)
+                    singleWaterTenths += flowTenths * (dtMs / 1000.0)
+                    val stageSec = (singleStageElapsedMs / 1000L).toInt()
+                    val timeExit = p.firstDurationSeconds > 0 && stageSec > p.firstDurationSeconds
+                    val waterExit = p.firstFlowTenths > 0 && singleWaterTenths > p.firstFlowTenths
+                    if (segCount > 1 && (timeExit || waterExit)) {
+                        singleV1ActualTenths = singleWaterTenths
+                        singleStageElapsedMs = 0L
+                        singleFwState = if (p.preinfusionSeconds > 0) 2 else 3
+                    } else if (segCount == 1 && singleWaterTenths >= totalLimitTenths) {
+                        stop()
+                    }
+                }
+                2 -> {
+                    inBloom = true
+                    currentFlowTenths = 0
+                    val decayGoal = (singlePressureTenths * 0.25).coerceAtLeast(8.0)
+                    singlePressureTenths += (decayGoal - singlePressureTenths) * (dtMs / 1400.0).coerceAtMost(1.0)
+                    val bloomSec = (singleStageElapsedMs / 1000L).toInt()
+                    if (bloomSec >= p.preinfusionSeconds) {
+                        singleStageElapsedMs = 0L
+                        singleFwState = 3
+                    }
+                }
+                3, 4, 5 -> {
+                    val isFlow = p.variableFlowLogic
+                    val target = when (singleFwState) {
+                        3 -> p.target2
+                        4 -> p.target3
+                        else -> p.target4
+                    }.toDouble()
+                    val goalPressure = if (isFlow) (target * 0.65).coerceIn(5.0, 75.0) else target
+                    val flowTenths = if (isFlow) target.coerceAtLeast(10.0) else (14.0 + target * 0.14).coerceIn(14.0, 32.0)
+                    currentFlowTenths = flowTenths.toInt()
+                    singlePressureTenths += (goalPressure - singlePressureTenths) * (dtMs / 850.0).coerceAtMost(1.0)
+                    singleWaterTenths += flowTenths * (dtMs / 1000.0)
+                    if (singleFwState == 3 && segCount > 2 && p.secondFlowTenths > 0 &&
+                        singleWaterTenths > singleV1ActualTenths + p.secondFlowTenths) {
+                        singleStageElapsedMs = 0L
+                        singleFwState = 4
+                    } else if (singleFwState == 4 && segCount > 3 && p.thirdFlowTenths > 0 &&
+                        singleWaterTenths >= singleV1ActualTenths + p.secondFlowTenths + p.thirdFlowTenths) {
+                        singleStageElapsedMs = 0L
+                        singleFwState = 5
+                    } else if (singleWaterTenths >= totalLimitTenths) {
+                        stop()
+                    }
+                }
+            }
+            if (elapsedMs >= 45_000L && shotState == ExtractionState.RUNNING) stop()
+
+            // Beverage weight lags puck wetting (~14 mL absorption before cup drops begin).
+            val yieldRatio = if (p.variableFlowLogic) 0.84 else 0.68
+            val wetOffsetTenths = if (p.variableFlowLogic) 80.0 else 140.0
+            val equilibriumHg = ((singleWaterTenths - wetOffsetTenths).coerceAtLeast(0.0) * 10.0 * yieldRatio)
+            val deltaHg = (equilibriumHg - singleWeightHundredths).coerceAtLeast(0.0)
+            singleWeightHundredths += deltaHg * (dtMs / 1_100.0).coerceAtMost(1.0)
+            idleWeightHundredths = singleWeightHundredths.toInt()
+        }
+
+        val extracting = shotState == ExtractionState.RUNNING
+        val instantScaleFlowHg = if (extracting && !inBloom && singleWaterTenths > 120.0) {
+            (currentFlowTenths * 7).coerceIn(10, 450)
+        } else 0
+        val coffee = if (extracting) ExtractionTelemetry(
+            slotOrPhase = activeSlot,
+            elapsedSeconds = elapsedSec,
+            pressureTenthsBar = singlePressureTenths.toInt().coerceIn(0, 140),
+            totalWaterTenthsMl = singleWaterTenths.toInt().coerceIn(0, 65535),
+            brewTemperatureHundredthsC = brewTemperatureHundredths,
+            flowTenthsMlPerSecond = currentFlowTenths.coerceIn(0, 255),
+            statusBits = if (inBloom) 0x60 else 0x40,
+            manualStageRaw = 0,
+            raw = emptyFrame,
+        ) else IdleTelemetry(
+            brewTemperatureHundredthsC = brewTemperatureHundredths,
+            steamTemperatureHundredthsC = 12000,
+            brewPressureTenthsBar = 0,
+            steamPressureTenthsBar = 8,
+            sleepStateRaw = if (sleeping) 1 else 0,
+            alarmBits = 0,
+            cupCount = settings.cupCount,
+            extraSensorRaw = 0,
+            raw = emptyFrame,
+        )
+        val coffeeReady = coffeeState == DeviceState.READY
+        return MobileSnapshot(
+            coffeeState = coffeeState,
+            scaleState = if (scaleConnected) DeviceState.READY else DeviceState.DISCONNECTED,
+            scaleCapabilities = if (scaleConnected) ScaleCapabilities(weight = true, deviceFlow = true) else null,
+            coffee = if (coffeeReady) coffee else null,
+            coffeeAt = if (coffeeReady) now else null,
+            alarmBits = if (coffeeReady) 0 else null,
+            alarmAt = if (coffeeReady) now else null,
+            settings = if (coffeeReady) settings else null,
+            settingsAt = if (coffeeReady) now else null,
+            sleepFirstAt = if (coffeeReady) now else null,
+            sleepSecondAt = if (coffeeReady) now else null,
+            sleepFirst = if (coffeeReady) SleepPart(0, schedule.days.foldIndexed(0) { index, bits, day ->
+                bits or if (day.enabled) (0x80 shr index) else 0
+            }, schedule.days.take(4).map(WeeklySleepDay::time), emptyFrame) else null,
+            sleepSecond = if (coffeeReady) SleepPart(4, null, schedule.days.drop(4).map(WeeklySleepDay::time), emptyFrame) else null,
+            scaleObservation = if (scaleConnected) ScaleObservation(
+                if (extracting) singleWeightHundredths.toInt() else idleWeightHundredths,
+                now, ScaleCapabilities(weight = true, deviceFlow = true),
+                ScaleEvidence.OFFLINE_CANDIDATE, instantScaleFlowHg, raw = emptyFrame,
+            ) else null,
             message = SnapshotMessage.resource(ResourceMessage(R.string.mock_runtime_sample_notice)) { id, _ -> text(id) },
             coffeeFailure = coffeeFailure,
         )
