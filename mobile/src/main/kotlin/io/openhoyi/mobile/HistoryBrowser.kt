@@ -135,6 +135,7 @@ internal fun historyBrowserList(activity: ThemedActivity, style: TaskProductVisu
     if (style.studio) {
         divider = null
         dividerHeight = style.dp(4)
+        selector = style.shape(style.selected, radius = 14)
     } else {
         divider = ColorDrawable(style.border)
         dividerHeight = style.dp(1)
@@ -209,7 +210,7 @@ internal class HistoryBrowserAdapter(
         val outer = if (style.studio) style.row().apply {
             gravity = Gravity.CENTER_VERTICAL
             background = StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_activated), style.shape(style.surface, outline = true, radius = 14))
+                addState(intArrayOf(android.R.attr.state_activated), style.shape(style.selected, outline = true, radius = 14))
                 addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
             }
             minimumHeight = style.dp(66)
