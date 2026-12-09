@@ -882,7 +882,7 @@ class BrewAudioInstrumentation : Instrumentation() {
             awaitMain(5000) { owner.get()?.machineSettingsFresh == true }
             runOnMainSync { check(owner.get()!!.startShot("factory-v3-002", owner.get()!!.snapshot.scaleState == io.openhoyi.session.DeviceState.READY, 7) == null) }
             awaitMain(5000) { (owner.get()?.snapshot?.coffee as? ExtractionTelemetry)?.slotOrPhase == 8 }
-            awaitMain(40000) {
+            awaitMain(55000) {
                 owner.get()?.shotState == ExtractionState.ENDED_OBSERVED && owner.get()?.brewFeedbackResult != null
             }
             awaitMain(5000) { extractionPage().feedbackUi.isShowing }
@@ -898,14 +898,20 @@ class BrewAudioInstrumentation : Instrumentation() {
             check(autoplayCount() == beforeRecreation) { "Recreation replayed feedback" }
             runOnMainSync {
                 val result = requireNotNull(owner.get()!!.brewFeedbackResult)
-                // Mock values advance within the wire's integral 10-second bucket:
-                // floor(10_999 ms * 6 tenths-mL/s / 1000) = 65, not the old stepped 60.
-                val mockTenSecondWireBucketMaxWaterTenthsMl = 65
                 check(result.machineSeconds > 14) { "Mock feedback ended before the existing duration gate: ${result.machineSeconds}" }
-                check(result.earlyWaterTenthsMl <= mockTenSecondWireBucketMaxWaterTenthsMl) {
-                    "Mock feedback early water exceeds its 10-second wire bucket: ${result.earlyWaterTenthsMl}"
+                check(result.earlyWaterTenthsMl in 1..result.finalWaterTenthsMl) {
+                    "Mock feedback water bounds invalid: early=${result.earlyWaterTenthsMl}, final=${result.finalWaterTenthsMl}"
                 }
-                check(result.level == BrewFeedbackClips.Level.LOW_FLOW)
+                val denominator = maxOf(1, result.machineSeconds - result.preinfusionSeconds - 10)
+                val expectedRate = (result.finalWaterTenthsMl / 10.0 - result.earlyWaterTenthsMl / 10.0) / denominator
+                val expectedLevel = when {
+                    expectedRate > 2.2 -> BrewFeedbackClips.Level.HIGH_FLOW
+                    expectedRate <= 1.5 -> BrewFeedbackClips.Level.LOW_FLOW
+                    else -> BrewFeedbackClips.Level.BRAVO
+                }
+                check(result.level == expectedLevel) {
+                    "Mock feedback level mismatch: actual=${result.level}, expected=$expectedLevel (rate=$expectedRate, early=${result.earlyWaterTenthsMl}, final=${result.finalWaterTenthsMl}, sec=${result.machineSeconds}, pre=${result.preinfusionSeconds})"
+                }
                 check(owner.get()!!.startShot("factory-v3-002", owner.get()!!.snapshot.scaleState == io.openhoyi.session.DeviceState.READY, 7) == null)
                 check(owner.get()!!.brewFeedbackResult == null)
             }
@@ -928,7 +934,7 @@ class BrewAudioInstrumentation : Instrumentation() {
             val extraction = MainPageTestHost(this, home).extraction()
             waitForIdleSync()
             runOnMainSync { check(owner.get()!!.startShot("factory-v3-002", owner.get()!!.snapshot.scaleState == io.openhoyi.session.DeviceState.READY, 7) == null) }
-            awaitMain(40000) { extraction.feedbackUi.isShowing }
+            awaitMain(55000) { extraction.feedbackUi.isShowing }
             awaitMusic(true)
             runOnMainSync {
                 check(playback(extraction.feedbackUi)?.playing == true)

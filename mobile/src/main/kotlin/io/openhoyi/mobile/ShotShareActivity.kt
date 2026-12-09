@@ -380,19 +380,25 @@ class ShotShareActivity : ThemedActivity() {
                     Toast.makeText(this, R.string.shot_share_csv_empty, Toast.LENGTH_SHORT).show()
                 } else {
                     val dateSlug = currentModel?.dateLine ?: "shot"
-                    startActivityForResult(
-                        Intent(Intent.ACTION_CREATE_DOCUMENT)
-                            .addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType("text/csv")
-                            .putExtra(Intent.EXTRA_TITLE, "openhoyi-shot-$dateSlug.csv"),
-                        REQUEST_EXPORT_CSV,
-                    )
+                    runCatching {
+                        startActivityForResult(
+                            Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("text/csv")
+                                .putExtra(Intent.EXTRA_TITLE, "openhoyi-shot-$dateSlug.csv"),
+                            REQUEST_EXPORT_CSV,
+                        )
+                    }.onFailure {
+                        Toast.makeText(this, R.string.profiles_export_failed, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }.also { HomeVisualIcon.buttonIcon(it, "export") }
 
             style.action(more, getString(R.string.shot_share_more_system_print), "product/shot-share/system-print", outline = true, top = 6) {
                 val model = currentModel ?: return@action
-                ShotPrintTransport.startSystemPrint(this, model, printOptions.paper)
+                if (!ShotPrintTransport.startSystemPrint(this, model, printOptions.paper)) {
+                    Toast.makeText(this, R.string.shot_print_system_unavailable, Toast.LENGTH_SHORT).show()
+                }
             }.also { HomeVisualIcon.buttonIcon(it, "print") }
         }
         style.add(controls, moreSection, top = 12)
