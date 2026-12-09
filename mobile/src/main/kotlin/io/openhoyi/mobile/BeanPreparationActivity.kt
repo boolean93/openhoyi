@@ -138,7 +138,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             content.addView(style.text(getString(R.string.dose_batch), TaskProductVisualStyle.section),
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(16) })
         }
-        fun choice(id: String, name: String, balance: Long, description: String, interactive: Boolean): LinearLayout {
+        fun choice(id: String, name: String, flavor: String?, balance: Long, description: String, interactive: Boolean): LinearLayout {
             val row = style.row().apply {
                 tag = (if (interactive) "dose-batch-" else "dose-batch-summary-") + id
                 contentDescription = description; minimumHeight = style.dp(72)
@@ -155,6 +155,13 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             style.add(identity, style.text(name, TaskProductVisualStyle.body, "product/preparation/choice/$id/name"))
             style.add(identity, style.text(getString(R.string.beans_batch_id, beanBatchNumber(inventory, id)), TaskProductVisualStyle.auxiliary,
                 "product/preparation/choice/$id/batch", true))
+            if (!flavor.isNullOrBlank()) {
+                style.add(identity, style.text(flavor, TaskProductVisualStyle.auxiliary,
+                    "product/preparation/choice/$id/flavor", true).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, 2)
+            }
             row.addView(style.quantity(BeanQuantity.formatGrams(balance), "g", TaskProductVisualStyle.compactMetric,
                 "product/preparation/choice/$id/balance"), LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(16) })
             if (interactive) row.addView(HomeVisualIcon(this, "chevron", style.muted).apply { scaleX = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) -1f else 1f },
@@ -177,7 +184,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             val selected = current ?: return
             heading()
             inventory.batches().forEach { batch ->
-                val row = choice(batch.batch.id, batch.batch.bean.name, batch.balanceMg,
+                val row = choice(batch.batch.id, batch.batch.bean.name, app.beanFlavorFor(batch.batch.bean.id), batch.balanceMg,
                     getString(R.string.dose_batch_choice, batch.batch.bean.name, BeanQuantity.formatGrams(batch.balanceMg),
                         getString(R.string.beans_batch_id, beanBatchNumber(inventory, batch.batch.id))), false)
                 decorateChoice(row, batch.batch.id == selected.batchId)
@@ -309,7 +316,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             updatePreview()
         }
         batches.forEach { batch ->
-            choices[batch.batch.id] = choice(batch.batch.id, batch.batch.bean.name, batch.balanceMg,
+            choices[batch.batch.id] = choice(batch.batch.id, batch.batch.bean.name, app.beanFlavorFor(batch.batch.bean.id), batch.balanceMg,
                 getString(R.string.dose_batch_choice, batch.batch.bean.name, BeanQuantity.formatGrams(batch.balanceMg),
                     getString(R.string.beans_batch_id, beanBatchNumber(inventory, batch.batch.id))), true).apply {
                 setOnClickListener {

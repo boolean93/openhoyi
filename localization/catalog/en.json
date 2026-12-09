@@ -1264,5 +1264,12 @@
   "sequence_live_boiler_stepped": "Boiler set to %1$d °C",
   "settings_interface_style_title": "Interface style",
   "settings_interface_style_classic": "Classic",
-  "settings_interface_style_studio": "Studio"
+  "settings_interface_style_studio": "Studio",
+  "shot_print_include_bean_flavor": "Show bean flavor",
+  "shot_print_include_recipe": "Show profile info",
+  "shot_print_compact_priority": "58mm priority",
+  "shot_print_priority_flavor": "Bean flavor",
+  "shot_print_priority_taste": "Review notes",
+  "shot_print_priority_recipe": "Profile info",
+  "shot_print_section_bean_flavor": "Bean Flavor"
 }

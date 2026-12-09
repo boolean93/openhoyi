@@ -59,4 +59,11 @@
     <string name="ledger_balance">变更后</string>
     <string name="ledger_order">按记录顺序，最新在前</string>
     <string name="beans_existing_identity">选择已有豆款</string>
+    <string name="beans_flavor">风味描述</string>
+    <string name="beans_flavor_hint">选填，例如：茉莉花、白桃、柑橘、蜂蜜</string>
+    <string name="beans_flavor_too_long">风味描述最多 300 字</string>
+    <string name="beans_flavor_edit">编辑风味</string>
+    <string name="beans_flavor_save">保存风味</string>
+    <string name="beans_flavor_save_failed">风味保存失败，原数据已保留</string>
+    <string name="beans_flavor_empty">未填写风味描述</string>
 </resources>

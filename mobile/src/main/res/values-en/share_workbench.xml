@@ -32,6 +32,7 @@
     <string name="shot_share_action_card">Share Shot Card</string>
     <string name="shot_share_action_copy_note">Copy Note</string>
     <string name="shot_share_note_copied">Extraction note copied</string>
+    <string name="shot_share_chip_flavor">Bean Flavor</string>
     <string name="shot_share_chip_review">Tasting Notes</string>
     <string name="shot_share_chip_signature">Signature</string>
     <string name="shot_share_chip_recipe_qr">Recipe QR</string>

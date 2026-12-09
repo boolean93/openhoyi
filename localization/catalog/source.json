@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "ceb53e7ebccfba89a3493de8a41ffe4f4764d1a17aad0689f5800c97d166f2e6",
+  "sha256": "099d3b11df47deccc2bb4181e88cc7f18ea4c96b9910fd96ec5c799075cbd370",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
@@ -1110,7 +1110,14 @@
     "shot_print_shop_signature_empty": "未设置",
     "shot_print_shop_signature_hint": "例如：某某咖啡馆 · 主理人手冲吧",
     "shot_print_clear_signature": "清空",
+    "shot_print_include_bean_flavor": "显示豆子风味",
     "shot_print_include_notes": "显示复盘记录",
+    "shot_print_include_recipe": "显示配方说明",
+    "shot_print_compact_priority": "58mm 优先展示",
+    "shot_print_priority_flavor": "豆子风味",
+    "shot_print_priority_taste": "复盘记录",
+    "shot_print_priority_recipe": "配方说明",
+    "shot_print_section_bean_flavor": "豆子风味",
     "shot_print_auto_cut": "打印后自动切纸",
     "shot_print_output_heading": "打印与分享",
     "shot_print_bt_device_label": "蓝牙热敏打印机",

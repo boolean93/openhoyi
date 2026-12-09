@@ -18,17 +18,24 @@ class BeanBatchActivity : ThemedActivity() {
     private var draftReason = ""
     private var targetField: EditText? = null
     private var reasonField: EditText? = null
+    private var flavorDialogOpen = false
+    private var draftFlavor: String? = null
+    private var flavorField: EditText? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         adjustmentOpen = savedInstanceState?.getBoolean("adjustmentOpen") ?: false
         draftTarget = savedInstanceState?.getString("draftTarget")
         draftReason = savedInstanceState?.getString("draftReason").orEmpty()
+        flavorDialogOpen = savedInstanceState?.getBoolean("flavorDialogOpen") ?: false
+        draftFlavor = savedInstanceState?.getString("draftFlavor")
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean("adjustmentOpen", adjustmentOpen)
         outState.putString("draftTarget", targetField?.text?.toString() ?: draftTarget)
         outState.putString("draftReason", reasonField?.text?.toString() ?: draftReason)
+        outState.putBoolean("flavorDialogOpen", flavorDialogOpen)
+        outState.putString("draftFlavor", flavorField?.text?.toString() ?: draftFlavor)
     }
     override fun onDestroy() { dialogs.toList().forEach { it.dismiss() }; dialogs.clear(); super.onDestroy() }
     companion object { const val BATCH_ID = "beanBatchId" }
@@ -38,6 +45,11 @@ class BeanBatchActivity : ThemedActivity() {
             val inventory = (application as MobileApplication).beanInventoryResult.getOrNull()
             val id = intent.getStringExtra(BATCH_ID)
             if (inventory != null && id != null) adjustment(inventory, id)
+        } else if (flavorDialogOpen && dialogs.none { it.isShowing }) {
+            val inventory = (application as MobileApplication).beanInventoryResult.getOrNull()
+            val id = intent.getStringExtra(BATCH_ID)
+            val bean = inventory?.batches()?.find { it.batch.id == id }?.batch?.bean
+            if (bean != null) openFlavorEditor(bean.id, bean.name)
         }
     }
     private val style by lazy { TaskProductVisualStyle(this) }
@@ -103,11 +115,15 @@ class BeanBatchActivity : ThemedActivity() {
         val identity = style.text(item.batch.bean.name + " · " + getString(R.string.beans_batch_id, beanBatchNumber(inventory, item.batch.id)),
             TaskProductVisualStyle.body, "product/batch/identity")
         words.addView(pair(pageTitle, identity, "identity-layout", false), LinearLayout.LayoutParams(-1, -2))
+        val app = application as MobileApplication
+        val beanFlavor = app.beanFlavorFor(item.batch.bean.id)
         style.action(header, getString(R.string.ui_full_details), "product/batch/details", top = 0) {
+            val flavorLine = getString(R.string.beans_date_value, getString(R.string.beans_flavor),
+                beanFlavor ?: getString(R.string.beans_not_set))
             val details = listOf(R.string.beans_purchased to item.batch.purchasedOn,
                 R.string.beans_roasted to item.batch.roastedOn, R.string.beans_opened to item.batch.openedOn)
                 .joinToString("\n") { (label, date) -> getString(R.string.beans_date_value, getString(label), date?.toString() ?: getString(R.string.beans_not_set)) }
-            beanDetails(getString(R.string.beans_batch_title), item.batch.bean.name + "\n" + details)
+            beanDetails(getString(R.string.beans_batch_title), item.batch.bean.name + "\n" + flavorLine + "\n" + details)
         }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(16) }
             HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true) }
         val summary = style.row("product/batch/summary").apply {
@@ -180,6 +196,33 @@ class BeanBatchActivity : ThemedActivity() {
         }
         val dateRegion = pair(style.text(getString(R.string.batch_information), TaskProductVisualStyle.section), dates, "date-layout", false)
             .apply { protectPhotoSection(style) }
+        val flavorCard = style.row("product/batch/flavor").apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(48)
+            isClickable = true
+            isFocusable = true
+            if (style.studio) {
+                background = style.shape(style.surface, outline = true, radius = 16)
+                setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(12))
+                keepOwnBackdropTreatment()
+            } else {
+                setPadding(style.dp(4), style.dp(8), style.dp(4), style.dp(8))
+                protectPhotoSection(style)
+            }
+            contentDescription = getString(R.string.beans_flavor) + "：" + (beanFlavor ?: getString(R.string.beans_flavor_empty))
+            setOnClickListener {
+                draftFlavor = null
+                openFlavorEditor(item.batch.bean.id, item.batch.bean.name)
+            }
+        }
+        val flavorCol = style.column("product/batch/flavor-text")
+        style.add(flavorCol, style.text(getString(R.string.beans_flavor), TaskProductVisualStyle.auxiliary, "product/batch/flavor/label", true))
+        style.add(flavorCol, style.text(beanFlavor ?: getString(R.string.beans_flavor_empty), TaskProductVisualStyle.body,
+            "product/batch/flavor/value", secondary = beanFlavor == null), 4)
+        flavorCard.addView(flavorCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
+        flavorCard.addView(HomeVisualIcon(this, "edit", style.muted).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(style.dp(18), style.dp(18)))
         val ledgerButton = style.button(android.widget.Button(this)).apply {
             text = getString(R.string.beans_ledger); tag = "product/batch/ledger"
             HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true)
@@ -236,7 +279,9 @@ class BeanBatchActivity : ThemedActivity() {
         var naturalContent = false
         val content = object : LinearLayout(this) {
             init { orientation = VERTICAL; tag = "product/batch/content"
-                addView(summary, LayoutParams(-1, -2)); addView(dateRegion, LayoutParams(-1, -2).apply { topMargin = style.dp(16) })
+                addView(summary, LayoutParams(-1, -2))
+                addView(flavorCard, LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+                addView(dateRegion, LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
                 addView(recentHeading, LayoutParams(-1, -2).apply { topMargin = style.dp(16) })
                 addView(tableHeading, LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
                 addView(recentScroll, LayoutParams(-1, 0, 1f)) }
@@ -248,7 +293,7 @@ class BeanBatchActivity : ThemedActivity() {
                     val lp = view.layoutParams as LayoutParams; return view.measuredHeight + lp.topMargin + lp.bottomMargin }
                 metrics.forEach { it.inline = false }
                 val verticalSummary = natural(summary)
-                val other = natural(dateRegion) + natural(recentHeading) + natural(tableHeading)
+                val other = natural(flavorCard) + natural(dateRegion) + natural(recentHeading) + natural(tableHeading)
                 val eventHeights = (0 until recent.childCount).map { index ->
                     val row = recent.getChildAt(index); row.measure(widthMeasureSpec, free); row.measuredHeight
                 }
@@ -287,6 +332,12 @@ class BeanBatchActivity : ThemedActivity() {
         }.apply { tag = "product/batch/content-scroll"; isFillViewport = false; addView(content) }
         body.addView(middle, LinearLayout.LayoutParams(-1, 0, 1f))
         val actions = style.row()
+        style.action(actions, getString(R.string.beans_flavor_edit), "product/batch/edit-flavor", outline = true, top = 0) {
+            draftFlavor = null; openFlavorEditor(item.batch.bean.id, item.batch.bean.name)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
+            HomeVisualIcon.buttonIcon(this, "edit")
+        }
         style.action(actions, getString(R.string.beans_adjust), "product/batch/adjust", primary = true, top = 0) {
             draftTarget = null; draftReason = ""; adjustment(inventory, item.batch.id)
         }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2); HomeVisualIcon.buttonIcon(this, "edit") }
@@ -301,6 +352,27 @@ class BeanBatchActivity : ThemedActivity() {
             productLayoutEvidence.put("headerActualHeightPx", header.height).put("footerActualHeightPx", body.getChildAt(body.childCount - 1).height)
                 .put("eventsViewportActualPx", recentScroll.height).put("eventsContentActualPx", recent.height)
         }
+    }
+
+    private fun openFlavorEditor(beanId: String, beanName: String) {
+        flavorDialogOpen = true
+        lateinit var dialog: AlertDialog
+        dialog = showBeanFlavorEditorDialog(
+            beanId = beanId,
+            beanName = beanName,
+            initialDraft = draftFlavor,
+            onEditorCreated = { flavorField = it },
+            onDismiss = {
+                dialogs.remove(dialog)
+                flavorField = null
+                flavorDialogOpen = false
+            },
+            onSaved = {
+                draftFlavor = null
+                render()
+            },
+        )
+        dialogs += dialog
     }
 
     private fun adjustment(inventory: BeanInventory, batchId: String) {

@@ -59,4 +59,11 @@
     <string name="ledger_balance">Balance after</string>
     <string name="ledger_order">Record order, newest first</string>
     <string name="beans_existing_identity">Choose existing beans</string>
+    <string name="beans_flavor">Flavor notes</string>
+    <string name="beans_flavor_hint">Optional, e.g. jasmine, white peach, citrus, honey</string>
+    <string name="beans_flavor_too_long">Flavor notes must be at most 300 characters</string>
+    <string name="beans_flavor_edit">Edit flavor</string>
+    <string name="beans_flavor_save">Save flavor</string>
+    <string name="beans_flavor_save_failed">Could not save flavor notes. Existing data was preserved.</string>
+    <string name="beans_flavor_empty">No flavor notes yet</string>
 </resources>
