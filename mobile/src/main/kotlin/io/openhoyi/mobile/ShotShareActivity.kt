@@ -5,18 +5,24 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputFilter
+import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -100,6 +106,7 @@ class ShotShareActivity : ThemedActivity() {
     private lateinit var flowChip: LinearLayout
     private lateinit var tempChip: LinearLayout
     private lateinit var primaryActionButton: Button
+    private lateinit var thermalSubtitleView: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -171,7 +178,7 @@ class ShotShareActivity : ThemedActivity() {
         ).apply {
             fillSecondaryViewport = true
             listOf(primaryBody, secondaryBody).forEach { pane ->
-                pane.setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(14))
+                pane.setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(12))
                 if (style.studio) {
                     pane.background = style.shape(style.surface, outline = true, radius = 16)
                     pane.keepOwnBackdropTreatment()
@@ -249,11 +256,11 @@ class ShotShareActivity : ThemedActivity() {
         styleRow1.addView(porcelainOpt, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(6) })
         styleRow1.addView(obsidianOpt, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(3); marginEnd = style.dp(3) })
         styleRow1.addView(thermalOpt, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(6) })
-        style.add(controls, styleRow1, top = 8)
+        style.add(controls, styleRow1, top = 6)
 
         // 2. Content toggles
-        style.add(controls, style.text(getString(R.string.share_workbench_section_content), TaskProductVisualStyle.auxiliary, secondary = true), top = 14)
-        val contentChips = ShareChipFlowLayout(this, style.dp(8), style.dp(8))
+        style.add(controls, style.text(getString(R.string.share_workbench_section_content), TaskProductVisualStyle.auxiliary, secondary = true), top = 10)
+        val contentChips = ShareChipFlowLayout(this, style.dp(8), style.dp(6))
         flavorChip = ShareWorkbenchControls.toggleChip(
             this, style, getString(R.string.shot_share_chip_flavor), tagName = "product/shot-share/chip-flavor",
         ) {
@@ -292,7 +299,7 @@ class ShotShareActivity : ThemedActivity() {
                 renderPreviewAsync()
             }.also { contentChips.addView(it) }
         }
-        style.add(controls, contentChips, top = 8)
+        style.add(controls, contentChips, top = 6)
 
         // Signature inline row (tap to edit)
         signatureRow = style.row("product/shot-share/signature-row").apply {
@@ -300,7 +307,7 @@ class ShotShareActivity : ThemedActivity() {
             minimumHeight = style.dp(48)
             isClickable = true
             isFocusable = true
-            setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+            setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
             background = style.shape(style.page, outline = true, radius = 10)
             setOnClickListener { showSignatureEditorDialog() }
         }
@@ -310,12 +317,12 @@ class ShotShareActivity : ThemedActivity() {
         }
         signatureRow.addView(sigTitle, LinearLayout.LayoutParams(0, -2, 1f))
         signatureRow.addView(signatureValue, LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(8) })
-        style.add(controls, signatureRow, top = 8)
+        style.add(controls, signatureRow, top = 6)
 
         // 3. Curves toggles (shown for Porcelain / Obsidian cards)
         curvesSection = style.column("product/shot-share/curves-section")
-        style.add(curvesSection, style.text(getString(R.string.share_workbench_section_curves), TaskProductVisualStyle.auxiliary, secondary = true), top = 12)
-        val curvesFlow = ShareChipFlowLayout(this, style.dp(8), style.dp(8))
+        style.add(curvesSection, style.text(getString(R.string.share_workbench_section_curves), TaskProductVisualStyle.auxiliary, secondary = true), top = 10)
+        val curvesFlow = ShareChipFlowLayout(this, style.dp(8), style.dp(6))
         pressureChip = ShareWorkbenchControls.toggleChip(
             this, style, getString(R.string.shot_share_curve_pressure), Color.parseColor("#1F6FD6"), "product/shot-share/curve-pressure",
         ) { showPressure = !showPressure; syncControls(); renderPreviewAsync() }
@@ -332,10 +339,10 @@ class ShotShareActivity : ThemedActivity() {
         curvesFlow.addView(waterChip)
         curvesFlow.addView(flowChip)
         curvesFlow.addView(tempChip)
-        style.add(curvesSection, curvesFlow, top = 8)
+        style.add(curvesSection, curvesFlow, top = 6)
         style.add(controls, curvesSection)
 
-        style.divider(controls, top = 14, bottom = 14)
+        style.divider(controls, top = 10, bottom = 10)
 
         // 4. Primary + 2 secondary actions
         primaryActionButton = style.action(
@@ -345,11 +352,7 @@ class ShotShareActivity : ThemedActivity() {
             primary = true,
             top = 0,
         ) {
-            if (visualMode == VisualMode.THERMAL) {
-                startActivity(ShotPrintActivity.intent(this, shotId))
-            } else {
-                shareShotCard()
-            }
+            shareShotCard()
         }
 
         val pairRow = ShareEqualPairRow(this, style.dp(8))
@@ -369,15 +372,89 @@ class ShotShareActivity : ThemedActivity() {
         pairRow.addView(copyBtn)
         style.add(controls, pairRow, top = 8)
 
-        // 5. Collapsible More Formats / Pro Output
-        val moreSection = ShareWorkbenchControls.collapsibleMoreSection(this, style, "product/shot-share") { more ->
-            style.action(more, getString(R.string.shot_share_more_thermal), "product/shot-share/open-thermal", outline = true, top = 4) {
-                startActivity(ShotPrintActivity.intent(this, shotId))
-            }.also { HomeVisualIcon.buttonIcon(it, "print") }
+        // 5. Always-visible Print & Export section (no collapsible drawer, no double-nested card)
+        style.divider(controls, top = 10, bottom = 8)
+        val printSection = style.column("product/shot-share/print-section")
+        style.add(
+            printSection,
+            style.text(getString(R.string.shot_share_print_section), TaskProductVisualStyle.auxiliary, secondary = true),
+        )
 
-            style.action(more, getString(R.string.shot_share_more_csv), "product/shot-share/export-csv", outline = true, top = 6) {
+        val thermalTileFill = when {
+            style.studio && style.surface != style.studioCard -> style.studioCard
+            style.studio -> style.page
+            else -> Color.TRANSPARENT
+        }
+        val thermalRow = style.row("product/shot-share/open-thermal").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(56)
+            isClickable = true
+            isFocusable = true
+            background = RippleDrawable(
+                ColorStateList.valueOf(style.selected),
+                style.shape(thermalTileFill, outline = true, radius = 14),
+                style.shape(Color.WHITE, outline = false, radius = 14),
+            )
+            setPadding(style.dp(12), style.dp(8), style.dp(10), style.dp(8))
+            setOnClickListener { startActivity(ShotPrintActivity.intent(this@ShotShareActivity, shotId)) }
+        }
+        val thermalBadge = FrameLayout(this).apply {
+            background = style.shape(style.selected, outline = false, radius = 10)
+            val icon = HomeVisualIcon(this@ShotShareActivity, "print", style.accent).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            addView(icon, FrameLayout.LayoutParams(style.dp(19), style.dp(19), Gravity.CENTER))
+        }
+        val thermalTexts = style.column().apply {
+            addView(
+                style.text(
+                    getString(R.string.shot_share_thermal_title),
+                    TaskProductVisualStyle.Type(15, 500, 20),
+                ).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                },
+                LinearLayout.LayoutParams(-1, -2),
+            )
+            thermalSubtitleView = style.text(
+                "",
+                TaskProductVisualStyle.Type(12, 400, 17),
+                "product/shot-share/thermal-subtitle",
+                secondary = true,
+            ).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            addView(thermalSubtitleView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(1) })
+        }
+        val thermalChevron = ImageView(this).apply {
+            setImageDrawable(HomeVisualIcon.drawable(this@ShotShareActivity, "chevron", style.muted))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        thermalRow.addView(thermalBadge, LinearLayout.LayoutParams(style.dp(36), style.dp(36)).apply { marginEnd = style.dp(12) })
+        thermalRow.addView(thermalTexts, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+        thermalRow.addView(thermalChevron, LinearLayout.LayoutParams(style.dp(18), style.dp(18)))
+        style.add(printSection, thermalRow, top = 6)
+
+        val exportPairRow = ShareEqualPairRow(this, style.dp(8))
+        val pdfBtn = style.button(Button(this), outline = true).apply {
+            text = getString(R.string.shot_share_action_pdf)
+            tag = "product/shot-share/system-print"
+            HomeVisualIcon.buttonIcon(this, "print")
+            setOnClickListener {
+                val model = currentModel ?: return@setOnClickListener
+                if (!ShotPrintTransport.startSystemPrint(this@ShotShareActivity, model, printOptions.paper)) {
+                    Toast.makeText(this@ShotShareActivity, R.string.shot_print_system_unavailable, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        val csvBtn = style.button(Button(this), outline = true).apply {
+            text = getString(R.string.shot_share_action_csv)
+            tag = "product/shot-share/export-csv"
+            HomeVisualIcon.buttonIcon(this, "export")
+            setOnClickListener {
                 if (loadedPoints.isEmpty()) {
-                    Toast.makeText(this, R.string.shot_share_csv_empty, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@ShotShareActivity, R.string.shot_share_csv_empty, Toast.LENGTH_SHORT).show()
                 } else {
                     val dateSlug = currentModel?.dateLine ?: "shot"
                     runCatching {
@@ -389,28 +466,32 @@ class ShotShareActivity : ThemedActivity() {
                             REQUEST_EXPORT_CSV,
                         )
                     }.onFailure {
-                        Toast.makeText(this, R.string.profiles_export_failed, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@ShotShareActivity, R.string.profiles_export_failed, Toast.LENGTH_SHORT).show()
                     }
                 }
-            }.also { HomeVisualIcon.buttonIcon(it, "export") }
-
-            style.action(more, getString(R.string.shot_share_more_system_print), "product/shot-share/system-print", outline = true, top = 6) {
-                val model = currentModel ?: return@action
-                if (!ShotPrintTransport.startSystemPrint(this, model, printOptions.paper)) {
-                    Toast.makeText(this, R.string.shot_print_system_unavailable, Toast.LENGTH_SHORT).show()
-                }
-            }.also { HomeVisualIcon.buttonIcon(it, "print") }
+            }
         }
-        style.add(controls, moreSection, top = 12)
+        exportPairRow.addView(pdfBtn)
+        exportPairRow.addView(csvBtn)
+        style.add(printSection, exportPairRow, top = 8)
+        style.add(controls, printSection)
 
-        controls.setPadding(0, 0, 0, style.dp(12))
+        controls.setPadding(0, 0, 0, style.dp(4))
         if (workspace.portraitScroll) {
             workspace.secondaryBody.addView(controls, LinearLayout.LayoutParams(-1, -2))
         } else {
             workspace.secondaryBody.addView(
-                ScrollView(this).apply {
+                object : ScrollView(this) {
+                    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                        if (canScrollVertically(-1) || canScrollVertically(1)) {
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                        return super.dispatchTouchEvent(ev)
+                    }
+                }.apply {
                     tag = "product/shot-share/controls-scroll"
                     isFillViewport = true
+                    isVerticalScrollBarEnabled = false
                     addView(controls, ViewGroup.LayoutParams(-1, -2))
                 },
                 LinearLayout.LayoutParams(-1, 0, 1f),
@@ -490,9 +571,17 @@ class ShotShareActivity : ThemedActivity() {
         ShareWorkbenchControls.bindChipSelected(tempChip, style, showTemperature)
 
         primaryActionButton.text = getString(
-            if (isThermal) R.string.shot_share_open_thermal else R.string.shot_share_action_card,
+            if (isThermal) R.string.shot_print_action_share_image else R.string.shot_share_action_card,
         )
-        HomeVisualIcon.buttonIcon(primaryActionButton, if (isThermal) "print" else "share")
+        HomeVisualIcon.buttonIcon(primaryActionButton, "share")
+
+        val paperLabel = getString(
+            if (printOptions.paper == ThermalPaperSpec.PAPER_58MM) R.string.shot_print_paper_58
+            else R.string.shot_print_paper_80,
+        )
+        val printerLabel = printOptions.printerName?.takeIf(String::isNotBlank)
+            ?: getString(R.string.shot_print_printer_none)
+        thermalSubtitleView.text = getString(R.string.shot_share_thermal_subtitle, paperLabel, printerLabel)
 
         specLabel.text = when (visualMode) {
             VisualMode.PORCELAIN -> "${getString(R.string.share_workbench_style_porcelain)} · PNG"
@@ -554,11 +643,23 @@ class ShotShareActivity : ThemedActivity() {
         if (busyAction) return
         busyAction = true
         primaryActionButton.isEnabled = false
+        val mode = visualMode
         val cardOptions = currentCardOptions()
+        val paper = printOptions.paper
         val recipeUrl = recipeShareUrl
         Thread({
             val result = runCatching {
-                val file = ShotShareCardRenderer.writeSharedPng(applicationContext, model, cardOptions, recipeUrl)
+                val file = if (mode == VisualMode.THERMAL) {
+                    val bitmap = ShotReceiptRenderer.renderBitmap(applicationContext, model, paper, scaleFactor = 2f)
+                    try {
+                        val slug = ShareMediaHelper.safeSlug("${model.dateLine}-${model.shotId.take(8)}", "shot")
+                        ShareMediaHelper.writeCachePng(applicationContext, "openhoyi-shot-$slug-thermal.png", bitmap)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                } else {
+                    ShotShareCardRenderer.writeSharedPng(applicationContext, model, cardOptions, recipeUrl)
+                }
                 ShareMediaHelper.fileUri(applicationContext, file)
             }
             runOnUiThread {

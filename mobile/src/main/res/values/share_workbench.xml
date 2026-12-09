@@ -56,6 +56,11 @@
     <string name="shot_share_recipe_footer_desc">扫码查看或导入同款曲线到 HOYI 咖啡机</string>
     <string name="shot_share_brand_footer_desc">开源 HOYI 咖啡机客户端 · 离线蓝牙直连</string>
     <string name="shot_share_open_thermal">打开蓝牙热敏打印工作台</string>
+    <string name="shot_share_print_section">打印与导出</string>
+    <string name="shot_share_thermal_title">蓝牙热敏打印</string>
+    <string name="shot_share_thermal_subtitle">%1$s · %2$s</string>
+    <string name="shot_share_action_pdf">系统打印 / PDF</string>
+    <string name="shot_share_action_csv">导出 CSV</string>
     <string name="shot_share_more_thermal">蓝牙热敏小票打印（80mm / 58mm）</string>
     <string name="shot_share_more_csv">导出单杯采样 CSV</string>
     <string name="shot_share_more_system_print">系统打印 / 导出 PDF</string>
