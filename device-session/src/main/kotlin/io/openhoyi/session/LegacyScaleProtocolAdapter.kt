@@ -21,14 +21,28 @@ object FelicitaScaleProtocolAdapter:LegacyDocumentedScaleAdapter() {
     override val writeEndpoint=notifyEndpoint
     override val initializationCommands=emptyList<TimedCommand>()
     override val tareCommand get()=FelicitaLiveCodec.tare()
-    override fun newDecoder(onEvent:(ScaleProtocolEvent)->Unit):(ByteArray,Long)->DecodeResult<ScaleObservation> = {bytes,at->
-        when(val result=FelicitaNotificationCodec.decode(bytes)) {
-            is DecodeResult.Valid->if(result.value.unit==FelicitaNotification.Unit.GRAM)
-                DecodeResult.Valid(ScaleObservation(result.value.signedHundredths,at,capabilities,
-                    ScaleEvidence.DOCUMENTED_TRANSPORT,raw=result.value.raw))
-                else {onEvent(ScaleProtocolEvent.ReadingInvalidated);DecodeResult.Unknown(result.value.raw)}
-            is DecodeResult.Invalid->{onEvent(ScaleProtocolEvent.ReadingInvalidated);result}
-            is DecodeResult.Unknown->result
+    override fun newDecoder(onEvent:(ScaleProtocolEvent)->Unit):(ByteArray,Long)->DecodeResult<ScaleObservation> {
+        val stream=FelicitaStreamDecoder()
+        return {bytes,at->
+            var observation:DecodeResult<ScaleObservation> = DecodeResult.Unknown(ByteFrame(bytes))
+            for(result in stream.feed(bytes))when(result) {
+                is DecodeResult.Valid->if(result.value.unit==FelicitaNotification.Unit.GRAM)
+                    observation=DecodeResult.Valid(ScaleObservation(result.value.signedHundredths,at,capabilities,
+                        ScaleEvidence.DOCUMENTED_TRANSPORT,raw=result.value.raw))
+                    else {
+                        observation=DecodeResult.Unknown(result.value.raw)
+                        onEvent(ScaleProtocolEvent.ReadingInvalidated)
+                    }
+                is DecodeResult.Invalid->{
+                    observation=result
+                    onEvent(ScaleProtocolEvent.ReadingInvalidated)
+                }
+                is DecodeResult.Unknown->{
+                    observation=result
+                    onEvent(ScaleProtocolEvent.ReadingInvalidated)
+                }
+            }
+            observation
         }
     }
 }

@@ -157,6 +157,11 @@ class DiFluidStreamDecoder(onBoundaryResync:()->Unit = {}) {
 object FelicitaLiveCodec {
     fun tare(): EncodedCommand = EncodedCommand(ByteFrame(byteArrayOf(0x54)))
 }
+class FelicitaStreamDecoder {
+    private val stream = LegacyLiveFrameStream<FelicitaNotification>(0x01, 0x02, 2,
+        { 18 }, FelicitaNotificationCodec::decode)
+    fun feed(bytes: ByteArray): List<DecodeResult<FelicitaNotification>> = stream.feed(bytes)
+}
 
 // A fixed total-frame bound, not a growing concatenation buffer. Each connection owns its decoder.
 private const val LIVE_FRAME_LIMIT = 256

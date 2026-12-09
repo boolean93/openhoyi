@@ -144,6 +144,7 @@ class ReadOnlyScaleSessionTest {
     @Test fun subscriptionAloneTimesOutAndOfflineEvidenceCannotMakeItReady() {
         var now=0L;val driver=Driver();val seen=mutableListOf<ScaleObservation>()
         val adapter=object:ScaleProtocolAdapter by FelicitaReadOnlyScaleProtocolAdapter {
+            override fun newDecoder(onEvent:(ScaleProtocolEvent)->Unit)=null
             override fun decode(bytes:ByteArray,receivedAtMs:Long)=ScaleObservationDecoder.offline(LegacyScaleFamily.FELICITA,bytes,receivedAtMs)
         }
         val endpoint=requireNotNull(adapter.notifyEndpoint)
@@ -190,5 +191,31 @@ class ReadOnlyScaleSessionTest {
         val settings="830113FD5C007D0F350019006E".chunked(2).map {it.toInt(16).toByte()}.toByteArray()
         session.onNotification(session.generation,KnownGatt.coffeeNotify,settings)
         assertEquals(DeviceState.READY,session.state);assertEquals(1,coffeeFrames.size)
+    }
+
+    @Test fun felicitaReadOnlyReassemblesCoalescedAndSplitNotificationsWithoutWrites() {
+        val f=Fixture();f.synchronized()
+        val first=frame()
+        val second=frame().apply {"002550".toByteArray(Charsets.US_ASCII).copyInto(this,3)}
+        f.session.onNotification(f.session.generation,f.endpoint,first+second.copyOf(2),f.now)
+        assertEquals(DeviceState.READY,f.session.state)
+        assertEquals(1800,f.seen.last().hundredthsGram)
+        f.now+=20
+        f.session.onNotification(f.session.generation,f.endpoint,second.copyOfRange(2,second.size),f.now)
+        assertEquals(DeviceState.READY,f.session.state)
+        assertEquals(2550,f.seen.last().hundredthsGram)
+        assertEquals(ScaleEvidence.LIVE_READ_ONLY,f.seen.last().evidence)
+        val beforeRevoke=f.seen.size
+        f.now+=20
+        f.session.onNotification(f.session.generation,f.endpoint,first+frame("oz"),f.now)
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        assertEquals(beforeRevoke,f.seen.size)
+        f.now+=20;f.session.onNotification(f.session.generation,f.endpoint,first+second.copyOf(2),f.now)
+        f.session.disconnect();f.synchronized()
+        val beforeReconnect=f.seen.size
+        f.now+=20;f.session.onNotification(f.session.generation,f.endpoint,second.copyOfRange(2,second.size),f.now)
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        assertEquals(beforeReconnect,f.seen.size)
+        f.noWrites()
     }
 }
