@@ -10,11 +10,18 @@ import io.openhoyi.session.observationEvidence
 
 /** Only current, connected readings may be displayed as live values. */
 object LiveTelemetry {
-    private fun fresh(state: DeviceState, at: Long?, now: Long): Boolean =
-        state == DeviceState.READY && at != null && at >= 0 && at <= now && now - at <= 1500
+    /** Home/status display tolerates brief 0x40 gaps (e.g. ~3s 0x01 settings readback). */
+    const val MACHINE_DISPLAY_MAX_AGE_MS = 10_000L
+
+    private fun fresh(state: DeviceState, at: Long?, now: Long, maxAgeMs: Long = 1500L): Boolean =
+        state == DeviceState.READY && at != null && at >= 0 && at <= now && now - at <= maxAgeMs
 
     fun machine(frame: HoyiMessage?, state: DeviceState, at: Long?, now: Long): HoyiMessage? =
         frame.takeIf { fresh(state, at, now) }
+
+    /** Display-only machine frame with a 10s grace window; never used for control or start gates. */
+    fun machineDisplay(frame: HoyiMessage?, state: DeviceState, at: Long?, now: Long): HoyiMessage? =
+        frame.takeIf { fresh(state, at, now, MACHINE_DISPLAY_MAX_AGE_MS) }
 
     /** Read-only display does not confer permission to control extraction. */
     fun scale(sample: ScaleObservation?, state: DeviceState, now: Long): ScaleObservation? =

@@ -1150,7 +1150,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         listOf(write.expected.days[0]) + write.target.days.subList(1,5) + write.expected.days.subList(5,7)
     )
     private fun canContinueSleepWrite(write:SleepWrite):Boolean {
-        if(!canControlFromIdle() || !SettingsFreshness.isFresh(write.baselineAt,clock()))return false
+        if(!canControlFromIdle() || !TelemetryFreshness.isFresh(write.baselineAt,clock(),SettingsFreshness.MAX_AGE_MS))return false
         val second=sleepSecond?.takeIf { it.firstDaySundayIndex==4 } ?: return false
         val afterFirst=afterFirstSleepPacket(write)
         val secondIsExpected=second.days == write.expected.days.drop(4).map(WeeklySleepDay::time)

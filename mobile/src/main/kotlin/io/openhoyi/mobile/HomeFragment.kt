@@ -942,21 +942,24 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             StandaloneTare.State.UNKNOWN -> R.string.scale_tare_unknown
         }))
         val liveMachine = LiveTelemetry.machine(s.coffee, s.coffeeState, s.coffeeAt, now)
+        val displayMachine = LiveTelemetry.machineDisplay(s.coffee, s.coffeeState, s.coffeeAt, now)
         val coffeeFresh = liveMachine != null
+        val coffeeDisplayFresh = displayMachine != null
         val idle = liveMachine as? IdleTelemetry
+        val displayIdle = displayMachine as? IdleTelemetry
         val sleepBusy = owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,
             SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN)
         sleepButton.isEnabled = running && !shotActive && owner?.manualShotActive != true &&
             owner?.machineControlSafetyMessage == null && !settingBusy && !sleepBusy && preparationIdle && coffeeFresh &&
             idle?.sleepStateRaw == 0
-        val sleepLabel=SleepPresentation.status(owner?.sleepNowState,idle?.sleepStateRaw,(s.coffee as? IdleTelemetry)?.sleepStateRaw)
-        val sleepHint=SleepPresentation.hint(owner?.sleepNowState,idle?.sleepStateRaw,(s.coffee as? IdleTelemetry)?.sleepStateRaw)
-        sleepButton.show(getString(if((idle?.sleepStateRaw==1 || sleepLabel==R.string.sleep_status_last_confirmed) && !sleepBusy) R.string.task_shell_machine_asleep else R.string.home_sleep_button))
+        val sleepLabel=SleepPresentation.status(owner?.sleepNowState,displayIdle?.sleepStateRaw,(s.coffee as? IdleTelemetry)?.sleepStateRaw)
+        val sleepHint=SleepPresentation.hint(owner?.sleepNowState,displayIdle?.sleepStateRaw,(s.coffee as? IdleTelemetry)?.sleepStateRaw)
+        sleepButton.show(getString(if((displayIdle?.sleepStateRaw==1 || sleepLabel==R.string.sleep_status_last_confirmed) && !sleepBusy) R.string.task_shell_machine_asleep else R.string.home_sleep_button))
         sleepStatus.show(getString(sleepLabel)+(sleepHint?.let { " · "+getString(it) } ?: ""))
         alarmStatus.show(machineAlarms.describe(s.alarmBits, s.alarmAt, now))
         val compactStatus = resources.configuration.screenWidthDp < 400
-        coffee.show(if (compactStatus) getString(R.string.home_coffee_compact, if (coffeeFresh) getString(R.string.home_live) else DeviceStatusText.coffeeLabel(host,s.coffeeState,s.coffeeFailure))
-            else getString(R.string.home_coffee_status, DeviceStatusText.coffeeLabel(host,s.coffeeState,s.coffeeFailure), if (coffeeFresh) getString(R.string.home_live_suffix) else ""))
+        coffee.show(if (compactStatus) getString(R.string.home_coffee_compact, if (coffeeDisplayFresh) getString(R.string.home_live) else DeviceStatusText.coffeeLabel(host,s.coffeeState,s.coffeeFailure))
+            else getString(R.string.home_coffee_status, DeviceStatusText.coffeeLabel(host,s.coffeeState,s.coffeeFailure), if (coffeeDisplayFresh) getString(R.string.home_live_suffix) else ""))
         coffeeDot.showDot(when (s.coffeeState) {
             DeviceState.READY -> R.color.mobile_success
             DeviceState.FAILED, DeviceState.UNSUPPORTED -> R.color.mobile_danger
@@ -968,10 +971,10 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         fun inFlight(brew: Boolean) = HomeBoilerSwitchPresentation.pendingAppearance(
             brew, pending, writeState, ownsPending, recoveryRunning = boilerRecoveryActive)
         val boilerIdentity = owner?.boilerDialDisplayIdentity
-        val dial = boilerDisplay.resolve(boilerIdentity, liveMachine, s.coffeeAt,
+        val dial = boilerDisplay.resolve(boilerIdentity, displayMachine, s.coffeeAt,
             s.settings.takeIf { boilerIdentity != null },
             canHold = !shotActive && owner?.manualShotActive != true && preparationIdle &&
-                (idle == null || io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(idle.alarmBits)),
+                (displayIdle == null || io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(displayIdle.alarmBits)),
             active = inFlight(true) || inFlight(false), targetActive = owner?.boilerTargetDisplayWriteActive == true)
         val readings = MachineHomeReadings.from(dial.frame)
         val brewCurrent = when (val frame = dial.frame) {
@@ -981,15 +984,15 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         }
         val warmingSession = owner?.boilerPresentationSession?.takeIf {
             !shotActive && !boilerRecoveryActive && !inFlight(true) && !inFlight(false) &&
-                idle != null && dial.frame === idle && idle.sleepStateRaw == 0 &&
-                io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(idle.alarmBits)
+                displayIdle != null && dial.frame === displayIdle && displayIdle.sleepStateRaw == 0 &&
+                io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(displayIdle.alarmBits)
         }
         boilerDials.getOrNull(0)?.present(brewCurrent, dial.brewTarget?.toFloat(), warmingSession)
         boilerDials.getOrNull(1)?.present((dial.frame as? IdleTelemetry)?.steamTemperatureHundredthsC?.div(100f),
             dial.steamTarget?.toFloat(), warmingSession)
-        // Only the boiler cards may hold the previous display; connection status, feed, and
-        // control gates still use independently freshness-checked live telemetry.
-        val liveReadings = if (dial.frame === liveMachine) readings else MachineHomeReadings.from(liveMachine)
+        // Display readings tolerate brief 0x40 gaps up to 10s; control gates still require
+        // independently freshness-checked live telemetry (1500ms).
+        val liveReadings = if (dial.frame === displayMachine) readings else MachineHomeReadings.from(displayMachine)
         brewTemperature.show(liveReadings.brewTemperature)
         if (boilerDials.isEmpty()) brewBoilerTemperature.showMetric(readings.brewTemperature.compactTemperature())
         brewPressure.show(liveReadings.brewPressure)

@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "41087edc02b7de465c16fc01cffc4f38786abe4902d86fc5ab940df7250de006",
+  "sha256": "ceb53e7ebccfba89a3493de8a41ffe4f4764d1a17aad0689f5800c97d166f2e6",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
@@ -101,6 +101,7 @@
     "machine_settings_edit_sleep_day": "编辑 %1$s 的睡眠/唤醒时间",
     "machine_settings_mock_connection": "Mock 模拟设备 · 无蓝牙连接",
     "machine_settings_schedule_incomplete": "计划回读不完整或异常；请核对机器，未知内容已标出",
+    "machine_settings_schedule_unconfigured": "机器尚未设置每周睡眠计划",
     "machine_settings_schedule_stale": "整周计划回报已过期或两段尚未配齐",
     "machine_settings_schedule_current": "整周计划已回读 · 周日到周六",
     "machine_settings_schedule_status_prefix": "时间修改：",

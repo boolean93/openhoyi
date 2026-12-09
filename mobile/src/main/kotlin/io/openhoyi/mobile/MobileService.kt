@@ -758,7 +758,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     val coffeeFirmware: CoffeeFirmware? get() = if(mock != null)
         snapshot.settings?.let { CoffeeFirmware(it.firmwareMajor,it.firmwareMinor,it.firmwarePatch) }
         else hub?.coffeeFirmware
-    val machineSettingsFresh: Boolean get() = (!staleSettingsRefreshBusy || proactiveSettingsRefreshBusy) &&
+    val machineSettingsFresh: Boolean get() = !staleSettingsRefreshBusy &&
         snapshot.settings != null && SettingsFreshness.isFresh(snapshot.settingsAt, elapsedNow())
     internal val settingsReadbackWithinWindow: Boolean get() = snapshot.settings != null &&
         SettingsFreshness.isFresh(snapshot.settingsAt, elapsedNow())
@@ -768,6 +768,73 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     val sleepScheduleFresh: Boolean get() = SleepScheduleFreshness.isFresh(
         snapshot.sleepFirst, snapshot.sleepFirstAt, snapshot.sleepSecond, snapshot.sleepSecondAt,
         elapsedNow())
+    private val sleepSchedulePairObserved: Boolean get() = SleepScheduleFreshness.hasFreshPair(
+        snapshot.sleepFirst, snapshot.sleepFirstAt, snapshot.sleepSecond, snapshot.sleepSecondAt,
+        elapsedNow())
+    private val sleepScheduleAwaitingSecondPart: Boolean get() = SleepScheduleFreshness.isAwaitingSecondPart(
+        snapshot.sleepFirst, snapshot.sleepFirstAt, snapshot.sleepSecondAt, elapsedNow())
+    private var settingsReadbackGapAt: Long? = null
+    private class PendingIdleFreshStart(
+        val profileId: String,
+        val expectedScaleMode: Boolean?,
+        val slot: Int,
+        val startPermit: (() -> Boolean)?,
+        val hub: NativeDeviceHub,
+        val generation: Long,
+        val deadlineMs: Long,
+    )
+    private var pendingIdleFreshStart: PendingIdleFreshStart? = null
+    internal val pendingIdleFreshStartActive: Boolean get() = pendingIdleFreshStart != null
+    private fun clearPendingIdleFreshStart() { pendingIdleFreshStart = null }
+    private fun noteSettingsReadbackGap(atMs: Long = elapsedNow()) {
+        if (snapshot.coffeeState == DeviceState.READY && snapshot.coffee is IdleTelemetry) {
+            settingsReadbackGapAt = atMs
+        }
+    }
+    internal fun isWithinSettingsReadbackIdleGap(now: Long = elapsedNow()): Boolean {
+        val gapAt = settingsReadbackGapAt ?: return false
+        val coffeeAt = snapshot.coffeeAt ?: return false
+        val idle = snapshot.coffee as? IdleTelemetry ?: return false
+        return snapshot.coffeeState == DeviceState.READY &&
+            idle.sleepStateRaw == 0 &&
+            io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(idle.alarmBits) &&
+            now >= gapAt && now - gapAt <= 4_000L &&
+            now >= coffeeAt && now - coffeeAt <= 5_000L
+    }
+    internal fun canDeferStartAcrossReadbackGap(profile: CurveProfile?, now: Long = elapsedNow()): Boolean {
+        if (mock != null || profile == null || !isWithinSettingsReadbackIdleGap(now)) return false
+        val settings = snapshot.settings ?: return false
+        if (!machineBrewSettingsAvailable) return false
+        if (brewPreparation.state !in setOf(BrewPreparation.State.IDLE, BrewPreparation.State.READY)) return false
+        val idle = snapshot.coffee as? IdleTelemetry ?: return false
+        val corrected = BrewPreparation.correctedTemperature(
+            idle.brewTemperatureHundredthsC, settings.brewCompensationTenthsC)
+        return io.openhoyi.session.PreheatGate.startBlock(
+            settings, corrected, profile.id, profile.temperatureC, brewPreparation) == null
+    }
+    private fun checkPendingIdleFreshStartTimeout(now: Long) {
+        val pending = pendingIdleFreshStart ?: return
+        val permitOk = pending.startPermit == null || runCatching { pending.startPermit.invoke() }.getOrDefault(false)
+        if (hub !== pending.hub || pending.hub.coffeeGeneration != pending.generation ||
+            snapshot.coffeeState != DeviceState.READY || !permitOk) {
+            pendingIdleFreshStart = null
+            return
+        }
+        if (now >= pending.deadlineMs) {
+            pendingIdleFreshStart = null
+            event(ResourceMessage(R.string.service_shot_start_blocked,
+                ResourceMessage(R.string.start_block_idle_not_fresh)), "shot.rejected")
+        }
+    }
+    private fun resumePendingIdleFreshStart() {
+        val pending = pendingIdleFreshStart ?: return
+        pendingIdleFreshStart = null
+        if (hub !== pending.hub || pending.hub.coffeeGeneration != pending.generation) return
+        val blocked = startShot(pending.profileId, pending.expectedScaleMode, pending.slot, pending.startPermit)
+        if (blocked != null) {
+            event(blocked, "shot.deferred_start_blocked")
+        }
+    }
     private var sequenceController: SequenceExecutionController? = null
     internal fun activeSequenceStatus(nowMs: Long = elapsedNow()): SequenceExecutionController.LiveStatus? =
         sequenceController?.takeIf { it.active }?.liveStatus(nowMs)
@@ -813,8 +880,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private val watchShot = object : Runnable {
         override fun run() {
             observeTare()
-            refreshStaleMachineSettings()
             autoRecoverUnknownReadbacks()
+            checkPendingIdleFreshStartTimeout(elapsedNow())
             if (mock == null && mockExtractionOwner == null) {
                 advanceSequence(elapsedNow())
                 evaluateRightLeverAuto(elapsedNow())
@@ -942,6 +1009,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         snapshot = if (role == DeviceRole.COFFEE) {
             if (state != DeviceState.READY) {
+                settingsReadbackGapAt = null
+                clearPendingIdleFreshStart()
                 splitWeek?.let(::markSplitUnknown)
                 splitBoiler?.let(::markSplitUnknown)
                 finishBrewFeedback(false)
@@ -1058,10 +1127,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 }
                 // Authentication may adopt an earlier received frame after GATT completion.
                 // Preserve its receipt time; an absent native observation is not fresh evidence.
+                noteSettingsReadbackGap(receivedAtMs)
                 snapshot.copy(settings = frame, settingsAt = if(mock!=null) elapsedNow()
                     else hub?.coffeeSettingsObservedAtMs)
             }
             is SleepPart -> {
+                noteSettingsReadbackGap(receivedAtMs)
                 if (frame.firstDaySundayIndex == 0) {
                     firstSleepSerial++
                     snapshot = snapshot.copy(sleepFirst = frame, sleepFirstAt = receivedAtMs, sleepSecondAt = null)
@@ -1087,6 +1158,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 snapshot
             }
             is IdleTelemetry -> {
+                settingsReadbackGapAt = null
                 observeCupCount(frame)
                 sleepSampleSerial++
                 val now=elapsedNow()
@@ -1115,6 +1187,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     alarmBits = frame.alarmBits, alarmAt = receivedAtMs)
             }
             is ExtractionTelemetry -> {
+                settingsReadbackGapAt = null
+                clearPendingIdleFreshStart()
                 val now=elapsedNow()
                 val prep=livePassive(PassiveKind.PREHEAT)
                 if (prep!=null && prep.token==brewPreparation.requestId && !prep.machineWaiting &&
@@ -1138,6 +1212,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             observeAppFeedbackEndCupCount(frame, receivedAtMs, now)
             if (frame.cupCount == 0 && cupReset.state == CupResetTracker.State.WAITING_ZERO)
                 maybeRefreshCupResetSettings(frame)
+            if (pendingIdleFreshStart != null && snapshot.coffeeState == DeviceState.READY &&
+                TelemetryFreshness.isFresh(receivedAtMs, now)) {
+                resumePendingIdleFreshStart()
+            }
         }
         val appShotInProgress = shotState !in setOf(ExtractionState.IDLE, ExtractionState.ENDED_OBSERVED) ||
             lastShotState !in setOf(ExtractionState.IDLE, ExtractionState.ENDED_OBSERVED)
@@ -2061,6 +2139,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private var unknownScheduleTokenSeen: Long? = null
     private var unknownScheduleEnteredAt = 0L
     private var lastUnknownScheduleRecoveryAt: Long? = null
+    private var unknownTemperatureActive = false
+    private var unknownTemperatureEnteredAt = 0L
+    private var lastUnknownTemperatureRecoveryAt: Long? = null
     private fun autoRecoverUnknownReadbacks() {
         if (fixtureClock != null || mock != null || !running || !appVisibility.visible) return
         val now = elapsedNow()
@@ -2085,11 +2166,23 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val anchor = lastUnknownScheduleRecoveryAt?.let { maxOf(unknownScheduleEnteredAt, it) } ?: unknownScheduleEnteredAt
             if (now - anchor >= 15_000L) {
                 refreshUnknownSleepSchedule()
+                return
+            }
+        }
+        val tempNeedsRecovery = boilerTargetNeedsReadback()
+        if (tempNeedsRecovery != unknownTemperatureActive) {
+            unknownTemperatureActive = tempNeedsRecovery
+            unknownTemperatureEnteredAt = if (tempNeedsRecovery) now else 0L
+        }
+        if (tempNeedsRecovery && canRefreshBoilerTarget()) {
+            val anchor = lastUnknownTemperatureRecoveryAt?.let { maxOf(unknownTemperatureEnteredAt, it) } ?: unknownTemperatureEnteredAt
+            if (now - anchor >= 15_000L) {
+                refreshBoilerTargetBaseline()
             }
         }
     }
-    /** Explicit read-only 0x01 sync when entering Machine Settings or tapping refresh; never replays writes. */
-    internal fun requestMachineSettingsReadback(includeMissingSchedule: Boolean = true): Boolean {
+    /** Explicit read-only 0x01 sync when entering Machine Settings (if missing/recovering) or tapping refresh; never replays writes. */
+    internal fun requestMachineSettingsReadback(includeMissingSchedule: Boolean = true, force: Boolean = false): Boolean {
         if (mock != null || snapshot.coffeeState != DeviceState.READY) return false
         val now = elapsedNow()
         if (settingsWrite.state == SettingsWriteTracker.State.UNKNOWN && canRefreshUnknownBoilerSettings) {
@@ -2103,8 +2196,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (boilerTargetNeedsReadback() && canRefreshBoilerTarget()) {
             return refreshBoilerTargetBaseline()
         }
-        if (!machineSettingsFresh || (includeMissingSchedule && !sleepScheduleFresh)) {
-            return refreshStaleMachineSettings(explicit = true, includeMissingSchedule = includeMissingSchedule)
+        val scheduleNeedsReadback = includeMissingSchedule &&
+            !sleepScheduleFresh && !sleepSchedulePairObserved && !sleepScheduleAwaitingSecondPart
+        if (force || !machineSettingsFresh || scheduleNeedsReadback) {
+            return refreshStaleMachineSettings(explicit = true, includeMissingSchedule = includeMissingSchedule, force = force)
         }
         return false
     }
@@ -2134,7 +2229,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (!canRefreshBoilerTarget()) return false
         boilerTargetSteps.sessionChanged(identity)
         val serialBefore = settingsSampleSerial
+        val now = elapsedNow()
+        lastUnknownTemperatureRecoveryAt = now
         staleSettingsRefreshBusy = true
+        noteSettingsReadbackGap(now)
         current.refreshStaleSettings({ boilerTargetSession() == identity && settingsRefreshSafe() },
             forceFreshReadback = true) { result ->
             staleSettingsRefreshBusy = false
@@ -2196,11 +2294,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
 
     fun changeMachineSetting(change: MachineSettingChange): String? {
+        clearPendingIdleFreshStart()
         if (boilerTargetSteps.active && io.openhoyi.session.SettingsReadbackPolicy.isTemperature(change))
             return getString(R.string.service_write_setting_pending)
         return applyMachineSetting(change)
     }
     private fun applyMachineSetting(change: MachineSettingChange): String? {
+        clearPendingIdleFreshStart()
         interruptUpdateInstallation()
         if (mock != null) {
             val result = mock.changeSetting(change)
@@ -2380,7 +2480,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private val settingsRefreshBudget = SettingsRefreshBudget()
     private var lastLegacyAutoSettingsRefresh: Pair<Long, Long>? = null
     private var staleSettingsRefreshBusy = false
-    private var proactiveSettingsRefreshBusy = false
     private val automaticSettingsSync=AutomaticSettingsRefresh()
     private var automaticSettingsSyncResult: AutomaticSettingsSyncNotice? = null
     internal val machineSettingsSyncStatus: Int? get() {
@@ -2397,8 +2496,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             null -> null
         }
     }
-    internal val machineSettingsSyncPending get() = staleSettingsRefreshBusy &&
-        (!proactiveSettingsRefreshBusy || !settingsReadbackWithinWindow)
+    internal val machineSettingsSyncPending get() = staleSettingsRefreshBusy
     internal val usesAutomaticBoilerSettingsSync get()=v2SettingEvidence
     private var nextSettingsTapRetryAt=0L
     internal val canRetryStaleMachineSettings:Boolean get() {
@@ -2406,7 +2504,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val source=current.coffeeReadbackCursor?.source ?: return false
         val observed=current.preheatSettingsBaseline?.takeIf {it.cursor.source===source}?.cursor?.sequence ?: return false
         val scheduleObserved = snapshot.sleepFirst != null || snapshot.sleepSecond != null
-        val needsRefresh = !machineSettingsFresh || (scheduleObserved && !sleepScheduleFresh)
+        val scheduleIncomplete = scheduleObserved && !sleepScheduleFresh && !sleepSchedulePairObserved && !sleepScheduleAwaitingSecondPart
+        val needsRefresh = !machineSettingsFresh || scheduleIncomplete
         return v2SettingEvidence && !staleSettingsRefreshBusy && needsRefresh &&
             elapsedNow()>=nextSettingsTapRetryAt && settingsRefreshSafe() && current.canRefreshStaleSettings &&
             automaticSettingsSync.hasSpent(source,current.coffeeGeneration,observed)
@@ -2478,19 +2577,16 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN))
     }
     /** A bounded settings synchronization, not a retry of the user's machine command. */
-    private fun refreshStaleMachineSettings(explicit:Boolean=false,switchRetry:Boolean=false,includeMissingSchedule:Boolean=false):Boolean {
+    private fun refreshStaleMachineSettings(explicit:Boolean=false,switchRetry:Boolean=false,includeMissingSchedule:Boolean=false,force:Boolean=false):Boolean {
         val current=hub ?: return false
         val generation=current.coffeeGeneration
         val now=elapsedNow()
         val scheduleObserved = snapshot.sleepFirst != null || snapshot.sleepSecond != null
-        val scheduleStale = scheduleObserved && !sleepScheduleFresh
-        val missingSchedule = includeMissingSchedule && !sleepScheduleFresh
-        val staleOrMissing = !machineSettingsFresh || scheduleStale || missingSchedule
-        val proactiveKeepFresh = !staleOrMissing && !explicit && !switchRetry && fixtureClock == null &&
-            (SettingsFreshness.needsProactiveRefresh(snapshot.settingsAt, now) ||
-                (scheduleObserved && (SettingsFreshness.needsProactiveRefresh(snapshot.sleepFirstAt, now) ||
-                    SettingsFreshness.needsProactiveRefresh(snapshot.sleepSecondAt, now))))
-        if (!staleOrMissing && !proactiveKeepFresh) return false
+        val scheduleNeedsReadback = !sleepScheduleFresh && !sleepSchedulePairObserved && !sleepScheduleAwaitingSecondPart
+        val scheduleStale = scheduleObserved && scheduleNeedsReadback
+        val missingSchedule = includeMissingSchedule && scheduleNeedsReadback
+        val staleOrMissing = force || !machineSettingsFresh || scheduleStale || missingSchedule
+        if (!staleOrMissing) return false
         val eligible=!staleSettingsRefreshBusy && settingsRefreshSafe() && current.canRefreshStaleSettings
         val proactive=v2SettingEvidence
         val cursorAtStart = if (proactive) current.coffeeReadbackCursor ?: return false else null
@@ -2500,30 +2596,26 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             if(switchRetry) {
                 if(!eligible || !canRetryStaleMachineSettings)return false
                 nextSettingsTapRetryAt=now+2_000L
-            } else if(proactiveKeepFresh) {
-                if(!automaticSettingsSync.claimProactive(owner,generation,observation,now,eligible))return false
             } else if(!automaticSettingsSync.claim(owner,generation,observation,now,eligible,explicit))return false
         } else {
             val scheduleObservationAt = listOfNotNull(snapshot.sleepFirstAt, snapshot.sleepSecondAt).minOrNull()
-            val legacyObservationAt = if (!machineSettingsFresh || SettingsFreshness.needsProactiveRefresh(snapshot.settingsAt, now))
-                snapshot.settingsAt else scheduleObservationAt
+            val legacyObservationAt = if (!machineSettingsFresh) snapshot.settingsAt else scheduleObservationAt
             if (!explicit && lastLegacyAutoSettingsRefresh?.let { it.first == generation && now - it.second < 30_000L } == true)
                 return false
             if (!eligible || !settingsRefreshBudget.claim(generation, legacyObservationAt, now, explicit)) return false
             if (!explicit) lastLegacyAutoSettingsRefresh = generation to now
         }
-        if (proactive && !proactiveKeepFresh) automaticSettingsSyncResult = null
+        if (proactive) automaticSettingsSyncResult = null
         staleSettingsRefreshBusy = true
-        proactiveSettingsRefreshBusy = proactiveKeepFresh
+        noteSettingsReadbackGap(now)
         logMachineStateGate("settings.refresh_started")
-        val forceFresh = proactive || scheduleStale || missingSchedule || proactiveKeepFresh
+        val forceFresh = force || proactive || scheduleStale || missingSchedule
         current.refreshStaleSettings({hub===current && current.coffeeGeneration==generation && settingsRefreshSafe()},
             forceFreshReadback=forceFresh) {result ->
             staleSettingsRefreshBusy = false
-            proactiveSettingsRefreshBusy = false
             logs.record("settings.refresh_finished",mapOf("result" to result.javaClass.simpleName,
                 "version" to BuildConfig.VERSION_NAME))
-            if (!proactiveKeepFresh && cursorAtStart != null && hub === current && current.coffeeGeneration == generation &&
+            if (cursorAtStart != null && hub === current && current.coffeeGeneration == generation &&
                 current.coffeeReadbackCursor?.source === cursorAtStart.source) {
                 val finished = elapsedNow()
                 if(result !is OperationResult.Success)nextSettingsTapRetryAt=finished+2_000L
@@ -2676,6 +2768,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
 
     fun resetCupCount(expectedCount: Int): String? {
+        clearPendingIdleFreshStart()
         interruptUpdateInstallation()
         if (mock != null) {
             val result = mock.resetCupCount(expectedCount)
@@ -2759,6 +2852,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return null
     }
     fun changeSleepSchedule(expected: WeeklySleepSchedule, target: WeeklySleepSchedule, allDays: Boolean = false): String? {
+        clearPendingIdleFreshStart()
         interruptUpdateInstallation()
         if (mock != null) {
             val result = mock.changeSchedule(expected, target, allDays)
@@ -3161,6 +3255,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
 
     fun enterSleepNow(): String? {
+        clearPendingIdleFreshStart()
         interruptUpdateInstallation()
         if (mock != null) {
             val result = mock.sleepNow()
@@ -3255,6 +3350,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC,
             settings.brewCompensationTenthsC)
     }
+    /** Display-only corrected brew temperature using the 10s Home/Extraction display staleness window. */
+    internal fun displayCorrectedBrewTemperature(now: Long = elapsedNow()): Int? {
+        val frame = LiveTelemetry.machineDisplay(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt, now)
+            as? IdleTelemetry ?: return null
+        val settings = snapshot.settings ?: return null
+        if (!machineBrewSettingsAvailable) return null
+        return BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC,
+            settings.brewCompensationTenthsC)
+    }
     /** One read-only reason for the grey start action in both extraction screens. No writes. */
     private fun customCurveFirmwareBlock(profile: CurveProfile?): String? {
         val sequence = profile?.let { controlledCurveLibrary().find(it.id)?.sequenceDocument }
@@ -3285,9 +3389,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (!quietReadback && hub?.settingsSyncBlocksStart == true) return getString(R.string.ble_settings_sync_before_start)
         customCurveFirmwareBlock(profile)?.let { return it }
         tareStartBlock(forTargetWeight = (profile?.targetHundredthsGram ?: 0) > 0)?.let { return it }
-        shotGate.startBlock(profile, snapshot.coffeeState, snapshot.coffee, snapshot.coffeeAt,
-            snapshot.scaleState, snapshot.scaleObservation, elapsedNow(), shotState,
-            validated = profile?.let((application as MobileApplication).curves::validated) == true)?.let { return it }
+        val now = elapsedNow()
+        val validated = profile?.let((application as MobileApplication).curves::validated) == true
+        val gateBlock = shotGate.startBlock(profile, snapshot.coffeeState, snapshot.coffee, snapshot.coffeeAt,
+            snapshot.scaleState, snapshot.scaleObservation, now, shotState, validated = validated)
+        if (gateBlock != null) {
+            val deferrable = gateBlock == getString(R.string.start_block_idle_not_fresh) &&
+                canDeferStartAcrossReadbackGap(profile, now) &&
+                shotGate.startBlock(profile, snapshot.coffeeState, snapshot.coffee, now,
+                    snapshot.scaleState, snapshot.scaleObservation, now, shotState, validated = validated) == null
+            if (!deferrable) return gateBlock
+        }
         if ((!quietReadback || !ongoingSettingsWrite) &&
             blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK,
                 SettingsWriteTracker.State.UNKNOWN)) return getString(R.string.service_shot_settings_start_block)
@@ -3386,6 +3498,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
 
     fun prepareBrew(profileId: String, expectedScaleMode: Boolean?, slot: Int): String? {
+        clearPendingIdleFreshStart()
         val blocked = prepareBrewRequest(profileId, expectedScaleMode, slot, null)
         if (blocked == null) {
             autoPreheatResource = null
@@ -3668,10 +3781,33 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             event(ResourceMessage(R.string.service_shot_scale_connection_changed), "shot.rejected")
             return getString(R.string.service_shot_scale_connection_changed)
         }
+        clearPendingIdleFreshStart()
+        val now = elapsedNow()
+        val validated = profile?.let(library::validated) == true
         val blocked = shotGate.startBlockMessage(profile, snapshot.coffeeState, snapshot.coffee, snapshot.coffeeAt, snapshot.scaleState,
-            snapshot.scaleObservation, elapsedNow(), current.extraction.state,
-            validated = profile?.let(library::validated) == true)
+            snapshot.scaleObservation, now, current.extraction.state, validated = validated)
         if (blocked != null) {
+            if (blocked.resourceId == R.string.start_block_idle_not_fresh &&
+                canDeferStartAcrossReadbackGap(profile, now) &&
+                shotGate.startBlockMessage(profile, snapshot.coffeeState, snapshot.coffee, now, snapshot.scaleState,
+                    snapshot.scaleObservation, now, current.extraction.state, validated = validated) == null &&
+                customCurveFirmwareBlock(requireNotNull(profile)) == null &&
+                current.yieldSettingsReadbackForStart()) {
+                pendingIdleFreshStart = PendingIdleFreshStart(
+                    profileId = profileId,
+                    expectedScaleMode = expectedScaleMode,
+                    slot = slot,
+                    startPermit = startPermit,
+                    hub = current,
+                    generation = current.coffeeGeneration,
+                    deadlineMs = now + 3_500L,
+                )
+                logs.record("shot.start.deferred_readback_gap", mapOf(
+                    "ownerId" to ownerId, "curveId" to profile.id,
+                    "idleAgeMs" to (snapshot.coffeeAt?.let { now - it }?.toString() ?: "missing"),
+                ))
+                return null
+            }
             event(ResourceMessage(R.string.service_shot_start_blocked, blocked), "shot.rejected")
             return blocked.render { id, args -> getString(id, *args) }
         }
@@ -3784,6 +3920,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal val coffeeDeliveries get() = hub?.coffeeDeliveries.orEmpty()
 
     fun stopShot() {
+        clearPendingIdleFreshStart()
         interruptUpdateInstallation()
         val seq = sequenceController?.takeIf { it.active }
         if (seq != null) {

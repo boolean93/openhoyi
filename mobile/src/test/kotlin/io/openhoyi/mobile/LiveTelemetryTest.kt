@@ -33,6 +33,16 @@ class LiveTelemetryTest {
         assertNull(LiveTelemetry.machine(machine, DeviceState.FAILED, 2490, 2500))
     }
 
+    @Test fun homeDisplayToleratesBriefGapsUpTo10SecondsWithoutRelaxingControlFreshness() {
+        assertSame(machine, LiveTelemetry.machineDisplay(machine, DeviceState.READY, 1000, 4000))
+        assertSame(machine, LiveTelemetry.machineDisplay(machine, DeviceState.READY, 1000, 11_000))
+        assertNull(LiveTelemetry.machineDisplay(machine, DeviceState.READY, 1000, 11_001))
+        assertNull(LiveTelemetry.machineDisplay(machine, DeviceState.READY, 11_001, 11_000))
+        assertNull(LiveTelemetry.machineDisplay(machine, DeviceState.READY, -1, 0))
+        assertNull(LiveTelemetry.machineDisplay(machine, DeviceState.DISCONNECTED, 1000, 2000))
+        assertNull(LiveTelemetry.machine(machine, DeviceState.READY, 1000, 4000))
+    }
+
     @Test fun unsupportedWeightAndNegativeTimestampAreNotLiveReadings() {
         for(weight in listOf(-50_001,600_001,Int.MIN_VALUE,Int.MAX_VALUE))
             assertNull(LiveTelemetry.scale(scale.copy(hundredthsGram=weight),DeviceState.READY,1000))

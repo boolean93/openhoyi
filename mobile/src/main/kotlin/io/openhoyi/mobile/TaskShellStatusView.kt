@@ -325,7 +325,7 @@ internal class TaskShellStatusView(
 
     fun present(owner: MobileService?) {
         val snapshot = owner?.snapshot ?: MobileSnapshot()
-        val idle = LiveTelemetry.machine(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt,
+        val idle = LiveTelemetry.machineDisplay(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt,
             MobileMonotonicClock.elapsedRealtime()) as? IdleTelemetry
         val active = owner?.manualShotActive == true || owner?.shotState in setOf(
             ExtractionState.STARTING, ExtractionState.RUNNING, ExtractionState.STOP_REQUESTED)

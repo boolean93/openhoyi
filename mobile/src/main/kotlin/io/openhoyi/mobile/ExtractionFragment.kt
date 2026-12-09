@@ -851,8 +851,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         owner.extractionStartBlock(current)?.let {
             permit.revoke(); toast(it); render(); return
         }
-        owner.studioStartBlock(expected)?.let {
-            permit.revoke(); toast(it); render(); return
+        if (!owner.canDeferStartAcrossReadbackGap(expected)) {
+            owner.studioStartBlock(expected)?.let {
+                permit.revoke(); toast(it); render(); return
+            }
         }
         if (!permit.claim()) { toast(getString(R.string.shortcut_start_cancelled)); render(); return }
         // Existing service gates and scale tare remain authoritative, including at final dispatch.
@@ -866,16 +868,19 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         if (taskHost.observeOnly) return
         taskHost.revokeShortcutStart()
         val owner = service ?: run { toast(getString(R.string.service_unavailable)); return }
+        if (owner.pendingIdleFreshStartActive) { render(); return }
         val library = (application as MobileApplication).curves
         val profile = selected()?.let { library.resolve(it.id, owner.snapshot.scaleState == DeviceState.READY, presetSlot) }
         val blocked = owner.extractionStartBlock(profile, selected() != null && profile == null)
         if (!ExtractionStartAction.permit(blocked, ::toast)) { render(); return }
         requireNotNull(profile)
-        owner.studioStartBlock(profile)?.let { block ->
-            if(DirectExtractionStart.offerPreheat(owner.studioStartReason(profile),
-                    owner.currentCorrectedBrewTemperature(),profile.temperatureC))confirmPrepare(profile)
-            else toast(block)
-            render();return
+        if (!owner.canDeferStartAcrossReadbackGap(profile)) {
+            owner.studioStartBlock(profile)?.let { block ->
+                if(DirectExtractionStart.offerPreheat(owner.studioStartReason(profile),
+                        owner.currentCorrectedBrewTemperature(),profile.temperatureC))confirmPrepare(profile)
+                else toast(block)
+                render();return
+            }
         }
         // The service resolves this exact selected identity/slot and rechecks scale mode and
         // dispatch safety. No request survives navigation, binding, resume or dialog dismissal.
@@ -936,13 +941,14 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             cupState == ExtractionState.STARTING || cupState == ExtractionState.RUNNING
         }
         val now = MobileMonotonicClock.elapsedRealtime()
-        val frame = LiveTelemetry.machine(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt, now)
+        val active=owner?.manualShotActive==true || state in setOf(ExtractionState.STARTING,
+            ExtractionState.RUNNING,ExtractionState.STOP_REQUESTED)
+        val frame = if (active) LiveTelemetry.machine(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt, now)
+            else LiveTelemetry.machineDisplay(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt, now)
         val displayState = ExtractionStartObservationPresentation.displayState(cupState, startObservation,
             requiresStartObservation = owner?.usesAutomaticBoilerSettingsSync == true,
             legacyFlowObserved = owner?.hasObservedExtractionFlow == true)
         val statusLabel = shotLabel(displayState)
-        val active=owner?.manualShotActive==true || state in setOf(ExtractionState.STARTING,
-            ExtractionState.RUNNING,ExtractionState.STOP_REQUESTED)
         chart.compactRunningExplanation = active
         pageHeader.visibility = View.VISIBLE
         val edge = dp(if (compactLandscapeLayout) 2 else 4)
@@ -965,11 +971,14 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             getString(R.string.extraction_disconnect_advice_suffix) else
             owner?.manualSafetyMessage?.let { "\n$it" }.orEmpty()
         val studio = snapshot.settings?.flags?.and(0x04) == 0x04
-        val corrected = owner?.currentCorrectedBrewTemperature()
+        val corrected = owner?.displayCorrectedBrewTemperature(now)
         val temperatureReady = profile != null && corrected != null &&
             BrewPreparation.isAtTarget(corrected, profile.temperatureC)
         val preparation = owner?.brewPreparationState ?: BrewPreparation.State.IDLE
-        val studioBlocked = if (owner != null && profile != null) owner.studioStartBlock(profile) else null
+        val pendingDeferredStart = owner?.pendingIdleFreshStartActive == true
+        val deferringReadbackGap = owner != null && profile != null && owner.canDeferStartAcrossReadbackGap(profile, now)
+        val studioBlocked = if (owner != null && profile != null && !deferringReadbackGap && !pendingDeferredStart)
+            owner.studioStartBlock(profile) else null
         val quietSettingsSync = owner?.machineSettingsSyncPending == true
         val studioReadinessBlock = studioBlocked.takeUnless { quietSettingsSync && owner?.machineBrewSettingsAvailable == false }
         val attention = owner?.machineControlAttentionMessage
@@ -1061,6 +1070,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN -> shotLabel(ExtractionState.OUTCOME_UNKNOWN)
             manualOutcome == ManualShotPresentationGate.Outcome.DISCARDED -> getString(R.string.extraction_manual_label)
             owner?.scalePreflight == true -> getString(R.string.extraction_preflight_label)
+            pendingDeferredStart -> shotLabel(ExtractionState.STARTING)
             seqClockLabel != null -> seqClockLabel
             else -> statusLabel
         }
@@ -1109,6 +1119,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN -> getString(R.string.extraction_unknown_guidance)
             manualOutcome == ManualShotPresentationGate.Outcome.DISCARDED -> ""
             owner?.scalePreflight == true -> getString(R.string.extraction_preflight_guidance)
+            pendingDeferredStart -> getString(R.string.extraction_starting_guidance)
             seqGuidance != null -> seqGuidance
             startObservation == io.openhoyi.session.ShotStartObservation.NOT_CONFIRMED -> getString(R.string.extraction_start_no_observation_guidance)
             displayState == ExtractionState.STARTING -> getString(R.string.extraction_starting_guidance)
@@ -1473,7 +1484,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             else -> visual.livePreheatingProgress
         }
         AutoPreheatButton.bind(startAction, preheatModel, corrected, profile?.temperatureC,
-            if (showPreheatStatus) owner?.autoPreheatMessage else null, progressColor = progressBarColor)
+            if (pendingDeferredStart) shotLabel(ExtractionState.STARTING)
+            else if (showPreheatStatus) owner?.autoPreheatMessage else null, progressColor = progressBarColor)
         startAction.contentDescription = listOfNotNull(startAction.contentDescription?.toString(), readinessBlock ?: studioReadinessBlock)
             .joinToString(" · ")
         val stopAction = StopActionPresentation.describe(state, snapshot.coffeeState, owner?.running == true)
