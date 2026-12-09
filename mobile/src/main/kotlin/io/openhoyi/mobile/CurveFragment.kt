@@ -275,10 +275,27 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 .putString("sort", sortMode.name).putBoolean("customOnly", customOnly).apply()
             refreshList()
         }.apply {
-            productStyle.button(this)
-            protectBrowserTools()
+            if (productStyle.studio) {
+                productStyle.apply(this, TaskProductVisualStyle.Type(12, 500, 18))
+                isAllCaps = false
+                gravity = android.view.Gravity.CENTER
+                setSingleLine(true)
+                minHeight = dp(38)
+                minimumHeight = dp(38)
+                minimumWidth = dp(48)
+                elevation = 0f; stateListAnimator = null; backgroundTintList = null
+                setTextColor(productStyle.ink)
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(productStyle.selected),
+                    productStyle.shape(productStyle.surface, outline = true, radius = 999),
+                    productStyle.shape(android.graphics.Color.WHITE, radius = 999),
+                )
+                StudioCapsuleGeometry.applyTo(this, heightDp = 38f, verticalPaddingDp = 4, baseTextMarginDp = 13f)
+            } else {
+                productStyle.button(this)
+                setSingleLine(true)
+            }
         }
-        browser.addView(sort, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         if ((application as MobileApplication).curveUsageResult.isFailure)
             HoyiUi.label(host, browser, getString(R.string.curve_usage_unavailable), 14, muted = true)
                 .apply {
@@ -288,11 +305,46 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val categories = CurveCategoryFilter.entries
         val filter = HorizontalScrollView(host).apply {
             isHorizontalScrollBarEnabled = false; tag = "product/curve-library/filter"
-            protectBrowserTools()
         }
         val filterRow = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
         filter.addView(filterRow)
-        browser.addView(filter, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        val filterBar = object : LinearLayout(host) {
+            private var stacked = false
+            init {
+                orientation = HORIZONTAL
+                isBaselineAligned = false
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                if (childCount == 2 && filter.visibility != View.GONE && sort.visibility != View.GONE) {
+                    sort.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+                    val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                    val narrow = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED &&
+                        available - sort.measuredWidth - dp(8) < dp(140)
+                    if (stacked != narrow) {
+                        stacked = narrow
+                        orientation = if (stacked) VERTICAL else HORIZONTAL
+                        gravity = if (stacked) android.view.Gravity.START else android.view.Gravity.CENTER_VERTICAL
+                        filter.layoutParams = if (stacked) LayoutParams(-1, -2) else LayoutParams(0, -2, 1f)
+                        sort.layoutParams = LayoutParams(-2, -2).apply {
+                            if (stacked) {
+                                topMargin = dp(6)
+                                gravity = android.view.Gravity.END
+                            } else {
+                                marginStart = dp(8)
+                            }
+                        }
+                    }
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
+            protectBrowserTools()
+            addView(filter, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(sort, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        }
+        browser.addView(filterBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         val filterChips = mutableListOf<TextView>()
         fun updateFilterChips() {
             filterChips.forEachIndexed { index, chip ->
@@ -733,6 +785,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         // The collection already reads IME insets during resize; apply chrome changes after measure.
         collection.onImeVisibilityChanged = { visible ->
             val controlVisibility = if (visible) View.GONE else View.VISIBLE
+            filterBar.visibility = controlVisibility
             sort.visibility = controlVisibility
             filter.visibility = controlVisibility
         }
