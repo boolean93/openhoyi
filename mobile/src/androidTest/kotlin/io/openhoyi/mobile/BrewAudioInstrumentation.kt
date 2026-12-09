@@ -88,8 +88,12 @@ class BrewAudioInstrumentation : Instrumentation() {
     private var upgradeChecks: String? = null
     private var splitMachineWriteFileChecks = false
     private var bleV2DetachedBootstrap = false
+    private var leverRecipeRefreshChecks = false
+    private var firmwareVmChecks = false
     override fun onCreate(arguments: Bundle?) {
         splitMachineWriteFileChecks = arguments?.getString("splitMachineWriteFileChecks") == "true"
+        leverRecipeRefreshChecks = arguments?.getString("leverRecipeRefreshChecks") == "true"
+        firmwareVmChecks = arguments?.getString("firmwareVmChecks") == "true"
         aiSafetyArguments = arguments?.takeIf { it.getString("aiSafetyChecks") == "true" }?.let(::Bundle)
         aiPreviewArguments = arguments?.takeIf { it.getString("aiPreviewOnly") == "true" }?.let(::Bundle)
         downloadRoutingChecks = arguments?.getString("downloadRoutingChecks") == "true"
@@ -171,6 +175,16 @@ class BrewAudioInstrumentation : Instrumentation() {
         val report = Bundle()
         try {
             check(BuildConfig.MOCK_MODE && targetContext.packageName == "io.openhoyi.mobile.mock")
+            if (leverRecipeRefreshChecks) {
+                val summary = LeverRecipeRefreshAndVmChecks(this).runServiceChecks()
+                report.putString("stream", "$summary\n")
+                finish(Activity.RESULT_OK, report); return
+            }
+            if (firmwareVmChecks) {
+                val summary = LeverRecipeRefreshAndVmChecks(this).runFirmwareVmChecks()
+                report.putString("stream", "$summary\n")
+                finish(Activity.RESULT_OK, report); return
+            }
             if (bleV2DetachedBootstrap) {
                 check(disposableCiEmulator && BuildConfig.BLE_SAME_ID_QA &&
                     android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))

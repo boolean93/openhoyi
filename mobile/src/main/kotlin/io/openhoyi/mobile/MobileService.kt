@@ -1628,10 +1628,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     if(detail.startsWith("coffee.auto_reconnect.trigger=") || detail.startsWith("coffee.auto_reconnect.blocked="))
                         logs.record("coffee.auto_reconnect",mapOf("signal" to detail.removePrefix("coffee.auto_reconnect.")))
                     else if (detail.startsWith("scale.auto_reconnect.")) event(detail, "scale.auto_reconnect")
+                    else if (detail.startsWith("scale.scan.timemore="))
+                        logs.record("scale.scan.timemore", mapOf("detail" to detail.removePrefix("scale.scan.timemore=").take(512), "ownerId" to ownerId))
                     else if(detail.startsWith("coffee.auto_reconnect."))event(detail,"coffee.auto_reconnect")
                     else if(ConnectionDiagnosticDisplay.isInformational(detail))
                         logs.record("ble.diagnostic.info",mapOf("detail" to detail,"ownerId" to ownerId))
-                    else event(ResourceMessage(R.string.service_event_communication_error), "ble.diagnostic")
+                    else event(ResourceMessage(R.string.service_event_communication_error), "ble.diagnostic", extra = mapOf("detail" to detail.take(256)))
                 },
                 trace = { role, trace ->
                     logs.record("wire.${trace.kind}", buildMap {
@@ -2737,7 +2739,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             }
             event(ResourceMessage(resource), "lever_recipe.result")
             if (persisted && state == MachineLeverRecipeStore.State.SENT && mock == null && current != null) {
-                // Read fresh mode/settings once. 0x83 is NOT stored-recipe verification.
+                // Bounded post-0x08 settings sync (+350ms, up to 2 attempts until 0x83 arrives).
+                // 0x83 refreshes SETTINGS only; it is never stored-recipe verification.
                 current.refreshStoredRecipeSettings({
                     holdsMachineWriter() && hub === current && current.coffeeGeneration == generation && leverDeviceAddress == expectedAddress &&
                         snapshot.coffeeState == DeviceState.READY && !leverStore.blocked &&
@@ -3432,6 +3435,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     fun studioStartBlock(profile: CurveProfile): String? = if (!machineBrewSettingsAvailable)
         getString(R.string.studio_settings_stale) else studioStartGate.block(
         snapshot.settings, currentCorrectedBrewTemperature(), profile, brewPreparation)
+    /** Explicit user-action recovery when brew/preheat hits stale settings; never called from render(). */
+    internal fun refreshBrewSettingsIfStale(): Boolean =
+        mock == null && snapshot.coffeeState == DeviceState.READY && !machineBrewSettingsAvailable &&
+            refreshStaleMachineSettings(explicit = true)
     /** Explicit use only. A caller permit gates the positive write, never its cancellation. */
     fun useCurveForPreheat(profileId: String, expectedScaleMode: Boolean?, slot: Int,
         sourcePermit: (() -> Boolean)? = null): String? {
@@ -3448,7 +3455,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (settings.flags and 0x04 == 0) return null
         val profile = selectedCurve(profileId, slot)
             ?: return autoPreheatRejected(ResourceMessage(R.string.start_block_curve_missing))
-        if (!machineBrewSettingsAvailable) return autoPreheatRejected(ResourceMessage(R.string.studio_settings_stale))
+        if (!machineBrewSettingsAvailable) {
+            refreshBrewSettingsIfStale()
+            return autoPreheatRejected(ResourceMessage(R.string.studio_settings_stale))
+        }
         val actual = currentCorrectedBrewTemperature()
             ?: return autoPreheatRejected(ResourceMessage(R.string.service_auto_temperature_waiting))
         if (BrewPreparation.isAtTarget(actual, profile.temperatureC)) return null
@@ -3557,7 +3567,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK))
             return getString(R.string.service_write_setting_waiting)
         val settings = snapshot.settings ?: return getString(R.string.settings_missing)
-        if (!machineBrewSettingsAvailable) return getString(R.string.service_shot_preheat_settings_stale)
+        if (!machineBrewSettingsAvailable) {
+            refreshBrewSettingsIfStale()
+            return getString(R.string.service_shot_preheat_settings_stale)
+        }
         if (settings.flags and 0x04 == 0) return getString(R.string.service_shot_preheat_cafe_mode)
         val profile = selectedCurve(profileId, slot)
         if (profile != null && profile.scaleMode != expectedScaleMode) return getString(R.string.service_shot_scale_changed)
@@ -4328,14 +4341,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     private fun resolvedMessage(resource: ResourceMessage): SnapshotMessage =
         SnapshotMessage.resource(resource) { id, args -> getString(id, *args) }
-    private fun event(resource: ResourceMessage, kind: String = "mobile.event", display: Boolean = true) =
-        recordMessage(resolvedMessage(resource), kind, display)
+    private fun event(resource: ResourceMessage, kind: String = "mobile.event", display: Boolean = true, extra: Map<String, String> = emptyMap()) =
+        recordMessage(resolvedMessage(resource), kind, display, extra)
     private fun event(message: String, kind: String = "mobile.event") =
         recordMessage(SnapshotMessage.raw(message), kind)
-    private fun recordMessage(message: SnapshotMessage, kind: String, display: Boolean = true) {
+    private fun recordMessage(message: SnapshotMessage, kind: String, display: Boolean = true, extra: Map<String, String> = emptyMap()) {
         (application as? MobileApplication)?.let { app -> runCatching { app.releaseUpdates.interruptionStateChanged() } }
         if(display)snapshot = snapshot.copy(message = message)
-        logs.record(kind, mapOf("message" to message.initialText, "ownerId" to ownerId))
+        logs.record(kind, extra + mapOf("message" to message.initialText, "ownerId" to ownerId))
         Log.i(TAG, message.initialText)
     }
     private fun connectionNotification(warning: String?): Notification = notificationDisplay.connection(warning, CHANNEL)

@@ -53,7 +53,11 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
                 is GattOperation.Connect -> {
                     val adapter=(context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
                     if(adapter==null||!adapter.isEnabled)false else {
-                        gatt=adapter.getRemoteDevice(operation.address).connectGatt(context,false,callback(generation),BluetoothDevice.TRANSPORT_LE)
+                        val device=adapter.getRemoteDevice(operation.address)
+                        runCatching { device.bondState }.getOrNull()?.let {
+                            record("connect_config",generation,token,operation,"bondState=$it")
+                        }
+                        gatt=device.connectGatt(context,false,callback(generation),BluetoothDevice.TRANSPORT_LE)
                         gatt!=null
                     }
                 }
@@ -91,6 +95,10 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
         try {if(allowed())old?.disconnect()} catch(_:SecurityException) {} finally {old?.close()}
     }
     private fun endpoint(ch:BluetoothGattCharacteristic)=Endpoint(ch.service.uuid.toString(),ch.uuid.toString())
+    private fun compactUuid(uuid:UUID):String {
+        val text=uuid.toString().lowercase(java.util.Locale.ROOT)
+        return if(text.startsWith("0000") && text.endsWith("-0000-1000-8000-00805f9b34fb"))text.substring(4,8) else text
+    }
     private fun callback(gen:Long)=object:BluetoothGattCallback() {
         private fun dispatch(g:BluetoothGatt,block:()->Unit){handler.post {if(g===gatt&&gen==generation)block()}}
         private fun finish(status:Int,extra:List<CharacteristicInfo> = emptyList()) {
@@ -111,6 +119,13 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
                 val p=c.properties
                 CharacteristicInfo(endpoint(c),p and BluetoothGattCharacteristic.PROPERTY_WRITE!=0,p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0,p and BluetoothGattCharacteristic.PROPERTY_NOTIFY!=0,p and BluetoothGattCharacteristic.PROPERTY_INDICATE!=0)
             }}else emptyList()
+            if(status==0) {
+                val summary=g.services.flatMap { s ->
+                    val su=compactUuid(s.uuid)
+                    s.characteristics.map { c -> "$su/${compactUuid(c.uuid)}:0x${c.properties.toString(16)}" }
+                }.take(32).joinToString(",")
+                record("discovered_gatt",gen,pending?.token,pending?.op,"count=${info.size} chars=$summary")
+            }
             finish(status,info)
         }
         override fun onDescriptorWrite(g:BluetoothGatt,d:BluetoothGattDescriptor,status:Int)=dispatch(g){

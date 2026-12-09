@@ -15,8 +15,9 @@
 | `bookoo-ultra-legacy` | 含 `ULTRA` | 同上 | 同上 | 同上 | [文档] |
 | `felicita-ascii-legacy` | 含 `FELICITA` | `0000ffe0-…` | `0000ffe1-…` | `0000ffe1-…` | [文档] |
 | `felicita-ascii-read-only` | 同上（已存旧选择） | 同上 | 禁写 | 同上 | [文档] |
-| `timemore-dot` | `DOT` / `TES017` | `0000fff0-…` | `0000fff2-…` | `0000fff1-…` | [文档] |
-| `timemore-basic-link` | `BASIC 3 LINK` / `TES016` | 同上 | 同上 | 同上 | [文档] |
+| `timemore-dot` | `DOT` / `TES017` 或 `FFF0` + `0xFFFF[01|02, 01]` | `0000fff0-…` | `0000fff2-…` | `0000fff1-…` | [文档] |
+| `timemore-basic-link` | `BASIC 3 LINK` / `TES016` 或 `FFF0` + `0xFFFF[01|02, 02]` | 同上 | 同上 | 同上 | [文档] |
+| `timemore-esp` | `TIMEMORE ESP` / `TES015` / `ESPRO` 或 `FFF0` + `0xFFFF[01|02, 03]` | 同上 | 同上 | 同上 | [文档] |
 | `timemore-legacy-read-only` | `TIMEMORE SCALE` | `0000181d-…` | 禁写 | `00002a9d-…` | [未验证] |
 | `acaia-a-legacy` | `PROCHBT` / `ACAIA` | `00001820-…` | `00002a80-…` | `00002a80-…` | [文档] |
 | `acaia-ap-legacy` | `PEARL` / `LUNAR` / `PYXIS` | `49535343-fe7d-…` | `49535343-8841-…` | `49535343-1e4d-…` | [文档] |
@@ -27,7 +28,7 @@ UUID 省略部分为 `-0000-1000-8000-00805f9b34fb`。
 
 **发现规则**：广播名只是候选线索，不是协议证明。选定时必须**同时**记住 `address + protocolId`，
 连接后必须找到表中**唯一**的 service／characteristic 组合；找不到就失败，不做端点遍历或写失败重试。
-名称归一化（小写、`-`/`_`/空格归一）后匹配，`TIMEMORE` 两类用整串正则，避免误配子型号。
+名称归一化（小写、`-`/`_`/空格归一）后匹配，`TIMEMORE` 三类 2025 新代单秤用整串正则，并支持 `FFF0` 服务 + `0xFFFF` Manufacturer Data（`[0x01|0x02, 0x01=DOT/0x02=Basic3/0x03=ESPRO]`）识别改名设备，避免误配子型号或无关 `ESP32` 设备。
 
 ### 能力矩阵（决定能不能参与联动）
 
@@ -37,7 +38,7 @@ UUID 省略部分为 `-0000-1000-8000-00805f9b34fb`。
 | ULTRA | ✓ | ✓ | ✓ | ✓ | — | — |
 | Felicita（可写） | ✓ | ✓ | — | — | ✓（协议支持） | — |
 | DiFluid EE/DD | ✓ | ✓ | — | — | ✓（协议支持） | — |
-| TIMEMORE DOT / Basic3 | ✓ | ✓ | ✓ | ✓ | — | — |
+| TIMEMORE DOT / Basic3 / ESP | ✓ | ✓ | ✓ | ✓ | — | — |
 | Acaia A | ✓ | ✓ | — | — | — | — |
 | Acaia AP | ✓ | — | — | — | — | — |
 | 只读三类 | ✓ | — | — | — | — | — |
@@ -94,10 +95,11 @@ xor = byte0..byte4 的异或
 - **Felicita**（`FFE0/FFE1`，订阅后不写）：18 字节 ASCII，`b0=1 b1=2`，`b2` 符号，
   `b3..b8` 六位 ASCII 数字，`b9..b10` 为 `" g"` 或 `"oz"`，`b16..b17 = 0D 0A`。
   只接受克；盎司帧直接丢弃。去皮仅单字节 `0x54`。
-- **TIMEMORE DOT / Basic3**（`FFF0/FFF1/FFF2`）：流式分帧，**必须 write-without-response**。
+- **TIMEMORE DOT / Basic3 / ESP（TES015）**（`FFF0/FFF1/FFF2`）：流式分帧，**必须 write-without-response**。
   初始化：`setGrams`(0 ms)、`readUnit`(200 ms)。**单位 ACK 不等于单位已确认**，
   必须收到本连接内单位=克的响应后才采信重量。去皮要等命令 `0x0D` 的 ACK，
-  且 ACK 前面的那帧重量不能用来确认。不发模式 08、复位、配对。
+  且 ACK 前面的那帧重量不能用来确认；其中 `timemore-esp` 依据官方客户端 2.7.1 发送 2 字节全零载荷（`A5 5A 03 0D 00 02 00 00 <crc>`），
+  ESPRO 独有的模式阶段 `0x08`、穿透计时 `0x09`、型号回读 `0x13`（`TES015`）与亮度 `0x25` 按未知帧安全忽略。不发模式 08、复位、配对。
 - **Acaia A**：`1820/2A80` 同特征读写，初始化 identify→subscribe→heartbeat，之后每 4500 ms 心跳。
   流式 `EF DD` 帧；`status=08` 且 `unit=2` 才允许克。有去皮。
 - **Acaia AP**：`49535343` 服务，初始化 2500 ms identify → 5000 ms heartbeat → 5500 ms subscribe。**无去皮**。

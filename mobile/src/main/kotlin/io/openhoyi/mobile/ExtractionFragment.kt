@@ -853,6 +853,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         if (!owner.canDeferStartAcrossReadbackGap(expected)) {
             owner.studioStartBlock(expected)?.let {
+                if (!owner.machineBrewSettingsAvailable) owner.refreshBrewSettingsIfStale()
                 permit.revoke(); toast(it); render(); return
             }
         }
@@ -876,6 +877,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         requireNotNull(profile)
         if (!owner.canDeferStartAcrossReadbackGap(profile)) {
             owner.studioStartBlock(profile)?.let { block ->
+                if (!owner.machineBrewSettingsAvailable) owner.refreshBrewSettingsIfStale()
                 if(DirectExtractionStart.offerPreheat(owner.studioStartReason(profile),
                         owner.currentCorrectedBrewTemperature(),profile.temperatureC))confirmPrepare(profile)
                 else toast(block)

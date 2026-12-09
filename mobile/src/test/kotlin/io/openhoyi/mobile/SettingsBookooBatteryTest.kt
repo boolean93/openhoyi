@@ -8,6 +8,7 @@ import io.openhoyi.session.BookooScaleProtocolAdapter
 import io.openhoyi.session.BookooUltraLegacyScaleProtocolAdapter
 import io.openhoyi.session.DeviceState
 import io.openhoyi.session.TimemoreDotScaleProtocolAdapter
+import io.openhoyi.session.TimemoreEspScaleProtocolAdapter
 import io.openhoyi.session.FelicitaScaleProtocolAdapter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -28,6 +29,8 @@ class SettingsBookooBatteryTest {
 
         assertNull(LiveTelemetry.scaleBattery(mini, null, ready, 1001)) // New connection awaits data.
         assertEquals(62, LiveTelemetry.scaleBattery(TimemoreDotScaleProtocolAdapter.id,
+            sample.copy(evidence = ScaleEvidence.DOCUMENTED_TRANSPORT), ready, 1001))
+        assertEquals(62, LiveTelemetry.scaleBattery(TimemoreEspScaleProtocolAdapter.id,
             sample.copy(evidence = ScaleEvidence.DOCUMENTED_TRANSPORT), ready, 1001))
         assertNull(LiveTelemetry.scaleBattery(ultra, sample, ready, 1001)) // Replaced with different profile.
         for (state in DeviceState.entries.filter { it != ready })

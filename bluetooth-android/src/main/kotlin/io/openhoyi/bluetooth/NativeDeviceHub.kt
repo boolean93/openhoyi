@@ -75,7 +75,7 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
     val scaleTareState get()=standaloneTare.state
     private val reconnect=ReconnectPolicy().apply { if(rememberedScaleSuppressed)manualDisconnect() }
     private val coffeeReconnect=CoffeeReconnectPolicy()
-    val scanner=ScanCoordinator(context,disabled=detachedDrivers!=null)
+    val scanner=ScanCoordinator(context,disabled=detachedDrivers!=null,diagnostic=diagnostic)
     private val coffee:AndroidDevice by lazy { AndroidDevice(context,DeviceRole.COFFEE,
         stateChanged={state->
             val now=SystemClock.elapsedRealtime()

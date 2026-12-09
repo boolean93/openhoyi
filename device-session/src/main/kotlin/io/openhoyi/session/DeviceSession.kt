@@ -76,14 +76,30 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     var lastFailure:CoffeeSessionFailure?=null;private set
     private var activeAddress:String?=null
     private var coffeeAuthentication:CoffeeAuthentication?=null
-    private class StoredRecipeRefresh(val generation:Long,val address:String,val authentication:CoffeeAuthentication,val deadline:Long)
+    private class StoredRecipeRefresh(val generation:Long,val address:String,val authentication:CoffeeAuthentication,
+        val startedAt:Long,val deadline:Long)
+    private class StoredRecipeRefreshTask(val refresh:StoredRecipeRefresh,val due:List<Long>,
+        val beforeDispatch:()->Boolean,val done:(OperationResult)->Unit) {
+        var next=0
+        var inFlight=false
+        var dispatched=false
+        var written=false
+        var received=false
+        var lastDispatchAt:Long?=null
+        var waitAfterIdle:Long?=null
+        var cutSource:CoffeeReadbackSource?=null
+        var cutSequence=0L
+        var handoffAt:Long?=null
+    }
     private var storedRecipeRefresh:StoredRecipeRefresh?=null
+    private var storedRecipeRefreshTask:StoredRecipeRefreshTask?=null
     private class CupResetRefresh(val generation:Long,val address:String,val authentication:CoffeeAuthentication,val deadline:Long)
     private var cupResetRefresh:CupResetRefresh?=null
     private fun ownsCupResetRefresh(refresh:CupResetRefresh):Boolean =
         generation==refresh.generation && address==refresh.address &&
             coffeeAuthentication===refresh.authentication && clock()<refresh.deadline && canControlFromIdle() &&
-            sleepWrite==null && storedRecipeWrite==null && boilerRefreshTask==null && sleepScheduleRefreshTask==null && boilerReconnectLimit==null
+            sleepWrite==null && storedRecipeWrite==null && storedRecipeRefreshTask==null &&
+            boilerRefreshTask==null && sleepScheduleRefreshTask==null && boilerReconnectLimit==null
     val canRefreshCupResetSettings:Boolean get()=stopAdmissionGeneration!=generation && !staleSettingsRefreshBusy &&
         !queue.inFlight && cupResetRefresh?.let(::ownsCupResetRefresh)==true
     private class StaleSettingsRefresh(val generation:Long,val address:String,val authentication:CoffeeAuthentication,
@@ -111,7 +127,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     /** Availability only; the caller still supplies its app-level control/recovery guard. */
     val canRefreshStaleSettings:Boolean get()=stopAdmissionGeneration!=generation && !staleSettingsRefreshBusy && !queue.inFlight &&
         coffeeAuthentication!=null && address!=null && canControlFromIdle() && sleepWrite==null &&
-        storedRecipeWrite==null && boilerRefreshTask==null && sleepScheduleRefreshTask==null && boilerReconnectLimit==null
+        storedRecipeWrite==null && storedRecipeRefreshTask==null && boilerRefreshTask==null &&
+        sleepScheduleRefreshTask==null && boilerReconnectLimit==null
     private fun finishStaleSettingsRefresh(task:StaleSettingsRefresh,result:OperationResult) {
         if(staleSettingsRefresh!==task)return
         staleSettingsRefresh=null
@@ -120,7 +137,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     private fun ownsEligibleStaleRefresh(task:StaleSettingsRefresh):Boolean =
         stopAdmissionGeneration!=generation && staleSettingsRefresh===task && generation==task.generation && address==task.address &&
         coffeeAuthentication===task.authentication && clock()<task.deadline && canControlFromIdle() &&
-        sleepWrite==null && storedRecipeWrite==null && boilerRefreshTask==null && sleepScheduleRefreshTask==null && boilerReconnectLimit==null
+        sleepWrite==null && storedRecipeWrite==null && storedRecipeRefreshTask==null &&
+        boilerRefreshTask==null && sleepScheduleRefreshTask==null && boilerReconnectLimit==null
     private fun staleRefreshEligible(task:StaleSettingsRefresh):Boolean =
         ownsEligibleStaleRefresh(task) && task.permitted() && ownsEligibleStaleRefresh(task)
     private fun settleStaleSettingsRefresh() {
@@ -629,6 +647,21 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                 }
             }
             settleStaleSettingsRefresh()
+            storedRecipeRefreshTask?.let { task ->
+                when(frame) {
+                    is ExtractionTelemetry -> finishStoredRecipeSettingsRefresh(task,OperationResult.Failed("extraction started"))
+                    is Settings -> {
+                        val sample=latestOrdinaryCoffeeSettings
+                        val postDispatch = !task.dispatched || !trackCoffeeDelivery || sample?.let {
+                            it.value===frame && it.cursor.source===task.cutSource &&
+                                it.cursor.sequence>task.cutSequence && task.handoffAt?.let { cut -> it.receivedAtMs>cut }==true
+                        }==true
+                        if(postDispatch) task.received=true
+                    }
+                    else -> Unit
+                }
+            }
+            settleStoredRecipeSettingsRefresh()
         }
     }
     private fun acceptSettings(frame:Settings){
@@ -677,6 +710,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             }
         }
         tickInitialSynchronization()
+        tickStoredRecipeSettingsRefresh()
         tickBoilerSettingsRefresh()
         tickSleepScheduleRefresh()
         tickScaleHeartbeat()
@@ -955,6 +989,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         }
         // Reserve the session before the application's persistence callback can re-enter it.
         val owner=Any();storedRecipeWrite=owner;storedRecipeRefresh=null
+        storedRecipeRefreshTask?.let { finishStoredRecipeSettingsRefresh(it,OperationResult.Failed("superseded by new stored recipe write")) }
         val authentication=coffeeAuthentication
         var dispatched=false
         send(command,DeviceRole.COFFEE,storedRecipeOwner=owner,kind=CoffeeDeliveryKind.STORED_RECIPE,beforeDispatch={
@@ -971,29 +1006,127 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             if(storedRecipeWrite===owner)storedRecipeWrite=null
             if(dispatched && result is OperationResult.Success && generation==expectedGeneration &&
                 address==expectedAddress && state==DeviceState.READY && authentication!=null &&
-                coffeeAuthentication===authentication)
-                storedRecipeRefresh=StoredRecipeRefresh(expectedGeneration,requireNotNull(expectedAddress),authentication,clock()+6000)
+                coffeeAuthentication===authentication) {
+                val completedAt=clock()
+                storedRecipeRefresh=StoredRecipeRefresh(expectedGeneration,requireNotNull(expectedAddress),authentication,completedAt,completedAt+6000)
+            }
             // Once dispatch begins, a transport failure cannot prove that the machine did not save.
             callback(if(dispatched && result !is OperationResult.Success && result !is OperationResult.Unknown)
                 OperationResult.Unknown("stored recipe submission outcome unknown") else result)
         }
     }
 
-    /** One authenticated time synchronization after successful 0x08 transport only.
+    private fun ownsStoredRecipeRefresh(refresh:StoredRecipeRefresh):Boolean =
+        stopAdmissionGeneration!=generation && generation==refresh.generation && address==refresh.address &&
+            coffeeAuthentication===refresh.authentication && state==DeviceState.READY &&
+            sleepWrite==null && storedRecipeWrite==null && boilerRefreshTask==null &&
+            sleepScheduleRefreshTask==null && boilerReconnectLimit==null
+
+    private fun finishStoredRecipeSettingsRefresh(task:StoredRecipeRefreshTask,result:OperationResult) {
+        if(storedRecipeRefreshTask!==task)return
+        storedRecipeRefreshTask=null
+        task.done(result)
+    }
+
+    private fun settleStoredRecipeSettingsRefresh() {
+        val task=storedRecipeRefreshTask ?: return
+        if(!ownsStoredRecipeRefresh(task.refresh)) {
+            finishStoredRecipeSettingsRefresh(task,OperationResult.Failed("stored recipe settings refresh owner changed"));return
+        }
+        if(task.received && (!task.inFlight || task.written)) {
+            finishStoredRecipeSettingsRefresh(task,OperationResult.Success());return
+        }
+        if(!task.dispatched && !task.inFlight && SettingsFreshness.isFresh(lastSettingsAtMs,clock())) {
+            finishStoredRecipeSettingsRefresh(task,OperationResult.Success());return
+        }
+    }
+
+    /** Bounded authenticated time synchronization after successful 0x08 transport only.
+     * Delays +350ms for STM32 EEPROM persistence before the first 0x01 and allows at most one
+     * bounded retry (+1850ms) until a fresh 0x83 SETTINGS frame arrives.
      * Its 0x83 notification refreshes SETTINGS, never verifies recipe persistence. */
     fun refreshStoredRecipeSettings(beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
         val refresh=storedRecipeRefresh
-        storedRecipeRefresh=null // consumed even when conditions fail; never retry/reconnect
-        fun eligible():Boolean = refresh!=null && generation==refresh.generation && address==refresh.address &&
-            coffeeAuthentication===refresh.authentication && clock()<refresh.deadline && canControlFromIdle() &&
-            sleepWrite==null && storedRecipeWrite==null && boilerRefreshTask==null &&
-            sleepScheduleRefreshTask==null && boilerReconnectLimit==null
-        if(refresh==null || queue.inFlight || !eligible()) {
+        storedRecipeRefresh=null // consumed even when conditions fail; never retry 0x08 / reconnect
+        if(refresh==null || storedRecipeRefreshTask!=null || queue.inFlight ||
+            !ownsStoredRecipeRefresh(refresh) || clock()>=refresh.deadline ||
+            !beforeDispatch() || !ownsStoredRecipeRefresh(refresh)) {
             done(OperationResult.Failed("no eligible stored recipe settings refresh"));return
         }
-        send(refresh.authentication.encodeAt(wallClock()),DeviceRole.COFFEE,kind=CoffeeDeliveryKind.SETTINGS_REFRESH,beforeDispatch={
-            eligible() && beforeDispatch() && eligible()
-        },callback=done)
+        val due=listOf(refresh.startedAt+350,refresh.startedAt+1850)
+        storedRecipeRefreshTask=StoredRecipeRefreshTask(refresh,due,beforeDispatch,done)
+        tickStoredRecipeSettingsRefresh()
+    }
+
+    private fun tickStoredRecipeSettingsRefresh() {
+        val task=storedRecipeRefreshTask ?: return
+        val refresh=task.refresh
+        if(!ownsStoredRecipeRefresh(refresh) || !task.beforeDispatch() || !ownsStoredRecipeRefresh(refresh)) {
+            finishStoredRecipeSettingsRefresh(task,OperationResult.Failed("stored recipe settings refresh cancelled"));return
+        }
+        if(task.received && (!task.inFlight || task.written)) {
+            finishStoredRecipeSettingsRefresh(task,OperationResult.Success());return
+        }
+        if(!task.dispatched && !task.inFlight && SettingsFreshness.isFresh(lastSettingsAtMs,clock())) {
+            finishStoredRecipeSettingsRefresh(task,OperationResult.Success());return
+        }
+        val now=clock()
+        if(now>=refresh.deadline) {
+            finishStoredRecipeSettingsRefresh(task,
+                if(task.dispatched) OperationResult.Unknown("stored recipe settings refresh timeout")
+                else OperationResult.Failed("stored recipe settings refresh deadline"))
+            return
+        }
+        if(task.inFlight || task.next>=task.due.size || queue.inFlight ||
+            now<maxOf(task.due[task.next],task.lastDispatchAt?.plus(350) ?: 0) ||
+            task.waitAfterIdle?.let { idleSerial<=it }==true) return
+        if(!canControlFromIdle()) {
+            task.waitAfterIdle=idleSerial;return
+        }
+        task.waitAfterIdle=null
+        task.inFlight=true
+        task.written=false
+        var sentThisAttempt=false
+        queue.enqueueTagged(GattOperation.Write(requireNotNull(writeEndpoint),
+            refresh.authentication.encodeAt(wallClock()).frame.toByteArray(),withResponse),
+            5000,urgent=false,kind=CoffeeDeliveryKind.SETTINGS_REFRESH,beforeDispatch={
+                val allowed=storedRecipeRefreshTask===task && !task.received &&
+                    (task.dispatched || !SettingsFreshness.isFresh(lastSettingsAtMs,clock())) &&
+                    ownsStoredRecipeRefresh(refresh) && clock()<refresh.deadline &&
+                    canControlFromIdle() && task.beforeDispatch() &&
+                    ownsStoredRecipeRefresh(refresh) && canControlFromIdle()
+                if(allowed) {
+                    sentThisAttempt=true
+                    task.next++
+                    task.lastDispatchAt=clock()
+                }
+                allowed
+            },onHandoff={
+                task.dispatched=true
+                if(trackCoffeeDelivery) {
+                    val cursor=coffeeReadbackCursor
+                    task.cutSource=cursor?.source
+                    task.cutSequence=cursor?.sequence ?: 0
+                    task.handoffAt=clock()
+                }
+            }) { result ->
+            task.inFlight=false
+            if(storedRecipeRefreshTask!==task)return@enqueueTagged
+            if(sentThisAttempt) {
+                if(result !is OperationResult.Success) {
+                    finishStoredRecipeSettingsRefresh(task,result)
+                } else {
+                    task.written=true
+                    settleStoredRecipeSettingsRefresh()
+                }
+            } else if(task.received || (!task.dispatched && SettingsFreshness.isFresh(lastSettingsAtMs,clock()))) {
+                finishStoredRecipeSettingsRefresh(task,OperationResult.Success())
+            } else if(!ownsStoredRecipeRefresh(refresh) || !task.beforeDispatch() || clock()>=refresh.deadline) {
+                finishStoredRecipeSettingsRefresh(task,OperationResult.Failed("stored recipe settings refresh cancelled"))
+            } else {
+                task.waitAfterIdle=idleSerial
+            }
+        }
     }
 
     fun writeSetting(change:MachineSettingChange,callback:(OperationResult)->Unit)=writeSetting(change,{true},callback)
@@ -1317,6 +1450,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         writeEndpoint=if(role==DeviceRole.COFFEE)KnownGatt.coffeeWrite else scaleAdapter.writeEndpoint
         notifyEndpoint=if(role==DeviceRole.COFFEE)KnownGatt.coffeeNotify else scaleAdapter.notifyEndpoint!!
         val detachedRefresh=staleSettingsRefresh;staleSettingsRefresh=null
+        val detachedStoredRefresh=storedRecipeRefreshTask;storedRecipeRefreshTask=null;storedRecipeRefresh=null
         val detachedSleep=sleepWrite;sleepWrite=null;initBusy=false
         heartbeatDue=null;heartbeatBusy=false
         val detachedTare=scaleTare;scaleTare=null
@@ -1334,7 +1468,10 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                 try {detachedTare?.callback?.invoke(OperationResult.Unknown("scale disconnected before tare acknowledgement"))}
                 finally {
                     try {detachedRefresh?.done?.invoke(OperationResult.Failed("settings refresh connection changed"))}
-                    finally { if(generation==expected)queue.disconnect(reason) }
+                    finally {
+                        try {detachedStoredRefresh?.done?.invoke(OperationResult.Failed("stored recipe settings refresh connection changed"))}
+                        finally { if(generation==expected)queue.disconnect(reason) }
+                    }
                 }
             }
         }

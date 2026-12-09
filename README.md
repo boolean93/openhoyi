@@ -51,6 +51,7 @@ OpenHOYI 是面向 **HOYI 咖啡机**的开源 Android 应用，使用 Kotlin �
 | **Felicita**（指定 ASCII 通知协议） | 已接入，待实机验证 | 克单位重量、手动去皮；旧只读绑定须重新扫描选择 |
 | **TIMEMORE DOT（TES017）** | 已按公开协议接入，待实机验证 | 重量、设备流速、电量、手动去皮 |
 | **TIMEMORE Basic3 Link（TES016）** | 已按公开协议接入，待实机验证 | 重量、设备流速、电量、手动去皮 |
+| **TIMEMORE Black Mirror ESP（TES015）** | 已按官方客户端 2.7.1 协议核对接入，待实机验证 | 重量、设备流速、电量、手动去皮 |
 | **旧款 TIMEMORE**（广播名 `timemore scale`） | 实验性只读，待实机验证 | 指定双通道协议的重量读数 |
 | **Acaia A**（`PROCHBT` / `ACAIA`） | 已接入，待实机验证 | 确认克单位后的重量、手动去皮 |
 | **Acaia AP**（`LUNAR` / `PEARL` / `PYXIS`） | 已接入，待实机验证 | 确认克单位后的重量；暂不提供去皮 |
