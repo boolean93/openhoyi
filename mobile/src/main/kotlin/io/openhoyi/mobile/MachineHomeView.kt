@@ -126,9 +126,16 @@ internal class MachineHomeView(
                     override fun setColorFilter(cf: android.graphics.ColorFilter?) { p.colorFilter = cf }
                     @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
                 }
-                val badge = style.text("OpenHOYI  [Studio]", TaskProductVisualStyle.Type(11, 700, 16), secondary = true).apply {
+                val badge = style.text(
+                    "OpenHOYI  [Studio]",
+                    TaskProductVisualStyle.Type(11, 700, 16),
+                    "product/home/studio-badge",
+                    secondary = true,
+                ).apply {
                     gravity = Gravity.START
                     letterSpacing = 0.04f
+                    background = null
+                    keepOwnBackdropTreatment()
                     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
                 addView(badge, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
