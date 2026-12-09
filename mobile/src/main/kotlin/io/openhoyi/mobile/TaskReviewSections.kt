@@ -16,16 +16,23 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
     private val parameters = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         if (style.visual.studio) {
-            background = style.visual.shape(style.visual.surface, outline = true, radius = 16)
-            setPadding(dp(16), dp(14), dp(16), dp(16))
+            background = ScaleStudioChrome.cardBackground(style.visual, photo = false, compact = false)
+            setPadding(dp(18), dp(16), dp(18), dp(18))
+            keepOwnBackdropTreatment()
         }
     }
     private val notes = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         if (style.visual.studio) {
-            background = style.visual.shape(style.visual.surface, outline = true, radius = 16)
-            setPadding(dp(16), dp(14), dp(16), dp(16))
+            background = ScaleStudioChrome.cardBackground(style.visual, photo = false, compact = false)
+            setPadding(dp(18), dp(16), dp(18), dp(18))
+            keepOwnBackdropTreatment()
         }
+    }
+    fun setWallpaperActive(photo: Boolean) {
+        if (!style.visual.studio) return
+        parameters.background = ScaleStudioChrome.cardBackground(style.visual, photo = photo, compact = false)
+        notes.background = ScaleStudioChrome.cardBackground(style.visual, photo = photo, compact = false)
     }
     private var multilineFields = emptyList<EditText>()
     private val parameterScroll = object : ScrollView(activity) {
@@ -50,7 +57,7 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
             val split = TaskLayoutPolicy.decide(resources.configuration.screenWidthDp.coerceAtLeast(1),
                 (height / density).toInt(), twoPaneMinimumHeightDp = 0).twoPaneAllowed && width >= dp(624)
             val nextOrientation = if (split) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            val parameterWidth = if (split) dp(280) else width
+            val parameterWidth = if (split) dp(if (style.visual.studio) 300 else 280) else width
             // A short native input is at least 52dp, before panel padding. Do not allocate
             // a 48dp viewport merely because that is the minimum touch target elsewhere.
             var parameterMinimum = dp(52)
@@ -68,8 +75,8 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
                 parameterScroll.layoutParams.height != parameterHeight) {
                 orientation = nextOrientation
                 parameterScroll.layoutParams = LayoutParams(parameterWidth, parameterHeight)
-                noteScroll.layoutParams = if (split) LayoutParams(0, -1, 1f).apply { marginStart = dp(24) }
-                    else LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) }
+                noteScroll.layoutParams = if (split) LayoutParams(0, -1, 1f).apply { marginStart = dp(if (style.visual.studio) 16 else 24) }
+                    else LayoutParams(-1, 0, 1f).apply { topMargin = dp(if (style.visual.studio) 12 else 8) }
             }
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }
@@ -113,7 +120,7 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
             tag = "bean-full-field"
             setPadding(0, 0, 0, 0)
             (if (index < 2) parameters else notes).addView(this, LinearLayout.LayoutParams(-1, -2).apply {
-                if (index == 1 || index > 2) topMargin = dp(16)
+                if (index == 1 || index > 2) topMargin = dp(if (style.visual.studio) 12 else 16)
             })
         }
     }
@@ -127,7 +134,7 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
 
     private fun sectionHeading(parent: LinearLayout, label: Int) =
         HoyiUi.label(activity, parent, activity.getString(label), 20, true).apply {
-            style.visual.apply(this, TaskProductVisualStyle.section)
+            style.visual.apply(this, if (style.visual.studio) TaskProductVisualStyle.Type(16, 500, 24) else TaskProductVisualStyle.section)
             setPadding(0, 0, 0, 0)
             if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
         }
@@ -136,7 +143,8 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
         setBackgroundColor(style.visual.border)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         parent.addView(this, LinearLayout.LayoutParams(-1, dp(1)).apply {
-            topMargin = dp(8); bottomMargin = dp(8)
+            topMargin = dp(if (style.visual.studio) 10 else 8)
+            bottomMargin = dp(if (style.visual.studio) 12 else 8)
         })
     }
 
@@ -167,11 +175,14 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
             if (field.layoutParams.height != height) field.layoutParams = (field.layoutParams as LinearLayout.LayoutParams).apply { this.height = height; weight = 0f }
         }
         if (noteScroll.width <= 0 || noteScroll.height <= 0) return
-        val exact = View.MeasureSpec.makeMeasureSpec(noteScroll.width, View.MeasureSpec.EXACTLY)
+        val innerWidth = (noteScroll.width - noteScroll.paddingLeft - noteScroll.paddingRight - notes.paddingLeft - notes.paddingRight).coerceAtLeast(1)
+        val exact = View.MeasureSpec.makeMeasureSpec(innerWidth, View.MeasureSpec.EXACTLY)
         val free = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         notesHeader.measure(exact, free)
         val dividerParams = notesDivider.layoutParams as LinearLayout.LayoutParams
-        var noteChrome = notesHeader.measuredHeight + dividerParams.height + dividerParams.topMargin + dividerParams.bottomMargin
+        var noteChrome = noteScroll.paddingTop + noteScroll.paddingBottom +
+            notes.paddingTop + notes.paddingBottom +
+            notesHeader.measuredHeight + dividerParams.height + dividerParams.topMargin + dividerParams.bottomMargin
         panels.drop(2).forEach { panel ->
             val params = panel.layoutParams as LinearLayout.LayoutParams
             noteChrome += panel.paddingTop + panel.paddingBottom + params.topMargin + params.bottomMargin
@@ -184,9 +195,11 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
                 }
             }
         }
-        val eachBudget = (noteScroll.height - noteChrome) / 3
+        val safety = if (style.visual.studio) dp(4) else 0
+        val eachBudget = (noteScroll.height - noteChrome - safety) / 3
+        val maxCap = dp(if (style.visual.studio) 124 else 160)
         multilineFields.filter { it.parent !== panels[1] }.forEach { field ->
-            val height = eachBudget.coerceIn(minimum(field), maxOf(dp(160), minimum(field)))
+            val height = eachBudget.coerceIn(minimum(field), maxOf(maxCap, minimum(field)))
             if (field.layoutParams.height != height) field.layoutParams = (field.layoutParams as LinearLayout.LayoutParams).apply { this.height = height; weight = 0f }
         }
     }

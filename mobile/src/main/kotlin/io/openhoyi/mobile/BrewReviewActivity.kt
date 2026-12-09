@@ -127,24 +127,40 @@ class BrewReviewActivity : ThemedActivity() {
         val header = (body.tag as BeanPageRegions).header
         val words = header.getChildAt(1) as LinearLayout
         style.visual.add(words, style.visual.text(journalCurve(observation.curveId) + " · " + journalDate(observation.startedAtMs),
-            TaskProductVisualStyle.auxiliary, "full-text-details", true), 8)
+            if (style.visual.studio) TaskProductVisualStyle.Type(13, 400, 19) else TaskProductVisualStyle.auxiliary, "full-text-details", true),
+            if (style.visual.studio) 4 else 8)
         val outcome = ObservationFlow(style)
-        listOf(Triple(observation.historySummary().timingLabel, observation.historySummary().timingValue,
+        val metricValues = listOf(
+            Triple(observation.historySummary().timingLabel, observation.historySummary().timingValue,
                 getString(R.string.journal_seconds, "").trim()),
             Triple(R.string.history_end_scale, observation.weightHundredthsGram?.let { BigDecimal.valueOf(it.toLong(), 2).stripTrailingZeros().toPlainString() },
-                getString(R.string.journal_grams, "").trim())).forEachIndexed { index, (label, value, unit) ->
+                getString(R.string.journal_grams, "").trim()),
+        )
+        metricValues.forEachIndexed { index, (label, value, unit) ->
             val cell = style.visual.column()
             outcome.addView(cell, LinearLayout.LayoutParams(-2, -2))
-            style.visual.add(cell, style.visual.quantity(value ?: "—", if (value == null) null else unit,
-                TaskProductVisualStyle.shareMetric, "product/form/review/observed-$index"))
-            style.visual.add(cell, style.visual.text(getString(label), TaskProductVisualStyle.auxiliary, secondary = true))
-        }
-        outcome.addView(style.visual.text(journalStatus(observation.status), TaskProductVisualStyle.auxiliary.copy(weight = 500),
-            "product/form/review/observed-status").apply {
-            setTextColor(if (observation.status == "UNKNOWN") getColor(R.color.mobile_danger) else style.visual.accent)
+            val qty = style.visual.quantity(value ?: "—", if (value == null) null else unit,
+                TaskProductVisualStyle.shareMetric, "product/form/review/observed-$index")
             if (style.visual.studio) {
-                background = style.visual.shape(style.visual.surface, outline = true, radius = 999)
-                setPadding(style.dp(10), style.dp(3), style.dp(10), style.dp(3))
+                (qty.getChildAt(0) as? android.widget.TextView)?.fontFeatureSettings = "tnum"
+            }
+            style.visual.add(cell, qty)
+            style.visual.add(cell, style.visual.text(getString(label),
+                if (style.visual.studio) TaskProductVisualStyle.Type(12, 400, 17) else TaskProductVisualStyle.auxiliary, secondary = true))
+        }
+        outcome.addView(style.visual.text(journalStatus(observation.status),
+            if (style.visual.studio) TaskProductVisualStyle.Type(13, 500, 18) else TaskProductVisualStyle.auxiliary.copy(weight = 500),
+            "product/form/review/observed-status").apply {
+            if (style.visual.studio) {
+                val tone = when (observation.status) {
+                    "ENDED" -> ScaleStatusTone.LIVE
+                    "UNKNOWN" -> ScaleStatusTone.CAUTION
+                    else -> ScaleStatusTone.INACTIVE
+                }
+                ScaleStudioChrome.applyFreshnessBadge(this, style.visual, tone)
+                if (observation.status == "UNKNOWN") setTextColor(getColor(R.color.mobile_danger))
+            } else {
+                setTextColor(if (observation.status == "UNKNOWN") getColor(R.color.mobile_danger) else style.visual.accent)
             }
         })
         val back = header.getChildAt(0)
@@ -152,9 +168,23 @@ class BrewReviewActivity : ThemedActivity() {
         header.removeAllViews()
         header.orientation = LinearLayout.VERTICAL
         header.addView(ReviewHeaderLayout(style, back, words, outcome, tools), LinearLayout.LayoutParams(-1, -2))
+        if (style.visual.studio) {
+            header.setPadding(style.dp(6), style.dp(6), style.dp(10), style.dp(6))
+            (header.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin = style.dp(12)
+            header.background = null
+            header.keepOwnBackdropTreatment()
+        }
         if (observation.status == "UNKNOWN") style.visual.add(body, style.visual.text(getString(R.string.history_unknown_warning),
-            TaskProductVisualStyle.auxiliary).apply { setTextColor(getColor(R.color.mobile_danger)) })
-        style.visual.divider(body, 0, 8)
+            TaskProductVisualStyle.auxiliary).apply {
+            setTextColor(getColor(R.color.mobile_danger))
+            if (style.visual.studio) {
+                setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+                background = ScaleStudioChrome.cardBackground(style.visual, photo = false, compact = true)
+                keepOwnBackdropTreatment()
+                (layoutParams as? LinearLayout.LayoutParams)?.bottomMargin = style.dp(10)
+            }
+        })
+        if (!style.visual.studio) style.visual.divider(body, 0, 8)
         section = savedInstanceState?.getInt("section") ?: 0
         val sections = TaskReviewSections(this, body, listOf(R.string.journal_bean, R.string.journal_grind, R.string.journal_expectation, R.string.journal_taste, R.string.journal_next).map(::getString), section, style) { section = it }
         form = sections
@@ -162,14 +192,33 @@ class BrewReviewActivity : ThemedActivity() {
         val previousBean = entry.notes.beanId?.let { Bean(it, requireNotNull(entry.notes.beanName)) }
         val beans = (listOfNotNull(previousBean) + app.beanInventoryResult.getOrNull()?.batches().orEmpty().map { it.batch.bean }).distinctBy { it.id }
         selectedBeanId = if (savedInstanceState == null) entry.notes.beanId else savedInstanceState.getString("selectedBeanId")
-        val beanLabel = style.label(HoyiUi.label(this, card, getString(R.string.journal_bean), 14))
+        val beanLabel = style.label(HoyiUi.label(this, card, getString(R.string.journal_bean), 14), belowGap = true)
+        val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val studioFieldFill = android.graphics.Color.parseColor(if (dark) "#222226" else "#F5F5F2")
+        val studioFieldBorder = android.graphics.Color.parseColor(if (dark) "#34343A" else "#DFDFDB")
+        fun studioFieldBackground(): android.graphics.drawable.StateListDrawable {
+            fun box(fill: Int, stroke: Int, strokeDp: Float = 1f) = android.graphics.drawable.GradientDrawable().apply {
+                setColor(fill)
+                cornerRadius = style.dp(12).toFloat()
+                setStroke((strokeDp * resources.displayMetrics.density).toInt().coerceAtLeast(1), stroke)
+            }
+            return android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(-android.R.attr.state_enabled), box(style.visual.disabled, style.visual.border))
+                addState(intArrayOf(android.R.attr.state_focused), box(style.visual.surface, style.visual.accent, 1.5f))
+                addState(intArrayOf(), box(studioFieldFill, studioFieldBorder))
+            }
+        }
         val select = Spinner(this).apply {
             this.id=android.view.View.generateViewId()
             beanLabel.labelFor=this.id
             adapter = style.choiceAdapter(listOf(getString(R.string.journal_no_bean)) + beans.map { it.name })
             minimumHeight = HoyiUi.dp(this@BrewReviewActivity, 52)
             if (style.visual.studio) {
-                val base = style.visual.shape(style.visual.page, outline = true, radius = 12)
+                val base = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(studioFieldFill)
+                    cornerRadius = style.dp(12).toFloat()
+                    setStroke(style.dp(1), studioFieldBorder)
+                }
                 background = background?.let { android.graphics.drawable.LayerDrawable(arrayOf(base, it)) } ?: base
             }
             contentDescription = getString(R.string.journal_bean)
@@ -199,14 +248,21 @@ class BrewReviewActivity : ThemedActivity() {
         }
         select.setSelection(beans.indexOfFirst { it.id == selectedBeanId }.let { if (it < 0) 0 else it + 1 })
         renderSelectedBeanFlavor()
-        fun field(key: String, label: Int, initial: String, numeric: Boolean = false) = beanInput(sections.panels[when (key) { "grind" -> 1; "expectation" -> 2; "taste" -> 3; "next" -> 4; else -> 0 }].apply { tag = "bean-full-field" }, label, numeric, emphasizeLabel=true).also {
+        fun field(key: String, label: Int, initial: String, numeric: Boolean = false, hintRes: Int? = null) = beanInput(sections.panels[when (key) { "grind" -> 1; "expectation" -> 2; "taste" -> 3; "next" -> 4; else -> 0 }].apply { tag = "bean-full-field" }, label, numeric, emphasizeLabel=true).also {
             fields[key] = it
             style.input(it, "review", key)
+            if (style.visual.studio) {
+                it.background = studioFieldBackground()
+                if (!numeric) it.setPaddingRelative(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
+                else it.setPaddingRelative(style.dp(14), style.dp(8), style.dp(14), style.dp(8))
+                if (hintRes != null) it.setHint(hintRes)
+            }
             val parent = it.parent as LinearLayout
             val labelView = (0 until parent.childCount).map { index -> parent.getChildAt(index) }
                 .filterIsInstance<android.widget.TextView>().single { labelView -> labelView.labelFor == it.id }
             style.label(labelView)
-            (labelView.layoutParams as LinearLayout.LayoutParams).topMargin = if (key == "dose") style.dp(16) else 0
+            if (style.visual.studio) labelView.setPadding(0, 0, 0, style.dp(6))
+            (labelView.layoutParams as LinearLayout.LayoutParams).topMargin = if (key == "dose") style.dp(if (style.visual.studio) 12 else 16) else 0
             if (!numeric) { it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE; it.setSingleLine(false); it.minLines = 2; it.gravity = android.view.Gravity.TOP; it.layoutParams = (it.layoutParams as LinearLayout.LayoutParams).apply { height = style.twoLineMinimum(it); weight = 0f }; it.filters = arrayOf(InputFilter.LengthFilter(16000)) }
             it.setText(savedInstanceState?.getString(key) ?: initial)
             val length = it.text.length
@@ -215,28 +271,66 @@ class BrewReviewActivity : ThemedActivity() {
         }
         val dose = field("dose", R.string.journal_dose, entry.notes.doseMg?.let(BeanQuantity::formatGrams).orEmpty(), true)
         style.unit(dose, "g", "review", "dose")
-        val grind = field("grind", R.string.journal_grind, entry.notes.grind)
+        val grind = field("grind", R.string.journal_grind, entry.notes.grind, hintRes = R.string.journal_grind_hint)
         HoyiUi.button(this, sections.panels[1], getString(R.string.journal_detail)) {
             beanDetails(journalCurve(entry.observation.curveId), journalObservationText(entry.observation))
         }.apply {
-            style.visual.button(this, outline = style.visual.studio)
-            HomeVisualIcon.buttonIcon(this, "history")
-            if (style.visual.studio) (layoutParams as? LinearLayout.LayoutParams)?.topMargin = style.dp(12)
+            if (style.visual.studio) {
+                ScaleStudioChrome.styleTimerReset(this, style.visual)
+                HomeVisualIcon.buttonIcon(this, "history", iconSizeDp = 18, strokeDp = 1.4f)
+                (layoutParams as? LinearLayout.LayoutParams)?.topMargin = style.dp(14)
+            } else {
+                style.visual.button(this, outline = false)
+                HomeVisualIcon.buttonIcon(this, "history")
+            }
         }
-        val expectation = field("expectation", R.string.journal_expectation, entry.notes.curveExpectation)
-        val taste = field("taste", R.string.journal_taste, entry.notes.taste)
-        val next = field("next", R.string.journal_next, entry.notes.nextAdjustment)
+        val expectation = field("expectation", R.string.journal_expectation, entry.notes.curveExpectation, hintRes = R.string.journal_expectation_hint)
+        val taste = field("taste", R.string.journal_taste, entry.notes.taste, hintRes = R.string.journal_taste_hint)
+        val next = field("next", R.string.journal_next, entry.notes.nextAdjustment, hintRes = R.string.journal_next_hint)
         sections.fitMultiline(listOf(grind, expectation, taste, next))
         sections.restore(savedInstanceState, fields)
         val error = style.error(beanError(body))
         val footer = beanActions(body)
         val actionRow = style.visual.row()
-        style.visual.action(actionRow, getString(R.string.beans_cancel), "product/form/review/cancel", top = 0) { finish() }
-            .layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
-        val save = style.visual.action(actionRow, getString(R.string.journal_save), "product/form/review/save", primary = true, top = 0) {}
-        save.layoutParams = LinearLayout.LayoutParams(-2, -2)
-        val notice = style.visual.text(getString(R.string.journal_subtitle), TaskProductVisualStyle.auxiliary, "review-save-scope", true)
-        footer.addView(style.footer(notice, actionRow, "review", topRule = true), LinearLayout.LayoutParams(-1, -2))
+        style.visual.action(actionRow, getString(R.string.beans_cancel), "product/form/review/cancel", top = 0) { finish() }.apply {
+            if (style.visual.studio) {
+                ScaleStudioChrome.styleTimerReset(this, style.visual)
+                minWidth = style.dp(88)
+            }
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(if (style.visual.studio) 10 else 8) }
+        }
+        val save = style.visual.action(actionRow, getString(R.string.journal_save), "product/form/review/save", primary = true, top = 0) {}.apply {
+            if (style.visual.studio) {
+                val heightPx = style.dp(48)
+                minHeight = heightPx; minimumHeight = heightPx; minWidth = style.dp(112)
+                setPadding(style.dp(22), style.dp(8), style.dp(22), style.dp(8))
+            }
+            layoutParams = LinearLayout.LayoutParams(-2, -2)
+        }
+        val notice = style.visual.text(getString(R.string.journal_subtitle),
+            if (style.visual.studio) TaskProductVisualStyle.Type(13, 400, 19) else TaskProductVisualStyle.auxiliary, "review-save-scope", true)
+        val footerBar = style.footer(notice, actionRow, "review", topRule = !style.visual.studio)
+        if (style.visual.studio) {
+            footerBar.setPadding(style.dp(14), style.dp(10), style.dp(12), style.dp(10))
+            footerBar.keepOwnBackdropTreatment()
+            footer.keepOwnBackdropTreatment()
+            (footer.layoutParams as? LinearLayout.LayoutParams)?.topMargin = style.dp(12)
+        }
+        footer.addView(footerBar, LinearLayout.LayoutParams(-1, -2))
+        if (style.visual.studio) {
+            var showingPhoto = false
+            fun applyChrome(photo: Boolean) {
+                header.background = if (photo) ScaleStudioChrome.cardBackground(style.visual, photo = true, compact = true) else null
+                footerBar.background = if (photo) ScaleStudioChrome.cardBackground(style.visual, photo = true, compact = true) else null
+                sections.setWallpaperActive(photo)
+            }
+            applyChrome(false)
+            body.observeActiveWallpaper(app.pageBackgrounds) { photo ->
+                if (showingPhoto == photo) return@observeActiveWallpaper
+                showingPhoto = photo
+                applyChrome(photo)
+            }
+        }
         save.setOnClickListener {
             val available = app.journalResult.getOrNull()
             if (available == null) { error.setText(R.string.journal_unavailable); save.isEnabled = false; return@setOnClickListener }

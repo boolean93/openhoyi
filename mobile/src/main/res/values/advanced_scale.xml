@@ -20,7 +20,7 @@
     <string name="scale_tare_unknown">归零未确认</string>
     <string name="scale_active_guard">萃取进行中或结果未确认，不能去皮、换秤或取作粉量</string>
     <string name="scale_timer_title">App 本地计时</string>
-    <string name="scale_timer_help">手动开始；不是秤内计时，也不用于自动停水</string>
+    <string name="scale_timer_help">仅本地手动计时，不联动自动停水</string>
     <string name="scale_timer_start">开始计时</string>
     <string name="scale_timer_pause">暂停计时</string>
     <string name="scale_timer_reset">清零计时</string>
