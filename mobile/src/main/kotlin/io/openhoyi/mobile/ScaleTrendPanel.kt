@@ -31,20 +31,45 @@ internal class ScaleTrendPanel(private val activity: ThemedActivity, primary: Li
         title.setPadding(0, dp(8), 0, dp(8))
         block.addView(plot, 1, LinearLayout.LayoutParams(-1, dp((180 * activity.resources.configuration.fontScale).toInt())))
         visual?.palette?.let { style ->
-            style.apply(title,TaskProductVisualStyle.section);title.setPadding(0,0,0,0)
-            style.apply(status,TaskProductVisualStyle.auxiliary,true)
-            block.removeView(title);block.removeView(status)
-            block.protectRoundedBackdropContent(style.surface, style.dp(12))
-            fallback.protectRoundedBackdropContent(style.surface, style.dp(12))
-            val heading=HistoryToolbarRow(activity,dp(16),dp(8)) {
-                kotlin.math.ceil(title.paint.measureText(title.text.toString())).toInt()+title.compoundPaddingLeft+title.compoundPaddingRight
+            val compact = activity.isStudioCompactLandscape()
+            if (style.studio) {
+                style.apply(title, visual.studioCardTitle)
+                style.apply(status, visual.studioCaption, true)
+                status.fontFeatureSettings = "tnum"
+            } else {
+                style.apply(title, TaskProductVisualStyle.section)
+                style.apply(status, TaskProductVisualStyle.auxiliary, true)
             }
-            heading.addView(title);heading.addView(status)
-            block.addView(heading,0,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=dp(8)})
-            (block.layoutParams as LinearLayout.LayoutParams).topMargin=dp(16)
-            plot.layoutParams.height=kotlin.math.ceil(180f*activity.resources.displayMetrics.density*activity.resources.configuration.fontScale).toInt()
-            style.button(fallback,outline=true);HomeVisualIcon.buttonIcon(fallback,"info")
+            title.setPadding(0, 0, 0, 0)
+            block.removeView(title); block.removeView(status)
+            if (style.studio) {
+                val hPad = dp(if (compact) 12 else 18)
+                val vPad = dp(if (compact) 10 else 14)
+                block.setPadding(hPad, vPad, hPad, vPad)
+                block.background = ScaleStudioChrome.cardBackground(style, photo = false, compact = compact, stableSurface = true)
+                block.keepOwnBackdropTreatment()
+            } else {
+                block.protectRoundedBackdropContent(style.surface, style.dp(12))
+            }
+            fallback.protectRoundedBackdropContent(style.surface, style.dp(12))
+            val heading = HistoryToolbarRow(activity, dp(16), dp(8)) {
+                kotlin.math.ceil(title.paint.measureText(title.text.toString())).toInt() + title.compoundPaddingLeft + title.compoundPaddingRight
+            }
+            heading.addView(title); heading.addView(status)
+            block.addView(heading, 0, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(if (style.studio) 6 else 8) })
+            (block.layoutParams as LinearLayout.LayoutParams).topMargin = dp(if (style.studio) (if (compact) 10 else 14) else 16)
+            plot.layoutParams.height = kotlin.math.ceil(180f * activity.resources.displayMetrics.density * activity.resources.configuration.fontScale).toInt()
+            style.button(fallback, outline = true); HomeVisualIcon.buttonIcon(fallback, "info")
         }
+    }
+    fun setWallpaperActive(photo: Boolean) {
+        val style = visual?.palette?.takeIf { it.studio } ?: return
+        block.background = ScaleStudioChrome.cardBackground(
+            style,
+            photo = photo,
+            compact = activity.isStudioCompactLandscape(),
+            stableSurface = true,
+        )
     }
     private fun dp(value: Int) = HoyiUi.dp(activity, value)
     fun requiredHeight(width: Int): Int {

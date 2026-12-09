@@ -81,11 +81,15 @@ class ScaleActivity:ScaleOwnerActivity() {
     private lateinit var freshness:TextView
     private lateinit var battery:TextView
     private lateinit var deviceStatus:TextView
+    private var deviceStatusDot:android.view.View?=null
     private lateinit var guard:TextView
     private lateinit var tareStatus:TextView
     private lateinit var tare:Button
     private lateinit var timerValue:TextView
     private lateinit var timerToggle:Button
+    private var renderedTimerRunning:Boolean?=null
+    private var renderedFreshnessTone:ScaleStatusTone?=null
+    private var studioPalette:TaskProductVisualStyle?=null
     private lateinit var connectionButton:Button
     private var capture:Button?=null
     private var timer=LocalScaleTimer()
@@ -102,15 +106,34 @@ class ScaleActivity:ScaleOwnerActivity() {
             savedInstanceState?.takeIf {it.containsKey("scale.timer.origin")}?.getLong("scale.timer.origin")))
         val visual = ScaleVisualStyle(this)
         val style = visual.palette
+        studioPalette = style
+        val compactStudioLandscape = isStudioCompactLandscape()
+        val captureBeanDose = intent.getBooleanExtra(EXTRA_CAPTURE_BEAN_DOSE, false)
         val body=scaleBody(R.string.scale_title,R.string.scale_subtitle,visual=visual)
+        (body.tag as? BeanPageRegions)?.header?.let { header ->
+            (header.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin =
+                if (style.studio) style.dp(if (compactStudioLandscape) 4 else 8) else 0
+        }
         guard=style.text("",TaskProductVisualStyle.auxiliary,"product/scale/guard",true).also { style.add(body,it) }
         val workspace=ScaleVisualWorkspace(this,visual)
         productLayoutEvidence.put("workspace",workspace.productLayoutEvidence)
         body.addView(workspace,LinearLayout.LayoutParams(-1,0,1f))
         val primary=workspace.primary
         val secondary=workspace.secondary
-        val readingLabel=style.text(getString(R.string.scale_current_weight),TaskProductVisualStyle.auxiliary,secondary=true).apply {
-            gravity=android.view.Gravity.CENTER
+        val heroCard = if (style.studio) {
+            style.column("product/scale/hero").apply {
+                val hPad = style.dp(if (compactStudioLandscape) 14 else 20)
+                val vPad = style.dp(if (compactStudioLandscape) 10 else 18)
+                setPadding(hPad, vPad, hPad, vPad)
+                background = ScaleStudioChrome.cardBackground(style, photo = false, compact = compactStudioLandscape)
+                keepOwnBackdropTreatment()
+            }.also { primary.addView(it, LinearLayout.LayoutParams(-1, 0, 1f)) }
+        } else null
+        val readingHost = heroCard ?: primary
+        val readingLabel=style.text(getString(R.string.scale_current_weight),
+            if (style.studio) visual.studioCaption else TaskProductVisualStyle.auxiliary,secondary=true).apply {
+            gravity = if (style.studio) android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                else android.view.Gravity.CENTER
         }
         val quantity=style.row("product/scale/quantity").apply {
             isBaselineAligned = !style.studio
@@ -122,41 +145,77 @@ class ScaleActivity:ScaleOwnerActivity() {
         if (style.studio) {
             weight.visibility = android.view.View.GONE
             quantity.addView(weight, LinearLayout.LayoutParams(0, 0))
-            val weightDots = StudioDotMatrixView(this, dotPitchSp = if (resources.configuration.screenWidthDp >= 840) 7.4f else 5.6f, dotColor = style.ink).apply {
+            val weightPitch = when {
+                compactStudioLandscape -> 5.0f
+                resources.configuration.screenWidthDp >= 840 -> 10.2f
+                resources.configuration.screenWidthDp >= 600 -> 8.2f
+                else -> 6.8f
+            }
+            val weightDots = StudioDotMatrixView(this, dotPitchSp = weightPitch, dotColor = style.ink).apply {
                 mirrorText(weight)
             }
             quantity.addView(weightDots, LinearLayout.LayoutParams(-2, -2))
         } else {
             quantity.addView(weight,LinearLayout.LayoutParams(-2,-2))
         }
-        weightUnit=style.text("",visual.unit,"product/scale/weight/unit",true)
-        quantity.addView(weightUnit,LinearLayout.LayoutParams(-2,-2).apply {marginStart=style.dp(8)})
-        freshness=style.text("",TaskProductVisualStyle.auxiliary,"product/scale/freshness",true).apply {gravity=android.view.Gravity.CENTER}
+        val unitType = if (style.studio) {
+            if (resources.configuration.screenWidthDp >= 840 && !compactStudioLandscape) visual.studioLargeUnit else visual.studioNarrowUnit
+        } else visual.unit
+        weightUnit=style.text("",unitType,"product/scale/weight/unit",true)
+        quantity.addView(weightUnit,LinearLayout.LayoutParams(-2,-2).apply {
+            marginStart = style.dp(if (style.studio) 10 else 8)
+            if (style.studio) bottomMargin = style.dp(2)
+        })
+        freshness=style.text("",if (style.studio) visual.studioCaption else TaskProductVisualStyle.auxiliary,
+            "product/scale/freshness",true).apply {
+            gravity = if (style.studio) android.view.Gravity.CENTER_VERTICAL else android.view.Gravity.CENTER
+        }
         val reading=ScaleReadingLayout(this,style,readingLabel,quantity,freshness)
-        primary.addView(reading,LinearLayout.LayoutParams(-1,0,1f))
-        tare=HoyiUi.button(this,primary,getString(R.string.scale_tare),
-            primary=!intent.getBooleanExtra(EXTRA_CAPTURE_BEAN_DOSE,false)) {
+        readingHost.addView(reading,LinearLayout.LayoutParams(-1,0,1f))
+        val heroDivider = if (style.studio) {
+            android.view.View(this).apply { setBackgroundColor(style.border) }.also {
+                readingHost.addView(it, LinearLayout.LayoutParams(-1, style.dp(1)).apply {
+                    topMargin = style.dp(if (compactStudioLandscape) 8 else 14)
+                    bottomMargin = style.dp(if (compactStudioLandscape) 8 else 14)
+                })
+            }
+        } else null
+        tare=HoyiUi.button(this,readingHost,getString(R.string.scale_tare),
+            primary=!captureBeanDose) {
             val service=owner ?: return@button
             if(BuildConfig.MOCK_MODE || !changesAllowed()) {message(getString(R.string.scale_active_guard));return@button}
             service.resetBeanDoseCapture()
             message(service.tareScale() ?: getString(R.string.scale_tare_requested));renderScale()
         }.apply {
-            style.button(this,primary=!intent.getBooleanExtra(EXTRA_CAPTURE_BEAN_DOSE,false))
+            if (style.studio) ScaleStudioChrome.styleTareButton(this, style, primary = !captureBeanDose, compact = compactStudioLandscape)
+            else style.button(this,primary=!captureBeanDose)
             tag="product/scale/tare"
-            layoutParams=LinearLayout.LayoutParams(-2,-2).apply {gravity=android.view.Gravity.CENTER_HORIZONTAL;topMargin=style.dp(8)}
+            layoutParams=LinearLayout.LayoutParams(-2,-2).apply {
+                gravity=android.view.Gravity.CENTER_HORIZONTAL
+                topMargin=if (style.studio) 0 else style.dp(8)
+            }
         }
-        tareStatus=style.text("",TaskProductVisualStyle.auxiliary,"product/scale/tare-status",true).apply {gravity=android.view.Gravity.CENTER}
-        style.add(primary,tareStatus,8)
+        tareStatus=style.text("",if (style.studio) visual.studioCaption else TaskProductVisualStyle.auxiliary,
+            "product/scale/tare-status",true).apply {gravity=android.view.Gravity.CENTER}
+        style.add(readingHost,tareStatus,if (style.studio) 6 else 8)
         trend=ScaleTrendPanel(this,primary,secondary,visual)
         workspace.onPrimarySpaceAvailable={width,height->
+            val innerWidth = if (heroCard != null) (width - heroCard.paddingLeft - heroCard.paddingRight).coerceAtLeast(0) else width
             fun natural(view:android.view.View):Int {
                 if (view.visibility == android.view.View.GONE) return 0
-                view.measure(android.view.View.MeasureSpec.makeMeasureSpec(width,android.view.View.MeasureSpec.EXACTLY),
+                view.measure(android.view.View.MeasureSpec.makeMeasureSpec(innerWidth,android.view.View.MeasureSpec.EXACTLY),
                     android.view.View.MeasureSpec.makeMeasureSpec(0,android.view.View.MeasureSpec.UNSPECIFIED))
                 val params=view.layoutParams as LinearLayout.LayoutParams
                 return view.measuredHeight+params.topMargin+params.bottomMargin
             }
-            val buttonWidth=minOf(width,style.dp(240)).coerceAtLeast(0)
+            val heroChromeHeight = if (heroCard != null) {
+                val divHeight = heroDivider?.let {
+                    val p = it.layoutParams as LinearLayout.LayoutParams
+                    p.height + p.topMargin + p.bottomMargin
+                } ?: 0
+                heroCard.paddingTop + heroCard.paddingBottom + divHeight
+            } else 0
+            val buttonWidth=minOf(innerWidth,style.dp(if (style.studio) 220 else 240)).coerceAtLeast(0)
             (tare.layoutParams as LinearLayout.LayoutParams).width=buttonWidth
             tare.measure(android.view.View.MeasureSpec.makeMeasureSpec(buttonWidth,android.view.View.MeasureSpec.EXACTLY),
                 android.view.View.MeasureSpec.makeMeasureSpec(0,android.view.View.MeasureSpec.UNSPECIFIED))
@@ -165,9 +224,9 @@ class ScaleActivity:ScaleOwnerActivity() {
             val verticalReadingHeight=natural(reading)
             val tareHeight=tare.measuredHeight+params.topMargin+params.bottomMargin
             val explanationHeight=natural(tareStatus)
-            reading.requestInline(verticalReadingHeight+tareHeight+explanationHeight>height)
+            reading.requestInline(heroChromeHeight+verticalReadingHeight+tareHeight+explanationHeight>height)
             val readingHeight=natural(reading)
-            val required=readingHeight+tareHeight+explanationHeight
+            val required=heroChromeHeight+readingHeight+tareHeight+explanationHeight
             val trendHeight=trend.fit(width,height-required)
             productLayoutEvidence.put("readingNaturalPx",readingHeight).put("tareNaturalPx",tareHeight)
                 .put("readingVerticalNaturalPx",verticalReadingHeight).put("readingLayout",reading.productLayoutEvidence)
@@ -178,73 +237,142 @@ class ScaleActivity:ScaleOwnerActivity() {
         }
         val timerCard=style.column("product/scale/timer").apply {
             if (style.studio) {
-                setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
-                background = style.shape(style.surface, radius = 18)
+                val pad = style.dp(if (compactStudioLandscape) 12 else 18)
+                setPadding(pad, pad, pad, pad)
+                background = ScaleStudioChrome.cardBackground(style, photo = false, compact = compactStudioLandscape)
                 keepOwnBackdropTreatment()
             }
         }
         style.add(secondary,timerCard)
-        style.add(timerCard,style.text(getString(R.string.scale_timer_title),TaskProductVisualStyle.section))
+        style.add(timerCard,style.text(getString(R.string.scale_timer_title),
+            if (style.studio) visual.studioCardTitle else TaskProductVisualStyle.section))
         timerValue=style.text("",TaskProductVisualStyle.largeValue,"product/scale/timer/value")
         if (style.studio) {
             timerValue.visibility = android.view.View.GONE
             timerCard.addView(timerValue, LinearLayout.LayoutParams(0, 0))
-            val timerDots = StudioDotMatrixView(this, dotPitchSp = 4.6f, dotColor = style.ink, alignStart = true).apply {
+            val timerDots = StudioDotMatrixView(this, dotPitchSp = if (compactStudioLandscape) 3.4f else 4.2f, dotColor = style.ink, alignStart = true).apply {
                 mirrorText(timerValue)
             }
-            style.add(timerCard, timerDots, 14)
+            style.add(timerCard, timerDots, if (compactStudioLandscape) 8 else 14)
         } else {
             style.add(timerCard,timerValue,16)
         }
-        style.add(timerCard,style.text(getString(R.string.scale_timer_help),TaskProductVisualStyle.auxiliary,secondary=true),8)
+        style.add(timerCard,style.text(getString(R.string.scale_timer_help),
+            if (style.studio) visual.studioCaption else TaskProductVisualStyle.auxiliary,secondary=true),
+            if (compactStudioLandscape) 6 else 10)
         val timerActions=style.row("product/scale/timer/actions")
-        style.add(timerCard,timerActions,16)
+        style.add(timerCard,timerActions,if (compactStudioLandscape) 10 else 16)
         timerToggle=HoyiUi.button(this,timerActions,getString(R.string.scale_timer_start)) {
             if(timer.running)timer.pause(MobileMonotonicClock.elapsedRealtime())else timer.start(MobileMonotonicClock.elapsedRealtime());renderScale()
-        }.apply {style.button(this,outline=true);tag="product/scale/timer/toggle";layoutParams=LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=style.dp(16)}}
-        toolLink(timerActions,getString(R.string.scale_timer_reset),centered=true) {timer.reset();renderScale()}.apply {
-            style.button(this);tag="product/scale/timer/reset";layoutParams=LinearLayout.LayoutParams(0,-2,1f)
+        }.apply {
+            if (style.studio) ScaleStudioChrome.styleTimerToggle(this, style, running = false)
+            else style.button(this,outline=true)
+            tag="product/scale/timer/toggle"
+            layoutParams=LinearLayout.LayoutParams(0,-2,1f).apply {marginEnd=style.dp(if (style.studio) 10 else 16)}
         }
-        if(intent.getBooleanExtra(EXTRA_CAPTURE_BEAN_DOSE,false))
-            style.add(secondary,style.text(getString(R.string.scale_dose_help),TaskProductVisualStyle.auxiliary,secondary=true),16)
+        toolLink(timerActions,getString(R.string.scale_timer_reset),centered=true) {timer.reset();renderScale()}.apply {
+            if (style.studio) ScaleStudioChrome.styleTimerReset(this, style)
+            else style.button(this)
+            tag="product/scale/timer/reset";layoutParams=LinearLayout.LayoutParams(0,-2,1f)
+        }
+        if(captureBeanDose)
+            style.add(secondary,style.text(getString(R.string.scale_dose_help),TaskProductVisualStyle.auxiliary,secondary=true),if (style.studio) 12 else 16)
         val device=style.column("product/scale/device").apply {
             if (style.studio) {
-                setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(16))
-                background = style.shape(style.surface, radius = 18)
+                val hPad = style.dp(if (compactStudioLandscape) 12 else 18)
+                val tPad = style.dp(if (compactStudioLandscape) 12 else 16)
+                val bPad = style.dp(if (compactStudioLandscape) 8 else 10)
+                setPadding(hPad, tPad, hPad, bPad)
+                background = ScaleStudioChrome.cardBackground(style, photo = false, compact = compactStudioLandscape)
                 keepOwnBackdropTreatment()
             }
         }
-        style.add(secondary,device,24)
-        style.add(device,style.text(getString(R.string.scale_device_section),TaskProductVisualStyle.section))
+        style.add(secondary,device,if (style.studio) 14 else 24)
+        style.add(device,style.text(getString(R.string.scale_device_section),
+            if (style.studio) visual.studioCardTitle else TaskProductVisualStyle.section))
         var firstDeviceRow=true
-        fun deviceRow(label:Int,id:String):TextView {
+        fun deviceRow(label:Int,id:String,withStatusDot:Boolean=false):TextView {
             device.addView(android.view.View(this).apply {setBackgroundColor(style.border)},
-                LinearLayout.LayoutParams(-1,style.dp(1)).apply {topMargin=if(firstDeviceRow)style.dp(16) else 0})
+                LinearLayout.LayoutParams(-1,style.dp(1)).apply {
+                    topMargin=if(firstDeviceRow)style.dp(if (style.studio) 12 else 16) else 0
+                })
             firstDeviceRow=false
-            val row=style.row().apply {gravity=android.view.Gravity.CENTER_VERTICAL;setPadding(0,style.dp(8),0,style.dp(8));minimumHeight=style.dp(48)}
+            val row=style.row().apply {
+                gravity=android.view.Gravity.CENTER_VERTICAL
+                setPadding(0,style.dp(if (style.studio) 6 else 8),0,style.dp(if (style.studio) 6 else 8))
+                minimumHeight=style.dp(if (style.studio) 44 else 48)
+            }
             style.add(device,row)
-            row.addView(style.text(getString(label),TaskProductVisualStyle.auxiliary,secondary=true),LinearLayout.LayoutParams(0,-2,.35f).apply {marginEnd=style.dp(8)})
+            row.addView(style.text(getString(label),TaskProductVisualStyle.auxiliary,secondary=true),
+                LinearLayout.LayoutParams(0,-2,.38f).apply {marginEnd=style.dp(8)})
+            if (withStatusDot && style.studio) {
+                val valueGroup = style.row().apply {
+                    gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                }
+                val dot = android.view.View(this).apply {
+                    background = ScaleStudioChrome.statusDotDrawable(style, ScaleStatusTone.INACTIVE, 7)
+                }
+                deviceStatusDot = dot
+                valueGroup.addView(dot, LinearLayout.LayoutParams(style.dp(7), style.dp(7)).apply {
+                    marginEnd = style.dp(6)
+                })
+                val valueView = style.text("", TaskProductVisualStyle.body, id).apply {
+                    gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                    valueGroup.addView(this, LinearLayout.LayoutParams(-2, -2))
+                }
+                row.addView(valueGroup, LinearLayout.LayoutParams(0, -2, .62f))
+                return valueView
+            }
             return style.text("",TaskProductVisualStyle.body,id).apply {
                 gravity=android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
-                row.addView(this,LinearLayout.LayoutParams(0,-2,.65f))
+                fontFeatureSettings = "tnum"
+                row.addView(this,LinearLayout.LayoutParams(0,-2,.62f))
             }
         }
-        deviceStatus=deviceRow(R.string.scale_device_status_label,"product/scale/device-status")
+        deviceStatus=deviceRow(R.string.scale_device_status_label,"product/scale/device-status",withStatusDot=true)
         battery=deviceRow(R.string.scale_device_battery_label,"product/scale/battery")
-        connectionButton=toolLink(device,getString(R.string.scale_connect)) {startActivity(Intent(this,DeviceConnectionActivity::class.java))}.apply {
-            style.button(this);HomeVisualIcon.buttonIcon(this,"chevron",atEnd=true);tag="product/scale/connect"
-            layoutParams=LinearLayout.LayoutParams(-1,-2).apply {topMargin=style.dp(16)}
+        if (style.studio) {
+            device.addView(android.view.View(this).apply { setBackgroundColor(style.border) },
+                LinearLayout.LayoutParams(-1, style.dp(1)))
+            connectionButton = HoyiUi.button(this, device, getString(R.string.scale_connect)) { startActivity(Intent(this, DeviceConnectionActivity::class.java)) }.apply {
+                ScaleStudioChrome.styleDeviceActionRow(this, style)
+                tag = "product/scale/connect"
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+            }
+            device.addView(android.view.View(this).apply { setBackgroundColor(style.border) },
+                LinearLayout.LayoutParams(-1, style.dp(1)))
+            HoyiUi.button(this, device, getString(R.string.scale_settings)) { startActivity(Intent(this, ScaleSettingsActivity::class.java)) }.apply {
+                ScaleStudioChrome.styleDeviceActionRow(this, style)
+                tag = "product/scale/settings"
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+            }
+        } else {
+            connectionButton=toolLink(device,getString(R.string.scale_connect)) {startActivity(Intent(this,DeviceConnectionActivity::class.java))}.apply {
+                style.button(this);HomeVisualIcon.buttonIcon(this,"chevron",atEnd=true);tag="product/scale/connect"
+                layoutParams=LinearLayout.LayoutParams(-1,-2).apply {topMargin=style.dp(16)}
+            }
+            toolLink(device,getString(R.string.scale_settings)) {startActivity(Intent(this,ScaleSettingsActivity::class.java))}.apply {
+                style.button(this);HomeVisualIcon.buttonIcon(this,"chevron",atEnd=true);tag="product/scale/settings"
+                layoutParams=LinearLayout.LayoutParams(-1,-2).apply {topMargin=style.dp(8)}
+            }
         }
-        toolLink(device,getString(R.string.scale_settings)) {startActivity(Intent(this,ScaleSettingsActivity::class.java))}.apply {
-            style.button(this);HomeVisualIcon.buttonIcon(this,"chevron",atEnd=true);tag="product/scale/settings"
-            layoutParams=LinearLayout.LayoutParams(-1,-2).apply {topMargin=style.dp(8)}
+        if (style.studio) {
+            var showingPhoto = false
+            body.observeActiveWallpaper((application as MobileApplication).pageBackgrounds) { photo ->
+                if (showingPhoto == photo) return@observeActiveWallpaper
+                showingPhoto = photo
+                heroCard?.background = ScaleStudioChrome.cardBackground(style, photo = photo, compact = compactStudioLandscape)
+                timerCard.background = ScaleStudioChrome.cardBackground(style, photo = photo, compact = compactStudioLandscape)
+                device.background = ScaleStudioChrome.cardBackground(style, photo = photo, compact = compactStudioLandscape)
+                trend.setWallpaperActive(photo)
+            }
         }
         // Construction only: keep the timer first; short-height trend details follow the routine tools.
         secondary.findViewWithTag<android.view.View>("scale-trend-fallback")?.let { fallback ->
             secondary.removeView(fallback)
-            secondary.addView(fallback,LinearLayout.LayoutParams(-1,-2).apply {topMargin=style.dp(16)})
+            secondary.addView(fallback,LinearLayout.LayoutParams(-1,-2).apply {topMargin=style.dp(if (style.studio) 14 else 16)})
         }
-        if(intent.getBooleanExtra(EXTRA_CAPTURE_BEAN_DOSE,false)) {
+        if(captureBeanDose) {
             capture=HoyiUi.button(this,body,getString(R.string.scale_dose_capture),primary=true) {
                 val stable=stableDose(MobileMonotonicClock.elapsedRealtime())
                 if(stable==null) {message(getString(R.string.scale_dose_not_ready));return@button}
@@ -266,6 +394,12 @@ class ScaleActivity:ScaleOwnerActivity() {
         val digits=if(getSharedPreferences("scale_tool",MODE_PRIVATE).getBoolean("one_decimal",false))1 else 2
         setWeightReading(live?.let {getString(R.string.scale_weight_format,String.format(Locale.getDefault(),"%.${digits}f",it.hundredthsGram/100.0))}
             ?: getString(R.string.scale_unavailable))
+        val freshnessTone = when {
+            snapshot?.scaleState != DeviceState.READY -> ScaleStatusTone.INACTIVE
+            live == null || BuildConfig.MOCK_MODE -> ScaleStatusTone.CAUTION
+            live.evidence == ScaleEvidence.OFFLINE_CANDIDATE || live.evidence == ScaleEvidence.LIVE_READ_ONLY -> ScaleStatusTone.CAUTION
+            else -> ScaleStatusTone.LIVE
+        }
         freshness.setIfChanged(getString(when {
             snapshot?.scaleState!=DeviceState.READY->R.string.scale_disconnected
             live==null->R.string.scale_stale
@@ -276,11 +410,21 @@ class ScaleActivity:ScaleOwnerActivity() {
             live.evidence==ScaleEvidence.DOCUMENTED_TRANSPORT->R.string.scale_documented_live
             else->R.string.scale_live
         }))
+        studioPalette?.takeIf { it.studio }?.let { style ->
+            if (renderedFreshnessTone != freshnessTone) {
+                renderedFreshnessTone = freshnessTone
+                ScaleStudioChrome.applyFreshnessBadge(freshness, style, freshnessTone)
+            }
+        }
         presentScaleConnection(deviceStatus, connectionButton, snapshot?.scaleState ?: DeviceState.DISCONNECTED,
-            live?.secondaryHundredthsGram)
+            live?.secondaryHundredthsGram, indicatorDot = deviceStatusDot, style = studioPalette)
         if (::trend.isInitialized) trend.present(service?.scaleTrendAt(now).orEmpty(), now, freshness.text.toString())
+        val hasBattery = live?.batteryPercent?.takeIf { live.capabilities.battery && it in 0..100 } != null
         battery.setIfChanged(live?.batteryPercent?.takeIf {live.capabilities.battery && it in 0..100}
             ?.let {getString(R.string.scale_battery_value,it)} ?: getString(R.string.scale_battery_unavailable))
+        studioPalette?.takeIf { it.studio }?.let { style ->
+            battery.setTextColor(if (hasBattery) style.ink else style.muted)
+        }
         val allowed=changesAllowed()
         guard.setIfChanged(if(service!=null && !allowed)getString(R.string.scale_active_guard)else "")
         guard.visibility=if(guard.text.isEmpty())android.view.View.GONE else android.view.View.VISIBLE
@@ -293,6 +437,12 @@ class ScaleActivity:ScaleOwnerActivity() {
         val tenths=timer.elapsedMs(now)/100
         timerValue.setIfChanged(getString(R.string.scale_timer_format,tenths/600,(tenths/10)%60,tenths%10))
         timerToggle.setIfChanged(getString(if(timer.running)R.string.scale_timer_pause else R.string.scale_timer_start))
+        studioPalette?.takeIf { it.studio }?.let { style ->
+            if (renderedTimerRunning != timer.running) {
+                renderedTimerRunning = timer.running
+                ScaleStudioChrome.styleTimerToggle(timerToggle, style, running = timer.running)
+            }
+        }
         capture?.isEnabled=stableDose(now)!=null
         connectionButton.isEnabled=service==null || allowed
     }

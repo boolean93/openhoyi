@@ -78,12 +78,20 @@ internal class ScaleTrendView(context: Context, visual: ScaleVisualStyle? = null
 private class ScaleTrendProductRenderer(private val context:Context,private val visual:ScaleVisualStyle) {
     private val style=visual.palette
     private val labels=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface=TaskTypography.face(context,400);textSize=this@ScaleTrendProductRenderer.style.sp(14);isFakeBoldText=false;textScaleX=1f;textSkewX=0f
+        typeface=TaskTypography.face(context,400)
+        textSize=this@ScaleTrendProductRenderer.style.sp(if (this@ScaleTrendProductRenderer.style.studio) 12 else 14)
+        isFakeBoldText=false;textScaleX=1f;textSkewX=0f
     }
     private val dark = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
     private val traceColor = if (style.studio) (if (dark) 0xFF8CC2A0.toInt() else 0xFF2F8057.toInt()) else style.scaleMetric
     private val grid=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=this@ScaleTrendProductRenderer.style.border;strokeWidth=dp(1f);strokeCap=Paint.Cap.BUTT}
-    private val data=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=traceColor;strokeWidth=dp(2f);strokeCap=Paint.Cap.BUTT}
+    private val data=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color=traceColor
+        strokeWidth=dp(if (this@ScaleTrendProductRenderer.style.studio) 2.2f else 2f)
+        strokeCap=if (this@ScaleTrendProductRenderer.style.studio) Paint.Cap.ROUND else Paint.Cap.BUTT
+        strokeJoin=if (this@ScaleTrendProductRenderer.style.studio) Paint.Join.ROUND else Paint.Join.MITER
+    }
+    private val endpointHalo=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=traceColor;alpha=48}
     private val fill=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=traceColor;alpha=kotlin.math.round(255*.12f).toInt()}
     var evidence=org.json.JSONArray();private set
     private fun dp(value:Float)=value*context.resources.displayMetrics.density
@@ -115,7 +123,8 @@ private class ScaleTrendProductRenderer(private val context:Context,private val 
         }
         evidence.put(org.json.JSONObject().put("operation","plot").put("boundsPx",rect(box)).put("pointCount",points.size)
             .put("nowMs",now).put("lowGrams",low).put("highGrams",high))
-        fun gridLine(id:String,x1:Float,y1:Float,x2:Float,y2:Float) {
+        fun gridLine(id:String,x1:Float,y1:Float,x2:Float,y2:Float,color:Int=style.border) {
+            grid.color=color
             val horizontal=y1==y2
             var spans=listOf((if(horizontal)x1 else y1) to (if(horizontal)x2 else y2))
             protections.forEach {protection->
@@ -133,8 +142,13 @@ private class ScaleTrendProductRenderer(private val context:Context,private val 
                 .put("originalEndpointsPx",org.json.JSONArray(listOf(x1,y1,x2,y2))).put("visibleSegmentsPx",visible).put("strokeWidthPx",grid.strokeWidth).put("colorArgb",argb(grid.color)))
         }
         (0..2).forEach {i->
-            if (!style.studio) { val y=box.bottom-box.height()*i/2;gridLine("h$i",box.left,y,box.right,y) }
-            val x=box.left+box.width()*i/2;gridLine("v$i",x,box.top,x,box.bottom)}
+            val y=box.bottom-box.height()*i/2
+            val hColor=if (style.studio) (if (i == 0) style.border else wallpaperTint(style.border, 152)) else style.border
+            gridLine("h$i",box.left,y,box.right,y,hColor)
+            val x=box.left+box.width()*i/2
+            val vColor=if (style.studio) wallpaperTint(style.border, 108) else style.border
+            gridLine("v$i",x,box.top,x,box.bottom,vColor)
+        }
         labels.color=style.muted
         text.forEach {label->
             canvas.drawText(label.text,label.x,label.baseline,labels)
@@ -151,7 +165,7 @@ private class ScaleTrendProductRenderer(private val context:Context,private val 
         if(points.isEmpty())return
         fun x(p:ScaleTrendWindow.Point)=box.left+box.width()*(1-(now-p.atMs)/10000f)
         fun y(p:ScaleTrendWindow.Point)=box.bottom-box.height()*((p.hundredthsGram/100.0-low)/(high-low)).toFloat()
-        val save=canvas.save();canvas.clipRect(box.left-dp(3f),box.top-dp(3f),box.right+dp(3f),box.bottom+dp(3f))
+        val save=canvas.save();canvas.clipRect(box.left-dp(6f),box.top-dp(6f),box.right+dp(6f),box.bottom+dp(6f))
         points.groupBy {it.segment}.forEach {(segment,part)->
             if(part.size>=2) {
                 val path=android.graphics.Path().apply {moveTo(x(part.first()),box.bottom);part.forEach {lineTo(x(it),y(it))};lineTo(x(part.last()),box.bottom);close()}
@@ -164,9 +178,12 @@ private class ScaleTrendProductRenderer(private val context:Context,private val 
                     evidence.put(org.json.JSONObject().put("operation","dataLine").put("segment",segment).put("strokeWidthPx",data.strokeWidth).put("colorArgb",argb(data.color))
                         .put("endpointsPx",org.json.JSONArray(listOf(x(prior),y(prior),x(p),y(p)))))}
                 if(index==0 || index==part.lastIndex) {
-                    canvas.drawCircle(x(p),y(p),dp(2.5f),data)
+                    val cx=x(p);val cy=y(p)
+                    if (style.studio && index==part.lastIndex) canvas.drawCircle(cx,cy,dp(5f),endpointHalo)
+                    val radius=dp(if (style.studio) 2.8f else 2.5f)
+                    canvas.drawCircle(cx,cy,radius,data)
                     evidence.put(org.json.JSONObject().put("operation","endpointCircle").put("segment",segment)
-                        .put("centerPx",org.json.JSONArray(listOf(x(p),y(p)))).put("radiusPx",dp(2.5f))
+                        .put("centerPx",org.json.JSONArray(listOf(cx,cy))).put("radiusPx",radius)
                         .put("colorArgb",argb(data.color)).put("paintStyle",data.style.name))
                 }
             }

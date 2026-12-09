@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "099d3b11df47deccc2bb4181e88cc7f18ea4c96b9910fd96ec5c799075cbd370",
+  "sha256": "b6c33814a008499d959c93d04939fcdcd0b466c75873c200a7c8f6b23c1c8598",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
@@ -668,7 +668,7 @@
     "history_unavailable_message": "请稍后重新打开；当前无法判断本机记录是否为空。",
     "history_no_local": "暂无本机记录",
     "history_status_stop_requested": "停止请求中",
-    "history_status_ended": "已观察结束",
+    "history_status_ended": "已结束",
     "history_status_not_started": "未启动",
     "history_started_at": "开始请求：%1$s",
     "history_duration_value": "%1$s 秒",
@@ -679,9 +679,9 @@
     "history_detail_mock_title": "模拟萃取详情",
     "history_detail_title": "萃取详情",
     "history_missing": "记录不存在或已过保留期限",
-    "history_duration": "机器计时",
+    "history_duration": "萃取时长",
     "history_pre_interruption_duration": "中断前机器计时",
-    "history_end_scale": "结束时秤读数",
+    "history_end_scale": "结束秤重",
     "history_scale_disclaimer": "秤读数未经杯重校准，不等同于实际出品重量。",
     "history_loading_samples": "正在读取本机采样…",
     "history_outcome_title": "结束信息",

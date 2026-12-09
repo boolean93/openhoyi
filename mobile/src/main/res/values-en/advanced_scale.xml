@@ -20,7 +20,7 @@
     <string name="scale_tare_unknown">Zero unconfirmed</string>
     <string name="scale_active_guard">Extraction is active or its result is unconfirmed. Taring, switching scales, and using the weight as a dose are unavailable.</string>
     <string name="scale_timer_title">App-local timer</string>
-    <string name="scale_timer_help">Start manually. This is not the scale timer and is not used to stop water automatically.</string>
+    <string name="scale_timer_help">Local manual timer only; does not control auto-stop.</string>
     <string name="scale_timer_start">Start timer</string>
     <string name="scale_timer_pause">Pause timer</string>
     <string name="scale_timer_reset">Reset timer</string>
