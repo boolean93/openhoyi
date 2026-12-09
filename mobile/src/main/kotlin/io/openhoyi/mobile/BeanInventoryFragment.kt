@@ -346,10 +346,10 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             rowButtons.forEach { (id, button) ->
                 button.isActivated = id == selectedBatchId
                 button.foreground = if (id == selectedBatchId || productStyle.studio) null else inventoryRules(bottom = true)
-                val activeBg = if (productStyle.studio) productStyle.surface else productStyle.selected
                 button.background = android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(productStyle.selected),
-                    productStyle.shape(if (id == selectedBatchId) activeBg else android.graphics.Color.TRANSPARENT,
+                    productStyle.shape(if (id == selectedBatchId) productStyle.selected else android.graphics.Color.TRANSPARENT,
+                        outline = productStyle.studio && id == selectedBatchId,
                         radius = if (productStyle.studio) 14 else 12), null)
             }
         }

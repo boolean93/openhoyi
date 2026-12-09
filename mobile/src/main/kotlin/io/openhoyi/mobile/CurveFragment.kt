@@ -350,7 +350,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             if (productStyle.studio) {
                 divider = null
                 dividerHeight = dp(4)
-                selector = productStyle.shape(productStyle.surface, radius = 14)
+                selector = productStyle.shape(productStyle.selected, radius = 14)
             } else {
                 divider = android.graphics.drawable.ColorDrawable(productStyle.border)
                 dividerHeight = dp(1)
@@ -425,7 +425,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 ).joinToString(" · ")
                 row.isSelected = item.id == selected?.id
                 if (productStyle.studio) {
-                    row.background = if (row.isSelected) productStyle.shape(productStyle.surface, outline = true, radius = 14)
+                    row.background = if (row.isSelected) productStyle.shape(productStyle.selected, outline = true, radius = 14)
                         else android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
                     row.foreground = null
                 } else {
