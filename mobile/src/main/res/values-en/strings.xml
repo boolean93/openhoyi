@@ -296,11 +296,11 @@
     <string name="history_count">"%1$s local records · Retained up to 30 days / 500 records"</string>
     <string name="history_detail_mock_title">"Simulated extraction details"</string>
     <string name="history_detail_title">"Extraction details"</string>
-    <string name="history_duration">"Machine timer"</string>
+    <string name="history_duration">"Shot time"</string>
     <string name="history_duration_value">"%1$s seconds"</string>
     <string name="history_empty_message">"After your first extraction, its curve, extraction state and sample data will appear here."</string>
     <string name="history_empty_title">"No extraction records yet"</string>
-    <string name="history_end_scale">"Scale reading at end"</string>
+    <string name="history_end_scale">"End scale"</string>
     <string name="history_ended_at">"End observed: %1$s"</string>
     <string name="history_export">"Export history ZIP"</string>
     <string name="history_export_zip">"Export history and curves as ZIP"</string>
@@ -327,7 +327,7 @@
     <string name="history_select_curve">"Go to curve library to select a curve"</string>
     <string name="history_slot">"Quick slot: %1$s"</string>
     <string name="history_started_at">"Start requested: %1$s"</string>
-    <string name="history_status_ended">"End observed"</string>
+    <string name="history_status_ended">"Ended"</string>
     <string name="history_status_not_started">"Not started"</string>
     <string name="history_status_stop_requested">"Stop requested"</string>
     <string name="history_subtitle">"State and curve samples recorded for each extraction"</string>
