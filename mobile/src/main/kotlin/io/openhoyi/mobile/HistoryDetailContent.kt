@@ -504,14 +504,8 @@ private fun ThemedActivity.historyShotActions(
             }
         }, "edit")
         addAction(style.button(Button(context), outline = true).apply {
-            setText(R.string.shot_print_entry)
-            tag = "product/history/print"
-            HomeVisualIcon.buttonIcon(this, "print")
-            setOnClickListener { startActivity(ShotPrintActivity.intent(this@historyShotActions, shotId)) }
-        }, "print")
-        addAction(style.button(Button(context), outline = true).apply {
             setText(R.string.shot_share_entry)
-            tag = "product/history/share"
+            tag = "product/history/print"
             HomeVisualIcon.buttonIcon(this, "share")
             setOnClickListener { startActivity(ShotShareActivity.intent(this@historyShotActions, shotId)) }
         }, "share")

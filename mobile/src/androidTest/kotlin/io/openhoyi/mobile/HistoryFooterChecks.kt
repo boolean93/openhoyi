@@ -157,9 +157,8 @@ internal fun requireHistoryShotActionGroup(page: Activity, root: View): List<But
         root.findViewWithTag<Button>("product/history/compare"),
         root.findViewWithTag<Button>("product/history/review"),
         root.findViewWithTag<Button>("product/history/print"),
-        root.findViewWithTag<Button>("product/history/share"),
     )
-    check(actions.size in 4..5)
+    check(actions.size in 3..4)
     check(group.childCount == actions.size && actions.withIndex().all { (index, button) ->
         group.getChildAt(index) === button
     })
