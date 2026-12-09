@@ -73,20 +73,41 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         TaskPageFrame.refreshInsets(pageHost)
         val inventory = host.beanInventory(body) ?: return
         val batches = inventory.batches()
-        val headerGroup = Any()
         val radius = productStyle.dp(12)
         val photoFill = wallpaperTint(productStyle.surface)
-        val headerTools = resources.configuration.screenWidthDp >= 1000 && resources.configuration.fontScale <= 1.1f
-        val hasSeparateTools = batches.isNotEmpty() && !headerTools
-        val header = (body.tag as BeanPageRegions).header.apply {
-            // The rule only reaches rounded corners when the header ends the panel.
-            // A separate tools row keeps this rule inside the same, larger round surface.
-            protectRoundedBackdropContent(productStyle.surface, radius,
-                group = headerGroup.takeIf { hasSeparateTools }, clipContent = !hasSeparateTools, photoFill = photoFill)
+        val regions = body.tag as BeanPageRegions
+        val tools = if (batches.isEmpty()) null else LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            inventoryLink(this, getString(R.string.beans_add)) {
+                startActivity(Intent(host, BeanEntryActivity::class.java))
+            }.apply {
+                tag = "product/inventory/add"
+                if (productStyle.studio) {
+                    productStyle.button(this, primary = true)
+                    minHeight = HoyiUi.dp(host, 48)
+                    minimumHeight = minHeight
+                }
+                maxWidth = HoyiUi.dp(host, 200)
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+            }
+            inventoryLink(this, getString(R.string.beans_ledger)) {
+                startActivity(Intent(host, BeanLedgerActivity::class.java))
+            }.apply {
+                if (productStyle.studio) productStyle.button(this, outline = true)
+                maxWidth = HoyiUi.dp(host, 200)
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                    marginStart = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
+                }
+            }
+        }
+        val header = regions.header.installInventoryHeader(productStyle, batches, tools).apply {
+            protectRoundedBackdropContent(productStyle.surface, radius, clipContent = true, photoFill = photoFill)
             tag = "product/inventory/header"; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
             foreground = if (productStyle.studio) null else inventoryRules(bottom = true)
         }
-        header.installInventorySummary(productStyle, batches)
+        body.tag = regions.copy(header = header)
         (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = 0
         if (batches.isEmpty()) {
             val dock=TaskActionDock(host,edgeInsetDp=0)
@@ -107,31 +128,6 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         if (batches.none { it.batch.id == selectedBatchId }) {
             selectedBatchId = batches.first().batch.id
             detailRequested = false
-        }
-        val tools=LinearLayout(host).apply {
-            orientation=LinearLayout.HORIZONTAL; gravity=Gravity.END; isBaselineAligned=false
-            protectRoundedBackdropContent(productStyle.surface, radius, group = headerGroup, photoFill = photoFill)
-        }
-        val toolsParent = if (headerTools) (body.tag as BeanPageRegions).header else body
-        toolsParent.addView(tools, LinearLayout.LayoutParams(if (headerTools) -2 else -1, -2))
-        inventoryLink(tools,getString(R.string.beans_add)) {
-            startActivity(Intent(host,BeanEntryActivity::class.java))
-        }.apply {
-            tag = "product/inventory/add"
-            if (productStyle.studio) productStyle.button(this, primary = true)
-            maxWidth = HoyiUi.dp(host, 200)
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                marginStart = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
-            }
-        }
-        inventoryLink(tools,getString(R.string.beans_ledger)) {
-            startActivity(Intent(host,BeanLedgerActivity::class.java))
-        }.apply {
-            if (productStyle.studio) productStyle.button(this, outline = true)
-            maxWidth = HoyiUi.dp(host, 200)
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                marginStart = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
-            }
         }
         val panes = TaskCollectionLayout(host).also { collection = it }
         if (!productStyle.studio) panes.foreground = inventoryRules(vertical = {
