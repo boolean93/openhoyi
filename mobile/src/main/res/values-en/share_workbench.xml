@@ -56,6 +56,11 @@
     <string name="shot_share_recipe_footer_desc">Scan to view or import this curve in OpenHOYI</string>
     <string name="shot_share_brand_footer_desc">Open-source HOYI client · Offline BLE</string>
     <string name="shot_share_open_thermal">Open Thermal Print Workspace</string>
+    <string name="shot_share_print_section">Print &amp; Export</string>
+    <string name="shot_share_thermal_title">Bluetooth Thermal Print</string>
+    <string name="shot_share_thermal_subtitle">%1$s · %2$s</string>
+    <string name="shot_share_action_pdf">Print / PDF</string>
+    <string name="shot_share_action_csv">Export CSV</string>
     <string name="shot_share_more_thermal">Bluetooth Thermal Receipt (80mm / 58mm)</string>
     <string name="shot_share_more_csv">Export Shot Samples CSV</string>
     <string name="shot_share_more_system_print">System Print / Save PDF</string>
