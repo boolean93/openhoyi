@@ -44,6 +44,12 @@
 2. 没有可用的本地设备时，使用项目已有的 GitHub Actions 设备测试工作流。
 3. 只有前两种方式都无法完成本次验证时，才考虑本地 AVD。先向用户说明原因，取得明确同意后，才能下载模拟器或系统镜像、安装组件、创建或启动本地 AVD。临时安装、复用旧镜像或从废纸篓恢复也遵守此规则。
 
+## 协议层与咖啡机通信验证（固件虚拟机）
+
+- 修改 `protocol-core`、`device-session`、`bluetooth-android` 或 `MobileService` 中涉及咖啡机协议、帧解析、设置回读、萃取启停、告警、休眠或恢复逻辑时，除单元测试外，优先提示并利用标准 Mock 包（`io.openhoyi.mobile.mock`）内置的 Unicorn STM32F103 固件虚拟机，加载本地原厂 `.bin` 固件在真实协议栈（`NativeDeviceHub` → `DeviceSession` → `HoyiCodec`）上做端到端验证。
+- 入口：Mock 包内 **设置 → 维护 → 诊断与排障 → 控制台**（`FirmwareVmActivity`），支持导入 `.bin` 固件、切换 EEPROM 预设（出厂未配周计划 / 正常已配置 / 全空白 `0xFF`）、查看实时 UART/BLE 字节帧，以及注入水箱引脚 `PC11`（C11 告警）、丢弃 `0x40`、写入 `Failed`/`Unknown` 与强制 BLE 断连等故障。
+- 边界：固件虚拟机仅保留在 `mock` buildType，严禁引入 `debug`、`release`（含 Develop 预发布包）或 `realBleExistingId`；严禁向任何 Git 仓库提交原厂 `.bin` 固件；虚拟机结果用于协议与状态机回归，不代替真实物理咖啡机的硬件验收。
+
 ## 应用字号规范（用户确认，2026-11-13）
 
 - 使用 `TaskTypography` / `TaskProductVisualStyle` 时优先复用已有的命名字体样式；需要自定义字重时先核对 `TaskTypography.kt`。这套字体只支持 `300`、`400`、`500`、`550`、`700`，不得使用 `600`、`650` 等未支持值。
