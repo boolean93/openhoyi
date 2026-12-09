@@ -2737,7 +2737,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             }
             event(ResourceMessage(resource), "lever_recipe.result")
             if (persisted && state == MachineLeverRecipeStore.State.SENT && mock == null && current != null) {
-                // Read fresh mode/settings once. 0x83 is NOT stored-recipe verification.
+                // Bounded post-0x08 settings sync (+350ms, up to 2 attempts until 0x83 arrives).
+                // 0x83 refreshes SETTINGS only; it is never stored-recipe verification.
                 current.refreshStoredRecipeSettings({
                     holdsMachineWriter() && hub === current && current.coffeeGeneration == generation && leverDeviceAddress == expectedAddress &&
                         snapshot.coffeeState == DeviceState.READY && !leverStore.blocked &&
@@ -3432,6 +3433,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     fun studioStartBlock(profile: CurveProfile): String? = if (!machineBrewSettingsAvailable)
         getString(R.string.studio_settings_stale) else studioStartGate.block(
         snapshot.settings, currentCorrectedBrewTemperature(), profile, brewPreparation)
+    /** Explicit user-action recovery when brew/preheat hits stale settings; never called from render(). */
+    internal fun refreshBrewSettingsIfStale(): Boolean =
+        mock == null && snapshot.coffeeState == DeviceState.READY && !machineBrewSettingsAvailable &&
+            refreshStaleMachineSettings(explicit = true)
     /** Explicit use only. A caller permit gates the positive write, never its cancellation. */
     fun useCurveForPreheat(profileId: String, expectedScaleMode: Boolean?, slot: Int,
         sourcePermit: (() -> Boolean)? = null): String? {
@@ -3448,7 +3453,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (settings.flags and 0x04 == 0) return null
         val profile = selectedCurve(profileId, slot)
             ?: return autoPreheatRejected(ResourceMessage(R.string.start_block_curve_missing))
-        if (!machineBrewSettingsAvailable) return autoPreheatRejected(ResourceMessage(R.string.studio_settings_stale))
+        if (!machineBrewSettingsAvailable) {
+            refreshBrewSettingsIfStale()
+            return autoPreheatRejected(ResourceMessage(R.string.studio_settings_stale))
+        }
         val actual = currentCorrectedBrewTemperature()
             ?: return autoPreheatRejected(ResourceMessage(R.string.service_auto_temperature_waiting))
         if (BrewPreparation.isAtTarget(actual, profile.temperatureC)) return null
@@ -3557,7 +3565,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK))
             return getString(R.string.service_write_setting_waiting)
         val settings = snapshot.settings ?: return getString(R.string.settings_missing)
-        if (!machineBrewSettingsAvailable) return getString(R.string.service_shot_preheat_settings_stale)
+        if (!machineBrewSettingsAvailable) {
+            refreshBrewSettingsIfStale()
+            return getString(R.string.service_shot_preheat_settings_stale)
+        }
         if (settings.flags and 0x04 == 0) return getString(R.string.service_shot_preheat_cafe_mode)
         val profile = selectedCurve(profileId, slot)
         if (profile != null && profile.scaleMode != expectedScaleMode) return getString(R.string.service_shot_scale_changed)

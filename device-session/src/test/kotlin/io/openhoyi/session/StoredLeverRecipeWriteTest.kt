@@ -18,9 +18,9 @@ class StoredLeverRecipeWriteTest {
         val recipeWrites get()=calls.mapNotNull {it.third as? GattOperation.Write}
             .filter {it.bytes.firstOrNull()?.toInt()==8}
     }
-    private inner class Fixture(firmware:Int=0x13) {
+    private inner class Fixture(firmware:Int=0x13,trackV2:Boolean=false) {
         val driver=Driver();var now=0L
-        val session=DeviceSession(DeviceRole.COFFEE,driver,{now})
+        val session=DeviceSession(DeviceRole.COFFEE,driver,{now},trackCoffeeDelivery=trackV2)
         init { connect(firmware) }
         fun connect(firmware:Int=0x13,address:String="coffee") {
             session.connect(address,CoffeeAuthentication(LocalDateTime.of(2026,11,12,10,0),"123456"))
@@ -38,11 +38,22 @@ class StoredLeverRecipeWriteTest {
             val (g,t,_)=driver.calls.last();session.onComplete(g,t,result)
         }
         fun receive(frame:ByteArray)=session.onNotification(session.generation,KnownGatt.coffeeNotify,frame)
+        fun settingsFrame(firmware:Int=0x13,flags:Int=0xFD):ByteArray {
+            val frame=bytes("830113FD5C007D0F350019006E")
+            frame[2]=firmware.toByte();frame[3]=flags.toByte()
+            frame[frame.lastIndex]=frame.dropLast(1).fold(0){a,b->a xor (b.toInt() and 255)}.toByte()
+            return frame
+        }
         fun idle(alarm:Boolean=false) {
             val frame=bytes("400024BF2F1C770B00000000000000190321AF")
             if(alarm)frame[13]=0x01
             receive(frame)
         }
+        fun extractionFrame() {
+            receive(bytes("800809000c6201d9223a0e405c"))
+        }
+        val syncWrites get()=driver.calls.mapNotNull {it.third as? GattOperation.Write}
+            .filter {it.bytes.firstOrNull()?.toInt()==1}
         fun write(guard:()->Boolean={true},done:(OperationResult)->Unit)=session.writeStoredLeverRecipe(recipe,guard,done)
     }
     @Test fun supportedFirmwareAcceptsUnselectedCustomRecipeAndSuccessOnlyReportsTransport() {
@@ -100,25 +111,208 @@ class StoredLeverRecipeWriteTest {
             f.connect();assertEquals(1,f.driver.recipeWrites.size)
         }
     }
-    @Test fun dispatchInvalidatesSettingsAndOnlySuccessArmsOneSettingsSync() {
-        val f=Fixture();var result:OperationResult?=null;var hook=false
+    @Test fun dispatchInvalidatesSettingsAndOnlySuccessArmsDelayedConfirmedSettingsSync() {
+        val f=Fixture();var writeResult:OperationResult?=null;var refreshResult:OperationResult?=null;var hook=false
         assertNotNull(f.session.settingsObservedAtMs)
         f.session.writeStoredLeverRecipe(recipe,{true},{
             hook=true;assertNull(f.session.settingsObservedAtMs)
             assertTrue(f.driver.recipeWrites.isEmpty())
-        }) {result=it}
+        }) {writeResult=it}
         assertTrue(hook);assertNull(f.session.settingsObservedAtMs)
-        f.complete();assertTrue(result is OperationResult.Success)
+        f.complete();assertTrue(writeResult is OperationResult.Success)
         val before=f.driver.calls.size
-        f.session.refreshStoredRecipeSettings({true}) {result=it}
+        f.session.refreshStoredRecipeSettings({true}) {refreshResult=it}
+        // Delayed +350ms so STM32 finishes 0x08 EEPROM write before receiving 0x01.
+        assertEquals(before,f.driver.calls.size)
+        assertNull(refreshResult)
+        assertFalse(f.session.canRefreshStaleSettings)
+        f.now=349;f.session.tick()
+        assertEquals(before,f.driver.calls.size)
+        var secondRefresh:OperationResult?=null
+        f.session.refreshStoredRecipeSettings({true}) {secondRefresh=it}
+        assertTrue(secondRefresh is OperationResult.Failed)
+
+        f.now=350;f.session.tick()
         assertEquals(before+1,f.driver.calls.size)
+        assertEquals(1,f.driver.recipeWrites.size)
         assertNull(f.session.settingsObservedAtMs) // a successful write is not a 0x83
         f.complete()
-        f.session.refreshStoredRecipeSettings({true}) {result=it}
-        assertTrue(result is OperationResult.Failed);assertEquals(before+1,f.driver.calls.size)
-        val settings=bytes("830113FD5C007D0F350019006E")
-        settings[settings.lastIndex]=settings.dropLast(1).fold(0){a,b->a xor (b.toInt() and 255)}.toByte()
-        f.receive(settings);assertNotNull(f.session.settingsObservedAtMs)
+        assertNull(refreshResult) // ATT write ACK alone does not confirm 0x83 arrival
+        assertNull(f.session.settingsObservedAtMs)
+
+        f.now=385;f.receive(f.settingsFrame())
+        assertEquals(385L,f.session.settingsObservedAtMs)
+        assertTrue(refreshResult is OperationResult.Success)
+        assertTrue(f.session.canRefreshStaleSettings)
+
+        // Advancing past retry and deadline windows sends no extra 0x01 or 0x08.
+        f.now=2000;f.idle();f.session.tick()
+        f.now=7000;f.idle();f.session.tick()
+        assertEquals(before+1,f.driver.calls.size)
+        assertEquals(1,f.driver.recipeWrites.size)
+    }
+
+    @Test fun droppedFirstSyncRetriesOnceAndRecoversSettingsWithoutReplayingRecipe() {
+        val f=Fixture(firmware=0x16);var refreshResult:OperationResult?=null
+        val syncsBefore=f.syncWrites.size
+        f.write {};f.complete()
+        f.session.refreshStoredRecipeSettings({true}) {refreshResult=it}
+
+        // Attempt 1 at +350ms: ATT ACKed, machine drops 0x01 (no 0x83).
+        f.now=350;f.session.tick()
+        assertEquals(syncsBefore+1,f.syncWrites.size)
+        f.complete()
+        assertNull(refreshResult);assertNull(f.session.settingsObservedAtMs)
+
+        // Keep idle fresh; no retry before +1850ms.
+        f.now=1000;f.idle();f.session.tick()
+        f.now=1849;f.session.tick()
+        assertEquals(syncsBefore+1,f.syncWrites.size)
+
+        // Bounded attempt 2 at +1850ms succeeds when 0x83 0x01 arrives.
+        f.now=1850;f.session.tick()
+        assertEquals(syncsBefore+2,f.syncWrites.size)
+        assertEquals(1,f.driver.recipeWrites.size)
+        f.complete()
+        assertNull(refreshResult)
+        f.now=1880;f.receive(f.settingsFrame(firmware=0x16,flags=0x38))
+        assertTrue(refreshResult is OperationResult.Success)
+        assertEquals(1880L,f.session.settingsObservedAtMs)
+        assertEquals(1,f.driver.recipeWrites.size)
+
+        // No further writes after recovery.
+        f.now=7000;f.idle();f.session.tick()
+        assertEquals(syncsBefore+2,f.syncWrites.size)
+    }
+
+    @Test fun droppedBothSyncsExpiresAsUnknownAndReleasesStaleSettingsRefresh() {
+        val f=Fixture(firmware=0x16);var refreshResult:OperationResult?=null
+        val syncsBefore=f.syncWrites.size
+        f.write {};f.complete()
+        f.session.refreshStoredRecipeSettings({true}) {refreshResult=it}
+
+        f.now=350;f.session.tick();f.complete()
+        f.now=1500;f.idle()
+        f.now=1850;f.session.tick();f.complete()
+        assertEquals(syncsBefore+2,f.syncWrites.size)
+        assertNull(refreshResult)
+
+        // No third automatic attempt; expires as Unknown at 6000ms.
+        f.now=3000;f.idle();f.session.tick()
+        f.now=4500;f.idle();f.session.tick()
+        assertEquals(syncsBefore+2,f.syncWrites.size)
+        assertNull(refreshResult)
+
+        f.now=6000;f.idle();f.session.tick()
+        assertTrue(refreshResult is OperationResult.Unknown)
+        assertNull(f.session.settingsObservedAtMs)
+        assertEquals(syncsBefore+2,f.syncWrites.size)
+        assertEquals(1,f.driver.recipeWrites.size)
+
+        // Explicit fallback refresh (e.g. tapping Dock/Start) is now unblocked and recovers settings.
+        assertTrue(f.session.canRefreshStaleSettings)
+        var fallbackResult:OperationResult?=null
+        f.session.refreshStaleSettings({true}) {fallbackResult=it}
+        assertEquals(syncsBefore+3,f.syncWrites.size)
+        f.complete()
+        f.now=6030;f.receive(f.settingsFrame(firmware=0x16,flags=0x38))
+        assertTrue(fallbackResult is OperationResult.Success)
+        assertEquals(6030L,f.session.settingsObservedAtMs)
+    }
+
+    @Test fun storedRecipeRefreshHandlesEarly83Unsolicited83CancelDisconnectTransportErrorAndV2Ordering() {
+        // (a) Early 0x83 arriving before ATT completion waits for ATT completion then finishes Success.
+        val early=Fixture();var earlyResult:OperationResult?=null
+        early.write {};early.complete()
+        early.session.refreshStoredRecipeSettings({true}) {earlyResult=it}
+        early.now=350;early.session.tick()
+        early.now=360;early.receive(early.settingsFrame())
+        assertNull(earlyResult)
+        early.complete()
+        assertTrue(earlyResult is OperationResult.Success)
+
+        // (b) Unsolicited 0x83 arriving during the +350ms delay completes Success with 0 sync writes.
+        val unsolicited=Fixture();var unsolicitedResult:OperationResult?=null
+        val beforeUnsolicited=unsolicited.syncWrites.size
+        unsolicited.write {};unsolicited.complete()
+        unsolicited.session.refreshStoredRecipeSettings({true}) {unsolicitedResult=it}
+        unsolicited.now=100;unsolicited.receive(unsolicited.settingsFrame())
+        assertTrue(unsolicitedResult is OperationResult.Success)
+        assertEquals(beforeUnsolicited,unsolicited.syncWrites.size)
+
+        // (c) Host guard turning false before +350ms cancels without sending 0x01.
+        val guarded=Fixture();var allow=true;var guardResult:OperationResult?=null
+        val beforeGuard=guarded.syncWrites.size
+        guarded.write {};guarded.complete()
+        guarded.session.refreshStoredRecipeSettings({allow}) {guardResult=it}
+        allow=false;guarded.now=350;guarded.session.tick()
+        assertTrue(guardResult is OperationResult.Failed)
+        assertEquals(beforeGuard,guarded.syncWrites.size)
+
+        // (d) Extraction telemetry cancels pending refresh without sending 0x01.
+        val extracting=Fixture();var extractResult:OperationResult?=null
+        val beforeExtract=extracting.syncWrites.size
+        extracting.write {};extracting.complete()
+        extracting.session.refreshStoredRecipeSettings({true}) {extractResult=it}
+        extracting.now=200;extracting.extractionFrame()
+        assertTrue(extractResult is OperationResult.Failed)
+        extracting.now=400;extracting.session.tick()
+        assertEquals(beforeExtract,extracting.syncWrites.size)
+
+        // (e) Disconnect settles pending refresh cleanly and does not leak to next connection.
+        val disc=Fixture();var discResult:OperationResult?=null
+        disc.write {};disc.complete()
+        disc.session.refreshStoredRecipeSettings({true}) {discResult=it}
+        disc.session.disconnect()
+        assertTrue(discResult is OperationResult.Failed)
+
+        // (f) Transport failure on attempt 1 finishes Failed immediately without retrying and frees stale refresh.
+        val failedTx=Fixture();var txResult:OperationResult?=null
+        val beforeTx=failedTx.syncWrites.size
+        failedTx.write {};failedTx.complete()
+        failedTx.session.refreshStoredRecipeSettings({true}) {txResult=it}
+        failedTx.now=350;failedTx.session.tick()
+        failedTx.complete(OperationResult.Failed("GATT error"))
+        assertTrue(txResult is OperationResult.Failed)
+        assertTrue(failedTx.session.canRefreshStaleSettings)
+        failedTx.now=2000;failedTx.idle();failedTx.session.tick()
+        assertEquals(beforeTx+1,failedTx.syncWrites.size)
+
+        // (g) V2 delivery mode requires post-handoff 0x83 notification (receivedAtMs > handoffAt),
+        //     and a pre-handoff 0x83 must NOT falsely complete or block Attempt 2 at +1850ms.
+        val v2=Fixture(firmware=0x16,trackV2=true);var v2Result:OperationResult?=null
+        val v2SyncsBefore=v2.syncWrites.size
+        v2.write {};v2.complete()
+        v2.session.refreshStoredRecipeSettings({true}) {v2Result=it}
+        v2.now=350;v2.session.tick();v2.complete()
+        assertEquals(v2SyncsBefore+1,v2.syncWrites.size)
+        v2.session.onNotification(v2.session.generation,KnownGatt.coffeeNotify,v2.settingsFrame(0x16,0x38),349)
+        assertNull(v2Result)
+        v2.now=1000;v2.idle();v2.session.tick()
+        v2.now=1850;v2.session.tick()
+        assertEquals(v2SyncsBefore+2,v2.syncWrites.size)
+        assertNull(v2Result)
+        v2.complete()
+        v2.now=1880;v2.receive(v2.settingsFrame(0x16,0x38))
+        assertTrue(v2Result is OperationResult.Success)
+        assertEquals(1880L,v2.session.settingsObservedAtMs)
+
+        // (h) Stale idle at the moment 0x08 completes still arms the refresh and waits for fresh idle.
+        val staleIdle=Fixture(firmware=0x16);var staleIdleResult:OperationResult?=null
+        val staleSyncsBefore=staleIdle.syncWrites.size
+        staleIdle.write {}
+        staleIdle.now=1600 // > 1500ms since last 0x40 idle when ATT completion arrives
+        staleIdle.complete()
+        staleIdle.session.refreshStoredRecipeSettings({true}) {staleIdleResult=it}
+        assertNull(staleIdleResult)
+        staleIdle.now=1950;staleIdle.session.tick() // +350ms, still stale idle -> deferred
+        assertEquals(staleSyncsBefore,staleIdle.syncWrites.size)
+        staleIdle.now=2000;staleIdle.idle();staleIdle.session.tick() // fresh idle arrives -> dispatches
+        assertEquals(staleSyncsBefore+1,staleIdle.syncWrites.size)
+        staleIdle.complete()
+        staleIdle.now=2030;staleIdle.receive(staleIdle.settingsFrame(0x16,0x38))
+        assertTrue(staleIdleResult is OperationResult.Success)
+        assertEquals(2030L,staleIdle.session.settingsObservedAtMs)
     }
     @Test fun unknownOrChangedConnectionCannotRefreshAndDeniedDispatchKeepsSettings() {
         val denied=Fixture();denied.write({false}) {}

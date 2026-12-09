@@ -395,6 +395,7 @@ class ExtractionActivity : ThemedActivity() {
         if (!ExtractionStartAction.permit(blocked, ::toast)) { render(); return }
         requireNotNull(profile)
         owner.studioStartBlock(profile)?.let { block ->
+            if (!owner.machineBrewSettingsAvailable) owner.refreshBrewSettingsIfStale()
             if(DirectExtractionStart.offerPreheat(owner.studioStartReason(profile),
                     owner.currentCorrectedBrewTemperature(),profile.temperatureC))confirmPrepare(profile)
             else toast(block)
