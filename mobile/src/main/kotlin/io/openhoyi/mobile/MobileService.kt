@@ -3991,29 +3991,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             { event(ResourceMessage(R.string.service_shot_stop_requested), "shot.manual_stop") })
     }
 
-    /** Returns true if the inter-pour setpoint is already matched, dispatched, or must not auto-retry. */
-    private fun applySequenceInterPourTemperature(targetC: Int): Boolean {
-        if (targetC !in 75..105) return true
-        val change = MachineSettingChange.BrewTemperature(targetC)
-        if (mock != null) {
-            if (mock.shotState == ExtractionState.RUNNING) return false
-            if (mock.changeSetting(change) == null) {
-                refreshMock(mock, elapsedNow())
-                return true
-            }
-            return false
-        }
-        val current = hub ?: return true
-        val coffeeAddress = current.coffeeAddress ?: return true
-        // Never automatically replay after an unconfirmed/unknown temperature write.
-        if (temperatureWrite.requiresExplicitRetry) return true
-        if (snapshot.coffeeState != DeviceState.READY || snapshot.coffee !is IdleTelemetry) return false
-        if (temperatureWrite.busy || ShotGate.active(current.extraction.state)) return false
-        val observed = snapshot.settings ?: return false
-        if (change.matches(observed)) return true
-        return changeTemperatureInBackground(current, coffeeAddress, change) == null
-    }
-
     private fun advanceSequence(now: Long) {
         val seq = sequenceController?.takeIf { it.active } ?: return
         if (seq.scaleMode && seq.totalTargetHundredthsGram > 0) {
@@ -4058,11 +4035,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             }
         }
         if (seq.phase == SequenceExecutionController.Phase.RESTING) {
-            seq.pendingBoilerTemperatureTarget()?.let { targetC ->
-                if (applySequenceInterPourTemperature(targetC)) {
-                    seq.markBoilerTemperatureDispatched(targetC)
-                }
-            }
             val settings = snapshot.settings
             val studio = settings?.let { it.flags and 0x04 != 0 } == true
             val effectiveStudio = if (mock != null) false else studio
