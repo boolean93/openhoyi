@@ -32,15 +32,7 @@ class AutomaticSettingsRefreshTest {
         assertFalse(gate.claim(device, 1, 5, 32_349, true))
         assertTrue(gate.claim(device, 1, 5, 32_350, true))
     }
-    @Test fun proactiveRefreshRunsOncePerObservationAndResetsOnNewObservation() {
-        val gate = AutomaticSettingsRefresh()
-        val device = Any()
-        assertFalse(gate.claimProactive(device, 1, 5, 150_000, false))
-        assertTrue(gate.claimProactive(device, 1, 5, 150_000, true))
-        assertFalse(gate.claimProactive(device, 1, 5, 155_000, true))
-        assertTrue(gate.claimProactive(device, 1, 6, 300_000, true))
-    }
-    @Test fun observationAdvanceInsideCooldownDoesNotLoopAutomaticOrProactiveRefresh() {
+    @Test fun observationAdvanceInsideCooldownDoesNotLoopAutomaticRefresh() {
         val gate = AutomaticSettingsRefresh()
         val device = Any()
         // Stale schedule triggers 0x01; 0x83 advances main observation from 5 -> 6 before 0x83 0x40/0x80 arrive.
@@ -48,7 +40,6 @@ class AutomaticSettingsRefreshTest {
         assertTrue(gate.claim(device, 1, 5, 180_350, true))
         assertFalse(gate.claim(device, 1, 6, 180_450, true))
         assertFalse(gate.claim(device, 1, 6, 180_800, true))
-        assertFalse(gate.claimProactive(device, 1, 6, 180_800, true))
         assertFalse(gate.claim(device, 1, 6, 210_349, true))
         // After 30s generation cooldown, a fresh grace period can proceed if still stale.
         assertFalse(gate.claim(device, 1, 6, 210_350, true))

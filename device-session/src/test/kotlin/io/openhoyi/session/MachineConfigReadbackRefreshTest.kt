@@ -424,11 +424,24 @@ class MachineConfigReadbackRefreshTest {
         assertFalse(f.session.canRefreshUnknownSleepSchedule)
     }
 
-    @Test fun proactiveRefreshWindowTriggersBefore180sExpiry() {
-        assertFalse(SettingsFreshness.needsProactiveRefresh(null, 160_000))
-        assertFalse(SettingsFreshness.needsProactiveRefresh(0, 149_999))
-        assertTrue(SettingsFreshness.needsProactiveRefresh(0, 150_000))
-        assertTrue(SettingsFreshness.needsProactiveRefresh(0, 180_000))
-        assertFalse(SettingsFreshness.needsProactiveRefresh(0, 180_001))
+    @Test fun settingsStayValidWithinConnectionAndFactoryUnconfiguredWeeklyScheduleIsRecognized() {
+        assertFalse(SettingsFreshness.isFresh(null, 160_000))
+        assertFalse(SettingsFreshness.isFresh(-1, 0))
+        assertFalse(SettingsFreshness.isFresh(101, 100))
+        assertTrue(SettingsFreshness.isFresh(0, 180_001))
+        assertTrue(SettingsFreshness.isFresh(0, 3_600_000))
+
+        // Real firmware 1.1.6 factory-unconfigured weekly sleep readback frames (0x7F/0xFF).
+        val first = (HoyiCodec.decodeLive(hex("8340fe7fffffff7fffffff7fffffff7fffffff3d")) as DecodeResult.Valid).value as SleepPart
+        val second = (HoyiCodec.decodeLive(hex("83807fffffff7fffffff7fffffff83")) as DecodeResult.Valid).value as SleepPart
+        assertTrue(SleepScheduleFreshness.hasFreshPair(first, 1_000, second, 2_000, 300_000))
+        assertTrue(SleepScheduleFreshness.isUnconfigured(first, second))
+        assertFalse(SleepScheduleFreshness.isFresh(first, 1_000, second, 2_000, 300_000))
+
+        // Mid-sequence grace between 0x83 0x40 and 0x83 0x80 (~1s firmware cadence).
+        assertTrue(SleepScheduleFreshness.isAwaitingSecondPart(first, 1_000, null, 1_350))
+        assertTrue(SleepScheduleFreshness.isAwaitingSecondPart(first, 1_000, null, 4_000))
+        assertFalse(SleepScheduleFreshness.isAwaitingSecondPart(first, 1_000, null, 4_001))
+        assertFalse(SleepScheduleFreshness.isAwaitingSecondPart(first, 1_000, 2_000, 2_100))
     }
 }

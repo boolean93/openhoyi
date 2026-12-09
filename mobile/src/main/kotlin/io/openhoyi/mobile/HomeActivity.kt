@@ -728,27 +728,30 @@ class HomeActivity : ThemedActivity() {
             StandaloneTare.State.UNKNOWN -> R.string.scale_tare_unknown
         }))
         val liveMachine = LiveTelemetry.machine(s.coffee, s.coffeeState, s.coffeeAt, now)
+        val displayMachine = LiveTelemetry.machineDisplay(s.coffee, s.coffeeState, s.coffeeAt, now)
         val coffeeFresh = liveMachine != null
+        val coffeeDisplayFresh = displayMachine != null
         val idle = liveMachine as? IdleTelemetry
+        val displayIdle = displayMachine as? IdleTelemetry
         val sleepBusy = owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,
             SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN)
         sleepButton.isEnabled = running && !shotActive && owner?.manualShotActive != true &&
             owner?.machineControlSafetyMessage == null && !settingBusy && !sleepBusy && preparationIdle && coffeeFresh &&
             idle?.sleepStateRaw == 0
-        val sleepLabel=SleepPresentation.status(owner?.sleepNowState,idle?.sleepStateRaw,(s.coffee as? IdleTelemetry)?.sleepStateRaw)
-        val sleepHint=SleepPresentation.hint(owner?.sleepNowState,idle?.sleepStateRaw,(s.coffee as? IdleTelemetry)?.sleepStateRaw)
-        sleepButton.show(getString(if((idle?.sleepStateRaw==1 || sleepLabel==R.string.sleep_status_last_confirmed) && !sleepBusy) R.string.task_shell_machine_asleep else R.string.home_sleep_button))
+        val sleepLabel=SleepPresentation.status(owner?.sleepNowState,displayIdle?.sleepStateRaw,(s.coffee as? IdleTelemetry)?.sleepStateRaw)
+        val sleepHint=SleepPresentation.hint(owner?.sleepNowState,displayIdle?.sleepStateRaw,(s.coffee as? IdleTelemetry)?.sleepStateRaw)
+        sleepButton.show(getString(if((displayIdle?.sleepStateRaw==1 || sleepLabel==R.string.sleep_status_last_confirmed) && !sleepBusy) R.string.task_shell_machine_asleep else R.string.home_sleep_button))
         sleepStatus.show(getString(sleepLabel)+(sleepHint?.let { " · "+getString(it) } ?: ""))
         alarmStatus.show(machineAlarms.describe(s.alarmBits, s.alarmAt, now))
         val compactStatus = resources.configuration.screenWidthDp < 400
-        coffee.show(if (compactStatus) getString(R.string.home_coffee_compact, if (coffeeFresh) getString(R.string.home_live) else DeviceStatusText.coffeeLabel(this,s.coffeeState,s.coffeeFailure))
-            else getString(R.string.home_coffee_status, DeviceStatusText.coffeeLabel(this,s.coffeeState,s.coffeeFailure), if (coffeeFresh) getString(R.string.home_live_suffix) else ""))
+        coffee.show(if (compactStatus) getString(R.string.home_coffee_compact, if (coffeeDisplayFresh) getString(R.string.home_live) else DeviceStatusText.coffeeLabel(this,s.coffeeState,s.coffeeFailure))
+            else getString(R.string.home_coffee_status, DeviceStatusText.coffeeLabel(this,s.coffeeState,s.coffeeFailure), if (coffeeDisplayFresh) getString(R.string.home_live_suffix) else ""))
         coffeeDot.showDot(when (s.coffeeState) {
             DeviceState.READY -> R.color.mobile_success
             DeviceState.FAILED, DeviceState.UNSUPPORTED -> R.color.mobile_danger
             else -> R.color.mobile_muted
         })
-        when (val frame = liveMachine) {
+        when (val frame = displayMachine) {
             is IdleTelemetry -> {
                 brewTemperature.show("${number(frame.brewTemperatureHundredthsC)} °C")
                 brewPressure.show("${frame.brewPressureTenthsBar / 10.0} bar")
@@ -766,11 +769,11 @@ class HomeActivity : ThemedActivity() {
         val liveScale = LiveTelemetry.scale(s.scaleObservation, s.scaleState, now)?.hundredthsGram
         scale.show(if (compactStatus) getString(R.string.home_scale_compact, if (liveScale != null) getString(R.string.home_live) else label(s.scaleState))
             else getString(R.string.home_scale_status, label(s.scaleState), if (liveScale != null) getString(R.string.home_live_suffix) else ""))
-        machineCardState.show(DeviceStatusText.coffeeLabel(this,s.coffeeState,s.coffeeFailure) + if (coffeeFresh) getString(R.string.home_live_suffix) else "")
+        machineCardState.show(DeviceStatusText.coffeeLabel(this,s.coffeeState,s.coffeeFailure) + if (coffeeDisplayFresh) getString(R.string.home_live_suffix) else "")
         scaleCardState.show(label(s.scaleState) + if (liveScale != null) getString(R.string.home_live_suffix) else "")
         fun cardColor(state: DeviceState, live: Boolean) = if (state in setOf(DeviceState.FAILED, DeviceState.UNSUPPORTED))
             getColor(R.color.mobile_danger) else if (live) getColor(R.color.home_legacy_device_ready) else productStyle.muted
-        machineCardState.setTextColor(cardColor(s.coffeeState, coffeeFresh))
+        machineCardState.setTextColor(cardColor(s.coffeeState, coffeeDisplayFresh))
         scaleCardState.setTextColor(cardColor(s.scaleState, liveScale != null))
         machineStatusCard.contentDescription = getString(R.string.home_visual_open_device_status, getString(R.string.home_coffee)) + ": " + machineCardState.text
         scaleStatusCard.contentDescription = getString(R.string.home_visual_open_device_status, getString(R.string.home_scale)) + ": " + scaleCardState.text

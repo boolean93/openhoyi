@@ -597,7 +597,15 @@ starts++;done(OperationResult.Success())}
         now=182_001
         receive("830113FD5C007D0F350019006E")
         receive("400024BF2F1C770B00000000000000190321AF")
+        val callsAfter180s=d.calls.size
+        result=null
+        s.writeSetting(MachineSettingChange.SleepScheduleEnabled(true)){result=it}
+        check(result==null && d.calls.size==callsAfter180s+1)
+        complete()
+        receive("8340FE7FFFFFFF7FFFFFFF7FFFFFFF7FFFFFFF3D")
+        receive("83807FFFFFFF7FFFFFFF7FFFFFFF83")
         val calls=d.calls.size
+        result=null
         s.writeSetting(MachineSettingChange.SleepScheduleEnabled(true)){result=it}
         check(result is OperationResult.Failed && d.calls.size==calls)
         result=null
@@ -637,7 +645,7 @@ starts++;done(OperationResult.Success())}
         fun fresh(a:Long?,b:Long?,now:Long=180_000)=
             SleepScheduleFreshness.isFresh(first,a,second,b,now)
         check(fresh(0,1_000))
-        check(!fresh(0,1_000,180_001))
+        check(fresh(0,1_000,180_001))
         check(!fresh(null,1_000) && !fresh(0,null))
         check(!fresh(1_000,0) && !fresh(0,10_001))
         check(fresh(0,10_000))
@@ -1014,14 +1022,14 @@ starts++;done(OperationResult.Success())}
         val stop=io.openhoyi.protocol.CoffeeCommands.stop(7).frame.toByteArray()
         check(d.calls.none{(it.third as? GattOperation.Write)?.bytes?.contentEquals(stop)==true})
     }
-    case("settings freshness rejects missing future and negative timestamps") {
+    case("settings freshness rejects missing future and negative timestamps and stays valid within connection") {
         check(!SettingsFreshness.isFresh(null,180_000))
         check(!SettingsFreshness.isFresh(-1,0))
         check(!SettingsFreshness.isFresh(101,100))
         check(SettingsFreshness.isFresh(0,180_000))
-        check(!SettingsFreshness.isFresh(0,180_001))
+        check(SettingsFreshness.isFresh(0,180_001))
     }
-    case("stale settings cannot authorize a paired setting write after fresh idle") {
+    case("connection settings remain valid past 180s with fresh idle but clear on disconnect") {
         val d=SessionDriver();var now=0L;val s=DeviceSession(DeviceRole.COFFEE,d,{now})
         s.connect("device",CoffeeAuthentication(LocalDateTime.of(2026,9,20,12,0),"123456"))
         fun complete(){val(g,t,_)=d.calls.last();s.onComplete(g,t,OperationResult.Success())}
@@ -1039,13 +1047,15 @@ starts++;done(OperationResult.Success())}
         val before=d.calls.size
         var result:OperationResult?=null
         s.writeSetting(MachineSettingChange.StandbyDelay(30,53)){result=it}
-        check(result is OperationResult.Failed && d.calls.size==before)
-        s.onNotification(s.generation,KnownGatt.coffeeNotify,settings)
+        check(result==null && d.calls.size==before+1)
+        complete();check(result is OperationResult.Success)
+        s.disconnect()
+        val afterDisconnect=d.calls.size
         result=null
         s.writeSetting(MachineSettingChange.StandbyDelay(30,53)){result=it}
-        check(result==null && d.calls.size==before+1)
+        check(result is OperationResult.Failed && d.calls.size==afterDisconnect)
     }
-    case("queued setting is withheld if settings expire before GATT dispatch") {
+    case("queued setting is withheld if idle becomes stale before GATT dispatch") {
         val d=SessionDriver();var now=0L;val s=DeviceSession(DeviceRole.COFFEE,d,{now})
         s.connect("device",CoffeeAuthentication(LocalDateTime.of(2026,9,20,12,0),"123456"))
         fun complete(){val(g,t,_)=d.calls.last();s.onComplete(g,t,OperationResult.Success())}
@@ -1062,8 +1072,7 @@ starts++;done(OperationResult.Success())}
         var queued:OperationResult?=null
         s.writeSetting(MachineSettingChange.StandbyDelay(30,53)){queued=it}
         check(queued==null && d.calls.size==submitted)
-        now=180_001
-        s.onNotification(s.generation,KnownGatt.coffeeNotify,hex("400024BF2F1C770B00000000000000190321AF"))
+        now=1_501
         complete()
         check(queued is OperationResult.Failed && d.calls.size==submitted)
     }

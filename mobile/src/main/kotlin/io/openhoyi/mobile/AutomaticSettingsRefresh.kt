@@ -16,9 +16,6 @@ internal class AutomaticSettingsRefresh {
     private var cooldownHub: Any? = null
     private var cooldownGeneration: Long? = null
     private var lastAnyReadAt: Long? = null
-    private var proactiveObservation: Long? = null
-    private var proactiveGeneration: Long? = null
-    private var proactiveHub: Any? = null
 
     fun hasSpent(owner: Any, gen: Long, observationId: Long): Boolean =
         hub === owner && generation == gen && observation == observationId && spent
@@ -50,21 +47,6 @@ internal class AutomaticSettingsRefresh {
         }
         lastAnyReadAt = now
         spent = true
-        return true
-    }
-
-    /** One proactive pre-expiry refresh per observation so foreground settings stay fresh before 180s. */
-    fun claimProactive(owner: Any, gen: Long, observationId: Long?, now: Long, safe: Boolean): Boolean {
-        if (!safe || observationId == null) return false
-        if (cooldownHub !== owner || cooldownGeneration != gen) {
-            cooldownHub = owner; cooldownGeneration = gen; lastAnyReadAt = null
-        }
-        if (proactiveHub === owner && proactiveGeneration == gen && proactiveObservation == observationId) return false
-        if (withinCooldown(owner, gen, now, AUTO_RETRY_COOLDOWN_MS)) return false
-        proactiveHub = owner
-        proactiveGeneration = gen
-        proactiveObservation = observationId
-        lastAnyReadAt = now
         return true
     }
 }

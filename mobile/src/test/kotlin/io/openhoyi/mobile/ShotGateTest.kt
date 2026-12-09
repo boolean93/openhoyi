@@ -115,6 +115,9 @@ class ShotGateTest {
         assertNull(block(flow, coffeeFrame = idleFrame.copy(alarmBits = 1 shl 14)))
         assertEquals("等待咖啡机新鲜待机数据", block(flow,
             coffeeFrame = idleFrame.copy(alarmBits = 0), coffeeAt = 1000, now = 2501))
+        val staleIdle = gate.startBlockMessage(flow, DeviceState.READY, idleFrame.copy(alarmBits = 0),
+            1000, DeviceState.READY, null, 2501, ExtractionState.IDLE, validated = true)
+        assertEquals(R.string.start_block_idle_not_fresh, staleIdle?.resourceId)
     }
     @Test fun mockBypassIsCentralAndRealModeRequiresEligibleObservation() {
         val eligible = ScaleObservation(1000, 1000, ScaleCapabilities(weight=true,validatedWeightControl = true),

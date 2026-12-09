@@ -552,7 +552,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     }
     fun refreshReadback(): Boolean {
         if (BuildConfig.MOCK_MODE) return false
-        val started = service?.requestMachineSettingsReadback(includeMissingSchedule = true) == true
+        val started = service?.requestMachineSettingsReadback(includeMissingSchedule = true, force = true) == true
         render()
         return started
     }
@@ -674,8 +674,11 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         settings.update(settingsPresentation.settings(snapshot.settings))
         settingsToggle.visibility = if (reported == null) View.GONE else View.VISIBLE
         settings.visibility = if (reported != null && detailsExpanded) View.VISIBLE else View.GONE
+        val scheduleUnconfigured = io.openhoyi.session.SleepScheduleFreshness.isUnconfigured(
+            snapshot.sleepFirst, snapshot.sleepSecond)
         schedule.update(when {
             snapshot.sleepFirst == null && snapshot.sleepSecond == null -> getString(R.string.machine_settings_schedule_missing)
+            scheduleUnconfigured -> getString(R.string.machine_settings_schedule_unconfigured)
             WeeklySleepSchedule.fromReadback(snapshot.sleepFirst, snapshot.sleepSecond) == null ->
                 getString(R.string.machine_settings_schedule_incomplete)
             owner?.sleepScheduleFresh != true -> getString(R.string.machine_settings_schedule_stale)
@@ -683,7 +686,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         })
         if (documentMode) schedule.visibility = if (owner?.sleepScheduleFresh == true &&
             WeeklySleepSchedule.fromReadback(snapshot.sleepFirst, snapshot.sleepSecond) != null) View.GONE else View.VISIBLE
-        scheduleGrid.visibility = if (snapshot.sleepFirst == null && snapshot.sleepSecond == null) View.GONE else View.VISIBLE
+        scheduleGrid.visibility = if ((snapshot.sleepFirst == null && snapshot.sleepSecond == null) || scheduleUnconfigured) View.GONE else View.VISIBLE
         settingsPresentation.scheduleDaySummaries(snapshot.sleepFirst, snapshot.sleepSecond)
             .forEachIndexed { index, day ->
                 scheduleCards[index].heading.update(
