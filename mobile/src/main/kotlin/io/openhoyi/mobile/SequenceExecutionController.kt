@@ -79,9 +79,6 @@ internal class SequenceExecutionController(
     private var lastRestPointAtMs: Long = 0L
     private var hasObservedBrewingFrame: Boolean = false
     private var waitingTemperatureC: Int? = null
-    private var steppedBoilerTargetC: Int? = null
-    private var pendingBoilerTargetC: Int? = null
-    private var boilerChangeScheduledForRun: Int = -1
     private var interPourPreheatState: InterPourPreheatState = InterPourPreheatState.NONE
     private var interPourPreheatTargetC: Int? = null
     private var interPourPreheatRunIndex: Int = -1
@@ -131,7 +128,7 @@ internal class SequenceExecutionController(
             currentFlowTenths = run.parameters.target1,
             remainingRestSeconds = remainingSec,
             waitingTemperatureC = waitingTemperatureC,
-            steppedBoilerTargetC = steppedBoilerTargetC,
+            steppedBoilerTargetC = null,
             plannedTotalWaterMl = document.totalPlannedWaterMl,
             cumulativeWaterTenthsMl = cumulativeWater,
             stageStartElapsedMs = pourStartElapsedMs.toList(),
@@ -214,21 +211,12 @@ internal class SequenceExecutionController(
         return currentBeverageOrWeightHundredths >= totalTargetHundredthsGram
     }
 
-    /** Pending inter-pour boiler setpoint change waiting for an idle dispatch slot during [Phase.RESTING]. */
-    fun pendingBoilerTemperatureTarget(): Int? = if (phase == Phase.RESTING) pendingBoilerTargetC else null
-
-    /** Records that the pending inter-pour boiler setpoint change was dispatched (or already matched). */
-    fun markBoilerTemperatureDispatched(targetC: Int) {
-        if (pendingBoilerTargetC == targetC) {
-            pendingBoilerTargetC = null
-            steppedBoilerTargetC = targetC
-        }
-    }
-
     /**
      * Returns the target temperature (°C) if [Phase.RESTING] in Studio Mode should issue a temporary
      * `0x11 brewWait` preheat for the upcoming pour without altering the machine's global boiler setpoint.
      *
+     * Handles constant-temperature holds, inter-pour step-ups (e.g. xBloom 93°C -> 95°C), and
+     * step-down pours whose cold-water inflow pulled the boiler below the next target.
      * Dispatched at most once per upcoming run so failed or unknown writes are never auto-retried.
      */
     fun pendingInterPourPreheatTarget(
@@ -239,18 +227,25 @@ internal class SequenceExecutionController(
         firmwareInteger: Int?,
     ): Int? {
         if (phase != Phase.RESTING || !studioMode) return null
-        if (pendingBoilerTargetC != null) return null
         val nextIndex = currentRunIndex + 1
         if (nextIndex >= runs.size) return null
         val nextRun = runs[nextIndex]
         val targetC = nextRun.desiredTemperatureC
         if (targetC !in 75..105) return null
-        if (nextRun.stepBoilerTemperatureTo != null) return null
-        val initialTempC = runs.first().desiredTemperatureC
-        if (targetC < initialTempC) return null
         if (boilerHeatingEnabled == false) return null
         if (firmwareInteger == 0x114 && targetC > 96) return null
         if (interPourPreheatRunIndex == nextIndex && interPourPreheatState != InterPourPreheatState.NONE) return null
+
+        val prevTempC = runs[currentRunIndex].desiredTemperatureC
+        val initialTempC = runs.first().desiredTemperatureC
+        val isStepDown = targetC < prevTempC || targetC < initialTempC
+        val belowBand = correctedHundredthsC != null && correctedHundredthsC < targetC * 100 - 100
+        val belowTarget = correctedHundredthsC != null && correctedHundredthsC < targetC * 100
+        val boilerLowerThanTarget = boilerSetpointC != null && boilerSetpointC < targetC
+
+        if (isStepDown) {
+            return targetC.takeIf { belowBand || (boilerLowerThanTarget && belowTarget) }
+        }
 
         val setpointMismatch = boilerSetpointC != null && boilerSetpointC != targetC
         val tempOutOfBand = correctedHundredthsC != null && !BrewPreparation.isAtTarget(correctedHundredthsC, targetC)
@@ -307,20 +302,20 @@ internal class SequenceExecutionController(
 
     /**
      * Called when the underlying single-curve engine transitions while [Phase.POURING] or [Phase.STOPPING].
-     * Returns an optional boiler temperature target (°C) to apply upon entering idle rest.
+     * Inter-pour temperature targets are never written to the machine's global boiler setpoint (`0x04`);
+     * Studio Mode handles reheating via temporary `0x11 brewWait` during [Phase.RESTING].
      */
-    fun onUnderlyingState(underlying: ExtractionState, nowMs: Long): Int? {
+    fun onUnderlyingState(underlying: ExtractionState, nowMs: Long) {
         when (phase) {
             Phase.POURING -> when (underlying) {
                 ExtractionState.OUTCOME_UNKNOWN -> {
                     phase = Phase.OUTCOME_UNKNOWN
                     terminalReason = "子段状态未知"
-                    return null
+                    return
                 }
                 ExtractionState.IDLE -> {
                     // Underlying IDLE during POURING means preflight tare or start failed/aborted
                     // before brewing began — never treat an aborted start as a completed pour!
-                    pendingBoilerTargetC = null
                     waitingTemperatureC = null
                     if (currentRunIndex == 0 && lastExtractionFrameAtMs == 0L) {
                         phase = Phase.ABORTED_IDLE
@@ -331,7 +326,7 @@ internal class SequenceExecutionController(
                         phase = Phase.ENDED_OBSERVED
                         terminalReason = "后续段未启动"
                     }
-                    return null
+                    return
                 }
                 ExtractionState.ENDED_OBSERVED -> {
                     completedWaterTenthsMl = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceAtMost(65535)
@@ -339,7 +334,7 @@ internal class SequenceExecutionController(
                     if (currentRunIndex >= runs.lastIndex) {
                         phase = Phase.ENDED_OBSERVED
                         terminalReason = "编排完成"
-                        return null
+                        return
                     }
                     val finishedRun = runs[currentRunIndex]
                     val cyclePeriod = finishedRun.cyclePeriodSeconds
@@ -353,33 +348,24 @@ internal class SequenceExecutionController(
                     phase = Phase.RESTING
                     waitingTemperatureC = null
                     clearInterPourPreheat()
-                    val nextRun = runs[currentRunIndex + 1]
-                    if (nextRun.stepBoilerTemperatureTo != null && boilerChangeScheduledForRun != currentRunIndex + 1) {
-                        boilerChangeScheduledForRun = currentRunIndex + 1
-                        pendingBoilerTargetC = nextRun.stepBoilerTemperatureTo
-                        return nextRun.stepBoilerTemperatureTo
-                    }
-                    return null
+                    return
                 }
-                else -> return null
+                else -> return
             }
             Phase.STOPPING -> when (underlying) {
                 ExtractionState.ENDED_OBSERVED, ExtractionState.IDLE -> {
                     completedWaterTenthsMl = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceAtMost(65535)
                     currentSubCurveWaterTenthsMl = 0
-                    pendingBoilerTargetC = null
                     phase = Phase.ENDED_OBSERVED
                     if (terminalReason == null) terminalReason = StopReason.MANUAL.name
                 }
                 ExtractionState.OUTCOME_UNKNOWN -> {
-                    pendingBoilerTargetC = null
                     phase = Phase.OUTCOME_UNKNOWN
                 }
                 else -> Unit
             }
             else -> Unit
         }
-        return null
     }
 
     sealed interface RestTickAction {
@@ -415,8 +401,10 @@ internal class SequenceExecutionController(
 
         val nextIndex = currentRunIndex + 1
         val nextRun = runs[nextIndex]
+        val prevTempC = runs[currentRunIndex].desiredTemperatureC
         val initialTempC = runs.first().desiredTemperatureC
-        val isIntentionalCooling = nextRun.desiredTemperatureC < initialTempC
+        val peakPriorTempC = runs.take(nextIndex).maxOf { it.desiredTemperatureC }
+        val isIntentionalCooling = nextRun.desiredTemperatureC < prevTempC || nextRun.desiredTemperatureC < initialTempC
 
         if (studioMode) {
             if (interPourPreheatState == InterPourPreheatState.REQUESTING) {
@@ -441,9 +429,10 @@ internal class SequenceExecutionController(
             }
             if (!BrewPreparation.isAtTarget(correctedHundredthsC, nextRun.desiredTemperatureC)) {
                 val actualWholeC = (correctedHundredthsC + 50) / 100
-                if (isIntentionalCooling && actualWholeC in nextRun.desiredTemperatureC..(initialTempC + 2)) {
-                    // Boiler target was lowered; dispatch rhythmically at current cooling temperature
-                    // so Studio Mode's ±1°C start check passes without blocking for minutes of passive cooling.
+                if (isIntentionalCooling && actualWholeC in nextRun.desiredTemperatureC..(peakPriorTempC + 2)) {
+                    // Next pour steps down while the boiler is still above target; dispatch rhythmically
+                    // at current cooling temperature so Studio Mode's ±1°C start check passes without blocking
+                    // for minutes of passive cooling.
                     waitingTemperatureC = null
                     val aligned = nextRun.parameters.copy(temperatureC = actualWholeC.coerceIn(75, 105))
                     return RestTickAction.DispatchNextRun(nextRun, aligned)
@@ -485,7 +474,6 @@ internal class SequenceExecutionController(
         currentRunIndex = runIndex
         currentPourStartedAtMs = nowMs
         currentSubCurveWaterTenthsMl = 0
-        pendingBoilerTargetC = null
         waitingTemperatureC = null
         clearInterPourPreheat()
         val elapsedMs = (nowMs - sequenceStartedAtMs).coerceAtLeast(0L)
