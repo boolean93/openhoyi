@@ -15,6 +15,7 @@ internal class TaskFormSections(private val activity: ThemedActivity, body: Line
     private fun dp(value: Int) = style.dp(value)
     val actions = style.visual.column().apply { gravity = Gravity.END }
     val modeHost = style.visual.column("product/form/bean-entry/mode")
+    val flavorHost = style.visual.column("bean-full-field")
     val panels = labels.indices.map { style.visual.column("bean-full-field") }
     private val identity = style.visual.column("product/form/bean-entry/identity-and-stock")
     private val content = style.visual.column("product/form/bean-entry/content")
@@ -69,6 +70,7 @@ internal class TaskFormSections(private val activity: ThemedActivity, body: Line
         content.addView(modeHost, LinearLayout.LayoutParams(-1, -2))
         content.addView(identity, LinearLayout.LayoutParams(-1, -2))
         panels.take(2).forEach { identity.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        content.addView(flavorHost, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         content.addView(panels[2], LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         style.visual.add(panels[2], style.visual.text(labels[2], TaskProductVisualStyle.section))
         // The upper date rule is drawn inside the existing group gap, not another spacer.

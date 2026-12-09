@@ -38,6 +38,7 @@ internal object ShotReceiptRenderer {
         val sectionMetrics: String,
         val sectionGrindTemp: String,
         val sectionBean: String,
+        val sectionBeanFlavor: String,
         val sectionRecipeInfo: String,
         val sectionTaste: String,
         val fieldDose: String,
@@ -63,6 +64,7 @@ internal object ShotReceiptRenderer {
                 sectionMetrics = context.getString(R.string.shot_print_section_metrics),
                 sectionGrindTemp = context.getString(R.string.shot_print_section_grind_temp),
                 sectionBean = context.getString(R.string.journal_bean),
+                sectionBeanFlavor = context.getString(R.string.shot_print_section_bean_flavor),
                 sectionRecipeInfo = context.getString(R.string.shot_print_section_recipe_info),
                 sectionTaste = context.getString(R.string.shot_print_section_taste),
                 fieldDose = context.getString(R.string.shot_print_field_dose),
@@ -418,8 +420,8 @@ internal object ShotReceiptRenderer {
             textSize = 16.5f
         }
 
-        val hasStoryColumn = model.beanName != null || model.recipeHeadline != null ||
-            model.recipeAdvice != null || model.tastingNote != null
+        val hasStoryColumn = model.beanName != null || model.beanFlavor != null ||
+            model.recipeHeadline != null || model.recipeAdvice != null || model.tastingNote != null
 
         val col1Left = left
         val col1Width = if (hasStoryColumn) 196f else (right - left)
@@ -475,20 +477,32 @@ internal object ShotReceiptRenderer {
             y2 = drawSectionBlock(
                 canvas, labels.sectionBean, model.beanName,
                 col2Left, y2, col2Width, bottom, headingPaint, bodyPaint, maxLines = 2,
-            ) + 12f
+            ) + 10f
         }
 
         val recipeText = listOfNotNull(model.recipeHeadline, model.recipeAdvice).joinToString("\n")
-        if (recipeText.isNotBlank() && y2 + 44f <= bottom) {
-            val reserveForTaste = if (model.tastingNote != null) 118f else 0f
+        val hasRecipe = recipeText.isNotBlank()
+        val hasTaste = model.tastingNote != null
+
+        if (model.beanFlavor != null && y2 + 42f <= bottom) {
+            val reserveBelow = (if (hasRecipe) 92f else 0f) + (if (hasTaste) 92f else 0f)
+            val flavorBottom = (bottom - reserveBelow).coerceAtLeast(y2 + 68f)
+            y2 = drawSectionBlock(
+                canvas, labels.sectionBeanFlavor, model.beanFlavor,
+                col2Left, y2, col2Width, min(bottom, flavorBottom), headingPaint, storyPaint, maxLines = 3,
+            ) + 10f
+        }
+
+        if (hasRecipe && y2 + 44f <= bottom) {
+            val reserveForTaste = if (hasTaste) 108f else 0f
             val recipeBottom = (bottom - reserveForTaste).coerceAtLeast(y2 + 56f)
             y2 = drawSectionBlock(
                 canvas, labels.sectionRecipeInfo, recipeText,
                 col2Left, y2, col2Width, min(bottom, recipeBottom), headingPaint, storyPaint, maxLines = 8,
-            ) + 12f
+            ) + 10f
         }
 
-        if (model.tastingNote != null && y2 + 42f <= bottom) {
+        if (hasTaste && y2 + 42f <= bottom) {
             drawSectionBlock(
                 canvas, labels.sectionTaste, model.tastingNote,
                 col2Left, y2, col2Width, bottom, headingPaint, storyPaint, maxLines = 6,
@@ -545,13 +559,57 @@ internal object ShotReceiptRenderer {
             left, y + 12f, width, bottom, headingPaint, bodyPaint, maxLines = 4,
         )
 
-        val note = model.tastingNote ?: model.recipeAdvice ?: model.recipeHeadline
-        if (!note.isNullOrBlank() && y + 40f <= bottom) {
-            val sectionTitle = if (model.tastingNote != null) labels.sectionTaste else labels.sectionRecipeInfo
-            drawSectionBlock(
-                canvas, sectionTitle, note,
-                left, y + 12f, width, bottom, headingPaint, bodyPaint, maxLines = 4,
-            )
+        val candidates = compactSummaryBlocks(model, labels)
+        if (candidates.isNotEmpty() && y + 40f <= bottom) {
+            val startY = y + 10f
+            val remaining = bottom - startY
+            if (candidates.size == 1 || remaining < 104f) {
+                val (sectionTitle, text) = candidates.first()
+                drawSectionBlock(
+                    canvas, sectionTitle, text,
+                    left, startY, width, bottom, headingPaint, bodyPaint, maxLines = 4,
+                )
+            } else {
+                val firstCap = (startY + remaining * 0.54f).coerceAtLeast(startY + 48f)
+                val (firstTitle, firstText) = candidates[0]
+                val nextY = drawSectionBlock(
+                    canvas, firstTitle, firstText,
+                    left, startY, width, min(bottom, firstCap), headingPaint, bodyPaint, maxLines = 3,
+                ) + 8f
+                if (nextY + 38f <= bottom) {
+                    val (secondTitle, secondText) = candidates[1]
+                    drawSectionBlock(
+                        canvas, secondTitle, secondText,
+                        left, nextY, width, bottom, headingPaint, bodyPaint, maxLines = 2,
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun compactSummaryBlocks(
+        model: ShotPrintModel,
+        labels: Labels,
+    ): List<Pair<String, String>> {
+        val orderedKinds = buildList {
+            add(model.compactPriority)
+            listOf(
+                CompactTextPriority.BEAN_FLAVOR,
+                CompactTextPriority.TASTING_NOTE,
+                CompactTextPriority.RECIPE_INFO,
+            ).forEach { kind -> if (kind != model.compactPriority) add(kind) }
+        }
+        return orderedKinds.mapNotNull { kind ->
+            when (kind) {
+                CompactTextPriority.BEAN_FLAVOR -> model.beanFlavor?.takeIf(String::isNotBlank)?.let {
+                    labels.sectionBeanFlavor to it
+                }
+                CompactTextPriority.TASTING_NOTE -> model.tastingNote?.takeIf(String::isNotBlank)?.let {
+                    labels.sectionTaste to it
+                }
+                CompactTextPriority.RECIPE_INFO -> (model.recipeAdvice ?: model.recipeHeadline)
+                    ?.takeIf(String::isNotBlank)?.let { labels.sectionRecipeInfo to it }
+            }
         }
     }
 

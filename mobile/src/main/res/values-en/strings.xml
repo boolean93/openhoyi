@@ -1090,6 +1090,7 @@
     <string name="shot_print_bt_permission_needed">"Nearby devices Bluetooth permission is required to connect to a thermal printer"</string>
     <string name="shot_print_bt_unavailable">"Bluetooth printing is unavailable on this device"</string>
     <string name="shot_print_clear_signature">"Clear"</string>
+    <string name="shot_print_compact_priority">"58mm priority"</string>
     <string name="shot_print_entry">"Print"</string>
     <string name="shot_print_field_coverage">"Sampled"</string>
     <string name="shot_print_field_dose">"Dose"</string>
@@ -1099,7 +1100,9 @@
     <string name="shot_print_field_water">"Water"</string>
     <string name="shot_print_field_yield">"Yield"</string>
     <string name="shot_print_format_heading">"Ticket Options"</string>
+    <string name="shot_print_include_bean_flavor">"Show bean flavor"</string>
     <string name="shot_print_include_notes">"Show review notes"</string>
+    <string name="shot_print_include_recipe">"Show profile info"</string>
     <string name="shot_print_legend_pressure">"Pressure(bar)"</string>
     <string name="shot_print_legend_scale_flow">"Flow(g/s)"</string>
     <string name="shot_print_legend_scale_weight">"Yield×0.2(g)"</string>
@@ -1114,7 +1117,11 @@
     <string name="shot_print_preview_desc">"Thermal shot curve receipt preview"</string>
     <string name="shot_print_printer_none">"Not selected"</string>
     <string name="shot_print_printer_selected">"Selected printer: %1$s"</string>
+    <string name="shot_print_priority_flavor">"Bean flavor"</string>
+    <string name="shot_print_priority_recipe">"Profile info"</string>
+    <string name="shot_print_priority_taste">"Review notes"</string>
     <string name="shot_print_saved_gallery">"Receipt image saved"</string>
+    <string name="shot_print_section_bean_flavor">"Bean Flavor"</string>
     <string name="shot_print_section_datetime">"Date &amp; Time"</string>
     <string name="shot_print_section_grind_temp">"Grind &amp; Temp"</string>
     <string name="shot_print_section_metrics">"Extraction"</string>

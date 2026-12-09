@@ -182,4 +182,106 @@ class ShotPrintReceiptTest {
         assertEquals("elapsed_s,pressure_bar,water_flow_ml_s,weight_g,scale_flow_g_s,temperature_c", lines[0])
         assertEquals("1.50,8.70,2.20,3.20,1.15,93.1", lines[1])
     }
+
+    @Test
+    fun beanFlavorToggleRecipeToggleAndCompactPriorityWork() {
+        val entry = ShotHistory.Entry(
+            id = "shot-flavor-01",
+            curveId = "factory-v3-001",
+            startedAtMs = 1764633600000L,
+            endedAtMs = 1764633627000L,
+            elapsedMs = 27_000L,
+            status = ShotHistory.Status.ENDED,
+            reason = null,
+            weightHundredthsGram = 3600,
+            observedMachineElapsedSeconds = 27,
+            timingEvidenceVersion = 1,
+        )
+        val notes = BrewJournal.Notes(
+            beanId = "bean-yirga",
+            beanName = "耶加雪菲 水洗",
+            doseMg = 18_000L,
+            taste = "甜感明显，酸质柔和",
+        )
+        val full = ShotPrintReceiptBuilder.build(
+            entry = entry,
+            curveTitle = "经典意式",
+            points = emptyList(),
+            notes = notes,
+            recipeSummaryHeadline = "93 °C · 36.0 g",
+            recipeAdvice = "适合中浅烘",
+            statusBadge = null,
+            options = ShotPrintOptions(
+                paper = ThermalPaperSpec.PAPER_58MM,
+                includeBeanFlavor = true,
+                includeNotes = true,
+                includeRecipeInfo = true,
+                compactPriority = CompactTextPriority.TASTING_NOTE,
+            ),
+            beanFlavor = "茉莉花、白桃、蜂蜜",
+        )
+        assertEquals("茉莉花、白桃、蜂蜜", full.beanFlavor)
+        assertEquals("甜感明显，酸质柔和", full.tastingNote)
+        assertEquals("适合中浅烘", full.recipeAdvice)
+
+        val labels = ShotReceiptRenderer.Labels(
+            leftAxisTitle = "", rightAxisTitle = "", legendPressure = "", legendWaterFlow = "",
+            legendScaleFlow = "", legendScaleWeight = "", legendTemp = "", noSamples = "",
+            sectionDateTime = "", sectionProfile = "", sectionMetrics = "", sectionGrindTemp = "",
+            sectionBean = "豆款", sectionBeanFlavor = "豆子风味", sectionRecipeInfo = "配方说明",
+            sectionTaste = "风味与复盘", fieldDose = "", fieldYield = "", fieldDuration = "",
+            fieldCoverage = "", fieldWater = "", fieldGrind = "", fieldTemp = "",
+        )
+        val tasteFirst = ShotReceiptRenderer.compactSummaryBlocks(full, labels)
+        assertEquals(listOf("风味与复盘", "豆子风味", "配方说明"), tasteFirst.map { it.first })
+
+        val flavorFirst = ShotReceiptRenderer.compactSummaryBlocks(
+            full.copy(compactPriority = CompactTextPriority.BEAN_FLAVOR),
+            labels,
+        )
+        assertEquals(listOf("豆子风味", "风味与复盘", "配方说明"), flavorFirst.map { it.first })
+
+        val hidden = ShotPrintReceiptBuilder.build(
+            entry = entry,
+            curveTitle = "经典意式",
+            points = emptyList(),
+            notes = notes,
+            recipeSummaryHeadline = "93 °C · 36.0 g",
+            recipeAdvice = "适合中浅烘",
+            statusBadge = null,
+            options = ShotPrintOptions(
+                includeBeanFlavor = false,
+                includeNotes = true,
+                includeRecipeInfo = false,
+            ),
+            beanFlavor = "茉莉花、白桃、蜂蜜",
+        )
+        assertNull(hidden.beanFlavor)
+        assertNull(hidden.recipeHeadline)
+        assertNull(hidden.recipeAdvice)
+        assertEquals("甜感明显，酸质柔和", hidden.tastingNote)
+
+        val map = mutableMapOf<String, String?>()
+        val prefs = ShotPrintPreferences(object : ShotPrintPreferences.Storage {
+            override fun read(key: String): String? = map[key]
+            override fun write(values: Map<String, String?>): Boolean {
+                map.putAll(values)
+                return true
+            }
+        })
+        assertTrue(prefs.current().includeBeanFlavor)
+        assertTrue(prefs.current().includeRecipeInfo)
+        assertEquals(CompactTextPriority.BEAN_FLAVOR, prefs.current().compactPriority)
+        prefs.save(
+            ShotPrintOptions(
+                includeBeanFlavor = false,
+                includeRecipeInfo = false,
+                compactPriority = CompactTextPriority.RECIPE_INFO,
+            ),
+        )
+        val restored = prefs.current()
+        assertFalse(restored.includeBeanFlavor)
+        assertFalse(restored.includeRecipeInfo)
+        assertEquals(CompactTextPriority.RECIPE_INFO, restored.compactPriority)
+    }
 }

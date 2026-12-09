@@ -1136,7 +1136,14 @@
     <string name="shot_print_shop_signature_empty">未设置</string>
     <string name="shot_print_shop_signature_hint">例如：某某咖啡馆 · 主理人手冲吧</string>
     <string name="shot_print_clear_signature">清空</string>
+    <string name="shot_print_include_bean_flavor">显示豆子风味</string>
     <string name="shot_print_include_notes">显示复盘记录</string>
+    <string name="shot_print_include_recipe">显示配方说明</string>
+    <string name="shot_print_compact_priority">58mm 优先展示</string>
+    <string name="shot_print_priority_flavor">豆子风味</string>
+    <string name="shot_print_priority_taste">复盘记录</string>
+    <string name="shot_print_priority_recipe">配方说明</string>
+    <string name="shot_print_section_bean_flavor">豆子风味</string>
     <string name="shot_print_auto_cut">打印后自动切纸</string>
     <string name="shot_print_output_heading">打印与分享</string>
     <string name="shot_print_bt_device_label">蓝牙热敏打印机</string>

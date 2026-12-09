@@ -122,20 +122,24 @@ internal fun ThemedActivity.renderHistoryDetail(body: LinearLayout, shotId: Stri
         }
         if (permanent != null) {
             val notes = permanent.notes
-            listOf(
-                R.string.journal_bean to notes.beanName,
-                R.string.journal_dose to notes.doseMg?.let { getString(R.string.journal_grams, BeanQuantity.formatGrams(it)) },
-                R.string.journal_grind to notes.grind,
-                R.string.journal_expectation to notes.curveExpectation,
-                R.string.journal_taste to notes.taste,
-                R.string.journal_next to notes.nextAdjustment
-            ).forEachIndexed { index, (label, value) ->
+            val beanFlavor = app.beanFlavorFor(notes.beanId)
+            val rows = buildList {
+                add(R.string.journal_bean to notes.beanName)
+                if (!beanFlavor.isNullOrBlank()) add(R.string.beans_flavor to beanFlavor)
+                add(R.string.journal_dose to notes.doseMg?.let { getString(R.string.journal_grams, BeanQuantity.formatGrams(it)) })
+                add(R.string.journal_grind to notes.grind)
+                add(R.string.journal_expectation to notes.curveExpectation)
+                add(R.string.journal_taste to notes.taste)
+                add(R.string.journal_next to notes.nextAdjustment)
+            }
+            val inlineKeys = setOf(R.string.journal_bean, R.string.journal_dose, R.string.journal_grind)
+            rows.forEach { (label, value) ->
                 val text = value?.takeIf { it.isNotBlank() } ?: getString(R.string.journal_optional)
                 notesBody.addView(android.view.View(this).apply {
                     setBackgroundColor(getColor(R.color.mobile_border))
                     importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, LinearLayout.LayoutParams(-1, dp(1)))
-                if (index < 3) {
+                if (label in inlineKeys) {
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
                         isBaselineAligned = false
@@ -374,8 +378,10 @@ internal fun ThemedActivity.renderHistoryPreview(
 }
 
 private fun ThemedActivity.historyReviewFields(notes: BrewJournal.Notes): Map<Int, String> = buildMap {
+    val beanFlavor = (application as MobileApplication).beanFlavorFor(notes.beanId)
     listOf(
         R.string.journal_bean to notes.beanName,
+        R.string.beans_flavor to beanFlavor,
         R.string.journal_dose to notes.doseMg?.let { getString(R.string.journal_grams, BeanQuantity.formatGrams(it)) },
         R.string.journal_grind to notes.grind,
         R.string.journal_expectation to notes.curveExpectation,
@@ -545,7 +551,7 @@ private class EmbeddedHistoryReview(activity: ThemedActivity, style: TaskProduct
 
     fun bind(fields: Map<Int, String>) {
         val items = listOf(R.string.journal_taste, R.string.journal_next, R.string.journal_bean,
-            R.string.journal_dose, R.string.journal_grind, R.string.journal_expectation).mapNotNull { label ->
+            R.string.beans_flavor, R.string.journal_dose, R.string.journal_grind, R.string.journal_expectation).mapNotNull { label ->
             fields[label]?.let { (if (label == R.string.journal_dose) R.string.history_preview_dose else label) to it }
         }.take(summaries.size)
         visibility = if (items.isNotEmpty()) VISIBLE else GONE

@@ -32,6 +32,7 @@
     <string name="shot_share_action_card">分享萃取卡片</string>
     <string name="shot_share_action_copy_note">复制萃取笔记</string>
     <string name="shot_share_note_copied">已复制萃取笔记</string>
+    <string name="shot_share_chip_flavor">豆子风味</string>
     <string name="shot_share_chip_review">品鉴复盘</string>
     <string name="shot_share_chip_signature">门店署名</string>
     <string name="shot_share_chip_recipe_qr">附带配方码</string>
