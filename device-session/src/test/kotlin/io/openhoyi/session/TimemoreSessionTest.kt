@@ -107,7 +107,8 @@ class TimemoreSessionTest {
         assertEquals(DeviceState.READY,f.session.state)
         assertEquals(-170,f.samples.single().hundredthsGram)
         assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.samples.single().evidence)
-        assertFalse(f.samples.single().eligibleForControl);assertFalse(adapter.capabilities.automaticTare)
+        assertFalse(f.samples.single().eligibleForControl);assertTrue(f.samples.single().eligibleForTargetWeight)
+        assertFalse(adapter.capabilities.automaticTare);assertTrue(adapter.capabilities.supportsTargetWeight)
         // Battery readback attaches cleanly without disturbing READY.
         f.receive(notify(5,0,85))
         f.receive(weight(100))
@@ -213,5 +214,63 @@ class TimemoreSessionTest {
         assertEquals(300,f.samples.single().hundredthsGram);assertEquals(200,f.samples.single().secondaryHundredthsGram)
         var result:OperationResult?=null;f.session.tare({true}) {result=it}
         assertTrue(result is OperationResult.Failed);assertTrue(f.writes().isEmpty())
+    }
+    @Test fun espTargetWeightExtractionRunsPreflightTareAckZeroAndTargetStopWithoutAutoTare() {
+        val adapter=TimemoreEspScaleProtocolAdapter
+        var now=100L;var sampleSerial=0L
+        val driver=Driver()
+        val coffee=object:CoffeeControl {
+            override var ready=true
+            var starts=0;var stops=0
+            override fun prepareStart(parameters:StartParameters)=ready
+            override fun startConditionsValid(parameters:StartParameters)=ready
+            override fun start(parameters:StartParameters,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
+                if(beforeDispatch()){starts++;done(OperationResult.Success())} else done(OperationResult.Cancelled("guard"))
+            }
+            override fun stop(done:(OperationResult)->Unit){stops++;done(OperationResult.Success())}
+        }
+        val tare=StandaloneTare(clock={now})
+        lateinit var controller:ExtractionController
+        val session=DeviceSession(DeviceRole.BOOKOO,driver,{now},stateChanged={
+            if(it!=DeviceState.READY){tare.disconnected();controller.scaleDisconnected()}
+        },scaleAdapter=adapter,scaleObservation={
+            tare.sample(++sampleSerial,it.hundredthsGram)
+            controller.weight(it)
+        })
+        val scaleControl=ScaleSessionControl(session,tare){sampleSerial}
+        controller=ExtractionController(coffee,DynamicScaleControl({scaleControl},{tare.unresolved}),{now},{sampleSerial})
+        fun complete(result:OperationResult=OperationResult.Success()) {val(g,t,_)=driver.operations.last();session.onComplete(g,t,result)}
+        session.connect("bm-esp");complete()
+        complete(OperationResult.Success(listOf(
+            CharacteristicInfo(adapter.notifyEndpoint!!,false,false,true,false),
+            CharacteristicInfo(adapter.writeEndpoint!!,false,true,false,false),
+        )))
+        complete()
+        now+=500;session.tick();complete()
+        session.onNotification(session.generation,adapter.notifyEndpoint!!,weight(2129))
+        assertEquals(DeviceState.READY,session.state)
+        val params=StartParameters(true,true,3,7,92,136,false,0,20,35,18,0,150,5,400,130,0)
+        assertTrue(controller.start(params,3600,0))
+        assertEquals(0,coffee.starts)
+        val tareWrite=driver.operations.last().third as GattOperation.Write
+        assertEquals(TimemoreCodec.tareEspro().frame,ByteFrame(tareWrite.bytes))
+        assertFalse(tareWrite.withResponse)
+        complete() // WNR write completed; still waiting for 0x0D ACK and post-ACK zero.
+        assertEquals(0,coffee.starts)
+        session.onNotification(session.generation,adapter.notifyEndpoint!!,ack(true,0x0D))
+        assertEquals(0,coffee.starts)
+        now+=100
+        session.onNotification(session.generation,adapter.notifyEndpoint!!,weight(0))
+        assertEquals(1,coffee.starts)
+        assertEquals(ExtractionState.RUNNING,controller.state)
+        // Before 7s guard, target weight does not stop.
+        now+=6500
+        session.onNotification(session.generation,adapter.notifyEndpoint!!,weight(370))
+        assertEquals(0,coffee.stops)
+        // After 7s guard, target weight stops extraction cleanly.
+        now+=1000
+        session.onNotification(session.generation,adapter.notifyEndpoint!!,weight(370))
+        assertEquals(1,coffee.stops)
+        assertEquals(ExtractionState.STOP_REQUESTED,controller.state)
     }
 }

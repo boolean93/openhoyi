@@ -86,9 +86,10 @@ abstract class TimemoreDocumentedScaleProtocolAdapter(final override val id:Stri
 object TimemoreDotScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdapter("timemore-dot")
 object TimemoreBasicLinkScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdapter("timemore-basic-link")
 object TimemoreEspScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdapter("timemore-esp") {
-    // Hardware trace (BM-ESP, mfg=020303/010303) and TIMEMORE 2.7.1 both confirm ESPRO ignores 0x06 unit commands
-    // and streams 9-byte gram weight frames immediately while official init queries 0x05 battery ~500ms after subscribe.
-    // Incoming non-gram 0x06 notifications still revoke trust immediately.
+    // Hardware trace (BM-ESP, mfg=020303/010303) and TIMEMORE 2.7.1 confirm ESPRO streams 9-byte gram weight
+    // frames, replies to 0x05 battery and 0x0D {0x00, 0x00} tare, and ignores 0x06 unit commands.
+    // Incoming non-gram 0x06 notifications still revoke trust immediately; automaticTare remains disabled.
+    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true,protocolSupportedWeightControl=true)
     override val requiresUnitReadback:Boolean=false
     override val initializationCommands get()=listOf(TimedCommand(500,TimemoreCodec.readBattery().frame))
     override val tareCommand get()=TimemoreCodec.tareEspro()

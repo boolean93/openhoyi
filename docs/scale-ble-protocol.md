@@ -17,7 +17,7 @@
 | `felicita-ascii-read-only` | 同上（已存旧选择） | 同上 | 禁写 | 同上 | [文档] |
 | `timemore-dot` | `DOT` / `TES017` 或 `FFF0` + `0xFFFF[01|02, 01]` | `0000fff0-…` | `0000fff2-…` | `0000fff1-…` | [文档] |
 | `timemore-basic-link` | `BASIC 3 LINK` / `TES016` 或 `FFF0` + `0xFFFF[01|02, 02]` | 同上 | 同上 | 同上 | [文档] |
-| `timemore-esp` | `BM-ESP` / `TIMEMORE ESP` / `TES015` / `ESPRO` 或 `FFF0` + `0xFFFF[01|02, 03]` | 同上 | 同上 | 同上 | [文档]（广播/配对/GATT/重量帧已实测，去皮待实测） |
+| `timemore-esp` | `BM-ESP` / `TIMEMORE ESP` / `TES015` / `ESPRO` 或 `FFF0` + `0xFFFF[01|02, 03]` | 同上 | 同上 | 同上 | [文档]（广播/配对/GATT/重量/电量/去皮已实测，到重停液待实测） |
 | `timemore-legacy-read-only` | `TIMEMORE SCALE` | `0000181d-…` | 禁写 | `00002a9d-…` | [未验证] |
 | `acaia-a-legacy` | `PROCHBT` / `ACAIA` | `00001820-…` | `00002a80-…` | `00002a80-…` | [文档] |
 | `acaia-ap-legacy` | `PEARL` / `LUNAR` / `PYXIS` | `49535343-fe7d-…` | `49535343-8841-…` | `49535343-1e4d-…` | [文档] |
@@ -38,7 +38,8 @@ UUID 省略部分为 `-0000-1000-8000-00805f9b34fb`。
 | ULTRA | ✓ | ✓ | ✓ | ✓ | — | — |
 | Felicita（可写） | ✓ | ✓ | — | — | ✓（协议支持） | — |
 | DiFluid EE/DD | ✓ | ✓ | — | — | ✓（协议支持） | — |
-| TIMEMORE DOT / Basic3 / ESP | ✓ | ✓ | ✓ | ✓ | — | — |
+| TIMEMORE DOT / Basic3 | ✓ | ✓ | ✓ | ✓ | — | — |
+| TIMEMORE ESP（TES015） | ✓ | ✓ | ✓ | ✓ | ✓（协议支持） | — |
 | Acaia A | ✓ | ✓ | — | — | — | — |
 | Acaia AP | ✓ | — | — | — | — | — |
 | 只读三类 | ✓ | — | — | — | — | — |
