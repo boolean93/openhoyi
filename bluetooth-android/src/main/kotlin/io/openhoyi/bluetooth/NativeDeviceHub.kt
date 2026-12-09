@@ -8,8 +8,25 @@ import android.os.SystemClock
 import io.openhoyi.protocol.*
 import io.openhoyi.session.*
 
+/** Callback sink for in-process virtual GATT drivers (e.g., Mock firmware VM). */
+interface VirtualGattEvents {
+    fun onComplete(generation: Long, token: Long, result: OperationResult)
+    fun onDisconnected(generation: Long, reason: String)
+    fun onNotification(generation: Long, endpoint: Endpoint, bytes: ByteArray, capturedAtMs: Long)
+}
+
+/** In-process GattDriver that pushes asynchronous completions and notifications into DeviceSession. */
+interface VirtualGattDriver : GattDriver {
+    fun attach(events: VirtualGattEvents, trace: (WireTrace) -> Unit)
+}
+
 /** Explicit pair: a detached hub may not fall back to Android transport for either role. */
-class DetachedNativeDrivers(val coffee:GattDriver,val scale:GattDriver,val clock:()->Long)
+class DetachedNativeDrivers(
+    val coffee: GattDriver,
+    val scale: GattDriver,
+    val clock: () -> Long,
+    val runTicker: Boolean = false,
+)
 
 /** Service/application-owned integration. The host persists only addresses reported as successfully ready. */
 class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?=null,
@@ -81,7 +98,8 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         customPressureStartPermit=customPressureStartPermit,customCurveStartPermit=customCurveStartPermit,
         synchronizationRefreshPermit={foreground && automaticAllowed(DeviceRole.COFFEE) && !DeviceConnectionGate.unsettled(extraction.state)},
         trackCoffeeDelivery=trackCoffeeDelivery,
-        fixtureDriver=detachedDrivers?.coffee,fixtureClock=detachedDrivers?.clock) }
+        fixtureDriver=detachedDrivers?.coffee,fixtureClock=detachedDrivers?.clock,
+        runFixtureTicker=detachedDrivers?.runTicker==true) }
     val shotStartObservation get() = if (closed) null else coffeeControl.shotStartObservation
     val coffeeDeliveries: List<CoffeeDelivery> get() = if (closed) emptyList() else coffee.session.coffeeDeliveries
     // Compatibility-preserving sidecar. No existing callback or control permit consumes it.
@@ -134,7 +152,7 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
                     if(ownsScale(ticket,request))extraction.weight(sample)
                     if(ownsScale(ticket,request))onScaleObservation(sample)
                 }
-            },diagnostic={if(ownsScale(ticket))diagnostic(it)},trace={if(ownsScale(ticket))trace(DeviceRole.BOOKOO,it)},scaleAdapter=adapter,fixtureDriver=detachedDrivers?.scale,fixtureClock=detachedDrivers?.clock)
+            },diagnostic={if(ownsScale(ticket))diagnostic(it)},trace={if(ownsScale(ticket))trace(DeviceRole.BOOKOO,it)},scaleAdapter=adapter,fixtureDriver=detachedDrivers?.scale,fixtureClock=detachedDrivers?.clock,runFixtureTicker=detachedDrivers?.runTicker==true)
         return ScaleOwner(device,ScaleSessionControl(device.session,standaloneTare,{scaleSampleSerial}))
     }
     val scaleCapabilities:ScaleCapabilities get()=scaleControl.capabilities

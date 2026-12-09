@@ -222,6 +222,9 @@ android {
     sourceSets.getByName("release").java.srcDir("src/bleSameIdQaStub/kotlin")
     if (realBleExistingId) sourceSets.getByName("realBleExistingId").java.srcDir("src/bleSameIdQaStub/kotlin")
     if (updateChecks) sourceSets.getByName("updateFixture").java.srcDir("src/bleSameIdQaStub/kotlin")
+    sourceSets.getByName("debug").java.srcDir("src/firmwareVmStub/kotlin")
+    sourceSets.getByName("release").java.srcDir("src/firmwareVmStub/kotlin")
+    if (realBleExistingId) sourceSets.getByName("realBleExistingId").java.srcDir("src/firmwareVmStub/kotlin")
     sourceSets.getByName("test").java.srcDir("src/compatTest/kotlin")
     sourceSets.getByName("androidTest").java.srcDir("src/compatTest/kotlin")
     packaging {

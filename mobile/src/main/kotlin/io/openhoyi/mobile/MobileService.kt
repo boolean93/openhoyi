@@ -571,7 +571,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         CoffeeCredentialRetryGate(store = SharedPreferencesCoffeeFailureStore(this))
     }
     private var pendingCoffeeCredential: PendingCoffeeCredential? = null
-    private val mock = if (BuildConfig.MOCK_MODE && !detachedCore) MockDeviceRuntime { getString(it) } else null
+    internal val isFirmwareVmActive: Boolean = BuildConfig.MOCK_MODE && !detachedCore && MockFirmwareVm.isActiveFromApp()
+    private val mock = if (BuildConfig.MOCK_MODE && !detachedCore && !isFirmwareVmActive) MockDeviceRuntime { getString(it) } else null
     private val mockExtractionScenario = MockExtractionScenario(BuildConfig.MOCK_MODE,
         { Looper.myLooper() === Looper.getMainLooper() }, MobileMonotonicClock::ownsMockClock,
         { hub == null }, ::elapsedNow, ::onCoffeeFrame,
@@ -1520,9 +1521,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         try {
             val manager = getSystemService(NotificationManager::class.java)
             createNotificationChannels(manager)
-            val note = connectionNotification(null)
-            if (Build.VERSION.SDK_INT >= 29) startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-            else startForeground(1, note)
+            if (!isFirmwareVmActive) {
+                val note = connectionNotification(null)
+                if (Build.VERSION.SDK_INT >= 29) startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+                else startForeground(1, note)
+            }
             val prefs = getSharedPreferences("devices", MODE_PRIVATE)
             recentReadyCoffeeAddress=prefs.getString("coffee",null)
             hub = NativeDeviceHub(applicationContext, prefs.getString("scale", null),
@@ -1583,6 +1586,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 rememberedScaleSuppressed=autoConnect.paused(DeviceRole.BOOKOO),
                 automaticAllowed=::automaticAllowed,
                 trackCoffeeDelivery=BuildConfig.BLE_V2_DELIVERY,
+                detachedDrivers=if (isFirmwareVmActive) MockFirmwareVm.createDrivers(applicationContext) else null,
             )
             running = true
             event(ResourceMessage(R.string.service_event_started))
@@ -1592,6 +1596,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             if (appVisibility.visible) {
                 hub?.foreground()
                 hubForeground = true
+            }
+            if (isFirmwareVmActive) {
+                handler.post {
+                    if (running) {
+                        connectCoffee(MockFirmwareVm.COFFEE_ADDRESS, CoffeeConnectionGuidance.FACTORY_DEFAULT_PASSWORD)
+                        connectScale(MockFirmwareVm.SCALE_ADDRESS, io.openhoyi.session.BookooScaleProtocolAdapter.id)
+                    }
+                }
             }
             (application as MobileApplication).serviceAvailability.started(ownerId)
         } catch (error: RuntimeException) {
@@ -1631,10 +1643,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal val mockCoffeePaired: Boolean get() = mock?.hasPairedCoffeeOnce == true
 
     fun scan(owner: Any? = null) {
-        if (mock != null) {
+        if (mock != null || isFirmwareVmActive) {
+            val coffeeAddr = if (isFirmwareVmActive) MockFirmwareVm.COFFEE_ADDRESS else mockNearbyCoffee
+            val coffeeName = if (isFirmwareVmActive) "HOYI Firmware VM" else "HOYI Mock"
+            val scaleAddr = if (isFirmwareVmActive) MockFirmwareVm.SCALE_ADDRESS else mockNearbyScale
+            val scaleName = if (isFirmwareVmActive) "BOOKOO VM" else "BOOKOO Mock"
             snapshot = snapshot.copy(candidates = listOf(
-                DiscoveredDevice(mockNearbyCoffee, "HOYI Mock", -42, DeviceRole.COFFEE),
-                DiscoveredDevice(mockNearbyScale, "BOOKOO Mock", -45, DeviceRole.BOOKOO,
+                DiscoveredDevice(coffeeAddr, coffeeName, -42, DeviceRole.COFFEE),
+                DiscoveredDevice(scaleAddr, scaleName, -45, DeviceRole.BOOKOO,
                     io.openhoyi.session.BookooScaleProtocolAdapter.id)),
                 scanning = false, nearbyScanPhase = NearbyScanPhase.COMPLETE, nearbyScanFailure = null,
                 nearbyScanGeneration = snapshot.nearbyScanGeneration + 1, nearbyScanOwner = owner)
@@ -4555,6 +4571,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         (application as MobileApplication).feedbackPreferences.unobserve(ownerId)
         appVisibility.unobserve(ownerId)
         finishBrewFeedback(false)
+        if (isFirmwareVmActive) MockFirmwareVm.releaseDrivers()
         if (passiveShot.disconnected() == PassiveShotDetector.Event.Interrupted) {
             resetRightLeverAutoState(clearSnapshot = true)
             val committed = passiveCommitted

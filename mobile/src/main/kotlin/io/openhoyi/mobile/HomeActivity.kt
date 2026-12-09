@@ -657,7 +657,7 @@ class HomeActivity : ThemedActivity() {
         AppDialog.show(dialog)
     }
     private fun sleepNow() {
-        if (BuildConfig.MOCK_MODE) { toast(getString(R.string.home_sleep_mock)); return }
+        if (BuildConfig.MOCK_MODE && service?.isFirmwareVmActive != true) { toast(getString(R.string.home_sleep_mock)); return }
         service?.enterSleepNow()?.let(::toast)
         render()
     }
@@ -715,7 +715,7 @@ class HomeActivity : ThemedActivity() {
             ?.let { SettingsOperationFeedback.lever(it.settingWriteState) }
         leverStatus.show(settingsPresentation.leverMode(s.settings) +
             leverFeedback?.let { " · " + getString(it) }.orEmpty())
-        firmwareStatus.show(firmwarePresentation.describe(owner?.coffeeFirmware,s.coffeeState,BuildConfig.MOCK_MODE,s.coffeeFailure))
+        firmwareStatus.show(firmwarePresentation.describe(owner?.coffeeFirmware,s.coffeeState,BuildConfig.MOCK_MODE && owner?.isFirmwareVmActive != true,s.coffeeFailure))
         coffeeDisconnect.isEnabled = running && !shotActive && owner?.manualShotActive != true && s.coffeeState != DeviceState.DISCONNECTED
         scaleDisconnect.isEnabled = running && !shotActive && owner?.manualShotActive != true && s.scaleState != DeviceState.DISCONNECTED
         tareButton.isEnabled = running && !shotActive && owner?.manualShotActive != true && s.scaleState == DeviceState.READY &&
