@@ -217,5 +217,38 @@ fun legacyLiveScaleChecks() {
     val maxD = dFrame(2, 0, ByteArray(250))
     check(maxD.size == 256 && dStream.feed(maxD.copyOf(255)).isEmpty())
     check(dStream.feed(maxD.copyOfRange(255, 256)).single() is DecodeResult.Unknown)
-    println("PASS legacy live command goldens, checked Acaia units/precision and bounded signed DiFluid framing")
+
+    // Real user diagnostic framing (2026-12-09): two 18-byte Felicita frames split across 20B + 16B BLE notifications.
+    val fZero = hex("01022b303030303030206743e34f55990d0a")
+    val fShot = hex("01022b303033343235206743e34f55990d0a")
+    val fThree = hex("01022d303030313235206743e34f55990d0a")
+    val fStream = FelicitaStreamDecoder()
+    val first20 = fStream.feed(fZero + fShot.copyOf(2))
+    check(first20.size == 1 && (first20.single() as DecodeResult.Valid).value.signedHundredths == 0)
+    val second16 = fStream.feed(fShot.copyOfRange(2, fShot.size))
+    check(second16.size == 1 && (second16.single() as DecodeResult.Valid).value.signedHundredths == 3425)
+    for (split in 1 until fShot.size) {
+        val splitStream = FelicitaStreamDecoder()
+        check(splitStream.feed(fShot.copyOf(split)).isEmpty())
+        val done = splitStream.feed(fShot.copyOfRange(split, fShot.size))
+        check(done.size == 1 && (done.single() as DecodeResult.Valid).value.signedHundredths == 3425)
+    }
+    val threeCombined = fZero + fShot + fThree
+    val threeOut = fStream.feed(threeCombined.copyOfRange(0, 20)) +
+        fStream.feed(threeCombined.copyOfRange(20, 40)) +
+        fStream.feed(threeCombined.copyOfRange(40, threeCombined.size))
+    check(threeOut.map { (it as DecodeResult.Valid).value.signedHundredths } == listOf(0, 3425, -125))
+    check(FelicitaStreamDecoder().feed(fShot.copyOfRange(2, fShot.size)).isEmpty()) // New connection has no fragment.
+    val badF = fShot.copyOf().apply { this[17] = 0 }
+    check(fStream.feed(badF + fZero).let { it.first() is DecodeResult.Invalid && (it.last() as DecodeResult.Valid).value.signedHundredths == 0 })
+    val fUnknownUnit = hex("01022b3030313230306b6743e34f55990d0a")
+    check(fStream.feed(fUnknownUnit + fZero).let {
+        it.size == 2 && it[0] is DecodeResult.Unknown && (it[1] as DecodeResult.Valid).value.signedHundredths == 0
+    })
+    val fEmbeddedHeader = hex("01022b303031323334206701024f55990d0a")
+    check(fStream.feed(fEmbeddedHeader).let { it.size == 1 && (it.single() as DecodeResult.Valid).value.signedHundredths == 1234 })
+    val fEmbeddedBad = fEmbeddedHeader.copyOf().apply { this[17] = 0 }
+    check(fStream.feed(fEmbeddedBad + fZero).let { it.first() is DecodeResult.Invalid && (it.last() as DecodeResult.Valid).value.signedHundredths == 0 })
+    check(fStream.feed(fShot.copyOf(10) + fZero).let { it.first() is DecodeResult.Invalid && (it.last() as DecodeResult.Valid).value.signedHundredths == 0 })
+    println("PASS legacy live command goldens, checked Acaia units/precision, bounded signed DiFluid and Felicita stream framing")
 }

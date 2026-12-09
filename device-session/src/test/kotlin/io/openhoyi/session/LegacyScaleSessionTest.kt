@@ -21,7 +21,9 @@ class LegacyScaleSessionTest {
         var now=100L
         val driver=Driver()
         val seen=mutableListOf<ScaleObservation>()
-        val session=DeviceSession(DeviceRole.BOOKOO,driver,{now},stateChanged=onState,scaleAdapter=adapter,scaleObservation={seen+=it})
+        val diagnostics=mutableListOf<String>()
+        val session=DeviceSession(DeviceRole.BOOKOO,driver,{now},stateChanged=onState,
+            diagnostic={diagnostics+=it},scaleAdapter=adapter,scaleObservation={seen+=it})
         fun complete(result:OperationResult=OperationResult.Success()) {
             val(g,t,_)=driver.operations.last();session.onComplete(g,t,result)
         }
@@ -316,5 +318,122 @@ class LegacyScaleSessionTest {
         val f=Fixture(AcaiaPearlScaleProtocolAdapter);f.boot();f.notify(unit+weight)
         val count=f.writes().size;var result:OperationResult?=null
         f.session.tare({true}) {result=it};assertTrue(result is OperationResult.Failed);assertEquals(count,f.writes().size)
+    }
+    @Test fun felicitaCoalescedAndSplitNotificationsStayReadyWithoutDiagnosticsAndReconnectClearsFragment() {
+        val states=mutableListOf<DeviceState>()
+        val f=Fixture(FelicitaScaleProtocolAdapter,onState={states+=it});f.boot()
+        val f0=hex("01022b303030303030206743e34f55990d0a")
+        val f1=hex("01022b303031383030206743e34f55990d0a")
+        val f2=hex("01022b303033343030206743e34f55990d0a")
+        f.notify(f0);assertEquals(DeviceState.READY,f.session.state)
+        states.clear();f.diagnostics.clear()
+        // Real 20B + 16B split across BLE ATT MTU boundary.
+        f.now+=70;f.notify(f0+f1.copyOf(2))
+        f.now+=10;f.notify(f1.copyOfRange(2,f1.size))
+        assertEquals(DeviceState.READY,f.session.state)
+        assertTrue(states.isEmpty())
+        assertTrue(f.diagnostics.isEmpty())
+        assertEquals(listOf(0,0,1800),f.seen.map {it.hundredthsGram})
+        // Mid-frame 10B + 8B split keeps READY without revoking the reading.
+        f.now+=70;f.notify(f2.copyOf(10))
+        assertEquals(DeviceState.READY,f.session.state)
+        assertTrue(states.isEmpty())
+        f.now+=10;f.notify(f2.copyOfRange(10,f2.size))
+        assertEquals(DeviceState.READY,f.session.state)
+        assertEquals(3400,f.seen.last().hundredthsGram)
+        // A later ounce, unknown unit, or malformed frame in the same notification still revokes trust and discards the earlier gram frame.
+        val beforeRevoke=f.seen.size
+        f.now+=70;f.notify(f0+felicita("oz"))
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        assertEquals(beforeRevoke,f.seen.size)
+        f.now+=70;f.notify(f0);assertEquals(DeviceState.READY,f.session.state)
+        val beforeUnknownUnit=f.seen.size
+        f.now+=70;f.notify(f0+felicita("kg"))
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        assertEquals(beforeUnknownUnit,f.seen.size)
+        f.now+=70;f.notify(f0);assertEquals(DeviceState.READY,f.session.state)
+        val beforeMalformed=f.seen.size
+        f.now+=70;f.notify(f0+f1.copyOf().apply {this[17]=0})
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        assertEquals(beforeMalformed,f.seen.size)
+        f.now+=70;f.notify(f1);assertEquals(DeviceState.READY,f.session.state)
+        // Disconnect clears buffered prefix so a new connection cannot stitch old fragments.
+        f.now+=70;f.notify(f0+f2.copyOf(2))
+        f.session.disconnect();f.boot()
+        val beforeReconnect=f.seen.size
+        f.now+=70;f.notify(f2.copyOfRange(2,f2.size))
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        assertEquals(beforeReconnect,f.seen.size)
+    }
+    @Test fun felicitaCoalescedSplitDuringTargetWeightShotDoesNotTriggerSafetyStop() {
+        var now=100L
+        var stopCount=0
+        val coffee=object:CoffeeControl {
+            override val ready=true
+            override fun prepareStart(parameters:StartParameters)=true
+            override fun startConditionsValid(parameters:StartParameters)=true
+            override fun start(parameters:StartParameters,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
+                assertTrue(beforeDispatch());done(OperationResult.Success())
+            }
+            override fun stop(done:(OperationResult)->Unit) {stopCount++;done(OperationResult.Success())}
+        }
+        val driver=Driver();val tare=StandaloneTare {now}
+        var sampleSerial=0L
+        lateinit var extraction:ExtractionController
+        lateinit var scale:DeviceSession
+        scale=DeviceSession(DeviceRole.BOOKOO,driver,{now},
+            stateChanged={if(it!=DeviceState.READY){tare.disconnected();extraction.scaleDisconnected()}},
+            scaleAdapter=FelicitaScaleProtocolAdapter,
+            scaleObservation={sample->
+                tare.sample(++sampleSerial,sample.hundredthsGram,sample.receivedAtMs)
+                extraction.weight(sample)
+            })
+        extraction=ExtractionController(coffee,ScaleSessionControl(scale,tare,{sampleSerial}),{now},{sampleSerial})
+        fun complete(result:OperationResult=OperationResult.Success()) {
+            val(g,t,_)=driver.operations.last();scale.onComplete(g,t,result)
+        }
+        val ep=requireNotNull(FelicitaScaleProtocolAdapter.notifyEndpoint)
+        scale.connect("AA:BB:CC:DD:EE:FF");complete()
+        complete(OperationResult.Success(listOf(CharacteristicInfo(ep,true,false,true,false))));complete()
+        val zero=hex("01022b303030303030206743e34f55990d0a")
+        val mid=hex("01022b303031323030206743e34f55990d0a")
+        val target=hex("01022b303033343030206743e34f55990d0a")
+        scale.onNotification(scale.generation,ep,zero,now)
+        assertEquals(DeviceState.READY,scale.state)
+        val params=StartParameters(true,true,3,7,92,136,false,0,20,35,18,0,150,5,400,130,0)
+        assertTrue(extraction.start(params,targetHundredthsGram=3400,compensationHundredthsGram=0))
+        now+=50;complete() // Tare write completed.
+        now+=60;scale.onNotification(scale.generation,ep,zero,now)
+        assertEquals(ExtractionState.RUNNING,extraction.state)
+        assertEquals(0,stopCount)
+        // Reproduces the 20B + 16B split at ~3s that previously caused immediate SCALE_UNAVAILABLE stop.
+        repeat(3) {
+            now+=1000;scale.onNotification(scale.generation,ep,zero,now);extraction.tick()
+        }
+        now+=500;scale.onNotification(scale.generation,ep,zero+mid.copyOf(2),now);extraction.tick()
+        now+=10;scale.onNotification(scale.generation,ep,mid.copyOfRange(2,mid.size),now);extraction.tick()
+        assertEquals(DeviceState.READY,scale.state)
+        assertEquals(ExtractionState.RUNNING,extraction.state)
+        assertEquals(0,stopCount)
+        // Keep streaming past the 7s minimum brew window; reaching target weight stops normally with TARGET_WEIGHT.
+        repeat(4) {
+            now+=1000;scale.onNotification(scale.generation,ep,mid,now);extraction.tick()
+        }
+        now+=500;scale.onNotification(scale.generation,ep,target,now);extraction.tick()
+        assertEquals(ExtractionState.STOP_REQUESTED,extraction.state)
+        assertEquals(StopReason.TARGET_WEIGHT,extraction.stopReason)
+        assertEquals(1,stopCount)
+        // Genuine corrupted frame during a later shot still triggers SCALE_UNAVAILABLE safety stop.
+        extraction.machineIdle()
+        now+=100;scale.onNotification(scale.generation,ep,zero,now)
+        assertTrue(extraction.start(params,targetHundredthsGram=3400,compensationHundredthsGram=0))
+        now+=50;complete()
+        now+=60;scale.onNotification(scale.generation,ep,zero,now)
+        assertEquals(ExtractionState.RUNNING,extraction.state)
+        now+=500;scale.onNotification(scale.generation,ep,mid.copyOf().apply {this[17]=0},now)
+        assertEquals(DeviceState.SYNCHRONIZING,scale.state)
+        assertEquals(ExtractionState.STOP_REQUESTED,extraction.state)
+        assertEquals(StopReason.SCALE_UNAVAILABLE,extraction.stopReason)
+        assertEquals(2,stopCount)
     }
 }
