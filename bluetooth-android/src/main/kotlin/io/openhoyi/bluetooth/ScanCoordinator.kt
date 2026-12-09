@@ -16,7 +16,7 @@ import io.openhoyi.session.DeviceRole
 data class DiscoveredDevice(val address:String,val advertisedName:String,val rssi:Int,val candidateRole:DeviceRole,
     val scaleProtocolId:String?=null)
 /** A single application/service-owned coordinator scans both device roles. Names are candidates, never protocol proof. */
-class ScanCoordinator(context:Context,private val disabled:Boolean=false):AutoCloseable {
+class ScanCoordinator(context:Context,private val disabled:Boolean=false,private val diagnostic:(String)->Unit={}):AutoCloseable {
     private val context=context.applicationContext
     private val handler=Handler(Looper.getMainLooper())
     private var generation=0L
@@ -50,15 +50,25 @@ class ScanCoordinator(context:Context,private val disabled:Boolean=false):AutoCl
         val scanner=try {if(adapter?.isEnabled==true)adapter.bluetoothLeScanner else null}catch(_:SecurityException){null}
         if(scanner==null){onFinished("Bluetooth unavailable");return}
         val gen=++generation
+        val loggedTimemoreScans=mutableSetOf<String>()
         fun finish(error:String?){if(gen!=generation)return;close();onFinished(error)}
         val callback=object:ScanCallback(){
             override fun onScanResult(callbackType:Int,result:ScanResult){handler.post {
                 if(gen!=generation||running==null)return@post
                 try {
                     val address=result.device.address
-                    val name=ScaleAdvertisementClassifier.discoveryName(result.device.name,result.scanRecord?.deviceName)
+                    val serviceUuids=result.scanRecord?.serviceUuids?.map { it.uuid.toString() }.orEmpty()
+                    val timemoreManufacturerData=result.scanRecord?.getManufacturerSpecificData(ScaleAdvertisementClassifier.TIMEMORE_MANUFACTURER_ID)
+                    val deviceName=result.device.name
+                    val localName=result.scanRecord?.deviceName
+                    val name=ScaleAdvertisementClassifier.discoveryName(deviceName,localName,serviceUuids,timemoreManufacturerData)
                     val known=remembered?.takeIf { it.address.equals(address,ignoreCase=true) }
-                    val protocolId=known?.protocolId ?: ScaleAdvertisementClassifier.protocolId(name)
+                    val protocolId=known?.protocolId ?: ScaleAdvertisementClassifier.protocolId(name,serviceUuids,timemoreManufacturerData)
+                    ScaleAdvertisementClassifier.timemoreScanDiagnostic(deviceName,localName,serviceUuids,timemoreManufacturerData,protocolId)?.let { summary ->
+                        if(loggedTimemoreScans.size<16 && loggedTimemoreScans.add(summary)) {
+                            runCatching { diagnostic("scale.scan.timemore=$summary") }
+                        }
+                    }
                     val role=when{known!=null->DeviceRole.BOOKOO;name.contains("HOYI",true)->DeviceRole.COFFEE;protocolId!=null->DeviceRole.BOOKOO;else->return@post }
                     onDevice(DiscoveredDevice(address,name,result.rssi,role,if(role==DeviceRole.BOOKOO)protocolId else null))
                 }catch(_:SecurityException){finish("scan permission revoked")}

@@ -28,6 +28,7 @@ fun timemoreChecks() {
     fun invalid(bytes: ByteArray) { check(TimemoreCodec.decode(bytes) is DecodeResult.Invalid) }
 
     check(TimemoreCodec.tare().frame.hex() == "A55A030D000064D1")
+    check(TimemoreCodec.tareEspro().frame == ByteFrame(frame(3, 13, byteArrayOf(0, 0))))
     check(TimemoreCodec.setGrams().frame == ByteFrame(frame(3, 6, byteArrayOf(0))))
     check(TimemoreCodec.readUnit().frame == ByteFrame(frame(2, 6, byteArrayOf())))
     val positive = message(weight(123456)) as TimemoreWeight
@@ -59,6 +60,16 @@ fun timemoreChecks() {
     invalid(frame(0x7F, 0x7F, byteArrayOf(), true))
     val unknown = frame(1, 0x7F, byteArrayOf(2))
     check(TimemoreCodec.decode(unknown) == DecodeResult.Unknown(ByteFrame(unknown)))
+    // ESPRO (TES015) model-specific notifications (mode stage, saturation time, model string, brightness, physical tare) remain ignored safely.
+    for (esproExtra in listOf(
+        frame(1, 0x08, byteArrayOf(3, 4, 0, 0, 0, 0)),
+        frame(1, 0x09, byteArrayOf(1, 0, 12)),
+        frame(2, 0x13, "TES015".toByteArray(Charsets.US_ASCII)),
+        frame(2, 0x25, byteArrayOf(80)),
+        frame(1, 0x0D, byteArrayOf(1)),
+    )) {
+        check(TimemoreCodec.decode(esproExtra) == DecodeResult.Unknown(ByteFrame(esproExtra)))
+    }
     invalid(good.copyOf(good.size - 1)); invalid(good + byteArrayOf(0))
     invalid(good.copyOf().apply { this[0] = 0 })
     invalid(ByteArray(257))

@@ -50,8 +50,9 @@ class ScaleProtocolAdapterTest {
             assertFalse(observation.eligibleForControl)
         }
         assertEquals(listOf(BookooScaleProtocolAdapter,BookooUltraLegacyScaleProtocolAdapter,FelicitaScaleProtocolAdapter,
-            TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter,AcaiaLegacyScaleProtocolAdapter,
-            AcaiaPearlScaleProtocolAdapter,DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter),ScaleProtocolRegistry.connectable)
+            TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter,TimemoreEspScaleProtocolAdapter,
+            AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter,DiFluidScaleProtocolAdapter,
+            DiFluidTiScaleProtocolAdapter),ScaleProtocolRegistry.connectable)
     }
     @Test fun adapterDoesNotExpandWriteWhitelist() {
         val adapter=BookooScaleProtocolAdapter
