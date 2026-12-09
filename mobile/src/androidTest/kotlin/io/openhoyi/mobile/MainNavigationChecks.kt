@@ -117,7 +117,15 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
             var ready = false
             while (!ready && SystemClock.elapsedRealtime() < deadline) {
                 test.runOnMainSync {
-                    ready = home.view?.findViewWithTag<View>("product/home/last-curve/preview")?.isShown == true
+                    val root = home.view
+                    ready = if (activity.isStudioStyle()) {
+                        root?.findViewWithTag<View>("product/home/quick-launch")?.isShown == true &&
+                            root.findViewWithTag<TextView>("product/home/quick-recipe")?.let {
+                                it.isShown && it.text.isNotBlank()
+                            } == true
+                    } else {
+                        root?.findViewWithTag<View>("product/home/last-curve/preview")?.isShown == true
+                    }
                 }
                 if (!ready) SystemClock.sleep(50)
             }
