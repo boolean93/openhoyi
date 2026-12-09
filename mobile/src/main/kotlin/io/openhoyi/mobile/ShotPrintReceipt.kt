@@ -22,10 +22,24 @@ internal enum class ThermalPaperSpec(
     }
 }
 
+internal enum class CompactTextPriority(val key: String) {
+    BEAN_FLAVOR("flavor"),
+    TASTING_NOTE("taste"),
+    RECIPE_INFO("recipe");
+
+    companion object {
+        fun fromKey(key: String?): CompactTextPriority =
+            entries.firstOrNull { it.key == key } ?: BEAN_FLAVOR
+    }
+}
+
 internal data class ShotPrintOptions(
     val paper: ThermalPaperSpec = ThermalPaperSpec.PAPER_80MM,
     val shopSignature: String = "",
+    val includeBeanFlavor: Boolean = true,
     val includeNotes: Boolean = true,
+    val includeRecipeInfo: Boolean = true,
+    val compactPriority: CompactTextPriority = CompactTextPriority.BEAN_FLAVOR,
     val autoCut: Boolean = true,
     val printerAddress: String? = null,
     val printerName: String? = null,
@@ -40,7 +54,10 @@ internal class ShotPrintPreferences(private val storage: Storage) {
     fun current(): ShotPrintOptions = ShotPrintOptions(
         paper = ThermalPaperSpec.fromKey(storage.read(KEY_PAPER)),
         shopSignature = storage.read(KEY_SIGNATURE)?.trim()?.take(MAX_SIGNATURE_CHARS).orEmpty(),
+        includeBeanFlavor = storage.read(KEY_INCLUDE_BEAN_FLAVOR)?.let { it != "false" } ?: true,
         includeNotes = storage.read(KEY_INCLUDE_NOTES)?.let { it != "false" } ?: true,
+        includeRecipeInfo = storage.read(KEY_INCLUDE_RECIPE_INFO)?.let { it != "false" } ?: true,
+        compactPriority = CompactTextPriority.fromKey(storage.read(KEY_COMPACT_PRIORITY)),
         autoCut = storage.read(KEY_AUTO_CUT)?.let { it != "false" } ?: true,
         printerAddress = storage.read(KEY_PRINTER_ADDRESS)?.takeIf(String::isNotBlank),
         printerName = storage.read(KEY_PRINTER_NAME)?.takeIf(String::isNotBlank),
@@ -50,7 +67,10 @@ internal class ShotPrintPreferences(private val storage: Storage) {
         mapOf(
             KEY_PAPER to options.paper.key,
             KEY_SIGNATURE to options.shopSignature.trim().take(MAX_SIGNATURE_CHARS),
+            KEY_INCLUDE_BEAN_FLAVOR to options.includeBeanFlavor.toString(),
             KEY_INCLUDE_NOTES to options.includeNotes.toString(),
+            KEY_INCLUDE_RECIPE_INFO to options.includeRecipeInfo.toString(),
+            KEY_COMPACT_PRIORITY to options.compactPriority.key,
             KEY_AUTO_CUT to options.autoCut.toString(),
             KEY_PRINTER_ADDRESS to options.printerAddress?.trim()?.takeIf(String::isNotBlank),
             KEY_PRINTER_NAME to options.printerName?.trim()?.takeIf(String::isNotBlank),
@@ -61,7 +81,10 @@ internal class ShotPrintPreferences(private val storage: Storage) {
         const val MAX_SIGNATURE_CHARS = 32
         private const val KEY_PAPER = "paper"
         private const val KEY_SIGNATURE = "shop_signature"
+        private const val KEY_INCLUDE_BEAN_FLAVOR = "include_bean_flavor"
         private const val KEY_INCLUDE_NOTES = "include_notes"
+        private const val KEY_INCLUDE_RECIPE_INFO = "include_recipe_info"
+        private const val KEY_COMPACT_PRIORITY = "compact_priority"
         private const val KEY_AUTO_CUT = "auto_cut"
         private const val KEY_PRINTER_ADDRESS = "printer_address"
         private const val KEY_PRINTER_NAME = "printer_name"
@@ -86,10 +109,12 @@ internal data class ShotPrintModel(
     val waterMl: String?,
     val temperatureSummary: String?,
     val beanName: String?,
+    val beanFlavor: String? = null,
     val grindSetting: String?,
     val recipeHeadline: String?,
     val recipeAdvice: String?,
     val tastingNote: String?,
+    val compactPriority: CompactTextPriority = CompactTextPriority.BEAN_FLAVOR,
     val shopSignature: String?,
     val pressureSegments: List<List<ReceiptTracePoint>>,
     val waterFlowSegments: List<List<ReceiptTracePoint>>,
@@ -119,6 +144,7 @@ internal object ShotPrintReceiptBuilder {
         recipeAdvice: String?,
         statusBadge: String?,
         options: ShotPrintOptions,
+        beanFlavor: String? = null,
     ): ShotPrintModel {
         val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
         val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
@@ -230,10 +256,12 @@ internal object ShotPrintReceiptBuilder {
             waterMl = waterMl,
             temperatureSummary = temperatureSummary,
             beanName = notes?.beanName?.trim()?.takeIf(String::isNotBlank),
+            beanFlavor = if (options.includeBeanFlavor) beanFlavor?.trim()?.takeIf(String::isNotBlank) else null,
             grindSetting = notes?.grind?.trim()?.takeIf(String::isNotBlank),
-            recipeHeadline = recipeSummaryHeadline?.trim()?.takeIf(String::isNotBlank),
-            recipeAdvice = recipeAdvice?.trim()?.takeIf(String::isNotBlank),
+            recipeHeadline = if (options.includeRecipeInfo) recipeSummaryHeadline?.trim()?.takeIf(String::isNotBlank) else null,
+            recipeAdvice = if (options.includeRecipeInfo) recipeAdvice?.trim()?.takeIf(String::isNotBlank) else null,
             tastingNote = tasteParts.joinToString(" · ").takeIf(String::isNotBlank),
+            compactPriority = options.compactPriority,
             shopSignature = options.shopSignature.trim().takeIf(String::isNotBlank),
             pressureSegments = pressureSegments,
             waterFlowSegments = waterFlowSegments,

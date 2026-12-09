@@ -281,6 +281,17 @@ class MobileApplication : Application() {
             })
         }
     }
+    internal val beanMetadataResult by lazy {
+        runCatching {
+            val atomic = AtomicDocumentStorage(File(filesDir, "bean_metadata_v1.json").toPath())
+            BeanMetadataStore(object : BeanMetadataStore.Storage {
+                override fun read(): String? = atomic.read()?.toString(Charsets.UTF_8)
+                override fun write(value: String) = atomic.write(value.toByteArray(Charsets.UTF_8))
+            })
+        }
+    }
+    internal fun beanFlavorFor(beanId: String?): String? =
+        beanMetadataResult.getOrNull()?.flavorOf(beanId)
     internal val beanPreparationResult by lazy {
         runCatching {
             val atomic = AtomicDocumentStorage(File(filesDir, "bean_preparation_v1.json").toPath())

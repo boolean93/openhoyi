@@ -475,3 +475,79 @@ internal fun ThemedActivity.beanCompactSummary(parent: LinearLayout, value: Stri
     HoyiUi.button(this, parent, getString(R.string.ui_full_details)) { beanDetails(getString(R.string.ui_full_details), value) }
     return summary
 }
+
+/**
+ * Shared modal editor for updating a bean's flavor description from inventory or batch detail screens.
+ */
+internal fun ThemedActivity.showBeanFlavorEditorDialog(
+    beanId: String,
+    beanName: String,
+    initialDraft: String? = null,
+    onEditorCreated: ((android.widget.EditText) -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null,
+    onSaved: () -> Unit,
+): AlertDialog {
+    val app = application as MobileApplication
+    val formStyle = TaskProductFormStyle(this)
+    val visual = formStyle.visual
+    val existing = app.beanFlavorFor(beanId).orEmpty()
+    val container = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(visual.dp(20), visual.dp(12), visual.dp(20), visual.dp(8))
+    }
+    visual.add(container, visual.text(beanName, TaskProductVisualStyle.auxiliary, secondary = true))
+    val editor = android.widget.EditText(this).apply {
+        tag = "product/bean/flavor-editor-input"
+        hint = getString(R.string.beans_flavor_hint)
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        setSingleLine(false)
+        minLines = 3
+        maxLines = 5
+        gravity = android.view.Gravity.TOP
+        filters = arrayOf(android.text.InputFilter.LengthFilter(BeanMetadataStore.MAX_FLAVOR_CHARS))
+        formStyle.input(this, "bean-flavor", "notes")
+        setText(initialDraft ?: existing)
+        setSelection(text.length)
+    }
+    container.addView(editor, LinearLayout.LayoutParams(-1, -2).apply { topMargin = visual.dp(10) })
+    val errorView = formStyle.error(HoyiUi.label(this, container, "", 14).apply {
+        setTextColor(getColor(R.color.mobile_danger))
+        visibility = View.GONE
+    })
+    onEditorCreated?.invoke(editor)
+
+    val dialog = AlertDialog.Builder(this)
+        .setTitle(R.string.beans_flavor_edit)
+        .setView(ScrollView(this).apply { addView(container) })
+        .setNegativeButton(R.string.beans_cancel, null)
+        .setPositiveButton(R.string.beans_flavor_save, null)
+        .create()
+    dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    dialog.setOnShowListener {
+        editor.requestFocus()
+        val saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        saveButton.setOnClickListener {
+            errorView.visibility = View.GONE
+            errorView.text = ""
+            val normalized = runCatching { BeanMetadataStore.normalizeFlavor(editor.text.toString()) }.getOrElse {
+                errorView.setText(R.string.beans_flavor_too_long)
+                errorView.visibility = View.VISIBLE
+                return@setOnClickListener
+            }
+            saveButton.isEnabled = false
+            val saved = runCatching {
+                app.beanMetadataResult.getOrThrow().setFlavor(beanId, normalized)
+            }
+            if (saved.isSuccess) {
+                dialog.dismiss()
+                onSaved()
+            } else {
+                errorView.setText(R.string.beans_flavor_save_failed)
+                errorView.visibility = View.VISIBLE
+                saveButton.isEnabled = true
+            }
+        }
+    }
+    beanShowDialog(dialog) { onDismiss?.invoke() }
+    return dialog
+}

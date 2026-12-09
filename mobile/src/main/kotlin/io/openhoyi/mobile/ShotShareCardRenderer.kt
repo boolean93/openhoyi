@@ -23,6 +23,7 @@ import kotlin.math.roundToInt
 /** Presentation & visibility options for full-color extraction share cards. */
 internal data class ShotShareCardOptions(
     val theme: ShareCardTheme = ShareCardTheme.PORCELAIN,
+    val showBeanFlavor: Boolean = true,
     val showNotes: Boolean = true,
     val showSignature: Boolean = true,
     val includeRecipeQr: Boolean = true,
@@ -107,7 +108,24 @@ internal object ShotShareCardRenderer {
                 .build()
         }
 
-        val headerH = 38f + titleLayout.height + (if (subtitle.isNotEmpty()) 44f else 12f)
+        val flavorBody = if (options.showBeanFlavor) model.beanFlavor?.takeIf(String::isNotBlank) else null
+        val flavorPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = palette.subInk
+            textSize = 27f
+        }
+        val flavorLayout = flavorBody?.let { text ->
+            val labeled = "${context.getString(R.string.beans_flavor)} · $text"
+            StaticLayout.Builder.obtain(labeled, 0, labeled.length, flavorPaint, innerW.toInt())
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(6f, 1f)
+                .setMaxLines(2)
+                .setEllipsize(android.text.TextUtils.TruncateAt.END)
+                .build()
+        }
+
+        val headerH = 38f + titleLayout.height +
+            (if (subtitle.isNotEmpty()) 44f else 12f) +
+            (if (flavorLayout != null) flavorLayout.height + 14f else 0f)
         val kpiH = 142f
         val chartCardH = 472f
         val noteCardH = if (showNoteCard) {
@@ -157,6 +175,7 @@ internal object ShotShareCardRenderer {
         titleLayout.draw(canvas)
         canvas.restore()
 
+        var headerCursorY = y + 38f + titleLayout.height
         if (subtitle.isNotEmpty()) {
             val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = palette.muted
@@ -165,9 +184,18 @@ internal object ShotShareCardRenderer {
             canvas.drawText(
                 ShareCardCanvasKit.ellipsize(subtitle, subPaint, innerW),
                 PAD_X,
-                y + 38f + titleLayout.height + 34f,
+                headerCursorY + 34f,
                 subPaint,
             )
+            headerCursorY += 44f
+        } else {
+            headerCursorY += 12f
+        }
+        if (flavorLayout != null) {
+            canvas.save()
+            canvas.translate(PAD_X, headerCursorY + 10f)
+            flavorLayout.draw(canvas)
+            canvas.restore()
         }
         y += headerH + CARD_GAP
 
@@ -278,6 +306,11 @@ internal object ShotShareCardRenderer {
             append('\n').append(metrics.joinToString(" · "))
         }
 
+        if (options.showBeanFlavor) {
+            model.beanFlavor?.takeIf(String::isNotBlank)?.let { flavor ->
+                append('\n').append(context.getString(R.string.beans_date_value, context.getString(R.string.beans_flavor), flavor))
+            }
+        }
         if (options.showNotes) {
             model.tastingNote?.takeIf(String::isNotBlank)?.let {
                 append('\n').append(it)

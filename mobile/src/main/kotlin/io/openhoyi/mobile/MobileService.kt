@@ -3763,7 +3763,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     )
                     mock.startSequencePour(now, runs.first().parameters, firstPour = true)
                 } else {
-                    mock.start(now, slot)
+                    mock.start(now, slot, profile.parameters)
                 }
             }
             else if (!mockExtractionScenario.start(scenarioOwner, profile.parameters,

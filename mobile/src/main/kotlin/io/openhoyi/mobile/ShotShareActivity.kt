@@ -35,6 +35,7 @@ class ShotShareActivity : ThemedActivity() {
         private const val REQUEST_EXPORT_CSV = 92
         private const val PREFS_NAME = "shot_share_workbench"
         private const val KEY_STYLE = "style"
+        private const val KEY_SHOW_BEAN_FLAVOR = "show_bean_flavor"
         private const val KEY_SHOW_NOTES = "show_notes"
         private const val KEY_SHOW_SIGNATURE = "show_signature"
         private const val KEY_INCLUDE_RECIPE_QR = "include_recipe_qr"
@@ -60,6 +61,7 @@ class ShotShareActivity : ThemedActivity() {
     private var shotEntry: ShotHistory.Entry? = null
     private var curveTitle: String = ""
     private var notes: BrewJournal.Notes? = null
+    private var beanFlavor: String? = null
     private var recipeHeadline: String? = null
     private var recipeAdvice: String? = null
     private var statusBadge: String? = null
@@ -68,6 +70,7 @@ class ShotShareActivity : ThemedActivity() {
     private var currentModel: ShotPrintModel? = null
 
     private var visualMode: VisualMode = VisualMode.PORCELAIN
+    private var showBeanFlavor: Boolean = true
     private var showNotes: Boolean = true
     private var showSignature: Boolean = true
     private var includeRecipeQr: Boolean = true
@@ -85,6 +88,7 @@ class ShotShareActivity : ThemedActivity() {
     private lateinit var porcelainOpt: LinearLayout
     private lateinit var obsidianOpt: LinearLayout
     private lateinit var thermalOpt: LinearLayout
+    private lateinit var flavorChip: LinearLayout
     private lateinit var notesChip: LinearLayout
     private lateinit var signatureChip: LinearLayout
     private var recipeQrChip: LinearLayout? = null
@@ -115,6 +119,8 @@ class ShotShareActivity : ThemedActivity() {
 
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         visualMode = VisualMode.fromKey(savedInstanceState?.getString("visualMode") ?: prefs.getString(KEY_STYLE, null))
+        showBeanFlavor = savedInstanceState?.getBoolean("showBeanFlavor", prefs.getBoolean(KEY_SHOW_BEAN_FLAVOR, true))
+            ?: prefs.getBoolean(KEY_SHOW_BEAN_FLAVOR, true)
         showNotes = savedInstanceState?.getBoolean("showNotes", prefs.getBoolean(KEY_SHOW_NOTES, true))
             ?: prefs.getBoolean(KEY_SHOW_NOTES, true)
         showSignature = savedInstanceState?.getBoolean("showSignature", prefs.getBoolean(KEY_SHOW_SIGNATURE, true))
@@ -145,6 +151,7 @@ class ShotShareActivity : ThemedActivity() {
 
         shotEntry = entry
         notes = permanent?.notes
+        beanFlavor = app.beanFlavorFor(notes?.beanId)
         curveTitle = historyShotTitle(this, app, entry)
         recipeShareUrl = resolveRecipeShareUrl(app, entry.curveId)
         val libraryItem = if (ShotHistory.isPassiveCurveId(entry.curveId)) null
@@ -247,6 +254,14 @@ class ShotShareActivity : ThemedActivity() {
         // 2. Content toggles
         style.add(controls, style.text(getString(R.string.share_workbench_section_content), TaskProductVisualStyle.auxiliary, secondary = true), top = 14)
         val contentChips = ShareChipFlowLayout(this, style.dp(8), style.dp(8))
+        flavorChip = ShareWorkbenchControls.toggleChip(
+            this, style, getString(R.string.shot_share_chip_flavor), tagName = "product/shot-share/chip-flavor",
+        ) {
+            showBeanFlavor = !showBeanFlavor
+            persistPreferences()
+            syncControls()
+            rebuildModelAndRender()
+        }
         notesChip = ShareWorkbenchControls.toggleChip(
             this, style, getString(R.string.shot_share_chip_review), tagName = "product/shot-share/chip-review",
         ) {
@@ -263,6 +278,7 @@ class ShotShareActivity : ThemedActivity() {
             syncControls()
             rebuildModelAndRender()
         }
+        contentChips.addView(flavorChip)
         contentChips.addView(notesChip)
         contentChips.addView(signatureChip)
 
@@ -398,6 +414,7 @@ class ShotShareActivity : ThemedActivity() {
 
     private fun currentCardOptions(): ShotShareCardOptions = ShotShareCardOptions(
         theme = if (visualMode == VisualMode.OBSIDIAN) ShareCardTheme.OBSIDIAN else ShareCardTheme.PORCELAIN,
+        showBeanFlavor = showBeanFlavor,
         showNotes = showNotes,
         showSignature = showSignature,
         includeRecipeQr = includeRecipeQr && !recipeShareUrl.isNullOrBlank(),
@@ -406,6 +423,22 @@ class ShotShareActivity : ThemedActivity() {
         showScaleFlow = showScaleFlow,
         showTemperature = showTemperature,
     )
+
+    override fun onResume() {
+        super.onResume()
+        val entry = shotEntry ?: return
+        val app = application as MobileApplication
+        val latestNotes = app.journalResult.getOrNull()?.find(entry.id)?.notes
+        val latestFlavor = app.beanFlavorFor((latestNotes ?: notes)?.beanId)
+        val latestPrintOptions = printPrefs.current()
+        if (latestNotes != notes || latestFlavor != beanFlavor || latestPrintOptions != printOptions) {
+            notes = latestNotes ?: notes
+            beanFlavor = latestFlavor
+            printOptions = latestPrintOptions
+            syncControls()
+            rebuildModelAndRender()
+        }
+    }
 
     private fun selectVisualMode(next: VisualMode) {
         if (visualMode == next) return
@@ -418,6 +451,7 @@ class ShotShareActivity : ThemedActivity() {
     private fun persistPreferences() {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
             .putString(KEY_STYLE, visualMode.key)
+            .putBoolean(KEY_SHOW_BEAN_FLAVOR, showBeanFlavor)
             .putBoolean(KEY_SHOW_NOTES, showNotes)
             .putBoolean(KEY_SHOW_SIGNATURE, showSignature)
             .putBoolean(KEY_INCLUDE_RECIPE_QR, includeRecipeQr)
@@ -429,6 +463,7 @@ class ShotShareActivity : ThemedActivity() {
         ShareWorkbenchControls.bindStyleSelected(obsidianOpt, style, visualMode == VisualMode.OBSIDIAN)
         ShareWorkbenchControls.bindStyleSelected(thermalOpt, style, visualMode == VisualMode.THERMAL)
 
+        ShareWorkbenchControls.bindChipSelected(flavorChip, style, showBeanFlavor)
         ShareWorkbenchControls.bindChipSelected(notesChip, style, showNotes)
         ShareWorkbenchControls.bindChipSelected(signatureChip, style, showSignature)
         recipeQrChip?.let { chip ->
@@ -463,6 +498,7 @@ class ShotShareActivity : ThemedActivity() {
     private fun rebuildModelAndRender() {
         val entry = shotEntry ?: return
         val effectivePrintOptions = printOptions.copy(
+            includeBeanFlavor = showBeanFlavor,
             includeNotes = showNotes,
             shopSignature = if (showSignature) printOptions.shopSignature else "",
         )
@@ -475,6 +511,7 @@ class ShotShareActivity : ThemedActivity() {
             recipeAdvice = recipeAdvice,
             statusBadge = statusBadge,
             options = effectivePrintOptions,
+            beanFlavor = beanFlavor,
         )
         renderPreviewAsync()
     }
@@ -683,6 +720,7 @@ class ShotShareActivity : ThemedActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("visualMode", visualMode.key)
+        outState.putBoolean("showBeanFlavor", showBeanFlavor)
         outState.putBoolean("showNotes", showNotes)
         outState.putBoolean("showSignature", showSignature)
         outState.putBoolean("includeRecipeQr", includeRecipeQr)

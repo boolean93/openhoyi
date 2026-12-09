@@ -43,6 +43,7 @@ class ShotPrintActivity : ThemedActivity() {
     private var shotEntry: ShotHistory.Entry? = null
     private var curveTitle: String = ""
     private var notes: BrewJournal.Notes? = null
+    private var beanFlavor: String? = null
     private var recipeHeadline: String? = null
     private var recipeAdvice: String? = null
     private var statusBadge: String? = null
@@ -56,6 +57,8 @@ class ShotPrintActivity : ThemedActivity() {
     private var specBadgeView: TextView? = null
     private var sampleHintView: TextView? = null
     private var signatureValueView: TextView? = null
+    private var compactPriorityRow: LinearLayout? = null
+    private var compactPriorityValueView: TextView? = null
     private var printerValueView: TextView? = null
     private var feedbackStatusView: TextView? = null
     private var btPrintButton: Button? = null
@@ -98,6 +101,7 @@ class ShotPrintActivity : ThemedActivity() {
         }
         shotEntry = entry
         notes = permanent?.notes
+        beanFlavor = app.beanFlavorFor(notes?.beanId)
         curveTitle = historyShotTitle(this, app, entry)
         val libraryItem = if (ShotHistory.isPassiveCurveId(entry.curveId)) null else runCatching { app.curves.find(entry.curveId) }.getOrNull()
         if (libraryItem != null) {
@@ -126,6 +130,19 @@ class ShotPrintActivity : ThemedActivity() {
                 }
             }
         }, "shot-print-reader").start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val entry = shotEntry ?: return
+        val app = application as MobileApplication
+        val latestNotes = app.journalResult.getOrNull()?.find(entry.id)?.notes
+        val latestFlavor = app.beanFlavorFor((latestNotes ?: notes)?.beanId)
+        if (latestNotes != notes || latestFlavor != beanFlavor) {
+            notes = latestNotes ?: notes
+            beanFlavor = latestFlavor
+            refreshModel()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -343,10 +360,45 @@ class ShotPrintActivity : ThemedActivity() {
         addSwitchRow(
             parent = formatCard,
             style = style,
+            label = getString(R.string.shot_print_include_bean_flavor),
+            tag = "product/shot-print/toggle-bean-flavor",
+            initial = options.includeBeanFlavor,
+        ) { checked -> updateOptions(options.copy(includeBeanFlavor = checked)) }
+
+        addSwitchRow(
+            parent = formatCard,
+            style = style,
             label = getString(R.string.shot_print_include_notes),
             tag = "product/shot-print/toggle-notes",
             initial = options.includeNotes,
         ) { checked -> updateOptions(options.copy(includeNotes = checked)) }
+
+        addSwitchRow(
+            parent = formatCard,
+            style = style,
+            label = getString(R.string.shot_print_include_recipe),
+            tag = "product/shot-print/toggle-recipe",
+            initial = options.includeRecipeInfo,
+        ) { checked -> updateOptions(options.copy(includeRecipeInfo = checked)) }
+
+        val priorityVal = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-print/compact-priority-value").apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.END
+        }
+        compactPriorityValueView = priorityVal
+        val priorityRow = buildInteractiveValueRow(
+            style = style,
+            label = getString(R.string.shot_print_compact_priority),
+            valueView = priorityVal,
+            rowTag = "product/shot-print/compact-priority",
+        ) {
+            showCompactPriorityDialog()
+        }.apply {
+            visibility = View.GONE
+        }
+        compactPriorityRow = priorityRow
+        style.add(formatCard, priorityRow, 0)
 
         addSwitchRow(
             parent = formatCard,
@@ -433,9 +485,21 @@ class ShotPrintActivity : ThemedActivity() {
             recipeAdvice = recipeAdvice,
             statusBadge = statusBadge,
             options = options,
+            beanFlavor = beanFlavor,
         )
         receiptPreview?.paper = options.paper
         receiptPreview?.model = model
+        val availableCompactOptions = availableCompactPriorities(model)
+        val showCompactPriority = options.paper == ThermalPaperSpec.PAPER_58MM && availableCompactOptions.size >= 2
+        compactPriorityRow?.visibility = if (showCompactPriority) View.VISIBLE else View.GONE
+        if (showCompactPriority) {
+            val activePriority = options.compactPriority.takeIf { it in availableCompactOptions }
+                ?: availableCompactOptions.first()
+            compactPriorityValueView?.apply {
+                text = compactPriorityLabel(activePriority)
+                if (style != null) setTextColor(style.ink)
+            }
+        }
         specBadgeView?.text = getString(
             if (options.paper == ThermalPaperSpec.PAPER_58MM) R.string.shot_print_paper_58
             else R.string.shot_print_paper_80
@@ -465,6 +529,41 @@ class ShotPrintActivity : ThemedActivity() {
                 }
             }
         }
+    }
+
+    private fun availableCompactPriorities(model: ShotPrintModel): List<CompactTextPriority> = buildList {
+        if (!model.beanFlavor.isNullOrBlank()) add(CompactTextPriority.BEAN_FLAVOR)
+        if (!model.tastingNote.isNullOrBlank()) add(CompactTextPriority.TASTING_NOTE)
+        if (!model.recipeAdvice.isNullOrBlank() || !model.recipeHeadline.isNullOrBlank()) {
+            add(CompactTextPriority.RECIPE_INFO)
+        }
+    }
+
+    private fun compactPriorityLabel(priority: CompactTextPriority): String = getString(
+        when (priority) {
+            CompactTextPriority.BEAN_FLAVOR -> R.string.shot_print_priority_flavor
+            CompactTextPriority.TASTING_NOTE -> R.string.shot_print_priority_taste
+            CompactTextPriority.RECIPE_INFO -> R.string.shot_print_priority_recipe
+        },
+    )
+
+    private fun showCompactPriorityDialog() {
+        val model = receiptPreview?.model ?: return
+        val choices = availableCompactPriorities(model)
+        if (choices.size < 2) return
+        val labels = choices.map(::compactPriorityLabel).toTypedArray()
+        val selected = choices.indexOf(options.compactPriority).coerceAtLeast(0)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.shot_print_compact_priority)
+            .setSingleChoiceItems(labels, selected) { dlg, which ->
+                choices.getOrNull(which)?.let { picked ->
+                    updateOptions(options.copy(compactPriority = picked))
+                }
+                dlg.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        AppDialog.show(dialog)
     }
 
     private fun showSignatureDialog(style: TaskProductVisualStyle) {

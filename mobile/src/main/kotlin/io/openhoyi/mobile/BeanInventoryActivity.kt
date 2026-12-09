@@ -187,6 +187,37 @@ class BeanInventoryActivity : ThemedActivity() {
                 }
             }
             productStyle.add(metadata, name)
+            val app = application as MobileApplication
+            val flavorText = app.beanFlavorFor(item.batch.bean.id)
+            val flavorRow = productStyle.row("product/inventory/flavor").apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = productStyle.dp(48)
+                isClickable = true
+                isFocusable = true
+                productStyle.clickable(this)
+                setPadding(productStyle.dp(2), productStyle.dp(4), productStyle.dp(2), productStyle.dp(4))
+                contentDescription = getString(R.string.beans_flavor) + "：" + (flavorText ?: getString(R.string.beans_flavor_empty))
+                setOnClickListener {
+                    showBeanFlavorEditorDialog(item.batch.bean.id, item.batch.bean.name) { render() }
+                }
+            }
+            val flavorTextCol = productStyle.column("product/inventory/flavor-text")
+            productStyle.add(flavorTextCol, productStyle.text(getString(R.string.beans_flavor),
+                TaskProductVisualStyle.auxiliary, "product/inventory/flavor/label", true))
+            productStyle.add(flavorTextCol, productStyle.text(
+                flavorText ?: getString(R.string.beans_flavor_empty),
+                TaskProductVisualStyle.body,
+                "product/inventory/flavor/value",
+                secondary = flavorText == null,
+            ).apply {
+                maxLines = 3
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, 2)
+            flavorRow.addView(flavorTextCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = productStyle.dp(8) })
+            flavorRow.addView(HomeVisualIcon(this, "edit", productStyle.muted).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(productStyle.dp(18), productStyle.dp(18)))
+            productStyle.add(metadata, flavorRow, 4)
             val balance = productStyle.row("product/inventory/balance-summary").apply { gravity = Gravity.CENTER_VERTICAL }
             val quantity = productStyle.quantity(BeanQuantity.formatGrams(item.balanceMg), "g", TaskProductVisualStyle.largeValue,
                 "product/inventory/balance").apply {
@@ -298,9 +329,15 @@ class BeanInventoryActivity : ThemedActivity() {
                     productStyle.shape(if (id == selectedBatchId) productStyle.selected else android.graphics.Color.TRANSPARENT), null)
             }
         }
+        val app = application as MobileApplication
         batches.forEach { item ->
-            val description = item.batch.bean.name + "\n" + getString(R.string.beans_balance, BeanQuantity.formatGrams(item.balanceMg)) +
-                " · " + getString(R.string.beans_batch_id, beanBatchNumber(inventory, item.batch.id))
+            val beanFlavor = app.beanFlavorFor(item.batch.bean.id)
+            val description = listOfNotNull(
+                item.batch.bean.name,
+                beanFlavor,
+                getString(R.string.beans_balance, BeanQuantity.formatGrams(item.balanceMg)) +
+                    " · " + getString(R.string.beans_batch_id, beanBatchNumber(inventory, item.batch.id)),
+            ).joinToString("\n")
             val row = productStyle.row("inventory-batch-${item.batch.id}").apply {
                 gravity = Gravity.CENTER_VERTICAL
                 productStyle.clickable(this)
@@ -319,6 +356,12 @@ class BeanInventoryActivity : ThemedActivity() {
             productStyle.add(identity, productStyle.text(item.batch.bean.name, TaskProductVisualStyle.body, "$semantic/name"))
             productStyle.add(identity, productStyle.text(getString(R.string.beans_batch_id, beanBatchNumber(inventory, item.batch.id)),
                 TaskProductVisualStyle.auxiliary, "$semantic/batch", true))
+            if (beanFlavor != null) {
+                productStyle.add(identity, productStyle.text(beanFlavor, TaskProductVisualStyle.auxiliary, "$semantic/flavor", true).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, 2)
+            }
             row.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(productStyle.text(BeanQuantity.formatGrams(item.balanceMg) + " g", TaskProductVisualStyle.body, "$semantic/balance"),
                 LinearLayout.LayoutParams(-2, -2).apply { marginStart = productStyle.dp(16) })

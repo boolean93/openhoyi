@@ -175,11 +175,30 @@ class BrewReviewActivity : ThemedActivity() {
             contentDescription = getString(R.string.journal_bean)
             card.addView(this)
         }
+        val flavorSummary = style.visual.text("", TaskProductVisualStyle.auxiliary, "product/review/bean-flavor", secondary = true).apply {
+            visibility = View.GONE
+            setPadding(0, style.dp(6), 0, 0)
+            card.addView(this, LinearLayout.LayoutParams(-1, -2))
+        }
+        fun renderSelectedBeanFlavor() {
+            val flavor = app.beanFlavorFor(selectedBeanId)
+            if (flavor.isNullOrBlank()) {
+                flavorSummary.text = ""
+                flavorSummary.visibility = View.GONE
+            } else {
+                flavorSummary.text = getString(R.string.beans_date_value, getString(R.string.beans_flavor), flavor)
+                flavorSummary.visibility = View.VISIBLE
+            }
+        }
         select.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { selectedBeanId = beans.getOrNull(position - 1)?.id }
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                selectedBeanId = beans.getOrNull(position - 1)?.id
+                renderSelectedBeanFlavor()
+            }
         }
         select.setSelection(beans.indexOfFirst { it.id == selectedBeanId }.let { if (it < 0) 0 else it + 1 })
+        renderSelectedBeanFlavor()
         fun field(key: String, label: Int, initial: String, numeric: Boolean = false) = beanInput(sections.panels[when (key) { "grind" -> 1; "expectation" -> 2; "taste" -> 3; "next" -> 4; else -> 0 }].apply { tag = "bean-full-field" }, label, numeric, emphasizeLabel=true).also {
             fields[key] = it
             style.input(it, "review", key)
@@ -281,6 +300,9 @@ internal fun ThemedActivity.journalSummary(parent: LinearLayout, shot: BrewJourn
 }
 internal fun ThemedActivity.journalNotes(parent: LinearLayout, notes: BrewJournal.Notes) {
     journalField(parent, R.string.journal_bean, notes.beanName)
+    (application as MobileApplication).beanFlavorFor(notes.beanId)?.let { flavor ->
+        journalField(parent, R.string.beans_flavor, flavor)
+    }
     journalField(parent, R.string.journal_dose, notes.doseMg?.let { getString(R.string.journal_grams, BeanQuantity.formatGrams(it)) })
     journalField(parent, R.string.journal_grind, notes.grind)
     journalField(parent, R.string.journal_expectation, notes.curveExpectation)
