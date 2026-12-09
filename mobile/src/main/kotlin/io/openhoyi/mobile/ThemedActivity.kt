@@ -8,6 +8,7 @@ import androidx.fragment.app.FragmentActivity
 abstract class ThemedActivity : FragmentActivity() {
     internal var redirectedRoot = false
     private lateinit var appliedAppearance: AppAppearance
+    private var rawActivityBaseContext: Context? = null
     internal open val extractionPageHost: ExtractionPageHost? get() = null
     private val standaloneManualGate get() = (application as MobileApplication).manualShotPresentation
     private var topManualWindow = android.os.Build.VERSION.SDK_INT < 29
@@ -61,12 +62,22 @@ abstract class ThemedActivity : FragmentActivity() {
     }
 
     override fun attachBaseContext(newBase: Context) {
+        rawActivityBaseContext = newBase
         val app = newBase.applicationContext as MobileApplication
         appliedAppearance = app.appearancePreferences.current
         val configured = AppLanguageContext.wrap(newBase, app.languagePreferences.current,
             appliedAppearance.dark, app.fontSizePreferences.current)
         super.attachBaseContext(AppAppearanceContext(configured, appliedAppearance))
     }
+
+    override fun getSystemService(name: String): Any? =
+        if (name == Context.PRINT_SERVICE) {
+            // PrintManager.print() requires a Context whose outer context is the Activity itself,
+            // not the ConfigurationContext wrapper created in attachBaseContext().
+            rawActivityBaseContext?.getSystemService(name) ?: super.getSystemService(name)
+        } else {
+            super.getSystemService(name)
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         theme.applyStyle(appliedAppearance.palette.nativeOverlay, true)

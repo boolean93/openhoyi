@@ -146,8 +146,8 @@ internal object ShotPrintTransport {
         activity: Activity,
         model: ShotPrintModel,
         paper: ThermalPaperSpec,
-    ): Boolean {
-        val printManager = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return false
+    ): Boolean = runCatching {
+        val printManager = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return@runCatching false
         val jobName = "OpenHOYI-${model.dateLine}-${model.shotId.take(8)}"
         val attributes = PrintAttributes.Builder()
             .setMediaSize(PrintAttributes.MediaSize.ISO_A6.asLandscape())
@@ -155,8 +155,8 @@ internal object ShotPrintTransport {
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
             .build()
         printManager.print(jobName, ReceiptPrintDocumentAdapter(activity, model, paper, jobName), attributes)
-        return true
-    }
+        true
+    }.getOrDefault(false)
 
     fun saveReceiptPngToMediaStore(
         context: Context,
