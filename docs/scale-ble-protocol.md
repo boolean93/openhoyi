@@ -17,7 +17,7 @@
 | `felicita-ascii-read-only` | 同上（已存旧选择） | 同上 | 禁写 | 同上 | [文档] |
 | `timemore-dot` | `DOT` / `TES017` 或 `FFF0` + `0xFFFF[01|02, 01]` | `0000fff0-…` | `0000fff2-…` | `0000fff1-…` | [文档] |
 | `timemore-basic-link` | `BASIC 3 LINK` / `TES016` 或 `FFF0` + `0xFFFF[01|02, 02]` | 同上 | 同上 | 同上 | [文档] |
-| `timemore-esp` | `TIMEMORE ESP` / `TES015` / `ESPRO` 或 `FFF0` + `0xFFFF[01|02, 03]` | 同上 | 同上 | 同上 | [文档] |
+| `timemore-esp` | `BM-ESP` / `TIMEMORE ESP` / `TES015` / `ESPRO` 或 `FFF0` + `0xFFFF[01|02, 03]` | 同上 | 同上 | 同上 | [文档]（广播/配对/GATT/重量/电量/去皮已实测，到重停液待实测） |
 | `timemore-legacy-read-only` | `TIMEMORE SCALE` | `0000181d-…` | 禁写 | `00002a9d-…` | [未验证] |
 | `acaia-a-legacy` | `PROCHBT` / `ACAIA` | `00001820-…` | `00002a80-…` | `00002a80-…` | [文档] |
 | `acaia-ap-legacy` | `PEARL` / `LUNAR` / `PYXIS` | `49535343-fe7d-…` | `49535343-8841-…` | `49535343-1e4d-…` | [文档] |
@@ -38,7 +38,8 @@ UUID 省略部分为 `-0000-1000-8000-00805f9b34fb`。
 | ULTRA | ✓ | ✓ | ✓ | ✓ | — | — |
 | Felicita（可写） | ✓ | ✓ | — | — | ✓（协议支持） | — |
 | DiFluid EE/DD | ✓ | ✓ | — | — | ✓（协议支持） | — |
-| TIMEMORE DOT / Basic3 / ESP | ✓ | ✓ | ✓ | ✓ | — | — |
+| TIMEMORE DOT / Basic3 | ✓ | ✓ | ✓ | ✓ | — | — |
+| TIMEMORE ESP（TES015） | ✓ | ✓ | ✓ | ✓ | ✓（协议支持） | — |
 | Acaia A | ✓ | ✓ | — | — | — | — |
 | Acaia AP | ✓ | — | — | — | — | — |
 | 只读三类 | ✓ | — | — | — | — | — |
@@ -95,11 +96,10 @@ xor = byte0..byte4 的异或
 - **Felicita**（`FFE0/FFE1`，订阅后不写）：18 字节 ASCII，`b0=1 b1=2`，`b2` 符号，
   `b3..b8` 六位 ASCII 数字，`b9..b10` 为 `" g"` 或 `"oz"`，`b16..b17 = 0D 0A`。
   只接受克；盎司帧直接丢弃。去皮仅单字节 `0x54`。
-- **TIMEMORE DOT / Basic3 / ESP（TES015）**（`FFF0/FFF1/FFF2`）：流式分帧，**必须 write-without-response**。
-  初始化：`setGrams`(0 ms)、`readUnit`(200 ms)。**单位 ACK 不等于单位已确认**，
-  必须收到本连接内单位=克的响应后才采信重量。去皮要等命令 `0x0D` 的 ACK，
-  且 ACK 前面的那帧重量不能用来确认；其中 `timemore-esp` 依据官方客户端 2.7.1 发送 2 字节全零载荷（`A5 5A 03 0D 00 02 00 00 <crc>`），
-  ESPRO 独有的模式阶段 `0x08`、穿透计时 `0x09`、型号回读 `0x13`（`TES015`）与亮度 `0x25` 按未知帧安全忽略。不发模式 08、复位、配对。
+- **TIMEMORE DOT / Basic3 / ESP（TES015）**（`FFF0/FFF1/FFF2`）：流式分帧，**必须 write-without-response**，订阅 `FFF1` 时需要系统 BLE 配对（订阅超时放宽至 35 s）。
+  - DOT / Basic3 初始化：`setGrams`(0 ms)、`readUnit`(200 ms)。**单位 ACK 不等于单位已确认**，必须收到本连接内单位=克的响应后才采信重量。
+  - **ESP（`timemore-esp`，广播名 `BM-ESP`）**：实机抓包与官方 2.7.1 均证实该型号不响应 `0x06` 单位指令，配对订阅后即持续上报有效 CRC 的 9 字节 `0x01` 重量帧（如 `A55A01010009FFFFFFEF00000000009343`）；初始化按官方 2.7.1 在订阅 500 ms 后查询 `0x05` 电量，默认按克采信，但若收到非克或畸形 `0x06` 仍立即撤销可信状态。
+  - 去皮要等命令 `0x0D` 的 ACK，且 ACK 前面的那帧重量不能用来确认；其中 `timemore-esp` 依据官方客户端 2.7.1 发送 2 字节全零载荷（`A5 5A 03 0D 00 02 00 00 <crc>`），ESPRO 独有的模式阶段 `0x08`、穿透计时 `0x09`、型号回读 `0x13`（`TES015`）与亮度 `0x25` 按未知帧安全忽略。不发模式 08、复位、配对。
 - **Acaia A**：`1820/2A80` 同特征读写，初始化 identify→subscribe→heartbeat，之后每 4500 ms 心跳。
   流式 `EF DD` 帧；`status=08` 且 `unit=2` 才允许克。有去皮。
 - **Acaia AP**：`49535343` 服务，初始化 2500 ms identify → 5000 ms heartbeat → 5500 ms subscribe。**无去皮**。

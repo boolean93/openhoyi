@@ -47,7 +47,7 @@ object ScaleAdvertisementClassifier {
                 Regex("(?:timemore )?(?:dot|tes017)(?: [a-z0-9]+)?").matches(normalized)->TimemoreDotScaleProtocolAdapter.id
                 Regex("(?:timemore )?(?:basic ?3 link|tes016)(?: [a-z0-9]+)?").matches(normalized)->TimemoreBasicLinkScaleProtocolAdapter.id
                 Regex("(?:timemore )?(?:black ?mirror )?(?:espro|tes015)(?: [a-z0-9]+)?").matches(normalized)->TimemoreEspScaleProtocolAdapter.id
-                Regex("(?:timemore (?:black ?mirror )?|black ?mirror )esp(?: [a-z0-9]+)?").matches(normalized)->TimemoreEspScaleProtocolAdapter.id
+                Regex("(?:timemore (?:black ?mirror |bm )?|black ?mirror |bm )esp(?: [a-z0-9]+)?").matches(normalized)->TimemoreEspScaleProtocolAdapter.id
                 normalized=="timemore scale"->TimemoreLegacyReadOnlyScaleProtocolAdapter.id
                 else->null
             }
@@ -66,7 +66,8 @@ object ScaleAdvertisementClassifier {
         val timemoreHint=hasFff0 || matchedProtocolId?.startsWith("timemore-")==true ||
             listOfNotNull(deviceName,localName).any { n ->
                 n.contains("timemore",true) || n.contains("tes015",true) || n.contains("tes016",true) ||
-                    n.contains("tes017",true) || n.contains("espro",true) || n.contains("black mirror",true)
+                    n.contains("tes017",true) || n.contains("espro",true) || n.contains("black mirror",true) ||
+                    n.contains("bm-esp",true) || n.contains("bm esp",true)
             }
         if(!timemoreHint)return null
         val mfgHex=timemoreManufacturerData?.take(16)?.joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xFF) }

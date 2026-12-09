@@ -53,6 +53,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                     scaleAdapter.initializationCommands.zipWithNext().all {(a,b)->b.delayMs>a.delayMs}) { "Invalid scale initialization timing" }
                 require(scaleAdapter.heartbeat?.intervalMs?.let {it in 1000..30_000} != false) { "Invalid scale heartbeat interval" }
             }
+            require(scaleAdapter.subscribeTimeoutMs in 5000..45_000) { "Invalid scale subscribe timeout" }
         }
     }
     val scaleCapabilities:ScaleCapabilities get()=scaleAdapter.capabilities
@@ -404,7 +405,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                 if((!subscriptionOnly && write==null)||notify==null){fail("required GATT characteristics missing or ambiguous");return@step}
                 withResponse=if(strictTimemore)false else write?.write ?: true
                 if(!initializationState(expected,DeviceState.SUBSCRIBING))return@step
-                step(expected,GattOperation.Subscribe(notifyEndpoint,!notify.notify),5000){
+                val subscribeTimeout=if(role==DeviceRole.COFFEE)5000L else scaleAdapter.subscribeTimeoutMs
+                step(expected,GattOperation.Subscribe(notifyEndpoint,!notify.notify),subscribeTimeout){
                     if(subscriptionOnly || (role==DeviceRole.BOOKOO && scaleAdapter.initializationCommands.isEmpty())) {
                         scaleInitialized(expected)
                         return@step
@@ -557,7 +559,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                     if(!ownsInitialization(generation) || lastScalePacketCapturedAt!=capturedAtMs)return
                     if(state==DeviceState.READY)scaleObservation(decoded.value)
                 }
-                else -> diagnostic("scale decode: ${decoded::class.simpleName}")
+                is DecodeResult.Unknown -> diagnostic("scale decode: Unknown")
+                is DecodeResult.Invalid -> diagnostic("scale decode: Invalid (${decoded.reason})")
             }
             return
         }
@@ -604,7 +607,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                 } else if(state==DeviceState.READY && !recordLiveReadback(frame,capturedAtMs))return
                 processCoffeeFrame(generation,frame,capturedAtMs)
             }
-            else -> diagnostic("coffee decode: ${decoded::class.simpleName}")
+            is DecodeResult.Unknown -> diagnostic("coffee decode: Unknown")
+            is DecodeResult.Invalid -> diagnostic("coffee decode: Invalid (${decoded.reason})")
         }
     }
     /** Shared live/replayed path; timestamps always describe reception, never replay. */
