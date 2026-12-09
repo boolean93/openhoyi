@@ -106,6 +106,10 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         set(value) { if (field != value) { field = value; updateDescription() } }
     var stageMarkersMs: List<Long> = emptyList()
         set(value) { if (field != value) { field = value; plot.invalidate() } }
+    var stageOverlay: LiveChartStageOverlay? = null
+        set(value) { if (field != value) { field = value; updatePlotEnabled(); plot.invalidate(); updateDescription() } }
+    var onRecipeOverlayClick: (() -> Unit)? = null
+        set(value) { if (field != value) { field = value; updatePlotEnabled() } }
     var compactRunningExplanation = false
         set(value) { if (field != value) { field = value; updateDescription() } }
     private var fullExplanation = ""
@@ -115,6 +119,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             referenceLabel?.takeIf { reference.isNotEmpty() },
             context.getString(R.string.legacy_detail_missing_heading).takeIf { hasGaps() },
             context.getString(R.string.live_pressure_pause_explanation).takeIf { data.pauseBaselineMs.isNotEmpty() },
+            stageOverlay?.honestyNote?.takeIf { it.isNotBlank() },
         ).joinToString("\n")
         return listOf(fullExplanation, explanation.text.toString(),
         context.getString(R.string.task_chart_independent, metricName(focusMetric), focusMetric.unit),
@@ -660,8 +665,12 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         }
         updateSelection()
         updateDescription()
-        plot.isEnabled = points.isNotEmpty()
+        updatePlotEnabled()
         plot.invalidate()
+    }
+
+    private fun updatePlotEnabled() {
+        plot.isEnabled = points.isNotEmpty() || (liveChart && stageOverlay != null && onRecipeOverlayClick != null)
     }
 
     private fun showStandaloneMetricInfo(metric: ChartMetric) {
@@ -1189,17 +1198,41 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     private inner class MetricPlot(context: Context) : View(context) {
         private val endpointLabels=LiveEndpointLabelLayer(context,::metricColor)
         private val plotBounds = RectF()
+        private var pendingRecipeTap = false
         init {
             isFocusable = true
-            if (allowSampleInspection) setOnClickListener { inspectSample() }
+            setOnClickListener {
+                if (pendingRecipeTap) {
+                    pendingRecipeTap = false
+                    onRecipeOverlayClick?.invoke()
+                } else if (allowSampleInspection) {
+                    inspectSample()
+                }
+            }
         }
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (allowSampleInspection && event.actionMasked == MotionEvent.ACTION_UP && plotBounds.contains(event.x, event.y) && points.isNotEmpty()) {
-                val fraction = ((event.x - plotBounds.left) / plotBounds.width()).coerceIn(0f, 1f)
-                val start = if (liveChart) renderTimeStart else data.timeStartMs
-                val end = if (liveChart) renderTimeEnd else data.timeEndMs
-                val time = start + (fraction.toDouble() * (end - start)).toLong()
-                inspectedTime = ChartInspection.nearestIndex(points, time)?.let { points[it].elapsedMs }
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                val recipeHit = productRenderer?.lastInteractiveRecipeRect?.let {
+                    !it.isEmpty && it.contains(event.x, event.y)
+                } == true
+                pendingRecipeTap = recipeHit && onRecipeOverlayClick != null
+            } else if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                pendingRecipeTap = false
+            } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                val recipeHit = productRenderer?.lastInteractiveRecipeRect?.let {
+                    !it.isEmpty && it.contains(event.x, event.y)
+                } == true
+                if (pendingRecipeTap && recipeHit && onRecipeOverlayClick != null) {
+                    return super.onTouchEvent(event)
+                }
+                pendingRecipeTap = false
+                if (allowSampleInspection && plotBounds.contains(event.x, event.y) && points.isNotEmpty()) {
+                    val fraction = ((event.x - plotBounds.left) / plotBounds.width()).coerceIn(0f, 1f)
+                    val start = if (liveChart) renderTimeStart else data.timeStartMs
+                    val end = if (liveChart) renderTimeEnd else data.timeEndMs
+                    val time = start + (fraction.toDouble() * (end - start)).toLong()
+                    inspectedTime = ChartInspection.nearestIndex(points, time)?.let { points[it].elapsedMs }
+                }
             }
             return super.onTouchEvent(event)
         }
@@ -1240,7 +1273,8 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                 else data
                 plotBounds.set(it.draw(canvas, width, height, rendered, focusMetric, selected, false, inspectedTime,
                     if (liveChart) revealThroughMs else null, if (liveChart) unavailableLiveMetrics else emptySet(),
-                    simpleLivePresentation = liveCompactChrome, stageMarkersMs = stageMarkersMs))
+                    simpleLivePresentation = liveCompactChrome, stageMarkersMs = stageMarkersMs,
+                    stageOverlay = if (liveChart) stageOverlay else null))
                 if (liveChart && liveCompactChrome &&
                     endpointLabels.draw(canvas, plotBounds, rendered, revealThroughMs, unavailableLiveMetrics, traceIdentity)) {
                     postInvalidateOnAnimation()

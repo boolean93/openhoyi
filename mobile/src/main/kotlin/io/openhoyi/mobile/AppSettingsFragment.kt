@@ -149,6 +149,7 @@ class AppSettingsFragment : Fragment() {
             "shortcuts" to root.section("shortcuts", getString(R.string.shortcut_start_settings_title)),
             "recipe-dock" to root.section("recipe-dock", getString(R.string.settings_category_extraction_dock)),
             "chart" to root.section("chart", getString(R.string.fixed_chart_section)),
+            "stage-overlay" to root.section("stage-overlay", getString(R.string.settings_live_stage_recipe_title)),
             "appearance" to root.section("appearance", getString(R.string.settings_appearance_language)),
             "feedback" to root.section("feedback", getString(R.string.settings_section_feedback)),
             "about" to root.section("about", getString(R.string.settings_section_about)),
@@ -283,6 +284,15 @@ class AppSettingsFragment : Fragment() {
         }.also { chartSection.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         root.brewingRow("chart", R.string.fixed_chart_axes, R.string.settings_category_axes_hint, chartToggle)
         style.add(chartSection, chartTime)
+        val stageRecipePreference = LiveStageRecipePreference(activity)
+        val stageRecipeToggle = HoyiSwitch(activity).apply {
+            isChecked = stageRecipePreference.enabled
+            tag = "product/settings/chart/stage-recipe-overlay"
+            visual.switch(this, 52)
+            setOnCheckedChangeListener { _, checked -> stageRecipePreference.enabled = checked }
+        }.also { sections.getValue("stage-overlay").addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        root.brewingRow("stage-overlay", R.string.settings_live_stage_recipe_title,
+            R.string.settings_live_stage_recipe_hint, stageRecipeToggle)
         val theme = sections.getValue("appearance")
         appearanceCard = AppThemePreferencesCard(activity, theme, visual, inlineSwatches = true) { activity.recreate() }
         addBackgroundSettingsRow(activity, theme, visual, inlinePresets = true)
