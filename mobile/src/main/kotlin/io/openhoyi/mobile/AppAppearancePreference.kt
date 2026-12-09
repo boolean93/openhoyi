@@ -2,18 +2,18 @@ package io.openhoyi.mobile
 
 /** Keep the original dark flag independent of palette and interface style, including on downgrade. */
 internal enum class AppInterfaceStyle(val key: String, @androidx.annotation.StringRes val label: Int) {
-    CLASSIC("classic", R.string.settings_interface_style_classic),
-    STUDIO("studio", R.string.settings_interface_style_studio);
+    STUDIO("studio", R.string.settings_interface_style_studio),
+    CLASSIC("classic", R.string.settings_interface_style_classic);
 
     companion object {
-        fun restore(key: String?) = entries.firstOrNull { it.key == key } ?: CLASSIC
+        fun restore(key: String?) = entries.firstOrNull { it.key == key } ?: STUDIO
     }
 }
 
 internal data class AppAppearance(
     val dark: Boolean = false,
     val palette: AppThemePalette = AppThemePalette.CLASSIC,
-    val interfaceStyle: AppInterfaceStyle = AppInterfaceStyle.CLASSIC,
+    val interfaceStyle: AppInterfaceStyle = AppInterfaceStyle.STUDIO,
 )
 
 internal class AppAppearancePreference(private val storage: Storage) {
@@ -30,11 +30,7 @@ internal class AppAppearancePreference(private val storage: Storage) {
 
     fun selectDark(dark: Boolean) = select { it.copy(dark = dark) }
     fun selectPalette(palette: AppThemePalette) = select { it.copy(palette = palette) }
-    fun selectInterfaceStyle(style: AppInterfaceStyle) = select {
-        if (style == AppInterfaceStyle.STUDIO && it.interfaceStyle != AppInterfaceStyle.STUDIO)
-            it.copy(interfaceStyle = style, dark = true)
-        else it.copy(interfaceStyle = style)
-    }
+    fun selectInterfaceStyle(style: AppInterfaceStyle) = select { it.copy(interfaceStyle = style) }
 
     @Synchronized private fun select(change: (AppAppearance) -> AppAppearance): Selection {
         val previous = current

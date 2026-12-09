@@ -202,6 +202,7 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
 
     private fun createStudioCollapsibleSection(title: String): LinearLayout {
         val header = LinearLayout(context).apply {
+            tag = "product/curve-library/recipe-plan-toggle"
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(48)

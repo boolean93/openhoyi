@@ -22,6 +22,11 @@ class AppAppearancePreferenceTest {
         assertEquals(AppThemePalette.CLASSIC, AppThemePalette.restore("unknown"))
         assertEquals(listOf("classic", "sea-salt", "coffee", "graphite"), AppThemePalette.entries.map { it.key })
         AppThemePalette.entries.forEach { assertEquals(it, AppThemePalette.restore(it.key)) }
+        assertEquals(AppInterfaceStyle.STUDIO, AppInterfaceStyle.restore(null))
+        assertEquals(AppInterfaceStyle.STUDIO, AppInterfaceStyle.restore("unknown"))
+        assertEquals(listOf("studio", "classic"), AppInterfaceStyle.entries.map { it.key })
+        AppInterfaceStyle.entries.forEach { assertEquals(it, AppInterfaceStyle.restore(it.key)) }
+        assertEquals(AppAppearance(false, AppThemePalette.CLASSIC, AppInterfaceStyle.STUDIO), AppAppearance())
     }
 
     @Test fun paletteAndDarkAreIndependentAndSurviveNewReader() {
@@ -42,20 +47,21 @@ class AppAppearancePreferenceTest {
         val preferences = AppAppearancePreference(storage)
         assertEquals(AppAppearancePreference.Selection.SAVE_FAILED, preferences.selectDark(false))
         assertEquals(AppAppearancePreference.Selection.SAVE_FAILED, preferences.selectPalette(AppThemePalette.SEA_SALT))
-        assertEquals(AppAppearancePreference.Selection.SAVE_FAILED, preferences.selectInterfaceStyle(AppInterfaceStyle.STUDIO))
+        assertEquals(AppAppearancePreference.Selection.SAVE_FAILED, preferences.selectInterfaceStyle(AppInterfaceStyle.CLASSIC))
         assertEquals(initial, preferences.current)
     }
 
-    @Test fun switchingToStudioAutoEnablesDarkWhileKeepingLightOverride() {
+    @Test fun switchingInterfaceStyleKeepsDarkModeIndependent() {
         val storage = Storage(AppAppearance(dark = false))
         val preferences = AppAppearancePreference(storage)
-        assertEquals(AppAppearancePreference.Selection.APPLIED, preferences.selectInterfaceStyle(AppInterfaceStyle.STUDIO))
-        assertEquals(AppAppearance(true, AppThemePalette.CLASSIC, AppInterfaceStyle.STUDIO), preferences.current)
-        assertEquals(AppAppearancePreference.Selection.APPLIED, preferences.selectDark(false))
-        assertEquals(AppAppearance(false, AppThemePalette.CLASSIC, AppInterfaceStyle.STUDIO), preferences.current)
         assertEquals(AppAppearancePreference.Selection.UNCHANGED, preferences.selectInterfaceStyle(AppInterfaceStyle.STUDIO))
         assertEquals(AppAppearancePreference.Selection.APPLIED, preferences.selectInterfaceStyle(AppInterfaceStyle.CLASSIC))
         assertEquals(AppAppearance(false, AppThemePalette.CLASSIC, AppInterfaceStyle.CLASSIC), preferences.current)
+        assertEquals(AppAppearancePreference.Selection.APPLIED, preferences.selectInterfaceStyle(AppInterfaceStyle.STUDIO))
+        assertEquals(AppAppearance(false, AppThemePalette.CLASSIC, AppInterfaceStyle.STUDIO), preferences.current)
+        assertEquals(AppAppearancePreference.Selection.APPLIED, preferences.selectDark(true))
+        assertEquals(AppAppearancePreference.Selection.APPLIED, preferences.selectInterfaceStyle(AppInterfaceStyle.CLASSIC))
+        assertEquals(AppAppearance(true, AppThemePalette.CLASSIC, AppInterfaceStyle.CLASSIC), preferences.current)
     }
 
     @Test fun studioCapsuleGeometryComputesConcentricIconAndDeltaCompensation() {

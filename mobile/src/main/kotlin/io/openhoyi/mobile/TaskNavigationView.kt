@@ -72,8 +72,8 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             paint.measureText(activity.getString(id))
         }
         val extraDp = if (compactStudioRail) {
-            val startDp = StudioCapsuleGeometry.iconPaddingDp(42f, 18f)
-            val endDp = StudioCapsuleGeometry.textPaddingDp(42f, 10f)
+            val startDp = StudioCapsuleGeometry.iconPaddingDp(48f, 18f)
+            val endDp = StudioCapsuleGeometry.textPaddingDp(48f, 10f)
             startDp + 18 + 6 + endDp + 12
         } else if (chrome.studio) {
             val startDp = StudioCapsuleGeometry.iconPaddingDp(50f, 22f)
@@ -120,14 +120,14 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             }
             val active = destinationProvider() == destination
             val tint = if (active) chrome.selectedInk else if (chrome.studio) chrome.muted else chrome.ink
-            val itemHeightDp = if (compactStudioRail) 42 else if (shellRail) if (shortRail) 48 else if (studioRail) 50 else 60 else if (styledRail) 64 else if (studioBottom) 46 else 48
+            val itemHeightDp = if (compactStudioRail) 48 else if (shellRail) if (shortRail) 48 else if (studioRail) 50 else 60 else if (styledRail) 64 else if (studioBottom) 48 else 48
             val glyphDp = if (compactStudioRail) 18 else if (studioRail) 22 else if (styledRail && (!shellRail || !shortRail)) 24 else 20
             val item = LinearLayout(activity).apply {
                 tag = "task-nav:${destination.name}"
                 orientation = if (mode == TaskNavigationMode.RAIL) HORIZONTAL else VERTICAL
                 gravity = Gravity.CENTER
                 minimumHeight = HoyiUi.dp(activity, itemHeightDp)
-                minimumWidth = HoyiUi.dp(activity, if (compactStudioRail) 42 else 48)
+                minimumWidth = HoyiUi.dp(activity, 48)
                 if (studioRail) {
                     StudioCapsuleGeometry.applyTo(
                         this,
@@ -181,7 +181,6 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                     studioRail && destination == TaskDestination.SCALE -> R.string.task_scale_studio_tab
                     else -> labelId
                 }); textSize = if (compactStudioRail) 14f else if (mode == TaskNavigationMode.RAIL) 16f else if (studioBottom) 11f else 14f; gravity = Gravity.CENTER
-                if (studioBottom) setSingleLine(true)
                 productVisualStyle?.apply(this, TaskProductVisualStyle.Type(
                     if (compactStudioRail) 14 else if (mode == TaskNavigationMode.RAIL) 16 else if (studioBottom) 11 else 14, 500,
                     if (compactStudioRail) 20 else if (mode == TaskNavigationMode.RAIL) 24 else if (studioBottom) 16 else 22))
