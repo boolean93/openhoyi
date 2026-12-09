@@ -803,14 +803,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     internal fun canDeferStartAcrossReadbackGap(profile: CurveProfile?, now: Long = elapsedNow()): Boolean {
         if (mock != null || profile == null || !isWithinSettingsReadbackIdleGap(now)) return false
-        val settings = snapshot.settings
-        if (settings != null && settings.flags and 0x04 != 0) {
-            val idle = snapshot.coffee as? IdleTelemetry ?: return false
-            val corrected = BrewPreparation.correctedTemperature(
-                idle.brewTemperatureHundredthsC, settings.brewCompensationTenthsC)
-            if (!BrewPreparation.isAtTarget(corrected, profile.temperatureC)) return false
-        }
-        return true
+        val settings = snapshot.settings ?: return false
+        if (!machineBrewSettingsAvailable) return false
+        if (brewPreparation.state !in setOf(BrewPreparation.State.IDLE, BrewPreparation.State.READY)) return false
+        val idle = snapshot.coffee as? IdleTelemetry ?: return false
+        val corrected = BrewPreparation.correctedTemperature(
+            idle.brewTemperatureHundredthsC, settings.brewCompensationTenthsC)
+        return io.openhoyi.session.PreheatGate.startBlock(
+            settings, corrected, profile.id, profile.temperatureC, brewPreparation) == null
     }
     private fun checkPendingIdleFreshStartTimeout(now: Long) {
         val pending = pendingIdleFreshStart ?: return
@@ -2139,6 +2139,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private var unknownScheduleTokenSeen: Long? = null
     private var unknownScheduleEnteredAt = 0L
     private var lastUnknownScheduleRecoveryAt: Long? = null
+    private var unknownTemperatureActive = false
+    private var unknownTemperatureEnteredAt = 0L
+    private var lastUnknownTemperatureRecoveryAt: Long? = null
     private fun autoRecoverUnknownReadbacks() {
         if (fixtureClock != null || mock != null || !running || !appVisibility.visible) return
         val now = elapsedNow()
@@ -2163,6 +2166,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val anchor = lastUnknownScheduleRecoveryAt?.let { maxOf(unknownScheduleEnteredAt, it) } ?: unknownScheduleEnteredAt
             if (now - anchor >= 15_000L) {
                 refreshUnknownSleepSchedule()
+                return
+            }
+        }
+        val tempNeedsRecovery = boilerTargetNeedsReadback()
+        if (tempNeedsRecovery != unknownTemperatureActive) {
+            unknownTemperatureActive = tempNeedsRecovery
+            unknownTemperatureEnteredAt = if (tempNeedsRecovery) now else 0L
+        }
+        if (tempNeedsRecovery && canRefreshBoilerTarget()) {
+            val anchor = lastUnknownTemperatureRecoveryAt?.let { maxOf(unknownTemperatureEnteredAt, it) } ?: unknownTemperatureEnteredAt
+            if (now - anchor >= 15_000L) {
+                refreshBoilerTargetBaseline()
             }
         }
     }
@@ -2214,7 +2229,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (!canRefreshBoilerTarget()) return false
         boilerTargetSteps.sessionChanged(identity)
         val serialBefore = settingsSampleSerial
+        val now = elapsedNow()
+        lastUnknownTemperatureRecoveryAt = now
         staleSettingsRefreshBusy = true
+        noteSettingsReadbackGap(now)
         current.refreshStaleSettings({ boilerTargetSession() == identity && settingsRefreshSafe() },
             forceFreshReadback = true) { result ->
             staleSettingsRefreshBusy = false
@@ -2282,6 +2300,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return applyMachineSetting(change)
     }
     private fun applyMachineSetting(change: MachineSettingChange): String? {
+        clearPendingIdleFreshStart()
         interruptUpdateInstallation()
         if (mock != null) {
             val result = mock.changeSetting(change)
@@ -3331,6 +3350,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC,
             settings.brewCompensationTenthsC)
     }
+    /** Display-only corrected brew temperature using the 10s Home/Extraction display staleness window. */
+    internal fun displayCorrectedBrewTemperature(now: Long = elapsedNow()): Int? {
+        val frame = LiveTelemetry.machineDisplay(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt, now)
+            as? IdleTelemetry ?: return null
+        val settings = snapshot.settings ?: return null
+        if (!machineBrewSettingsAvailable) return null
+        return BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC,
+            settings.brewCompensationTenthsC)
+    }
     /** One read-only reason for the grey start action in both extraction screens. No writes. */
     private fun customCurveFirmwareBlock(profile: CurveProfile?): String? {
         val sequence = profile?.let { controlledCurveLibrary().find(it.id)?.sequenceDocument }
@@ -3759,7 +3787,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val blocked = shotGate.startBlockMessage(profile, snapshot.coffeeState, snapshot.coffee, snapshot.coffeeAt, snapshot.scaleState,
             snapshot.scaleObservation, now, current.extraction.state, validated = validated)
         if (blocked != null) {
-            if (blocked == ResourceMessage(R.string.start_block_idle_not_fresh) &&
+            if (blocked.resourceId == R.string.start_block_idle_not_fresh &&
                 canDeferStartAcrossReadbackGap(profile, now) &&
                 shotGate.startBlockMessage(profile, snapshot.coffeeState, snapshot.coffee, now, snapshot.scaleState,
                     snapshot.scaleObservation, now, current.extraction.state, validated = validated) == null &&
