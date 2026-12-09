@@ -43,7 +43,7 @@ class ScaleAdvertisementClassifierTest {
             assertEquals(TimemoreDotScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId(name))
         for(name in listOf("TIMEMORE Basic3 Link","Basic 3 Link","TES016"))
             assertEquals(TimemoreBasicLinkScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId(name))
-        for(name in listOf("TIMEMORE ESP","TIMEMORE_ESP","Timemore-ESP-1234","Black Mirror ESP","TIMEMORE Black Mirror ESP","TES015","TIMEMORE TES015","ESPRO","TIMEMORE ESPRO"))
+        for(name in listOf("BM-ESP","TIMEMORE ESP","TIMEMORE_ESP","Timemore-ESP-1234","Black Mirror ESP","TIMEMORE Black Mirror ESP","TES015","TIMEMORE TES015","ESPRO","TIMEMORE ESPRO"))
             assertEquals(TimemoreEspScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId(name))
         assertEquals(TimemoreLegacyReadOnlyScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("timemore scale"))
         for(name in listOf("TIMEMORE","TIMEMORE Basic2","TIMEMORE Nano","TIMEMORE Mini","TIMEMORE Basic4","Black Mirror 2","FFF0","ESP","ESP32","ESP-WROOM"))
@@ -53,6 +53,8 @@ class ScaleAdvertisementClassifierTest {
         val fff0 = listOf(ScaleAdvertisementClassifier.TIMEMORE_SERVICE_UUID)
         assertEquals(TimemoreDotScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("Renamed Scale",fff0,byteArrayOf(2,1,1)))
         assertEquals(TimemoreBasicLinkScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("Renamed Scale",fff0,byteArrayOf(1,2)))
+        assertEquals(TimemoreEspScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("BM-ESP",fff0,byteArrayOf(2,3,3)))
+        assertEquals(TimemoreEspScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("BM-ESP",fff0,byteArrayOf(1,3,3)))
         assertEquals(TimemoreEspScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("Renamed Scale",fff0,byteArrayOf(2,3,1)))
         // Live renamed scale keeps its new local name over a stale cached name.
         assertEquals("Bar Scale",ScaleAdvertisementClassifier.discoveryName("TIMEMORE ESP","Bar Scale",fff0,byteArrayOf(2,3)))
@@ -76,6 +78,8 @@ class ScaleAdvertisementClassifierTest {
         assertNull(ScaleAdvertisementClassifier.timemoreScanDiagnostic("BOOKOO MINI","BOOKOO MINI",emptyList(),null,BookooScaleProtocolAdapter.id))
         val matched = ScaleAdvertisementClassifier.timemoreScanDiagnostic("TIMEMORE ESP","Bar\nScale",fff0,byteArrayOf(2,3,1),TimemoreEspScaleProtocolAdapter.id)
         assertEquals("proto=timemore-esp fff0=true mfg=020301 local=Bar Scale cached=TIMEMORE ESP", matched)
+        assertEquals("proto=timemore-esp fff0=false mfg=none local=BM-ESP cached=BM-ESP",
+            ScaleAdvertisementClassifier.timemoreScanDiagnostic("BM-ESP","BM-ESP",emptyList(),null,TimemoreEspScaleProtocolAdapter.id))
         val unmatched = ScaleAdvertisementClassifier.timemoreScanDiagnostic(null,"",fff0,byteArrayOf(2,9),null)
         assertEquals("proto=none fff0=true mfg=0209 local=<blank> cached=<null>", unmatched)
     }

@@ -28,8 +28,9 @@ class TimemoreSessionTest {
         var now=0L
         val driver=Driver()
         val samples=mutableListOf<ScaleObservation>()
+        val diagnostics=mutableListOf<String>()
         var observed:((ScaleObservation)->Unit)?=null
-        val session=DeviceSession(DeviceRole.BOOKOO,driver,{now},stateChanged=onState,scaleObservation={samples+=it;observed?.invoke(it)},scaleAdapter=adapter)
+        val session=DeviceSession(DeviceRole.BOOKOO,driver,{now},stateChanged=onState,diagnostic={diagnostics+=it},scaleObservation={samples+=it;observed?.invoke(it)},scaleAdapter=adapter)
         val endpoint get()=adapter.notifyEndpoint!!
         fun complete(result:OperationResult=OperationResult.Success()) {val(g,t,_)=driver.operations.last();session.onComplete(g,t,result)}
         fun start(wnr:Boolean=true,notify:Boolean=true) {
@@ -66,11 +67,12 @@ class TimemoreSessionTest {
         assertEquals(3,f.writes().size)
     }
     @Test fun allDocumentedModelsRequireReadbackAndExactGattProperties() {
-        for(adapter in listOf(TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter,TimemoreEspScaleProtocolAdapter)) {
+        for(adapter in listOf(TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter)) {
             val f=Fixture(adapter);f.start()
             assertEquals(listOf(TimemoreCodec.setGrams().frame,TimemoreCodec.readUnit().frame),f.writes().map {ByteFrame(it.bytes)})
             assertTrue(f.writes().all {!it.withResponse})
             f.receive(weight(123));assertTrue(f.samples.isEmpty())
+            assertEquals(listOf("scale decode: Unknown"),f.diagnostics)
             f.receive(ack(true,6)+weight());assertTrue(f.samples.isEmpty()) // Write ACK is not unit readback.
             f.receive(unit(1)+weight());assertTrue(f.samples.isEmpty()) // oz cannot authorize grams.
             f.receive(unit()+weight(-123));assertEquals(-1230,f.samples.single().hundredthsGram)
@@ -79,6 +81,52 @@ class TimemoreSessionTest {
             val unsupported=Fixture(adapter);unsupported.start(wnr=false);assertEquals(DeviceState.FAILED,unsupported.session.state)
             val indicateOnly=Fixture(adapter);indicateOnly.start(notify=false);assertEquals(DeviceState.FAILED,indicateOnly.session.state)
         }
+    }
+    @Test fun espAcceptsRealHardwareWeightWithoutUnitReadbackAndAllowsBondingSubscribeWindow() {
+        val adapter=TimemoreEspScaleProtocolAdapter
+        val f=Fixture(adapter)
+        f.session.connect("scale");f.complete()
+        f.complete(OperationResult.Success(listOf(
+            CharacteristicInfo(f.endpoint,false,false,true,false),
+            CharacteristicInfo(adapter.writeEndpoint!!,false,true,false,false),
+        )))
+        assertEquals(DeviceState.SUBSCRIBING,f.session.state)
+        // First-time BLE bonding takes >5s while user confirms Android pairing prompt; must not time out at 5s.
+        f.now+=20_000;f.session.tick()
+        assertEquals(DeviceState.SUBSCRIBING,f.session.state)
+        f.complete() // subscription succeeds once bonded
+        assertEquals(DeviceState.INITIALIZING,f.session.state)
+        assertTrue(f.writes().isEmpty()) // waits 500ms after subscribe before querying battery
+        f.now+=500;f.session.tick();f.complete()
+        assertEquals(listOf(TimemoreCodec.readBattery().frame),f.writes().map {ByteFrame(it.bytes)})
+        assertTrue(f.writes().all {!it.withResponse})
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        // Real BM-ESP frame from dev-252 diagnostic log: -1.7g, valid CRC 0x9343, no 0x06 response ever arrives.
+        val capturedWeight="A55A01010009FFFFFFEF00000000009343".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        f.receive(capturedWeight)
+        assertEquals(DeviceState.READY,f.session.state)
+        assertEquals(-170,f.samples.single().hundredthsGram)
+        assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.samples.single().evidence)
+        assertFalse(f.samples.single().eligibleForControl);assertFalse(adapter.capabilities.automaticTare)
+        // Battery readback attaches cleanly without disturbing READY.
+        f.receive(notify(5,0,85))
+        f.receive(weight(100))
+        assertEquals(85,f.samples.last().batteryPercent)
+        // Explicit oz notification still revokes grams immediately.
+        f.receive(unit(1));assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        f.receive(weight(100));assertEquals(2,f.samples.size)
+        f.receive(unit(0)+weight(100));assertEquals(DeviceState.READY,f.session.state);assertEquals(3,f.samples.size)
+        // Subscribe still times out cleanly at 35s if bonding never finishes.
+        val timeout=Fixture(adapter)
+        timeout.session.connect("scale");timeout.complete()
+        timeout.complete(OperationResult.Success(listOf(
+            CharacteristicInfo(timeout.endpoint,false,false,true,false),
+            CharacteristicInfo(adapter.writeEndpoint!!,false,true,false,false),
+        )))
+        timeout.now+=35_000;timeout.session.tick()
+        assertEquals(DeviceState.FAILED,timeout.session.state)
+        val unsupported=Fixture(adapter);unsupported.start(wnr=false);assertEquals(DeviceState.FAILED,unsupported.session.state)
+        val indicateOnly=Fixture(adapter);indicateOnly.start(notify=false);assertEquals(DeviceState.FAILED,indicateOnly.session.state)
     }
     @Test fun unitRevocationAndReconnectDiscardBufferedAuthorization() {
         val f=Fixture();f.ready();val old=f.session.generation
@@ -146,10 +194,12 @@ class TimemoreSessionTest {
         assertFalse(permits(GattOperation.Write(KnownGatt.bookooWrite,TimemoreCodec.tare().frame.toByteArray(),false)))
         assertFalse(permits(GattOperation.Write(adapter.writeEndpoint!!,TimemoreCodec.tareEspro().frame.toByteArray(),false)))
         val esp=TimemoreEspScaleProtocolAdapter
+        assertTrue(permits(GattOperation.Write(esp.writeEndpoint!!,TimemoreCodec.readBattery().frame.toByteArray(),false),esp))
         assertTrue(permits(GattOperation.Write(esp.writeEndpoint!!,TimemoreCodec.tareEspro().frame.toByteArray(),false),esp))
         assertFalse(permits(GattOperation.Write(esp.writeEndpoint!!,TimemoreCodec.tareEspro().frame.toByteArray(),true),esp))
         assertFalse(permits(GattOperation.Write(esp.writeEndpoint!!,TimemoreCodec.tare().frame.toByteArray(),false),esp))
-        val espSession=Fixture(esp);espSession.ready()
+        assertFalse(permits(GattOperation.Write(esp.writeEndpoint!!,TimemoreCodec.setGrams().frame.toByteArray(),false),esp))
+        val espSession=Fixture(esp);espSession.start();espSession.receive(weight());assertEquals(DeviceState.READY,espSession.session.state)
         val tracker=StandaloneTare(clock={espSession.now});var serial=0L
         espSession.observed={tracker.sample(++serial,it.hundredthsGram)}
         val token=tracker.begin()!!

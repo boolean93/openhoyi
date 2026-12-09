@@ -34,6 +34,8 @@ interface ScaleProtocolAdapter {
     /** One fixed keepalive; session serializes it with all writes and never retries failures. */
     val heartbeat:ScaleHeartbeat? get()=null
     val requiresWriteWithoutResponse:Boolean get()=false
+    /** Subscribe timeout; scales whose CCCD write triggers OS BLE bonding need a longer window. */
+    val subscribeTimeoutMs:Long get()=5000L
     /** Stateful protocols return a fresh decoder per generation; null uses this adapter's decode.
      * Do not bind ::decode here: Kotlin interface delegation can bind it to the delegate instead
      * of the overriding adapter (for example the subscription-only Felicita adapter). */

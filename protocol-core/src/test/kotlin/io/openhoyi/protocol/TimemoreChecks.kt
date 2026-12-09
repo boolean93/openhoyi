@@ -29,8 +29,13 @@ fun timemoreChecks() {
 
     check(TimemoreCodec.tare().frame.hex() == "A55A030D000064D1")
     check(TimemoreCodec.tareEspro().frame == ByteFrame(frame(3, 13, byteArrayOf(0, 0))))
+    check(TimemoreCodec.readBattery().frame == ByteFrame(frame(2, 5, byteArrayOf())))
     check(TimemoreCodec.setGrams().frame == ByteFrame(frame(3, 6, byteArrayOf(0))))
     check(TimemoreCodec.readUnit().frame == ByteFrame(frame(2, 6, byteArrayOf())))
+    // Real BM-ESP (TES015) hardware capture from dev-252 diagnostic trace: -1.7g, 0.0g/s, 0s, not overloaded, CRC 0x9343.
+    check((message(hex("A55A01010009FFFFFFEF00000000009343")) as TimemoreWeight).let {
+        it.hundredthsGram == -170 && it.flowHundredths == 0 && it.timerSeconds == 0 && !it.overloaded
+    })
     val positive = message(weight(123456)) as TimemoreWeight
     check(positive.hundredthsGram == 1234560 && positive.flowHundredths == -1230)
     check(positive.timerSeconds == 3599 && !positive.overloaded)
