@@ -18,6 +18,7 @@ object TimemoreCodec {
     // Total frame size, including the six-byte header and two-byte CRC. Known frames need at most 17.
     internal const val MAX_FRAME_SIZE = 256
 
+    fun readBattery(): EncodedCommand = encode(0x02, 0x05, byteArrayOf())
     fun setGrams(): EncodedCommand = encode(0x03, 0x06, byteArrayOf(0))
     fun readUnit(): EncodedCommand = encode(0x02, 0x06, byteArrayOf())
     fun tare(): EncodedCommand = encode(0x03, 0x0D, byteArrayOf())

@@ -11,7 +11,10 @@ abstract class TimemoreDocumentedScaleProtocolAdapter(final override val id:Stri
     override val transportVerified=false
     override val documentedTransport=true
     override val requiresWriteWithoutResponse=true
+    /** TIMEMORE 2025 single scales require BLE bonding on FFF1 CCCD subscribe (official 2.7.1 uses 35s). */
+    override val subscribeTimeoutMs:Long=35_000L
     override val requiresTareAcknowledgement=true
+    protected open val requiresUnitReadback:Boolean get()=true
     // Unit write ACK is NOT unit readback. Never send mode 08, tare, reset or pairing commands here.
     override val initializationCommands get()=listOf(TimedCommand(0,TimemoreCodec.setGrams().frame),TimedCommand(200,TimemoreCodec.readUnit().frame))
     override val tareCommand get()=TimemoreCodec.tare()
@@ -23,7 +26,7 @@ abstract class TimemoreDocumentedScaleProtocolAdapter(final override val id:Stri
     override fun decode(bytes:ByteArray,receivedAtMs:Long):DecodeResult<ScaleObservation> = newDecoder()(bytes,receivedAtMs)
     override fun newDecoder(onEvent:(ScaleProtocolEvent)->Unit):(ByteArray,Long)->DecodeResult<ScaleObservation> {
         val stream=TimemoreStreamDecoder()
-        var gramsConfirmed=false
+        var gramsConfirmed=!requiresUnitReadback
         var battery:Int?=null
         return decoder@{bytes,receivedAtMs->
             var result:DecodeResult<ScaleObservation> = DecodeResult.Unknown(ByteFrame(bytes))
@@ -83,6 +86,12 @@ abstract class TimemoreDocumentedScaleProtocolAdapter(final override val id:Stri
 object TimemoreDotScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdapter("timemore-dot")
 object TimemoreBasicLinkScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdapter("timemore-basic-link")
 object TimemoreEspScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdapter("timemore-esp") {
+    // Hardware trace (BM-ESP, mfg=020303/010303) and TIMEMORE 2.7.1 confirm ESPRO streams 9-byte gram weight
+    // frames, replies to 0x05 battery and 0x0D {0x00, 0x00} tare, and ignores 0x06 unit commands.
+    // Incoming non-gram 0x06 notifications still revoke trust immediately; automaticTare remains disabled.
+    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true,protocolSupportedWeightControl=true)
+    override val requiresUnitReadback:Boolean=false
+    override val initializationCommands get()=listOf(TimedCommand(500,TimemoreCodec.readBattery().frame))
     override val tareCommand get()=TimemoreCodec.tareEspro()
 }
 
