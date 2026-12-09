@@ -78,8 +78,9 @@ class CupResetRecoveryAndRefreshTest {
             ),
         )
 
-        // Stale bootstrap (> 180s) or snapshot mismatch MUST be rejected.
-        assertNull(
+        // Bootstrap remains valid within the current connection past 180s; inverted clock or snapshot mismatch MUST be rejected.
+        assertEquals(
+            baseline.capturedAtMs,
             ManualRecoverySettingsEvidence.cupResetSettingsAtMs(
                 currentSource = currentSource,
                 requestSource = null,
@@ -87,6 +88,16 @@ class CupResetRecoveryAndRefreshTest {
                 ordinary = null,
                 baseline = baseline,
                 nowMs = SettingsFreshness.MAX_AGE_MS + 1L,
+            ),
+        )
+        assertNull(
+            ManualRecoverySettingsEvidence.cupResetSettingsAtMs(
+                currentSource = currentSource,
+                requestSource = null,
+                snapshotSettings = baseline.value,
+                ordinary = null,
+                baseline = baseline,
+                nowMs = -1L,
             ),
         )
         val otherSettings = decodeSettings("8301143c5c00803c3c00000076")

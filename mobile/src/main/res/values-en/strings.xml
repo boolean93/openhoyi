@@ -613,6 +613,7 @@
     <string name="machine_settings_schedule_status_prefix">"Time changes: "</string>
     <string name="machine_settings_schedule_title">"Weekly sleep schedule"</string>
     <string name="machine_settings_schedule_toggle">"Toggle sleep schedule master switch"</string>
+    <string name="machine_settings_schedule_unconfigured">"Weekly sleep schedule is not configured on this machine"</string>
     <string name="machine_settings_schedule_unknown">"Outcome unknown; check the full weekly schedule on the machine"</string>
     <string name="machine_settings_schedule_waiting">"Written; waiting for both machine report parts"</string>
     <string name="machine_settings_schedule_writing">"Writing two schedule packets in sequence"</string>

@@ -851,8 +851,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         owner.extractionStartBlock(current)?.let {
             permit.revoke(); toast(it); render(); return
         }
-        owner.studioStartBlock(expected)?.let {
-            permit.revoke(); toast(it); render(); return
+        if (!owner.canDeferStartAcrossReadbackGap(expected)) {
+            owner.studioStartBlock(expected)?.let {
+                permit.revoke(); toast(it); render(); return
+            }
         }
         if (!permit.claim()) { toast(getString(R.string.shortcut_start_cancelled)); render(); return }
         // Existing service gates and scale tare remain authoritative, including at final dispatch.
@@ -871,11 +873,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val blocked = owner.extractionStartBlock(profile, selected() != null && profile == null)
         if (!ExtractionStartAction.permit(blocked, ::toast)) { render(); return }
         requireNotNull(profile)
-        owner.studioStartBlock(profile)?.let { block ->
-            if(DirectExtractionStart.offerPreheat(owner.studioStartReason(profile),
-                    owner.currentCorrectedBrewTemperature(),profile.temperatureC))confirmPrepare(profile)
-            else toast(block)
-            render();return
+        if (!owner.canDeferStartAcrossReadbackGap(profile)) {
+            owner.studioStartBlock(profile)?.let { block ->
+                if(DirectExtractionStart.offerPreheat(owner.studioStartReason(profile),
+                        owner.currentCorrectedBrewTemperature(),profile.temperatureC))confirmPrepare(profile)
+                else toast(block)
+                render();return
+            }
         }
         // The service resolves this exact selected identity/slot and rechecks scale mode and
         // dispatch safety. No request survives navigation, binding, resume or dialog dismissal.

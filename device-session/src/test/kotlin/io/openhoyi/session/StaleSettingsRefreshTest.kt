@@ -40,7 +40,8 @@ class StaleSettingsRefreshTest {
             b[8]=sleep.toByte();b[12]=(alarms shr 8).toByte();b[13]=alarms.toByte();receive(b.withCoffeeNotificationChecksum())
         }
         fun stale() {now=180_001;idle()}
-        fun refresh(guard:()->Boolean={true})=session.refreshStaleSettings(guard){results+=it}
+        fun refresh(forceFresh:Boolean=true, guard:()->Boolean={true})=
+            session.refreshStaleSettings(guard, forceFreshReadback = forceFresh){results+=it}
     }
     @Test fun v2RequiresActualPostHandoffCurrentNative83AndNeverWritesBoiler() {
         val f=Fixture(trackV2=true)
@@ -169,10 +170,12 @@ class StaleSettingsRefreshTest {
         assertEquals(1,f.results.size)
         assertEquals(listOf(1,1),f.driver.writes.drop(baseline).map { it.bytes[0].toInt() })
     }
-    @Test fun freshDoesNotWriteAndStaleUsesOneAuthenticationOnly() {
+    @Test fun freshDoesNotWriteAndForcedRefreshUsesOneAuthenticationOnly() {
         val f=Fixture();val before=f.driver.writes.size
-        f.refresh();assertEquals(before,f.driver.writes.size);assertTrue(f.results.single() is OperationResult.Success)
-        f.results.clear();f.stale();f.refresh()
+        f.refresh(forceFresh = false);assertEquals(before,f.driver.writes.size);assertTrue(f.results.single() is OperationResult.Success)
+        f.results.clear();f.stale();f.refresh(forceFresh = false)
+        assertEquals(before,f.driver.writes.size);assertTrue(f.results.single() is OperationResult.Success)
+        f.results.clear();f.refresh(forceFresh = true)
         assertTrue(f.session.staleSettingsRefreshBusy)
         assertArrayEquals(CoffeeCommands.authenticate(f.wall,"123456").frame.toByteArray(),f.driver.writes.last().bytes)
         f.complete();assertTrue(f.results.isEmpty());f.receive(f.settings)

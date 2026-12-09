@@ -14,9 +14,11 @@ class BrewSettingsEvidenceTest {
     }
     @Test fun policyRequiresCurrentReadyConnectionAndRealNonfutureEvidence() {
         assertTrue(BrewSettingsEvidence.isAvailable(true,true,0,180_001))
-        assertFalse(SettingsFreshness.isFresh(0,180_001))
-        for (at in listOf(null,-1L,180_002L))
+        assertTrue(SettingsFreshness.isFresh(0,180_001))
+        for (at in listOf(null,-1L,180_002L)) {
             assertFalse(BrewSettingsEvidence.isAvailable(true,true,at,180_001))
+            assertFalse(SettingsFreshness.isFresh(at,180_001))
+        }
         assertFalse(BrewSettingsEvidence.isAvailable(false,true,0,180_001))
         assertFalse(BrewSettingsEvidence.isAvailable(true,false,0,180_001))
     }
@@ -33,15 +35,14 @@ class BrewSettingsEvidenceTest {
             f.session.disconnect()
         }
     }
-    @Test fun oldConfigurationStillCannotAuthorizeSettingPairedWriteOrCupReset() {
+    @Test fun currentConnectionConfigurationRemainsValidPast180sWhenIdleIsFresh() {
         val f = CoffeeSessionFixture(); awake(f,181_000)
         val before = f.calls.size
-        val outcomes = mutableListOf<OperationResult>()
-        f.session.writeSetting(MachineSettingChange.BrewTemperature(93),outcomes::add)
-        f.session.writeSetting(MachineSettingChange.StandbyDelay(30,70),outcomes::add)
-        f.session.resetCupCount(25,outcomes::add)
-        assertEquals(3,outcomes.size); assertTrue(outcomes.all { it is OperationResult.Failed })
-        assertEquals(before,f.calls.size)
+        var outcome: OperationResult? = null
+        f.session.writeSetting(MachineSettingChange.BrewTemperature(93)) { outcome = it }
+        assertEquals(before + 1, f.calls.size)
+        f.complete()
+        assertTrue(outcome is OperationResult.Success)
         f.session.disconnect()
     }
     @Test fun disconnectAndNewAuthenticationCannotReuseOldConnectionSettings() {

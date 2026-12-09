@@ -98,6 +98,7 @@
   "machine_settings_edit_sleep_day": "Edit sleep/wake times for %1$s",
   "machine_settings_mock_connection": "Mock simulated device · No Bluetooth connection",
   "machine_settings_schedule_incomplete": "Schedule readback is incomplete or invalid; check the machine. Unknown entries are marked",
+  "machine_settings_schedule_unconfigured": "Weekly sleep schedule is not configured on this machine",
   "machine_settings_schedule_stale": "Weekly schedule report is stale or both parts have not arrived",
   "machine_settings_schedule_current": "Weekly schedule read back · Sunday through Saturday",
   "machine_settings_schedule_status_prefix": "Time changes: ",
