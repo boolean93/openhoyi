@@ -93,6 +93,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private val statusTransitions = ExtractionStatusPresentation.Transitions()
     private var statusDetailsText: TextView? = null
     private var statusDetailsDialog: AlertDialog? = null
+    private var recipeSheetView: LiveRecipeSheetView? = null
+    private var recipeSheetDialog: AlertDialog? = null
+    private var latestStageOverlay: LiveChartStageOverlay? = null
+    private val stageOverlayLabels by lazy { LiveChartStageOverlay.Labels.from(host) }
+    private val stageRecipePreference by lazy { LiveStageRecipePreference(host) }
+    private var stopStageRecipeObserver: (() -> Unit)? = null
     private var statusMenuButton: Button? = null
     private lateinit var chartToolsButton: Button
     private var seriesSelector: ChartSeriesSelector? = null
@@ -424,6 +430,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             tag = "product/extraction/chart"
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
             liveCompactChrome = true
+            onRecipeOverlayClick = if (stageRecipePreference.enabled) ({ showRecipeSheet() }) else null
         }
         chartHost.addView(chart, FrameLayout.LayoutParams(-1, -1))
         // One natural identity row (at least 56dp); live metrics share the footer actions.
@@ -742,6 +749,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     override fun onResume() {
         super.onResume();feedbackUi.start();visible=true
         recipeDock.invalidate()
+        stopStageRecipeObserver = stageRecipePreference.observe { render() }
         taskHost.observeService(serviceObserver);handler.post(refresh)
         if (!BuildConfig.MOCK_MODE && taskHost.allowAutomaticPermissionPrompt && service?.manualShotActive != true)
             requestSafetyNotificationsOnce()
@@ -757,6 +765,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         if (::chart.isInitialized) chart.dismissInspection()
         toolsDialog?.dismiss();toolsDialog=null
         statusDetailsDialog?.dismiss();statusDetailsDialog=null
+        recipeSheetDialog?.dismiss();recipeSheetDialog=null;recipeSheetView=null
+        stopStageRecipeObserver?.invoke(); stopStageRecipeObserver = null
         transientDialogs.forEach { it.dismiss() }; transientDialogs.clear()
         taskHost.removeServiceObserver(serviceObserver);service=null;super.onPause()
     }
@@ -1175,6 +1185,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         compactMode.contentDescription=if(BuildConfig.MOCK_MODE) getString(R.string.extraction_mock_subtitle) else ""
         compactGuidance.show("")
         compactGuidance.visibility = View.GONE
+        val stageRecipeOverlayEnabled = stageRecipePreference.enabled
+        if (stageRecipeOverlayEnabled) {
+            compactIdentity.setOnClickListener { showRecipeSheet() }
+        } else {
+            compactIdentity.setOnClickListener(null)
+            compactIdentity.isClickable = false
+        }
         compactIdentity.setOnLongClickListener { detailsButton.performClick(); true }
         val outcomeUnknown = manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN ||
             displayState == ExtractionState.OUTCOME_UNKNOWN
@@ -1233,92 +1250,59 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             ?: ExtractionScaleReadout.live(snapshot.scaleObservation, snapshot.scaleState, now)
         scaleReadout.present(scaleDisplay)
         val scale = LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now)?.hundredthsGram
+        val points = ExtractionReference.align(rawPoints).points
+        val plottedItem = if (hasCupTrace) displayCurve else item
+        val beanSummary = listOfNotNull(
+            cupNotes?.beanName?.takeIf { it.isNotBlank() },
+            cupNotes?.doseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
+        ).joinToString(" · ").takeIf { it.isNotBlank() }
+        val targetForOverlay = if (observedCup) cupOwner?.activeShotTargetHundredthsGram
+            else profile?.targetHundredthsGram
+        val isManualOverlay = owner?.manualShotActive == true || cupOwner?.chartCurveId == "manual"
+        val stageOverlay = LiveCurveStageProjection.build(
+            item = plottedItem,
+            profile = if (hasCupTrace) plottedItem?.let { library.resolve(it.id, (targetForOverlay ?: 0) > 0) } ?: profile else profile,
+            points = points,
+            rawPointsOffsetMs = rawPoints.firstOrNull()?.elapsedMs ?: 0L,
+            sequenceStatus = seqLive,
+            extractionState = displayState,
+            isManual = isManualOverlay,
+            targetWeightHundredthsGram = targetForOverlay,
+            beanSummary = beanSummary,
+            labels = stageOverlayLabels,
+        )
+        latestStageOverlay = stageOverlay
+        if (!stageRecipeOverlayEnabled) {
+            recipeSheetDialog?.dismiss(); recipeSheetDialog = null; recipeSheetView = null
+        } else if (stageOverlay != null) {
+            recipeSheetView?.present(stageOverlay)
+        }
         studioTelemetry?.let { panel ->
             val pTenths = when (frame) {
                 is ExtractionTelemetry -> frame.pressureTenthsBar
                 is IdleTelemetry -> frame.brewPressureTenthsBar
                 else -> null
             }
-            val stagesCount = seqLive?.totalRuns ?: item?.let(StudioMorandiPalette::stagesForCurve) ?: 3
-            val seqRunning = seqLive != null && seqLive.phase in setOf(
-                SequenceExecutionController.Phase.POURING,
-                SequenceExecutionController.Phase.RESTING,
-            )
-            val stagePhase = when {
-                seqRunning || displayState == ExtractionState.RUNNING -> StudioStagePhase.RUNNING
-                seqLive?.phase == SequenceExecutionController.Phase.ENDED_OBSERVED ||
-                    displayState == ExtractionState.ENDED_OBSERVED -> StudioStagePhase.COMPLETED
+            val stagesCount = stageOverlay?.totalStageCount
+                ?: seqLive?.totalRuns
+                ?: plottedItem?.let(StudioMorandiPalette::stagesForCurve)
+                ?: 3
+            val stagePhase = when (stageOverlay?.activePhase) {
+                LiveChartStageOverlay.ActivePhase.RUNNING,
+                LiveChartStageOverlay.ActivePhase.BLOOM,
+                LiveChartStageOverlay.ActivePhase.RESTING -> StudioStagePhase.RUNNING
+                LiveChartStageOverlay.ActivePhase.COMPLETED -> StudioStagePhase.COMPLETED
                 else -> StudioStagePhase.IDLE
             }
-            var stageProgress = when (stagePhase) {
+            val activeStage = stageOverlay?.activeStageIndex ?: when (stagePhase) {
+                StudioStagePhase.IDLE -> -1
+                StudioStagePhase.COMPLETED -> stagesCount
+                StudioStagePhase.RUNNING -> 0
+            }
+            val stageProgress = stageOverlay?.activeStageProgress ?: when (stagePhase) {
                 StudioStagePhase.IDLE -> 0f
                 StudioStagePhase.COMPLETED -> 1f
                 StudioStagePhase.RUNNING -> 0.1f
-            }
-            val activeStage = when (stagePhase) {
-                StudioStagePhase.IDLE -> -1
-                StudioStagePhase.COMPLETED -> stagesCount
-                StudioStagePhase.RUNNING -> if (seqRunning) {
-                    val runIdx = seqLive!!.currentRunIndex.coerceIn(0, (stagesCount - 1).coerceAtLeast(0))
-                    val runWaterTenths = (frame as? ExtractionTelemetry)?.takeUnless { it.brewWait }?.totalWaterTenthsMl
-                    val plannedTenths = (seqLive.currentRunWaterMl * 10).coerceAtLeast(1)
-                    stageProgress = when {
-                        seqLive.phase == SequenceExecutionController.Phase.RESTING -> 0.95f
-                        runWaterTenths != null && runWaterTenths > 0 ->
-                            (runWaterTenths.toFloat() / plannedTenths.toFloat()).coerceIn(0.10f, 0.96f)
-                        else -> (((elapsed ?: 0) % 20) / 20f).coerceIn(0.12f, 0.96f)
-                    }
-                    runIdx
-                } else {
-                    val waterTenths = (frame as? ExtractionTelemetry)?.takeUnless { it.brewWait }?.totalWaterTenthsMl
-                    val stageWaters: List<Int>? = (item?.customDocument?.stages?.map { it.waterTenthsMl }
-                        ?: profile?.parameters?.let { p ->
-                            listOf(p.firstFlowTenths, p.secondFlowTenths, p.thirdFlowTenths, p.fourthFlowTenths).take(stagesCount)
-                        })?.takeIf { it.size == stagesCount && it.any { w -> w > 0 } }
-                    val weightTargetHg = (if (observedCup) cupOwner?.activeShotTargetHundredthsGram else profile?.targetHundredthsGram)
-                        ?.takeIf { it > 0 }
-                    val totalWaterCeilingMl = stageWaters?.sum()?.div(10f)
-                    val useWeightProgress = weightTargetHg != null &&
-                        (totalWaterCeilingMl == null || totalWaterCeilingMl > (weightTargetHg / 100f) * 1.25f)
-                    val cupYieldG = scaleDisplay.number.toFloatOrNull()?.takeIf { it >= 0f }
-                    if (useWeightProgress && cupYieldG != null && weightTargetHg != null) {
-                        val overall = (cupYieldG / (weightTargetHg / 100f)).coerceIn(0f, 1f)
-                        val weights = stageWaters?.map { it.coerceAtLeast(1).toFloat() } ?: List(stagesCount) { 1f }
-                        val sumW = weights.sum().coerceAtLeast(1f)
-                        var accFrac = 0f
-                        var idx = 0
-                        for (i in weights.indices) {
-                            val segFrac = weights[i] / sumW
-                            val prevFrac = accFrac
-                            accFrac += segFrac
-                            if (overall <= accFrac || i == weights.lastIndex) {
-                                idx = i
-                                stageProgress = ((overall - prevFrac) / segFrac.coerceAtLeast(0.01f)).coerceIn(0.10f, 1f)
-                                break
-                            }
-                        }
-                        idx
-                    } else if (waterTenths != null && waterTenths > 0 && stageWaters != null) {
-                        var acc = 0
-                        var idx = 0
-                        for (i in stageWaters.indices) {
-                            val stageVol = stageWaters[i].coerceAtLeast(1)
-                            val prevAcc = acc
-                            acc += stageVol
-                            if (waterTenths <= acc || i == stageWaters.lastIndex) {
-                                idx = i
-                                stageProgress = ((waterTenths - prevAcc).toFloat() / stageVol.toFloat()).coerceIn(0.10f, 1f)
-                                break
-                            }
-                        }
-                        idx
-                    } else {
-                        val sec = elapsed ?: 0
-                        val idx = (sec / 10).coerceIn(0, (stagesCount - 1).coerceAtLeast(0))
-                        stageProgress = ((sec % 10) / 10f).coerceIn(0.10f, 0.98f)
-                        idx
-                    }
-                }
             }
             panel.present(elapsed, pTenths, scale, headerTemp.text, stagesCount, activeStage, scaleDisplay.number, stagePhase, stageProgress)
         }
@@ -1375,7 +1359,6 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             !observedCup || active -> ChartAxisSeed.from(profile)
             else -> emptyMap()
         }
-        val points = ExtractionReference.align(rawPoints).points
         val isSequenceChart = seqLive != null || (hasCupTrace &&
             (displayCurve?.sequenceDocument != null || cupOwner?.chartCurveId?.let(CurveSequenceDocument::isSequenceId) == true))
         val alignedStageMarkers = when {
@@ -1388,9 +1371,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             isSequenceChart -> SequenceStageMarkers.fromPoints(points)
             else -> emptyList()
         }
+        val visibleChartStageOverlay = if (stageRecipeOverlayEnabled) stageOverlay else null
+        val recipeClickHandler: (() -> Unit)? = if (stageRecipeOverlayEnabled) ({ showRecipeSheet() }) else null
         if (chart.stageMarkersMs != alignedStageMarkers) chart.stageMarkersMs = alignedStageMarkers
+        if (chart.stageOverlay != visibleChartStageOverlay) chart.stageOverlay = visibleChartStageOverlay
+        if ((chart.onRecipeOverlayClick != null) != (recipeClickHandler != null)) chart.onRecipeOverlayClick = recipeClickHandler
         if (chart.points != points) chart.points = points
-        val plottedItem = if (hasCupTrace) displayCurve else item
         traceCurve.show(if(rawPoints.isNotEmpty()) getString(R.string.reference_trace_curve,
             plottedItem?.name ?: getString(if(cupOwner?.chartCurveId=="manual") R.string.extraction_manual_label
                 else R.string.profiles_missing)) else "")
@@ -1623,6 +1609,29 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val dialog=AppDialog.show(host,getString(R.string.home_live_status),text,AppDialog.Action(getString(android.R.string.ok)) {},null)
         statusDetailsDialog=dialog
         dialog.setOnDismissListener { if(statusDetailsText===text) statusDetailsText=null; if(statusDetailsDialog===dialog) statusDetailsDialog=null }
+    }
+    private fun showRecipeSheet() {
+        val overlay = latestStageOverlay ?: return
+        if (overlay.mode == LiveChartStageOverlay.Mode.NONE) return
+        if (recipeSheetDialog?.isShowing == true) {
+            recipeSheetView?.present(overlay)
+            return
+        }
+        val body = LiveRecipeSheetView(host, visual).apply { present(overlay) }
+        recipeSheetView = body
+        val title = overlay.curveName.takeIf { it.isNotBlank() } ?: getString(R.string.live_recipe_sheet_title)
+        val dialog = AppDialog.show(
+            host,
+            title,
+            body,
+            AppDialog.Action(getString(R.string.live_recipe_sheet_close)) {},
+            null,
+        )
+        recipeSheetDialog = dialog
+        dialog.setOnDismissListener {
+            if (recipeSheetView === body) recipeSheetView = null
+            if (recipeSheetDialog === dialog) recipeSheetDialog = null
+        }
     }
     private fun TextView.show(value: String) {
         val group = readoutGroups[this]
