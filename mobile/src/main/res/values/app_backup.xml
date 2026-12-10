@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_card_title">数据备份与恢复</string>
+    <string name="backup_card_scope">包含自建曲线与序列、豆仓、冲煮记录与曲线采样、应用设置及自定义壁纸；不含 AI 密钥、对话记录、蓝牙状态与诊断日志。</string>
+    <string name="backup_current_data_summary">本机数据：曲线 %1$d · 豆仓 %2$d · 记录 %3$d</string>
+    <string name="backup_current_data_summary_wallpaper">本机数据：曲线 %1$d · 豆仓 %2$d · 记录 %3$d · 自定义壁纸</string>
+    <string name="backup_last_time">最近备份：%1$s</string>
+    <string name="backup_last_time_never">最近备份：尚未备份</string>
+    <string name="backup_export_action">立即备份</string>
+    <string name="backup_exporting">正在备份…</string>
+    <string name="backup_restore_action">从备份恢复</string>
+    <string name="backup_inspecting">正在校验备份…</string>
+    <string name="backup_restoring">正在恢复…</string>
+    <string name="backup_export_success">备份已保存（曲线 %1$d · 豆仓 %2$d · 记录 %3$d）。</string>
+    <string name="backup_export_failed">备份失败：%1$s</string>
+    <string name="backup_inspect_invalid">无法识别或文件已损坏，请确认选择的是 OpenHOYI 备份包。</string>
+    <string name="backup_inspect_unsupported_version">该备份由更新版本的 OpenHOYI 创建（格式 v%1$d），请先升级应用后再恢复。</string>
+    <string name="backup_inspect_failed">读取备份失败：%1$s</string>
+    <string name="backup_restore_blocked_busy">当前有萃取或机器操作正在进行，请等待完成后再恢复备份。</string>
+    <string name="backup_restore_confirm_title">确认恢复此备份？</string>
+    <string name="backup_restore_confirm_body">备份时间：%1$s\n来源版本：%2$s\n\n备份内容：\n• 自建曲线：%3$d 条（序列 %4$d 条）\n• 咖啡豆批次：%5$d 条\n• 冲煮记录：%6$d 条（采样曲线 %7$d 条）\n• 自定义壁纸：%8$s\n• 应用设置：%9$d 组\n\n恢复将覆盖当前本机的上述数据，完成后应用将自动重启生效。蓝牙配对、AI 密钥与设备安全记录保持不变。</string>
+    <string name="backup_restore_confirm_wallpaper_yes">包含</string>
+    <string name="backup_restore_confirm_wallpaper_no">不包含</string>
+    <string name="backup_restore_confirm_action">覆盖并恢复</string>
+    <string name="backup_restore_failed">恢复失败，已保留原数据：%1$s</string>
+    <string name="backup_restore_completed">备份数据已恢复</string>
+
+    <string name="backup_auto_title">自动定期备份</string>
+    <string name="backup_auto_folder_label">备份目录</string>
+    <string name="backup_auto_folder_unset">未选择目录</string>
+    <string name="backup_auto_folder_choose">选择目录</string>
+    <string name="backup_auto_folder_change">更换目录</string>
+    <string name="backup_auto_folder_permission_lost">目录权限已失效，请重新选择</string>
+    <string name="backup_auto_folder_selected">已设置自动备份目录：%1$s</string>
+    <string name="backup_auto_folder_denied">未能获取所选目录的持久读写权限，请重新选择。</string>
+    <string name="backup_auto_interval_label">备份频率</string>
+    <string name="backup_auto_interval_title">选择自动备份频率</string>
+    <string name="backup_auto_interval_daily">每天</string>
+    <string name="backup_auto_interval_every_3_days">每 3 天</string>
+    <string name="backup_auto_interval_weekly">每周</string>
+    <string name="backup_auto_retention_hint">自动备份仅写入所选目录并保留最近 %1$d 份，不会删除其他文件。</string>
+    <string name="backup_auto_status_success">上次自动备份：%1$s</string>
+    <string name="backup_auto_status_failed">上次自动备份失败（%1$s），将在下次触发时重试。</string>
+    <string name="backup_auto_status_pending">尚未执行自动备份</string>
+    <string name="backup_auto_run_now">立即自动备份</string>
+    <string name="backup_auto_running">正在自动备份…</string>
+    <string name="backup_auto_run_success">自动备份已完成并写入目录。</string>
+    <string name="backup_picker_unavailable">系统文件选择器不可用。</string>
+</resources>

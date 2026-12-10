@@ -70,6 +70,7 @@ class AppSettingsFragment : Fragment() {
     }
     private var updateCard: ReleaseUpdateCard? = null
     private var communitySponsorCard: AboutCommunitySponsorCard? = null
+    private var backupCard: AppBackupCard? = null
     private var diagnosticStorageCard: DiagnosticStorageCard? = null
     private var feedbackCard: BrewFeedbackPreferencesCard? = null
     private var fontSizeCard: AppFontSizePreferencesCard? = null
@@ -134,6 +135,17 @@ class AppSettingsFragment : Fragment() {
                 }
             }
         }
+    }
+    private val backupExport = registerForActivityResult(object : ActivityResultContracts.CreateDocument("application/zip") {
+        override fun createIntent(context: android.content.Context, input: String): Intent =
+            super.createIntent(context, input).addCategory(Intent.CATEGORY_OPENABLE)
+    }) { uri -> backupCard?.onExportDestinationSelected(uri) }
+    private val backupImport = registerForActivityResult(object : ActivityResultContracts.OpenDocument() {
+        override fun createIntent(context: android.content.Context, input: Array<String>): Intent =
+            super.createIntent(context, input).addCategory(Intent.CATEGORY_OPENABLE)
+    }) { uri -> backupCard?.onImportSourceSelected(uri) }
+    private val backupAutoFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        backupCard?.onAutoFolderSelected(uri)
     }
 
     override fun onCreateView(inflater: android.view.LayoutInflater, container: ViewGroup?, state: Bundle?): View {
@@ -348,12 +360,21 @@ class AppSettingsFragment : Fragment() {
         val projectLinks = SettingsColumns(activity, style, website, guide, org.json.JSONObject(),
             firstFraction = .5f, minimumFirstWidth = { style.dp(160) }, minimumSecondWidth = { style.dp(160) },
             stackGapDp = 0).apply { tag = "settings/maintenance/project-links" }
+        backupCard = AppBackupCard(
+            activity = activity,
+            parent = diagnostics,
+            visual = visual,
+            launchExportPicker = { suggestedName -> backupExport.launch(suggestedName) },
+            launchImportPicker = { backupImport.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+            launchFolderPicker = { backupAutoFolder.launch(null) },
+            isRestoreBlocked = { service?.isBusyForBackup() == true },
+        )
         val diagnosticsCard = style.column("settings/maintenance/diagnostics-card").apply {
             background = style.shape(style.surface, radius = 12)
             markSettingsGroupMaterial(style)
             setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(10))
         }
-        style.add(diagnostics, diagnosticsCard)
+        style.add(diagnostics, diagnosticsCard, 10)
         MockBleSameIdQaRow.attach(activity, diagnosticsCard, style)
         MockFirmwareVm.attachSettingsRow(activity, diagnosticsCard, style)
         diagnosticState = style.text("", TaskProductVisualStyle.auxiliary,
@@ -401,7 +422,7 @@ class AppSettingsFragment : Fragment() {
         machineControls?.start()
         feedbackCard?.start(); feedbackCard?.refresh()
         navigationVisibilityCard?.refresh()
-        updateCard?.resume(); communitySponsorCard?.resume(); diagnosticStorageCard?.resume()
+        updateCard?.resume(); communitySponsorCard?.resume(); backupCard?.resume(); diagnosticStorageCard?.resume()
     }
     override fun onPause() {
         stopShortcutPreferenceObserver?.invoke(); stopShortcutPreferenceObserver = null
@@ -409,7 +430,7 @@ class AppSettingsFragment : Fragment() {
         deviceControls?.close()
         machineControls?.stop()
         feedbackCard?.pausePreview(); feedbackCard?.stop(); languageCard?.close(); fontSizeCard?.close(); appearanceCard?.close()
-        updateCard?.pause(); communitySponsorCard?.pause(); diagnosticStorageCard?.pause()
+        updateCard?.pause(); communitySponsorCard?.pause(); backupCard?.pause(); diagnosticStorageCard?.pause()
         (requireActivity() as MainActivity).removeServiceObserver(serviceObserver)
         service = null
         exportGeneration++

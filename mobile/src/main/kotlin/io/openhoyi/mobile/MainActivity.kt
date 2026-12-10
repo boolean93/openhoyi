@@ -573,6 +573,10 @@ class MainActivity : ThemedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.getBooleanExtra(AppBackupOwner.EXTRA_BACKUP_RESTORED, false)) {
+            intent.removeExtra(AppBackupOwner.EXTRA_BACKUP_RESTORED)
+            Toast.makeText(this, R.string.backup_restore_completed, Toast.LENGTH_LONG).show()
+        }
         pendingAiCurveReference = savedInstanceState?.getString(AiCurveLibraryRoute.EXTRA_CARD)
         aiCurveReturnToChat = !isTaskRoot && (savedInstanceState?.getBoolean(AiCurveLibraryRoute.EXTRA_RETURN_TO_CHAT) ?: false)
         shortcutPreferenceFiles.forEach { it.registerOnSharedPreferenceChangeListener(shortcutPreferenceListener) }

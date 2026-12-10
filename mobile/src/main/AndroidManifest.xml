@@ -69,6 +69,7 @@
         <activity android:name=".LegacyHistoryActivity" android:exported="false" />
         <activity android:name=".LegacyHistoryDetailActivity" android:exported="false" />
         <activity android:name=".HomeActivity" android:exported="false" />
+        <activity android:name=".AppBackupRestartActivity" android:exported="false" android:process=":backup_restart" android:excludeFromRecents="true" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
