@@ -214,7 +214,7 @@
     <string name="extraction_preflight_label">"Start after scale zero is confirmed"</string>
     <string name="extraction_preflight_weight_advice">"Coffee machine starts only after scale zero is confirmed"</string>
     <string name="extraction_prepare_button">"Preheat to curve temperature"</string>
-    <string name="extraction_prepare_cancel_written">"Cancel command written; check machine and confirm on Home"</string>
+    <string name="extraction_prepare_cancel_written">"Cancel command written; check the machine before clearing the notice"</string>
     <string name="extraction_prepare_cancelling">"Canceling preheat"</string>
     <string name="extraction_prepare_failed">"Preheat command not written; cancel and retry"</string>
     <string name="extraction_prepare_heading">"Temperature preparation"</string>
@@ -406,7 +406,7 @@
     <string name="home_recovery_clear">"Clear reminder"</string>
     <string name="home_recovery_cups_message">"First check the total cup count on the coffee machine screen. Reconnect the original machine and wait for the settings and standby cup counts to agree before clearing the reminder; clearing does not resend the reset command."</string>
     <string name="home_recovery_cups_title">"Check total cup count"</string>
-    <string name="home_recovery_preheat_message">"Check whether the original coffee machine is still preheating. If needed, tap “Cancel preheat” on the extraction page first; a successful cancel write does not mean the machine has canceled. Wait for a new awake standby report and confirm the machine is safe before clearing; clearing sends no commands."</string>
+    <string name="home_recovery_preheat_message">"Check whether the original coffee machine is still preheating. If needed, tap “Cancel preheat” on the extraction page first. If cancellation is still unconfirmed, wait for a new awake standby report and confirm the machine is safe before clearing; clearing sends no commands."</string>
     <string name="home_recovery_preheat_title">"Check machine preheat state"</string>
     <string name="home_recovery_schedule_message">"The schedule may have been only partially written. Check the full weekly schedule on the machine; reconnect the original machine and wait for two new, complete schedule report parts before clearing the reminder. Clearing does not send missing schedule packets."</string>
     <string name="home_recovery_schedule_title">"Check full weekly sleep schedule"</string>
@@ -801,7 +801,7 @@
     <string name="service_auto_boiler_off">"Boiler heating is off. Enable it before using the curve again."</string>
     <string name="service_auto_cancel_blocked">"Cancel not sent: %1$s"</string>
     <string name="service_auto_cancel_not_sent">"Cancel not sent. Check the machine."</string>
-    <string name="service_auto_cancel_requested">"Cancel requested. Check the machine."</string>
+    <string name="service_auto_cancel_requested">"Canceling preheat"</string>
     <string name="service_auto_request_blocked">"Preheat not started: %1$s"</string>
     <string name="service_auto_target_unsupported">"This firmware does not support this preheat target."</string>
     <string name="service_auto_temperature_waiting">"Getting temperature. Use the curve again when readings arrive."</string>
@@ -867,6 +867,7 @@
     <string name="service_scan_mock">"Mock candidate devices ready"</string>
     <string name="service_scanning">"Scanning…"</string>
     <string name="service_setting_unresolved">"Previous machine setting outcome unknown; wait for new settings readback or reconnect"</string>
+    <string name="service_shot_cancel_done">"Preheat canceled"</string>
     <string name="service_shot_cancel_manual_block">"Cannot send preheat cancel command during manual extraction"</string>
     <string name="service_shot_cancel_mock_done">"Mock preheat canceled; no Bluetooth commands sent"</string>
     <string name="service_shot_cancel_mock_none">"No current Mock preheat request"</string>
@@ -878,7 +879,7 @@
     <string name="service_shot_cancel_restore_failed">"Cannot enter preheat recovery state"</string>
     <string name="service_shot_cancel_unavailable">"Device service not started; preheat outcome unknown"</string>
     <string name="service_shot_cancel_unknown">"Cancel preheat outcome unknown; check the machine"</string>
-    <string name="service_shot_cancel_written">"Cancel preheat command written; check the machine and manually confirm after standby is reported"</string>
+    <string name="service_shot_cancel_written">"Cancel preheat command written, but the safety record could not be cleared; check the machine and clear the notice manually"</string>
     <string name="service_shot_cups_start_block">"Waiting for total cup count zero report; extraction start blocked"</string>
     <string name="service_shot_history_failed">"Failed to record history"</string>
     <string name="service_shot_identity_missing">"Cannot confirm coffee machine identity; start blocked"</string>

@@ -82,6 +82,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var notificationStatus: TextView
     private lateinit var alarmStatus: TextView
     private lateinit var rightLeverMismatchBanner: LinearLayout
+    private lateinit var preheatRecoveryBanner: LinearLayout
+    private lateinit var preheatRecoveryMessage: TextView
+    private var lastPreheatRecoveryFeedback: String? = null
     private var dismissedRightLeverMismatchShotId: String? = null
     private lateinit var chart: ExtractionOverlayView
     private lateinit var extractionWorkspace: TaskExtractionWorkspace
@@ -639,6 +642,58 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         }
         content.addView(rightLeverMismatchBanner, content.indexOfChild(workspace),
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        preheatRecoveryBanner = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            tag = "product/extraction/preheat-recovery"
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(visual.warningSurface)
+                setStroke(dp(1), visual.warningBorder)
+                cornerRadius = dp(10).toFloat()
+            }
+            keepOwnBackdropTreatment()
+            visibility = View.GONE
+            preheatRecoveryMessage = TextView(host).apply {
+                text = getString(R.string.machine_recovery_brew_wait)
+                textSize = 13f
+                setTextColor(visual.warningInk)
+            }
+            addView(preheatRecoveryMessage, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(host).apply {
+                text = getString(R.string.home_recovery_clear)
+                contentDescription = getString(R.string.home_recovery_button)
+                tag = "product/extraction/preheat-recovery-clear"
+                isAllCaps = false
+                textSize = 13f
+                setTextColor(visual.warningInk)
+                background = null
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                setPadding(dp(10), dp(4), dp(6), dp(4))
+                setOnClickListener {
+                    if (taskHost.observeOnly) return@setOnClickListener
+                    AlertDialog.Builder(host)
+                        .setTitle(getString(R.string.home_recovery_preheat_title))
+                        .setMessage(getString(R.string.home_recovery_preheat_message))
+                        .setPositiveButton(getString(R.string.home_recovery_clear)) { _, _ ->
+                            val active = service
+                            active?.acknowledgeManualSafety()
+                            lastPreheatRecoveryFeedback = if (active?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT) {
+                                active.snapshot.messageForDisplay { id, args -> getString(id, *args) }.takeIf { it.isNotBlank() }
+                            } else null
+                            render()
+                        }
+                        .setNegativeButton(getString(R.string.machine_settings_cancel), null)
+                        .let(::showTransient)
+                }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        }
+        content.addView(preheatRecoveryBanner, content.indexOfChild(workspace),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         val compactPortrait = portraitLive && resources.configuration.screenHeightDp <= 720
         val actionDockSurface = android.graphics.drawable.GradientDrawable().apply {
@@ -1527,6 +1582,17 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         rightLeverMismatchBanner.visibility =
             if (rightLeverMismatch && rightLeverShotId != null && dismissedRightLeverMismatchShotId != rightLeverShotId)
                 View.VISIBLE else View.GONE
+        val showPreheatRecovery = !taskHost.observeOnly && owner?.running == true &&
+            owner.manualSafetyMessage == null &&
+            owner.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT &&
+            owner.machineWriteAcknowledgementAvailable
+        if (!showPreheatRecovery) lastPreheatRecoveryFeedback = null
+        preheatRecoveryBanner.visibility = if (showPreheatRecovery) View.VISIBLE else View.GONE
+        if (showPreheatRecovery) {
+            preheatRecoveryMessage.show(
+                lastPreheatRecoveryFeedback ?: owner?.machineWriteSafetyMessage ?: getString(R.string.machine_recovery_brew_wait)
+            )
+        }
         val facts=ExtractionStatusPresentation.Facts(noticeState,active,owner?.running==true,
             !taskHost.observeOnly && (readinessBlock!=null || studioReadinessBlock!=null),
             owner?.manualShotActive==true,owner?.scalePreflight==true,preparation,preparationNeedsNotice,

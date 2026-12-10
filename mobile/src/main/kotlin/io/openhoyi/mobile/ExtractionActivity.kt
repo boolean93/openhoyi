@@ -84,6 +84,9 @@ class ExtractionActivity : ThemedActivity() {
     private lateinit var preparationStatus: TextView
     private lateinit var notificationStatus: TextView
     private lateinit var alarmStatus: TextView
+    private lateinit var preheatRecoveryBanner: LinearLayout
+    private lateinit var preheatRecoveryMessage: TextView
+    private var lastPreheatRecoveryFeedback: String? = null
     private lateinit var chart: ExtractionOverlayView
     private lateinit var referenceStatus: TextView
     private lateinit var traceCurve: TextView
@@ -301,6 +304,56 @@ class ExtractionActivity : ThemedActivity() {
             content.removeView(status)
             content.addView(status, content.indexOfChild(workspace))
         }
+        preheatRecoveryBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            tag = "product/extraction/preheat-recovery"
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(visual.warningSurface)
+                setStroke(dp(1), visual.warningBorder)
+                cornerRadius = dp(10).toFloat()
+            }
+            visibility = View.GONE
+            preheatRecoveryMessage = TextView(this@ExtractionActivity).apply {
+                text = getString(R.string.machine_recovery_brew_wait)
+                textSize = 13f
+                setTextColor(visual.warningInk)
+            }
+            addView(preheatRecoveryMessage, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(this@ExtractionActivity).apply {
+                text = getString(R.string.home_recovery_clear)
+                contentDescription = getString(R.string.home_recovery_button)
+                tag = "product/extraction/preheat-recovery-clear"
+                isAllCaps = false
+                textSize = 13f
+                setTextColor(visual.warningInk)
+                background = null
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                setPadding(dp(10), dp(4), dp(6), dp(4))
+                setOnClickListener {
+                    AlertDialog.Builder(this@ExtractionActivity)
+                        .setTitle(getString(R.string.home_recovery_preheat_title))
+                        .setMessage(getString(R.string.home_recovery_preheat_message))
+                        .setPositiveButton(getString(R.string.home_recovery_clear)) { _, _ ->
+                            val active = service
+                            active?.acknowledgeManualSafety()
+                            lastPreheatRecoveryFeedback = if (active?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT) {
+                                active.snapshot.messageForDisplay { id, args -> getString(id, *args) }.takeIf { it.isNotBlank() }
+                            } else null
+                            render()
+                        }
+                        .setNegativeButton(getString(R.string.machine_settings_cancel), null)
+                        .show()
+                }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        }
+        content.addView(preheatRecoveryBanner, content.indexOfChild(workspace),
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         val actionDock = TaskActionDock(this, edgeInsetDp = 0)
         workspace.setFooter(actionDock)
         scaleReadout = ExtractionScaleReadoutView(this, visual)
@@ -728,6 +781,17 @@ class ExtractionActivity : ThemedActivity() {
             profile?.id, profile?.name, profile?.let(library::validated) == true,
             startVisible = !stopAction.visible && !observeOnly))
         stop.show(if (owner?.scalePreflight == true) getString(R.string.home_start_cancel) else getString(stopAction.labelResource))
+        val showPreheatRecovery = !observeOnly && owner?.running == true &&
+            owner.manualSafetyMessage == null &&
+            owner.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT &&
+            owner.machineWriteAcknowledgementAvailable
+        if (!showPreheatRecovery) lastPreheatRecoveryFeedback = null
+        preheatRecoveryBanner.visibility = if (showPreheatRecovery) View.VISIBLE else View.GONE
+        if (showPreheatRecovery) {
+            preheatRecoveryMessage.show(
+                lastPreheatRecoveryFeedback ?: owner?.machineWriteSafetyMessage ?: getString(R.string.machine_recovery_brew_wait)
+            )
+        }
     }
     private fun TextView.show(value: String) {
         val group = readoutGroups[this]

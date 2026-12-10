@@ -49,6 +49,7 @@ internal class ServicePreheatCancellationChecks(private val test: Instrumentatio
         })
         var checkedFixtures = 0
         var blockedEntries = 0
+        var autoClearedSuccess = 0
         var recoveredAcknowledgements=0
         var retainedDisconnected=0
         var fakeWrites=0
@@ -269,18 +270,17 @@ internal class ServicePreheatCancellationChecks(private val test: Instrumentatio
                                     val cancel=calls.last()
                                     check((cancel.third as GattOperation.Write).bytes.contentEquals(CoffeeCommands.brewWait(0).frame.toByteArray()))
                                     session.onComplete(cancel.first,cancel.second,OperationResult.Success())
-                                    check(preparation.state==BrewPreparation.State.CANCEL_WRITTEN)
+                                    check(preparation.state==BrewPreparation.State.IDLE && !recovery(instance).pending && prefs.all.isEmpty())
                                 } else {
                                     check(calls.size==2 && calls.count { it.third is GattOperation.Write }==1)
-                                    check(preparation.state==BrewPreparation.State.UNKNOWN)
+                                    check(preparation.state==BrewPreparation.State.UNKNOWN && recovery(instance).pending && prefs.all==saved)
                                 }
-                                check(recovery(instance).pending && prefs.all==saved)
                             } else if(mode==0) {
                                 check(calls.size==2)
                                 val cancel=calls.last();val write=cancel.third as GattOperation.Write
                                 check(write.bytes.contentEquals(CoffeeCommands.brewWait(0).frame.toByteArray()))
                                 session.onComplete(cancel.first,cancel.second,OperationResult.Success())
-                                check(preparation.state==BrewPreparation.State.CANCEL_WRITTEN && recovery(instance).pending && prefs.all==saved)
+                                check(preparation.state==BrewPreparation.State.IDLE && !recovery(instance).pending && prefs.all.isEmpty())
                             } else check(calls.size==1)
                             val count=calls.size
                             field(instance,"snapshot").set(instance,base)
@@ -349,13 +349,18 @@ internal class ServicePreheatCancellationChecks(private val test: Instrumentatio
                                 val c=calls.last();val op=c.third as GattOperation.Write
                                 check(op.endpoint==KnownGatt.coffeeWrite && op.withResponse && op.bytes.contentEquals(CoffeeCommands.brewWait(0).frame.toByteArray()))
                                 session.onComplete(c.first,c.second,OperationResult.Success())
-                                check(preparation.state==BrewPreparation.State.CANCEL_WRITTEN)
-                            }else check(preparation.state==BrewPreparation.State.UNKNOWN && calls.size==1)
-                            check(recovery(instance).pending && prefs.all==saved)
+                                check(preparation.state==BrewPreparation.State.IDLE && !recovery(instance).pending && prefs.all.isEmpty())
+                            } else {
+                                check(preparation.state==BrewPreparation.State.UNKNOWN && calls.size==1)
+                                check(recovery(instance).pending && prefs.all==saved)
+                            }
                             val after=instance.snapshot;val count=calls.size
                             expiry();session.onComplete(initial.first,initial.second,OperationResult.Success());session.tick()
-                            check(calls.size==count && instance.snapshot===after && scheduledPreheat.size==1 && prefs.all==saved)
-                            val reloaded=attach();check(recovery(reloaded).kind==kind && recovery(reloaded).address==address && recovery(reloaded).pending)
+                            val expectedPrefs = if (mode == 0) emptyMap() else saved
+                            check(calls.size==count && instance.snapshot===after && scheduledPreheat.size==1 && prefs.all==expectedPrefs)
+                            val reloaded=attach()
+                            if (mode == 0) check(!recovery(reloaded).pending)
+                            else check(recovery(reloaded).kind==kind && recovery(reloaded).address==address && recovery(reloaded).pending)
                             check(systemLookups==0 && permissionChecks==0 && componentCalls==0 && scaleExecutions==0)
                             fakeWrites+=calls.count { it.third is GattOperation.Write };checkedFixtures++
                             return@runOnMainSync
@@ -484,43 +489,57 @@ internal class ServicePreheatCancellationChecks(private val test: Instrumentatio
                             }
                             session.onComplete(cancel.first,cancel.second,result)
                         }
-                        val expectedState=if(mode==0)BrewPreparation.State.CANCEL_WRITTEN else BrewPreparation.State.UNKNOWN
-                        check(preparation.state==expectedState);assertPending()
-                        val resource=if(mode==0)R.string.service_shot_cancel_written else R.string.service_shot_cancel_unknown
-                        check(instance.snapshot.messageForDisplay { id,args->instance.getString(id,*args) }==instance.getString(resource))
-                        val feedback=instance.snapshot
-                        session.onComplete(initial.first,initial.second,OperationResult.Success())
-                        session.onComplete(cancel.first,cancel.second,OperationResult.Success())
-                        check(preparation.state==expectedState && instance.snapshot===feedback);assertPending()
-                        instance.acknowledgeManualSafety();assertPending()
-                        check(instance.snapshot.messageForDisplay { id,args->instance.getString(id,*args) }==
-                            instance.getString(R.string.recovery_event_brew_wait_recovery_waiting))
-                        fun blocked(service:MobileService) {
-                            val warning=requireNotNull(service.machineControlSafetyMessage)
-                            val entries=listOf(service.changeMachineSetting(change),service.resetCupCount(settings.cupCount),
-                                service.changeSleepSchedule(expected,target),service.enterSleepNow(),
-                                service.prepareBrew(selected.id,selected.scaleMode,7),service.startShot(selected.id,selected.scaleMode,7))
-                            check(entries.all { it==warning });blockedEntries+=entries.size
-                            check(recovery(service).pending && recovery(service).kind==kind && prefs.all==saved)
-                        }
-                        blocked(instance)
-                        val reloaded=attach();blocked(reloaded)
-                        if(mode==4) {
-                            check(session.state==DeviceState.FAILED && session.address==null && !queues[0].active && coffeeCloses==1)
-                            notifyIdle(8000)
-                            check(field(instance,"idleSampleSerial").getLong(instance)==idleBefore)
-                            instance.acknowledgeManualSafety();assertPending()
-                            retainedDisconnected++
+                        if (mode == 0) {
+                            check(preparation.state == BrewPreparation.State.IDLE)
+                            check(!recovery(instance).pending && instance.machineControlSafetyMessage == null)
+                            check(prefs.getString("pending_kind", null) == null && prefs.getString("pending_address", null) == null)
+                            check(instance.snapshot.messageForDisplay { id, args -> instance.getString(id, *args) } ==
+                                instance.getString(R.string.service_shot_cancel_done))
+                            val feedback = instance.snapshot
+                            session.onComplete(initial.first, initial.second, OperationResult.Success())
+                            session.onComplete(cancel.first, cancel.second, OperationResult.Success())
+                            check(preparation.state == BrewPreparation.State.IDLE && instance.snapshot === feedback && !recovery(instance).pending)
+                            check(session.state == DeviceState.READY && queues[0].active && !queues[0].inFlight && coffeeCloses == 0)
+                            check(!recovery(attach()).pending && calls.size == 2)
+                            autoClearedSuccess++
                         } else {
-                            check(session.state==DeviceState.READY && queues[0].active && !queues[0].inFlight && coffeeCloses==0)
-                            notifyIdle(8000)
-                            check(field(instance,"idleSampleSerial").getLong(instance)>idleBefore)
-                            assertPending() // Fresh awake telemetry does not itself prove cancellation or clear.
-                            instance.acknowledgeManualSafety()
-                            check(!recovery(instance).pending && preparation.state==BrewPreparation.State.IDLE)
-                            check(prefs.getString("pending_kind",null)==null && prefs.getString("pending_address",null)==null)
-                            check(!recovery(attach()).pending && calls.size==2)
-                            recoveredAcknowledgements++
+                            check(preparation.state == BrewPreparation.State.UNKNOWN); assertPending()
+                            check(instance.snapshot.messageForDisplay { id, args -> instance.getString(id, *args) } ==
+                                instance.getString(R.string.service_shot_cancel_unknown))
+                            val feedback = instance.snapshot
+                            session.onComplete(initial.first, initial.second, OperationResult.Success())
+                            session.onComplete(cancel.first, cancel.second, OperationResult.Success())
+                            check(preparation.state == BrewPreparation.State.UNKNOWN && instance.snapshot === feedback); assertPending()
+                            instance.acknowledgeManualSafety(); assertPending()
+                            check(instance.snapshot.messageForDisplay { id, args -> instance.getString(id, *args) } ==
+                                instance.getString(R.string.recovery_event_brew_wait_recovery_waiting))
+                            fun blocked(service: MobileService) {
+                                val warning = requireNotNull(service.machineControlSafetyMessage)
+                                val entries = listOf(service.changeMachineSetting(change), service.resetCupCount(settings.cupCount),
+                                    service.changeSleepSchedule(expected, target), service.enterSleepNow(),
+                                    service.prepareBrew(selected.id, selected.scaleMode, 7), service.startShot(selected.id, selected.scaleMode, 7))
+                                check(entries.all { it == warning }); blockedEntries += entries.size
+                                check(recovery(service).pending && recovery(service).kind == kind && prefs.all == saved)
+                            }
+                            blocked(instance)
+                            val reloaded = attach(); blocked(reloaded)
+                            if (mode == 4) {
+                                check(session.state == DeviceState.FAILED && session.address == null && !queues[0].active && coffeeCloses == 1)
+                                notifyIdle(8000)
+                                check(field(instance, "idleSampleSerial").getLong(instance) == idleBefore)
+                                instance.acknowledgeManualSafety(); assertPending()
+                                retainedDisconnected++
+                            } else {
+                                check(session.state == DeviceState.READY && queues[0].active && !queues[0].inFlight && coffeeCloses == 0)
+                                notifyIdle(8000)
+                                check(field(instance, "idleSampleSerial").getLong(instance) > idleBefore)
+                                assertPending() // Uncertain cancel outcomes still require explicit confirmation.
+                                instance.acknowledgeManualSafety()
+                                check(!recovery(instance).pending && preparation.state == BrewPreparation.State.IDLE)
+                                check(prefs.getString("pending_kind", null) == null && prefs.getString("pending_address", null) == null)
+                                check(!recovery(attach()).pending && calls.size == 2)
+                                recoveredAcknowledgements++
+                            }
                         }
                         before.filterKeys { it != "machine_write_safety" }.forEach { (name, values) ->
                             check(app.getSharedPreferences(fixtures.getValue(name), Context.MODE_PRIVATE).all == values)
@@ -572,7 +591,7 @@ internal class ServicePreheatCancellationChecks(private val test: Instrumentatio
             recoveredAcknowledgements==0 && retainedDisconnected==0)
         else if(blockedOnly)check(checkedFixtures==2 && blockedCancels==20 && fakeWrites==2 && blockedEntries==0 &&
             recoveredAcknowledgements==0 && retainedDisconnected==0)
-        else check(checkedFixtures == 10 && blockedEntries == 120 && fakeWrites==20 &&
-            recoveredAcknowledgements==8 && retainedDisconnected==2)
+        else check(checkedFixtures == 10 && autoClearedSuccess == 2 && blockedEntries == 96 && fakeWrites == 20 &&
+            recoveredAcknowledgements == 6 && retainedDisconnected == 2)
     }
 }

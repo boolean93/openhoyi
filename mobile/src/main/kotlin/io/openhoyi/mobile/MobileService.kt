@@ -3506,7 +3506,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             R.string.settings_missing -> snapshot.settings != null
             R.string.service_auto_boiler_off -> snapshot.settings?.brewHeating == true
             R.string.service_unavailable -> shortcutDeviceIdentity != null
-            R.string.service_shot_preheat_pending -> true
+            R.string.service_shot_preheat_pending,
+            R.string.service_shot_cancel_done -> true
             else -> false
         }
         val cafeMode = snapshot.settings?.let { it.flags and 0x04 == 0 } == true
@@ -3715,13 +3716,26 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }) done@{ result ->
             if (!brewPreparation.cancelled(token, result)) return@done
             completePassive(PassiveKind.PREHEAT,passiveRequest,result)
-            if (automaticPermit != null) autoPreheatResource = ResourceMessage(
-                if (brewPreparation.state == BrewPreparation.State.CANCEL_WRITTEN)
-                    R.string.service_shot_cancel_written else R.string.service_shot_cancel_unknown)
-            when (brewPreparation.state) {
-                BrewPreparation.State.CANCEL_WRITTEN -> event(ResourceMessage(R.string.service_shot_cancel_written), "brew_wait.cancel_written")
-                BrewPreparation.State.UNKNOWN -> event(ResourceMessage(R.string.service_shot_cancel_unknown), "brew_wait.cancel_unknown")
-                else -> Unit
+            val cleared = brewPreparation.state == BrewPreparation.State.CANCEL_WRITTEN &&
+                hub === current &&
+                current.coffeeAddress?.equals(coffeeAddress, ignoreCase = true) == true &&
+                machineWriteRecovery.clear(recoveryOwner)
+            if (cleared) {
+                brewPreparation.consumed()
+                autoPreheatInitialTemperature = null
+                autoPreheatIntent?.invalidate()
+                autoPreheatIntent = null
+                autoPreheatResource = if (automaticPermit != null) ResourceMessage(R.string.service_shot_cancel_done) else null
+                event(ResourceMessage(R.string.service_shot_cancel_done), "brew_wait.cancelled")
+            } else {
+                if (automaticPermit != null) autoPreheatResource = ResourceMessage(
+                    if (brewPreparation.state == BrewPreparation.State.CANCEL_WRITTEN)
+                        R.string.service_shot_cancel_written else R.string.service_shot_cancel_unknown)
+                when (brewPreparation.state) {
+                    BrewPreparation.State.CANCEL_WRITTEN -> event(ResourceMessage(R.string.service_shot_cancel_written), "brew_wait.cancel_written")
+                    BrewPreparation.State.UNKNOWN -> event(ResourceMessage(R.string.service_shot_cancel_unknown), "brew_wait.cancel_unknown")
+                    else -> Unit
+                }
             }
             refreshSafetyNotification()
         }
