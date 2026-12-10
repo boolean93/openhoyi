@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_card_title">Data backup and restore</string>
+    <string name="backup_card_scope">Includes custom curves and sequences, bean inventory, brew records and curve samples, app settings, and custom wallpaper. Excludes AI keys, chat history, Bluetooth state, and diagnostic logs.</string>
+    <string name="backup_current_data_summary">On this device: %1$d curves · %2$d beans · %3$d shots</string>
+    <string name="backup_current_data_summary_wallpaper">On this device: %1$d curves · %2$d beans · %3$d shots · Custom wallpaper</string>
+    <string name="backup_last_time">Last backup: %1$s</string>
+    <string name="backup_last_time_never">Last backup: Never</string>
+    <string name="backup_export_action">Back up now</string>
+    <string name="backup_exporting">Backing up…</string>
+    <string name="backup_restore_action">Restore from backup</string>
+    <string name="backup_inspecting">Verifying backup…</string>
+    <string name="backup_restoring">Restoring…</string>
+    <string name="backup_export_success">Backup saved (%1$d curves · %2$d beans · %3$d shots).</string>
+    <string name="backup_export_failed">Backup failed: %1$s</string>
+    <string name="backup_inspect_invalid">Unrecognized or corrupted file. Select a valid OpenHOYI backup archive.</string>
+    <string name="backup_inspect_unsupported_version">This backup was created by a newer OpenHOYI version (format v%1$d). Update the app before restoring.</string>
+    <string name="backup_inspect_failed">Could not read backup: %1$s</string>
+    <string name="backup_restore_blocked_busy">An extraction or machine operation is in progress. Wait until it finishes before restoring.</string>
+    <string name="backup_restore_confirm_title">Restore this backup?</string>
+    <string name="backup_restore_confirm_body">Backup time: %1$s\nSource version: %2$s\n\nContents:\n• Custom curves: %3$d (%4$d sequences)\n• Bean batches: %5$d\n• Brew records: %6$d (%7$d curve samples)\n• Custom wallpaper: %8$s\n• App settings: %9$d groups\n\nRestoring will replace these items on this device and restart the app. Bluetooth pairings, AI keys, and device safety records are kept.</string>
+    <string name="backup_restore_confirm_wallpaper_yes">Included</string>
+    <string name="backup_restore_confirm_wallpaper_no">Not included</string>
+    <string name="backup_restore_confirm_action">Replace and restore</string>
+    <string name="backup_restore_failed">Restore failed; existing data kept: %1$s</string>
+    <string name="backup_restore_completed">Backup data restored</string>
+
+    <string name="backup_auto_title">Automatic scheduled backup</string>
+    <string name="backup_auto_folder_label">Backup folder</string>
+    <string name="backup_auto_folder_unset">No folder selected</string>
+    <string name="backup_auto_folder_choose">Choose folder</string>
+    <string name="backup_auto_folder_change">Change folder</string>
+    <string name="backup_auto_folder_permission_lost">Folder access expired. Choose the folder again.</string>
+    <string name="backup_auto_folder_selected">Auto-backup folder set: %1$s</string>
+    <string name="backup_auto_folder_denied">Could not obtain persistent read/write access to the selected folder.</string>
+    <string name="backup_auto_interval_label">Backup frequency</string>
+    <string name="backup_auto_interval_title">Automatic backup frequency</string>
+    <string name="backup_auto_interval_daily">Daily</string>
+    <string name="backup_auto_interval_every_3_days">Every 3 days</string>
+    <string name="backup_auto_interval_weekly">Weekly</string>
+    <string name="backup_auto_retention_hint">Writes only to the selected folder and keeps the latest %1$d automatic backups without removing other files.</string>
+    <string name="backup_auto_status_success">Last automatic backup: %1$s</string>
+    <string name="backup_auto_status_failed">Last automatic backup failed (%1$s). Will retry on next trigger.</string>
+    <string name="backup_auto_status_pending">No automatic backup yet</string>
+    <string name="backup_auto_run_now">Run auto backup now</string>
+    <string name="backup_auto_running">Running auto backup…</string>
+    <string name="backup_auto_run_success">Automatic backup saved to folder.</string>
+    <string name="backup_picker_unavailable">System file picker is unavailable.</string>
+</resources>

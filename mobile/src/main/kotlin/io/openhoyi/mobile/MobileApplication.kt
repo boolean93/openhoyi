@@ -26,6 +26,7 @@ class MobileApplication : Application() {
     private lateinit var languageContext: AppLanguageContextProvider
     internal lateinit var releaseUpdates: ReleaseUpdateOwner
         private set
+    internal val appBackup by lazy { AppBackupOwner(this) }
     internal val diagnosticStorage by lazy { DiagnosticStorageOwner(this) }
     internal val visibility = AppVisibility()
     internal val serviceAvailability = ServiceAvailability()
@@ -42,6 +43,7 @@ class MobileApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (ownProcessName()?.endsWith(":backup_restart") == true) return
         // The exported Mock fixture has its own process. It must not construct owners that
         // can inspect/update downloads or initialize device/session preferences.
         if (BuildConfig.MOCK_MODE) {
@@ -57,6 +59,13 @@ class MobileApplication : Application() {
         autoConnect=DeviceAutoConnectOwner(this)
         registerActivityLifecycleCallbacks(AppVisibilityCallbacks(visibility))
         releaseUpdates = ReleaseUpdateOwner(this)
+        visibility.observe("app-backup-scheduler") { visible ->
+            if (!visible) {
+                appBackup.maybeRunAutoBackup()
+            } else {
+                Handler(Looper.getMainLooper()).postDelayed({ appBackup.maybeRunAutoBackup() }, 10_000L)
+            }
+        }
         if (!BuildConfig.MOCK_MODE) Thread({
             // Load preferences before a terminal BLE event; a cold startup never waits on review.
             runCatching { shotReviews.warmup() }
@@ -199,6 +208,9 @@ class MobileApplication : Application() {
                 runCatching { logs.record("journal.observation_unavailable", mapOf("type" to error.javaClass.simpleName)) }
             }
             result.getOrThrow()
+            if (entry.status == ShotHistory.Status.ENDED) {
+                Handler(Looper.getMainLooper()).postDelayed({ appBackup.maybeRunAutoBackup() }, 3_000L)
+            }
         }).also { recent ->
             runCatching { recent.reconcileJournal(journalStoreResult.getOrThrow()) }
                 .onSuccess {

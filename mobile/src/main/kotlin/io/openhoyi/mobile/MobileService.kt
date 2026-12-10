@@ -1557,6 +1557,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         val app = application as MobileApplication
         app.releaseUpdates.serviceCreated(this)
+        app.appBackup.serviceCreated(this)
         app.curveDeletionGuards[ownerId] = { id ->
             CurveDeletionPolicy.inUse(id, dispatchingCurveId, series.curveId,
                 ShotGate.active(shotState) || scalePreflight,
@@ -4707,12 +4708,20 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
+    internal fun isBusyForBackup(): Boolean =
+        manualShotActive || ShotGate.active(shotState) || brewPreparation.active ||
+            cupResetBusy || scheduleBusy ||
+            MachineRecoveryActivity.isBusy(settingsWrite.state) ||
+            MachineRecoveryActivity.isBusy(sleepNow.state) ||
+            shotRecovery.pending
+
     override fun onDestroy() {
         machineWriterFence.beginDrain(retire=true)
         handler.removeCallbacks(boilerTargetPump)
         manualPresentation.disconnected(requireIdle = passiveCommitted, points = terminalManualPoints())
         settleLeverWriteUnknown()
         (application as MobileApplication).releaseUpdates.serviceDestroyed(this)
+        (application as MobileApplication).appBackup.serviceDestroyed(this)
 
         (application as MobileApplication).curveDeletionGuards.remove(ownerId)
         running = false
