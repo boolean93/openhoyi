@@ -63,9 +63,12 @@ NON_APP_RELEASE_EXACT_FILES = frozenset({
     ".github/pull_request_template.md",
     ".github/workflows/product-pages.yml",
     ".github/workflows/branch-policy.yml",
+    "scripts/r2_sync.py",
+    "scripts/release_update_index.py",
 })
 NON_APP_RELEASE_PREFIXES = (
     "site/",
+    "infra/cloudflare-worker/",
     ".github/rulesets/",
     "mobile/src/androidTest/",
     "mobile/src/test/",
@@ -77,8 +80,12 @@ NON_MOCK_EXACT_FILES = frozenset({
     ".github/pull_request_template.md",
     ".github/workflows/product-pages.yml",
     ".github/workflows/branch-policy.yml",
+    "scripts/r2_sync.py",
+    "scripts/test_r2_sync.py",
+    "scripts/release_update_index.py",
+    "scripts/test_release_update_index.py",
 })
-NON_MOCK_PREFIXES = (".github/rulesets/",)
+NON_MOCK_PREFIXES = (".github/rulesets/", "infra/cloudflare-worker/")
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _HEX40 = re.compile(r"[0-9a-f]{40}")
