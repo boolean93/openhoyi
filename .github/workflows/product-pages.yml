@@ -6,9 +6,11 @@ on:
       - 'site/**'
       - 'scripts/test_product_pages.py'
       - 'scripts/*release_update_index*'
+      - 'scripts/*r2_sync*'
       - 'scripts/curve_import_prompt.py'
       - 'scripts/test_curve_import_prompt.py'
       - 'docs/curve-import/**'
+      - 'infra/cloudflare-worker/**'
       - '.github/workflows/product-pages.yml'
   push:
     branches: [develop]
@@ -16,9 +18,11 @@ on:
       - 'site/**'
       - 'scripts/test_product_pages.py'
       - 'scripts/*release_update_index*'
+      - 'scripts/*r2_sync*'
       - 'scripts/curve_import_prompt.py'
       - 'scripts/test_curve_import_prompt.py'
       - 'docs/curve-import/**'
+      - 'infra/cloudflare-worker/**'
       - '.github/workflows/product-pages.yml'
   # GITHUB_TOKEN release writes do not emit a triggering release event.
   workflow_run:
@@ -49,6 +53,7 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p test_product_pages.py -v
           python3 -m unittest discover -s scripts -p test_release_update_index.py -v
+          python3 -m unittest discover -s scripts -p test_r2_sync.py -v
           python3 -m unittest discover -s scripts -p test_curve_import_prompt.py -v
 
   deploy:
@@ -90,6 +95,7 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p test_product_pages.py -v
           python3 -m unittest discover -s scripts -p test_release_update_index.py -v
+          python3 -m unittest discover -s scripts -p test_r2_sync.py -v
           python3 -m unittest discover -s scripts -p test_curve_import_prompt.py -v
           python3 scripts/release_update_index.py generate
       - if: steps.gate.outputs.needed == 'true'
@@ -118,3 +124,10 @@ jobs:
       - name: Confirm public index bytes (including CDN propagation)
         if: steps.gate.outputs.needed == 'true'
         run: python3 scripts/release_update_index.py verify-public
+      - name: Sync verified release assets to Cloudflare R2
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: python3 scripts/r2_sync.py --skip-if-unconfigured
