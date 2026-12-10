@@ -24,13 +24,19 @@ class LunarConnectionPathTest {
         val writeTimes=mutableListOf<Long>()
         val closed=mutableListOf<Long>()
         private var completed=0
+        private var negotiatedMtu=23
         private val driver=object:GattDriver {
             override fun execute(generation:Long,token:Long,operation:GattOperation):Boolean {
+                if(operation is GattOperation.Connect) negotiatedMtu=23
+                if(operation is GattOperation.Write) {
+                    val maxPayload=(negotiatedMtu-3).coerceAtLeast(20)
+                    if(operation.bytes.size>maxPayload) return false
+                    writeTimes+=now
+                }
                 operations+=Triple(generation,token,operation)
-                if(operation is GattOperation.Write)writeTimes+=now
                 return true
             }
-            override fun close(generation:Long) {closed+=generation}
+            override fun close(generation:Long) {negotiatedMtu=23;closed+=generation}
         }
         // Use the live advertisement rather than a stale generic cached name, as ScanCoordinator does.
         private val name=ScaleAdvertisementClassifier.discoveryName("ACAIA","LUNAR 123456")
@@ -41,7 +47,10 @@ class LunarConnectionPathTest {
 
         private fun complete(result:OperationResult=OperationResult.Success()) {
             assertTrue("No queued GATT operation to complete",completed<operations.size)
-            val (generation,token,_)=operations[completed++]
+            val (generation,token,op)=operations[completed++]
+            if(op is GattOperation.RequestMtu && result is OperationResult.Success && op.mtu>=23) {
+                negotiatedMtu=op.mtu
+            }
             session.onComplete(generation,token,result)
         }
         fun boot(mtuResult:OperationResult=OperationResult.Success(), writeWithoutResponse:Boolean=true) {

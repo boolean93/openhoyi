@@ -21,10 +21,16 @@ class ScaleBusinessPipelineTest {
         payload.map(Int::toByte).toByteArray()+byteArrayOf(0,0)
     private class Driver:GattDriver {
         val operations=mutableListOf<Triple<Long,Long,GattOperation>>()
+        var negotiatedMtu=23
         override fun execute(generation:Long,token:Long,operation:GattOperation):Boolean {
+            if(operation is GattOperation.Connect) negotiatedMtu=23
+            if(operation is GattOperation.Write) {
+                val maxPayload=(negotiatedMtu-3).coerceAtLeast(20)
+                if(operation.bytes.size>maxPayload) return false
+            }
             operations+=Triple(generation,token,operation);return true
         }
-        override fun close(generation:Long) {}
+        override fun close(generation:Long) {negotiatedMtu=23}
     }
     private class Fixture(val adapter:ScaleProtocolAdapter) {
         var now=100L
@@ -36,7 +42,11 @@ class ScaleBusinessPipelineTest {
             scaleAdapter=adapter,scaleObservation={sample->snapshot=snapshot.copy(scaleObservation=sample,
                 scaleCapabilities=sample.capabilities)})
         fun complete(result:OperationResult=OperationResult.Success()) {
-            val (g,t,_)=driver.operations.last();session.onComplete(g,t,result)
+            val (g,t,op)=driver.operations.last()
+            if(op is GattOperation.RequestMtu && result is OperationResult.Success && op.mtu>=23) {
+                driver.negotiatedMtu=op.mtu
+            }
+            session.onComplete(g,t,result)
         }
         fun boot() {
             session.connect("AA:BB:CC:DD:EE:FF");complete()
