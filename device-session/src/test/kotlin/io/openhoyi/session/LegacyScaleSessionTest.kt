@@ -11,11 +11,21 @@ class LegacyScaleSessionTest {
     private fun felicita(unit:String=" g")=byteArrayOf(1,2,43)+"001800".toByteArray()+unit.toByteArray()+byteArrayOf(83,79,48,34,137.toByte(),13,10)
     private class Driver:GattDriver {
         val operations=mutableListOf<Triple<Long,Long,GattOperation>>()
+        val rejectedWrites=mutableListOf<GattOperation.Write>()
         val closed=mutableListOf<Long>()
+        var negotiatedMtu=23
         override fun execute(generation:Long,token:Long,operation:GattOperation):Boolean {
+            if(operation is GattOperation.Connect) negotiatedMtu=23
+            if(operation is GattOperation.Write) {
+                val maxPayload=(negotiatedMtu-3).coerceAtLeast(20)
+                if(operation.bytes.size>maxPayload) {
+                    rejectedWrites+=operation
+                    return false
+                }
+            }
             operations+=Triple(generation,token,operation);return true
         }
-        override fun close(generation:Long) {closed+=generation}
+        override fun close(generation:Long) {negotiatedMtu=23;closed+=generation}
     }
     private class Fixture(val adapter:ScaleProtocolAdapter,onState:(DeviceState)->Unit={}) {
         var now=100L
@@ -25,7 +35,11 @@ class LegacyScaleSessionTest {
         val session=DeviceSession(DeviceRole.BOOKOO,driver,{now},stateChanged=onState,
             diagnostic={diagnostics+=it},scaleAdapter=adapter,scaleObservation={seen+=it})
         fun complete(result:OperationResult=OperationResult.Success()) {
-            val(g,t,_)=driver.operations.last();session.onComplete(g,t,result)
+            val(g,t,op)=driver.operations.last()
+            if(op is GattOperation.RequestMtu && result is OperationResult.Success && op.mtu>=23) {
+                driver.negotiatedMtu=op.mtu
+            }
+            session.onComplete(g,t,result)
         }
         fun characteristics():List<CharacteristicInfo> {
             val notify=requireNotNull(adapter.notifyEndpoint)
@@ -449,7 +463,11 @@ class LegacyScaleSessionTest {
         val legacySession=DeviceSession(DeviceRole.BOOKOO,legacyDriver,{now},
             scaleAdapter=AcaiaPearlScaleProtocolAdapter,scaleObservation={seen+=it})
         fun complete(driver:Driver,session:DeviceSession,result:OperationResult=OperationResult.Success()) {
-            val (g,t,_)=driver.operations.last();session.onComplete(g,t,result)
+            val (g,t,op)=driver.operations.last()
+            if(op is GattOperation.RequestMtu && result is OperationResult.Success && op.mtu>=23) {
+                driver.negotiatedMtu=op.mtu
+            }
+            session.onComplete(g,t,result)
         }
         legacySession.connect("AA:BB:CC:DD:EE:01");complete(legacyDriver,legacySession)
         val legacyEp=AcaiaLegacyScaleProtocolAdapter.writeEndpoint
@@ -546,5 +564,28 @@ class LegacyScaleSessionTest {
         assertEquals("oz",f.session.scaleNonGramUnit)
         f.session.disconnect()
         assertNull(f.session.scaleNonGramUnit)
+    }
+
+    @Test fun acaiaStatusQueryRespectsNegotiatedMtuAndDegradesGracefullyWhenMtuFails() {
+        val f=Fixture(AcaiaPearlScaleProtocolAdapter)
+        f.session.connect("AA:BB:CC:DD:EE:FF");f.complete()
+        f.complete(OperationResult.Success(f.characteristics()))
+        assertEquals(GattOperation.RequestMtu(247),f.driver.operations.last().third)
+        f.complete(OperationResult.Failed("MTU request timeout")) // MTU stays at default 23 (20B ATT limit).
+        f.complete() // Subscribe
+        val start=f.now
+        for(command in f.adapter.initializationCommands) {
+            f.now=start+command.delayMs;f.session.tick();f.complete()
+        }
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        // 21-byte 0x06 status query exceeds 20B default ATT limit -> rejected by driver, session stays alive.
+        f.now+=2000;f.session.tick()
+        assertEquals(1,f.driver.rejectedWrites.size)
+        assertEquals(21,f.driver.rejectedWrites.single().bytes.size)
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        // Session still reaches READY when unsolicited/delayed grams status + weight arrive.
+        f.notify(unit+weight)
+        assertEquals(DeviceState.READY,f.session.state)
+        assertEquals(12345,f.seen.single().hundredthsGram)
     }
 }

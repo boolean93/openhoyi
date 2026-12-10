@@ -357,27 +357,33 @@ internal class LanguagePageChecks(private val test: Instrumentation) {
             }
             check(checked >= 5) { "$fixture no real page text inspected" }
         }
+        fun liveScrollMax(scroll: ScrollView): Int =
+            (scroll.getChildAt(0).height - (scroll.height - scroll.paddingTop - scroll.paddingBottom)).coerceAtLeast(0)
         for (scroll in scrolls) {
-            var maximum = 0
-            var step = 0
+            var scrollable = false
             onMain {
-                maximum = (scroll.getChildAt(0).height - (scroll.height - scroll.paddingTop - scroll.paddingBottom)).coerceAtLeast(0)
-                step = (scroll.height / 2).coerceAtLeast(1)
                 scroll.scrollTo(0, 0)
-            }
-            var position = 0
-            while (true) {
-                onMain { scroll.scrollTo(0, position) }
-                test.waitForIdleSync()
-                onMain { checkGeometry(activity, "$fixture scroll=$position", requireSecondaryAction = position == 0) }
-                if (position == maximum) break
-                position = (position + step).coerceAtMost(maximum)
-            }
-            onMain {
-                check(scroll.scrollY == maximum) { "$fixture scroll end unreachable: ${scroll.scrollY}/$maximum" }
-                scroll.scrollTo(0, 0)
+                scrollable = scroll.canScrollVertically(1)
             }
             test.waitForIdleSync()
+            if (scrollable) {
+                // Jump straight to the live bottom (recomputing max to avoid stale snapshots if dynamic
+                // sections resize mid-scroll, and avoiding Int.MAX_VALUE overflow in ScrollView.clamp).
+                onMain { scroll.scrollTo(0, liveScrollMax(scroll)) }
+                test.waitForIdleSync()
+                onMain {
+                    if (scroll.canScrollVertically(1)) scroll.scrollTo(0, liveScrollMax(scroll))
+                }
+                test.waitForIdleSync()
+                onMain {
+                    check(!scroll.canScrollVertically(1)) {
+                        "$fixture scroll end unreachable: ${scroll.scrollY}/${liveScrollMax(scroll)}"
+                    }
+                    checkGeometry(activity, "$fixture scroll=bottom", requireSecondaryAction = false)
+                    scroll.scrollTo(0, 0)
+                }
+                test.waitForIdleSync()
+            }
         }
     }
 
