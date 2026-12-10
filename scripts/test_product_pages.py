@@ -264,8 +264,9 @@ class ProductPagesTest(unittest.TestCase):
                      "不要连续发指令", "切勿卸载旧版或清数据",
                      "旧数据不自动迁移", "io.openhoyi.mobile", "SHA-256",
                      "核对版本与哈希", "机器与秤分开连", "初次冲煮留在机旁",
-                     "保留机身停水方式"):
+                     "保留机身停水方式", "加入微信交流群"):
             self.assertIn(text, download)
+        self.assertIn('href="#support"', download)
 
     def test_support_channels_are_linked(self):
         expected = {

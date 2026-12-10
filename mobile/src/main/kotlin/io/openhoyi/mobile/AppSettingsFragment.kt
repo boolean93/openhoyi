@@ -63,11 +63,13 @@ class AppSettingsFragment : Fragment() {
     fun openSection(key: String) { val current=document;if(current==null)pendingSection=key else current.navigate(key) }
     override fun onSaveInstanceState(outState: Bundle) {
         document?.save(outState)
+        communitySponsorCard?.save(outState)
         machineControls?.let { controls -> machineState = Bundle().also { controls.save(it) } }
         outState.putBundle("machineControls", machineState)
         super.onSaveInstanceState(outState)
     }
     private var updateCard: ReleaseUpdateCard? = null
+    private var communitySponsorCard: AboutCommunitySponsorCard? = null
     private var diagnosticStorageCard: DiagnosticStorageCard? = null
     private var feedbackCard: BrewFeedbackPreferencesCard? = null
     private var fontSizeCard: AppFontSizePreferencesCard? = null
@@ -319,6 +321,7 @@ class AppSettingsFragment : Fragment() {
         style.add(info, aboutCard, 4)
         style.add(aboutCard, style.text(getString(R.string.settings_category_update), TaskProductVisualStyle.action))
         updateCard = ReleaseUpdateCard(activity, aboutCard, visual)
+        communitySponsorCard = AboutCommunitySponsorCard(activity, info, visual, savedState = state)
         val aboutDetails = style.column()
         val website = style.button(Button(activity)).apply {
             text = getString(R.string.settings_project_home)
@@ -398,7 +401,7 @@ class AppSettingsFragment : Fragment() {
         machineControls?.start()
         feedbackCard?.start(); feedbackCard?.refresh()
         navigationVisibilityCard?.refresh()
-        updateCard?.resume(); diagnosticStorageCard?.resume()
+        updateCard?.resume(); communitySponsorCard?.resume(); diagnosticStorageCard?.resume()
     }
     override fun onPause() {
         stopShortcutPreferenceObserver?.invoke(); stopShortcutPreferenceObserver = null
@@ -406,7 +409,7 @@ class AppSettingsFragment : Fragment() {
         deviceControls?.close()
         machineControls?.stop()
         feedbackCard?.pausePreview(); feedbackCard?.stop(); languageCard?.close(); fontSizeCard?.close(); appearanceCard?.close()
-        updateCard?.pause(); diagnosticStorageCard?.pause()
+        updateCard?.pause(); communitySponsorCard?.pause(); diagnosticStorageCard?.pause()
         (requireActivity() as MainActivity).removeServiceObserver(serviceObserver)
         service = null
         exportGeneration++
@@ -425,6 +428,7 @@ class AppSettingsFragment : Fragment() {
         machineControls = null
         feedbackCard = null; languageCard = null; fontSizeCard = null; appearanceCard = null; navigationVisibilityCard = null; exportStatus = null
         updateCard?.close(); updateCard = null
+        communitySponsorCard?.close(); communitySponsorCard = null
         diagnosticStorageCard?.pause(); diagnosticStorageCard = null
         super.onDestroyView()
     }
