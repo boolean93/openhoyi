@@ -68,6 +68,7 @@ class ExtractionActivity : ThemedActivity() {
     private lateinit var connectDevices: Button
     private lateinit var detailsButton: Button
     private var toolsDialog: AlertDialog? = null
+    private var toolsPanel: ExtractionToolsDialog? = null
     private lateinit var chooseBeans: Button
     private lateinit var live: TextView
     private lateinit var elapsedValue: TextView
@@ -397,27 +398,58 @@ class ExtractionActivity : ThemedActivity() {
         if (!isChangingConfigurations) service?.leaveAutoPreheat()?.let { PreheatToast.show(this, it) }
         feedbackUi.leave(isChangingConfigurations)
         visible = false; handler.removeCallbacks(refresh)
-        toolsDialog?.dismiss(); toolsDialog = null
+        toolsDialog?.dismiss(); toolsDialog = null; toolsPanel = null
         unbindAutomaticReview?.invoke(); unbindAutomaticReview = null; automaticReviewId = null
         if (::automaticReview.isInitialized) automaticReview.clearMenu()
         release(); super.onStop()
     }
     private fun showTools() {
         if (toolsDialog?.isShowing == true) return
-        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        automaticReview.addMenu(body) { review ->
-            val id = automaticReviewId
-            if (id != null && service?.chartTraceIdentity == id) {
-                toolsDialog?.dismiss()
-                automaticReviewDialog?.dismiss()
-                automaticReviewDialog = showShotReviewDetails(this, review)
-            }
+        val sources = linkedMapOf(
+            "choose-curve" to chooseCurve,
+            "connect-devices" to connectDevices,
+            "choose-beans" to chooseBeans,
+            "reference-choice" to referenceChoice,
+            "overview" to detailsButton,
+            "prepare" to prepare,
+            "cancel-prepare" to cancelPrepare,
+        )
+        lateinit var panel: ExtractionToolsDialog
+        panel = ExtractionToolsDialog(
+            activity = this,
+            style = style,
+            visual = visual,
+            sources = sources,
+            showStatusEntry = false,
+            onStatusClick = null,
+            onActionClick = { _, original ->
+                if (original.isEnabled) {
+                    toolsDialog?.dismiss()
+                    original.performClick()
+                }
+            },
+            automaticReview = automaticReview,
+            onReviewClick = { review ->
+                val id = automaticReviewId
+                if (id != null && service?.chartTraceIdentity == id) {
+                    toolsDialog?.dismiss()
+                    automaticReviewDialog?.dismiss()
+                    automaticReviewDialog = showShotReviewDetails(this, review)
+                }
+            },
+            onDismissed = {
+                if (toolsPanel === panel) {
+                    toolsPanel = null
+                    toolsDialog = null
+                    automaticReview.clearMenu()
+                }
+            },
+        )
+        toolsPanel = panel
+        toolsDialog = panel.dialog
+        panel.syncActions { original ->
+            original.visibility == View.VISIBLE && (original.parent as? View)?.visibility != View.GONE
         }
-        listOf(chooseCurve, connectDevices, chooseBeans, referenceChoice, detailsButton, prepare, cancelPrepare).forEach { original ->
-            HoyiUi.button(this, body, original.text.toString()) { original.performClick() }.isEnabled = original.isEnabled
-        }
-        toolsDialog = AppDialog.show(this, getString(R.string.task_tools), body,
-            AppDialog.Action(getString(android.R.string.ok)) {}, null)
     }
     private fun release() { if (bound) { unbindService(connection); bound = false }; service = null }
     private fun notificationsAllowed(): Boolean = BuildConfig.MOCK_MODE || Build.VERSION.SDK_INT < 33 ||

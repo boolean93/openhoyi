@@ -60,4 +60,76 @@ class ExtractionStatusPresentationTest {
         assertEquals(ExtractionStatusPresentation.Severity.ADVICE, mismatched.severity)
         assertNotEquals(ordinary.identity, mismatched.identity)
     }
+    @Test fun badgeSuppressesProgressAndNotificationOnlyNoiseWhilePreservingWarningsAndCritical() {
+        assertEquals(ExtractionStatusPresentation.Badge.NONE, ExtractionStatusPresentation.badgeFor(emptyList()))
+        assertEquals(
+            ExtractionStatusPresentation.Badge.NONE,
+            ExtractionStatusPresentation.badgeFor(ExtractionStatusPresentation.signals(normal.copy(notificationsBlocked = true))),
+        )
+        assertEquals(
+            ExtractionStatusPresentation.Badge.NONE,
+            ExtractionStatusPresentation.badgeFor(ExtractionStatusPresentation.signals(normal.copy(manualShot = true))),
+        )
+        assertEquals(
+            ExtractionStatusPresentation.Badge.NONE,
+            ExtractionStatusPresentation.badgeFor(
+                ExtractionStatusPresentation.signals(
+                    normal.copy(preparationNeeded = true, preparation = BrewPreparation.State.WAITING_TEMP),
+                ),
+            ),
+        )
+        assertEquals(
+            ExtractionStatusPresentation.Badge.WARNING,
+            ExtractionStatusPresentation.badgeFor(
+                ExtractionStatusPresentation.signals(normal.copy(scaleExpected = true, scaleFresh = false)),
+            ),
+        )
+        assertEquals(
+            ExtractionStatusPresentation.Badge.CRITICAL,
+            ExtractionStatusPresentation.badgeFor(
+                ExtractionStatusPresentation.signals(normal.copy(alarmBits = 1, notificationsBlocked = true)),
+            ),
+        )
+    }
+    @Test fun disconnectedIdleCollapsesRedundantMachineEchoesWithoutHidingSafetyBlockers() {
+        val collapsed = ExtractionStatusPresentation.signals(
+            normal.copy(
+                coffeeDisconnectedIdle = true,
+                startBlocked = true,
+                preparationNeeded = true,
+                preparation = BrewPreparation.State.IDLE,
+                alarmBits = null,
+                alarmAt = null,
+                machineFresh = false,
+            ),
+        )
+        assertEquals(listOf(ExtractionStatusPresentation.Kind.MACHINE_DATA), collapsed.map { it.kind })
+        assertEquals(ExtractionStatusPresentation.Badge.WARNING, ExtractionStatusPresentation.badgeFor(collapsed))
+
+        val withSafety = ExtractionStatusPresentation.signals(
+            normal.copy(
+                coffeeDisconnectedIdle = true,
+                startBlocked = true,
+                preparationNeeded = true,
+                preparation = BrewPreparation.State.UNKNOWN,
+                alarmBits = 1,
+                alarmAt = null,
+                machineFresh = false,
+                machineSafety = true,
+                writePending = true,
+                writeUnknown = true,
+            ),
+        )
+        assertEquals(
+            setOf(
+                ExtractionStatusPresentation.Kind.PREPARATION,
+                ExtractionStatusPresentation.Kind.ALARM,
+                ExtractionStatusPresentation.Kind.MACHINE_SAFETY,
+                ExtractionStatusPresentation.Kind.WRITE,
+                ExtractionStatusPresentation.Kind.MACHINE_DATA,
+            ),
+            withSafety.map { it.kind }.toSet(),
+        )
+        assertEquals(ExtractionStatusPresentation.Badge.CRITICAL, ExtractionStatusPresentation.badgeFor(withSafety))
+    }
 }
