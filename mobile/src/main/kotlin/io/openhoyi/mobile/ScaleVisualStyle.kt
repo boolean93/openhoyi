@@ -243,10 +243,11 @@ internal fun presentScaleConnection(
     secondaryHundredthsGram: Int?,
     indicatorDot: View? = null,
     style: TaskProductVisualStyle? = null,
+    nonGramUnit: String? = null,
 ) {
     val connected = state == DeviceState.READY
     val context = status.context
-    val connection = context.getString(if (connected) R.string.home_connected else DeviceStatusText.resource(state))
+    val connection = context.getString(if (connected) R.string.home_connected else DeviceStatusText.scaleResource(state, nonGramUnit))
     val detail = secondaryHundredthsGram?.let {
         context.getString(R.string.scale_secondary_value, String.format(Locale.getDefault(), "%.2f", it / 100.0))
     }

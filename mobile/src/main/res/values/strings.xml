@@ -181,6 +181,7 @@
     <string name="device_state_failed">连接失败</string>
     <string name="device_state_protocol_timeout">"同步超时"</string>
     <string name="device_state_auth_failed">"认证中断"</string>
+    <string name="device_state_scale_non_gram">"请将秤切回克 (g)"</string>
     <string name="home_lever_manual">手动</string>
     <string name="home_lever_pressure">自动压力</string>
     <string name="home_lever_flow">自动流量</string>

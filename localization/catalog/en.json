@@ -177,6 +177,7 @@
   "device_state_initializing": "Initializing",
   "device_state_synchronizing": "Synchronizing",
   "device_state_ready": "Ready",
+  "device_state_scale_non_gram": "Switch scale to grams (g)",
   "device_state_unsupported": "Unsupported",
   "device_state_failed": "Connection failed",
   "device_state_protocol_timeout": "Sync timeout",

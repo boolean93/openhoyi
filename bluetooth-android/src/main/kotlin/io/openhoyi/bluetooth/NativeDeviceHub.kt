@@ -159,6 +159,8 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
     val scaleConnectionBlocked:Boolean get()=scaleSlot.blocked
     val scaleProtocolId:String? get()=scaleSlot.current?.selection?.protocolId
     val scaleAddress:String? get()=scaleSlot.current?.owner?.device?.session?.let { it.address.takeIf { _->it.state==DeviceState.READY } }
+    /** Display-only non-gram unit reported by the active scale (e.g. "oz"); never a control permit. */
+    val scaleNonGramUnit:String? get()=scaleSlot.current?.owner?.device?.session?.scaleNonGramUnit
     val coffeeGeneration:Long get()=coffee.session.generation
     val coffeeFirmware:CoffeeFirmware? get()=coffee.session.observedFirmware
     val coffeeSettingsObservedAtMs:Long? get()=coffee.session.settingsObservedAtMs

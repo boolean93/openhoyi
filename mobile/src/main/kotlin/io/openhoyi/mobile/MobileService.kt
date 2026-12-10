@@ -93,6 +93,8 @@ data class MobileSnapshot(
     val message: SnapshotMessage? = null,
     /** Display-only reason for the last coffee FAILED state; never a control permit. */
     val coffeeFailure: CoffeeSessionFailure? = null,
+    /** Display-only non-gram unit reported by a scale (e.g. "oz"); never a control permit. */
+    val scaleNonGramUnit: String? = null,
 ) {
     /** Null means no event yet; an explicit empty event must not be replaced. */
     fun messageForDisplay(text: (Int, Array<out Any?>) -> String): String =
@@ -1027,9 +1029,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     coffeeFailure = if (state == DeviceState.FAILED) hub?.coffeeFailure else null)
             else snapshot.copy(coffeeState = state, coffeeFailure = null)
         } else if (state != DeviceState.READY) {
-            snapshot.copy(scaleState = state, scaleObservation = null, scaleCapabilities = null)
+            val nonGram = if (state == DeviceState.SYNCHRONIZING || state == DeviceState.FAILED) hub?.scaleNonGramUnit else null
+            snapshot.copy(scaleState = state, scaleObservation = null, scaleCapabilities = null, scaleNonGramUnit = nonGram)
         }
-        else snapshot.copy(scaleState = state)
+        else snapshot.copy(scaleState = state, scaleNonGramUnit = null)
         if (role == DeviceRole.COFFEE) when (state) {
             DeviceState.READY -> {
                 boilerDisplayRebound = boilerDisplayRebound?.takeIf { rebound ->
@@ -4703,7 +4706,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         hubForeground = false
         snapshot = snapshot.copy(coffeeState = DeviceState.DISCONNECTED, scaleState = DeviceState.DISCONNECTED,
             coffee = null, coffeeAt = null, alarmBits = null, alarmAt = null, scanning = false,
-            scaleObservation = null, scaleCapabilities = null)
+            scaleObservation = null, scaleCapabilities = null, scaleNonGramUnit = null)
         (application as MobileApplication).serviceAvailability.stopped(ownerId)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

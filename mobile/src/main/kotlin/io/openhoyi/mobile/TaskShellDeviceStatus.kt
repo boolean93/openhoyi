@@ -49,9 +49,11 @@ internal object TaskShellDeviceStatus {
 
     fun canReconnect(state: DeviceState, active: Boolean): Boolean = !active && !connecting(state)
 
-    fun scale(state: DeviceState, suppressed: Boolean): Int = when {
+    fun scale(state: DeviceState, suppressed: Boolean, nonGramUnit: String? = null): Int = when {
         state == DeviceState.READY -> R.string.task_shell_scale_connected
         state == DeviceState.UNSUPPORTED -> R.string.task_shell_scale_unsupported
+        nonGramUnit != null && state in setOf(DeviceState.SYNCHRONIZING, DeviceState.FAILED) ->
+            R.string.device_state_scale_non_gram
         state == DeviceState.DISCONNECTED && suppressed -> R.string.task_shell_scale_manually_disconnected
         connecting(state) -> R.string.device_state_connecting
         else -> DeviceStatusText.resource(state)

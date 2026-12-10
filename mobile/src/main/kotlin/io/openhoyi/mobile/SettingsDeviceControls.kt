@@ -413,7 +413,7 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
             }
             val identity = if (BuildConfig.MOCK_MODE) "" else
                 host.getString(R.string.device_remembered_identity, prefs.getString(if (role == DeviceRole.COFFEE) "coffee" else "scale", "—"))
-            val status=state?.let {if(role==DeviceRole.COFFEE)DeviceStatusText.coffeeLabel(host,it,snapshot?.coffeeFailure) else DeviceStatusText.label(host,it)} ?: "—"
+            val status=state?.let {if(role==DeviceRole.COFFEE)DeviceStatusText.coffeeLabel(host,it,snapshot?.coffeeFailure) else DeviceStatusText.scaleLabel(host,it,snapshot?.scaleNonGramUnit)} ?: "—"
             // Saved identity may belong to a different device until the new one reaches READY.
             val battery = if (role == DeviceRole.BOOKOO)
                 service?.settingsScaleBatteryAt(MobileMonotonicClock.elapsedRealtime()) else null

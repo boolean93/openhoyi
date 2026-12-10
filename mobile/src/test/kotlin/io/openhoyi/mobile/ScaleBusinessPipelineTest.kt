@@ -47,7 +47,9 @@ class ScaleBusinessPipelineTest {
             val characteristics=if(common)listOf(CharacteristicInfo(notify,true,wnr,true,false))
                 else listOfNotNull(write?.let {CharacteristicInfo(it,!wnr,wnr,false,false)},
                     CharacteristicInfo(notify,false,false,true,false))
-            complete(OperationResult.Success(characteristics));complete()
+            complete(OperationResult.Success(characteristics))
+            if(driver.operations.last().third is GattOperation.RequestMtu) complete()
+            complete()
             val start=now
             for(command in adapter.initializationCommands) {
                 now=start+command.delayMs;session.tick();complete()

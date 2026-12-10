@@ -5,6 +5,7 @@ data class CharacteristicInfo(val endpoint: Endpoint, val write: Boolean, val wr
 sealed interface GattOperation {
     data class Connect(val address: String) : GattOperation
     data object Discover : GattOperation
+    data class RequestMtu(val mtu: Int) : GattOperation
     data class Subscribe(val endpoint: Endpoint, val indication: Boolean = false) : GattOperation
     class Write(val endpoint: Endpoint, bytes: ByteArray, val withResponse: Boolean = true) : GattOperation {
         private val payload=bytes.copyOf()

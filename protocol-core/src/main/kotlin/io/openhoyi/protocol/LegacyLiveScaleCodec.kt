@@ -34,6 +34,8 @@ object AcaiaCodec {
     fun subscribe(variant: AcaiaVariant): EncodedCommand = command(0x0C,
         byteArrayOf(9, 0, 1, 1, 2, 2, if (variant == AcaiaVariant.A) 5 else 1, 3, 4))
     fun heartbeat(): EncodedCommand = command(0, byteArrayOf(2, 0))
+    /** Actively query a 0x08 status frame (documented in Artisan, aioacaia, Beanconqueror). */
+    fun getSettings(): EncodedCommand = command(6, ByteArray(16))
     /** Only the legacy A adapter exposes this old-HOYI command; AP tare is not inferred. */
     fun tare(): EncodedCommand = EncodedCommand(ByteFrame(
         byteArrayOf(0xEF.toByte(), 0xDD.toByte(), 4) + ByteArray(15) + byteArrayOf(4, 0)))
@@ -52,7 +54,10 @@ object AcaiaCodec {
         return when (b.liveU(2)) {
             0x08 -> {
                 if (length < 3) return invalid("Truncated Acaia status")
-                DecodeResult.Valid(AcaiaUnit(b.liveU(5), raw))
+                // Captured Pearl S (FW 1.0.008) 31-byte status places battery at b[4], 0x00 at b[5],
+                // and unit (2=g, 5=oz) at b[6] (verified by g-vs-oz diff on the same scale).
+                val unitOffset = if (length == 31) 6 else 5
+                DecodeResult.Valid(AcaiaUnit(b.liveU(unitOffset), raw))
             }
             0x0C -> {
                 if (length < 2) return invalid("Truncated Acaia event")
@@ -72,12 +77,18 @@ object AcaiaCodec {
                     }
                     if (end - cursor < width) return invalid("Truncated Acaia event record")
                     if (tag == 5) {
-                        // Public evidence does not establish nonzero high-byte semantics. Never discard them.
-                        if (b.liveU(cursor + 2) != 0 || b.liveU(cursor + 3) != 0)
+                        // 4-byte little-endian unsigned magnitude (documented in Artisan acaia.py);
+                        // bound to 10,000,000 so 0.01g scales above 655.35g decode without overflow
+                        // while out-of-range/corrupted high bytes remain rejected.
+                        val rawLong = b.liveU(cursor).toLong() or
+                            (b.liveU(cursor + 1).toLong() shl 8) or
+                            (b.liveU(cursor + 2).toLong() shl 16) or
+                            (b.liveU(cursor + 3).toLong() shl 24)
+                        if (rawLong !in 0L..10_000_000L)
                             return invalid("Unsupported Acaia weight magnitude layout")
                         val decimal = b.liveU(cursor + 4)
                         if (decimal !in 1..4) return invalid("Invalid Acaia decimal places")
-                        weight = AcaiaWeight(b.liveU(cursor) or (b.liveU(cursor + 1) shl 8), decimal,
+                        weight = AcaiaWeight(rawLong.toInt(), decimal,
                             b.liveU(cursor + 5) and 2 != 0, raw)
                     }
                     cursor += width

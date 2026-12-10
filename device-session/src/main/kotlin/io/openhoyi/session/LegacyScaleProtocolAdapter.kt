@@ -8,7 +8,8 @@ abstract class LegacyDocumentedScaleAdapter:ScaleProtocolAdapter {
     final override val transportVerified=false
     final override val documentedTransport=true
     override fun permitsWrite(operation:GattOperation.Write):Boolean = operation.endpoint==writeEndpoint &&
-        (initializationCommands.map {it.frame} + listOfNotNull(tareCommand?.frame,heartbeat?.command?.frame))
+        (initializationCommands.map {it.frame} + streamRevivalCommands.map {it.frame} +
+            listOfNotNull(tareCommand?.frame,heartbeat?.command?.frame,statusQueryCommand?.frame))
             .any {it.toByteArray().contentEquals(operation.bytes)}
     override fun decode(bytes:ByteArray,receivedAtMs:Long):DecodeResult<ScaleObservation> = newDecoder()!!(bytes,receivedAtMs)
 }
@@ -72,14 +73,20 @@ abstract class AcaiaScaleProtocolAdapter(private val variant:AcaiaVariant,final 
         else Endpoint("49535343-fe7d-4ae5-8fa9-9fafd205e455","49535343-8841-43f4-a8d4-ecbe34729bb3")
     override val notifyEndpoint=if(variant==AcaiaVariant.A)writeEndpoint
         else Endpoint(writeEndpoint.service,"49535343-1e4d-4bd9-ba61-23c647249616")
+    override val preferWriteWithoutResponse:Boolean get()=variant==AcaiaVariant.AP
+    override val preferredMtu:Int? get()=if(variant==AcaiaVariant.AP) 247 else null
     override val initializationCommands get()=if(variant==AcaiaVariant.A)listOf(
         TimedCommand(500,AcaiaCodec.identify(variant).frame),
         TimedCommand(1000,AcaiaCodec.subscribe(variant).frame),
         TimedCommand(1200,AcaiaCodec.heartbeat().frame)) else listOf(
-        TimedCommand(2500,AcaiaCodec.identify(variant).frame),
-        TimedCommand(5000,AcaiaCodec.heartbeat().frame),
-        TimedCommand(5500,AcaiaCodec.subscribe(variant).frame))
+        TimedCommand(300,AcaiaCodec.identify(AcaiaVariant.AP).frame),
+        TimedCommand(600,AcaiaCodec.subscribe(AcaiaVariant.A).frame),
+        TimedCommand(1500,AcaiaCodec.identify(AcaiaVariant.A).frame),
+        TimedCommand(1800,AcaiaCodec.subscribe(AcaiaVariant.A).frame))
     override val heartbeat get()=ScaleHeartbeat(AcaiaCodec.heartbeat(),4500)
+    override val statusQueryCommand get()=if(variant==AcaiaVariant.AP) AcaiaCodec.getSettings() else null
+    override val streamRevivalCommands get()=if(variant==AcaiaVariant.AP)
+        listOf(AcaiaCodec.identify(AcaiaVariant.AP),AcaiaCodec.subscribe(AcaiaVariant.A)) else emptyList()
     override val tareCommand get()=if(variant==AcaiaVariant.A)AcaiaCodec.tare() else null
     override fun newDecoder(onEvent:(ScaleProtocolEvent)->Unit):(ByteArray,Long)->DecodeResult<ScaleObservation> {
         val stream=AcaiaStreamDecoder()
@@ -91,9 +98,12 @@ abstract class AcaiaScaleProtocolAdapter(private val variant:AcaiaVariant,final 
                     is AcaiaUnit->{
                         gramsConfirmed=message.unit==2
                         // Unit state applies in stream order; a later status must revoke earlier weight.
-                        if(!gramsConfirmed) {
+                        if(gramsConfirmed) {
+                            onEvent(ScaleProtocolEvent.UnitConfirmed)
+                        } else {
                             observation=DecodeResult.Unknown(message.raw)
-                            onEvent(ScaleProtocolEvent.ReadingInvalidated)
+                            onEvent(if(message.unit==5) ScaleProtocolEvent.NonGramUnit("oz")
+                                else ScaleProtocolEvent.ReadingInvalidated)
                         }
                     }
                     is AcaiaWeight->observation=if(gramsConfirmed)

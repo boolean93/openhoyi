@@ -31,6 +31,7 @@ fun legacyLiveScaleChecks() {
     check(AcaiaCodec.subscribe(AcaiaVariant.A).frame.hex() == "EFDD0C0900010102020503041506")
     check(AcaiaCodec.subscribe(AcaiaVariant.AP).frame.hex() == "EFDD0C0900010102020103041106")
     check(AcaiaCodec.heartbeat().frame.hex() == "EFDD0002000200")
+    check(AcaiaCodec.getSettings().frame.hex() == "EFDD06" + "00".repeat(16) + "0000")
     check(AcaiaCodec.tare().frame.hex() == "EFDD04" + "00".repeat(15) + "0400")
     check(DiFluidCodec.subscribe().frame.hex() == "DFDF01000101C1")
     check(DiFluidCodec.setGrams().frame.hex() == "DFDF01040100C4")
@@ -139,13 +140,21 @@ fun legacyLiveScaleChecks() {
             check(AcaiaCodec.decode(records(recordWeight, byteArrayOf(tag.toByte()) + ByteArray(size))) is DecodeResult.Invalid)
         }
     }
-    for (offset in listOf(3, 4)) {
-        val high = recordWeight.copyOf().apply { this[offset] = 1 }
-        check(AcaiaCodec.decode(records(high)) is DecodeResult.Invalid)
-        check(AcaiaCodec.decode(records(high, recordWeight)) is DecodeResult.Invalid)
-    }
+    // 32-bit little-endian magnitude (Artisan acaia.py): 2000.00g @ 0.01g (0x00030D40 = 200,000) decodes cleanly.
+    val twoKgHundredths = byteArrayOf(5, 0x40, 0x0D, 0x03, 0x00, 2, 0)
+    check((aRead(records(twoKgHundredths)) as AcaiaWeight).hundredths == 200_000)
+    // Out-of-range u32 magnitudes (> 10,000,000, e.g. nonzero byte 3 = 16,777,216) remain strictly rejected.
+    val overflowWeight = recordWeight.copyOf().apply { this[4] = 1 }
+    check(AcaiaCodec.decode(records(overflowWeight)) is DecodeResult.Invalid)
+    check(AcaiaCodec.decode(records(overflowWeight, recordWeight)) is DecodeResult.Invalid)
     check(AcaiaCodec.decode(records(recordWeight.copyOf().apply { this[5] = 0 }, recordWeight)) is DecodeResult.Invalid)
     check((aRead(acaia(8, byteArrayOf(3, 90, 0x82.toByte()))) as AcaiaUnit).unit == 0x82) // No unproven mask.
+    // Anonymized real Pearl S (FW 1.0.008) 31-byte status frames in grams vs ounces: only b[6] flips 0x02 <-> 0x05.
+    val pearlSGrams = hex("efdd081f600002010200000101010001000001000000020200033c002c01840301012d55")
+    val pearlSOunces = hex("efdd081f600005010200000101010001000001000000020200033c002c01840301012d58")
+    check((aRead(pearlSGrams) as AcaiaUnit).unit == 2)
+    check((aRead(pearlSOunces) as AcaiaUnit).unit == 5)
+    check(AcaiaCodec.decode(pearlSGrams.copyOf().apply { this[lastIndex] = 0 }) is DecodeResult.Invalid)
     val chained = records(recordAck, recordButton, recordTimer, recordWeight, recordBattery)
     for (split in 1 until chained.size) {
         val stream = AcaiaStreamDecoder()
