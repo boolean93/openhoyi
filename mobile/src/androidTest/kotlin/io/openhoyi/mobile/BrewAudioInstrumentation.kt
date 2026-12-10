@@ -90,10 +90,12 @@ class BrewAudioInstrumentation : Instrumentation() {
     private var bleV2DetachedBootstrap = false
     private var leverRecipeRefreshChecks = false
     private var firmwareVmChecks = false
+    private var preheatCancelVmChecks = false
     override fun onCreate(arguments: Bundle?) {
         splitMachineWriteFileChecks = arguments?.getString("splitMachineWriteFileChecks") == "true"
         leverRecipeRefreshChecks = arguments?.getString("leverRecipeRefreshChecks") == "true"
         firmwareVmChecks = arguments?.getString("firmwareVmChecks") == "true"
+        preheatCancelVmChecks = arguments?.getString("preheatCancelVmChecks") == "true"
         aiSafetyArguments = arguments?.takeIf { it.getString("aiSafetyChecks") == "true" }?.let(::Bundle)
         aiPreviewArguments = arguments?.takeIf { it.getString("aiPreviewOnly") == "true" }?.let(::Bundle)
         downloadRoutingChecks = arguments?.getString("downloadRoutingChecks") == "true"
@@ -182,6 +184,11 @@ class BrewAudioInstrumentation : Instrumentation() {
             }
             if (firmwareVmChecks) {
                 val summary = LeverRecipeRefreshAndVmChecks(this).runFirmwareVmChecks()
+                report.putString("stream", "$summary\n")
+                finish(Activity.RESULT_OK, report); return
+            }
+            if (preheatCancelVmChecks) {
+                val summary = PreheatCancelVmChecks(this).run()
                 report.putString("stream", "$summary\n")
                 finish(Activity.RESULT_OK, report); return
             }

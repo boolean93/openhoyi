@@ -1061,7 +1061,7 @@
   "service_auto_request_blocked": "Preheat not started: %1$s",
   "service_auto_cancel_not_sent": "Cancel not sent. Check the machine.",
   "service_auto_cancel_blocked": "Cancel not sent: %1$s",
-  "service_auto_cancel_requested": "Cancel requested. Check the machine.",
+  "service_auto_cancel_requested": "Canceling preheat",
   "curve_control_pressure": "Pressure",
   "curve_control_flow": "Flow",
   "curve_control_constant": "Constant",

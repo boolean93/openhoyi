@@ -801,7 +801,7 @@
     <string name="service_auto_boiler_off">"Boiler heating is off. Enable it before using the curve again."</string>
     <string name="service_auto_cancel_blocked">"Cancel not sent: %1$s"</string>
     <string name="service_auto_cancel_not_sent">"Cancel not sent. Check the machine."</string>
-    <string name="service_auto_cancel_requested">"Cancel requested. Check the machine."</string>
+    <string name="service_auto_cancel_requested">"Canceling preheat"</string>
     <string name="service_auto_request_blocked">"Preheat not started: %1$s"</string>
     <string name="service_auto_target_unsupported">"This firmware does not support this preheat target."</string>
     <string name="service_auto_temperature_waiting">"Getting temperature. Use the curve again when readings arrive."</string>

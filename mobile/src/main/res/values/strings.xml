@@ -1089,7 +1089,7 @@
     <string name="service_auto_request_blocked">预热未开始：%1$s</string>
     <string name="service_auto_cancel_not_sent">未发送取消，请核对机器状态</string>
     <string name="service_auto_cancel_blocked">取消未发送：%1$s</string>
-    <string name="service_auto_cancel_requested">已请求取消，请核对机器</string>
+    <string name="service_auto_cancel_requested">正在取消预热</string>
 
     <string name="curve_control_pressure">变压</string>
     <string name="curve_control_flow">变流</string>
