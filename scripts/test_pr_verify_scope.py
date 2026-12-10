@@ -105,6 +105,14 @@ class ClassifyPathsTests(unittest.TestCase):
         self.assertTrue(scope.is_non_app_release_path("mobile/src/androidTest/kotlin/io/openhoyi/mobile/Checks.kt"))
         self.assertTrue(scope.is_non_app_release_path("docs/ble-protocol.md"))
         self.assertTrue(scope.is_non_app_release_path("site/index.html"))
+        # Distribution/Pages-only sync scripts & Cloudflare Worker mirror do not affect APK or Mock AVD.
+        for path in ("scripts/r2_sync.py", "scripts/test_r2_sync.py",
+                     "scripts/release_update_index.py", "scripts/test_release_update_index.py",
+                     "infra/cloudflare-worker/github-proxy.js"):
+            with self.subTest(path=path):
+                res = scope.classify_paths([path])
+                self.assertEqual((res.release_config, res.run_mock), (False, False))
+                self.assertTrue(scope.is_non_app_release_path(path))
         # Curve-import prompt docs are shipped as release attachments, so they DO impact releases.
         self.assertFalse(scope.is_non_app_release_path("docs/curve-import/contract.json"))
         self.assertFalse(scope.is_non_app_release_path("mobile/src/main/kotlin/App.kt"))
