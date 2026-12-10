@@ -6,6 +6,7 @@ import io.openhoyi.session.ExtractionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -229,5 +230,34 @@ class LiveCurveStageOverlayTest {
         assertEquals(false, LiveStageRecipePreference.DEFAULT)
         assertEquals(FixedChartAxes.PREFERENCES, LiveStageRecipePreference.PREFERENCES)
         assertEquals("stage_recipe_overlay", LiveStageRecipePreference.KEY)
+    }
+
+    @Test
+    fun idleBlueprintLayoutFloorsNarrowSegmentsAndAlignsAxes() {
+        val stages = listOf(
+            LiveChartStageOverlay.BlueprintStage("#1", ChartMetric.PRESSURE, 5f, "5.0 bar", "5s 或 30mL", LiveChartStageOverlay.SegmentKind.STAGE, 300f),
+            LiveChartStageOverlay.BlueprintStage("闷蒸", null, null, "10s", "闷蒸", LiveChartStageOverlay.SegmentKind.BLOOM, 220f),
+            LiveChartStageOverlay.BlueprintStage("#2", ChartMetric.PRESSURE, 9f, "9.0 bar", "+45mL", LiveChartStageOverlay.SegmentKind.STAGE, 450f),
+            LiveChartStageOverlay.BlueprintStage("#3", ChartMetric.PRESSURE, 6f, "6.0 bar", "总量 80 mL 止", LiveChartStageOverlay.SegmentKind.STAGE, 100f),
+        )
+        val shares = IdleBlueprintLayout.normalizedShares(stages)
+        assertEquals(4, shares.size)
+        assertEquals(1f, shares.sum(), 1e-4f)
+        // Narrow 5 mL tail stage (#3) stays well above 13% instead of collapsing to 9.3%
+        assertTrue("Expected narrow tail stage share >= 0.14f, got ${shares[3]}", shares[3] >= 0.14f)
+        // Main stage (#2) remains widest
+        assertTrue(shares[2] > shares[0] && shares[0] > shares[3])
+
+        val pAxis = IdleBlueprintLayout.pressureAxis(stages)!!
+        assertEquals(ChartRange(0f, 10f), pAxis.range)
+        assertEquals(2f, pAxis.step, 1e-4f)
+        assertNull(IdleBlueprintLayout.flowAxis(stages))
+
+        val flowStages = listOf(
+            LiveChartStageOverlay.BlueprintStage("#1", ChartMetric.FLOW, 4f, "4.0 mL/s", "45mL · 93°C", LiveChartStageOverlay.SegmentKind.STAGE, 45f),
+        )
+        val fAxis = IdleBlueprintLayout.flowAxis(flowStages)!!
+        assertEquals(ChartRange(0f, 5f), fAxis.range)
+        assertEquals(1f, fAxis.step, 1e-4f)
     }
 }
