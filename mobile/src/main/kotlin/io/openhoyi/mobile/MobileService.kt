@@ -676,6 +676,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         BrewPreparation.correctedTemperature(idle.brewTemperatureHundredthsC,
                             currentSettings.brewCompensationTenthsC)))
                     event(ResourceMessage(R.string.service_event_mock_temperature_ready), "mock.brew_wait_ready")
+                clearStaleAutoPreheatResource()
             }
             (snapshot.coffee as? io.openhoyi.protocol.ExtractionTelemetry)?.let { frame ->
                 // Mock samples use the same observation/history projection as real telemetry.
@@ -1204,6 +1205,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             }
             else -> snapshot
         }
+        if (frame is Settings || frame is IdleTelemetry) clearStaleAutoPreheatResource()
         val observedAt = snapshot.coffeeAt ?: elapsedNow()
         val now = elapsedNow()
         val currentFrame = passiveShot.active || mockExtractionOwner != null ||
@@ -3491,6 +3493,29 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return autoPreheatMessage
     }
 
+    private fun clearStaleAutoPreheatResource() {
+        if (brewPreparation.active) return
+        val resource = autoPreheatResource ?: return
+        val stale = when (resource.resourceId) {
+            R.string.service_auto_temperature_waiting -> currentCorrectedBrewTemperature() != null
+            R.string.studio_settings_stale -> machineBrewSettingsAvailable
+            R.string.settings_missing -> snapshot.settings != null
+            R.string.service_auto_boiler_off -> snapshot.settings?.brewHeating == true
+            R.string.service_unavailable -> shortcutDeviceIdentity != null
+            R.string.service_shot_preheat_pending -> true
+            else -> false
+        }
+        val cafeMode = snapshot.settings?.let { it.flags and 0x04 == 0 } == true
+        if (stale || cafeMode) autoPreheatResource = null
+    }
+
+    private fun clearAutoPreheatOnShotStart() {
+        autoPreheatResource = null
+        autoPreheatInitialTemperature = null
+        autoPreheatIntent?.invalidate()
+        autoPreheatIntent = null
+    }
+
     /** One best-effort cancellation on leaving. An abnormal connection never queues recovery work. */
     fun leaveAutoPreheat(): String? {
         val intent = autoPreheatIntent ?: return null
@@ -3776,6 +3801,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 return getString(R.string.ble_start_conditions_changed)
             }
             associateStartedShot()
+            clearAutoPreheatOnShotStart()
             activeShotTargetHundredthsGram = profile.targetHundredthsGram
             series.begin(shotId, elapsedNow(), profile.id)
             extractionScaleReadout.begin(shotId, activeShotTargetHundredthsGram)
@@ -3885,6 +3911,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         if (current.extraction.state == ExtractionState.STARTING) lastShotState = ExtractionState.STARTING
         associateStartedShot()
+        clearAutoPreheatOnShotStart()
         activeShotTargetHundredthsGram = profile.targetHundredthsGram
         if (brewPreparation.active) brewPreparation.consumed()
         if (machineWriteRecovery.kind == MachineWriteRecoveryState.Kind.BREW_WAIT)

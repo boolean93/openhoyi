@@ -53,4 +53,40 @@ class AutoPreheatPresentationTest {
         assertEquals(AutoPreheatPresentation.Phase.DISCONNECTED,
             AutoPreheatPresentation.describe(facts().copy(connected = false)).phase)
     }
+    @Test fun readyOrIdleButtonIgnoresStaleAutoPreheatNotice() {
+        val waitingNotice = "Getting temperature. Use the curve again when readings arrive."
+        val readyModel = AutoPreheatPresentation.describe(facts().copy(state = BrewPreparation.State.IDLE, current = 9200))
+        assertEquals(AutoPreheatPresentation.Phase.HIDDEN, readyModel.phase)
+        assertNull(AutoPreheatPresentation.buttonMessage(readyModel, BrewPreparation.State.IDLE, waitingNotice))
+        assertNull(AutoPreheatPresentation.buttonMessage(readyModel, BrewPreparation.State.READY, waitingNotice))
+        assertNull(AutoPreheatPresentation.buttonMessage(readyModel, BrewPreparation.State.WAITING_TEMP, waitingNotice))
+
+        val idleNotReady = AutoPreheatPresentation.describe(facts().copy(state = BrewPreparation.State.IDLE, current = 8900))
+        assertEquals(AutoPreheatPresentation.Phase.NOT_READY, idleNotReady.phase)
+        assertNull(AutoPreheatPresentation.buttonMessage(idleNotReady, BrewPreparation.State.IDLE, waitingNotice))
+
+        val idleCooling = AutoPreheatPresentation.describe(facts().copy(state = BrewPreparation.State.IDLE, current = 9600))
+        assertEquals(AutoPreheatPresentation.Phase.COOLING, idleCooling.phase)
+        assertNull(AutoPreheatPresentation.buttonMessage(idleCooling, BrewPreparation.State.IDLE, waitingNotice))
+
+        val idleMissing = AutoPreheatPresentation.describe(facts().copy(state = BrewPreparation.State.IDLE, current = null))
+        assertEquals(AutoPreheatPresentation.Phase.TEMPERATURE_MISSING, idleMissing.phase)
+        assertNull(AutoPreheatPresentation.buttonMessage(idleMissing, BrewPreparation.State.IDLE, waitingNotice))
+    }
+    @Test fun unresolvedPreparationRetainsSafetyNoticeOnButton() {
+        val notice = "Cancel not sent. Check machine."
+        for (state in listOf(
+            BrewPreparation.State.CANCELLING,
+            BrewPreparation.State.CANCEL_WRITTEN,
+            BrewPreparation.State.FAILED,
+            BrewPreparation.State.UNKNOWN,
+        )) {
+            val model = AutoPreheatPresentation.describe(facts().copy(state = state, current = 9300))
+            assertEquals(notice, AutoPreheatPresentation.buttonMessage(model, state, notice))
+        }
+        val disconnected = AutoPreheatPresentation.describe(facts().copy(
+            connected = false, state = BrewPreparation.State.UNKNOWN, current = null))
+        assertEquals(AutoPreheatPresentation.Phase.DISCONNECTED, disconnected.phase)
+        assertEquals(notice, AutoPreheatPresentation.buttonMessage(disconnected, BrewPreparation.State.UNKNOWN, notice))
+    }
 }

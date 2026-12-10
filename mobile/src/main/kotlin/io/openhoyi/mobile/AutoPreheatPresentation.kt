@@ -22,6 +22,14 @@ internal object AutoPreheatPresentation {
         if (settingsFlags != null) settingsFlags and 0x04 == 0x04
         else hasAutoSession || !message.isNullOrBlank()
 
+    /** Keep service notices on the action button only while preparation is unresolved or active.
+     *  When idle or already at target (HIDDEN), live readiness and temperature phases own the label. */
+    fun buttonMessage(model: Model, preparation: BrewPreparation.State, message: String?): String? {
+        val text = message?.takeIf { it.isNotBlank() } ?: return null
+        if (model.phase == Phase.HIDDEN || preparation == BrewPreparation.State.IDLE) return null
+        return text
+    }
+
     fun describe(f: Facts): Model {
         if (!f.studio || f.targetC == null || f.profileId == null) return Model(Phase.HIDDEN)
         if (!f.connected) return Model(Phase.DISCONNECTED)
