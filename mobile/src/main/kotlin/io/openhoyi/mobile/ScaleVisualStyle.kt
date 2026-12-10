@@ -261,7 +261,10 @@ internal fun presentScaleConnection(
             TaskShellDeviceStatus.connecting(state) -> ScaleStatusTone.CAUTION
             else -> ScaleStatusTone.INACTIVE
         }
-        indicatorDot.background = ScaleStudioChrome.statusDotDrawable(style, tone, 7)
+        if (indicatorDot.tag != tone) {
+            indicatorDot.tag = tone
+            indicatorDot.background = ScaleStudioChrome.statusDotDrawable(style, tone, 7)
+        }
     }
 }
 
