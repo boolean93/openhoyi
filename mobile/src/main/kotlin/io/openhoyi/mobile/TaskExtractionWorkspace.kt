@@ -92,7 +92,8 @@ internal class TaskExtractionWorkspace(context: Context, private val visual: Ext
         val supportWidth = if (wide) (width * .30f).toInt().coerceIn(dp(280), dp(320)) else width
         footer?.measure(MeasureSpec.makeMeasureSpec(supportWidth, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        val footerHeight = footer?.measuredHeight ?: 0
+        val footerMargins = (footer?.layoutParams as? MarginLayoutParams)?.let { it.topMargin + it.bottomMargin } ?: 0
+        val footerHeight = (footer?.measuredHeight ?: 0) + footerMargins
         val primaryWidth = if (wide) (width - supportWidth - dp(24)).coerceAtLeast(0) else width
         val freeHeight = (height - if (wide) 0 else footerHeight).coerceAtLeast(0)
         if(portraitChart) {

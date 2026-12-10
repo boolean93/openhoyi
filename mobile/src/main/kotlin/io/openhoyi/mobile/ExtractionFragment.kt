@@ -695,7 +695,17 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         pendingRecipeLabel = PendingRecipeLabel(style)
         actionButtons.addView(pendingRecipeLabel, LinearLayout.LayoutParams(-1, -2))
         val actionTextSize = if (compactLandscape) 17f else if (portraitLive) 18f else 21f
+        val actionLineHeight = style.sp((actionTextSize + 9f).toInt()).toInt()
         val actionButtonMinHeight = dp(if (compactLandscape) 48 else 54)
+        fun applyActionTypography(button: Button) {
+            button.textSize = actionTextSize
+            if (android.os.Build.VERSION.SDK_INT >= 28) button.setLineHeight(actionLineHeight)
+            else button.setLineSpacing(
+                (actionLineHeight - button.paint.fontMetricsInt.descent + button.paint.fontMetricsInt.ascent)
+                    .coerceAtLeast(0).toFloat(),
+                1f,
+            )
+        }
         fun startControl(semanticTag: String, action: () -> Unit) =
             HoyiUi.button(host, actionButtons, getString(R.string.extraction_start), primary = true, action = action).apply {
                 style.button(this, primary = true)
@@ -703,7 +713,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
                 minHeight = actionButtonMinHeight
                 minimumHeight = actionButtonMinHeight
-                textSize = actionTextSize
+                applyActionTypography(this)
             }
         start = startControl("product/extraction/start", ::startSelectedCurve)
         // A tap on the grey control must never dispatch, even if readback clears the blocker before click delivery.
@@ -734,7 +744,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             stop.minHeight = actionButtonMinHeight
             stop.minimumHeight = actionButtonMinHeight
         }
-        stop.textSize = actionTextSize
+        applyActionTypography(stop)
         stop.tag = "product/extraction/stop"
         actionDock.tag = "product/extraction/actions"
         actionDock.setPadding(
