@@ -712,8 +712,10 @@ class ExtractionActivity : ThemedActivity() {
             preparation, profile?.id, profile?.temperatureC,
             owner?.brewPreparationProfileId, owner?.brewPreparationTargetC,
             corrected, owner?.autoPreheatInitialTemperature))
-        AutoPreheatButton.bind(start, preheatModel, corrected, profile?.temperatureC,
-            if (showPreheatStatus) owner?.autoPreheatMessage else null)
+        val buttonMessage = if (showPreheatStatus)
+            AutoPreheatPresentation.buttonMessage(preheatModel, preparation, owner?.autoPreheatMessage)
+        else null
+        AutoPreheatButton.bind(start, preheatModel, corrected, profile?.temperatureC, buttonMessage)
         start.contentDescription = listOfNotNull(start.contentDescription?.toString(), readinessBlock ?: studioReadinessBlock)
             .joinToString(" · ")
         val stopAction = StopActionPresentation.describe(state, snapshot.coffeeState, owner?.running == true)
