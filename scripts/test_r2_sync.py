@@ -253,6 +253,8 @@ class R2SyncTest(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "product-pages.yml").read_text(encoding="utf-8")
         self.assertIn("test_r2_sync.py", workflow)
         self.assertIn("python3 scripts/r2_sync.py --skip-if-unconfigured", workflow)
+        r2_step = workflow.split("- name: Sync verified release assets to Cloudflare R2", 1)[1]
+        self.assertIn("steps.gate.outputs.needed == 'true' || github.event_name == 'workflow_dispatch'", r2_step)
         self.assertIn("R2_API_TOKEN", workflow)
         self.assertIn("R2_ACCOUNT_ID", workflow)
         self.assertLess(workflow.index("verify-public"), workflow.index("scripts/r2_sync.py"))

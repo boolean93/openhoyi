@@ -159,13 +159,19 @@ class GitHubRequestTests(unittest.TestCase):
         return HTTPError("https://example.com/?private-query", status, "private-message", {},
                          BytesIO(b"private-response"))
 
-    def test_retries_a_transient_502_on_an_asset_download(self):
-        payload = b"downloaded asset"
-        self.open.side_effect = [self.http_error(502), BytesIO(payload)]
-        self.assertEqual(self.api.asset({"id": 7, "size": len(payload)}), payload)
-        self.sleep.assert_called_once_with(2)
-        self.assertEqual([call.args[0].get_method() for call in self.open.call_args_list], ["GET", "GET"])
-        self.assertRegex(self.log.getvalue(), r"GET.*502.*2s")
+    def test_retries_transient_gateway_errors_on_get_requests(self):
+        for status in (502, 503, 504):
+            with self.subTest(status=status):
+                self.open.reset_mock()
+                self.sleep.reset_mock()
+                self.log.seek(0)
+                self.log.truncate(0)
+                payload = b"downloaded asset"
+                self.open.side_effect = [self.http_error(status), BytesIO(payload)]
+                self.assertEqual(self.api.asset({"id": 7, "size": len(payload)}), payload)
+                self.sleep.assert_called_once_with(2)
+                self.assertEqual([call.args[0].get_method() for call in self.open.call_args_list], ["GET", "GET"])
+                self.assertRegex(self.log.getvalue(), rf"GET.*{status}.*2s")
 
     def test_persistent_get_502_stops_after_four_attempts_without_leaking_details(self):
         self.open.side_effect = [self.http_error(502) for _ in range(4)]
@@ -178,19 +184,20 @@ class GitHubRequestTests(unittest.TestCase):
         for secret in ("private-query", "private-message", "private-response", "private-token"):
             self.assertNotIn(secret, diagnostics)
 
-    def test_write_502_is_never_replayed(self):
+    def test_write_gateway_errors_are_never_replayed(self):
         for method in ("POST", "PATCH"):
-            with self.subTest(method=method):
-                self.open.reset_mock()
-                self.open.side_effect = self.http_error(502)
-                with self.assertRaisesRegex(ApiError, rf"{method}.*502.*no automatic write retry"):
-                    self.api.request("git/refs", method, {"private": "state"})
-                self.open.assert_called_once()
+            for status in (502, 503, 504):
+                with self.subTest(method=method, status=status):
+                    self.open.reset_mock()
+                    self.open.side_effect = self.http_error(status)
+                    with self.assertRaisesRegex(ApiError, rf"{method}.*{status}.*no automatic write retry"):
+                        self.api.request("git/refs", method, {"private": "state"})
+                    self.open.assert_called_once()
         self.sleep.assert_not_called()
 
     def test_other_statuses_do_not_retry_and_optional_still_handles_404(self):
-        self.open.side_effect = [self.http_error(503), self.http_error(404)]
-        with self.assertRaisesRegex(ApiError, r"GET.*503"):
+        self.open.side_effect = [self.http_error(500), self.http_error(404)]
+        with self.assertRaisesRegex(ApiError, r"GET.*500"):
             self.api.request("git/refs")
         self.open.assert_called_once()
         self.assertIsNone(self.api.optional("git/ref/heads/optional"))
@@ -638,6 +645,7 @@ class DevelopReleaseRunnerTests(unittest.TestCase):
         self.assertEqual(text.count("name: develop-plans-${{ github.run_attempt }}"), 2)
         self.assertIn("name: develop-apk-${{ github.run_attempt }}-${{ matrix.code }}", text)
         self.assertIn("pattern: develop-apk-${{ github.run_attempt }}-*", text)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", jobs["plan"])
 
 
     def test_plan_no_work_never_acquires_lease_or_scans_inventory(self):

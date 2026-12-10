@@ -16,6 +16,7 @@ import urllib.request
 
 STATE_REF = "heads/automation/apk-publishing"
 STATE_BRANCH = "automation/apk-publishing"
+RETRYABLE_GET_STATUSES = (502, 503, 504)
 
 
 class ApiError(RuntimeError):
@@ -66,9 +67,9 @@ class GitHub:
             except urllib.error.HTTPError as error:
                 status = error.code
                 error.close()
-                if method != "GET" or status != 502 or retry_delay is None:
+                if method != "GET" or status not in RETRYABLE_GET_STATUSES or retry_delay is None:
                     raise ApiError(status, method=method, attempts=attempts) from None
-                print(f"GitHub API GET returned HTTP 502; retrying in {retry_delay}s.", file=sys.stderr, flush=True)
+                print(f"GitHub API GET returned HTTP {status}; retrying in {retry_delay}s.", file=sys.stderr, flush=True)
                 time.sleep(retry_delay)
             except (urllib.error.URLError, TimeoutError):
                 raise RuntimeError("GitHub response unknown; reconcile server state before retry") from None
