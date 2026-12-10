@@ -62,6 +62,8 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
     }
     private var active = SettingsCategory.entries.firstOrNull { it.key == state?.getString("settings.category") }
         ?: state?.getString("settings.anchor")?.let(SettingsCategory::forSection) ?: SettingsCategory.DEVICE
+    internal val currentCategory: SettingsCategory get() = active
+    internal var onCategoryChanged: ((SettingsCategory) -> Unit)? = null
     private val formerState = state?.getBundle("settings.category.${active.key}")
     private var position = Position(
         state?.getString("settings.anchor") ?: formerState?.getString("anchor") ?: active.sections.first(),
@@ -506,6 +508,7 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
         }
         updateButtons()
         requestLayout()
+        onCategoryChanged?.invoke(category)
     }
 
     internal fun isAtSectionLanding(key: String): Boolean =

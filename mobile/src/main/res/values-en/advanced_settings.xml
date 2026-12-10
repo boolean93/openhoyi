@@ -33,4 +33,27 @@
     <string name="theme_palette_cancel">Cancel</string>
     <string name="theme_palette_apply">Apply</string>
     <string name="theme_palette_save_failed">Could not save the palette. Your current theme has not changed.</string>
+    <string name="settings_community_group_title">OpenHOYI WeChat Group</string>
+    <string name="settings_community_group_desc">Scan to join the user group for brewing tips and issue feedback.</string>
+    <string name="settings_community_group_note">Tap image to enlarge. Group QR expires periodically; tap Refresh for the latest one.</string>
+    <string name="settings_sponsor_title">Buy me a coffee</string>
+    <string name="settings_sponsor_desc">If OpenHOYI helps, feel free to support the author voluntarily.</string>
+    <string name="settings_sponsor_note">Tap image to enlarge. WeChat Pay · any amount · voluntary.</string>
+    <string name="settings_qr_loading">Loading latest QR code…</string>
+    <string name="settings_qr_load_failed">Could not load QR code</string>
+    <string name="settings_qr_retry">Retry</string>
+    <string name="settings_qr_refresh">Refresh</string>
+    <string name="settings_qr_refreshing">Refreshing…</string>
+    <string name="settings_qr_enlarge">Enlarge</string>
+    <string name="settings_qr_save">Save image</string>
+    <string name="settings_qr_open_website">Open website ↗</string>
+    <string name="settings_qr_preview_hint">Scan with WeChat directly, or save to gallery and scan from Photos</string>
+    <string name="settings_qr_saved_gallery">Saved to Pictures/OpenHOYI</string>
+    <string name="settings_qr_save_failed">Could not save QR image</string>
+    <string name="settings_qr_refreshed">Updated to the latest QR code from the website</string>
+    <string name="settings_qr_already_latest">Already showing the latest QR code</string>
+    <string name="settings_qr_refresh_failed">Refresh failed. Check network or open the website.</string>
+    <string name="settings_qr_close">Close</string>
+    <string name="settings_qr_group_image_cd">OpenHOYI WeChat group QR code, tap to enlarge</string>
+    <string name="settings_qr_sponsor_image_cd">WeChat Pay sponsor QR code, tap to enlarge</string>
 </resources>
