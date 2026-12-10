@@ -33,6 +33,10 @@
     <string name="theme_palette_cancel">Cancel</string>
     <string name="theme_palette_apply">Apply</string>
     <string name="theme_palette_save_failed">Could not save the palette. Your current theme has not changed.</string>
+    <string name="settings_community_sponsor_title">Community &amp; Sponsor</string>
+    <string name="settings_community_sponsor_summary">Join the OpenHOYI WeChat group or support the author</string>
+    <string name="settings_community_sponsor_expand">Show QR</string>
+    <string name="settings_community_sponsor_collapse">Hide</string>
     <string name="settings_community_group_title">OpenHOYI WeChat Group</string>
     <string name="settings_community_group_desc">Scan to join the user group for brewing tips and issue feedback.</string>
     <string name="settings_community_group_note">Tap image to enlarge. Group QR expires periodically; tap Refresh for the latest one.</string>

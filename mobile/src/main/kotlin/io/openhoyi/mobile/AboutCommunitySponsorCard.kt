@@ -4,14 +4,17 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -25,40 +28,100 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.ViewCompat
 import java.io.InterruptedIOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Displays the WeChat community group QR and voluntary sponsor QR in Settings -> About.
- * Both images are fetched directly from the deployed GitHub Pages files with local disk caching
- * so updating the Pages QR file refreshes existing installs without an app release.
+ * Collapsible community & sponsor section in Settings -> About.
+ * Starts collapsed to keep Maintenance clean and unobtrusive; expands on tap to display the
+ * WeChat group QR and sponsor QR fetched directly from the deployed GitHub Pages files.
  */
 internal class AboutCommunitySponsorCard(
     private val activity: Activity,
     parent: LinearLayout,
     private val visual: SettingsVisualStyle,
+    savedState: Bundle? = null,
     private val store: PagesQrAssetStore = PagesQrAssetStore(PagesQrAssets.cacheDir(activity.cacheDir)),
 ) {
+    companion object {
+        private const val STATE_EXPANDED = "about_community_sponsor_expanded"
+    }
+
     private val style = visual.palette
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor: ExecutorService = Executors.newFixedThreadPool(2) { runnable ->
         Thread(runnable, "openhoyi-pages-qr").apply { isDaemon = true }
     }
     private var closed = false
+    private var expanded = savedState?.getBoolean(STATE_EXPANDED, false) == true
     private var previewDialog: AlertDialog? = null
 
+    private val headerRow: LinearLayout
+    private val indicator: TextView
+    private val expandableBody: LinearLayout
     private val groupSlot: QrCardSlot
     private val sponsorSlot: QrCardSlot
 
     init {
+        val shell = style.column("product/settings/app/community/shell").apply {
+            setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(12))
+            background = style.shape(style.surface, true, 16)
+            markSettingsGroupMaterial(style)
+        }
+
+        headerRow = style.row("product/settings/app/community/toggle").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(48)
+            isClickable = true
+            isFocusable = true
+            setPadding(style.dp(2), style.dp(2), style.dp(2), style.dp(2))
+            background = RippleDrawable(
+                ColorStateList.valueOf(style.selected),
+                null,
+                style.shape(Color.WHITE, radius = 10),
+            )
+            setOnClickListener { toggleExpanded() }
+        }
+        val titleColumn = style.column().apply {
+            addView(
+                style.text(
+                    activity.getString(R.string.settings_community_sponsor_title),
+                    TaskProductVisualStyle.action,
+                    "product/settings/app/community/title",
+                ),
+                LinearLayout.LayoutParams(-1, -2),
+            )
+            addView(
+                style.text(
+                    activity.getString(R.string.settings_community_sponsor_summary),
+                    TaskProductVisualStyle.auxiliary,
+                    "product/settings/app/community/summary",
+                    secondary = true,
+                ),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) },
+            )
+        }
+        indicator = style.text("", TaskProductVisualStyle.action, "product/settings/app/community/indicator").apply {
+            setTextColor(style.accent)
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPaddingRelative(style.dp(12), 0, 0, 0)
+        }
+        headerRow.addView(titleColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        headerRow.addView(indicator, LinearLayout.LayoutParams(-2, -2))
+        style.add(shell, headerRow)
+
+        expandableBody = style.column("product/settings/app/community/content")
+        style.divider(expandableBody, top = 12, bottom = 12)
+
         val grid = SettingsWideGrid(
             context = activity,
             style = style,
             maxColumns = 2,
             minimumCellDp = 240,
             minimumWideDp = 500,
-            gapDp = 12,
+            gapDp = 16,
             equalizeRowHeight = true,
         ).apply {
             tag = "product/settings/app/community/grid"
@@ -87,17 +150,26 @@ internal class AboutCommunitySponsorCard(
 
         grid.addView(groupSlot.root)
         grid.addView(sponsorSlot.root)
-        style.add(parent, grid, 12)
+        style.add(expandableBody, grid)
+        style.add(shell, expandableBody)
+        style.add(parent, shell, 10)
 
-        groupSlot.loadCachedFirst()
-        sponsorSlot.loadCachedFirst()
+        renderDisclosure()
+        if (expanded) {
+            groupSlot.loadCachedFirst()
+            sponsorSlot.loadCachedFirst()
+        }
     }
 
-    /** Triggers a background conditional refresh once the About/Maintenance section becomes active. */
-    fun refreshIfNeeded() {
-        if (closed) return
-        groupSlot.refreshIfNeeded()
-        sponsorSlot.refreshIfNeeded()
+    fun save(outState: Bundle) {
+        outState.putBoolean(STATE_EXPANDED, expanded)
+    }
+
+    fun resume() {
+        if (!closed && expanded) {
+            groupSlot.refreshIfNeeded()
+            sponsorSlot.refreshIfNeeded()
+        }
     }
 
     fun pause() {
@@ -114,6 +186,32 @@ internal class AboutCommunitySponsorCard(
         groupSlot.clear()
         sponsorSlot.clear()
         executor.shutdownNow()
+    }
+
+    private fun toggleExpanded() {
+        expanded = !expanded
+        renderDisclosure()
+        if (expanded) {
+            groupSlot.loadCachedFirst()
+            sponsorSlot.loadCachedFirst()
+            groupSlot.refreshIfNeeded()
+            sponsorSlot.refreshIfNeeded()
+        } else {
+            pause()
+        }
+    }
+
+    private fun renderDisclosure() {
+        expandableBody.visibility = if (expanded) View.VISIBLE else View.GONE
+        indicator.text = if (expanded) {
+            activity.getString(R.string.settings_community_sponsor_collapse) + "  ▾"
+        } else {
+            activity.getString(R.string.settings_community_sponsor_expand) + "  ›"
+        }
+        ViewCompat.setStateDescription(
+            headerRow,
+            activity.getString(if (expanded) R.string.settings_category_expanded else R.string.settings_category_collapsed),
+        )
     }
 
     private fun openSupportWebsite() {
@@ -292,14 +390,13 @@ internal class AboutCommunitySponsorCard(
 
         private var loading = false
         private var failed = false
+        private var cachedLoaded = false
         private var initialFetchDone = false
         private var generation = 0L
         private var activeCall: PagesQrFetchCall? = null
 
         val root: LinearLayout = style.column(cardTag).apply {
-            setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(14))
-            background = style.shape(style.surface, true, 16)
-            markSettingsGroupMaterial(style)
+            setPadding(style.dp(4), style.dp(2), style.dp(4), style.dp(4))
         }
 
         private val frame: FrameLayout
@@ -388,7 +485,7 @@ internal class AboutCommunitySponsorCard(
                 },
             )
 
-            // Keep action rows aligned across side-by-side cards when descriptions wrap differently.
+            // Keep action rows aligned across side-by-side columns when descriptions wrap differently.
             root.addView(View(activity), LinearLayout.LayoutParams(-1, 0, 1f))
 
             val actionRow = style.row("$cardTag/actions")
@@ -421,13 +518,14 @@ internal class AboutCommunitySponsorCard(
         }
 
         fun loadCachedFirst() {
-            val token = ++generation
+            if (cachedLoaded || currentBitmap != null) return
+            cachedLoaded = true
             runCatching {
                 executor.execute {
                     val cached = store.readCachedBytes(asset)
                     val decoded = cached?.let(::decodeBoundedBitmap)
                     mainHandler.post {
-                        if (closed || token != generation || currentBitmap != null) return@post
+                        if (closed || currentBitmap != null) return@post
                         if (decoded != null) {
                             currentBitmap = decoded
                             imageView.setImageBitmap(decoded)
@@ -503,7 +601,7 @@ internal class AboutCommunitySponsorCard(
                             }
                         }
                     } catch (_: InterruptedIOException) {
-                        // Cancelled by lifecycle pause or newer request.
+                        // Cancelled by collapse, lifecycle pause, or newer request.
                     } catch (_: Exception) {
                         mainHandler.post {
                             if (closed || token != generation || activity.isFinishing || activity.isDestroyed) return@post

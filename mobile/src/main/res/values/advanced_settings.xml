@@ -33,6 +33,10 @@
     <string name="theme_palette_cancel">取消</string>
     <string name="theme_palette_apply">应用</string>
     <string name="theme_palette_save_failed">无法保存配色，当前主题未更改。</string>
+    <string name="settings_community_sponsor_title">交流群与赞助</string>
+    <string name="settings_community_sponsor_summary">加入 OpenHOYI 微信交流群，或请作者喝杯咖啡</string>
+    <string name="settings_community_sponsor_expand">查看二维码</string>
+    <string name="settings_community_sponsor_collapse">收起</string>
     <string name="settings_community_group_title">OpenHOYI 交流群</string>
     <string name="settings_community_group_desc">扫码加入微信玩家交流群，交流萃取用法与反馈问题。</string>
     <string name="settings_community_group_note">点图可放大；群码会定期更新，过期时可点刷新。</string>
