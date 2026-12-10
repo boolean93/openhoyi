@@ -212,11 +212,13 @@ internal class ShotReviewToolEntry(private val activity: android.app.Activity, p
         badge.invalidateSelf()
         updateMenu()
     }
-    fun addMenu(parent: android.widget.LinearLayout, open: (String) -> Unit) {
-        menu = HoyiUi.button(activity, parent, "") {
+    fun addMenu(parent: android.widget.LinearLayout, open: (String) -> Unit): android.widget.Button {
+        val created = HoyiUi.button(activity, parent, "") {
             result?.takeIf { it.status == ShotReviewStatus.READY }?.text?.let(open)
         }.apply { tag = "product/extraction/automatic-shot-review"; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        menu = created
         updateMenu()
+        return created
     }
     fun clearMenu() { menu = null }
     private fun updateMenu() {

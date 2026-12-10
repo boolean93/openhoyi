@@ -103,6 +103,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var chartToolsButton: Button
     private var seriesSelector: ChartSeriesSelector? = null
     private var toolsDialog: AlertDialog? = null
+    private var toolsPanel: ExtractionToolsDialog? = null
     private val toolsMenuButtons = linkedMapOf<Button, Button>()
     private val transientDialogs = mutableListOf<AlertDialog>()
     private fun showTransient(builder: AlertDialog.Builder) {
@@ -449,14 +450,15 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             private val badge = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
             override fun onDraw(canvas: android.graphics.Canvas) {
                 super.onDraw(canvas)
-                if (statusNotices.isEmpty()) return
+                val badgeState = ExtractionStatusPresentation.badgeFor(statusNotices.map { it.signal })
+                if (badgeState == ExtractionStatusPresentation.Badge.NONE) return
                 val d = resources.displayMetrics.density
                 val cx = width - 5.5f * d
                 val cy = 11f * d
                 badge.style = android.graphics.Paint.Style.FILL
                 badge.color = style.surface
                 canvas.drawCircle(cx, cy, 6.5f * d, badge)
-                badge.color = if (statusNotices.first().signal.severity == ExtractionStatusPresentation.Severity.CRITICAL) visual.stop else visual.warningInk
+                badge.color = if (badgeState == ExtractionStatusPresentation.Badge.CRITICAL) visual.stop else visual.warningInk
                 canvas.drawCircle(cx, cy, 5f * d, badge)
                 badge.color = android.graphics.Color.WHITE
                 badge.strokeWidth = 1.2f * d
@@ -773,7 +775,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         extractionWorkspace.presetDockRequested = false
         seriesSelector?.close()
         if (::chart.isInitialized) chart.dismissInspection()
-        toolsDialog?.dismiss();toolsDialog=null
+        toolsDialog?.dismiss();toolsDialog=null;toolsPanel=null
         statusDetailsDialog?.dismiss();statusDetailsDialog=null
         recipeSheetDialog?.dismiss();recipeSheetDialog=null;recipeSheetView=null
         stopStageRecipeObserver?.invoke(); stopStageRecipeObserver = null
@@ -792,49 +794,164 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     }
     private fun sourceBodyForTools(): View = requireNotNull(chooseCurve.parent?.parent as? View)
     private fun syncToolsMenu() {
-        toolsMenuButtons.forEach { (source, menu) ->
+        toolsPanel?.syncActions(::toolVisible) ?: toolsMenuButtons.forEach { (source, menu) ->
             menu.text = source.text
             menu.contentDescription = source.contentDescription
             menu.isEnabled = source.isEnabled
             menu.visibility = if (toolVisible(source)) View.VISIBLE else View.GONE
         }
     }
+    private fun openNotificationSettings() {
+        val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, host.packageName)
+        runCatching { startActivity(intent) }.onFailure {
+            runCatching {
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", host.packageName, null),
+                    ),
+                )
+            }
+        }
+    }
+    private fun buildNoticeCards(notices: List<StatusNotice>): List<ExtractionToolsDialog.NoticeCard> {
+        val snapshot = service?.snapshot
+        val coffeeDisconnected = snapshot?.coffeeState != DeviceState.READY
+        val scaleDisconnected = snapshot?.scaleState != DeviceState.READY
+        val prepState = service?.brewPreparationState ?: BrewPreparation.State.IDLE
+        val settingsMissing = snapshot?.settings == null
+        val main = host as? MainActivity
+        return notices.map { notice ->
+            val signal = notice.signal
+            val tone = when {
+                signal.severity == ExtractionStatusPresentation.Severity.CRITICAL -> ExtractionToolsDialog.NoticeTone.CRITICAL
+                signal.severity == ExtractionStatusPresentation.Severity.ADVICE &&
+                    signal.kind != ExtractionStatusPresentation.Kind.NOTIFICATION -> ExtractionToolsDialog.NoticeTone.WARNING
+                else -> ExtractionToolsDialog.NoticeTone.INFO
+            }
+            val title = when (signal.kind) {
+                ExtractionStatusPresentation.Kind.MACHINE_DATA -> getString(
+                    if (coffeeDisconnected) R.string.extraction_notice_title_machine_disconnected
+                    else R.string.extraction_notice_title_machine_data_lost,
+                )
+                ExtractionStatusPresentation.Kind.SCALE_DATA -> getString(
+                    if (scaleDisconnected) R.string.extraction_notice_title_scale_disconnected
+                    else R.string.extraction_notice_title_scale_data_lost,
+                )
+                ExtractionStatusPresentation.Kind.PREPARATION -> getString(
+                    when {
+                        prepState == BrewPreparation.State.UNKNOWN -> R.string.extraction_notice_title_preheat_unknown
+                        prepState == BrewPreparation.State.FAILED -> R.string.extraction_notice_title_preheat_failed
+                        prepState == BrewPreparation.State.WRITING || prepState == BrewPreparation.State.WAITING_TEMP ->
+                            R.string.extraction_notice_title_preheating
+                        prepState == BrewPreparation.State.CANCELLING || prepState == BrewPreparation.State.CANCEL_WRITTEN ->
+                            R.string.extraction_notice_title_preheat_cancelling
+                        settingsMissing -> R.string.extraction_notice_title_settings_missing
+                        else -> R.string.extraction_notice_title_temp_not_ready
+                    },
+                )
+                ExtractionStatusPresentation.Kind.ALARM -> getString(
+                    when {
+                        signal.severity == ExtractionStatusPresentation.Severity.CRITICAL -> R.string.extraction_notice_title_alarm_critical
+                        snapshot?.alarmBits != null && snapshot.alarmBits != 0 -> R.string.extraction_notice_title_alarm_advice
+                        else -> R.string.extraction_notice_title_alarm_stale
+                    },
+                )
+                ExtractionStatusPresentation.Kind.MACHINE_SAFETY -> getString(R.string.extraction_notice_title_machine_safety)
+                ExtractionStatusPresentation.Kind.MANUAL_SAFETY -> getString(R.string.extraction_notice_title_manual_safety)
+                ExtractionStatusPresentation.Kind.WRITE -> getString(R.string.extraction_notice_title_write_unknown)
+                ExtractionStatusPresentation.Kind.NOTIFICATION -> getString(R.string.extraction_notice_title_notifications_off)
+                ExtractionStatusPresentation.Kind.GUIDANCE -> getString(
+                    when {
+                        signal.severity == ExtractionStatusPresentation.Severity.CRITICAL -> R.string.extraction_notice_title_outcome_unknown
+                        service?.rightLeverAutoMismatch != null -> R.string.extraction_notice_title_right_lever_mismatch
+                        service?.manualShotActive == true -> R.string.extraction_notice_title_manual_shot
+                        service?.scalePreflight == true -> R.string.extraction_notice_title_scale_preflight
+                        service?.shotState in setOf(ExtractionState.STARTING, ExtractionState.STOP_REQUESTED) ->
+                            R.string.extraction_notice_title_shot_transition
+                        else -> R.string.extraction_notice_title_start_blocked
+                    },
+                )
+            }
+            val action = when (signal.kind) {
+                ExtractionStatusPresentation.Kind.MACHINE_DATA -> if (coffeeDisconnected && !taskHost.observeOnly) {
+                    ExtractionToolsDialog.NoticeAction(getString(R.string.extraction_notice_cta_connect)) {
+                        if (main != null) main.openCoffeeConnectionWizard()
+                        else taskHost.select(TaskDestination.SETTINGS)
+                    }
+                } else null
+                ExtractionStatusPresentation.Kind.SCALE_DATA -> if (scaleDisconnected && !taskHost.observeOnly) {
+                    ExtractionToolsDialog.NoticeAction(getString(R.string.extraction_notice_cta_connect)) {
+                        if (main != null) main.openSettingsSection("devices")
+                        else taskHost.select(TaskDestination.SETTINGS)
+                    }
+                } else null
+                ExtractionStatusPresentation.Kind.PREPARATION -> when {
+                    toolVisible(prepare) && prepare.isEnabled ->
+                        ExtractionToolsDialog.NoticeAction(getString(R.string.extraction_notice_cta_preheat)) { prepare.performClick() }
+                    toolVisible(cancelPrepare) && cancelPrepare.isEnabled ->
+                        ExtractionToolsDialog.NoticeAction(getString(R.string.extraction_notice_cta_cancel_preheat)) { cancelPrepare.performClick() }
+                    else -> null
+                }
+                ExtractionStatusPresentation.Kind.NOTIFICATION ->
+                    ExtractionToolsDialog.NoticeAction(getString(R.string.extraction_notice_cta_open_notifications)) { openNotificationSettings() }
+                ExtractionStatusPresentation.Kind.GUIDANCE -> if (toolVisible(chooseCurve) && chooseCurve.isEnabled) {
+                    ExtractionToolsDialog.NoticeAction(getString(R.string.extraction_notice_cta_choose_curve)) { chooseCurve.performClick() }
+                } else null
+                else -> null
+            }
+            ExtractionToolsDialog.NoticeCard(tone, title, notice.detail, action)
+        }
+    }
     private fun showTools() {
         render()
         if (toolsDialog?.isShowing == true) return
-        val body = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
         val sources = linkedMapOf("choose-curve" to chooseCurve, "connect-devices" to connectDevices,
             "choose-beans" to chooseBeans, "reference-choice" to referenceChoice, "overview" to detailsButton,
             "prepare" to prepare, "cancel-prepare" to cancelPrepare)
         toolsMenuButtons.clear()
-        statusMenuButton=HoyiUi.button(host,body,statusMenuTitle()) {
-            toolsDialog?.dismiss(); showStatusDetails()
-        }.apply { tag="product/extraction/tool/status" }
-        automaticReview.addMenu(body) { review ->
-            val id = automaticReviewId
-            if (id != null && service?.chartTraceIdentity == id) {
-                toolsDialog?.dismiss()
-                automaticReviewDialog?.dismiss()
-                automaticReviewDialog = showShotReviewDetails(host, review)
-            }
-        }
-        sources.forEach { (key, source) ->
-            val menu = HoyiUi.button(host, body, source.text.toString()) {
+        lateinit var panel: ExtractionToolsDialog
+        panel = ExtractionToolsDialog(
+            activity = host,
+            style = style,
+            visual = visual,
+            sources = sources,
+            showStatusEntry = true,
+            onStatusClick = { showStatusDetails() },
+            onActionClick = { _, source ->
                 render()
                 if (toolVisible(source) && source.isEnabled) {
                     toolsDialog?.dismiss()
                     source.performClick()
                 }
-            }.apply { tag = "product/extraction/tool/$key" }
-            toolsMenuButtons[source] = menu
-        }
+            },
+            automaticReview = automaticReview,
+            onReviewClick = { review ->
+                val id = automaticReviewId
+                if (id != null && service?.chartTraceIdentity == id) {
+                    toolsDialog?.dismiss()
+                    automaticReviewDialog?.dismiss()
+                    automaticReviewDialog = showShotReviewDetails(host, review)
+                }
+            },
+            onDismissed = {
+                if (toolsPanel === panel) {
+                    toolsPanel = null
+                    toolsDialog = null
+                    toolsMenuButtons.clear()
+                    statusMenuButton = null
+                    automaticReview.clearMenu()
+                }
+            },
+        )
+        toolsPanel = panel
+        toolsDialog = panel.dialog
+        statusMenuButton = panel.statusButton
+        toolsMenuButtons.putAll(panel.actionButtons)
         syncToolsMenu()
-        val dialog = AppDialog.show(host, getString(R.string.task_tools), body,
-            AppDialog.Action(getString(android.R.string.ok)) {}, null)
-        toolsDialog = dialog
-        dialog.setOnDismissListener {
-            if (toolsDialog === dialog) { toolsDialog = null; toolsMenuButtons.clear(); statusMenuButton=null; automaticReview.clearMenu() }
-        }
+        val badgeState = ExtractionStatusPresentation.badgeFor(statusNotices.map { it.signal })
+        panel.updateStatus(badgeState, buildNoticeCards(statusNotices), statusMenuTitle())
     }
     private fun notificationsAllowed(): Boolean = BuildConfig.MOCK_MODE ||
         host.getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled()==true &&
@@ -1527,15 +1644,18 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         rightLeverMismatchBanner.visibility =
             if (rightLeverMismatch && rightLeverShotId != null && dismissedRightLeverMismatchShotId != rightLeverShotId)
                 View.VISIBLE else View.GONE
+        val coffeeDisconnectedIdle = !active && !outcomeUnknown && snapshot.coffeeState != DeviceState.READY
+        val duplicateStudioTempBlock = preparationNeedsNotice && preparation == BrewPreparation.State.IDLE &&
+            readinessBlock == null && studioReadinessBlock != null
         val facts=ExtractionStatusPresentation.Facts(noticeState,active,owner?.running==true,
-            !taskHost.observeOnly && (readinessBlock!=null || studioReadinessBlock!=null),
+            !taskHost.observeOnly && (readinessBlock!=null || (studioReadinessBlock!=null && !duplicateStudioTempBlock)),
             owner?.manualShotActive==true,owner?.scalePreflight==true,preparation,preparationNeedsNotice,
             snapshot.alarmBits,snapshot.alarmAt,now,!attention.isNullOrBlank(),!owner?.manualSafetyMessage.isNullOrBlank(),
             settingNeedsAttention || sleepNeedsAttention, settingNeedsAttention || sleepNeedsAttention,
             notificationStatus.text.isNotBlank(),frame!=null,
             (profile?.targetHundredthsGram ?: 0)>0 || rawPoints.any { it.weightHundredthsGram!=null } || snapshot.scaleState==DeviceState.READY,
             LiveTelemetry.scale(snapshot.scaleObservation,snapshot.scaleState,now)!=null,
-            rightLeverMismatch)
+            rightLeverMismatch, coffeeDisconnectedIdle)
         val notices=ExtractionStatusPresentation.signals(facts).map { signal ->
             val detail=when(signal.kind) {
                 ExtractionStatusPresentation.Kind.GUIDANCE -> readiness.text.toString()
@@ -1549,8 +1669,16 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                         getString(R.string.home_sleep_unknown_suffix) else null,
                 ).joinToString("\n")
                 ExtractionStatusPresentation.Kind.NOTIFICATION -> notificationStatus.text.toString()
-                ExtractionStatusPresentation.Kind.MACHINE_DATA -> getString(R.string.home_coffee_status,DeviceStatusText.label(host,snapshot.coffeeState),"") + " · " + getString(R.string.live_chart_no_data)
-                ExtractionStatusPresentation.Kind.SCALE_DATA -> getString(R.string.extraction_stop_scale)
+                ExtractionStatusPresentation.Kind.MACHINE_DATA -> if (coffeeDisconnectedIdle) {
+                    getString(R.string.extraction_notice_detail_machine_disconnected)
+                } else {
+                    getString(R.string.home_coffee_status,DeviceStatusText.label(host,snapshot.coffeeState),"") + " · " + getString(R.string.live_chart_no_data)
+                }
+                ExtractionStatusPresentation.Kind.SCALE_DATA -> if (!active && snapshot.scaleState != DeviceState.READY) {
+                    getString(R.string.extraction_notice_detail_scale_disconnected)
+                } else {
+                    getString(R.string.extraction_stop_scale)
+                }
             }
             StatusNotice(signal,detail)
         }.filter { it.detail.isNotBlank() }.distinctBy { it.detail }
@@ -1603,12 +1731,15 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private fun statusDetails() = if(statusNotices.size == 1) statusNotices.single().detail
         else if(statusNotices.isEmpty()) alarmStatus.text.toString() else statusNotices.mapIndexed { i,notice -> "${i+1}. ${notice.detail}" }.joinToString("\n\n")
     private fun presentStatusNotices(notices: List<StatusNotice>) {
-        val badgeChanged=statusNotices.isEmpty()!=notices.isEmpty() || statusNotices.firstOrNull()?.signal?.severity!=notices.firstOrNull()?.signal?.severity
+        val previousBadge = ExtractionStatusPresentation.badgeFor(statusNotices.map { it.signal })
+        val nextBadge = ExtractionStatusPresentation.badgeFor(notices.map { it.signal })
+        val badgeChanged = previousBadge != nextBadge
         statusNotices=notices
         val summary=statusSummary()
         if(chartToolsButton.contentDescription?.toString()!=summary) chartToolsButton.contentDescription=summary
         if(badgeChanged) chartToolsButton.invalidate()
-        statusMenuButton?.let { if(it.text.toString()!=statusMenuTitle()) it.text=statusMenuTitle() }
+        toolsPanel?.updateStatus(nextBadge, buildNoticeCards(notices), statusMenuTitle())
+            ?: statusMenuButton?.let { if(it.text.toString()!=statusMenuTitle()) it.text=statusMenuTitle() }
         statusDetailsText?.let { if(it.text.toString()!=statusDetails()) it.text=statusDetails() }
     }
     private fun showStatusDetails() {
