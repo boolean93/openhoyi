@@ -36,4 +36,5 @@
     <string name="live_recipe_sheet_done_tag">已完成</string>
     <string name="settings_live_stage_recipe_title">实时曲线阶段与配方</string>
     <string name="settings_live_stage_recipe_hint">在实时曲线图内显示阶段顶线、闷蒸底纹、目标参考线与配方预览，点击可展开详卡</string>
+    <string name="live_stage_blueprint_axis_caption">配方阶段示意（非实时时间轴）</string>
 </resources>

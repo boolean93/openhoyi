@@ -377,13 +377,27 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             .put("operation","phase-zero-baseline").put("timesMs",JSONArray(data.pauseBaselineMs.toList()))
             .put("meaning","closed-valve pause phase, not measured zero pressure"))
         val timeEnd = data.timeEndMs
-        val liveAxes = if (stackedLiveAxes && !comparison) liveAxes(width, data, focused) else null
-        val rawBox = if (liveAxes != null) liveBounds(liveAxes, height) else bounds(width, height, data, focused, comparison)
-        if (rawBox.width() < dp(96f) || rawBox.height() < line + dp(8f)) return RectF()
         val activeStageOverlay = stageOverlay?.takeIf {
             liveMode && !comparison && !embeddedHistory &&
                 it.mode in setOf(LiveChartStageOverlay.Mode.IDLE_BLUEPRINT, LiveChartStageOverlay.Mode.LIVE_ACTIVE)
         }
+        val showIdleBlueprint = activeStageOverlay?.mode == LiveChartStageOverlay.Mode.IDLE_BLUEPRINT &&
+            activeStageOverlay.blueprintStages.isNotEmpty() &&
+            data.observedThroughMs == null && data.series.all { it.reference.isEmpty() }
+        val axisData = if (showIdleBlueprint && activeStageOverlay != null) {
+            val bpPressure = IdleBlueprintLayout.pressureAxis(activeStageOverlay.blueprintStages)
+            val bpFlow = IdleBlueprintLayout.flowAxis(activeStageOverlay.blueprintStages)
+            data.copy(series = data.series.map { s ->
+                when (s.metric) {
+                    ChartMetric.PRESSURE -> bpPressure?.let { s.copy(range = it.range, step = it.step) } ?: s
+                    ChartMetric.FLOW -> bpFlow?.let { s.copy(range = it.range, step = it.step) } ?: s
+                    else -> s
+                }
+            })
+        } else data
+        val liveAxes = if (stackedLiveAxes && !comparison) liveAxes(width, axisData, focused) else null
+        val rawBox = if (liveAxes != null) liveBounds(liveAxes, height) else bounds(width, height, axisData, focused, comparison)
+        if (rawBox.width() < dp(96f) || rawBox.height() < line + dp(8f)) return RectF()
         val showStageRail = activeStageOverlay != null && rawBox.height() >= dp(if (compactLiveAxes) 112f else 128f)
         val railHeight = if (showStageRail) dp(if (compactLiveAxes) 18f else 21f) else 0f
         val railRect = if (showStageRail) RectF(rawBox.left, rawBox.top, rawBox.right, rawBox.top + railHeight) else null
@@ -397,15 +411,12 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 minOf(box.bottom, railRect.bottom + dp(12f)),
             )
         }
-        val showIdleBlueprint = activeStageOverlay?.mode == LiveChartStageOverlay.Mode.IDLE_BLUEPRINT &&
-            activeStageOverlay.blueprintStages.isNotEmpty() &&
-            data.observedThroughMs == null && data.series.all { it.reference.isEmpty() }
         if (showIdleBlueprint) {
             lastInteractiveRecipeRect.set(rawBox)
         }
-        val all = liveAxes?.all ?: (!comparison && showAllAxes(width, data))
-        val series = if (comparison || !all) data.series.filter { it.metric == focused } else data.series
-        val compactAxes = liveAxes == null && compactAxes(width, data)
+        val all = liveAxes?.all ?: (!comparison && showAllAxes(width, axisData))
+        val series = if (comparison || !all) axisData.series.filter { it.metric == focused } else axisData.series
+        val compactAxes = liveAxes == null && compactAxes(width, axisData)
         val texts = mutableListOf<Label>()
         val fm = labels.fontMetrics
         // Main rows are labeled only where the number still fits; extra minor grid lines keep
@@ -483,21 +494,29 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         fun timePx(ms: Long): Float =
             box.left + box.width() * ((ms - timeStart).toDouble() / timeSpan).toFloat()
         val timeLabels = mutableListOf<Label>()
-        timeAxis.majorTicks.forEach { tick ->
-            val isEnd = tick == timeAxis.endMs
-            val tickPx = timePx(tick)
-            val align = when {
-                isEnd -> Paint.Align.RIGHT
-                tick == 0L || tickPx <= box.left + dp(1f) -> Paint.Align.LEFT
-                else -> Paint.Align.CENTER
+        if (showIdleBlueprint) {
+            val caption = context.getString(R.string.live_stage_blueprint_axis_caption)
+            if (extent(caption) <= box.width()) {
+                texts += Label(caption, box.centerX(), timeBaseline, Paint.Align.CENTER,
+                    style.palette.muted, "blueprint-axis-caption", sizeSp = axisLabelSp)
             }
-            val tickX = when (align) { Paint.Align.LEFT -> box.left; Paint.Align.RIGHT -> box.right; else -> tickPx }
-            val label = when {
-                isEnd -> seconds(timeAxis.endMs) + if (comparison || liveMode || embeddedHistory) " s" else ""
-                tick == 0L -> "0"
-                else -> if (liveMode) timeSeconds(tick) else seconds(tick)
+        } else {
+            timeAxis.majorTicks.forEach { tick ->
+                val isEnd = tick == timeAxis.endMs
+                val tickPx = timePx(tick)
+                val align = when {
+                    isEnd -> Paint.Align.RIGHT
+                    tick == 0L || tickPx <= box.left + dp(1f) -> Paint.Align.LEFT
+                    else -> Paint.Align.CENTER
+                }
+                val tickX = when (align) { Paint.Align.LEFT -> box.left; Paint.Align.RIGHT -> box.right; else -> tickPx }
+                val label = when {
+                    isEnd -> seconds(timeAxis.endMs) + if (comparison || liveMode || embeddedHistory) " s" else ""
+                    tick == 0L -> "0"
+                    else -> if (liveMode) timeSeconds(tick) else seconds(tick)
+                }
+                timeLabels += Label(label, tickX, timeBaseline, align, style.palette.muted, "time-tick", sizeSp = axisLabelSp)
             }
-            timeLabels += Label(label, tickX, timeBaseline, align, style.palette.muted, "time-tick", sizeSp = axisLabelSp)
         }
         // Keep the first and last labels as anchors; an intermediate label is kept only when its
         // real glyph keeps the 8dp gap to every kept label, including the usually wider end label.
@@ -560,7 +579,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         // Main grid follows the focused physical scale; half-step minor lines keep cells fine.
         // Studio mode uses an ultra-minimal oscilloscope aesthetic: vertical time ticks only.
         if (!style.palette.studio) {
-            val focusAxis = data.series.firstOrNull { it.metric == focused } ?: series.firstOrNull()
+            val focusAxis = axisData.series.firstOrNull { it.metric == focused } ?: series.firstOrNull()
             if (focusAxis != null) {
                 ChartAxisScale.minorTicks(focusAxis.range, focusAxis.step).forEachIndexed { index, value ->
                     val y = box.bottom - box.height() * (value - focusAxis.range.low) / (focusAxis.range.high - focusAxis.range.low)
@@ -571,12 +590,16 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                     gridLine("h$index", box.left, y, box.right, y)
                 }
             }
-            timeAxis.minorTicks.forEachIndexed { index, tick ->
-                gridLine("vm$index", timePx(tick), box.top, timePx(tick), box.bottom, minorGrid)
+            if (!showIdleBlueprint) {
+                timeAxis.minorTicks.forEachIndexed { index, tick ->
+                    gridLine("vm$index", timePx(tick), box.top, timePx(tick), box.bottom, minorGrid)
+                }
             }
         }
-        timeAxis.majorTicks.forEachIndexed { index, tick ->
-            gridLine("v$index", timePx(tick), box.top, timePx(tick), box.bottom)
+        if (!showIdleBlueprint) {
+            timeAxis.majorTicks.forEachIndexed { index, tick ->
+                gridLine("v$index", timePx(tick), box.top, timePx(tick), box.bottom)
+            }
         }
         if (liveMode && !style.palette.studio) {
             canvas.drawRoundRect(box, dp(6f), dp(6f), plotFrame)
@@ -588,11 +611,11 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         fun px(ms: Long) = timePx(ms)
         fun py(value: Float, range: ChartRange) = box.bottom - box.height() * (value - range.low) / (range.high - range.low)
         if (railRect != null && activeStageOverlay != null) {
-            drawFusedStageRail(canvas, railRect, activeStageOverlay, timeStart, timeEnd, ::px)
+            drawFusedStageRail(canvas, railRect, activeStageOverlay, timeStart, timeEnd, ::px, drawBlueprintHairline = showIdleBlueprint)
         }
         canvas.save(); canvas.clipRect(box)
         if (showIdleBlueprint && activeStageOverlay != null) {
-            drawIdleRecipeBlueprint(canvas, box, activeStageOverlay, data, ::py)
+            drawIdleRecipeBlueprint(canvas, box, activeStageOverlay, axisData, ::py)
         } else if (activeStageOverlay?.mode == LiveChartStageOverlay.Mode.LIVE_ACTIVE && activeStageOverlay.observedSegments.isNotEmpty()) {
             drawLiveStagePlotOverlay(canvas, box, activeStageOverlay, data, timeStart, timeEnd, ::px, ::py)
         } else if (!comparison && stageMarkersMs.isNotEmpty()) {
@@ -862,6 +885,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         timeStart: Long,
         timeEnd: Long,
         px: (Long) -> Float,
+        drawBlueprintHairline: Boolean = true,
     ) {
         val savedSize = labels.textSize
         val savedColor = labels.color
@@ -890,15 +914,15 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         }
 
         if (overlay.mode == LiveChartStageOverlay.Mode.IDLE_BLUEPRINT || overlay.observedSegments.isEmpty()) {
-            // Subtle semantic hairline along the top edge of the blueprint plot
+            // Subtle semantic hairline along the top edge of the blueprint plot (only when the blueprint is shown)
             val blueprintStages = overlay.blueprintStages
-            if (blueprintStages.isNotEmpty()) {
-                val totalW = blueprintStages.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
+            if (drawBlueprintHairline && blueprintStages.isNotEmpty()) {
+                val shares = IdleBlueprintLayout.normalizedShares(blueprintStages)
                 var curX = railRect.left
                 stroke.reset(); stroke.isAntiAlias = true; stroke.style = Paint.Style.STROKE
                 stroke.strokeWidth = dp(1.5f); stroke.strokeCap = Paint.Cap.BUTT
                 blueprintStages.forEachIndexed { idx, stage ->
-                    val segW = railRect.width() * (stage.weight / totalW)
+                    val segW = railRect.width() * shares[idx]
                     val endX = if (idx == blueprintStages.lastIndex) railRect.right else curX + segW
                     val isBloomOrRest = stage.kind != LiveChartStageOverlay.SegmentKind.STAGE
                     stroke.color = when {
@@ -1156,18 +1180,13 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         val savedLabelAlpha = labels.alpha
         val savedTypeface = labels.typeface
 
-        val totalWeight = stages.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
-        val maxPressure = stages.filter { it.targetMetric == ChartMetric.PRESSURE }.mapNotNull { it.targetValue }.maxOrNull() ?: 9f
-        val maxFlow = stages.filter { it.targetMetric == ChartMetric.FLOW }.mapNotNull { it.targetValue }.maxOrNull() ?: 4f
-        val pressureBlueprintRange = ChartRange(0f, maxOf(10f, kotlin.math.ceil((maxPressure + 1.5f) / 2f) * 2f))
-        val flowBlueprintRange = ChartRange(0f, maxOf(5f, kotlin.math.ceil(maxFlow + 1f)))
-        val topHeadroom = dp(24f)
-        val bottomFoot = dp(20f)
-        val usableH = (box.height() - topHeadroom - bottomFoot).coerceAtLeast(dp(24f))
-        fun blueprintY(value: Float, range: ChartRange): Float {
-            val frac = ((value - range.low) / (range.high - range.low)).coerceIn(0f, 1f)
-            return (box.bottom - bottomFoot) - usableH * frac
-        }
+        val shares = IdleBlueprintLayout.normalizedShares(stages)
+        val pressureBlueprintRange = data.series.firstOrNull { it.metric == ChartMetric.PRESSURE }?.range
+            ?: IdleBlueprintLayout.pressureAxis(stages)?.range ?: ChartRange(0f, 10f)
+        val flowBlueprintRange = data.series.firstOrNull { it.metric == ChartMetric.FLOW }?.range
+            ?: IdleBlueprintLayout.flowAxis(stages)?.range ?: ChartRange(0f, 5f)
+        val baseSp = if (compactLiveAxes) 10f else 11f
+        val compactSp = 9f
 
         var curX = box.left
         val stepPath = Path()
@@ -1184,11 +1203,14 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             stepPath.reset()
         }
 
-        labels.textSize = style.palette.sp(if (compactLiveAxes) 10 else 11)
-        val fm = labels.fontMetrics
+        fun compactTargetValue(stage: LiveChartStageOverlay.BlueprintStage): String =
+            stage.targetValue?.let { String.format(Locale.ROOT, "%.1f", it) } ?: stage.targetText
+
+        fun compactCondition(raw: String): String =
+            raw.replace(" · ", " ").replace(" ", "")
 
         stages.forEachIndexed { idx, stage ->
-            val segW = (stage.weight / totalWeight) * box.width()
+            val segW = shares[idx] * box.width()
             val x0 = curX
             val x1 = if (idx == stages.lastIndex) box.right else curX + segW
             val cx = (x0 + x1) / 2f
@@ -1210,21 +1232,38 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 accentPaint.alpha = if (style.isDark) 34 else 24
                 canvas.drawRect(x0, box.top, x1, box.bottom, accentPaint)
 
-                if (segW >= dp(28f)) {
-                    labels.typeface = TaskTypography.face(context, 550)
-                    labels.color = style.warningInk
-                    labels.alpha = 230
-                    labels.textAlign = Paint.Align.CENTER
-                    val midY = box.centerY() - (fm.ascent + fm.descent) / 2f
-                    val tag = if (labels.measureText("${stage.id} ${stage.targetText}") <= segW - dp(6f))
-                        "${stage.id} ${stage.targetText}" else stage.targetText
-                    canvas.drawText(tag, cx, midY, labels)
+                labels.typeface = TaskTypography.face(context, 550)
+                labels.color = style.warningInk
+                labels.alpha = 230
+                labels.textAlign = Paint.Align.CENTER
+                labels.textSize = style.palette.sp(baseSp.toInt())
+                val single = "${stage.id} ${stage.targetText}"
+                val avail = segW - dp(4f)
+                if (labels.measureText(single) <= avail) {
+                    val fm = labels.fontMetrics
+                    canvas.drawText(single, cx, box.centerY() - (fm.ascent + fm.descent) / 2f, labels)
+                } else {
+                    val stackedSize = if (maxOf(labels.measureText(stage.id), labels.measureText(stage.targetText)) <= avail)
+                        baseSp else compactSp
+                    labels.textSize = style.palette.sp(stackedSize.toInt())
+                    val fm = labels.fontMetrics
+                    val lineH = fm.descent - fm.ascent
+                    if (maxOf(labels.measureText(stage.id), labels.measureText(stage.targetText)) <= avail &&
+                        box.height() >= lineH * 2.5f) {
+                        val gapY = dp(1.5f)
+                        val topBaseline = box.centerY() - gapY / 2f - fm.descent
+                        val bottomBaseline = box.centerY() + gapY / 2f - fm.ascent
+                        canvas.drawText(stage.id, cx, topBaseline, labels)
+                        canvas.drawText(stage.targetText, cx, bottomBaseline, labels)
+                    } else if (labels.measureText(stage.targetText) <= avail) {
+                        canvas.drawText(stage.targetText, cx, box.centerY() - (fm.ascent + fm.descent) / 2f, labels)
+                    }
                 }
             } else {
                 val metric = stage.targetMetric ?: ChartMetric.PRESSURE
                 val range = if (metric == ChartMetric.FLOW) flowBlueprintRange else pressureBlueprintRange
                 val value = (stage.targetValue ?: 0f).coerceIn(range.low, range.high)
-                val y = blueprintY(value, range)
+                val y = py(value, range).coerceIn(box.top + dp(14f), box.bottom - dp(16f))
 
                 accentPaint.style = Paint.Style.FILL
                 accentPaint.color = style.liveMetric(metric)
@@ -1242,28 +1281,57 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 stepPath.lineTo(x1, y)
                 lastMetric = metric
 
-                // Target value label cleanly above step line
-                if (segW >= dp(32f)) {
-                    labels.typeface = TaskTypography.face(context, 550)
-                    labels.color = style.liveMetric(metric)
-                    labels.alpha = 235
-                    labels.textAlign = Paint.Align.CENTER
-                    val labelY = (y - dp(6f) - fm.descent).coerceAtLeast(box.top - fm.ascent + dp(3f))
-                    if (labels.measureText(stage.targetText) <= segW - dp(4f)) {
-                        canvas.drawText(stage.targetText, cx, labelY, labels)
+                val avail = segW - dp(4f)
+                // Target value label cleanly above step line (full -> compact numeric -> 9sp numeric)
+                labels.typeface = TaskTypography.face(context, 550)
+                labels.color = style.liveMetric(metric)
+                labels.alpha = 235
+                labels.textAlign = Paint.Align.CENTER
+                labels.textSize = style.palette.sp(baseSp.toInt())
+                val compactVal = compactTargetValue(stage)
+                val targetToDraw = when {
+                    labels.measureText(stage.targetText) <= avail -> stage.targetText
+                    labels.measureText(compactVal) <= avail -> compactVal
+                    else -> {
+                        labels.textSize = style.palette.sp(compactSp.toInt())
+                        compactVal.takeIf { labels.measureText(it) <= avail }
                     }
-                    // Bottom condition label inside box
-                    labels.typeface = TaskTypography.face(context, 400)
-                    labels.color = style.palette.muted
-                    labels.alpha = 225
-                    val fullFoot = "${stage.id} · ${stage.conditionText}"
-                    val foot = when {
-                        labels.measureText(fullFoot) <= segW - dp(6f) -> fullFoot
-                        labels.measureText(stage.id) <= segW - dp(4f) -> stage.id
+                }
+                if (targetToDraw != null) {
+                    val tfm = labels.fontMetrics
+                    val labelY = (y - dp(5f) - tfm.descent).coerceAtLeast(box.top - tfm.ascent + dp(2f))
+                    canvas.drawText(targetToDraw, cx, labelY, labels)
+                }
+
+                // Bottom condition label inside box (single line -> 2-line stacked -> stage id)
+                labels.typeface = TaskTypography.face(context, 400)
+                labels.color = style.palette.muted
+                labels.alpha = 225
+                labels.textAlign = Paint.Align.CENTER
+                labels.textSize = style.palette.sp(baseSp.toInt())
+                val fullFoot = "${stage.id} · ${stage.conditionText}"
+                val fm = labels.fontMetrics
+                if (labels.measureText(fullFoot) <= segW - dp(6f)) {
+                    canvas.drawText(fullFoot, cx, box.bottom - dp(5f) - fm.descent, labels)
+                } else {
+                    val condShort = compactCondition(stage.conditionText)
+                    val condPrimary = stage.conditionText.substringBefore(" · ").replace(" ", "")
+                    labels.textSize = style.palette.sp(compactSp.toInt())
+                    val cfm = labels.fontMetrics
+                    val lineH = cfm.descent - cfm.ascent
+                    val secondLine = when {
+                        labels.measureText(condShort) <= avail -> condShort
+                        condPrimary != condShort && labels.measureText(condPrimary) <= avail -> condPrimary
                         else -> null
                     }
-                    if (foot != null) {
-                        canvas.drawText(foot, cx, box.bottom - dp(5f) - fm.descent, labels)
+                    val canStack = secondLine != null && (box.bottom - y) >= lineH * 2.2f + dp(8f)
+                    if (canStack) {
+                        val bottomBaseline = box.bottom - dp(4f) - cfm.descent
+                        val topBaseline = bottomBaseline - lineH - dp(1f)
+                        canvas.drawText(stage.id, cx, topBaseline, labels)
+                        canvas.drawText(secondLine!!, cx, bottomBaseline, labels)
+                    } else if (labels.measureText(stage.id) <= avail) {
+                        canvas.drawText(stage.id, cx, box.bottom - dp(5f) - cfm.descent, labels)
                     }
                 }
             }

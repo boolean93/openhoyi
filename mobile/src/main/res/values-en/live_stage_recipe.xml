@@ -36,4 +36,5 @@
     <string name="live_recipe_sheet_done_tag">Done</string>
     <string name="settings_live_stage_recipe_title">Live stage &amp; recipe overlay</string>
     <string name="settings_live_stage_recipe_hint">Show stage hairline, bloom bands, target guides, and recipe preview inside the live chart</string>
+    <string name="live_stage_blueprint_axis_caption">Recipe stage schematic (not a time axis)</string>
 </resources>

@@ -1086,3 +1086,38 @@ internal object LiveCurveStageProjection {
         else -> String.format(Locale.ROOT, "%.1f g", hundredths / 100.0)
     }
 }
+
+/**
+ * Pure geometry helpers for the idle recipe schematic preview so narrow stages never collapse
+ * into unlabeled slivers and the chart Y-axes align cleanly with the blueprint target values.
+ */
+internal object IdleBlueprintLayout {
+    fun normalizedShares(stages: List<LiveChartStageOverlay.BlueprintStage>): List<Float> {
+        if (stages.isEmpty()) return emptyList()
+        val total = stages.sumOf { it.weight.toDouble().coerceAtLeast(1.0) }.toFloat()
+        val equal = 1f / stages.size
+        val blended = stages.map { 0.65f * (it.weight.coerceAtLeast(1f) / total) + 0.35f * equal }
+        val sum = blended.sum().coerceAtLeast(1e-6f)
+        return blended.map { it / sum }
+    }
+
+    fun pressureAxis(stages: List<LiveChartStageOverlay.BlueprintStage>): ChartAxisScale.YAxis? {
+        val maxP = stages.filter { it.targetMetric == ChartMetric.PRESSURE }
+            .mapNotNull { it.targetValue }.maxOrNull() ?: return null
+        val high = when {
+            maxP <= 9.2f -> 10f
+            maxP <= 11f -> 12f
+            else -> kotlin.math.ceil((maxP + 1f) / 2f) * 2f
+        }
+        val step = if (high <= 12f) 2f else 3f
+        return ChartAxisScale.YAxis(ChartRange(0f, high), step)
+    }
+
+    fun flowAxis(stages: List<LiveChartStageOverlay.BlueprintStage>): ChartAxisScale.YAxis? {
+        val maxF = stages.filter { it.targetMetric == ChartMetric.FLOW }
+            .mapNotNull { it.targetValue }.maxOrNull() ?: return null
+        val high = maxOf(5f, kotlin.math.ceil(maxF + 1f))
+        val step = if (high <= 6f) 1f else 2f
+        return ChartAxisScale.YAxis(ChartRange(0f, high), step)
+    }
+}
