@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Sync verified OpenHOYI release artifacts to Cloudflare R2 using pure stdlib SigV4.
+"""Sync verified OpenHOYI release artifacts to Cloudflare R2 (pure stdlib).
+
+Supports two authentication/transport modes:
+  1. Cloudflare v4 REST API (preferred; uses api.cloudflare.com, immune to new-account
+     *.r2.cloudflarestorage.com TLS provisioning delays):
+       R2_ACCOUNT_ID, R2_BUCKET, R2_API_TOKEN
+  2. S3-compatible SigV4 API (fallback):
+       R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
 
 Maintains exact path parity with openhoyi.ios.dog:
   - APK:    boolean93/openhoyi/releases/download/<releaseTag>/<apkFile>
@@ -49,6 +56,7 @@ MAX_INDEX_BYTES = 64 * 1024
 MAX_APK_BYTES = 256 * 1024 * 1024
 DEV_TAG_RE = re.compile(r"^dev-([1-9][0-9]*)$")
 APK_FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.apk$")
+HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -57,22 +65,48 @@ class SyncError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class R2Config:
+class RestR2Config:
+    account_id: str
+    bucket: str
+    api_token: str
+    api_host: str = "api.cloudflare.com"
+
+
+@dataclass(frozen=True)
+class S3R2Config:
     endpoint: str
     bucket: str
     access_key_id: str
     secret_access_key: str
     region: str = "auto"
 
-    @classmethod
-    def from_env(cls, env: dict[str, str] | None = None) -> R2Config | None:
-        source = os.environ if env is None else env
-        endpoint = source.get("R2_ENDPOINT", "").strip().rstrip("/")
-        bucket = source.get("R2_BUCKET", "").strip()
-        access_key = source.get("R2_ACCESS_KEY_ID", "").strip()
-        secret_key = source.get("R2_SECRET_ACCESS_KEY", "").strip()
-        if not any((endpoint, bucket, access_key, secret_key)):
-            return None
+
+def load_r2_config(env: dict[str, str] | None = None) -> RestR2Config | S3R2Config | None:
+    source = os.environ if env is None else env
+    bucket = source.get("R2_BUCKET", "").strip()
+    account_id = source.get("R2_ACCOUNT_ID", "").strip()
+    api_token = source.get("R2_API_TOKEN", "").strip()
+    endpoint = source.get("R2_ENDPOINT", "").strip().rstrip("/")
+    access_key = source.get("R2_ACCESS_KEY_ID", "").strip()
+    secret_key = source.get("R2_SECRET_ACCESS_KEY", "").strip()
+
+    if account_id or api_token:
+        missing = [
+            name
+            for name, value in (
+                ("R2_ACCOUNT_ID", account_id),
+                ("R2_BUCKET", bucket),
+                ("R2_API_TOKEN", api_token),
+            )
+            if not value
+        ]
+        if missing:
+            raise SyncError(f"Incomplete Cloudflare R2 REST configuration; missing: {', '.join(missing)}")
+        if not HEX32_RE.fullmatch(account_id.lower()):
+            raise SyncError("R2_ACCOUNT_ID must be a 32-character hex Cloudflare account ID")
+        return RestR2Config(account_id=account_id.lower(), bucket=bucket, api_token=api_token)
+
+    if any((endpoint, bucket, access_key, secret_key)):
         missing = [
             name
             for name, value in (
@@ -84,22 +118,32 @@ class R2Config:
             if not value
         ]
         if missing:
-            raise SyncError(f"Incomplete R2 configuration; missing: {', '.join(missing)}")
+            raise SyncError(f"Incomplete R2 S3 configuration; missing: {', '.join(missing)}")
         parsed = urllib.parse.urlsplit(endpoint)
         if parsed.scheme != "https" or not parsed.netloc:
             raise SyncError(f"R2_ENDPOINT must be an https URL, got: {endpoint!r}")
-        return cls(
+        return S3R2Config(
             endpoint=endpoint,
             bucket=bucket,
             access_key_id=access_key,
             secret_access_key=secret_key,
         )
 
+    return None
+
+
+@dataclass(frozen=True)
+class ObjectMeta:
+    size: int
+    etag: str | None = None
+    sha256: str | None = None
+
 
 @dataclass(frozen=True)
 class VerifiedReleaseIndex:
     raw_bytes: bytes
     raw_sha256: str
+    raw_md5: str
     version_code: int
     version_name: str
     release_tag: str
@@ -158,6 +202,7 @@ def parse_verified_index(raw: bytes) -> VerifiedReleaseIndex:
     return VerifiedReleaseIndex(
         raw_bytes=raw,
         raw_sha256=hashlib.sha256(raw).hexdigest(),
+        raw_md5=hashlib.md5(raw).hexdigest(),
         version_code=version_code,
         version_name=version_name,
         release_tag=release_tag,
@@ -247,10 +292,165 @@ def build_sigv4_headers(
     return out
 
 
-class R2Client:
+class CloudflareRestR2Client:
+    """Cloudflare v4 REST API client for R2 objects (max 300 MB per object)."""
+
+    def __init__(self, config: RestR2Config, *, timeout: int = 180):
+        self.config = config
+        self.timeout = timeout
+        self.base_path = f"/client/v4/accounts/{config.account_id}/r2/buckets/{config.bucket}/objects"
+        self.ssl_context = ssl.create_default_context()
+
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        headers: dict[str, str] | None = None,
+        body: bytes | BinaryIO | None = None,
+        content_length: int | None = None,
+    ) -> dict[str, object]:
+        max_attempts = 3
+        last_error: Exception | None = None
+        for attempt in range(1, max_attempts + 1):
+            if hasattr(body, "seek"):
+                body.seek(0)
+            conn = http.client.HTTPSConnection(self.config.api_host, timeout=self.timeout, context=self.ssl_context)
+            try:
+                req_headers = {"Authorization": f"Bearer {self.config.api_token}"}
+                if headers:
+                    req_headers.update(headers)
+                if content_length is not None:
+                    req_headers["Content-Length"] = str(content_length)
+                elif isinstance(body, (bytes, bytearray)):
+                    req_headers["Content-Length"] = str(len(body))
+
+                conn.putrequest(method.upper(), path, skip_host=False, skip_accept_encoding=True)
+                for k, v in req_headers.items():
+                    conn.putheader(k, v)
+                conn.endheaders()
+                if isinstance(body, (bytes, bytearray)):
+                    if body:
+                        conn.send(body)
+                elif body is not None:
+                    while True:
+                        chunk = body.read(256 * 1024)
+                        if not chunk:
+                            break
+                        conn.send(chunk)
+                resp = conn.getresponse()
+                resp_body = resp.read()
+                if resp.status in (429, 500, 502, 503, 504) and attempt < max_attempts:
+                    time.sleep(2 * attempt)
+                    continue
+                if resp.status not in (200, 201):
+                    raise SyncError(f"Cloudflare R2 REST {method} {path} failed with HTTP {resp.status}: {resp_body[:300]!r}")
+                parsed = json.loads(resp_body.decode("utf-8"))
+                if not parsed.get("success"):
+                    raise SyncError(f"Cloudflare R2 REST {method} {path} returned error: {parsed.get('errors')!r}")
+                return parsed
+            except (OSError, http.client.HTTPException) as exc:
+                last_error = exc
+                if attempt < max_attempts:
+                    time.sleep(2 * attempt)
+                    continue
+                raise SyncError(f"Cloudflare R2 REST {method} {path} failed after {max_attempts} attempts: {exc}") from exc
+            finally:
+                conn.close()
+        raise SyncError(f"Cloudflare R2 REST {method} {path} failed: {last_error}")
+
+    def head_object(self, key: str) -> ObjectMeta | None:
+        qs = urllib.parse.urlencode({"prefix": key, "per_page": "20"})
+        payload = self._request_json("GET", f"{self.base_path}?{qs}")
+        for item in payload.get("result") or []:
+            if item.get("key") == key:
+                size = int(item["size"])
+                etag = str(item.get("etag", "")).strip('"').lower() or None
+                custom = item.get("custom_metadata") or {}
+                sha = custom.get("sha256") if isinstance(custom, dict) else None
+                return ObjectMeta(size=size, etag=etag, sha256=sha)
+        return None
+
+    def _verify_put_result(self, key: str, result: object, *, expected_size: int, expected_md5: str) -> None:
+        if not isinstance(result, dict):
+            raise SyncError(f"Unexpected R2 REST PUT result for {key}")
+        actual_size = int(result.get("size", -1))
+        actual_etag = str(result.get("etag", "")).strip('"').lower()
+        if actual_size != expected_size:
+            raise SyncError(f"R2 REST PUT size mismatch for {key}: got {actual_size}, expected {expected_size}")
+        if actual_etag and actual_etag != expected_md5:
+            raise SyncError(f"R2 REST PUT etag mismatch for {key}: got {actual_etag}, expected {expected_md5}")
+
+    def put_bytes(
+        self,
+        key: str,
+        data: bytes,
+        *,
+        content_type: str,
+        cache_control: str,
+        sha256_hex: str,
+        md5_hex: str,
+    ) -> None:
+        encoded_key = _uri_encode(key.lstrip("/"), encode_slash=False)
+        payload = self._request_json(
+            "PUT",
+            f"{self.base_path}/{encoded_key}",
+            headers={"Content-Type": content_type, "Cache-Control": cache_control},
+            body=data,
+            content_length=len(data),
+        )
+        self._verify_put_result(key, payload.get("result"), expected_size=len(data), expected_md5=md5_hex)
+
+    def put_file(
+        self,
+        key: str,
+        file_path: Path,
+        *,
+        size: int,
+        content_type: str,
+        cache_control: str,
+        sha256_hex: str,
+        md5_hex: str,
+    ) -> None:
+        encoded_key = _uri_encode(key.lstrip("/"), encode_slash=False)
+        with file_path.open("rb") as fh:
+            payload = self._request_json(
+                "PUT",
+                f"{self.base_path}/{encoded_key}",
+                headers={"Content-Type": content_type, "Cache-Control": cache_control},
+                body=fh,
+                content_length=size,
+            )
+        self._verify_put_result(key, payload.get("result"), expected_size=size, expected_md5=md5_hex)
+
+    def list_keys(self, prefix: str) -> list[str]:
+        keys: list[str] = []
+        cursor: str | None = None
+        while True:
+            params = {"prefix": prefix, "per_page": "1000"}
+            if cursor:
+                params["cursor"] = cursor
+            payload = self._request_json("GET", f"{self.base_path}?{urllib.parse.urlencode(params)}")
+            for item in payload.get("result") or []:
+                key = item.get("key")
+                if isinstance(key, str) and key:
+                    keys.append(key)
+            info = payload.get("result_info") or {}
+            is_truncated = bool(info.get("is_truncated")) if isinstance(info, dict) else False
+            cursor = info.get("cursor") if isinstance(info, dict) else None
+            if not is_truncated or not cursor:
+                break
+        return keys
+
+    def delete_object(self, key: str) -> None:
+        encoded_key = _uri_encode(key.lstrip("/"), encode_slash=False)
+        self._request_json("DELETE", f"{self.base_path}/{encoded_key}")
+
+
+class S3R2Client:
     """Minimal dependency-free S3-compatible client for Cloudflare R2."""
 
-    def __init__(self, config: R2Config, *, timeout: int = 120):
+    def __init__(self, config: S3R2Config, *, timeout: int = 120):
         self.config = config
         self.timeout = timeout
         parsed = urllib.parse.urlsplit(config.endpoint)
@@ -341,13 +541,17 @@ class R2Client:
     def _object_path(self, key: str) -> str:
         return f"/{self.config.bucket}/{key.lstrip('/')}"
 
-    def head_object(self, key: str) -> dict[str, str] | None:
+    def head_object(self, key: str) -> ObjectMeta | None:
         status, headers, _ = self._request("HEAD", self._object_path(key))
         if status == 404:
             return None
         if status != 200:
             raise SyncError(f"R2 HEAD {key} failed with HTTP {status}")
-        return headers
+        return ObjectMeta(
+            size=int(headers.get("content-length", -1)),
+            etag=headers.get("etag", "").strip('"').lower() or None,
+            sha256=headers.get("x-amz-meta-sha256"),
+        )
 
     def put_bytes(
         self,
@@ -357,6 +561,7 @@ class R2Client:
         content_type: str,
         cache_control: str,
         sha256_hex: str,
+        md5_hex: str,
     ) -> None:
         status, _, body = self._request(
             "PUT",
@@ -382,6 +587,7 @@ class R2Client:
         content_type: str,
         cache_control: str,
         sha256_hex: str,
+        md5_hex: str,
     ) -> None:
         with file_path.open("rb") as fh:
             status, _, body = self._request(
@@ -429,6 +635,12 @@ class R2Client:
             raise SyncError(f"R2 DELETE {key} failed with HTTP {status}: {body[:300]!r}")
 
 
+def create_r2_client(config: RestR2Config | S3R2Config) -> CloudflareRestR2Client | S3R2Client:
+    if isinstance(config, RestR2Config):
+        return CloudflareRestR2Client(config)
+    return S3R2Client(config)
+
+
 def select_stale_release_keys(keys: list[str], *, current_tag: str, keep_releases: int) -> list[str]:
     """Return R2 keys belonging to dev-N releases older than the newest `keep_releases`."""
     if keep_releases < 1:
@@ -461,7 +673,8 @@ def select_stale_release_keys(keys: list[str], *, current_tag: str, keep_release
     return stale
 
 
-def download_and_verify_apk(url: str, dest: Path, *, expected_size: int, expected_sha256: str) -> None:
+def download_and_verify_apk(url: str, dest: Path, *, expected_size: int, expected_sha256: str) -> str:
+    """Download APK, verify exact size and SHA-256, and return its MD5 hex for upload ETag checks."""
     req = urllib.request.Request(
         url,
         headers={
@@ -470,7 +683,8 @@ def download_and_verify_apk(url: str, dest: Path, *, expected_size: int, expecte
             "Accept-Encoding": "identity",
         },
     )
-    hasher = hashlib.sha256()
+    sha_hasher = hashlib.sha256()
+    md5_hasher = hashlib.md5()
     received = 0
     with urllib.request.urlopen(req, timeout=180) as resp, dest.open("wb") as out:
         if resp.status != 200:
@@ -482,13 +696,15 @@ def download_and_verify_apk(url: str, dest: Path, *, expected_size: int, expecte
             received += len(chunk)
             if received > expected_size:
                 raise SyncError(f"APK download exceeded expected size {expected_size}")
-            hasher.update(chunk)
+            sha_hasher.update(chunk)
+            md5_hasher.update(chunk)
             out.write(chunk)
     if received != expected_size:
         raise SyncError(f"APK size mismatch: got {received}, expected {expected_size}")
-    actual_sha = hasher.hexdigest()
+    actual_sha = sha_hasher.hexdigest()
     if actual_sha != expected_sha256:
         raise SyncError(f"APK SHA-256 mismatch: got {actual_sha}, expected {expected_sha256}")
+    return md5_hasher.hexdigest()
 
 
 def fetch_public_index(url: str) -> bytes:
@@ -509,17 +725,24 @@ def fetch_public_index(url: str) -> bytes:
     return data
 
 
-def _object_matches(headers: dict[str, str] | None, *, expected_size: int, expected_sha256: str) -> bool:
-    if not headers:
+def _object_matches(
+    meta: ObjectMeta | None,
+    *,
+    expected_size: int,
+    expected_sha256: str | None = None,
+    expected_md5: str | None = None,
+) -> bool:
+    if meta is None or meta.size != expected_size:
         return False
-    return (
-        headers.get("content-length") == str(expected_size)
-        and headers.get("x-amz-meta-sha256") == expected_sha256
-    )
+    if expected_sha256 and meta.sha256:
+        return meta.sha256 == expected_sha256
+    if expected_md5 and meta.etag:
+        return meta.etag == expected_md5
+    return False
 
 
 def sync_release_to_r2(
-    client: R2Client,
+    client,
     index: VerifiedReleaseIndex,
     *,
     repo_root: Path = ROOT,
@@ -536,12 +759,30 @@ def sync_release_to_r2(
         "prunedKeys": [],
     }
 
+    existing_index = client.head_object(index.index_key)
+    index_already_synced = _object_matches(
+        existing_index,
+        expected_size=len(index.raw_bytes),
+        expected_sha256=index.raw_sha256,
+        expected_md5=index.raw_md5,
+    )
+
     # 1. Ensure APK is present and verified in R2 BEFORE updating dev.json.
     existing_apk = client.head_object(index.apk_key)
-    if not _object_matches(existing_apk, expected_size=index.apk_size, expected_sha256=index.apk_sha256):
+    apk_already_synced = _object_matches(
+        existing_apk,
+        expected_size=index.apk_size,
+        expected_sha256=index.apk_sha256,
+    ) or (
+        index_already_synced
+        and existing_apk is not None
+        and existing_apk.size == index.apk_size
+    )
+
+    if not apk_already_synced:
         with tempfile.TemporaryDirectory(prefix="openhoyi-r2-sync-") as tmp:
             apk_path = Path(tmp) / index.apk_file
-            apk_downloader(
+            apk_md5 = apk_downloader(
                 index.download_url,
                 apk_path,
                 expected_size=index.apk_size,
@@ -554,10 +795,16 @@ def sync_release_to_r2(
                 content_type="application/vnd.android.package-archive",
                 cache_control="public, max-age=31536000, immutable",
                 sha256_hex=index.apk_sha256,
+                md5_hex=apk_md5,
             )
         verified_head = client.head_object(index.apk_key)
-        if not _object_matches(verified_head, expected_size=index.apk_size, expected_sha256=index.apk_sha256):
-            raise SyncError(f"R2 post-upload HEAD verification failed for {index.apk_key}")
+        if not _object_matches(
+            verified_head,
+            expected_size=index.apk_size,
+            expected_sha256=index.apk_sha256,
+            expected_md5=apk_md5,
+        ):
+            raise SyncError(f"R2 post-upload verification failed for {index.apk_key}")
         summary["apkUploaded"] = True
 
     # 2. Sync static QR assets referenced by PagesQrAssetLoader.
@@ -568,27 +815,29 @@ def sync_release_to_r2(
             continue
         raw = local_file.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
+        md5 = hashlib.md5(raw).hexdigest()
         existing_asset = client.head_object(key)
-        if not _object_matches(existing_asset, expected_size=len(raw), expected_sha256=sha):
+        if not _object_matches(existing_asset, expected_size=len(raw), expected_sha256=sha, expected_md5=md5):
             client.put_bytes(
                 key,
                 raw,
                 content_type=content_type,
                 cache_control="public, max-age=300",
                 sha256_hex=sha,
+                md5_hex=md5,
             )
             uploaded_assets.append(key)
     summary["assetsUploaded"] = uploaded_assets
 
     # 3. Only now publish updates/dev.json so index never leads APK availability.
-    existing_index = client.head_object(index.index_key)
-    if not _object_matches(existing_index, expected_size=len(index.raw_bytes), expected_sha256=index.raw_sha256):
+    if not index_already_synced:
         client.put_bytes(
             index.index_key,
             index.raw_bytes,
             content_type="application/json; charset=utf-8",
             cache_control="public, max-age=60, must-revalidate",
             sha256_hex=index.raw_sha256,
+            md5_hex=index.raw_md5,
         )
         summary["indexUploaded"] = True
 
@@ -621,7 +870,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    config = R2Config.from_env()
+    config = load_r2_config()
     if config is None:
         if args.skip_if_unconfigured:
             print("R2 sync skipped: R2_* environment variables are not configured.")
@@ -638,7 +887,7 @@ def main(argv: list[str] | None = None) -> int:
         raw_index = fetch_public_index(DEFAULT_PUBLIC_INDEX_URL)
 
     verified = parse_verified_index(raw_index)
-    client = R2Client(config)
+    client = create_r2_client(config)
     summary = sync_release_to_r2(client, verified, keep_releases=args.keep_releases)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
