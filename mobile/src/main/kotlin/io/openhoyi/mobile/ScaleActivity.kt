@@ -423,7 +423,8 @@ class ScaleActivity:ScaleOwnerActivity() {
         battery.setIfChanged(live?.batteryPercent?.takeIf {live.capabilities.battery && it in 0..100}
             ?.let {getString(R.string.scale_battery_value,it)} ?: getString(R.string.scale_battery_unavailable))
         studioPalette?.takeIf { it.studio }?.let { style ->
-            battery.setTextColor(if (hasBattery) style.ink else style.muted)
+            val targetColor = if (hasBattery) style.ink else style.muted
+            if (battery.currentTextColor != targetColor) battery.setTextColor(targetColor)
         }
         val allowed=changesAllowed()
         guard.setIfChanged(if(service!=null && !allowed)getString(R.string.scale_active_guard)else "")
