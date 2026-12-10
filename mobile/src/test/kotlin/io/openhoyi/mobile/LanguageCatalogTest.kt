@@ -11,7 +11,11 @@ class LanguageCatalogTest {
         val directory = File("../localization/catalog")
         val source = JSONObject(File(directory,"source.json").readText()).getJSONObject("strings")
         val keys = source.keys().asSequence().toSet()
-        assertEquals(1275,keys.size)
+        val xmlNodes = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(File("src/main/res/values/strings.xml")).getElementsByTagName("string")
+        val xmlKeys = (0 until xmlNodes.length).map { xmlNodes.item(it).attributes.getNamedItem("name").nodeValue }.toSet()
+        assertTrue(xmlKeys.isNotEmpty())
+        assertEquals(xmlKeys, keys)
         assertFalse(keys.contains("feedback_replay"))
         assertEquals(setOf("extraction_shortcuts", "extraction_shortcuts_empty",
             "extraction_shortcuts_unavailable_name", "extraction_shortcuts_choice", "extraction_shortcuts_busy"),
