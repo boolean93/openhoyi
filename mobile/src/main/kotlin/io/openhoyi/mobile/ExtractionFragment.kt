@@ -1481,9 +1481,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             StartButtonTone.COOLING -> visual.liveCoolingProgress
             else -> visual.livePreheatingProgress
         }
+        val buttonMessage = if (pendingDeferredStart) shotLabel(ExtractionState.STARTING)
+        else if (showPreheatStatus) AutoPreheatPresentation.buttonMessage(preheatModel, preparation, owner?.autoPreheatMessage)
+        else null
         AutoPreheatButton.bind(startAction, preheatModel, corrected, profile?.temperatureC,
-            if (pendingDeferredStart) shotLabel(ExtractionState.STARTING)
-            else if (showPreheatStatus) owner?.autoPreheatMessage else null, progressColor = progressBarColor)
+            buttonMessage, progressColor = progressBarColor)
         startAction.contentDescription = listOfNotNull(startAction.contentDescription?.toString(), readinessBlock ?: studioReadinessBlock)
             .joinToString(" · ")
         val stopAction = StopActionPresentation.describe(state, snapshot.coffeeState, owner?.running == true)
