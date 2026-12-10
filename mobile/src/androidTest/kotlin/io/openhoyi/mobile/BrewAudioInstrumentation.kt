@@ -633,7 +633,7 @@ class BrewAudioInstrumentation : Instrumentation() {
                         throw first
                     }
                 }
-                report.putString("stream", "SERVICE_PREHEAT_TIMEOUT_OWNER_CHECKS_PASSED fixtures=6 fakeWrites=8 delayMs=600000 phases=2 allowedCancels=2 blockedCancels=4 reloadedRecords=6 actualScheduledCallback=true simulatedExpiry=true lateCallbackIgnored=true noBle=true detached=true\n" +
+                report.putString("stream", "SERVICE_PREHEAT_TIMEOUT_OWNER_CHECKS_PASSED fixtures=6 fakeWrites=8 delayMs=600000 phases=2 allowedCancels=2 blockedCancels=4 clearedCancels=2 retainedRecords=4 actualScheduledCallback=true simulatedExpiry=true lateCallbackIgnored=true noBle=true detached=true\n" +
                     "SERVICE_STOP_FEEDBACK_CHECKS_PASSED fixtures=2 fakeWrites=4 retainedRecords=2 missingJournal=true exactStopWire=true repeatedStopIgnored=true noBle=true detached=true\n" +
                     "RECOVERY_MARKER_READ_CHECKS_PASSED recordFixtures=20 blockedEntries=108 absentClear=2 tareFixtures=4 realDisk=true noBle=true detached=true\n" +
                     "SERVICE_RECOVERY_CACHE_FAILURE_CHECKS_PASSED fixtures=12 cacheCleared=12 fullRecordsRetained=12 blockedEntries=72 serviceRebuilt=true successfulClears=12 throwsAndFalse=true noBle=true detached=true\n" +
@@ -648,7 +648,7 @@ class BrewAudioInstrumentation : Instrumentation() {
                     "SERVICE_ORDINARY_DISPATCH_CHECKS_PASSED fixtures=39 fakeWrites=12 fakeBarriers=39 firstFrameBlocks=28 partialUnknown=7 clearedReloads=28 retainedReloads=11 durableBeforeWrite=true lateSuccessIgnored=true noBle=true detached=true\n" +
                     "SERVICE_QUEUED_CANCEL_MANUAL_CHECKS_PASSED phases=2 fakePreheatWrites=2 fakeBarriers=2 noCancelDispatch=true unknownRetained=true blockedEntries=24 reloadedRecords=2 lateSuccessIgnored=true noBle=true detached=true\n" +
                     "SERVICE_PREHEAT_CANCEL_BLOCKS_CHECKS_PASSED phases=2 blocks=20 fakePreheatWrites=2 noCancelDispatch=true exactResources=true preservedToken=true preservedBaseline=true retainedPending=true noBle=true detached=true\n" +
-                    "SERVICE_PREHEAT_CANCELLATION_CHECKS_PASSED fixtures=10 phases=2 fakeWrites=20 blockedEntries=120 recoveredAcknowledgements=8 retainedDisconnected=2 durableBeforeCancel=true lateSuccessIgnored=true freshIdleNotProof=true noBle=true detached=true\n" +
+                    "SERVICE_PREHEAT_CANCELLATION_CHECKS_PASSED fixtures=10 phases=2 fakeWrites=20 autoClearedSuccess=2 blockedEntries=96 recoveredAcknowledgements=6 retainedDisconnected=2 durableBeforeCancel=true lateSuccessIgnored=true uncertainRequiresHumanCheck=true noBle=true detached=true\n" +
                     "SERVICE_WRITE_REPLACEMENT_CHECKS_PASSED fixtures=8 fakeWrites=9 fakeConnects=4 wrongDeviceBlocks=8 busyReconnectBlocks=4 blockedEntries=96 reloadedRecords=8 oldGenerationIgnored=true newOwnerPreserved=true noBle=true detached=true\n" +
                     "SERVICE_READBACK_CLEAR_FAILURE_CHECKS_PASSED fixtures=8 storageModes=2 fakeDispatches=10 failedClears=8 blockedEntries=96 retainedReloads=8 recoveredClears=8 failureLast=true exactFailureTrace=true noWireRetry=true noBle=true detached=true\n" +
                     "SERVICE_WRITE_READBACK_CHECKS_PASSED fixtures=4 fakeDispatches=5 confirmations=4 clearedReloads=4 preWriteIgnored=true staleOwnerIgnored=true incompleteReadbackBlocked=true oldWatchdogIgnored=true exactConfirmation=true noBle=true detached=true\n" +

@@ -228,7 +228,7 @@ internal object MockBleSameIdFixture {
                 expectLastWrite(CoffeeCommands.brewWait(0).frame.toByteArray())
                 complete()
                 advance(1); observe(idle())
-                check(preparationState == BrewPreparation.State.CANCEL_WRITTEN && writeCount() == 3)
+                check(preparationState == BrewPreparation.State.IDLE && writeCount() == 3)
             } else {
                 advance(1); observe(idle(brewHundredths = profile.temperatureC * 100))
                 check(preparationState == BrewPreparation.State.READY && writeCount() == 2)

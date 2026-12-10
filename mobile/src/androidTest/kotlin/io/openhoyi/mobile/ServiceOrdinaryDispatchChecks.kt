@@ -493,7 +493,7 @@ internal class ServiceOrdinaryDispatchChecks(private val test: Instrumentation) 
                                         check((calls.last().third as GattOperation.Write).bytes.contentEquals(CoffeeCommands.brewWait(0).frame.toByteArray()))
                                         complete(calls.last())
                                         freshTick();ingest(idleWith())
-                                        check(state()=="CANCEL_WRITTEN" && recovery(instance).pending && writeCount()==2)
+                                        check(state()=="IDLE" && !recovery(instance).pending && writeCount()==2)
                                     }
                                     else -> error("Missing passive fixture")
                                 }
