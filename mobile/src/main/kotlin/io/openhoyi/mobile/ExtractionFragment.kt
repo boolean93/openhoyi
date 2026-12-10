@@ -1057,7 +1057,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             R.string.journal_bean to cupNotes?.beanName?.takeIf { it.isNotBlank() },
             R.string.task_recipe_dose to cupNotes?.doseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
         ))
-        deviceSummary.show(getString(R.string.extraction_device_summary, DeviceStatusText.connectionLabel(host, snapshot.coffeeState), DeviceStatusText.connectionLabel(host, snapshot.scaleState)))
+        deviceSummary.show(getString(R.string.extraction_device_summary, DeviceStatusText.connectionLabel(host, snapshot.coffeeState), DeviceStatusText.scaleConnectionLabel(host, snapshot.scaleState, snapshot.scaleNonGramUnit)))
         val manualOutcome = cupOwner?.manualTerminalOutcome
         val seqClockLabel = seqLive?.let { liveStatus ->
             when (liveStatus.phase) {

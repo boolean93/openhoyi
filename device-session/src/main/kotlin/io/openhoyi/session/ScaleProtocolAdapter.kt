@@ -7,6 +7,8 @@ data class ScaleHeartbeat(val command:EncodedCommand,val intervalMs:Long)
 sealed interface ScaleProtocolEvent {
     data object ReadingInvalidated:ScaleProtocolEvent
     data object FrameBoundaryResynchronized:ScaleProtocolEvent
+    data object UnitConfirmed:ScaleProtocolEvent
+    data class NonGramUnit(val unitLabel:String):ScaleProtocolEvent
     data class TareAcknowledgement(val success:Boolean):ScaleProtocolEvent
 }
 
@@ -33,7 +35,15 @@ interface ScaleProtocolAdapter {
     val documentedTransport:Boolean get()=false
     /** One fixed keepalive; session serializes it with all writes and never retries failures. */
     val heartbeat:ScaleHeartbeat? get()=null
+    /** Optional one-shot status query during SYNCHRONIZING if no trusted gram reading arrived yet. */
+    val statusQueryCommand:EncodedCommand? get()=null
+    /** Optional serialized revival sequence sent on a heartbeat tick if READY weight stream stalls. */
+    val streamRevivalCommands:List<EncodedCommand> get()=emptyList()
     val requiresWriteWithoutResponse:Boolean get()=false
+    /** Prefer WRITE_TYPE_NO_RESPONSE when advertised by the write characteristic, falling back to with-response otherwise. */
+    val preferWriteWithoutResponse:Boolean get()=false
+    /** Best-effort BLE MTU negotiation before subscription; failure or timeout never blocks subscription. */
+    val preferredMtu:Int? get()=null
     /** Subscribe timeout; scales whose CCCD write triggers OS BLE bonding need a longer window. */
     val subscribeTimeoutMs:Long get()=5000L
     /** Stateful protocols return a fresh decoder per generation; null uses this adapter's decode.

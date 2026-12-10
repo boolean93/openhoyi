@@ -27,6 +27,19 @@ internal object DeviceStatusText {
         else -> resource(state)
     }
 
+    /** Scale status line; non-gram unit hint only changes display text, never control eligibility. */
+    fun scaleLabel(context: Context, state: DeviceState, nonGramUnit: String?): String =
+        context.getString(scaleResource(state, nonGramUnit))
+
+    fun scaleConnectionLabel(context: Context, state: DeviceState, nonGramUnit: String?): String =
+        if (state == DeviceState.READY) context.getString(R.string.home_connected) else scaleLabel(context, state, nonGramUnit)
+
+    internal fun scaleResource(state: DeviceState, nonGramUnit: String?): Int = when {
+        nonGramUnit != null && state in setOf(DeviceState.SYNCHRONIZING, DeviceState.FAILED) ->
+            R.string.device_state_scale_non_gram
+        else -> resource(state)
+    }
+
     fun resource(state: DeviceState): Int = when (state) {
         DeviceState.DISCONNECTED -> R.string.device_state_disconnected
         DeviceState.CONNECTING -> R.string.device_state_connecting

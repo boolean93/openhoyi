@@ -417,7 +417,8 @@ class ScaleActivity:ScaleOwnerActivity() {
             }
         }
         presentScaleConnection(deviceStatus, connectionButton, snapshot?.scaleState ?: DeviceState.DISCONNECTED,
-            live?.secondaryHundredthsGram, indicatorDot = deviceStatusDot, style = studioPalette)
+            live?.secondaryHundredthsGram, indicatorDot = deviceStatusDot, style = studioPalette,
+            nonGramUnit = snapshot?.scaleNonGramUnit)
         if (::trend.isInitialized) trend.present(service?.scaleTrendAt(now).orEmpty(), now, freshness.text.toString())
         val hasBattery = live?.batteryPercent?.takeIf { live.capabilities.battery && it in 0..100 } != null
         battery.setIfChanged(live?.batteryPercent?.takeIf {live.capabilities.battery && it in 0..100}

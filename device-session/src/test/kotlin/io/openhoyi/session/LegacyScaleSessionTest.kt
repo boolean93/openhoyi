@@ -36,7 +36,9 @@ class LegacyScaleSessionTest {
         }
         fun subscribe() {
             session.connect("AA:BB:CC:DD:EE:FF");complete()
-            complete(OperationResult.Success(characteristics()));complete()
+            complete(OperationResult.Success(characteristics()))
+            if(driver.operations.last().third is GattOperation.RequestMtu) complete()
+            complete()
         }
         fun boot() {
             subscribe();val start=now
@@ -96,14 +98,16 @@ class LegacyScaleSessionTest {
         f.notify(eventRecords(record,hex("0700"))) // Truncated known record invalidates entire frame.
         f.notify(chain);assertEquals(count+1,f.seen.size)
         f.notify(unit+chain);assertEquals(count+2,f.seen.size)
-        f.notify(eventRecords(hex("05393001000200")));f.notify(chain)
-        assertEquals(count+2,f.seen.size) // Unsupported high bytes never truncate to trusted weight.
-        f.notify(unit+chain);assertEquals(count+3,f.seen.size)
-        f.notify(hex("efdd08035a82855a"));f.notify(chain)
-        assertEquals(count+3,f.seen.size) // An unproven status flag cannot assert grams.
+        f.notify(eventRecords(hex("05400d03000200")));assertEquals(count+3,f.seen.size)
+        assertEquals(200_000,f.seen.last().hundredthsGram) // 2000.00g 3-byte u32 weight decodes cleanly.
+        f.notify(eventRecords(hex("05393000010200")));f.notify(chain)
+        assertEquals(count+3,f.seen.size) // Out-of-range u32 magnitude never becomes trusted weight.
         f.notify(unit+chain);assertEquals(count+4,f.seen.size)
+        f.notify(hex("efdd08035a82855a"));f.notify(chain)
+        assertEquals(count+4,f.seen.size) // An unproven status flag cannot assert grams.
+        f.notify(unit+chain);assertEquals(count+5,f.seen.size)
         f.session.disconnect();f.boot();f.notify(chain)
-        assertEquals(count+4,f.seen.size) // Unit trust is connection-local.
+        assertEquals(count+5,f.seen.size) // Unit trust is connection-local.
         assertFalse(f.adapter.capabilities.protocolSupportedWeightControl)
         assertFalse(f.adapter.capabilities.automaticTare)
     }
@@ -116,7 +120,7 @@ class LegacyScaleSessionTest {
         // The real scale reports its gram status during initialization, before subscription completes.
         for(command in f.adapter.initializationCommands) {
             f.now=start+command.delayMs;f.session.tick();f.complete()
-            if(command.delayMs==2500L) f.notify(hex("efdd080929020301000101010e2d"))
+            if(command.delayMs==300L) f.notify(hex("efdd080929020301000101010e2d"))
         }
         assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
         f.now+=200
@@ -435,5 +439,112 @@ class LegacyScaleSessionTest {
         assertEquals(ExtractionState.STOP_REQUESTED,extraction.state)
         assertEquals(StopReason.SCALE_UNAVAILABLE,extraction.stopReason)
         assertEquals(2,stopCount)
+    }
+
+    @Test fun acaiaGattBindingResolvesDiscoveredServiceAcrossNameMismatch() {
+        // Starts with AP adapter (e.g. "PEARL-..." name) but device exposes legacy 1820/2a80.
+        val legacyDriver=Driver()
+        var now=100L
+        val seen=mutableListOf<ScaleObservation>()
+        val legacySession=DeviceSession(DeviceRole.BOOKOO,legacyDriver,{now},
+            scaleAdapter=AcaiaPearlScaleProtocolAdapter,scaleObservation={seen+=it})
+        fun complete(driver:Driver,session:DeviceSession,result:OperationResult=OperationResult.Success()) {
+            val (g,t,_)=driver.operations.last();session.onComplete(g,t,result)
+        }
+        legacySession.connect("AA:BB:CC:DD:EE:01");complete(legacyDriver,legacySession)
+        val legacyEp=AcaiaLegacyScaleProtocolAdapter.writeEndpoint
+        complete(legacyDriver,legacySession,OperationResult.Success(listOf(CharacteristicInfo(legacyEp,true,false,true,false))))
+        // Bound to Legacy A: no RequestMtu, directly subscribes to 1820/2a80 and exposes Legacy capabilities.
+        assertTrue(legacyDriver.operations.last().third is GattOperation.Subscribe)
+        assertEquals(legacyEp,(legacyDriver.operations.last().third as GattOperation.Subscribe).endpoint)
+        assertTrue(legacySession.scaleCapabilities.tare)
+        complete(legacyDriver,legacySession)
+        val start=now
+        for(cmd in AcaiaLegacyScaleProtocolAdapter.initializationCommands) {
+            now=start+cmd.delayMs;legacySession.tick();complete(legacyDriver,legacySession)
+        }
+        assertEquals(DeviceState.SYNCHRONIZING,legacySession.state)
+        legacySession.onNotification(legacySession.generation,legacyEp,unit+weight,now)
+        assertEquals(DeviceState.READY,legacySession.state)
+        assertEquals(12345,seen.single().hundredthsGram)
+
+        // Starts with Legacy A adapter (e.g. "ACAIA..." name) but device exposes AP 49535343.
+        val apDriver=Driver()
+        var apNow=100L
+        val apSeen=mutableListOf<ScaleObservation>()
+        val apSession=DeviceSession(DeviceRole.BOOKOO,apDriver,{apNow},
+            scaleAdapter=AcaiaLegacyScaleProtocolAdapter,scaleObservation={apSeen+=it})
+        apSession.connect("AA:BB:CC:DD:EE:02");complete(apDriver,apSession)
+        val apWrite=AcaiaPearlScaleProtocolAdapter.writeEndpoint
+        val apNotify=AcaiaPearlScaleProtocolAdapter.notifyEndpoint
+        complete(apDriver,apSession,OperationResult.Success(listOf(
+            CharacteristicInfo(apWrite,true,true,false,false),
+            CharacteristicInfo(apNotify,false,false,true,false))))
+        // Bound to AP: negotiates MTU 247, uses writeWithoutResponse, and keeps AP tare disabled.
+        assertEquals(GattOperation.RequestMtu(247),apDriver.operations.last().third)
+        assertFalse(apSession.scaleCapabilities.tare)
+        complete(apDriver,apSession) // MTU
+        complete(apDriver,apSession) // Subscribe
+        val apStart=apNow
+        for(cmd in AcaiaPearlScaleProtocolAdapter.initializationCommands) {
+            apNow=apStart+cmd.delayMs;apSession.tick()
+            val w=apDriver.operations.last().third as GattOperation.Write
+            assertFalse(w.withResponse)
+            complete(apDriver,apSession)
+        }
+        apSession.onNotification(apSession.generation,apNotify,unit+weight,apNow)
+        assertEquals(DeviceState.READY,apSession.state)
+        assertEquals(12345,apSeen.single().hundredthsGram)
+
+        // Ambiguous device exposing BOTH 1820/2a80 and 49535343 must fail cleanly.
+        val bothDriver=Driver()
+        val bothSession=DeviceSession(DeviceRole.BOOKOO,bothDriver,{100L},scaleAdapter=AcaiaPearlScaleProtocolAdapter)
+        bothSession.connect("AA:BB:CC:DD:EE:03");complete(bothDriver,bothSession)
+        complete(bothDriver,bothSession,OperationResult.Success(listOf(
+            CharacteristicInfo(legacyEp,true,false,true,false),
+            CharacteristicInfo(apWrite,true,true,false,false),
+            CharacteristicInfo(apNotify,false,false,true,false))))
+        assertEquals(DeviceState.FAILED,bothSession.state)
+    }
+
+    @Test fun acaiaStatusQueryAndStaleStreamRevivalAndNonGramHint() {
+        val f=Fixture(AcaiaPearlScaleProtocolAdapter);f.boot()
+        val syncStart=f.now
+        // After 2000ms in SYNCHRONIZING without a trusted reading, session sends one 0x06 status query.
+        f.now=syncStart+2000;f.session.tick()
+        assertEquals(AcaiaCodec.getSettings().frame.hex(),ByteFrame(f.writes().last().bytes).hex())
+        f.complete()
+        // Responding with grams + weight reaches READY and clears any non-gram hint.
+        f.notify(unit+weight)
+        assertEquals(DeviceState.READY,f.session.state)
+        assertNull(f.session.scaleNonGramUnit)
+
+        // Healthy stream: fresh weight just before heartbeat sends ONLY single HEARTBEAT.
+        f.now=syncStart+4400;f.notify(weight)
+        f.now=syncStart+4500;f.session.tick()
+        val hbBefore=f.writes().size
+        assertEquals(AcaiaCodec.heartbeat().frame.hex(),ByteFrame(f.writes().last().bytes).hex())
+        f.complete()
+
+        // Stalled AP stream: 9000ms (>= 2 heartbeat intervals) pass in READY with no weight -> revival sends IDENT(AP), SUB, HEARTBEAT.
+        f.now+=9000;f.session.tick()
+        assertEquals(AcaiaCodec.identify(AcaiaVariant.AP).frame.hex(),ByteFrame(f.writes().last().bytes).hex())
+        f.complete()
+        assertEquals(AcaiaCodec.subscribe(AcaiaVariant.A).frame.hex(),ByteFrame(f.writes().last().bytes).hex())
+        f.complete()
+        assertEquals(AcaiaCodec.heartbeat().frame.hex(),ByteFrame(f.writes().last().bytes).hex())
+        f.complete()
+        assertEquals(hbBefore+3,f.writes().size)
+
+        // Non-gram oz status revokes READY, exposes "oz" hint across FAILED, and clears on reconnect.
+        val ozStatus=hex("efdd081f600005010200000101010001000001000000020200033c002c01840301012d58")
+        f.notify(ozStatus)
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        assertEquals("oz",f.session.scaleNonGramUnit)
+        f.now+=5000;f.session.tick()
+        assertEquals(DeviceState.FAILED,f.session.state)
+        assertEquals("oz",f.session.scaleNonGramUnit)
+        f.session.disconnect()
+        assertNull(f.session.scaleNonGramUnit)
     }
 }

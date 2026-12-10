@@ -65,6 +65,12 @@ class TaskShellDeviceStatusTest {
         for (state in DeviceState.entries.filter { it != DeviceState.DISCONNECTED }) {
             assertEquals(TaskShellDeviceStatus.scale(state, false), TaskShellDeviceStatus.scale(state, true))
         }
+        assertEquals(R.string.device_state_scale_non_gram,
+            TaskShellDeviceStatus.scale(DeviceState.SYNCHRONIZING, false, "oz"))
+        assertEquals(R.string.device_state_scale_non_gram,
+            TaskShellDeviceStatus.scale(DeviceState.FAILED, false, "oz"))
+        assertEquals(R.string.task_shell_scale_connected,
+            TaskShellDeviceStatus.scale(DeviceState.READY, false, "oz"))
     }
 
     @Test fun connectionAndMissingSleepEvidenceCannotClaimAwake() {

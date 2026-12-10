@@ -28,6 +28,19 @@ class DeviceStatusTextTest {
             DeviceStatusText.coffeeResource(DeviceState.UNSUPPORTED, null))
         assertEquals(R.string.device_state_ready, DeviceStatusText.coffeeResource(DeviceState.READY, null))
     }
+
+    @Test fun scaleStatusLineHighlightsNonGramUnitOnlyDuringSyncOrFailure() {
+        assertEquals(R.string.device_state_scale_non_gram,
+            DeviceStatusText.scaleResource(DeviceState.SYNCHRONIZING, "oz"))
+        assertEquals(R.string.device_state_scale_non_gram,
+            DeviceStatusText.scaleResource(DeviceState.FAILED, "oz"))
+        assertEquals(R.string.device_state_ready,
+            DeviceStatusText.scaleResource(DeviceState.READY, "oz"))
+        assertEquals(R.string.device_state_disconnected,
+            DeviceStatusText.scaleResource(DeviceState.DISCONNECTED, "oz"))
+        assertEquals(R.string.device_state_failed,
+            DeviceStatusText.scaleResource(DeviceState.FAILED, null))
+    }
     @Test fun coffeeAndScaleRetryLabelsMatchInBothLanguages(){
         assertEquals(DefaultStringResources.template(R.string.task_shell_action_retry),
             DefaultStringResources.template(R.string.coffee_connection_retry))

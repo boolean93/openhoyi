@@ -44,7 +44,7 @@ class LunarConnectionPathTest {
             val (generation,token,_)=operations[completed++]
             session.onComplete(generation,token,result)
         }
-        fun boot() {
+        fun boot(mtuResult:OperationResult=OperationResult.Success(), writeWithoutResponse:Boolean=true) {
             assertEquals("LUNAR 123456",name)
             assertSame(AcaiaPearlScaleProtocolAdapter,adapter)
             session.connect("AA:BB:CC:DD:EE:FF")
@@ -52,19 +52,25 @@ class LunarConnectionPathTest {
             complete()
             assertEquals(GattOperation.Discover,operations.last().third)
             complete(OperationResult.Success(listOf(
-                CharacteristicInfo(write,true,false,false,false),
-                CharacteristicInfo(notify,false,false,true,false))))
+                CharacteristicInfo(write,true,writeWithoutResponse,false,false),
+                CharacteristicInfo(notify,true,false,true,false))))
+            assertEquals(GattOperation.RequestMtu(247),operations.last().third)
+            complete(mtuResult)
             val subscription=operations.last().third as GattOperation.Subscribe
             assertEquals(notify,subscription.endpoint)
             assertFalse(subscription.indication)
             complete()
             assertEquals(DeviceState.INITIALIZING,session.state)
-            advanceTo(5500)
+            advanceTo(1800)
             assertEquals(DeviceState.SYNCHRONIZING,session.state)
-            assertEquals(listOf(2500L,5000L,5500L),writeTimes)
-            assertEquals(listOf("EFDD0B3031323334353637383930313233349A6D",
-                "EFDD0002000200","EFDD0C0900010102020103041106"),writes().map {ByteFrame(it.bytes).hex()})
+            assertEquals(listOf(300L,600L,1500L,1800L),writeTimes)
+            assertEquals(listOf(
+                "EFDD0B3031323334353637383930313233349A6D",
+                "EFDD0C0900010102020503041506",
+                "EFDD0B2D2D2D2D2D2D2D2D2D2D2D2D2D2D2D683B",
+                "EFDD0C0900010102020503041506"),writes().map {ByteFrame(it.bytes).hex()})
             assertTrue(writes().all {it.endpoint==write})
+            assertTrue(writes().all {it.withResponse==!writeWithoutResponse})
         }
         /** Run the production tick/queue and GATT callbacks, not a separate timing model. */
         fun advanceTo(target:Long) {
@@ -87,11 +93,11 @@ class LunarConnectionPathTest {
         f.notify(grams)
         assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
         assertTrue(f.observations.isEmpty())
-        f.advanceTo(10_499) // 4,999ms after the final AP initialization callback.
+        f.advanceTo(6_799) // 4,999ms after the final AP initialization callback.
         f.notify(weight)
         assertEquals(DeviceState.READY,f.session.state)
         assertEquals(12345,f.observations.single().hundredthsGram)
-        assertEquals(10_499L,f.observations.single().receivedAtMs)
+        assertEquals(6_799L,f.observations.single().receivedAtMs)
         assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.observations.single().evidence)
         assertFalse(f.observations.single().eligibleForControl)
         assertFalse(f.observations.single().capabilities.automaticTare)
@@ -101,15 +107,54 @@ class LunarConnectionPathTest {
         val f=Fixture();f.boot()
         f.notify(weightAndTimer)
         f.notify(weight)
-        f.advanceTo(10_499);f.notify(weight)
+        f.advanceTo(6_799);f.notify(weight)
         assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
         assertTrue(f.observations.isEmpty())
-        f.advanceTo(10_500)
+        f.advanceTo(6_800)
         assertEquals(DeviceState.FAILED,f.session.state)
         assertTrue(f.closed.isNotEmpty())
         assertTrue(f.observations.isEmpty())
-        assertEquals(4,f.writes().size) // Three initialization writes and one serialized heartbeat only.
+        assertEquals(6,f.writes().size) // Four init writes, one bounded 0x06 status query, and one heartbeat.
+        assertEquals("EFDD06" + "00".repeat(16) + "0000",ByteFrame(f.writes()[4].bytes).hex())
         assertEquals("EFDD0002000200",ByteFrame(f.writes().last().bytes).hex())
+    }
+
+    @Test fun pearlSMtuFailureFallsThroughAndUsesWriteWithoutResponse() {
+        assertEquals(AcaiaPearlScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("PEARLS57D548"))
+        assertEquals(AcaiaPearlScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("CINCO1234"))
+        assertEquals(AcaiaPearlScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("ACAIAS-P001"))
+        val f=Fixture()
+        f.boot(mtuResult=OperationResult.Failed("MTU request timeout"), writeWithoutResponse=true)
+        f.notify(grams)
+        f.notify(weight)
+        assertEquals(DeviceState.READY,f.session.state)
+        assertEquals(12345,f.observations.single().hundredthsGram)
+    }
+
+    @Test fun pearlSRealCaptureGramsBecomesReadyAndOuncesRevokesTrust() {
+        val info = hex("efdd0707035c01000801640c")
+        val statusGrams = hex("efdd081f600002010200000101010001000001000000020200033c002c01840301012d55")
+        val statusOunces = hex("efdd081f600005010200000101010001000001000000020200033c002c01840301012d58")
+        val zeroWeight = hex("efdd0c08050000000001000905")
+        val f = Fixture()
+        f.boot()
+        // Unsolicited 0x07 INFO + real 36-byte grams status + fragmented 1B+6B+6B weight frame.
+        f.notify(info + info)
+        f.notify(statusGrams.copyOf(10))
+        f.notify(statusGrams.copyOfRange(10, statusGrams.size))
+        f.notify(zeroWeight.copyOf(1))
+        f.notify(zeroWeight.copyOfRange(1, 7))
+        f.notify(zeroWeight.copyOfRange(7, zeroWeight.size))
+        assertEquals(DeviceState.READY, f.session.state)
+        assertEquals(0, f.observations.single().hundredthsGram)
+        // Switching to ounces revokes gram trust, surfaces "oz" hint, and blocks oz weight readings.
+        f.notify(statusOunces)
+        assertEquals(DeviceState.SYNCHRONIZING, f.session.state)
+        assertEquals("oz", f.session.scaleNonGramUnit)
+        f.notify(hex("efdd0c08050000000003000b05"))
+        assertEquals(1, f.observations.size)
+        assertEquals(DeviceState.SYNCHRONIZING, f.session.state)
+        assertEquals("oz", f.session.scaleNonGramUnit)
     }
 
     @Test fun lunarApFragmentsWorkAndBadFrameRequiresFreshGramStatusToRecover() {

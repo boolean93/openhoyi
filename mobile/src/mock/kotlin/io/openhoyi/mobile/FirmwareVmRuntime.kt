@@ -340,6 +340,14 @@ internal class FirmwareVmCoffeeDriver(private val context: Context) : VirtualGat
                 }, 30L)
                 return true
             }
+            is GattOperation.RequestMtu -> {
+                mainHandler.postDelayed({
+                    if (!closed && activeGeneration == generation) {
+                        events?.onComplete(generation, token, OperationResult.Success())
+                    }
+                }, 20L)
+                return true
+            }
             is GattOperation.Subscribe -> {
                 subscribed = true
                 mainHandler.postDelayed({
@@ -446,6 +454,10 @@ internal class FirmwareVmScaleDriver(
                     CharacteristicInfo(KnownGatt.bookooNotify, write = false, writeWithoutResponse = false, notify = true, indicate = false),
                 )
                 mainHandler.postDelayed({ events?.onComplete(generation, token, OperationResult.Success(chars)) }, 25L)
+                return true
+            }
+            is GattOperation.RequestMtu -> {
+                mainHandler.postDelayed({ events?.onComplete(generation, token, OperationResult.Success()) }, 20L)
                 return true
             }
             is GattOperation.Subscribe -> {

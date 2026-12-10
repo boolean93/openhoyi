@@ -161,6 +161,7 @@
     <string name="device_state_initializing">"Initializing"</string>
     <string name="device_state_protocol_timeout">"Sync timeout"</string>
     <string name="device_state_ready">"Ready"</string>
+    <string name="device_state_scale_non_gram">"Switch scale to grams (g)"</string>
     <string name="device_state_subscribing">"Subscribing to data"</string>
     <string name="device_state_synchronizing">"Synchronizing"</string>
     <string name="device_state_unsupported">"Unsupported"</string>

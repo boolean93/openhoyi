@@ -56,7 +56,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             require(scaleAdapter.subscribeTimeoutMs in 5000..45_000) { "Invalid scale subscribe timeout" }
         }
     }
-    val scaleCapabilities:ScaleCapabilities get()=scaleAdapter.capabilities
+    val scaleCapabilities:ScaleCapabilities get()=boundScaleAdapter.capabilities
     private val additionalStartFrames = legacyVerifiedStartFrames.toSet().also { frames ->
         require(frames.size <= 1200 && frames.all { hex ->
             hex.matches(Regex("02[0-9A-F]{38}")) &&
@@ -75,6 +75,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     var state=DeviceState.DISCONNECTED;private set
     /** Classification of the most recent FAILED; display-only, never a control permit. */
     var lastFailure:CoffeeSessionFailure?=null;private set
+    /** Display-only non-gram unit reported by a scale (e.g. "oz"); never a control permit. */
+    var scaleNonGramUnit:String?=null;private set
     private var activeAddress:String?=null
     private var coffeeAuthentication:CoffeeAuthentication?=null
     private class StoredRecipeRefresh(val generation:Long,val address:String,val authentication:CoffeeAuthentication,
@@ -297,6 +299,9 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     private var initBusy=false
     private var heartbeatDue:Long?=null
     private var heartbeatBusy=false
+    private var statusQueryDue:Long?=null
+    private var statusQuerySent=false
+    private var lastScaleObservationAt:Long?=null
     private var scaleDecoder=scaleAdapter.newDecoder() ?: scaleAdapter::decode
     private class ScaleTare(val callback:(OperationResult)->Unit) {
         var dispatched=false
@@ -327,8 +332,14 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         if(!ownsInitialization(expected))return
         when(event) {
             ScaleProtocolEvent.FrameBoundaryResynchronized->diagnostic("scale frame boundary resynchronized")
+            ScaleProtocolEvent.UnitConfirmed->scaleNonGramUnit=null
             ScaleProtocolEvent.ReadingInvalidated->if(state==DeviceState.READY)
                 initializationState(expected,DeviceState.SYNCHRONIZING,5000)
+            is ScaleProtocolEvent.NonGramUnit->{
+                scaleNonGramUnit=event.unitLabel
+                diagnostic("scale unit is non-gram (${event.unitLabel})")
+                if(state==DeviceState.READY)initializationState(expected,DeviceState.SYNCHRONIZING,5000)
+            }
             is ScaleProtocolEvent.TareAcknowledgement->scaleTare?.takeIf {it.dispatched}?.let {
                 // A negative acknowledgement wins over duplicates until this request completes.
                 if(it.acknowledgement!=false)it.acknowledgement=event.success
@@ -372,7 +383,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         boilerRebind=null
         endConnection(DeviceState.DISCONNECTED,"user disconnect","coffee disconnected")
         if(connectionRequest!=request)return
-        lastIdle=null;lastIdleAtMs=null;lastSettingsAtMs=null;lastSettings=null;clearSleepReadback();lastFailure=null;activeAddress=address
+        lastIdle=null;lastIdleAtMs=null;lastSettingsAtMs=null;lastSettings=null;clearSleepReadback();lastFailure=null;scaleNonGramUnit=null;activeAddress=address
         val expected=try { queue.open() } catch (_: TransportCloseUncertainException) {
             fail("transport close uncertain")
             return
@@ -394,27 +405,49 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                     boundScaleAdapter=binding
                     writeEndpoint=binding.writeEndpoint
                     notifyEndpoint=requireNotNull(binding.notifyEndpoint)
+                } else if(role==DeviceRole.BOOKOO && scaleAdapter is AcaiaScaleProtocolAdapter) {
+                    val binding=AcaiaGattBinding.resolve(result.characteristics)
+                    if(binding==null){fail("required GATT characteristics missing or ambiguous");return@step}
+                    boundScaleAdapter=binding
+                    writeEndpoint=binding.writeEndpoint
+                    notifyEndpoint=requireNotNull(binding.notifyEndpoint)
+                    scaleDecoder=binding.newDecoder {event->scaleEvent(expected,event)} ?: binding::decode
                 }
-                val strictTimemore=role!=DeviceRole.COFFEE && scaleAdapter.requiresWriteWithoutResponse
+                val strictTimemore=role!=DeviceRole.COFFEE && boundScaleAdapter.requiresWriteWithoutResponse
                 // Android resolves by UUID, so require the raw endpoint itself to be unique before property checks.
                 val write=result.characteristics.singleOrNull{it.endpoint==writeEndpoint}?.takeIf {
                     if(strictTimemore)it.writeWithoutResponse else it.write||it.writeWithoutResponse}
                 val notify=result.characteristics.singleOrNull{it.endpoint==notifyEndpoint}?.takeIf {
                     if(strictTimemore)it.notify else it.notify||it.indicate}
-                val subscriptionOnly=role!=DeviceRole.COFFEE && scaleAdapter.readOnlyTransport
+                val subscriptionOnly=role!=DeviceRole.COFFEE && boundScaleAdapter.readOnlyTransport
                 if((!subscriptionOnly && write==null)||notify==null){fail("required GATT characteristics missing or ambiguous");return@step}
-                withResponse=if(strictTimemore)false else write?.write ?: true
-                if(!initializationState(expected,DeviceState.SUBSCRIBING))return@step
-                val subscribeTimeout=if(role==DeviceRole.COFFEE)5000L else scaleAdapter.subscribeTimeoutMs
-                step(expected,GattOperation.Subscribe(notifyEndpoint,!notify.notify),subscribeTimeout){
-                    if(subscriptionOnly || (role==DeviceRole.BOOKOO && scaleAdapter.initializationCommands.isEmpty())) {
-                        scaleInitialized(expected)
-                        return@step
+                withResponse=when {
+                    strictTimemore -> false
+                    role!=DeviceRole.COFFEE && boundScaleAdapter.preferWriteWithoutResponse && write?.writeWithoutResponse==true -> false
+                    else -> write?.write ?: true
+                }
+                fun beginSubscribe() {
+                    if(!initializationState(expected,DeviceState.SUBSCRIBING))return
+                    val subscribeTimeout=if(role==DeviceRole.COFFEE)5000L else boundScaleAdapter.subscribeTimeoutMs
+                    step(expected,GattOperation.Subscribe(notifyEndpoint,!notify.notify),subscribeTimeout){
+                        if(subscriptionOnly || (role==DeviceRole.BOOKOO && boundScaleAdapter.initializationCommands.isEmpty())) {
+                            scaleInitialized(expected)
+                            return@step
+                        }
+                        if(!initializationState(expected,DeviceState.INITIALIZING,10_000))return@step
+                        if(role==DeviceRole.COFFEE){
+                            authenticateCoffee(expected,auth!!)
+                        }else{initNext=0;initBusy=false;initDue=clock()+boundScaleAdapter.initializationCommands.first().delayMs}
                     }
-                    if(!initializationState(expected,DeviceState.INITIALIZING,10_000))return@step
-                    if(role==DeviceRole.COFFEE){
-                        authenticateCoffee(expected,auth!!)
-                    }else{initNext=0;initBusy=false;initDue=clock()+scaleAdapter.initializationCommands.first().delayMs}
+                }
+                val mtu=if(role!=DeviceRole.COFFEE) boundScaleAdapter.preferredMtu else null
+                if(mtu!=null) {
+                    queue.enqueue(GattOperation.RequestMtu(mtu),2500) {
+                        if(!ownsInitialization(expected)||state==DeviceState.DISCONNECTED||state==DeviceState.FAILED)return@enqueue
+                        beginSubscribe()
+                    }
+                } else {
+                    beginSubscribe()
                 }
             }
         }
@@ -553,8 +586,10 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             when(val decoded=scaleDecoder(bytes,capturedAtMs)) {
                 is DecodeResult.Valid -> {
                     if(!ownsInitialization(generation))return
-                    val expectedEvidence=scaleAdapter.observationEvidence
+                    val expectedEvidence=boundScaleAdapter.observationEvidence
                     if(decoded.value.evidence!=expectedEvidence) {diagnostic("scale evidence rejected");return}
+                    scaleNonGramUnit=null
+                    lastScaleObservationAt=now
                     if(state==DeviceState.SYNCHRONIZING)setState(DeviceState.READY)
                     if(!ownsInitialization(generation) || lastScalePacketCapturedAt!=capturedAtMs)return
                     if(state==DeviceState.READY)scaleObservation(decoded.value)
@@ -704,7 +739,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         }
         if(state in listOf(DeviceState.INITIALIZING,DeviceState.SYNCHRONIZING)&&clock()>=stageDeadline){fail(PROTOCOL_TIMEOUT_REASON);return}
         if(role==DeviceRole.BOOKOO&&state==DeviceState.INITIALIZING&&!initBusy&&clock()>=initDue){
-            val commands=scaleAdapter.initializationCommands;val cmd=commands[initNext]
+            val commands=boundScaleAdapter.initializationCommands;val cmd=commands[initNext]
             initBusy=true
             val expected=generation
             step(expected,GattOperation.Write(requireNotNull(writeEndpoint),cmd.frame.toByteArray(),withResponse),5000){
@@ -717,6 +752,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         tickStoredRecipeSettingsRefresh()
         tickBoilerSettingsRefresh()
         tickSleepScheduleRefresh()
+        tickScaleStatusQuery()
         tickScaleHeartbeat()
     }
     /** One bounded time synchronization, not a pure read and never a control retry. */
@@ -756,23 +792,57 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         if(!ownsInitialization(expected))return
         // Publish before observers: a synchronous valid reading may already advance to READY.
         // A reentrant disconnect/replacement detaches this due time in endConnection.
-        heartbeatDue=scaleAdapter.heartbeat?.let {clock()+it.intervalMs}
+        heartbeatDue=boundScaleAdapter.heartbeat?.let {clock()+it.intervalMs}
+        statusQuerySent=false
+        statusQueryDue=boundScaleAdapter.statusQueryCommand?.let {clock()+2000L}
         initializationState(expected,DeviceState.SYNCHRONIZING,5000)
     }
+    private fun tickScaleStatusQuery() {
+        val cmd=boundScaleAdapter.statusQueryCommand ?: return
+        val due=statusQueryDue ?: return
+        if(role!=DeviceRole.BOOKOO || state!=DeviceState.SYNCHRONIZING || statusQuerySent ||
+            scaleNonGramUnit!=null || clock()<due || queue.inFlight)return
+        val endpoint=writeEndpoint ?: return
+        val expected=generation
+        statusQuerySent=true;statusQueryDue=null
+        queue.enqueue(GattOperation.Write(endpoint,cmd.frame.toByteArray(),withResponse),2500,
+            beforeDispatch={ownsInitialization(expected) && state==DeviceState.SYNCHRONIZING && scaleNonGramUnit==null}) { result ->
+            if(!ownsInitialization(expected))return@enqueue
+            if(result !is OperationResult.Success)diagnostic("scale status query: $result")
+        }
+    }
     private fun tickScaleHeartbeat() {
-        val heartbeat=scaleAdapter.heartbeat ?: return
+        val heartbeat=boundScaleAdapter.heartbeat ?: return
         val due=heartbeatDue ?: return
         if(role!=DeviceRole.BOOKOO || heartbeatBusy || clock()<due ||
             state !in listOf(DeviceState.SYNCHRONIZING,DeviceState.READY))return
         val expected=generation
         heartbeatBusy=true;heartbeatDue=null
-        queue.enqueue(GattOperation.Write(requireNotNull(writeEndpoint),heartbeat.command.frame.toByteArray(),withResponse),5000,
+        val stalled=state==DeviceState.READY &&
+            lastScaleObservationAt?.let {clock()-it>=heartbeat.intervalMs*2}==true &&
+            boundScaleAdapter.streamRevivalCommands.isNotEmpty()
+        val sequence=if(stalled) {
+            diagnostic("scale stream stalled; reviving")
+            boundScaleAdapter.streamRevivalCommands + heartbeat.command
+        } else listOf(heartbeat.command)
+        dispatchScaleKeepalive(expected,sequence,0,heartbeat.intervalMs)
+    }
+    private fun dispatchScaleKeepalive(expected:Long,commands:List<EncodedCommand>,index:Int,intervalMs:Long) {
+        queue.enqueue(GattOperation.Write(requireNotNull(writeEndpoint),commands[index].frame.toByteArray(),withResponse),5000,
             beforeDispatch={ownsInitialization(expected) && state in listOf(DeviceState.SYNCHRONIZING,DeviceState.READY)}) {result->
             // Never let a detached heartbeat re-arm or clear the replacement owner's pending work.
             if(!ownsInitialization(expected))return@enqueue
-            heartbeatBusy=false
-            if(result is OperationResult.Success)heartbeatDue=clock()+heartbeat.intervalMs
-            else fail("scale heartbeat failed: $result")
+            if(result is OperationResult.Success) {
+                if(index+1<commands.size && state in listOf(DeviceState.SYNCHRONIZING,DeviceState.READY)) {
+                    dispatchScaleKeepalive(expected,commands,index+1,intervalMs)
+                } else {
+                    heartbeatBusy=false
+                    heartbeatDue=clock()+intervalMs
+                }
+            } else {
+                heartbeatBusy=false
+                fail("scale heartbeat failed: $result")
+            }
         }
     }
     private var stopAdmissionGeneration: Long? = null
@@ -910,11 +980,11 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         } finally { stopAdmissionGeneration = previousBarrier }
     }
     fun tare(beforeDispatch:()->Boolean,callback:(OperationResult)->Unit) {
-        val command=scaleAdapter.tareCommand
-        if(!scaleAdapter.capabilities.tare || command==null) {
+        val command=boundScaleAdapter.tareCommand
+        if(!boundScaleAdapter.capabilities.tare || command==null) {
             callback(OperationResult.Failed("scale tare not supported by verified adapter"));return
         }
-        if(!scaleAdapter.requiresTareAcknowledgement) {
+        if(!boundScaleAdapter.requiresTareAcknowledgement) {
             send(command,DeviceRole.BOOKOO,beforeDispatch=beforeDispatch,callback=callback)
             return
         }
@@ -1448,7 +1518,10 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         val expected=generation
         // Display-only classification must be visible to observers of the new state and must not
         // survive into READY/DISCONNECTED/UNSUPPORTED.
-        if(terminal!=DeviceState.FAILED)lastFailure=null
+        if(terminal!=DeviceState.FAILED) {
+            lastFailure=null
+            scaleNonGramUnit=null
+        }
         // Detach old session work before invoking any observer that may reconnect.
         boundScaleAdapter=scaleAdapter
         writeEndpoint=if(role==DeviceRole.COFFEE)KnownGatt.coffeeWrite else scaleAdapter.writeEndpoint
@@ -1457,6 +1530,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         val detachedStoredRefresh=storedRecipeRefreshTask;storedRecipeRefreshTask=null;storedRecipeRefresh=null
         val detachedSleep=sleepWrite;sleepWrite=null;initBusy=false
         heartbeatDue=null;heartbeatBusy=false
+        statusQueryDue=null;statusQuerySent=false;lastScaleObservationAt=null
         val detachedTare=scaleTare;scaleTare=null
         initialAuthentication=null
         initialSynchronization=null

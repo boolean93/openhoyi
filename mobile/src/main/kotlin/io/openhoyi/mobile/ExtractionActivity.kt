@@ -509,7 +509,7 @@ class ExtractionActivity : ThemedActivity() {
             R.string.journal_bean to cupNotes?.beanName?.takeIf { it.isNotBlank() },
             R.string.task_recipe_dose to cupNotes?.doseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
         ))
-        deviceSummary.show(getString(R.string.extraction_device_summary, DeviceStatusText.label(this, snapshot.coffeeState), DeviceStatusText.label(this, snapshot.scaleState)))
+        deviceSummary.show(getString(R.string.extraction_device_summary, DeviceStatusText.label(this, snapshot.coffeeState), DeviceStatusText.scaleLabel(this, snapshot.scaleState, snapshot.scaleNonGramUnit)))
         val manualOutcome = owner?.manualTerminalOutcome
         val shownShotLabel = when {
             owner?.manualShotActive == true -> getString(R.string.extraction_manual_label)

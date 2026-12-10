@@ -24,6 +24,7 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
     private var generation=0L
     private data class Pending(val token:Long,val op:GattOperation,val startedAtMs:Long)
     private var pending:Pending?=null
+    private var negotiatedMtu=23
     private fun owner()=check(Looper.myLooper()==Looper.getMainLooper()){"BLE access must use main looper"}
     private fun allowed()=Build.VERSION.SDK_INT<31||context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED
     // Android's getService/getCharacteristic return the first UUID match. Never pair
@@ -33,7 +34,7 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
             ?.characteristics?.singleOrNull { it.uuid == UUID.fromString(ep.characteristic) }
     private fun record(kind:String,gen:Long,token:Long?=null,op:GattOperation?=null,detail:String?=null) {
         val ep=when(op){is GattOperation.Write->op.endpoint;is GattOperation.Subscribe->op.endpoint;else->null}
-        val operation=when(op){is GattOperation.Connect->"connect";GattOperation.Discover->"discover";is GattOperation.Subscribe->"subscribe";is GattOperation.Write->"write";null->null}
+        val operation=when(op){is GattOperation.Connect->"connect";GattOperation.Discover->"discover";is GattOperation.RequestMtu->"mtu";is GattOperation.Subscribe->"subscribe";is GattOperation.Write->"write";null->null}
         val description=listOfNotNull(operation,detail).joinToString(" ").ifEmpty { null }
         emitWireTrace(trace,wireTrace(kind,gen,token,ep,(op as? GattOperation.Write)?.bytes,description))
     }
@@ -51,17 +52,32 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
         val accepted=try {
             when(operation) {
                 is GattOperation.Connect -> {
+                    negotiatedMtu=23
                     val adapter=(context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
                     if(adapter==null||!adapter.isEnabled)false else {
                         val device=adapter.getRemoteDevice(operation.address)
                         runCatching { device.bondState }.getOrNull()?.let {
-                            record("connect_config",generation,token,operation,"bondState=$it")
+                            record("connect_config",generation,token,operation,"bondState=$it sdk=${Build.VERSION.SDK_INT}")
                         }
                         gatt=device.connectGatt(context,false,callback(generation),BluetoothDevice.TRANSPORT_LE)
                         gatt!=null
                     }
                 }
                 GattOperation.Discover -> gatt!!.discoverServices()
+                is GattOperation.RequestMtu -> {
+                    val ok=gatt!!.requestMtu(operation.mtu)
+                    if(ok) {
+                        handler.postDelayed({
+                            val p=pending
+                            if(gatt!=null && this.generation==generation && p?.token==token && p.op===operation) {
+                                pending=null
+                                record("completed",generation,p.token,p.op,"status=-1 timeout elapsedMs=${(SystemClock.elapsedRealtime()-p.startedAtMs).coerceAtLeast(0)}")
+                                events.complete(generation,p.token,OperationResult.Failed("MTU request timeout"))
+                            }
+                        },1500)
+                    }
+                    ok
+                }
                 is GattOperation.Subscribe -> {
                     val ch=characteristic(operation.endpoint)
                     val descriptor=ch?.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
@@ -73,8 +89,9 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
                 }
                 is GattOperation.Write -> {
                     val ch=characteristic(operation.endpoint)
-                    // First-release controls fit default ATT payload. Larger protocols need explicit framing/MTU support.
-                    if(ch==null||operation.bytes.size>20)false else {
+                    val maxPayload=(negotiatedMtu-3).coerceAtLeast(20)
+                    // Default ATT payload is 20 bytes; larger frames require negotiated MTU headroom.
+                    if(ch==null||operation.bytes.size>maxPayload)false else {
                         val type=if(operation.withResponse)BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                         record("write_config",generation,token,operation,
                             "properties=${ch.properties} withResponse=${operation.withResponse} writeType=$type")
@@ -91,7 +108,7 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
     override fun close(generation:Long) {
         owner();if(this.generation!=generation)return
         record("close",generation,pending?.token,pending?.op)
-        val old=gatt;gatt=null;pending=null
+        val old=gatt;gatt=null;pending=null;negotiatedMtu=23
         try {if(allowed())old?.disconnect()} catch(_:SecurityException) {} finally {old?.close()}
     }
     private fun endpoint(ch:BluetoothGattCharacteristic)=Endpoint(ch.service.uuid.toString(),ch.uuid.toString())
@@ -127,6 +144,12 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
                 record("discovered_gatt",gen,pending?.token,pending?.op,"count=${info.size} chars=$summary")
             }
             finish(status,info)
+        }
+        override fun onMtuChanged(g:BluetoothGatt,mtu:Int,status:Int)=dispatch(g){
+            if(status==BluetoothGatt.GATT_SUCCESS && mtu>=23) negotiatedMtu=mtu
+            val op=pending?.op as? GattOperation.RequestMtu?:return@dispatch
+            record("mtu",gen,pending?.token,op,"mtu=$mtu status=$status")
+            finish(status)
         }
         override fun onDescriptorWrite(g:BluetoothGatt,d:BluetoothGattDescriptor,status:Int)=dispatch(g){
             val op=pending?.op as? GattOperation.Subscribe?:return@dispatch

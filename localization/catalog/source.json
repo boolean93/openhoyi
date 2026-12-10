@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "b6c33814a008499d959c93d04939fcdcd0b466c75873c200a7c8f6b23c1c8598",
+  "sha256": "229f011de2220237903fba017874d182a77111f6dbafd10fa3722fa2701cb073",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
@@ -184,6 +184,7 @@
     "device_state_failed": "连接失败",
     "device_state_protocol_timeout": "同步超时",
     "device_state_auth_failed": "认证中断",
+    "device_state_scale_non_gram": "请将秤切回克 (g)",
     "home_lever_manual": "手动",
     "home_lever_pressure": "自动压力",
     "home_lever_flow": "自动流量",
