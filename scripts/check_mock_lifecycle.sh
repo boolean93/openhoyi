@@ -10,6 +10,8 @@ test -s "$apk"
 collect() { adb logcat -d -v raw -s OpenHoyiLifecycle:I '*:S' | tr -d '\r' > "$output_dir/lifecycle.txt"; }
 on_error() {
   local status=$?
+  local line="${1:-unknown}"
+  local cmd="${2:-unknown}"
   trap - ERR
   collect || true
   adb logcat -d -s AndroidRuntime:E OpenHoyiMobile:I OpenHoyiLanguage:I > "$output_dir/errors.txt" || true
@@ -23,19 +25,64 @@ on_error() {
   adb shell settings put system font_scale 1.0 || true
   adb shell wm size 1600x1000 || true
   adb shell wm density 200 || true
+  echo "=== Mock lifecycle failure summary (exit=$status, line=$line, cmd=$cmd) ===" >&2
+  python3 - "$output_dir" <<'SUMMARY_PY' >&2 || true
+from pathlib import Path
+import re, sys
+
+root = Path(sys.argv[1])
+pattern = re.compile(r"(_FAILED\b|Exception|AssertionError|Error:|INSTRUMENTATION_FAILED|Process crashed|timed out)")
+ignored = {"activities.txt", "lifecycle.txt", "before-theme-switch.txt",
+           "before-background-resize.txt", "after-background-resize.txt", "errors.txt"}
+printed = 0
+candidates = sorted(
+    (p for p in root.glob("*.txt") if p.name not in ignored and p.stat().st_size > 0),
+    key=lambda p: p.stat().st_mtime,
+    reverse=True,
+)
+for path in candidates:
+    lines = path.read_text(errors="replace").splitlines()
+    hit_indices = [i for i, line in enumerate(lines) if pattern.search(line)]
+    if not hit_indices:
+        continue
+    start = hit_indices[0]
+    excerpt = lines[start:start + 30]
+    print(f"--- {path.name} (from line {start + 1}) ---")
+    for line in excerpt:
+        print(line)
+        printed += 1
+        if printed >= 80:
+            break
+    if printed >= 80:
+        break
+if printed == 0 and candidates:
+    latest = candidates[0]
+    tail = latest.read_text(errors="replace").splitlines()[-30:]
+    print(f"--- tail of latest output: {latest.name} ---")
+    for line in tail:
+        print(line)
+errors_file = root / "errors.txt"
+if errors_file.is_file() and errors_file.stat().st_size > 0:
+    tail = errors_file.read_text(errors="replace").splitlines()[-25:]
+    print("--- logcat errors.txt (tail) ---")
+    for line in tail:
+        print(line)
+SUMMARY_PY
   exit "$status"
 }
-trap on_error ERR
+trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
 # Bound each isolated instrumentation invocation so ERR diagnostics and artifact upload
 # can run before the 30-minute job deadline. A timeout is always a failed check.
+# Retry at most once on an emulator/process infrastructure crash (never on timeouts or test assertion failures).
 run_instrumentation() {
-  python3 - "$1" "$2" <<'PYCODE'
+  python3 - "$1" "$2" "$package" <<'PYCODE'
 from pathlib import Path
-import subprocess,sys
-output,mode=sys.argv[1:]
+import re, subprocess, sys, time
+
+output, mode, pkg = sys.argv[1:]
 if mode not in ("audio", "language", "pagesLandscape", "pagesWideFont", "idle", "navigation", "shortcutsLight", "shortcutsDark", "fontSize"):
     raise SystemExit("Unsupported Mock instrumentation mode")
-command=["adb", "shell", "am", "instrument", "-w"]
+command = ["adb", "shell", "am", "instrument", "-w"]
 if mode in ("shortcutsLight", "shortcutsDark"):
     command += ["-e", "shortcutDirectStartChecks", "true", "-e", "shortcutTheme", "dark" if mode == "shortcutsDark" else "light"]
 if mode == "navigation":
@@ -49,13 +96,27 @@ if mode == "language":
 if mode in ("pagesLandscape", "pagesWideFont"):
     command += ["-e", "pageChecks", "landscape" if mode == "pagesLandscape" else "wideFont"]
 command += ["io.openhoyi.mobile.mock.test/io.openhoyi.mobile.BrewAudioInstrumentation"]
-with Path(output).open("w") as capture:
-    try:
-        result=subprocess.run(command, stdout=capture, timeout=600)
-    except subprocess.TimeoutExpired:
-        print(f"Mock {mode} instrumentation timed out after 600 seconds; partial output: {output}", file=sys.stderr)
-        raise SystemExit(124)
-raise SystemExit(result.returncode)
+
+for attempt in (1, 2):
+    with Path(output).open("w") as capture:
+        try:
+            result = subprocess.run(command, stdout=capture, stderr=subprocess.STDOUT, timeout=600)
+        except subprocess.TimeoutExpired:
+            print(f"Mock {mode} instrumentation timed out after 600 seconds; partial output: {output}", file=sys.stderr)
+            raise SystemExit(124)
+    text = Path(output).read_text(errors="replace")
+    has_test_failure = re.search(r"[A-Z0-9_]+_FAILED\b", text) is not None
+    infra_crash = (
+        result.returncode != 0
+        or ("INSTRUMENTATION_FAILED:" in text)
+        or ("shortMsg=Process crashed" in text and not has_test_failure)
+    )
+    if infra_crash and not has_test_failure and attempt == 1:
+        print(f"Mock {mode} instrumentation hit an emulator/process crash (exit={result.returncode}); retrying once...", file=sys.stderr, flush=True)
+        subprocess.run(["adb", "shell", "am", "force-stop", pkg], check=False, timeout=30)
+        time.sleep(2)
+        continue
+    raise SystemExit(result.returncode)
 PYCODE
 }
 assert_activity() {

@@ -43,6 +43,13 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertIn("single-screen-ui.yml", workflows)
         self.assertIn("settings-visual-ui.yml", workflows)
 
+    def test_mock_lifecycle_script_prints_failure_summary_and_bounds_crash_retry(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        runner = (root / "scripts/check_mock_lifecycle.sh").read_text()
+        self.assertIn("Mock lifecycle failure summary", runner)
+        self.assertIn("if infra_crash and not has_test_failure and attempt == 1:", runner)
+        self.assertIn("raise SystemExit(124)", runner)
+
 
 if __name__ == "__main__":
     unittest.main()

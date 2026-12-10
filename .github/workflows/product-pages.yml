@@ -125,6 +125,7 @@ jobs:
         if: steps.gate.outputs.needed == 'true'
         run: python3 scripts/release_update_index.py verify-public
       - name: Sync verified release assets to Cloudflare R2
+        if: steps.gate.outputs.needed == 'true' || github.event_name == 'workflow_dispatch'
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_API_TOKEN: ${{ secrets.R2_API_TOKEN }}
