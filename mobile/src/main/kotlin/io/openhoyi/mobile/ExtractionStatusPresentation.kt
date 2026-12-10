@@ -7,6 +7,7 @@ import io.openhoyi.session.ExtractionState
 /** Presentation only. Never grants control, clears recovery, or changes machine state. */
 internal object ExtractionStatusPresentation {
     enum class Severity { CRITICAL, ADVICE, PROGRESS }
+    enum class Badge { NONE, WARNING, CRITICAL }
     enum class Kind { GUIDANCE, PREPARATION, ALARM, MACHINE_SAFETY, MANUAL_SAFETY, WRITE, NOTIFICATION, MACHINE_DATA, SCALE_DATA }
     data class Signal(val kind: Kind, val severity: Severity, val identity: String = kind.name)
     data class Facts(
@@ -30,11 +31,15 @@ internal object ExtractionStatusPresentation {
         val scaleExpected: Boolean = false,
         val scaleFresh: Boolean = true,
         val rightLeverMismatch: Boolean = false,
+        val coffeeDisconnectedIdle: Boolean = false,
     )
     fun signals(f: Facts): List<Signal> = buildList {
+        val collapseDisconnectedIdle = f.coffeeDisconnectedIdle && !f.active &&
+            f.state != ExtractionState.OUTCOME_UNKNOWN && !f.machineFresh
+        val idleBlockedGuidance = f.state == ExtractionState.IDLE && f.startBlocked && !collapseDisconnectedIdle
         if (!f.serviceReady || f.manualShot || f.scalePreflight ||
             f.state in setOf(ExtractionState.STARTING,ExtractionState.STOP_REQUESTED,ExtractionState.OUTCOME_UNKNOWN) ||
-            f.state == ExtractionState.IDLE && f.startBlocked)
+            idleBlockedGuidance)
             add(Signal(
                 Kind.GUIDANCE,
                 when {
@@ -44,15 +49,20 @@ internal object ExtractionStatusPresentation {
                 },
                 "guidance:${f.state}:${f.serviceReady}:${f.startBlocked}:${f.manualShot}:${f.scalePreflight}:${f.rightLeverMismatch}",
             ))
-        if(f.preparationNeeded) add(Signal(Kind.PREPARATION,when(f.preparation) {
-            BrewPreparation.State.UNKNOWN -> Severity.CRITICAL
-            BrewPreparation.State.FAILED, BrewPreparation.State.IDLE, BrewPreparation.State.READY -> Severity.ADVICE
-            else -> Severity.PROGRESS
-        },"preparation:${f.preparation}"))
+        if (f.preparationNeeded && (!collapseDisconnectedIdle || f.preparation != BrewPreparation.State.IDLE)) {
+            add(Signal(Kind.PREPARATION,when(f.preparation) {
+                BrewPreparation.State.UNKNOWN -> Severity.CRITICAL
+                BrewPreparation.State.FAILED, BrewPreparation.State.IDLE, BrewPreparation.State.READY -> Severity.ADVICE
+                else -> Severity.PROGRESS
+            },"preparation:${f.preparation}"))
+        }
         val fresh=f.alarmAt?.let { it>=0 && it<=f.now && f.now-it<=1500 } == true
-        if(!fresh || f.alarmBits!=0) add(Signal(Kind.ALARM,
-            if(f.alarmBits?.let { CoffeeAlarmPolicy.firstBlockingBit(it) }!=null || (!fresh || f.alarmBits==null) && f.active) Severity.CRITICAL else Severity.ADVICE,
-            "alarm:${f.alarmBits}:$fresh"))
+        val hasHardwareAlarm = f.alarmBits != null && f.alarmBits != 0
+        if (hasHardwareAlarm || (!collapseDisconnectedIdle && (!fresh || f.alarmBits != 0))) {
+            add(Signal(Kind.ALARM,
+                if(f.alarmBits?.let { CoffeeAlarmPolicy.firstBlockingBit(it) }!=null || (!fresh || f.alarmBits==null) && f.active) Severity.CRITICAL else Severity.ADVICE,
+                "alarm:${f.alarmBits}:$fresh"))
+        }
         if(f.machineSafety) add(Signal(Kind.MACHINE_SAFETY,Severity.CRITICAL))
         if(f.manualSafety) add(Signal(Kind.MANUAL_SAFETY,Severity.CRITICAL))
         if(f.writePending) add(Signal(Kind.WRITE,if(f.writeUnknown) Severity.CRITICAL else Severity.PROGRESS,"write:${f.writeUnknown}"))
@@ -60,6 +70,13 @@ internal object ExtractionStatusPresentation {
         if(!f.machineFresh) add(Signal(Kind.MACHINE_DATA,if(f.active) Severity.CRITICAL else Severity.ADVICE))
         if(f.scaleExpected && !f.scaleFresh) add(Signal(Kind.SCALE_DATA,if(f.active) Severity.CRITICAL else Severity.ADVICE))
     }.sortedBy { it.severity.ordinal }
+
+    /** Outer '!' badge on the Tools chip: only real warnings and critical conditions draw '!'. */
+    fun badgeFor(signals: List<Signal>): Badge = when {
+        signals.any { it.severity == Severity.CRITICAL } -> Badge.CRITICAL
+        signals.any { it.severity == Severity.ADVICE && it.kind != Kind.NOTIFICATION } -> Badge.WARNING
+        else -> Badge.NONE
+    }
 
     /** Render polling must not repeat announcements or ordinary completion feedback. */
     class Transitions {

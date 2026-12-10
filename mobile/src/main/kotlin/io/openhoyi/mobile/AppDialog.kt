@@ -173,7 +173,7 @@ internal object AppDialog {
         choices.viewTreeObserver.addOnGlobalLayoutListener { visibleRows() }
     }
 
-    private fun size(dialog: AlertDialog, context: Context, style: TaskProductVisualStyle, maxWidthDp: Int = 560) {
+    internal fun size(dialog: AlertDialog, context: Context, style: TaskProductVisualStyle, maxWidthDp: Int = 560) {
         val metrics = context.resources.displayMetrics
         val width = minOf(style.dp(maxWidthDp), metrics.widthPixels - style.dp(32)).coerceAtLeast(1)
         dialog.window?.apply {
