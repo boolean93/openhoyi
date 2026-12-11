@@ -100,6 +100,13 @@ data class CurveSequenceDocument(
         /** Optional start-to-start rhythm period from the start of this pour to the next pour. */
         val cyclePeriodSeconds: Int?,
         val maxPressureTenthsBar: Int,
+        /**
+         * True when this run packs post-pour drawdown rest into firmware `state 2` (`preinfusionSeconds`)
+         * with `firstFlowTenths = plannedWaterMl * 10` and `maximumWaterMl = plannedWaterMl`, so the
+         * boiler stays in aggressive extraction PI (`run_state == 2`) while the pump is stopped and
+         * `state 3` finishes immediately on `V >= maximumWaterMl`.
+         */
+        val hasInCurveRestBloom: Boolean = false,
     )
 
     internal data class TimelineSegment(
@@ -179,10 +186,18 @@ data class CurveSequenceDocument(
                 val secondMl = max(1, waterMl - firstMl)
                 val tempC = c.temperatureForPour(index)
                 val prevTempC = if (index == 0) c.startTemperatureC else c.temperatureForPour(index - 1)
+                val nextTempC = if (index < c.pours - 1) c.temperatureForPour(index + 1) else null
                 val stepTempTo = tempC.takeIf { index > 0 && tempC != prevTempC }
                 val pourSec = c.pourDurationSeconds(index)
                 val cycleSec = if (index < c.pours - 1) max(pourSec + MIN_SETTLE_SECONDS, c.cyclePeriodSeconds(index)) else null
                 val minRest = if (index < c.pours - 1) max(MIN_SETTLE_SECONDS, (cycleSec ?: 0) - pourSec) else 0
+                // Pack drawdown rest into firmware `state 2` (bloom) for non-cooling pours so the
+                // boiler stays in aggressive extraction PI (`run_state == 2`) instead of slow idle PI,
+                // leaving `BLOOM_HANDOVER_SECONDS` for idle end-confirmation and clean next-pour dispatch.
+                val bloomSec = if (nextTempC != null && nextTempC >= tempC) {
+                    (minRest - BLOOM_HANDOVER_SECONDS).coerceIn(0, 127)
+                } else 0
+                val useInCurveBloom = bloomSec > 0
                 val params = StartParameters(
                     pressureLogic = false,
                     variableFlowLogic = true,
@@ -191,14 +206,14 @@ data class CurveSequenceDocument(
                     temperatureC = tempC,
                     maximumWaterMl = waterMl,
                     firstSegmentFlowMode = true,
-                    preinfusionSeconds = 0,
+                    preinfusionSeconds = bloomSec,
                     target1 = c.flowTenthsMlPerSecond,
-                    target2 = c.flowTenthsMlPerSecond,
+                    target2 = if (useInCurveBloom) 10 else c.flowTenthsMlPerSecond,
                     target3 = 0,
                     target4 = 0,
-                    firstFlowTenths = firstMl * 10,
+                    firstFlowTenths = if (useInCurveBloom) waterMl * 10 else firstMl * 10,
                     firstDurationSeconds = 0,
-                    secondFlowTenths = secondMl * 10,
+                    secondFlowTenths = if (useInCurveBloom) 10 else secondMl * 10,
                     thirdFlowTenths = 0,
                     fourthFlowTenths = 0,
                 )
@@ -214,6 +229,7 @@ data class CurveSequenceDocument(
                     minRestAfterSeconds = minRest,
                     cyclePeriodSeconds = cycleSec,
                     maxPressureTenthsBar = 0,
+                    hasInCurveRestBloom = useInCurveBloom,
                 )
             }
         }
@@ -497,6 +513,10 @@ data class CurveSequenceDocument(
         const val KIND = "openhoyi.curve-sequence"
         const val MAX_BYTES = 128 * 1024
         const val MIN_SETTLE_SECONDS = 4
+        /** Reserved handover budget (~3 s idle confirmation + 1 s settle) after in-curve bloom ends. */
+        const val BLOOM_HANDOVER_SECONDS = MIN_SETTLE_SECONDS
+        /** Brief idle settle floor when the run already completed an observed in-curve bloom pause. */
+        const val POST_BLOOM_SETTLE_SECONDS = 1
         const val MAX_GROUP_STEPS = 10
         const val MAX_BREW_NOTE_CHARS = 500
         const val HIGH_PRESSURE_WARNING_TENTHS_BAR = 20

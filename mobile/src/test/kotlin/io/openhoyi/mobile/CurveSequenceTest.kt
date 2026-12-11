@@ -58,8 +58,20 @@ class CurveSequenceTest {
             assertTrue(CustomCurveStartPolicy.permits(run.parameters))
             assertEquals(7, run.parameters.slot)
             assertEquals(45, run.parameters.maximumWaterMl)
-            assertEquals(450, run.parameters.firstFlowTenths + run.parameters.secondFlowTenths)
+            if (run.hasInCurveRestBloom) {
+                assertEquals(450, run.parameters.firstFlowTenths)
+                assertEquals(10, run.parameters.secondFlowTenths)
+                assertEquals(10, run.parameters.target2)
+                assertTrue(run.parameters.preinfusionSeconds > 0)
+            } else {
+                assertEquals(450, run.parameters.firstFlowTenths + run.parameters.secondFlowTenths)
+                assertEquals(0, run.parameters.preinfusionSeconds)
+            }
         }
+        // Pour 1 (96->96), Pour 3 (90->90), Pour 4 (90->90) pack rest bloom (19 - 4 = 15s);
+        // Pour 2 (96->90 intentional cooling) and Pour 5 (final) keep bloom = 0.
+        assertEquals(listOf(15, 0, 15, 15, 0), runs.map { it.parameters.preinfusionSeconds })
+        assertEquals(listOf(true, false, true, true, false), runs.map { it.hasInCurveRestBloom })
         assertEquals(listOf(96, 96, 90, 90, 90), runs.map { it.desiredTemperatureC })
         assertEquals(listOf(null, null, 90, null, null), runs.map { it.stepBoilerTemperatureTo })
     }
@@ -862,5 +874,89 @@ class CurveSequenceTest {
         }
         assertEquals(720, series.points.last().waterTenthsMl)
         assertEquals(2, SequenceStageMarkers.fromPoints(series.points).size)
+    }
+
+    @Test
+    fun lightFiveAutoPourCompilesInCurveBloomReheatAndTransitionsSeamlessly() {
+        val preset = CurveSequenceCatalog.Preset.LIGHT_FIVE
+        val doc = CurveSequenceDocument(
+            id = preset.id,
+            name = "浅烘五段自动手冲",
+            targetHundredthsGram = preset.targetHundredthsGram,
+            mode = CurveSequenceDocument.Mode.AUTO_POUR,
+            autoPour = preset.config,
+        ).also { it.validate() }
+        val runs = doc.buildRuns()
+        assertEquals(5, runs.size)
+        assertEquals(listOf(15, 15, 15, 15, 0), runs.map { it.parameters.preinfusionSeconds })
+        assertEquals(listOf(true, true, true, true, false), runs.map { it.hasInCurveRestBloom })
+        runs.forEach { run ->
+            assertTrue(CustomCurveStartPolicy.permits(run.parameters))
+            assertEquals(45, run.parameters.maximumWaterMl)
+            assertEquals(40, run.parameters.target1)
+            assertEquals(93, run.parameters.temperatureC)
+        }
+
+        val controller = SequenceExecutionController(doc, runs, "shot-light-bloom", scaleMode = true, totalTargetHundredthsGram = 0, startedAtMs = 0L)
+        val empty = ByteFrame(byteArrayOf())
+
+        // Pour #1 active pumping (0..11s): UI reports POURING
+        val pumping = controller.projectExtractionFrame(
+            ExtractionTelemetry(8, 10, 3, 450, 8850, 40, 65, 0, empty),
+            nowMs = 11_000L,
+        )
+        assertEquals(65, pumping.statusBits)
+        assertEquals(SequenceExecutionController.Phase.POURING, controller.phase)
+        assertEquals(SequenceExecutionController.Phase.POURING, controller.liveStatus(11_000L).phase)
+
+        // Firmware enters state 2 (bloom, valveOpen=true & brewWait=true -> statusBits=96):
+        // chart projects rest point (statusBits=64, flow=0), UI projects RESTING countdown while
+        // internal phase remains POURING so manual STOP still sends hardware stop command!
+        val bloomFrame = controller.projectExtractionFrame(
+            ExtractionTelemetry(8, 16, 0, 450, 9120, 0, 96, 0, empty),
+            nowMs = 16_000L,
+        )
+        assertEquals(64, bloomFrame.statusBits)
+        assertEquals(0, bloomFrame.flowTenthsMlPerSecond)
+        assertEquals(450, bloomFrame.totalWaterTenthsMl)
+        assertEquals(SequenceExecutionController.Phase.POURING, controller.phase)
+        val duringBloomStatus = controller.liveStatus(16_000L)
+        assertEquals(SequenceExecutionController.Phase.RESTING, duringBloomStatus.phase)
+        assertEquals(14, duringBloomStatus.remainingRestSeconds)
+
+        // Firmware finishes state 2 -> state 3 -> state 9 at 26s, ExtractionController confirms ENDED_OBSERVED at 29s.
+        // Observed in-curve bloom uses POST_BLOOM_SETTLE_SECONDS (1s) instead of 4s, keeping exact 30s beat!
+        controller.onUnderlyingState(ExtractionState.ENDED_OBSERVED, nowMs = 29_000L)
+        assertEquals(SequenceExecutionController.Phase.RESTING, controller.phase)
+        assertEquals(1, controller.liveStatus(29_000L).remainingRestSeconds)
+        assertEquals(
+            SequenceExecutionController.RestTickAction.KeepWaiting,
+            controller.evaluateRestTick(29_500L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9350),
+        )
+        val dispatch2 = controller.evaluateRestTick(30_000L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9350)
+        assertTrue(dispatch2 is SequenceExecutionController.RestTickAction.DispatchNextRun)
+
+        // Stopping during in-curve bloom must request underlying hardware stop (valve is still open).
+        val stopCtrl = SequenceExecutionController(doc, runs, "shot-stop-bloom", scaleMode = false, totalTargetHundredthsGram = 0, startedAtMs = 0L)
+        stopCtrl.projectExtractionFrame(ExtractionTelemetry(8, 10, 3, 450, 8850, 40, 65, 0, empty), nowMs = 11_000L)
+        stopCtrl.projectExtractionFrame(ExtractionTelemetry(8, 15, 0, 450, 9100, 0, 96, 0, empty), nowMs = 15_000L)
+        assertEquals(SequenceExecutionController.Phase.RESTING, stopCtrl.liveStatus(15_000L).phase)
+        assertTrue(stopCtrl.requestStop())
+        assertEquals(SequenceExecutionController.Phase.STOPPING, stopCtrl.phase)
+
+        // MockDeviceRuntime simulates in-curve bloom (statusBits=96, flow=0) before ENDED_OBSERVED.
+        val runtime = MockDeviceRuntime { "" }
+        runtime.startSequencePour(0L, runs[0].parameters, firstPour = true)
+        val mockMidPour = runtime.sample(5_000L).coffee as ExtractionTelemetry
+        assertEquals(40, mockMidPour.flowTenthsMlPerSecond)
+        assertFalse(mockMidPour.brewWait)
+        val mockInBloom = runtime.sample(15_000L).coffee as ExtractionTelemetry
+        assertEquals(0, mockInBloom.flowTenthsMlPerSecond)
+        assertTrue(mockInBloom.valveOpen)
+        assertTrue(mockInBloom.brewWait)
+        assertEquals(450, mockInBloom.totalWaterTenthsMl)
+        assertEquals(ExtractionState.RUNNING, runtime.shotState)
+        runtime.sample(26_500L)
+        assertEquals(ExtractionState.ENDED_OBSERVED, runtime.shotState)
     }
 }
