@@ -3826,7 +3826,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val libraryItem = controlledCurveLibrary().find(profile.id)
             activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
                 libraryItem?.customDocument, libraryItem?.sequenceDocument)
-            beginBrewFeedback(shotId, if (slot == 7) 8 else slot, profile.parameters.preinfusionSeconds)
+            beginBrewFeedback(shotId, if (slot == 7) 8 else slot, if (sequence != null) 0 else profile.parameters.preinfusionSeconds)
             if (scenarioOwner == null) event(ResourceMessage(R.string.service_shot_mock_started, profile.name), "mock.shot_started")
             else event(ResourceMessage(R.string.service_shot_requested, profile.name), "mock.synthetic_shot_requested")
             return null
@@ -3950,7 +3950,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         extractionScaleReadout.begin(shotId, activeShotTargetHundredthsGram, scaleReadoutOwner(current))
         activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
             libraryItem?.customDocument, sequence)
-        beginBrewFeedback(shotId, if (slot == 7) 8 else slot, profile.parameters.preinfusionSeconds)
+        beginBrewFeedback(shotId, if (slot == 7) 8 else slot, if (sequence != null) 0 else profile.parameters.preinfusionSeconds)
         if (current.extraction.state == ExtractionState.OUTCOME_UNKNOWN) {
             finishBrewFeedback(false)
             event(ResourceMessage(R.string.service_shot_start_unknown), "shot.unknown")

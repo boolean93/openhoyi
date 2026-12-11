@@ -78,6 +78,8 @@ internal class SequenceExecutionController(
     private var lastExtractionFrameAtMs: Long = 0L
     private var lastRestPointAtMs: Long = 0L
     private var hasObservedBrewingFrame: Boolean = false
+    private var hasObservedCurrentRunBrewingFrame: Boolean = false
+    private var inCurveBloomObserved: Boolean = false
     private var waitingTemperatureC: Int? = null
     private var interPourPreheatState: InterPourPreheatState = InterPourPreheatState.NONE
     private var interPourPreheatTargetC: Int? = null
@@ -114,14 +116,22 @@ internal class SequenceExecutionController(
 
     fun liveStatus(nowMs: Long): LiveStatus {
         val run = runs[currentRunIndex.coerceIn(0, runs.lastIndex)]
-        val remainingSec = if (phase == Phase.RESTING) {
-            max(0, ((nextRunAtMs - nowMs + 999L) / 1000L).toInt())
-        } else null
+        val projectedInCurveRest = phase == Phase.POURING && run.hasInCurveRestBloom && inCurveBloomObserved
+        val displayPhase = if (projectedInCurveRest) Phase.RESTING else phase
+        val remainingSec = when {
+            phase == Phase.RESTING -> max(0, ((nextRunAtMs - nowMs + 999L) / 1000L).toInt())
+            projectedInCurveRest -> {
+                val plannedNextMs = run.cyclePeriodSeconds?.let { currentPourStartedAtMs + it * 1000L }
+                    ?: (currentPourStartedAtMs + (run.estimatedPourSeconds + run.minRestAfterSeconds) * 1000L)
+                max(0, ((plannedNextMs - nowMs + 999L) / 1000L).toInt())
+            }
+            else -> null
+        }
         val cumulativeWater = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceIn(0, 65535)
         return LiveStatus(
             sequenceId = document.id,
             sequenceName = document.name,
-            phase = phase,
+            phase = displayPhase,
             currentRunIndex = currentRunIndex,
             totalRuns = runs.size,
             currentRunWaterMl = run.plannedWaterMl,
@@ -145,6 +155,11 @@ internal class SequenceExecutionController(
         val activePourFrame = activePourPhase && frame.valveOpen && !frame.brewWait
         if (activePourFrame) {
             hasObservedBrewingFrame = true
+            hasObservedCurrentRunBrewingFrame = true
+        }
+        val currentRun = runs[currentRunIndex.coerceIn(0, runs.lastIndex)]
+        if (phase == Phase.POURING && currentRun.hasInCurveRestBloom && hasObservedCurrentRunBrewingFrame && frame.brewWait) {
+            inCurveBloomObserved = true
         }
         val cumulativeWater = (completedWaterTenthsMl + currentSubCurveWaterTenthsMl).coerceIn(0, 65535)
         val cumulativeElapsed = ((nowMs - sequenceStartedAtMs).coerceAtLeast(0L) / 1000L).toInt().coerceIn(0, 65535)
@@ -338,8 +353,13 @@ internal class SequenceExecutionController(
                     }
                     val finishedRun = runs[currentRunIndex]
                     val cyclePeriod = finishedRun.cyclePeriodSeconds
+                    val settleSeconds = if (finishedRun.hasInCurveRestBloom && inCurveBloomObserved) {
+                        CurveSequenceDocument.POST_BLOOM_SETTLE_SECONDS
+                    } else {
+                        CurveSequenceDocument.MIN_SETTLE_SECONDS
+                    }
                     nextRunAtMs = if (cyclePeriod != null) {
-                        val settleFloor = nowMs + CurveSequenceDocument.MIN_SETTLE_SECONDS * 1000L
+                        val settleFloor = nowMs + settleSeconds * 1000L
                         val cycleTarget = currentPourStartedAtMs + cyclePeriod * 1000L
                         maxOf(settleFloor, cycleTarget)
                     } else {
@@ -347,6 +367,8 @@ internal class SequenceExecutionController(
                     }
                     phase = Phase.RESTING
                     waitingTemperatureC = null
+                    hasObservedCurrentRunBrewingFrame = false
+                    inCurveBloomObserved = false
                     clearInterPourPreheat()
                     return
                 }
@@ -475,6 +497,8 @@ internal class SequenceExecutionController(
         currentPourStartedAtMs = nowMs
         currentSubCurveWaterTenthsMl = 0
         waitingTemperatureC = null
+        hasObservedCurrentRunBrewingFrame = false
+        inCurveBloomObserved = false
         clearInterPourPreheat()
         val elapsedMs = (nowMs - sequenceStartedAtMs).coerceAtLeast(0L)
         if (pourStartElapsedMs.size <= runIndex) {
