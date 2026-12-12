@@ -71,6 +71,72 @@ class AiExtractionSamplesTest {
         assertEquals(listOf("older"), reads)
     }
 
+    @Test fun overviewSpansLongShotInOneCompactCallWithoutInterpolation() {
+        val points = (0 until 1500).map { i ->
+            val brewing = i in 20..1450
+            val pressure = when (i) { 423 -> 108; else -> 90 }
+            val flow = when (i) { 789 -> 45; else -> 18 }
+            point(i * 50L).copy(pressureTenthsBar = pressure, machineFlowTenthsMlPerSecond = flow,
+                brewing = brewing, statusBits = if (brewing) 1 else 0,
+                beverageSegmentId = if (i < 600) 1 else 2)
+        }
+        val byElapsed = points.associateBy { it.elapsedMs }
+        val result = AiExtractionSamples.overview("shot-1", { listOf(shot) }, { points })
+        assertEquals("available", result.getString("status"))
+        assertEquals("overview", result.getString("mode"))
+        assertTrue(result.getBoolean("thinned"))
+        assertFalse(result.getBoolean("truncated"))
+        assertTrue(result.isNull("nextOffset"))
+        assertEquals(1500, result.getInt("total"))
+        val items = result.getJSONArray("items")
+        assertEquals(AiExtractionSamples.DEFAULT_OVERVIEW_POINTS, items.length())
+        assertEquals(items.length(), result.getInt("returnedCount"))
+        assertTrue(result.toString().length <= 24_000)
+        val elapsed = (0 until items.length()).map { idx ->
+            val row = items.getJSONObject(idx)
+            val ms = row.getLong("elapsedMs")
+            val original = requireNotNull(byElapsed[ms]) { "Must only return exact stored samples" }
+            assertEquals(original.pressureTenthsBar / 10.0, row.getDouble("pressureBar"), 0.0)
+            assertEquals(original.machineFlowTenthsMlPerSecond / 10.0, row.getDouble("machineFlowMlPerSecond"), 0.0)
+            ms
+        }
+        assertEquals(elapsed.sorted(), elapsed)
+        assertEquals(elapsed.size, elapsed.distinct().size)
+        assertEquals(0L, elapsed.first())
+        assertEquals(1499 * 50L, elapsed.last())
+        assertTrue(423 * 50L in elapsed)
+        assertTrue(789 * 50L in elapsed)
+        assertTrue(20 * 50L in elapsed)
+        assertTrue(600 * 50L in elapsed)
+    }
+
+    @Test fun overviewReturnsAllPointsUnthinnedForShortShots() {
+        val points = (0 until 20).map { point(it * 100L) }
+        val result = AiExtractionSamples.overview("shot-1", { listOf(shot) }, { points })
+        assertEquals("available", result.getString("status"))
+        assertEquals("overview", result.getString("mode"))
+        assertFalse(result.getBoolean("thinned"))
+        assertEquals(20, result.getInt("returnedCount"))
+        assertEquals(20, result.getJSONArray("items").length())
+    }
+
+    @Test fun authorizedCompletionShotReadsSamplesEvenIfJournalUnavailable() {
+        val reads = mutableListOf<String>()
+        val result = AiExtractionSamples.overview("just-finished",
+            observations = { error("journal unavailable") },
+            load = { id -> reads += id; listOf(point(100), point(200)) },
+            authorizedShotId = "just-finished")
+        assertEquals("available", result.getString("status"))
+        assertEquals("just-finished", result.getString("shotId"))
+        assertEquals(listOf("just-finished"), reads)
+
+        val other = AiExtractionSamples.overview("orphan",
+            observations = { listOf(shot) },
+            load = { error("must not load unauthorized shot") },
+            authorizedShotId = "just-finished")
+        assertEquals("not_found", other.getString("status"))
+    }
+
     @Test fun realStoreReadsLegacyAndRejectsCorruptionWithoutWriting() {
         val dir = Files.createTempDirectory("ai-samples-").toFile()
         try {

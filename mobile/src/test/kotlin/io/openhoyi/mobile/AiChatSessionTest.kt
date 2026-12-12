@@ -50,6 +50,32 @@ class AiChatSessionTest {
         val finalWire = calls.last().sent.toString("UTF-8")
         assertTrue(finalWire.contains("pressureBar")); assertTrue(finalWire.contains("invalid_arguments"))
     }
+    @Test fun extractionSamplesDefaultsToOverviewAndUsesRawSliceWhenOffsetOrLimitGiven() = runBlocking {
+        val reads = mutableListOf<String>()
+        val data = object : AiReadOnlyData {
+            override fun currentStatus() = "{}"
+            override fun curves(query: String, offset: Int, limit: Int) = "{}"
+            override fun history(curveId: String?, offset: Int, limit: Int) = "{}"
+            override fun samplesOverview(shotId: String): String {
+                reads += "overview:$shotId"
+                return "{\"status\":\"available\",\"mode\":\"overview\",\"items\":[{\"elapsedMs\":100,\"pressureBar\":9.0}],\"truncated\":false}"
+            }
+            override fun samples(shotId: String, offset: Int, limit: Int): String {
+                reads += "raw:$shotId:$offset:$limit"
+                return "{\"status\":\"available\",\"items\":[{\"elapsedMs\":5000,\"pressureBar\":8.5}],\"truncated\":false}"
+            }
+        }
+        fun call(name: String, args: JsonObject, id: String) = tool.replace("current_status", name)
+            .replace("call1", id).replace("\"arguments\":\"{}\"", "\"arguments\":" + JsonPrimitive(args.toString()))
+        val calls = CopyOnWriteArrayList<FakeAiConnection>(); val budget = AiRequestBudget()
+        val answers = listOf(
+            call("extraction_samples", buildJsonObject { put("shotId", "shot-1") }, "s1"),
+            call("extraction_samples", buildJsonObject { put("shotId", "shot-1"); put("offset", 100); put("limit", 50) }, "s2"),
+            aiAnswer("Checked both overview and slice."))
+        val answer = AiChatSession(data, transport(answers, budget, calls), budget, Dispatchers.Unconfined).reply(emptyList(), "Check shot-1")
+        assertEquals("Checked both overview and slice.", answer)
+        assertEquals(listOf("overview:shot-1", "raw:shot-1:100:50"), reads)
+    }
     private val tool = """{"id":"fake","system_fingerprint":"fake","object":"chat.completion","created":1,"model":"deepseek-flash","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call1","type":"function","function":{"name":"current_status","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"""
     private fun transport(answers: List<String>, budget: AiRequestBudget, calls: MutableList<FakeAiConnection>) =
         AiSafeTransport({ "fake-test-only-key" }, { true }, budget, {

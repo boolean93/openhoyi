@@ -13,12 +13,14 @@ internal interface AiReadOnlyData {
     fun curves(query: String = "", offset: Int = 0, limit: Int = 10): String
     fun history(curveId: String? = null, offset: Int = 0, limit: Int = 10): String
     fun samples(shotId: String, offset: Int = 0, limit: Int = 100): String = "{\"status\":\"unavailable\"}"
+    fun samplesOverview(shotId: String): String = samples(shotId, 0, 100)
 }
 
 /** Read only on demand. The caller supplies a main-thread-safe snapshot supplier, not a service. */
 internal class LocalAiReadOnlyData(
     context: Context,
     private val selectedHistoryId: String? = null,
+    private val authorizedShotId: String? = null,
     private val snapshot: () -> MobileSnapshot?,
 ) : AiReadOnlyData {
     private val context = context.applicationContext
@@ -82,7 +84,15 @@ internal class LocalAiReadOnlyData(
         AiExtractionSamples.read(shotId, offset, limit,
             observations = ::historyObservations,
             load = ShotSamplesStore(File(context.filesDir, "shot_samples"))::load,
-            selectedHistoryId = selectedHistoryId).toString()
+            selectedHistoryId = selectedHistoryId,
+            authorizedShotId = authorizedShotId).toString()
+
+    override fun samplesOverview(shotId: String): String =
+        AiExtractionSamples.overview(shotId,
+            observations = ::historyObservations,
+            load = ShotSamplesStore(File(context.filesDir, "shot_samples"))::load,
+            selectedHistoryId = selectedHistoryId,
+            authorizedShotId = authorizedShotId).toString()
 
     private fun historyObservations(): List<BrewJournal.Observation> =
         readBounded(File(context.filesDir, "brew_journal_v1.json"))?.let { document ->

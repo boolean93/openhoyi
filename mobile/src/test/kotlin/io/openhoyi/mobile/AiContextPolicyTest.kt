@@ -182,4 +182,80 @@ class AiContextPolicyTest {
         assertEquals(8, root.getValue("tools").jsonArray.size)
     }
 
+    @Test fun singleHeavyToolTurnCompactsAllHistoryInsteadOfContextLimit() = runBlocking {
+        val turnLines = listOf(AiChatLine(true, "Review cup 1", completionShotId = "shot-1"), AiChatLine(false, "Cup 1 looked balanced."))
+        val toolCall = buildJsonObject {
+            put("role", "assistant"); put("content", JsonNull); put("reasoning_content", "PRIVATE_REASON")
+            put("tool_calls", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "c1"); put("type", "function")
+                    put("function", buildJsonObject { put("name", "extraction_samples"); put("arguments", "{\"shotId\":\"shot-1\"}") })
+                })
+            })
+        }
+        val hugeToolPayload = "{\"status\":\"available\",\"items\":[" +
+            List(700) { "{\"elapsedMs\":$it,\"pressureBar\":9.0,\"machineFlowMlPerSecond\":1.8,\"waterMl\":20.0,\"temperatureC\":93.0,\"scaleWeightGrams\":15.0,\"estimatedScaleFlowGramsPerSecond\":1.5,\"brewing\":true,\"statusBits\":1,\"beverageWeightGrams\":15.0,\"beverageWeightSource\":\"CONFIRMED\",\"beverageSegmentId\":1}" }.joinToString(",") +
+            "]}"
+        val toolResult = buildJsonObject { put("role", "tool"); put("content", hugeToolPayload); put("tool_call_id", "c1") }
+        val messages = listOf(AiContextPolicy.lines(turnLines).first(), toolCall, toolResult, AiContextPolicy.lines(turnLines).last())
+        val original = AiProtocolHistory.checked(messages)
+        val nextPrompt = AiChatLine(true, "Review cup 2", completionShotId = "shot-2").wireText
+        assertTrue(AiContextPolicy.needsCompact(original, nextPrompt))
+
+        val calls = mutableListOf<FakeAiConnection>()
+        val transport = AiSafeTransport({ "fake-summary-key" }, { true }, AiRequestBudget(), {
+            FakeAiConnection(answer = aiAnswer("Cup 1 summary: balanced 9 bar extraction.")).also(calls::add)
+        })
+        val compacted = AiContextCompactor.compact(original, turnLines, nextPrompt, transport)
+        assertEquals(1, calls.size)
+        assertEquals(2, compacted.coveredLines)
+        assertTrue(compacted.messages.isEmpty())
+        assertTrue(AiContextPolicy.matches(compacted, turnLines))
+        assertTrue(AiContextPolicy.projected(compacted, nextPrompt) < AiContextPolicy.COMPACT_AT)
+
+        val turnCalls = mutableListOf<FakeAiConnection>()
+        val budget = AiRequestBudget()
+        val nextTransport = AiSafeTransport({ "fake-next-key" }, { true }, budget, {
+            FakeAiConnection(answer = aiAnswer("Cup 2 looks great.")).also(turnCalls::add)
+        })
+        val turn = AiProtocolTurn(compacted, turnLines, nextPrompt, nextTransport)
+        val answer = AiChatSession(data, turn, budget, Dispatchers.Unconfined).reply(turnLines.drop(compacted.coveredLines), nextPrompt)
+        assertEquals("Cup 2 looks great.", turn.complete(answer).text)
+        assertEquals(1, turnCalls.size)
+    }
+
+    @Test fun multiTurnWithOversizedRecentToolJsonFallsBackToSummaryWithoutCompactionFailure() = runBlocking {
+        val turnLines = listOf(
+            AiChatLine(true, "earlier question"), AiChatLine(false, "earlier answer"),
+            AiChatLine(true, "Review cup 2", completionShotId = "shot-2"), AiChatLine(false, "Cup 2 peaked at 9.2 bar."),
+        )
+        val toolCall = buildJsonObject {
+            put("role", "assistant"); put("content", JsonNull)
+            put("tool_calls", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "c2"); put("type", "function")
+                    put("function", buildJsonObject { put("name", "extraction_samples"); put("arguments", "{\"shotId\":\"shot-2\"}") })
+                })
+            })
+        }
+        // Raw JSON with heavy escaping that would exceed the 256K summary budget if embedded verbatim.
+        val oversizedToolPayload = "{\"items\":[" + List(950) { "{\"elapsedMs\":$it,\"pressureBar\":9.2,\"machineFlowMlPerSecond\":1.9,\"waterMl\":30.0,\"temperatureC\":93.1,\"scaleWeightGrams\":25.0,\"estimatedScaleFlowGramsPerSecond\":1.6,\"brewing\":true,\"statusBits\":1,\"beverageWeightGrams\":25.0,\"beverageWeightSource\":\"CONFIRMED\",\"beverageSegmentId\":1}" }.joinToString(",") + "]}"
+        val toolResult = buildJsonObject { put("role", "tool"); put("content", oversizedToolPayload); put("tool_call_id", "c2") }
+        val rawLines = AiContextPolicy.lines(turnLines)
+        val messages = rawLines.take(3) + toolCall + toolResult + rawLines.last()
+        val original = AiProtocolHistory.checked(messages)
+        val calls = mutableListOf<FakeAiConnection>()
+        val transport = AiSafeTransport({ "fake-summary-key" }, { true }, AiRequestBudget(), {
+            FakeAiConnection(answer = aiAnswer("Earlier discussion and Cup 2 peaked at 9.2 bar.")).also(calls::add)
+        })
+        val compacted = AiContextCompactor.compact(original, turnLines, "Review cup 3", transport)
+        assertEquals(1, calls.size)
+        assertEquals(4, compacted.coveredLines)
+        assertTrue(compacted.messages.isEmpty())
+        assertTrue(AiContextPolicy.matches(compacted, turnLines))
+        val sentSummary = calls.single().sent.toString("UTF-8")
+        assertTrue(sentSummary.contains("omitted from compaction input"))
+        assertTrue(sentSummary.contains("Cup 2 peaked at 9.2 bar."))
+    }
+
 }
