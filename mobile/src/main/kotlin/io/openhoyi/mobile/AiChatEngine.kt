@@ -238,14 +238,19 @@ internal class AiChatSession(
             if (!validArgs(args, setOf("offset", "limit", "curveId"))) invalid()
             else withContext(Dispatchers.IO) { data.history(string(args, "curveId"), integer(args, "offset", 0), integer(args, "limit", 10)) }
         })
-        tool(readTool("extraction_samples", "Read saved samples for an exact shotId, not live status. Respect units, nulls and source/segment metadata; never reconstruct missing data. Follow nextOffset only as needed and disclose truncation.",
-            optional = listOf(ToolParameterDescriptor("offset", "Sample offset 0..2000", ToolParameterType.Integer),
-                ToolParameterDescriptor("limit", "Samples per page 1..100; default 100", ToolParameterType.Integer)),
+        tool(readTool("extraction_samples", "Read saved samples for exact shotId. Omit offset/limit for full-shot overview (<=64 real points); pass offset/limit for raw slices. Keep units/nulls/segments; disclose thinning.",
+            optional = listOf(ToolParameterDescriptor("offset", "Raw offset 0..2000", ToolParameterType.Integer),
+                ToolParameterDescriptor("limit", "Raw limit 1..100", ToolParameterType.Integer)),
             required = listOf(ToolParameterDescriptor("shotId", "Exact shotId, [A-Za-z0-9-]{1,64}", ToolParameterType.String))) { args ->
             val id = string(args, "shotId")
+            val hasOffset = "offset" in args
+            val hasLimit = "limit" in args
             if (!validArgs(args, setOf("shotId", "offset", "limit")) || id == null || !AiExtractionSamples.validId(id) ||
                 integer(args, "offset", 0) !in 0..2000 || integer(args, "limit", 100) !in 1..100) invalid()
-            else withContext(Dispatchers.IO) { data.samples(id, integer(args, "offset", 0), integer(args, "limit", 100)) }
+            else withContext(Dispatchers.IO) {
+                if (!hasOffset && !hasLimit) data.samplesOverview(id)
+                else data.samples(id, integer(args, "offset", 0), integer(args, "limit", 100))
+            }
         })
     }
     private fun readTool(name: String, description: String, optional: List<ToolParameterDescriptor> = emptyList(),
