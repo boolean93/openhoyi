@@ -527,12 +527,14 @@ internal class ManualLiveNavigationChecks(private val test: Instrumentation) {
             val samples = JSONObject(rawSamples)
             check(samples.getString("status") == "available" && samples.getString("shotId") == entry.id)
             val saved = persistedSamples.load(entry.id)
-            val observed = samples.getJSONArray("items")
+            val columns = samples.getJSONArray("columns")
+            check(columns.getString(0) == "elapsedMs" && columns.getString(1) == "pressureBar")
+            val observed = samples.getJSONArray("rows")
             check(samples.getInt("total") == saved.size && observed.length() == 2)
             saved.take(2).forEachIndexed { index, point ->
-                val item = observed.getJSONObject(index)
-                check(item.getLong("elapsedMs") == point.elapsedMs &&
-                    item.getDouble("pressureBar") == point.pressureTenthsBar / 10.0)
+                val row = observed.getJSONArray(index)
+                check(row.getLong(0) == point.elapsedMs &&
+                    row.getDouble(1) == point.pressureTenthsBar / 10.0)
             }
             sandbox.enqueue(body = AiAndroidHttpSandbox.answer(followUpReply))
             test.runOnMainSync {

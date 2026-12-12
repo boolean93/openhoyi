@@ -12,8 +12,7 @@ internal interface AiReadOnlyData {
     fun currentStatus(): String
     fun curves(query: String = "", offset: Int = 0, limit: Int = 10): String
     fun history(curveId: String? = null, offset: Int = 0, limit: Int = 10): String
-    fun samples(shotId: String, offset: Int = 0, limit: Int = 100): String = "{\"status\":\"unavailable\"}"
-    fun samplesOverview(shotId: String): String = samples(shotId, 0, 100)
+    fun samples(shotId: String, offset: Int = 0, limit: Int = AiExtractionSamples.MAX_LIMIT): String = "{\"status\":\"unavailable\"}"
 }
 
 /** Read only on demand. The caller supplies a main-thread-safe snapshot supplier, not a service. */
@@ -82,13 +81,6 @@ internal class LocalAiReadOnlyData(
 
     override fun samples(shotId: String, offset: Int, limit: Int): String =
         AiExtractionSamples.read(shotId, offset, limit,
-            observations = ::historyObservations,
-            load = ShotSamplesStore(File(context.filesDir, "shot_samples"))::load,
-            selectedHistoryId = selectedHistoryId,
-            authorizedShotId = authorizedShotId).toString()
-
-    override fun samplesOverview(shotId: String): String =
-        AiExtractionSamples.overview(shotId,
             observations = ::historyObservations,
             load = ShotSamplesStore(File(context.filesDir, "shot_samples"))::load,
             selectedHistoryId = selectedHistoryId,

@@ -13,20 +13,25 @@ class AiExtractionSamplesTest {
         val point = point(1234).copy(weightHundredthsGram = 3456, scaleFlowHundredths = 125,
             brewing = false, statusBits = 7, beverageHundredthsGram = 3210,
             beverageSource = BeverageWeightSource.entries.first(), beverageSegmentId = 2)
-        val page = AiExtractionSamples.read("shot-1", 0, 100, { listOf(shot) }, { listOf(point, point(2234)) })
-        val row = page.getJSONArray("items").getJSONObject(0)
-        assertEquals(1234, row.getLong("elapsedMs"))
-        assertEquals(9.1, row.getDouble("pressureBar"), 0.0)
-        assertEquals(2.3, row.getDouble("machineFlowMlPerSecond"), 0.0)
-        assertEquals(12.3, row.getDouble("waterMl"), 0.0)
-        assertEquals(93.25, row.getDouble("temperatureC"), 0.0)
-        assertEquals(34.56, row.getDouble("scaleWeightGrams"), 0.0)
-        assertEquals(1.25, row.getDouble("estimatedScaleFlowGramsPerSecond"), 0.0)
-        assertEquals(32.1, row.getDouble("beverageWeightGrams"), 0.0)
-        assertEquals(point.beverageSource!!.name, row.getString("beverageWeightSource"))
-        assertEquals(2, row.getInt("beverageSegmentId")); assertFalse(row.getBoolean("brewing"))
-        val legacy = page.getJSONArray("items").getJSONObject(1)
-        for (key in listOf("scaleWeightGrams", "estimatedScaleFlowGramsPerSecond", "brewing", "statusBits", "beverageWeightGrams", "beverageWeightSource", "beverageSegmentId")) assertTrue(legacy.isNull(key))
+        val page = AiExtractionSamples.read("shot-1", 0, 500, { listOf(shot) }, { listOf(point, point(2234)) })
+        val columns = page.getJSONArray("columns").let { arr -> (0 until arr.length()).map(arr::getString) }
+        assertEquals(AiExtractionSamples.COLUMNS, columns)
+        val col = columns.withIndex().associate { (i, name) -> name to i }
+        val row = page.getJSONArray("rows").getJSONArray(0)
+        assertEquals(1234, row.getLong(col.getValue("elapsedMs")))
+        assertEquals(9.1, row.getDouble(col.getValue("pressureBar")), 0.0)
+        assertEquals(2.3, row.getDouble(col.getValue("machineFlowMlPerSecond")), 0.0)
+        assertEquals(12.3, row.getDouble(col.getValue("waterMl")), 0.0)
+        assertEquals(93.25, row.getDouble(col.getValue("temperatureC")), 0.0)
+        assertEquals(34.56, row.getDouble(col.getValue("scaleWeightGrams")), 0.0)
+        assertEquals(1.25, row.getDouble(col.getValue("estimatedScaleFlowGramsPerSecond")), 0.0)
+        assertEquals(32.1, row.getDouble(col.getValue("beverageWeightGrams")), 0.0)
+        assertEquals(point.beverageSource!!.name, row.getString(col.getValue("beverageWeightSource")))
+        assertEquals(2, row.getInt(col.getValue("beverageSegmentId")))
+        assertFalse(row.getBoolean(col.getValue("brewing")))
+        val legacy = page.getJSONArray("rows").getJSONArray(1)
+        for (key in listOf("scaleWeightGrams", "estimatedScaleFlowGramsPerSecond", "brewing", "statusBits", "beverageWeightGrams", "beverageWeightSource", "beverageSegmentId"))
+            assertTrue(legacy.isNull(col.getValue(key)))
         assertFalse(page.toString().contains("private error"))
     }
 
@@ -35,34 +40,48 @@ class AiExtractionSamplesTest {
             pressureTenthsBar = Int.MIN_VALUE, waterTenthsMl = Int.MAX_VALUE, weightHundredthsGram = Int.MAX_VALUE) }
         val seen = mutableListOf<Long>(); var offset = 0; var pages = 0
         while (true) {
-            val page = AiExtractionSamples.read("shot-1", offset, 100, { listOf(shot) }, { points })
+            val page = AiExtractionSamples.read("shot-1", offset, 500, { listOf(shot) }, { points })
             assertTrue(page.toString().length <= 32000)
-            val decoded = JSONObject(page.toString()); val items = decoded.getJSONArray("items")
+            val decoded = JSONObject(page.toString()); val rows = decoded.getJSONArray("rows")
             assertEquals(offset, decoded.getInt("offset")); assertEquals(2000, decoded.getInt("total"))
-            assertTrue(items.length() in 1..100)
-            for (i in 0 until items.length()) seen += items.getJSONObject(i).getLong("elapsedMs")
+            assertTrue(rows.length() in 1..500)
+            for (i in 0 until rows.length()) seen += rows.getJSONArray(i).getLong(0)
             pages++
             if (!decoded.getBoolean("truncated")) { assertTrue(decoded.isNull("nextOffset")); break }
-            assertEquals(offset + items.length(), decoded.getInt("nextOffset"))
+            assertEquals(offset + rows.length(), decoded.getInt("nextOffset"))
             offset = decoded.getInt("nextOffset")
         }
-        assertEquals((0L until 2000L).toList(), seen); assertTrue(pages >= 20)
+        assertEquals((0L until 2000L).toList(), seen); assertTrue(pages in 4..8)
+    }
+
+    @Test fun compactFormatFitsFullEspressoShotInSingleLosslessCall() {
+        val points = (0 until 200).map { i ->
+            point(i * 200L).copy(weightHundredthsGram = i * 20, scaleFlowHundredths = 150,
+                brewing = true, statusBits = 1, beverageHundredthsGram = i * 20,
+                beverageSource = BeverageWeightSource.entries.first(), beverageSegmentId = 1)
+        }
+        val page = AiExtractionSamples.read("shot-1", 0, AiExtractionSamples.MAX_LIMIT, { listOf(shot) }, { points })
+        assertEquals("available", page.getString("status"))
+        assertFalse(page.getBoolean("truncated"))
+        assertTrue(page.isNull("nextOffset"))
+        assertEquals(200, page.getJSONArray("rows").length())
+        assertTrue(page.toString().length < 16_000)
     }
 
     @Test fun invalidUnknownAndUnavailableDoNotReadOrLeakPrivateFiles() {
         var reads = 0
-        fun read(id: String, offset: Int = 0, limit: Int = 100) = AiExtractionSamples.read(id, offset, limit,
+        fun read(id: String, offset: Int = 0, limit: Int = 500) = AiExtractionSamples.read(id, offset, limit,
             { listOf(shot) }, { reads++; throw java.io.IOException("private/path secret") })
         for (id in listOf("", "../shot-1", "x".repeat(65))) assertEquals("invalid_arguments", read(id).getString("status"))
-        for ((offset, limit) in listOf(-1 to 1, 2001 to 1, 0 to 0, 0 to 101)) assertEquals("invalid_arguments", read("shot-1", offset, limit).getString("status"))
+        for ((offset, limit) in listOf(-1 to 1, 2001 to 1, 0 to 0, 0 to 501)) assertEquals("invalid_arguments", read("shot-1", offset, limit).getString("status"))
         assertEquals("not_found", read("orphan").getString("status")); assertEquals(0, reads)
         assertEquals("unavailable", read("shot-1").getString("status")); assertEquals(1, reads)
-        assertEquals("samples_unavailable", AiExtractionSamples.read("shot-1", 0, 100, { listOf(shot) }, { emptyList() }).getString("status"))
+        assertEquals("samples_unavailable", AiExtractionSamples.read("shot-1", 0, 500, { listOf(shot) }, { emptyList() }).getString("status"))
     }
 
     @Test fun anExplicitHistoryReviewReadsOnlyItsSelectedSavedCurve() {
         val reads = mutableListOf<String>()
-        fun read(id: String) = AiExtractionSamples.read(id, 0, 100, { listOf(shot) },
+        fun read(id: String) = AiExtractionSamples.read(id, 0, 500, { listOf(shot) },
             { selected -> reads += selected; listOf(point(10)) }, selectedHistoryId = "older")
 
         assertEquals("not_found", read("shot-1").getString("status"))
@@ -71,66 +90,18 @@ class AiExtractionSamplesTest {
         assertEquals(listOf("older"), reads)
     }
 
-    @Test fun overviewSpansLongShotInOneCompactCallWithoutInterpolation() {
-        val points = (0 until 1500).map { i ->
-            val brewing = i in 20..1450
-            val pressure = when (i) { 423 -> 108; else -> 90 }
-            val flow = when (i) { 789 -> 45; else -> 18 }
-            point(i * 50L).copy(pressureTenthsBar = pressure, machineFlowTenthsMlPerSecond = flow,
-                brewing = brewing, statusBits = if (brewing) 1 else 0,
-                beverageSegmentId = if (i < 600) 1 else 2)
-        }
-        val byElapsed = points.associateBy { it.elapsedMs }
-        val result = AiExtractionSamples.overview("shot-1", { listOf(shot) }, { points })
-        assertEquals("available", result.getString("status"))
-        assertEquals("overview", result.getString("mode"))
-        assertTrue(result.getBoolean("thinned"))
-        assertFalse(result.getBoolean("truncated"))
-        assertTrue(result.isNull("nextOffset"))
-        assertEquals(1500, result.getInt("total"))
-        val items = result.getJSONArray("items")
-        assertEquals(AiExtractionSamples.DEFAULT_OVERVIEW_POINTS, items.length())
-        assertEquals(items.length(), result.getInt("returnedCount"))
-        assertTrue(result.toString().length <= 24_000)
-        val elapsed = (0 until items.length()).map { idx ->
-            val row = items.getJSONObject(idx)
-            val ms = row.getLong("elapsedMs")
-            val original = requireNotNull(byElapsed[ms]) { "Must only return exact stored samples" }
-            assertEquals(original.pressureTenthsBar / 10.0, row.getDouble("pressureBar"), 0.0)
-            assertEquals(original.machineFlowTenthsMlPerSecond / 10.0, row.getDouble("machineFlowMlPerSecond"), 0.0)
-            ms
-        }
-        assertEquals(elapsed.sorted(), elapsed)
-        assertEquals(elapsed.size, elapsed.distinct().size)
-        assertEquals(0L, elapsed.first())
-        assertEquals(1499 * 50L, elapsed.last())
-        assertTrue(423 * 50L in elapsed)
-        assertTrue(789 * 50L in elapsed)
-        assertTrue(20 * 50L in elapsed)
-        assertTrue(600 * 50L in elapsed)
-    }
-
-    @Test fun overviewReturnsAllPointsUnthinnedForShortShots() {
-        val points = (0 until 20).map { point(it * 100L) }
-        val result = AiExtractionSamples.overview("shot-1", { listOf(shot) }, { points })
-        assertEquals("available", result.getString("status"))
-        assertEquals("overview", result.getString("mode"))
-        assertFalse(result.getBoolean("thinned"))
-        assertEquals(20, result.getInt("returnedCount"))
-        assertEquals(20, result.getJSONArray("items").length())
-    }
-
     @Test fun authorizedCompletionShotReadsSamplesEvenIfJournalUnavailable() {
         val reads = mutableListOf<String>()
-        val result = AiExtractionSamples.overview("just-finished",
+        val result = AiExtractionSamples.read("just-finished", 0, 500,
             observations = { error("journal unavailable") },
             load = { id -> reads += id; listOf(point(100), point(200)) },
             authorizedShotId = "just-finished")
         assertEquals("available", result.getString("status"))
         assertEquals("just-finished", result.getString("shotId"))
+        assertEquals(2, result.getJSONArray("rows").length())
         assertEquals(listOf("just-finished"), reads)
 
-        val other = AiExtractionSamples.overview("orphan",
+        val other = AiExtractionSamples.read("orphan", 0, 500,
             observations = { listOf(shot) },
             load = { error("must not load unauthorized shot") },
             authorizedShotId = "just-finished")
