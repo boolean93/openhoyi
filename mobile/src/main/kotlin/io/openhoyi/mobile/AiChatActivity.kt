@@ -820,7 +820,7 @@ class AiChatActivity : ThemedActivity() {
         request = scope.launch {
             val previousUnfinished = memory.unfinished?.attachments.orEmpty()
             try {
-                val data = LocalAiReadOnlyData(this@AiChatActivity, selectedHistoryId) { service?.snapshot }
+                val data = LocalAiReadOnlyData(this@AiChatActivity, selectedHistoryId, line.completionShotId) { service?.snapshot }
                 val app = application as MobileApplication
                 val coordinator = app.customCurvesResult.getOrNull()?.let { store ->
                     curveCoordinator ?: AiCurveWriteCoordinator(store, resolveFactory = { id -> app.curves.find(id) }) { id -> app.curveDeletionGuards.values.none { it(id) } }.also { curveCoordinator = it }

@@ -238,14 +238,16 @@ internal class AiChatSession(
             if (!validArgs(args, setOf("offset", "limit", "curveId"))) invalid()
             else withContext(Dispatchers.IO) { data.history(string(args, "curveId"), integer(args, "offset", 0), integer(args, "limit", 10)) }
         })
-        tool(readTool("extraction_samples", "Read saved samples for an exact shotId, not live status. Respect units, nulls and source/segment metadata; never reconstruct missing data. Follow nextOffset only as needed and disclose truncation.",
+        tool(readTool("extraction_samples", "Read saved samples for exact shotId as columns+rows arrays, not live status. Keep units/nulls/segments; never reconstruct missing data. Follow nextOffset as needed and disclose truncation.",
             optional = listOf(ToolParameterDescriptor("offset", "Sample offset 0..2000", ToolParameterType.Integer),
-                ToolParameterDescriptor("limit", "Samples per page 1..100; default 100", ToolParameterType.Integer)),
+                ToolParameterDescriptor("limit", "Samples per page 1..500; default 500", ToolParameterType.Integer)),
             required = listOf(ToolParameterDescriptor("shotId", "Exact shotId, [A-Za-z0-9-]{1,64}", ToolParameterType.String))) { args ->
             val id = string(args, "shotId")
+            val offset = integer(args, "offset", 0)
+            val limit = integer(args, "limit", AiExtractionSamples.MAX_LIMIT)
             if (!validArgs(args, setOf("shotId", "offset", "limit")) || id == null || !AiExtractionSamples.validId(id) ||
-                integer(args, "offset", 0) !in 0..2000 || integer(args, "limit", 100) !in 1..100) invalid()
-            else withContext(Dispatchers.IO) { data.samples(id, integer(args, "offset", 0), integer(args, "limit", 100)) }
+                offset !in 0..2000 || limit !in 1..AiExtractionSamples.MAX_LIMIT) invalid()
+            else withContext(Dispatchers.IO) { data.samples(id, offset, limit) }
         })
     }
     private fun readTool(name: String, description: String, optional: List<ToolParameterDescriptor> = emptyList(),

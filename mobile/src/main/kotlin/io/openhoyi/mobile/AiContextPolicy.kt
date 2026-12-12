@@ -26,8 +26,14 @@ internal object AiContextPolicy {
         return safe + INCOMPLETE
     }
     fun estimate(text: String): Int {
-        // Byte-level upper estimate, not a tokenizer. Deliberately conservative for unseen text.
-        return 32 + text.toByteArray(Charsets.UTF_8).size
+        // Character-class upper estimate (DeepSeek ref: ~0.3 tok/ASCII, ~0.6 tok/CJK),
+        // keeping ~1.6x safety margin without bundling an 8 MB BPE vocabulary.
+        var ascii = 0L
+        var nonAscii = 0L
+        for (i in 0 until text.length) {
+            if (text[i].code <= 0x7F) ascii++ else nonAscii++
+        }
+        return (32L + (ascii + 1L) / 2L + nonAscii).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
     /** Semantic JSON text bytes plus structure; wire escaping is not model content. */
     fun estimateJson(value: JsonElement): Long = when (value) {
