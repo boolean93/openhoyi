@@ -177,7 +177,7 @@ class AiProtocolHistoryTest {
     @Test fun lowReportedUsageCannotBypassFullWireBudgetBeforeNetwork() = runBlocking {
         val visible = listOf(AiChatLine(true, "old"), AiChatLine(false, "answer"))
         val messages = AiContextPolicy.lines(visible).toMutableList()
-        messages[1] = JsonObject(messages[1] + ("reasoning_content" to JsonPrimitive("r".repeat(255000))))
+        messages[1] = JsonObject(messages[1] + ("reasoning_content" to JsonPrimitive("r".repeat(510000))))
         val history = AiProtocolHistory.checked(messages, reportedInput = 1, reportedOutput = 1)
         var calls = 0; val budget = AiRequestBudget()
         val safe = AiSafeTransport({ "fake-wire-key" }, { true }, budget, { calls++; FakeAiConnection() })
