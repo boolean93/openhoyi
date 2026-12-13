@@ -6,6 +6,7 @@ import io.openhoyi.protocol.StartParameters
 import io.openhoyi.session.BrewPreparation
 import io.openhoyi.session.ExtractionState
 import io.openhoyi.session.StopReason
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -81,7 +82,11 @@ internal class SequenceExecutionController(
     private var waitingTemperatureC: Int? = null
     private var interPourPreheatState: InterPourPreheatState = InterPourPreheatState.NONE
     private var interPourPreheatTargetC: Int? = null
+    private var activeBrewWaitTargetC: Int? = null
     private var interPourPreheatRunIndex: Int = -1
+    private var lastInterPourWriteSentAtMs: Long = Long.MIN_VALUE
+    private var prePourRestoreComplete: Boolean = false
+    private val thermalObserver = GreyBoxThermalObserver()
     var terminalReason: String? = null
         private set
 
@@ -91,9 +96,11 @@ internal class SequenceExecutionController(
     val currentInterPourPreheatTargetC: Int?
         get() = interPourPreheatTargetC
 
+    val estimatedCoreC: Double?
+        get() = if (thermalObserver.isInitialized) thermalObserver.estimatedCoreC else null
+
     val hasActiveInterPourPreheat: Boolean
-        get() = interPourPreheatState == InterPourPreheatState.ACTIVE ||
-            interPourPreheatState == InterPourPreheatState.REQUESTING
+        get() = interPourPreheatState == InterPourPreheatState.REQUESTING || activeBrewWaitTargetC != null
 
     val active: Boolean
         get() = phase in setOf(Phase.POURING, Phase.RESTING, Phase.STOPPING)
@@ -212,12 +219,60 @@ internal class SequenceExecutionController(
     }
 
     /**
-     * Returns the target temperature (°C) if [Phase.RESTING] in Studio Mode should issue a temporary
-     * `0x11 brewWait` preheat for the upcoming pour without altering the machine's global boiler setpoint.
+     * Feeds a live corrected boiler temperature and flow sample into the continuous 2-node grey-box
+     * Kalman thermal observer across both [Phase.POURING] and [Phase.RESTING].
+     */
+    fun observeTelemetry(
+        correctedHundredthsC: Int?,
+        flowMlPerSec: Double,
+        isBrewing: Boolean,
+        boilerSetpointC: Int?,
+        nowMs: Long,
+    ) {
+        if (!active || correctedHundredthsC == null) return
+        val activeSetpointC = (activeBrewWaitTargetC
+            ?: boilerSetpointC
+            ?: runs[currentRunIndex.coerceIn(0, runs.lastIndex)].desiredTemperatureC).toDouble()
+        thermalObserver.observe(
+            tempC = correctedHundredthsC / 100.0,
+            activeSetpointC = activeSetpointC,
+            isBrewing = isBrewing,
+            flowMlPerSec = flowMlPerSec,
+            nowMs = nowMs,
+        )
+    }
+
+    /** Convenience overload for idle drawdown rest ticks (`flow = 0`, `isBrewing = false`). */
+    fun observeRestTemperature(
+        correctedHundredthsC: Int?,
+        nowMs: Long,
+        boilerSetpointC: Int? = null,
+    ) {
+        if (phase != Phase.RESTING) return
+        observeTelemetry(
+            correctedHundredthsC = correctedHundredthsC,
+            flowMlPerSec = 0.0,
+            isBrewing = false,
+            boilerSetpointC = boilerSetpointC,
+            nowMs = nowMs,
+        )
+    }
+
+    /** Predicts the 12 s zero-heat coast-up peak (°C × 100) from the grey-box Kalman observer. */
+    internal fun predictedZeroHeatPeakHundredthsC(correctedHundredthsC: Int): Int {
+        val peakC = ThermalCommandGovernor.predictedZeroHeatPeakC(thermalObserver, correctedHundredthsC / 100.0)
+        return kotlin.math.round(peakC * 100.0).toInt()
+    }
+
+    /**
+     * Returns the desired temporary `0x11 brewWait` command (`75..96` °C, or `0` to cancel back to
+     * global setpoint `S+0xF8` and unconditionally clear firmware `S+0xd6`) during [Phase.RESTING]
+     * in Studio Mode.
      *
-     * Handles constant-temperature holds, inter-pour step-ups (e.g. xBloom 93°C -> 95°C), and
-     * step-down pours whose cold-water inflow pulled the boiler below the next target.
-     * Dispatched at most once per upcoming run so failed or unknown writes are never auto-retried.
+     * Uses [ThermalCommandGovernor] (2-node grey-box Kalman observer + exact firmware PI forward
+     * rollout) for both predictive boost and active `0%-PWM` coast-up braking, with a 2 s dwell
+     * anti-chatter filter and a pre-pour restore window (~1.2 s before [nextRunAtMs]). Failed or
+     * unknown writes are never auto-retried.
      */
     fun pendingInterPourPreheatTarget(
         studioMode: Boolean,
@@ -225,6 +280,7 @@ internal class SequenceExecutionController(
         correctedHundredthsC: Int?,
         boilerHeatingEnabled: Boolean?,
         firmwareInteger: Int?,
+        nowMs: Long = 0L,
     ): Int? {
         if (phase != Phase.RESTING || !studioMode) return null
         val nextIndex = currentRunIndex + 1
@@ -234,31 +290,121 @@ internal class SequenceExecutionController(
         if (targetC !in 75..105) return null
         if (boilerHeatingEnabled == false) return null
         if (firmwareInteger == 0x114 && targetC > 96) return null
-        if (interPourPreheatRunIndex == nextIndex && interPourPreheatState != InterPourPreheatState.NONE) return null
+
+        // Never issue overlapping writes or auto-retry failed/unknown transport outcomes.
+        if (interPourPreheatRunIndex == nextIndex &&
+            interPourPreheatState in setOf(
+                InterPourPreheatState.REQUESTING,
+                InterPourPreheatState.FAILED,
+                InterPourPreheatState.UNKNOWN,
+            )
+        ) {
+            return null
+        }
 
         val prevTempC = runs[currentRunIndex].desiredTemperatureC
         val initialTempC = runs.first().desiredTemperatureC
         val isStepDown = targetC < prevTempC || targetC < initialTempC
-        val belowBand = correctedHundredthsC != null && correctedHundredthsC < targetC * 100 - 100
-        val belowTarget = correctedHundredthsC != null && correctedHundredthsC < targetC * 100
-        val boilerLowerThanTarget = boilerSetpointC != null && boilerSetpointC < targetC
-
         if (isStepDown) {
+            if (interPourPreheatRunIndex == nextIndex && interPourPreheatState != InterPourPreheatState.NONE) {
+                return null
+            }
+            val belowBand = correctedHundredthsC != null && correctedHundredthsC < targetC * 100 - 100
+            val belowTarget = correctedHundredthsC != null && correctedHundredthsC < targetC * 100
+            val boilerLowerThanTarget = boilerSetpointC != null && boilerSetpointC < targetC
             return targetC.takeIf { belowBand || (boilerLowerThanTarget && belowTarget) }
         }
 
-        val setpointMismatch = boilerSetpointC != null && boilerSetpointC != targetC
-        val tempOutOfBand = correctedHundredthsC != null && !BrewPreparation.isAtTarget(correctedHundredthsC, targetC)
-        return targetC.takeIf { setpointMismatch || tempOutOfBand }
+        val effectiveMachineTargetC = activeBrewWaitTargetC ?: boilerSetpointC
+        val remainingToDueMs = nextRunAtMs - nowMs
+        val inPrePourRestoreWindow = remainingToDueMs <= ThermalCommandGovernor.PRE_POUR_RESTORE_WINDOW_MS
+
+        // Pre-pour clean restore: ensure S+0xF0 matches targetC (and S+0xd6 is cleared!) before 0x02 launches.
+        if (inPrePourRestoreWindow) {
+            if (activeBrewWaitTargetC != null && activeBrewWaitTargetC != targetC) {
+                return if (boilerSetpointC == targetC) 0 else targetC
+            }
+            if (activeBrewWaitTargetC == null && boilerSetpointC != null && boilerSetpointC != targetC) {
+                return targetC
+            }
+            // If we already finished pre-pour restore (or never needed boost/brake), hold steady unless
+            // we are past due and still below the ±1°C band with no active brewWait.
+            if (prePourRestoreComplete || activeBrewWaitTargetC == targetC) {
+                return null
+            }
+            val tempOutOfBand = correctedHundredthsC != null && !BrewPreparation.isAtTarget(correctedHundredthsC, targetC)
+            return targetC.takeIf { tempOutOfBand }
+        }
+
+        // During active drawdown rest (> 1.2 s before nextRunAtMs): run Two-Sided Command Governor.
+        val isFirstCommandThisRest = (interPourPreheatRunIndex != nextIndex || interPourPreheatState == InterPourPreheatState.NONE)
+        if (!isFirstCommandThisRest &&
+            lastInterPourWriteSentAtMs != Long.MIN_VALUE &&
+            nowMs - lastInterPourWriteSentAtMs < ThermalCommandGovernor.MIN_COMMAND_DWELL_MS
+        ) {
+            return null
+        }
+
+        if (correctedHundredthsC == null) {
+            val setpointMismatch = boilerSetpointC != null && boilerSetpointC != targetC
+            return targetC.takeIf { isFirstCommandThisRest && setpointMismatch }
+        }
+        if (!thermalObserver.isInitialized) {
+            observeRestTemperature(correctedHundredthsC, nowMs, boilerSetpointC)
+        }
+
+        val maxCmdC = if (firmwareInteger == 0x114) {
+            ThermalCommandGovernor.MAX_PREHEAT_C
+        } else {
+            max(targetC, ThermalCommandGovernor.MAX_PREHEAT_C).coerceAtMost(105)
+        }
+        val desiredC = ThermalCommandGovernor.chooseRestSetpoint(
+            observer = thermalObserver,
+            measuredTempC = correctedHundredthsC / 100.0,
+            targetC = targetC,
+            remainingToDueMs = remainingToDueMs,
+            maxCommandC = maxCmdC,
+        )
+
+        val currentC = effectiveMachineTargetC ?: targetC
+        if (isFirstCommandThisRest) {
+            // Skip redundant first write if desired already equals machine's steady setpoint and temp is in band.
+            val tempOutOfBand = !BrewPreparation.isAtTarget(correctedHundredthsC, targetC)
+            if (desiredC == currentC && !tempOutOfBand) return null
+            if (desiredC == targetC && boilerSetpointC == targetC) {
+                return targetC.takeIf { tempOutOfBand }
+            }
+            return desiredC
+        }
+
+        // Anti-chatter for subsequent governor updates: emit on mode cross (boost <-> hold <-> brake) or >= 2°C step.
+        val crossedMode = (desiredC < targetC) != (currentC < targetC) ||
+            (desiredC > targetC) != (currentC > targetC)
+        if (!crossedMode && abs(desiredC - currentC) < 2) return null
+
+        // When returning to targetC and machine's saved boiler setpoint already equals targetC,
+        // emit 0 (`brewWait(0)`) to unconditionally clear S+0xd6 and restore S+0xF0 = S+0xF8.
+        return if (desiredC == targetC && boilerSetpointC == targetC) 0 else desiredC
     }
 
-    /** Marks that a temporary `0x11 brewWait` write for [runIndex] has been queued to the machine. */
-    fun markInterPourPreheatRequesting(runIndex: Int, targetC: Int): Boolean {
+    /** Marks that a temporary `0x11 brewWait` write (`75..105` or `0` cancel) for [runIndex] has been queued. */
+    fun markInterPourPreheatRequesting(runIndex: Int, targetC: Int, nowMs: Long = 0L): Boolean {
         if (phase != Phase.RESTING || runIndex != currentRunIndex + 1) return false
-        if (interPourPreheatRunIndex == runIndex && interPourPreheatState != InterPourPreheatState.NONE) return false
+        if (interPourPreheatRunIndex == runIndex &&
+            interPourPreheatState in setOf(
+                InterPourPreheatState.REQUESTING,
+                InterPourPreheatState.FAILED,
+                InterPourPreheatState.UNKNOWN,
+            )
+        ) {
+            return false
+        }
         interPourPreheatRunIndex = runIndex
         interPourPreheatTargetC = targetC
         interPourPreheatState = InterPourPreheatState.REQUESTING
+        if (nowMs > 0L) {
+            lastInterPourWriteSentAtMs = nowMs
+        }
         return true
     }
 
@@ -269,6 +415,13 @@ internal class SequenceExecutionController(
         when {
             succeeded -> {
                 interPourPreheatState = InterPourPreheatState.ACTIVE
+                activeBrewWaitTargetC = if (targetC == 0) null else targetC
+                val nextTargetC = runs.getOrNull(runIndex)?.desiredTemperatureC
+                if (targetC == 0 || targetC == nextTargetC) {
+                    if (lastInterPourWriteSentAtMs >= nextRunAtMs - ThermalCommandGovernor.PRE_POUR_RESTORE_WINDOW_MS) {
+                        prePourRestoreComplete = true
+                    }
+                }
             }
             unknown -> {
                 interPourPreheatState = InterPourPreheatState.UNKNOWN
@@ -297,7 +450,10 @@ internal class SequenceExecutionController(
     private fun clearInterPourPreheat() {
         interPourPreheatState = InterPourPreheatState.NONE
         interPourPreheatTargetC = null
+        activeBrewWaitTargetC = null
         interPourPreheatRunIndex = -1
+        lastInterPourWriteSentAtMs = Long.MIN_VALUE
+        prePourRestoreComplete = false
     }
 
     /**
@@ -370,7 +526,11 @@ internal class SequenceExecutionController(
 
     sealed interface RestTickAction {
         data object KeepWaiting : RestTickAction
-        data class DispatchNextRun(val run: CurveSequenceDocument.PlannedRun, val effectiveParameters: StartParameters) : RestTickAction
+        data class DispatchNextRun(
+            val run: CurveSequenceDocument.PlannedRun,
+            val effectiveParameters: StartParameters,
+            val allowThermalLeadStart: Boolean = false,
+        ) : RestTickAction
         data class AbortFailed(val reason: String) : RestTickAction
     }
 
@@ -417,6 +577,26 @@ internal class SequenceExecutionController(
                 waitingTemperatureC = nextRun.desiredTemperatureC
                 return RestTickAction.KeepWaiting
             }
+            // Wait for pre-pour S+0xF0 restore if boost or 0%-PWM brake is still armed.
+            if (!isIntentionalCooling &&
+                activeBrewWaitTargetC != null &&
+                activeBrewWaitTargetC != nextRun.desiredTemperatureC
+            ) {
+                if (interPourPreheatState == InterPourPreheatState.FAILED) {
+                    waitingTemperatureC = null
+                    phase = Phase.ENDED_OBSERVED
+                    terminalReason = "段间预热未发送"
+                    return RestTickAction.AbortFailed("段间预热未发送")
+                }
+                if (nowMs - nextRunAtMs > 90_000L) {
+                    waitingTemperatureC = null
+                    phase = Phase.ENDED_OBSERVED
+                    terminalReason = "段间等待温度超时"
+                    return RestTickAction.AbortFailed("段间等待温度超时")
+                }
+                waitingTemperatureC = nextRun.desiredTemperatureC
+                return RestTickAction.KeepWaiting
+            }
             if (correctedHundredthsC == null) {
                 if (nowMs - nextRunAtMs > 90_000L) {
                     waitingTemperatureC = null
@@ -427,7 +607,19 @@ internal class SequenceExecutionController(
                 waitingTemperatureC = nextRun.desiredTemperatureC
                 return RestTickAction.KeepWaiting
             }
-            if (!BrewPreparation.isAtTarget(correctedHundredthsC, nextRun.desiredTemperatureC)) {
+            val atSteadyTarget = BrewPreparation.isAtTarget(correctedHundredthsC, nextRun.desiredTemperatureC)
+            val targetHundredths = nextRun.desiredTemperatureC * 100
+            val observerAligned = thermalObserver.isInitialized &&
+                abs(thermalObserver.estimatedNtcC * 100.0 - correctedHundredthsC) <= 80.0
+            val predPeakHundredths = predictedZeroHeatPeakHundredthsC(correctedHundredthsC)
+            val atLeadTarget = !isIntentionalCooling &&
+                interPourPreheatState != InterPourPreheatState.FAILED &&
+                observerAligned && (
+                    correctedHundredthsC in (targetHundredths - LEAD_START_DIRECT_FLOOR_HUNDREDTHS)..(targetHundredths + LEAD_START_OVERSHOOT_CEIL_HUNDREDTHS) ||
+                        (correctedHundredthsC in (targetHundredths - LEAD_START_FLOOR_DELTA_HUNDREDTHS)..(targetHundredths + LEAD_START_OVERSHOOT_CEIL_HUNDREDTHS) &&
+                            predPeakHundredths >= targetHundredths - LEAD_PEAK_MARGIN_HUNDREDTHS)
+                    )
+            if (!atSteadyTarget && !atLeadTarget) {
                 val actualWholeC = (correctedHundredthsC + 50) / 100
                 if (isIntentionalCooling && actualWholeC in nextRun.desiredTemperatureC..(peakPriorTempC + 2)) {
                     // Next pour steps down while the boiler is still above target; dispatch rhythmically
@@ -464,6 +656,9 @@ internal class SequenceExecutionController(
                 waitingTemperatureC = nextRun.desiredTemperatureC
                 return RestTickAction.KeepWaiting
             }
+            val needsLeadAllowance = !atSteadyTarget
+            waitingTemperatureC = null
+            return RestTickAction.DispatchNextRun(nextRun, nextRun.parameters, allowThermalLeadStart = needsLeadAllowance)
         }
 
         waitingTemperatureC = null
@@ -509,6 +704,17 @@ internal class SequenceExecutionController(
             }
             else -> false
         }
+    }
+
+    companion object {
+        /** Direct steady-ish start margin below target (1.5 °C) during rhythmic auto-pour. */
+        internal const val LEAD_START_DIRECT_FLOOR_HUNDREDTHS = 150
+        /** Lead-compensated floor below target (2.0 °C) when Kalman zero-heat peak forecast reaches target - 0.5 °C. */
+        internal const val LEAD_START_FLOOR_DELTA_HUNDREDTHS = 200
+        /** Modest overshoot headroom (+1.5 °C) so +20% heater variance never triggers a 30 s cooling stall. */
+        internal const val LEAD_START_OVERSHOOT_CEIL_HUNDREDTHS = 150
+        /** Minimum predicted zero-heat coast-up peak relative to target (-0.5 °C) for lead-compensated dispatch. */
+        internal const val LEAD_PEAK_MARGIN_HUNDREDTHS = 50
     }
 }
 
