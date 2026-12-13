@@ -887,19 +887,23 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             (CustomCurveStartPolicy.permits(parameters) && CustomCurveFirmwarePolicy.permits(parameters, observedFirmware) &&
                 runCatching {customCurveStartPermit(parameters)}.getOrDefault(false)) }
     }
-    private fun canStartExtraction(parameters:StartParameters):Boolean {
+    private fun canStartExtraction(parameters:StartParameters,allowThermalLeadStart:Boolean=false):Boolean {
         if(!canControlWithBrewSettings()) return false
         val settings=lastSettings ?: return false
         if(settings.flags and 0x04 == 0) return true
         val idle=lastIdle ?: return false
-        return BrewTemperaturePolicy.isAtTarget(BrewTemperaturePolicy.correctedTemperature(
-            idle.brewTemperatureHundredthsC,settings.brewCompensationTenthsC),parameters.temperatureC)
+        val corrected=BrewTemperaturePolicy.correctedTemperature(
+            idle.brewTemperatureHundredthsC,settings.brewCompensationTenthsC)
+        if(BrewTemperaturePolicy.isAtTarget(corrected,parameters.temperatureC)) return true
+        if(!allowThermalLeadStart) return false
+        val targetHundredths=parameters.temperatureC.toLong() * 100
+        return corrected.toLong() in (targetHundredths - 250)..(targetHundredths + 150)
     }
-    fun captureStartContext(parameters:StartParameters):CoffeeStartContext? {
-        if(!canStartExtraction(parameters) || sleepWrite!=null || storedRecipeWrite!=null || permittedStart(parameters)==null) return null
+    fun captureStartContext(parameters:StartParameters,allowThermalLeadStart:Boolean=false):CoffeeStartContext? {
+        if(!canStartExtraction(parameters,allowThermalLeadStart) || sleepWrite!=null || storedRecipeWrite!=null || permittedStart(parameters)==null) return null
         val settings=lastSettings ?: return null
         return CoffeeStartContext(generation,address,parameters,settings.flags and 0x26,settings.firmwareInteger,
-            settings.brewTemperatureC,settings.brewCompensationTenthsC,clock())
+            settings.brewTemperatureC,settings.brewCompensationTenthsC,clock(),allowThermalLeadStart)
     }
     fun startConditionsValid(parameters:StartParameters,context:CoffeeStartContext):Boolean {
         val settings=lastSettings ?: return false
@@ -910,7 +914,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             settings.firmwareInteger==context.firmwareInteger &&
             settings.brewTemperatureC==context.brewTemperatureC &&
             settings.brewCompensationTenthsC==context.compensationTenthsC &&
-            permittedStart(parameters)!=null && canStartExtraction(parameters)
+            permittedStart(parameters)!=null && canStartExtraction(parameters,context.allowThermalLeadStart)
     }
     fun startExtraction(parameters:StartParameters,callback:(OperationResult)->Unit) {
         val context=captureStartContext(parameters)

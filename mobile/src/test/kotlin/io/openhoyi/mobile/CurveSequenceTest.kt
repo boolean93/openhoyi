@@ -58,20 +58,9 @@ class CurveSequenceTest {
             assertTrue(CustomCurveStartPolicy.permits(run.parameters))
             assertEquals(7, run.parameters.slot)
             assertEquals(45, run.parameters.maximumWaterMl)
-            if (run.hasInCurveRestBloom) {
-                assertEquals(450, run.parameters.firstFlowTenths)
-                assertEquals(10, run.parameters.secondFlowTenths)
-                assertEquals(10, run.parameters.target2)
-                assertTrue(run.parameters.preinfusionSeconds > 0)
-            } else {
-                assertEquals(450, run.parameters.firstFlowTenths + run.parameters.secondFlowTenths)
-                assertEquals(0, run.parameters.preinfusionSeconds)
-            }
+            assertEquals(450, run.parameters.firstFlowTenths + run.parameters.secondFlowTenths)
+            assertEquals(0, run.parameters.preinfusionSeconds)
         }
-        // Pour 1 (96->96), Pour 3 (90->90), Pour 4 (90->90) pack rest bloom (19 - 4 = 15s);
-        // Pour 2 (96->90 intentional cooling) and Pour 5 (final) keep bloom = 0.
-        assertEquals(listOf(15, 0, 15, 15, 0), runs.map { it.parameters.preinfusionSeconds })
-        assertEquals(listOf(true, false, true, true, false), runs.map { it.hasInCurveRestBloom })
         assertEquals(listOf(96, 96, 90, 90, 90), runs.map { it.desiredTemperatureC })
         assertEquals(listOf(null, null, 90, null, null), runs.map { it.stepBoilerTemperatureTo })
     }
@@ -589,9 +578,9 @@ class CurveSequenceTest {
                 firmwareInteger = 0x114,
             ),
         )
-        // If boiler dips out of band (93.5C), trigger brewWait(95) on demand.
+        // If boiler dips out of band (93.5C), trigger full-speed 96C vented idle boost on demand.
         assertEquals(
-            95,
+            96,
             controller.pendingInterPourPreheatTarget(
                 studioMode = true,
                 boilerSetpointC = 95,
@@ -700,9 +689,9 @@ class CurveSequenceTest {
         assertEquals(SequenceExecutionController.Phase.RESTING, ctrl.phase)
         assertNull(ctrl.liveStatus(15_350L).steppedBoilerTargetC)
 
-        // Pour #1 -> #2 steps UP (93C -> 95C): must request temporary brewWait(95) even though stepBoilerTemperatureTo == 95.
+        // Pour #1 -> #2 steps UP (93C -> 95C) while boiler dipped to 88.3C: requests full-speed 96C boost.
         assertEquals(
-            95,
+            96,
             ctrl.pendingInterPourPreheatTarget(
                 studioMode = true,
                 boilerSetpointC = 93,
@@ -711,15 +700,28 @@ class CurveSequenceTest {
                 firmwareInteger = 0x113,
             ),
         )
-        assertTrue(ctrl.markInterPourPreheatRequesting(1, 95))
-        ctrl.markInterPourPreheatResult(1, 95, succeeded = true, unknown = false)
+        assertTrue(ctrl.markInterPourPreheatRequesting(1, 96))
+        ctrl.markInterPourPreheatResult(1, 96, succeeded = true, unknown = false)
 
-        // At 26.4s (11s rest done) temp is 92.5C -> waits for 95C; at 34s temp reaches 94.3C -> dispatches Pour #2 at 95C.
+        // At 26.4s (11s rest done) temp is 92.5C -> waits for 95C; before dispatching Pour #2, restores 96 -> 95C.
         assertEquals(
             SequenceExecutionController.RestTickAction.KeepWaiting,
             ctrl.evaluateRestTick(26_400L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9250, boilerHeatingEnabled = true, firmwareInteger = 0x113),
         )
         assertEquals(95, ctrl.liveStatus(26_400L).waitingTemperatureC)
+        assertEquals(
+            95,
+            ctrl.pendingInterPourPreheatTarget(
+                studioMode = true,
+                boilerSetpointC = 93,
+                correctedHundredthsC = 9430,
+                boilerHeatingEnabled = true,
+                firmwareInteger = 0x113,
+                nowMs = 34_000L,
+            ),
+        )
+        assertTrue(ctrl.markInterPourPreheatRequesting(1, 95, 34_000L))
+        ctrl.markInterPourPreheatResult(1, 95, succeeded = true, unknown = false)
         val dispatch2 = ctrl.evaluateRestTick(34_000L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9430, boilerHeatingEnabled = true, firmwareInteger = 0x113)
         assertTrue(dispatch2 is SequenceExecutionController.RestTickAction.DispatchNextRun)
         assertEquals(95, (dispatch2 as SequenceExecutionController.RestTickAction.DispatchNextRun).effectiveParameters.temperatureC)
@@ -877,7 +879,7 @@ class CurveSequenceTest {
     }
 
     @Test
-    fun lightFiveAutoPourCompilesInCurveBloomReheatAndTransitionsSeamlessly() {
+    fun greyBoxGovernorBoostsBrakesToZeroPwmAndCleanlyRestoresBeforeNextPour() {
         val preset = CurveSequenceCatalog.Preset.LIGHT_FIVE
         val doc = CurveSequenceDocument(
             id = preset.id,
@@ -888,8 +890,7 @@ class CurveSequenceTest {
         ).also { it.validate() }
         val runs = doc.buildRuns()
         assertEquals(5, runs.size)
-        assertEquals(listOf(15, 15, 15, 15, 0), runs.map { it.parameters.preinfusionSeconds })
-        assertEquals(listOf(true, true, true, true, false), runs.map { it.hasInCurveRestBloom })
+        assertEquals(listOf(0, 0, 0, 0, 0), runs.map { it.parameters.preinfusionSeconds })
         runs.forEach { run ->
             assertTrue(CustomCurveStartPolicy.permits(run.parameters))
             assertEquals(45, run.parameters.maximumWaterMl)
@@ -897,66 +898,223 @@ class CurveSequenceTest {
             assertEquals(93, run.parameters.temperatureC)
         }
 
-        val controller = SequenceExecutionController(doc, runs, "shot-light-bloom", scaleMode = true, totalTargetHundredthsGram = 0, startedAtMs = 0L)
-        val empty = ByteFrame(byteArrayOf())
+        val controller = SequenceExecutionController(doc, runs, "shot-gov-1", scaleMode = true, totalTargetHundredthsGram = 0, startedAtMs = 0L)
+        // Simulate Pour #1 (0..9.4s): boiler starts at 93°C and pours 45 mL at ~5 mL/s
+        for (step in 0..46) {
+            val tMs = step * 200L
+            val flow = if (step in 4..43) 5.0 else 0.0
+            val temp = 9300 - step * 4
+            controller.observeTelemetry(temp, flow, isBrewing = true, boilerSetpointC = 93, nowMs = tMs)
+        }
+        controller.onUnderlyingState(ExtractionState.ENDED_OBSERVED, nowMs = 11_000L)
+        assertEquals(SequenceExecutionController.Phase.RESTING, controller.phase)
 
-        // Pour #1 active pumping (0..11s): UI reports POURING
-        val pumping = controller.projectExtractionFrame(
-            ExtractionTelemetry(8, 10, 3, 450, 8850, 40, 65, 0, empty),
+        // Immediately upon entering RESTING below target with deficit, governor requests boost > 93°C (<= 96°C).
+        controller.observeRestTemperature(8950, 11_000L, boilerSetpointC = 93)
+        val firstCmd = controller.pendingInterPourPreheatTarget(
+            studioMode = true,
+            boilerSetpointC = 93,
+            correctedHundredthsC = 8950,
+            boilerHeatingEnabled = true,
+            firmwareInteger = 0x114,
             nowMs = 11_000L,
         )
-        assertEquals(65, pumping.statusBits)
-        assertEquals(SequenceExecutionController.Phase.POURING, controller.phase)
-        assertEquals(SequenceExecutionController.Phase.POURING, controller.liveStatus(11_000L).phase)
+        assertNotNull(firstCmd)
+        assertTrue("Expected boost in 94..96°C, got $firstCmd", firstCmd!! in 94..96)
+        assertTrue(controller.markInterPourPreheatRequesting(1, firstCmd, 11_000L))
+        controller.markInterPourPreheatResult(1, firstCmd, succeeded = true, unknown = false)
 
-        // Firmware enters state 2 (bloom, valveOpen=true & brewWait=true -> statusBits=96):
-        // chart projects rest point (statusBits=64, flow=0), UI projects RESTING countdown while
-        // internal phase remains POURING so manual STOP still sends hardware stop command!
-        val bloomFrame = controller.projectExtractionFrame(
-            ExtractionTelemetry(8, 16, 0, 450, 9120, 0, 96, 0, empty),
-            nowMs = 16_000L,
+        // Anti-chatter dwell (< 2.0s after previous write) must suppress rapid re-writes.
+        controller.observeRestTemperature(8980, 12_000L, boilerSetpointC = 93)
+        assertNull(
+            controller.pendingInterPourPreheatTarget(
+                studioMode = true,
+                boilerSetpointC = 93,
+                correctedHundredthsC = 8980,
+                boilerHeatingEnabled = true,
+                firmwareInteger = 0x114,
+                nowMs = 12_000L,
+            ),
         )
-        assertEquals(64, bloomFrame.statusBits)
-        assertEquals(0, bloomFrame.flowTenthsMlPerSecond)
-        assertEquals(450, bloomFrame.totalWaterTenthsMl)
-        assertEquals(SequenceExecutionController.Phase.POURING, controller.phase)
-        val duringBloomStatus = controller.liveStatus(16_000L)
-        assertEquals(SequenceExecutionController.Phase.RESTING, duringBloomStatus.phase)
-        assertEquals(14, duringBloomStatus.remainingRestSeconds)
 
-        // Firmware finishes state 2 -> state 3 -> state 9 at 26s, ExtractionController confirms ENDED_OBSERVED at 29s.
-        // Observed in-curve bloom uses POST_BLOOM_SETTLE_SECONDS (1s) instead of 4s, keeping exact 30s beat!
-        controller.onUnderlyingState(ExtractionState.ENDED_OBSERVED, nowMs = 29_000L)
-        assertEquals(SequenceExecutionController.Phase.RESTING, controller.phase)
-        assertEquals(1, controller.liveStatus(29_000L).remainingRestSeconds)
+        // After prolonged high-power heating charges the core, governor commands active 0%-PWM brake (< 93°C).
+        for (step in 1..45) {
+            val tMs = 12_000L + step * 200L
+            controller.observeRestTemperature(9000 + step * 5, tMs, boilerSetpointC = 93)
+        }
+        val brakeCmd = controller.pendingInterPourPreheatTarget(
+            studioMode = true,
+            boilerSetpointC = 93,
+            correctedHundredthsC = 9225,
+            boilerHeatingEnabled = true,
+            firmwareInteger = 0x114,
+            nowMs = 21_000L,
+        )
+        assertNotNull(brakeCmd)
+        assertTrue("Expected active 0%-PWM brake in 75..92°C, got $brakeCmd", brakeCmd!! in 75..92)
+        assertTrue(controller.markInterPourPreheatRequesting(1, brakeCmd, 21_000L))
+        controller.markInterPourPreheatResult(1, brakeCmd, succeeded = true, unknown = false)
+
+        // While active brake (88..90°C) is still armed, evaluateRestTick MUST NOT launch 0x02 before restore!
         assertEquals(
             SequenceExecutionController.RestTickAction.KeepWaiting,
-            controller.evaluateRestTick(29_500L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9350),
+            controller.evaluateRestTick(30_000L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9280, boilerHeatingEnabled = true, firmwareInteger = 0x114),
         )
-        val dispatch2 = controller.evaluateRestTick(30_000L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9350)
-        assertTrue(dispatch2 is SequenceExecutionController.RestTickAction.DispatchNextRun)
 
-        // Stopping during in-curve bloom must request underlying hardware stop (valve is still open).
-        val stopCtrl = SequenceExecutionController(doc, runs, "shot-stop-bloom", scaleMode = false, totalTargetHundredthsGram = 0, startedAtMs = 0L)
-        stopCtrl.projectExtractionFrame(ExtractionTelemetry(8, 10, 3, 450, 8850, 40, 65, 0, empty), nowMs = 11_000L)
-        stopCtrl.projectExtractionFrame(ExtractionTelemetry(8, 15, 0, 450, 9100, 0, 96, 0, empty), nowMs = 15_000L)
-        assertEquals(SequenceExecutionController.Phase.RESTING, stopCtrl.liveStatus(15_000L).phase)
-        assertTrue(stopCtrl.requestStop())
-        assertEquals(SequenceExecutionController.Phase.STOPPING, stopCtrl.phase)
+        // Inside pre-pour restore window (<= 1.2s before nextRunAtMs=30_000L), governor issues 0 (brewWait cancel)
+        // when boilerSetpointC == targetC (93°C) to unconditionally clear firmware S+0xd6 and restore S+0xF0.
+        assertEquals(
+            0,
+            controller.pendingInterPourPreheatTarget(
+                studioMode = true,
+                boilerSetpointC = 93,
+                correctedHundredthsC = 9280,
+                boilerHeatingEnabled = true,
+                firmwareInteger = 0x114,
+                nowMs = 29_000L,
+            ),
+        )
+        assertTrue(controller.markInterPourPreheatRequesting(1, 0, 29_000L))
+        controller.markInterPourPreheatResult(1, 0, succeeded = true, unknown = false)
+        assertFalse(controller.hasActiveInterPourPreheat)
 
-        // MockDeviceRuntime simulates in-curve bloom (statusBits=96, flow=0) before ENDED_OBSERVED.
-        val runtime = MockDeviceRuntime { "" }
-        runtime.startSequencePour(0L, runs[0].parameters, firstPour = true)
-        val mockMidPour = runtime.sample(5_000L).coffee as ExtractionTelemetry
-        assertEquals(40, mockMidPour.flowTenthsMlPerSecond)
-        assertFalse(mockMidPour.brewWait)
-        val mockInBloom = runtime.sample(15_000L).coffee as ExtractionTelemetry
-        assertEquals(0, mockInBloom.flowTenthsMlPerSecond)
-        assertTrue(mockInBloom.valveOpen)
-        assertTrue(mockInBloom.brewWait)
-        assertEquals(450, mockInBloom.totalWaterTenthsMl)
-        assertEquals(ExtractionState.RUNNING, runtime.shotState)
-        runtime.sample(26_500L)
-        assertEquals(ExtractionState.ENDED_OBSERVED, runtime.shotState)
+        // Now dispatch succeeds cleanly at exact 93°C (no +1°C hack on 0x02).
+        val action = controller.evaluateRestTick(30_000L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9280, boilerHeatingEnabled = true, firmwareInteger = 0x114)
+        assertTrue(action is SequenceExecutionController.RestTickAction.DispatchNextRun)
+        val dispatch = action as SequenceExecutionController.RestTickAction.DispatchNextRun
+        assertEquals(1, dispatch.run.index)
+        assertEquals(93, dispatch.effectiveParameters.temperatureC)
+        assertFalse(dispatch.allowThermalLeadStart)
+
+        // Floor protection: NTC below target - 2.0°C (90.5°C) must keep waiting instead of dispatching cold.
+        val floorCtrl = SequenceExecutionController(doc, runs, "shot-floor", scaleMode = false, totalTargetHundredthsGram = 0, startedAtMs = 0L)
+        floorCtrl.onUnderlyingState(ExtractionState.ENDED_OBSERVED, nowMs = 11_000L)
+        floorCtrl.observeRestTemperature(9050, 30_000L, boilerSetpointC = 93)
+        assertEquals(
+            SequenceExecutionController.RestTickAction.KeepWaiting,
+            floorCtrl.evaluateRestTick(30_000L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9050, boilerHeatingEnabled = true, firmwareInteger = 0x114),
+        )
+
+        // Failed write must never auto-retry.
+        val failCtrl = SequenceExecutionController(doc, runs, "shot-fail", scaleMode = false, totalTargetHundredthsGram = 0, startedAtMs = 0L)
+        failCtrl.onUnderlyingState(ExtractionState.ENDED_OBSERVED, nowMs = 11_000L)
+        failCtrl.observeRestTemperature(8950, 11_000L, boilerSetpointC = 93)
+        val failCmd = requireNotNull(
+            failCtrl.pendingInterPourPreheatTarget(true, 93, 8950, true, 0x114, 11_000L),
+        )
+        assertTrue(failCtrl.markInterPourPreheatRequesting(1, failCmd, 11_000L))
+        failCtrl.markInterPourPreheatResult(1, failCmd, succeeded = false, unknown = false)
+        assertNull(failCtrl.pendingInterPourPreheatTarget(true, 93, 8950, true, 0x114, 15_000L))
+    }
+
+    @Test
+    fun greyBoxGovernorClosedLoopStabilizes86CAnd93CFivePourWithoutOvershoot() {
+        fun simulateClosedLoop(targetC: Int): Pair<Double, Double> {
+            val doc = CurveSequenceDocument(
+                id = CurveSequenceDocument.newId(),
+                name = "${targetC}度五段手冲",
+                targetHundredthsGram = 0,
+                mode = CurveSequenceDocument.Mode.AUTO_POUR,
+                autoPour = CurveSequenceDocument.AutoPourConfig(
+                    pours = 5,
+                    waterPerPourMl = 45,
+                    flowTenthsMlPerSecond = 40,
+                    cycleEverySeconds = 30,
+                    startTemperatureC = targetC,
+                ),
+            ).also { it.validate() }
+            val runs = doc.buildRuns()
+            val ctrl = SequenceExecutionController(doc, runs, "shot-cl-$targetC", scaleMode = false, totalTargetHundredthsGram = 0, startedAtMs = 0L)
+
+            // True plant matching fitted real HOYI thermoblock
+            var tNtc = targetC.toDouble()
+            var tCore = tNtc + (GreyBoxThermalObserver.K_AMB / GreyBoxThermalObserver.K21) * (tNtc - GreyBoxThermalObserver.T_AMB)
+            val pi = FirmwareHeaterPiModel()
+            val uBuf = ArrayDeque<Double>().apply { repeat(GreyBoxThermalObserver.U_DELAY_STEPS + 1) { addLast(0.05) } }
+            val fBuf = ArrayDeque<Double>().apply { repeat(GreyBoxThermalObserver.F_DELAY_STEPS + 1) { addLast(0.0) } }
+
+            var activeMachineSetpointC = targetC.toDouble()
+            var pourElapsedSec = 0.0
+            var maxTemp = tNtc
+            var tMs = 0L
+
+            while (tMs <= 200_000L && ctrl.active) {
+                val isPour = ctrl.phase == SequenceExecutionController.Phase.POURING
+                val flow = if (isPour) {
+                    when {
+                        pourElapsedSec < 0.8 -> 0.0
+                        pourElapsedSec < 1.6 -> 3.3
+                        pourElapsedSec < 2.6 -> 5.0
+                        pourElapsedSec < 7.6 -> 5.5
+                        pourElapsedSec < 8.6 -> 4.4
+                        else -> 0.0
+                    }
+                } else 0.0
+
+                val uNow = pi.step(0.2, activeMachineSetpointC, tNtc, isPour, flow)
+                uBuf.addLast(uNow)
+                val uDel = uBuf.removeFirst()
+                fBuf.addLast(flow)
+                val fDel = fBuf.removeFirst()
+                repeat(2) {
+                    val h = 0.1
+                    val dh1 = GreyBoxThermalObserver.K_HEAT * uDel - GreyBoxThermalObserver.K_FLOW * fDel * (tCore - GreyBoxThermalObserver.T_IN) -
+                        GreyBoxThermalObserver.K12 * (tCore - tNtc) - GreyBoxThermalObserver.K_AMB * (tCore - GreyBoxThermalObserver.T_AMB)
+                    val dn1 = GreyBoxThermalObserver.K21 * (tCore - tNtc) - GreyBoxThermalObserver.K_F2 * fDel * (tNtc - GreyBoxThermalObserver.T_IN) -
+                        GreyBoxThermalObserver.K_AMB * (tNtc - GreyBoxThermalObserver.T_AMB)
+                    val thm = tCore + 0.5 * h * dh1
+                    val tnm = tNtc + 0.5 * h * dn1
+                    val dh2 = GreyBoxThermalObserver.K_HEAT * uDel - GreyBoxThermalObserver.K_FLOW * fDel * (thm - GreyBoxThermalObserver.T_IN) -
+                        GreyBoxThermalObserver.K12 * (thm - tnm) - GreyBoxThermalObserver.K_AMB * (thm - GreyBoxThermalObserver.T_AMB)
+                    val dn2 = GreyBoxThermalObserver.K21 * (thm - tnm) - GreyBoxThermalObserver.K_F2 * fDel * (tnm - GreyBoxThermalObserver.T_IN) -
+                        GreyBoxThermalObserver.K_AMB * (tnm - GreyBoxThermalObserver.T_AMB)
+                    tCore += h * dh2
+                    tNtc += h * dn2
+                }
+                if (tNtc > maxTemp) maxTemp = tNtc
+
+                val correctedHundredths = kotlin.math.round(tNtc * 100.0).toInt()
+                ctrl.observeTelemetry(correctedHundredths, flow, isPour, boilerSetpointC = targetC, nowMs = tMs)
+
+                if (isPour) {
+                    pourElapsedSec += 0.2
+                    if (pourElapsedSec >= 9.4 - 1e-6) {
+                        ctrl.onUnderlyingState(ExtractionState.ENDED_OBSERVED, tMs)
+                        pourElapsedSec = 0.0
+                    }
+                } else if (ctrl.phase == SequenceExecutionController.Phase.RESTING) {
+                    val cmd = ctrl.pendingInterPourPreheatTarget(
+                        studioMode = true,
+                        boilerSetpointC = targetC,
+                        correctedHundredthsC = correctedHundredths,
+                        boilerHeatingEnabled = true,
+                        firmwareInteger = 0x114,
+                        nowMs = tMs,
+                    )
+                    if (cmd != null) {
+                        assertTrue(ctrl.markInterPourPreheatRequesting(ctrl.currentRunIndex + 1, cmd, tMs))
+                        ctrl.markInterPourPreheatResult(ctrl.currentRunIndex + 1, cmd, succeeded = true, unknown = false)
+                        activeMachineSetpointC = if (cmd == 0) targetC.toDouble() else cmd.toDouble()
+                    }
+                    val tick = ctrl.evaluateRestTick(tMs, coffeeReady = true, studioMode = true, correctedHundredthsC = correctedHundredths, boilerHeatingEnabled = true, firmwareInteger = 0x114)
+                    if (tick is SequenceExecutionController.RestTickAction.DispatchNextRun) {
+                        assertEquals(targetC, tick.effectiveParameters.temperatureC)
+                        ctrl.markNextRunDispatched(tick.run.index, tMs)
+                        pourElapsedSec = 0.0
+                    }
+                }
+                tMs += 200L
+            }
+            assertEquals(SequenceExecutionController.Phase.ENDED_OBSERVED, ctrl.phase)
+            return (tMs / 1000.0) to (maxTemp - targetC)
+        }
+
+        val (dur86, over86) = simulateClosedLoop(86)
+        assertTrue("86°C total duration too slow: ${dur86}s", dur86 <= 135.0)
+        assertTrue("86°C overshoot exceeded +0.5°C: +${over86}°C", over86 <= 0.50)
+
+        val (dur93, over93) = simulateClosedLoop(93)
+        assertTrue("93°C total duration too slow: ${dur93}s", dur93 <= 140.0)
+        assertTrue("93°C overshoot exceeded +0.5°C: +${over93}°C", over93 <= 0.50)
     }
 }

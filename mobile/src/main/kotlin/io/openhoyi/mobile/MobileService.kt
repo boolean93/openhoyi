@@ -3826,7 +3826,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val libraryItem = controlledCurveLibrary().find(profile.id)
             activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
                 libraryItem?.customDocument, libraryItem?.sequenceDocument)
-            beginBrewFeedback(shotId, if (slot == 7) 8 else slot, if (sequence != null) 0 else profile.parameters.preinfusionSeconds)
+            beginBrewFeedback(shotId, if (slot == 7) 8 else slot, profile.parameters.preinfusionSeconds)
             if (scenarioOwner == null) event(ResourceMessage(R.string.service_shot_mock_started, profile.name), "mock.shot_started")
             else event(ResourceMessage(R.string.service_shot_requested, profile.name), "mock.synthetic_shot_requested")
             return null
@@ -3950,7 +3950,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         extractionScaleReadout.begin(shotId, activeShotTargetHundredthsGram, scaleReadoutOwner(current))
         activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
             libraryItem?.customDocument, sequence)
-        beginBrewFeedback(shotId, if (slot == 7) 8 else slot, if (sequence != null) 0 else profile.parameters.preinfusionSeconds)
+        beginBrewFeedback(shotId, if (slot == 7) 8 else slot, profile.parameters.preinfusionSeconds)
         if (current.extraction.state == ExtractionState.OUTCOME_UNKNOWN) {
             finishBrewFeedback(false)
             event(ResourceMessage(R.string.service_shot_start_unknown), "shot.unknown")
@@ -4097,6 +4097,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val studio = settings?.let { it.flags and 0x04 != 0 } == true
             val effectiveStudio = if (mock != null) false else studio
             val correctedTemp = currentCorrectedBrewTemperature()
+            seq.observeRestTemperature(correctedTemp, now, boilerSetpointC = settings?.brewTemperatureC)
             if (effectiveStudio) {
                 seq.pendingInterPourPreheatTarget(
                     studioMode = true,
@@ -4104,6 +4105,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     correctedHundredthsC = correctedTemp,
                     boilerHeatingEnabled = settings?.brewHeating,
                     firmwareInteger = settings?.firmwareInteger,
+                    nowMs = now,
                 )?.let { targetC ->
                     dispatchSequenceInterPourPreheat(seq, seq.currentRunIndex + 1, targetC, now)
                 }
@@ -4127,7 +4129,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         seq.markNextRunDispatched(action.run.index, now)
                         refreshMock(mock, now)
                     } else {
-                        dispatchRealSequenceSubPour(seq, action.run, action.effectiveParameters, now)
+                        dispatchRealSequenceSubPour(
+                            seq,
+                            action.run,
+                            action.effectiveParameters,
+                            action.allowThermalLeadStart,
+                            now,
+                        )
                     }
                 }
             }
@@ -4144,7 +4152,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         targetC: Int,
         now: Long,
     ) {
-        if (targetC !in 75..105) return
+        if (targetC != 0 && targetC !in 75..105) return
         val current = hub ?: return
         val owner = appRecoveryOwner ?: return
         val coffeeAddress = current.coffeeAddress ?: return
@@ -4162,12 +4170,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val settings = snapshot.settings ?: return
         if (!machineBrewSettingsAvailable || settings.flags and 0x04 == 0 || !settings.brewHeating) return
         if (settings.firmwareInteger == 0x114 && targetC > 96) return
-        if (!seq.markInterPourPreheatRequesting(nextRunIndex, targetC)) return
+        if (!seq.markInterPourPreheatRequesting(nextRunIndex, targetC, now)) return
 
         logs.record("sequence.inter_pour_preheat.request", mapOf(
             "ownerId" to ownerId,
             "runIndex" to nextRunIndex.toString(),
             "targetC" to targetC.toString(),
+            "estCoreC" to (seq.estimatedCoreC?.let { "%.2f".format(it) } ?: "uninit"),
         ))
         current.setBrewWait(targetC, {
             sequenceController === seq &&
@@ -4240,6 +4249,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         seq: SequenceExecutionController,
         run: CurveSequenceDocument.PlannedRun,
         parameters: io.openhoyi.protocol.StartParameters,
+        allowThermalLeadStart: Boolean,
         now: Long,
     ) {
         val current = hub ?: run { seq.markDispatchFailed("连接不可用", unknown = true); return }
@@ -4253,7 +4263,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         if (!current.yieldSettingsReadbackForStart()) return // Try again on the next 100ms watch tick.
         val library = controlledCurveLibrary()
-        val started = current.extraction.start(parameters, 0, 0, suppressAutomaticTare = true) {
+        val started = current.extraction.start(
+            parameters,
+            0,
+            0,
+            suppressAutomaticTare = true,
+            allowThermalLeadStart = allowThermalLeadStart,
+        ) {
             sequenceController === seq &&
                 ((seq.phase == SequenceExecutionController.Phase.RESTING && seq.currentRunIndex == run.index - 1) ||
                     (seq.phase == SequenceExecutionController.Phase.POURING && seq.currentRunIndex == run.index)) &&
@@ -4359,6 +4375,19 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         // a first post-UNKNOWN time, even if poll-based history never saw that state.
         series.observeAppTimingUncertainty(appElapsedOutcomeWasUnknown)
         val seq = sequenceController?.takeIf { it.active }
+        if (seq != null) {
+            val compTenths = snapshot.settings?.brewCompensationTenthsC ?: 0
+            val correctedHundredths = BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC, compTenths)
+            val isBrewing = (seq.phase == SequenceExecutionController.Phase.POURING ||
+                seq.phase == SequenceExecutionController.Phase.STOPPING) && frame.valveOpen && !frame.brewWait
+            seq.observeTelemetry(
+                correctedHundredthsC = correctedHundredths,
+                flowMlPerSec = if (isBrewing) frame.flowTenthsMlPerSecond / 10.0 else 0.0,
+                isBrewing = isBrewing,
+                boilerSetpointC = snapshot.settings?.brewTemperatureC,
+                nowMs = atMs,
+            )
+        }
         val effectiveFrame = if (seq != null) seq.projectExtractionFrame(frame, atMs) else frame
         if (CurveUseEvidence.matches(effectiveFrame)) runCatching {
             val observedId = history?.observeRunning()

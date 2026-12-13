@@ -12,4 +12,5 @@ class CoffeeStartContext internal constructor(
     internal val brewTemperatureC:Int,
     internal val compensationTenthsC:Int,
     internal val capturedAt:Long,
+    internal val allowThermalLeadStart:Boolean=false,
 )

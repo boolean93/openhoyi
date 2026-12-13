@@ -1,20 +1,24 @@
-# 自动手冲「萃-闷蒸」接力激进回温规划
+# 自动手冲段间预测回温与双向 Command Governor 规划
 
-- 需求与范围：针对自动手冲（如「浅烘五段自动手冲」5×45 mL · 93 °C · 30 s 周期）在工作室模式下，每段停水退回待机后固件切回保守 PI（`Kp=5, Ki=2, limit=10`，87.5→92 °C 仅约 19–27% 加热功率）导致段间静置被迫拉长至 29–34 s 的问题，在不修改原厂固件、不放宽底层协议门禁、也不降低预设流速（保留 4.0 mL/s）的前提下，利用固件原生曲线内 `bloom`（`state 2` 停泵但维持 `run_state == 2` 激进萃取 PI `Kp=20, Ki=100, limit=15`）将同温/升温段间静置折叠进当前段 `0x02` 帧内，使回温速率提升约 3 倍并精准贴合 30 s 节奏。
+- 需求与范围：针对自动手冲（如「浅烘五段自动手冲」5×45 mL · 93 °C · 30 s 周期）在工作室模式下，段间停水退回待机后固件切回保守 PI（`Kp=5, Ki=2, limit=10`）导致段间静置被迫拉长至 29–34 s、全杯耗时 `178.1 s` 的问题，在不修改原厂固件、不写入 EEPROM、且保持三通阀待机泄压正常水力学的前提下，引入 **2 节点灰箱卡尔曼热观测器 + 双向 Command Governor**（经由纯 RAM `0x11 brewWait` 动态下发增温 / 0%-PWM 主动刹车 / 注水前复位），在全温区（`86~96 °C`）显著加快回温并压制热惯性过冲。
+- 方案演进与放弃原因：
+  - 初版「曲线内 15 s `bloom` 接力」在真机实测（`b6fa27c2`）中暴露出 0 bar 水力学硬伤：固件 `state 2` 期间三通电磁阀 `0x422101AC` 维持直通冲煮头（不泄压），静置全功率干烧会把 `21~29 g` 滚水以蒸汽顶入粉床，空腔补水导致后续段开泵猛冲 `12.1 mL/s`，且 5 段出液严重失衡（`+59.6 g → +12.3 g`）、过冲至 `95.49 °C`。因此已完整撤回曲线内 `bloom` 编译与模拟改动，恢复三通阀泄压待机路径。
+  - 二版「一阶微分超前观测 + 盲拉 `96 °C`」在真机实测（`70e562f2`）中修复了水力学（`0.0 g` 静置滴水），但暴露了低温盲拉过冲、注水段未计热导致的高低交替震荡以及第 3 段冲至 `95.19 °C` 卡死 39 s 的问题；同时通过反汇编（`0x0800BFFC` / `0x08010022` / `0x08010CC2`）与真机开环拟合确认：`1.1.4`/`1.1.6` 固件注水加热阈值沿用 `11 02` 写入的 `S+0xF0`，且仅靠降回目标温度在 `T < T_target` 时仍输出 `20~30%` 待机 PI 功率。
 - 来源分支/基线提交：`origin/develop`（`e1cb41cf`）。
 - 工作分支：`feature/auto-pour-bloom-reheat`（独立工作树 `/Users/boolean93/workspace/hoyi_app/openhoyi-auto-pour-bloom`）。
 - PR目标：`develop`（遵循 [Git工作流](../git-workflow.md) 与 [任务规划模板](task-template.md)）。
 - 改动文件与步骤：
-  - `mobile/src/main/kotlin/io/openhoyi/mobile/CurveSequenceDocument.kt`：在 `PlannedRun` 新增 `hasInCurveRestBloom` 标记；`Mode.AUTO_POUR` 编译器对非末段且下一段不降温（`nextTempC >= tempC`）的注水段，扣除 4 s 切换余量（`BLOOM_HANDOVER_SECONDS`）后把剩余静置秒数编译为 `preinfusionSeconds`（`firstFlowTenths = waterMl * 10`、`secondFlowTenths = 10`、`maximumWaterMl = waterMl`、`target2 = 10`），降温段与末段维持 `preinfusionSeconds = 0`；保持 `buildRuns().size == c.pours` 以确保界面、图表与分享卡 1:1 兼容。
-  - `mobile/src/main/kotlin/io/openhoyi/mobile/SequenceExecutionController.kt`：跟踪单段是否已观测到 `bloom`（`frame.brewWait`）；在 `liveStatus` 中将曲线内 `bloom` 无感投影为 `Phase.RESTING` 静置倒计时，同时保持内部 `phase == Phase.POURING` 确保手动停止仍向设备发送真实 `stop()` 指令；若本段已观测到 `bloom`，`ENDED_OBSERVED` 后采用 `POST_BLOOM_SETTLE_SECONDS = 1` 短防抖而非重复叠加 4 s，精准踩点周期。
-  - `mobile/src/main/kotlin/io/openhoyi/mobile/MobileService.kt`：序列启动时传 `0` 给 `beginBrewFeedback` 的 `preinfusionSeconds`，避免曲线内 `bloom` 干扰既有单杯意式音频反馈计时。
-  - `mobile/src/main/kotlin/io/openhoyi/mobile/MockDeviceRuntime.kt`：在序列模拟模式下完整仿真 `preinfusionSeconds > 0` 的 `bloom` 阶段（`statusBits = 96`、`flow = 0`、持续滴滤），与真实 1.1.4 固件状态位对齐。
-  - `mobile/src/test/kotlin/io/openhoyi/mobile/CurveSequenceTest.kt`：更新 `AUTO_POUR` 编译断言，并新增浅烘五段 `bloom` 接力编译、控制器无感静置投影、停止发真实 `stop()`、`POST_BLOOM_SETTLE_SECONDS` 周期对齐及 `MockDeviceRuntime` 仿真单测。
-- 推送与合并：检查工作树 → 本地验证（含 `./scripts/create-pr --check-only`） → 普通推送工作分支 → 通过 `./scripts/create-pr` 提交 PR → 等待 `branch-policy`、`verify` 通过后合并；合并后按规则跟进 `develop` 预发布链路。
+  - `mobile/src/main/kotlin/io/openhoyi/mobile/ThermalCommandGovernor.kt`（新增）：实现精确 `1.1.4/1.1.6` 固件分段 PI 模型（`FirmwareHeaterPiModel`）、基于真机实测拟合的 2 节点灰箱卡尔曼热观测器（`GreyBoxThermalObserver`，172 s 开环 RMSE `0.422 °C`）与双向 `ThermalCommandGovernor`（按需预测增温 `target+1..96 °C`、`0% PWM` 主动刹车 `max(75, floor(T) - 2)`、2 s 防抖驻留与注水前 `1.2 s` 复位）。
+  - `mobile/src/main/kotlin/io/openhoyi/mobile/SequenceExecutionController.kt`：跨注水与静置全过程持续喂入观测器（`observeTelemetry` / `observeRestTemperature`）；在 `pendingInterPourPreheatTarget` 中接入双向 Governor 并在注水前通过 `0`（`brewWait(0)`，当全局设定等于目标温度时无条件清 `S+0xd6` 并恢复 `S+0xF0`）或目标温度干净复位；在 `evaluateRestTick` 中保证未复位完成不启动下一段、保留失败/未知不自动重试安全不变量，并基于零加热滑行峰值预测实施紧致的前馈放行（`[-2.0 °C, +1.5 °C]`）。
+  - `mobile/src/main/kotlin/io/openhoyi/mobile/MobileService.kt`：在 `recordMachinePoint`（注水帧）与段间巡检（待机帧）中同步喂入温度与泵流速，在 `dispatchSequenceInterPourPreheat` 中放行 `targetC == 0` 取消复位并在诊断日志中记录 `estCoreC`。
+  - `device-session/src/main/kotlin/io/openhoyi/session/{CoffeeStartContext.kt, DeviceSession.kt, ExtractionController.kt}`：为序列前馈起步增加显式 opt-in 标志 `allowThermalLeadStart = false`（仅当显式开启时放宽至 `[-2.5 °C, +1.5 °C]`，不影响单杯手动萃取和既有严苛门禁）。
+  - `mobile/src/test/kotlin/io/openhoyi/mobile/CurveSequenceTest.kt`：新增灰箱卡尔曼 + 双向 Governor 增温/0%-PWM 刹车/注水前 `brewWait(0)` 复位/失败不重试单测，以及 `86 °C` 与 `93 °C` 五段手冲闭环仿真验证用例。
+- 推送与合并：检查工作树 → 运行本地校验 → 提交推送至 `feature/auto-pour-bloom-reheat` → 更新 PR #293 正文并等待必需 CI（`branch-policy`、`verify`）通过后合并至 `develop` → 核对并发会话后跟进 `develop` 预发布链路直至 `dev-*` Release 产出。
 - 验证证据：
-  - Unicorn Cortex-M3 虚拟机直跑原厂 `1.1.4.bin`（`0x0800FE5E` / `0x0800E384` / `0x0800BFFC`）验证本次实际生成的 20 字节帧 `02575D002D8F280A000001C200000A0000000041`：`state 1` 跳过 `total` 注满 45.279 mL，`state 2` 停泵 15 s 激进 PI 占空比 `100% → 84% → 52%`（87.5→92 °C 仅需 11.6 s，较待机 38.4 s 提速 3.3 倍），`state 3` 瞬停额外出水 `0.000 mL`。
-  - 本地 Gradle `:mobile:testDebugUnitTest`、`:mobile:testMockUnitTest`、`:mobile:lintDebug` 全部通过（`BUILD SUCCESSFUL`，107 tasks）；`androidTest` 静态核对确认未触及 `AUTO_POUR` 序列与音频计时断言；`./scripts/create-pr` 完整校验待提交后运行并附入 PR 正文。
-- 协议与设备风险：零修改 `protocol-core`、`device-session` 与 `bluetooth-android`；全部编排帧均通过既有 `CustomCurveStartPolicy` 与 `CustomCurveFirmwarePolicy`（1.1.3–1.1.6）；`maximumWaterMl == waterMl` 不引入 0 水量或无上限风险；曲线内 `bloom` 期间机器处于开启萃取态，手动停止仍按既有路径发送 `stop()`；超过 15 s 的单段曲线按原厂固件既定规则会给机身总杯数 `+1`；虚拟机验证不代替真实物理咖啡机的硬件验收（`state 2→3→9` 10 ms 过渡水泵微抖与实机热过冲需真机实测确认）。
-- 发布：不发版（仅合入 `develop` 供后续自动测试版验证，不涉及正式版/RC）。
-- 回退：直接 revert 本 PR 提交即可恢复原无 `bloom` 编排行为；无持久化存储或 JSON Schema 变更，不影响既有数据与设备未知记录。
-- 未完成与阻塞：真实物理 HOYI 咖啡机端到端五段手冲实测（实测段间实际静置时长、水温过冲幅度与 `state 3` 瞬停水泵表现）待本 PR 合入出测试包或真机实测补齐。
+  - **真机实测验收（HOYI 实机 `1.1.6` + Bookoo 电子秤，`fee1e84e`，2026-12-13）**：完整 5 段「浅烘五段自动手冲」（93 °C · 4.0 mL/s · 30 s 周期）总耗时 **`145.3 s`**（较基线 `178.1 s` 缩短 `32.8 s`，较旧补丁 `172.1 s` 缩短 `26.8 s`）；全过程最高温 **`93.27 °C`（过冲 `+0.27 °C`）**；段间静置 **`0.0 g` 滴水**；`#2~#5` 周期 **`32.0 / 31.0 / 31.9 s`**、单段时长 `8.6~8.7 s`、流速稳定 `5.7 mL/s`、出液增量 `+37.0~+37.9 g`、段均温极差 **`0.44 °C`**。
+  - **固件字节级核验**：对比 `1.1.4.bin` 与 `1.1.6.bin`，`0x0800BFFC`（加热 PI）、`0x0800F510`（主循环目标同步）、`0x0800F1E0`（`S+0xd6` 降温状态机）及 `0x08010CC2`（`0x11 02` 命令处理）完全 0 字节差异。
+  - **本地单测与静态检查**：`:device-session:verify`（103 项）、`:mobile:testDebugUnitTest`（1,504 项）、`:mobile:testMockUnitTest`、`:mobile:lintDebug` 与本地 PR 检查脚本全部通过；静态核对 `mobile/src/androidTest/` 无受影响的 `Mock lifecycle` 用例。
+- 协议与设备风险：零修改 `protocol-core` 与 `bluetooth-android`；`0x11 brewWait` 仅写固件 RAM（`S+0xF0`）不碰 EEPROM；`allowThermalLeadStart` 默认 `false` 仅由序列控制器在观测器对齐且无预热失败时显式传入；任意 `0x11` 写入返回 `FAILED` 或 `UNKNOWN` 均严格停止后续写入且不自动重发，`UNKNOWN` 立即安全终止序列。
+- 发布：不发正式版（合入 `develop` 后跟进自动 `dev-*` 预发布包）。
+- 回退：直接 revert 本 PR 提交即可恢复原段间预热逻辑；无持久化存储或 JSON Schema 变更。
+- 未完成与阻塞：低温配方（`86~88 °C`）当前已通过多工况闭环仿真与单测验证，真机低温手冲实测留待后续日常使用补充观察。

@@ -240,31 +240,16 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
             val params = sequencePourParameters
             val extracting = shotState == ExtractionState.RUNNING && params != null
             var activeSubWaterTenths = 0
-            var activePumping = false
             val coffee = if (extracting) {
                 val p = requireNotNull(params)
                 val flowTenths = p.target1.coerceAtLeast(10)
-                val pourDurationMs = (p.maximumWaterMl * 10_000L / flowTenths).coerceAtLeast(1_500L)
-                val bloomMs = if (p.variableFlowLogic && p.preinfusionSeconds > 0) p.preinfusionSeconds * 1_000L else 0L
-                val totalDurationMs = pourDurationMs + bloomMs
-                val elapsedMs = (now - startedAtMs).coerceIn(0L, totalDurationMs)
+                val durationMs = (p.maximumWaterMl * 10_000L / flowTenths).coerceAtLeast(1_500L)
+                val elapsedMs = (now - startedAtMs).coerceIn(0L, durationMs)
                 lastShotElapsedMs = elapsedMs
-                val inBloom = bloomMs > 0L && elapsedMs >= pourDurationMs && elapsedMs < totalDurationMs
-                activePumping = elapsedMs < pourDurationMs
-                activeSubWaterTenths = if (activePumping) {
-                    (elapsedMs * p.maximumWaterMl * 10L / pourDurationMs).toInt()
-                        .coerceIn(0, p.maximumWaterMl * 10)
-                } else {
-                    p.maximumWaterMl * 10
-                }
-                val pressureTenths = when {
-                    inBloom -> 0
-                    p.variableFlowLogic -> 3
-                    else -> p.target1.coerceAtMost(90)
-                }
-                val reportedFlowTenths = if (inBloom) 0 else flowTenths
-                val statusBits = if (inBloom) 96 else 65
-                if (elapsedMs >= totalDurationMs) {
+                activeSubWaterTenths = (elapsedMs * p.maximumWaterMl * 10L / durationMs).toInt()
+                    .coerceIn(0, p.maximumWaterMl * 10)
+                val pressureTenths = if (p.variableFlowLogic) 3 else p.target1.coerceAtMost(90)
+                if (elapsedMs >= durationMs) {
                     sequenceCompletedWaterTenths += p.maximumWaterMl * 10
                     activeSubWaterTenths = 0
                     shotState = ExtractionState.ENDED_OBSERVED
@@ -275,8 +260,8 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
                     pressureTenthsBar = pressureTenths,
                     totalWaterTenthsMl = if (shotState == ExtractionState.RUNNING) activeSubWaterTenths else p.maximumWaterMl * 10,
                     brewTemperatureHundredthsC = brewTemperatureHundredths,
-                    flowTenthsMlPerSecond = reportedFlowTenths,
-                    statusBits = statusBits,
+                    flowTenthsMlPerSecond = flowTenths,
+                    statusBits = 64,
                     manualStageRaw = 0,
                     raw = emptyFrame,
                 )
@@ -296,7 +281,7 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
             val cumulativeWaterTenths = sequenceCompletedWaterTenths + activeSubWaterTenths
             val equilibriumYieldHundredths = cumulativeWaterTenths * 9 // ~90% yield into server after bed absorption
             val remainingToDrip = (equilibriumYieldHundredths - sequenceDrippedHundredths).coerceAtLeast(0)
-            val dripDelta = if (activePumping) {
+            val dripDelta = if (extracting) {
                 (remainingToDrip * dtMs / 2_200L).toInt().coerceAtLeast(if (remainingToDrip > 0) 1 else 0)
             } else {
                 (remainingToDrip * dtMs / 3_500L).toInt().coerceAtLeast(if (remainingToDrip > 8) 1 else 0)

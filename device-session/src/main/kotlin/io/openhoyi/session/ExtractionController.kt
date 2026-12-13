@@ -11,6 +11,7 @@ import io.openhoyi.protocol.IdleTelemetry
 interface CoffeeControl {
     val ready:Boolean
     fun prepareStart(parameters:StartParameters):Boolean
+    fun prepareStart(parameters:StartParameters,allowThermalLeadStart:Boolean):Boolean = prepareStart(parameters)
     fun startConditionsValid(parameters:StartParameters):Boolean
     fun start(parameters:StartParameters,done:(OperationResult)->Unit)=start(parameters,{true},done)
     /** Asynchronous implementations must evaluate this predicate at actual transport dispatch. */
@@ -33,8 +34,9 @@ class CoffeeSessionControl(private val session:DeviceSession):CoffeeControl {
     private var observationOwner:CoffeeStartContext?=null
     val shotStartObservation get()=observationOwner?.let(session::shotStartObservation)
     var startAddress:String?=null;private set
-    override fun prepareStart(parameters:StartParameters):Boolean {
-        approvedStart=session.captureStartContext(parameters)
+    override fun prepareStart(parameters:StartParameters):Boolean = prepareStart(parameters, false)
+    override fun prepareStart(parameters:StartParameters,allowThermalLeadStart:Boolean):Boolean {
+        approvedStart=session.captureStartContext(parameters,allowThermalLeadStart)
         approvedStart?.let { startAddress=it.address; observationOwner=null }
         return approvedStart!=null
     }
@@ -137,7 +139,10 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
               beforeDispatch:()->Boolean):Boolean =
         start(parameters,targetHundredthsGram,compensationHundredthsGram,false,beforeDispatch)
     fun start(parameters:StartParameters,targetHundredthsGram:Int,compensationHundredthsGram:Int,
-              suppressAutomaticTare:Boolean,beforeDispatch:()->Boolean):Boolean {
+              suppressAutomaticTare:Boolean,beforeDispatch:()->Boolean):Boolean =
+        start(parameters,targetHundredthsGram,compensationHundredthsGram,suppressAutomaticTare,false,beforeDispatch)
+    fun start(parameters:StartParameters,targetHundredthsGram:Int,compensationHundredthsGram:Int,
+              suppressAutomaticTare:Boolean,allowThermalLeadStart:Boolean,beforeDispatch:()->Boolean):Boolean {
         if(!permitted(beforeDispatch))return false
         if(state!=ExtractionState.IDLE&&state!=ExtractionState.ENDED_OBSERVED)return false
         if(runCatching { CoffeeCommands.start(parameters) }.isFailure)return false
@@ -145,7 +150,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         val now=clock();val sample=latest
         if(!coffee.ready || (!scale.startAllowed && (targetHundredthsGram==0 || !canRetryTareForWeightStart())))return false
         if(targetHundredthsGram>0&&(!scale.capabilities.supportsTargetWeight || !scale.capabilities.tare || !scale.ready||sample==null||!ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,now)))return false
-        if(!coffee.prepareStart(parameters))return false
+        if(!coffee.prepareStart(parameters,allowThermalLeadStart))return false
         val id=++serial
         displayOutcomeWasUnknown = false
         clearDisplayBaseline()
