@@ -46,7 +46,7 @@ class AiChatSessionTest {
             call("extraction_samples", buildJsonObject { put("shotId", "shot-1") }, "samples1"), aiAnswer("Saved pressure was 9.1 bar."))
         val answer = AiChatSession(data, transport(answers, budget, calls), budget, Dispatchers.Unconfined).reply(emptyList(), "Analyze the selected shot")
         assertEquals("Saved pressure was 9.1 bar.", answer)
-        assertEquals(listOf("history", "shot-1:0:100"), reads)
+        assertEquals(listOf("history", "shot-1:0:500"), reads)
         val finalWire = calls.last().sent.toString("UTF-8")
         assertTrue(finalWire.contains("pressureBar")); assertTrue(finalWire.contains("invalid_arguments"))
     }

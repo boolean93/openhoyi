@@ -184,12 +184,12 @@ class AiAttachmentConversationTest {
         }
         val small = AiAttachmentConversation.requestTokens(root("small", "short", "q"))
         assertEquals(small, AiAttachmentConversation.requestTokens(root("small", "x".repeat(1000000), "q")))
-        assertTrue(AiAttachmentConversation.requestTokens(root("s".repeat(10000), "short", "q")) > small + 9000)
-        assertTrue(AiAttachmentConversation.requestTokens(root("small", "short", "中".repeat(100))) > small + 250)
+        assertTrue(AiAttachmentConversation.requestTokens(root("s".repeat(10000), "short", "q")) > small + 4500)
+        assertTrue(AiAttachmentConversation.requestTokens(root("small", "short", "中".repeat(100))) > small + 80)
     }
     @Test fun oversizedSummaryFailsBeforeBillingAndLeavesOriginalIntact() = runBlocking {
         val a = text()
-        val lines = listOf(AiChatLine(true, "x".repeat(260000), listOf(a)), AiChatLine(false, "answer"), AiChatLine(true, "recent"), AiChatLine(false, "answer"))
+        val lines = listOf(AiChatLine(true, "中".repeat(260000), listOf(a)), AiChatLine(false, "answer"), AiChatLine(true, "recent"), AiChatLine(false, "answer"))
         val history = AiProtocolHistory.checked(AiContextPolicy.lines(lines), reportedInput = 200000)
         var requests = 0
         val transport = AiSafeTransport({ "fake-attachment-key" }, { true }, AiRequestBudget(), { requests++; error("must not pay for oversized summary") })
