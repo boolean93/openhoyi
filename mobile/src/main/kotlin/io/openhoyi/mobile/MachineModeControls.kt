@@ -87,7 +87,11 @@ internal class MachineModeControls(context: Context, private val submit: (Machin
         if (style.studio) logic.colors(style.primary, style.primary, ink = style.onPrimary)
         else if (settingsPanel) paintSettingsSegments() else logic.colors(palette.fill(flow), palette.fill(flow))
         val known = settings != null
-        val enabled = known && MachineSettingsEditGate.allowed(owner)
+        val enabled = known && if (settingsPanel) {
+            MachineSettingsEditGate.canQueueSetting(owner, MachineSettingsWriteQueue.Slot.LEVER_MODE)
+        } else {
+            MachineSettingsEditGate.allowed(owner)
+        }
         listOf(mode, logic).forEach { toggle ->
             if (settingsPanel) toggle.setSelectionVisible(known)
             toggle.isEnabled = enabled

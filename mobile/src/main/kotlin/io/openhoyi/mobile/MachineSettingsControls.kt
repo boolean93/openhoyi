@@ -55,11 +55,19 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     private var documentMode = false
     var statusChanged: (String) -> Unit = {}
     var cupCountChanged: (String) -> Unit = {}
+    var openSection: (String) -> Unit = {}
     private val dialogs = mutableListOf<AlertDialog>()
     private var service: MobileService? = null
+    private val simulatedMock: Boolean get() = BuildConfig.MOCK_MODE && service?.isFirmwareVmActive != true
     private var bound = false
     private var visible = false
     private val handler = Handler(Looper.getMainLooper())
+    private lateinit var recoveryCard: MachineRecoveryCard
+    private lateinit var queueBanner: LinearLayout
+    private lateinit var queueBannerText: TextView
+    private lateinit var queueBannerChips: SettingsWrappingActions
+    private var transientBlockedBanner: String? = null
+    private var renderedQueueSignature: String = ""
     private lateinit var connectionState: TextView
     private lateinit var settings: TextView
     private lateinit var settingsOverview: TextView
@@ -84,6 +92,11 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     private lateinit var compensationInput: EditText
     private lateinit var steamInput: EditText
     private lateinit var standbyTemperatureInput: EditText
+    private lateinit var brewSetButton: Button
+    private lateinit var compensationSetButton: Button
+    private lateinit var steamSetButton: Button
+    private lateinit var standbySetButton: Button
+    private lateinit var standbyDelayButton: Button
     private var embeddedStandbyDelay: Button? = null
     private lateinit var brewHeatingButton: Button
     private lateinit var steamHeatingButton: Button
@@ -100,7 +113,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             service = (binder as MobileService.LocalBinder).service
-            if (!BuildConfig.MOCK_MODE) service?.requestMachineSettingsReadback(includeMissingSchedule = true)
+            if (!simulatedMock) service?.requestMachineSettingsReadback(includeMissingSchedule = true)
             render()
         }
         override fun onServiceDisconnected(name: ComponentName) { service = null; render() }
@@ -115,13 +128,46 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         detailsExpanded = savedInstanceState?.getBoolean("settingsExpanded") ?: false
         selectedSettingsSection = savedInstanceState?.getInt("settingsSection") ?: 0
         val style=visual.palette
-        if (!embedded) text(body, if (BuildConfig.MOCK_MODE) getString(R.string.machine_settings_mock_disclaimer)
+        if (!embedded) text(body, if (simulatedMock) getString(R.string.machine_settings_mock_disclaimer)
             else getString(R.string.machine_settings_real_disclaimer), 14).apply {
             val warning=ExtractionHistoryVisualStyle(this@MachineSettingsControls)
             setTextColor(warning.warningInk);setPadding(dp(16),dp(16),dp(16),dp(16))
             background=style.shape(warning.warningSurface,true)
             (layoutParams as LinearLayout.LayoutParams).topMargin=dp(16)
         }
+        recoveryCard = MachineRecoveryCard(
+            context = host,
+            style = style,
+            onConnect = {
+                if (documentMode) openSection("devices")
+                else host.startActivity(Intent(host, DeviceConnectionActivity::class.java))
+            },
+            onRefreshReadback = {
+                refreshReadback()
+            },
+            onAcknowledge = { showRecoveryConfirmDialog() },
+            onOpenMaintenance = {
+                if (documentMode) openSection("maintenance")
+                else host.startActivity(Intent(host, MainActivity::class.java)
+                    .putExtra(MainActivity.EXTRA_INITIAL_DESTINATION, TaskDestination.SETTINGS.name)
+                    .putExtra("settingsSection", "maintenance"))
+            },
+        )
+        queueBanner = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "settings/machine/queue-banner"
+            background = style.shape(style.surface, outline = true, radius = 12)
+            keepOwnBackdropTreatment()
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            visibility = View.GONE
+        }
+        queueBannerText = style.text("", TaskProductVisualStyle.auxiliary, "settings/machine/queue-banner/text").apply {
+            setTextColor(style.ink)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        queueBannerChips = SettingsWrappingActions(host, dp(6))
+        queueBanner.addView(queueBannerText, LinearLayout.LayoutParams(-1, -2))
+        queueBanner.addView(queueBannerChips, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         val overview = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val controlsPane = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val columnsEvidence=org.json.JSONObject();productLayoutEvidence.put("columns",columnsEvidence)
@@ -168,6 +214,10 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             visual.action(this,icon="chevron",atEnd=true)
         }
         inlineWriteCard = !embedded
+        if (!documentMode) {
+            controlsPane.addView(recoveryCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            controlsPane.addView(queueBanner, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        }
         writeCard = card(controlsPane, getString(R.string.machine_settings_feedback_title))
         writeStatus = text(writeCard, getString(R.string.machine_settings_feedback_initial), 16).apply {tag="product/settings/machine/write-status"}
         val tabsScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
@@ -200,23 +250,26 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         val maintenanceSection = section(getString(R.string.machine_settings_tab_maintenance))
         val controls = card(temperatureSection, getString(R.string.machine_settings_temperature_title))
         brewInput = temperatureInput(controls, getString(R.string.machine_settings_brew_input))
-        controlButtons += action(controls, getString(R.string.machine_settings_brew_set)) {
+        brewSetButton = action(controls, getString(R.string.machine_settings_brew_set)) {
             val c = brewInput.text.toString().toIntOrNull()
             if (c == null || c !in 75..105) brewInput.error = getString(R.string.machine_settings_brew_error)
             else confirm(MachineSettingChange.BrewTemperature(c))
         }
+        controlButtons += brewSetButton
         compensationInput = temperatureInput(controls, getString(R.string.machine_settings_compensation_input))
-        controlButtons += action(controls, getString(R.string.machine_settings_compensation_set)) {
+        compensationSetButton = action(controls, getString(R.string.machine_settings_compensation_set)) {
             val c = compensationInput.text.toString().toIntOrNull()
             if (c == null || c !in 0..5) compensationInput.error = getString(R.string.machine_settings_compensation_error)
             else confirm(MachineSettingChange.BrewCompensation(c))
         }
+        controlButtons += compensationSetButton
         steamInput = temperatureInput(controls, getString(R.string.machine_settings_steam_input))
-        controlButtons += action(controls, getString(R.string.machine_settings_steam_set)) {
+        steamSetButton = action(controls, getString(R.string.machine_settings_steam_set)) {
             val c = steamInput.text.toString().toIntOrNull()
             if (c == null || c !in 110..145) steamInput.error = getString(R.string.machine_settings_steam_error)
             else confirm(MachineSettingChange.SteamTemperature(c))
         }
+        controlButtons += steamSetButton
         compactTemperatureRows(controls, listOf(brewInput, compensationInput, steamInput),listOf("brew","compensation","steam"),
             listOf(R.string.m8_brew_label,R.string.m8_compensation_label,R.string.m8_steam_label),
             listOf(R.string.m8_brew_range,R.string.m8_compensation_range,R.string.m8_steam_range))
@@ -265,18 +318,20 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         controlButtons += listOf(brewHeatingButton, steamHeatingButton, lightButton, waterSupplyButton, runModeButton)
         val standbyCard = card(standbySection, getString(R.string.machine_settings_standby_title))
         val standbyDelay = action(standbyCard, getString(R.string.machine_settings_standby_delay_set)) { chooseStandbyDelay() }
+        standbyDelayButton = standbyDelay
         controlButtons += standbyDelay
         standbyTemperatureInput = temperatureInput(standbyCard, getString(R.string.machine_settings_standby_input))
-        controlButtons += action(standbyCard, getString(R.string.machine_settings_standby_set)) {
+        standbySetButton = action(standbyCard, getString(R.string.machine_settings_standby_set)) {
             val c = standbyTemperatureInput.text.toString().toIntOrNull()
             if (c == null || c !in 0..100) standbyTemperatureInput.error = getString(R.string.machine_settings_standby_error)
             else {
                 val minutes = service?.snapshot?.settings?.standbyMinutes
                 if (minutes == null || minutes !in listOf(0, 15, 30, 60, 120))
-                    Toast.makeText(this, getString(R.string.machine_settings_standby_unknown), Toast.LENGTH_SHORT).show()
+                    showBlockedBanner(getString(R.string.machine_settings_standby_unknown))
                 else confirm(MachineSettingChange.StandbyTemperature(c, minutes))
             }
         }
+        controlButtons += standbySetButton
         compactTemperatureRows(standbyCard,listOf(standbyTemperatureInput),listOf("standby"),
             listOf(R.string.m8_standby_label),listOf(R.string.m8_standby_range))
         val sleepCard = card(sleepSection, getString(R.string.machine_settings_schedule_title))
@@ -478,11 +533,10 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             style.add(functionsCard, choiceGrid, 0)
             style.divider(functionsCard, top = 2, bottom = 2)
             machineModes = MachineModeControls(host, settingsPanel = true) { change ->
-                if (MachineSettingsEditGate.allowed(service)) service?.changeMachineSetting(change)?.let {
-                    Toast.makeText(this, it, Toast.LENGTH_SHORT).show()
-                }
+                submitSetting(change)
                 render()
             }.also { functionsCard.addView(it, LinearLayout.LayoutParams(-1,-2)) }
+            body.addView(recoveryCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
             style.add(body, SettingsColumns(host, style, controls, functionsCard, org.json.JSONObject(),
                 firstFraction = .46f, gapDp = 14, minimumFirstWidth = { dp(345) }, minimumSecondWidth = { dp(380) },
                 stackGapDp = 12, onMeasuredSplit = { split ->
@@ -492,6 +546,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                     targetRows.forEach { it.alignTabletQuantities(tablet) }
                     machineModes?.setWidePanel(split)
                 }).apply { tag = "settings/machine/main-columns" })
+            body.addView(queueBanner, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             (settings.parent as? android.view.ViewGroup)?.removeView(settings)
             body.addView(settings)
             standbySection.removeView(standbyCard)
@@ -547,11 +602,11 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     fun start() {
         visible = true
         if (!bound) bound = bindService(Intent(this, MobileService::class.java), connection, 0)
-        if (!BuildConfig.MOCK_MODE) service?.requestMachineSettingsReadback(includeMissingSchedule = true)
+        if (!simulatedMock) service?.requestMachineSettingsReadback(includeMissingSchedule = true)
         handler.post(refresh)
     }
     fun refreshReadback(): Boolean {
-        if (BuildConfig.MOCK_MODE) return false
+        if (simulatedMock) return false
         val started = service?.requestMachineSettingsReadback(includeMissingSchedule = true, force = true) == true
         render()
         return started
@@ -613,14 +668,20 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                     syncing -> R.string.machine_settings_sync_pending
                     else -> R.string.machine_settings_readback_stale
                 })
-                val connection = if (BuildConfig.MOCK_MODE && documentMode) "Mock" else connectionState.text.toString()
+                val connection = if (simulatedMock && documentMode) "Mock" else connectionState.text.toString()
                 val activityStatus = service?.let(::extractionStatus)
                 val base = listOfNotNull(connection, freshness, activityStatus).joinToString(" · ")
                 val ready = documentMode && snapshot?.coffeeState == DeviceState.READY &&
                     snapshot.settings != null && effectiveFresh && activityStatus == null
                 val concise = if (ready) getString(R.string.settings_hig_machine_read_back) else base
+                val queueBadge = service?.let { owner ->
+                    if (owner.machineSettingQueueActive) {
+                        val queued = owner.machineSettingQueueCount
+                        if (queued > 0) getString(R.string.settings_queue_pending_count, queued) else null
+                    } else null
+                }
                 val feedback = writeStatus.text.takeIf { it.isNotBlank() }
-                statusChanged(listOfNotNull(concise, feedback).joinToString("\n"))
+                statusChanged(listOfNotNull(concise, queueBadge, feedback).joinToString("\n"))
             }
         }
     }
@@ -639,7 +700,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         val owner = service
         val snapshot = owner?.snapshot ?: MobileSnapshot()
         val ready = snapshot.coffeeState == DeviceState.READY
-        connectionState.update(if (BuildConfig.MOCK_MODE) getString(R.string.machine_settings_mock_connection) else
+        connectionState.update(if (simulatedMock) getString(R.string.machine_settings_mock_connection) else
             getString(R.string.machine_settings_connection_summary,
                 DeviceStatusText.label(this, snapshot.coffeeState), getString(if (ready)
                     R.string.machine_settings_authenticated else R.string.machine_settings_not_current)))
@@ -739,30 +800,52 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         writeStatus.update(settingMessage)
         val idle = snapshot.coffee as? io.openhoyi.protocol.IdleTelemetry
         val now = android.os.SystemClock.elapsedRealtime()
-        val freshIdle = idle?.sleepStateRaw == 0 &&
-            snapshot.coffeeAt?.let { it <= now && now - it <= 1500 } == true
         val editable = MachineSettingsEditGate.allowed(owner, snapshot, now)
-        controlButtons.forEach { it.isEnabled = editable }
+        val strictEditable = editable && owner?.machineSettingQueueActive != true
+        fun slotEditable(slot: MachineSettingsWriteQueue.Slot): Boolean =
+            MachineSettingsEditGate.canQueueSetting(owner, slot, snapshot, now)
+        val brewHeatEditable = slotEditable(MachineSettingsWriteQueue.Slot.BREW_HEATING)
+        val steamHeatEditable = slotEditable(MachineSettingsWriteQueue.Slot.STEAM_HEATING)
+        val lightEditable = slotEditable(MachineSettingsWriteQueue.Slot.LIGHT)
+        val runModeEditable = slotEditable(MachineSettingsWriteQueue.Slot.RUN_MODE)
+        val compensationEditable = slotEditable(MachineSettingsWriteQueue.Slot.BREW_COMPENSATION)
+        val standbyDelayEditable = slotEditable(MachineSettingsWriteQueue.Slot.STANDBY_DELAY)
+        val standbyTempEditable = slotEditable(MachineSettingsWriteQueue.Slot.STANDBY_TEMPERATURE)
+        val sleepSwitchEditable = slotEditable(MachineSettingsWriteQueue.Slot.SLEEP_SCHEDULE_ENABLED)
+        brewSetButton.isEnabled = strictEditable
+        steamSetButton.isEnabled = strictEditable
+        compensationSetButton.isEnabled = compensationEditable
+        standbySetButton.isEnabled = standbyTempEditable
+        standbyDelayButton.isEnabled = standbyDelayEditable
+        brewHeatingButton.isEnabled = brewHeatEditable
+        steamHeatingButton.isEnabled = steamHeatEditable
+        lightButton.isEnabled = lightEditable
+        runModeButton.isEnabled = runModeEditable
+        waterSupplyButton.isEnabled = strictEditable
         if (documentMode) {
             val observedTenths = listOf(reported?.brewTemperatureC?.times(10),
                 reported?.brewCompensationTenthsC, reported?.steamTemperatureC?.times(10),
                 reported?.standbyTemperatureC?.times(10))
-            temperatureRows.forEachIndexed { index, row -> row.presentDraftBaseline(observedTenths[index], editable) }
+            val rowEditables = listOf(strictEditable, compensationEditable, strictEditable, standbyTempEditable)
+            temperatureRows.forEachIndexed { index, row -> row.presentDraftBaseline(observedTenths[index], rowEditables[index]) }
             targetRows.forEach { row ->
-                row.show(owner?.boilerTargetDisplay(row.boiler), owner?.mayStepBoilerTarget() == true,
+                row.show(owner?.boilerTargetDisplay(row.boiler), owner?.mayStepBoilerTarget() == true && owner.machineSettingQueueActive != true,
                     owner?.boilerTargetFeedback(row.boiler), owner?.boilerTargetNeedsReadback() == true,
                     owner?.canRefreshBoilerTarget() == true)
             }
         }
-        cupResetButton.isEnabled = editable && snapshot.settings?.cupCount?.let { it > 0 && it == idle?.cupCount } == true &&
+        cupResetButton.isEnabled = strictEditable && snapshot.settings?.cupCount?.let { it > 0 && it == idle?.cupCount } == true &&
             owner?.cupResetState != CupResetTracker.State.UNKNOWN &&
             owner?.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP)
-        scheduleButtons.forEach { it.isEnabled = editable &&
+        scheduleButtons.forEach { it.isEnabled = strictEditable &&
             owner?.scheduleWriteState != SleepScheduleWriteTracker.State.UNKNOWN &&
             owner?.sleepScheduleFresh == true }
-        sleepScheduleButton.isEnabled = editable &&
+        sleepScheduleButton.isEnabled = sleepSwitchEditable &&
             (snapshot.settings?.flags?.and(0x01) == 1 ||
                 owner?.sleepScheduleFresh == true)
+        val recoveryGuide = if (simulatedMock) null else owner?.machineRecoveryGuide()
+        recoveryCard.present(recoveryGuide, settingsPresentation)
+        renderQueueBanner(owner, recoveryGuide != null)
         fun status(control:View,label:Int,value:Int,format:Int=R.string.setting_toggle_status) {
             if (control is SettingsBinaryChoice) {
                 control.present(snapshot.settings?.let {
@@ -776,13 +859,19 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 val brew=button===brewHeatingButton
                 val boiler=brew || button===steamHeatingButton
                 val light=button===lightButton
+                val slotEnabled = when {
+                    brew -> brewHeatEditable
+                    button === steamHeatingButton -> steamHeatEditable
+                    light -> lightEditable
+                    else -> editable
+                }
                 val recovery=owner?.settingWriteState==SettingsWriteTracker.State.UNKNOWN && when {
                     brew -> owner.pendingSetting is MachineSettingChange.BrewHeating
                     button===steamHeatingButton -> owner.pendingSetting is MachineSettingChange.SteamHeating
                     light -> owner.pendingSetting is MachineSettingChange.Light
                     else -> false
                 }
-                val retry=if(!editable && !BuildConfig.MOCK_MODE) when {
+                val retry=if(!slotEnabled && !simulatedMock) when {
                     boiler -> owner?.captureBoilerReadbackRetry(recovery,brew)
                     light -> owner?.captureSettingReadbackRetry(recovery) { it is MachineSettingChange.Light }
                     else -> null
@@ -790,10 +879,10 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 button.readbackRetry=retry?.let {action -> {if(service===owner){action();render()}}}
                 if(boiler && owner?.usesAutomaticBoilerSettingsSync==true) {
                     button.authoritativeToggleIdentity={service?.takeIf {it===owner}?.freshBoilerInteraction(brew)}
-                    button.drawnToggleIdentity=if(editable)owner.freshBoilerInteraction(brew) else null
+                    button.drawnToggleIdentity=if(slotEnabled)owner.freshBoilerInteraction(brew) else null
                 } else {button.authoritativeToggleIdentity=null;button.drawnToggleIdentity=null}
                 (button.parent as SettingsObservedSwitch).present(
-                    snapshot.settings?.let { value == R.string.setting_on }, editable || retry!=null)
+                    snapshot.settings?.let { value == R.string.setting_on }, slotEnabled || retry!=null)
                 return
             }
             val text=when {
@@ -825,7 +914,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             val switchControl = sleepScheduleButton as HoyiSwitch
             val recovery = owner?.settingWriteState == SettingsWriteTracker.State.UNKNOWN &&
                 owner.pendingSetting is MachineSettingChange.SleepScheduleEnabled
-            val retry = if (!sleepScheduleButton.isEnabled && !BuildConfig.MOCK_MODE) {
+            val retry = if (!sleepScheduleButton.isEnabled && !simulatedMock) {
                 owner?.captureSettingReadbackRetry(recovery) { it is MachineSettingChange.SleepScheduleEnabled }
             } else null
             switchControl.readbackRetry = retry?.let { action -> { if (service === owner) { action(); render() } } }
@@ -837,21 +926,190 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             else->R.string.setting_sleep_schedule_unknown
         }))
     }
-    private fun confirm(change: MachineSettingChange) {
-        val owner=service
-        if(owner?.usesAutomaticBoilerSettingsSync==true &&
-            (change is MachineSettingChange.BrewHeating || change is MachineSettingChange.SteamHeating)) {
-            // Still performs service-side admission on this explicit fresh toggle.
-            owner.changeMachineSetting(change)?.let {
-                Toast.makeText(this, it, Toast.LENGTH_SHORT).show()
+    private fun showBlockedBanner(message: String) {
+        transientBlockedBanner = message
+        render()
+    }
+
+    private fun submitSetting(change: MachineSettingChange) {
+        transientBlockedBanner = null
+        val owner = service ?: return
+        owner.submitMachineSetting(change)?.let { showBlockedBanner(it) }
+    }
+
+    private fun slotDisplayName(slot: MachineSettingsWriteQueue.Slot): String = getString(when (slot) {
+        MachineSettingsWriteQueue.Slot.BREW_HEATING -> R.string.setting_brew_heating
+        MachineSettingsWriteQueue.Slot.STEAM_HEATING -> R.string.setting_steam_heating
+        MachineSettingsWriteQueue.Slot.LIGHT -> R.string.setting_light
+        MachineSettingsWriteQueue.Slot.RUN_MODE -> R.string.machine_settings_run_mode_label
+        MachineSettingsWriteQueue.Slot.LEVER_MODE -> R.string.machine_mode_title
+        MachineSettingsWriteQueue.Slot.SLEEP_SCHEDULE_ENABLED -> R.string.machine_settings_schedule_title
+        MachineSettingsWriteQueue.Slot.BREW_COMPENSATION -> R.string.m8_compensation_label
+        MachineSettingsWriteQueue.Slot.STANDBY_DELAY -> R.string.machine_settings_standby_delay_title
+        MachineSettingsWriteQueue.Slot.STANDBY_TEMPERATURE -> R.string.m8_standby_label
+    })
+
+    private fun intentDisplayLabel(intent: MachineSettingsWriteQueue.Intent, observed: io.openhoyi.protocol.Settings?): String {
+        val change = observed?.let(intent::resolve)
+        return if (change != null) settingsPresentation.change(change) else slotDisplayName(intent.slot)
+    }
+
+    private fun renderQueueBanner(owner: MobileService?, showingRecoveryCard: Boolean) {
+        val observed = owner?.snapshot?.settings
+        val lines = mutableListOf<String>()
+        val queuedSlots = mutableListOf<Pair<MachineSettingsWriteQueue.Slot, String>>()
+        val unsentSlots = mutableListOf<String>()
+        val failedSlots = mutableListOf<String>()
+
+        if (owner != null) {
+            MachineSettingsWriteQueue.Slot.entries.forEach { slot ->
+                when (owner.machineSettingSlotFeedback(slot)) {
+                    MachineSettingsWriteQueue.Feedback.CONFIRMING -> {
+                        val pendingLabel = owner.pendingSetting?.let(settingsPresentation::change)
+                            ?: slotDisplayName(slot)
+                        lines += getString(R.string.settings_queue_syncing, pendingLabel)
+                    }
+                    MachineSettingsWriteQueue.Feedback.QUEUED -> {
+                        val intent = owner.machineSettingQueuedIntent(slot)
+                        val label = intent?.let { intentDisplayLabel(it, observed) } ?: slotDisplayName(slot)
+                        queuedSlots += slot to label
+                    }
+                    MachineSettingsWriteQueue.Feedback.NOT_SENT -> unsentSlots += slotDisplayName(slot)
+                    MachineSettingsWriteQueue.Feedback.FAILED,
+                    MachineSettingsWriteQueue.Feedback.FAILED_WITH_UNSENT -> failedSlots += slotDisplayName(slot)
+                    else -> Unit
+                }
             }
-            render()
+        }
+        if (failedSlots.isNotEmpty()) {
+            lines += getString(R.string.settings_queue_failed_notice, failedSlots.joinToString("、"))
+        }
+        if (unsentSlots.isNotEmpty() && !showingRecoveryCard) {
+            lines += getString(R.string.settings_queue_unsent_notice, unsentSlots.joinToString("、"))
+        }
+        transientBlockedBanner?.let { lines += it }
+
+        val show = lines.isNotEmpty() || queuedSlots.isNotEmpty()
+        if (!show) {
+            if (queueBanner.visibility != View.GONE) queueBanner.visibility = View.GONE
+            renderedQueueSignature = ""
             return
         }
-        if (BuildConfig.MOCK_MODE) {
+        val signature = lines.joinToString("|") + "#" + queuedSlots.joinToString(",") + "#" +
+            (failedSlots.isNotEmpty() || unsentSlots.isNotEmpty() || transientBlockedBanner != null)
+        if (signature == renderedQueueSignature) return
+        renderedQueueSignature = signature
+
+        queueBanner.visibility = View.VISIBLE
+        val textContent = lines.joinToString("\n")
+        queueBannerText.visibility = if (textContent.isEmpty()) View.GONE else View.VISIBLE
+        queueBannerText.update(textContent)
+
+        queueBannerChips.removeAllViews()
+        val hasDismissibleNotice = (failedSlots.isNotEmpty() || unsentSlots.isNotEmpty() || transientBlockedBanner != null) &&
+            queuedSlots.isEmpty() && owner?.machineSettingQueueActive != true
+        queuedSlots.forEach { (slot, label) ->
+            val chip = visual.palette.button(Button(host), outline = true).apply {
+                text = getString(R.string.settings_queue_chip_cancel, label)
+                minHeight = dp(48)
+                minimumHeight = minHeight
+                tag = "settings/machine/queue/cancel/${slot.name}"
+                setOnClickListener {
+                    service?.cancelQueuedMachineSetting(slot)
+                    render()
+                }
+            }
+            queueBannerChips.addView(chip)
+        }
+        if (hasDismissibleNotice) {
+            val dismiss = visual.palette.button(Button(host), outline = true).apply {
+                text = getString(R.string.settings_queue_dismiss)
+                minHeight = dp(48)
+                minimumHeight = minHeight
+                tag = "settings/machine/queue/dismiss"
+                setOnClickListener {
+                    transientBlockedBanner = null
+                    service?.clearMachineSettingQueueNotices()
+                    render()
+                }
+            }
+            queueBannerChips.addView(dismiss)
+        }
+        queueBannerChips.visibility = if (queueBannerChips.childCount > 0) View.VISIBLE else View.GONE
+    }
+
+    private fun showRecoveryConfirmDialog() {
+        val owner = service ?: return
+        if (owner.manualSafetyMessage == null && owner.splitRecoveryChoices.isNotEmpty()) {
+            val choices = owner.splitRecoveryChoices
+            val first = choices.firstOrNull() ?: return
+            val obs = owner.splitObservation(first)
+            if (obs == null) {
+                showBlockedBanner(getString(owner.splitRecoveryMessage(first)))
+                return
+            }
+            val evidenceRes = if (first.entry.target == obs.observed)
+                R.string.service_v2_split_observed_match else R.string.service_v2_split_observed_different
+            val summary = owner.snapshot.settings?.let {
+                getString(R.string.recovery_guide_current_machine_summary, settingsPresentation.overview(it))
+            }.orEmpty()
+            val message = listOf(summary, getString(evidenceRes)).filter { it.isNotBlank() }.joinToString("\n\n")
+            AlertDialog.Builder(host)
+                .setTitle(R.string.home_recovery_setting_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.home_recovery_clear) { _, _ ->
+                    if (service === owner && !owner.resolveSplitObservation(obs)) {
+                        showBlockedBanner(getString(owner.splitRecoveryMessage(first)))
+                    }
+                    render()
+                }
+                .setNegativeButton(R.string.machine_settings_cancel, null)
+                .show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
+            return
+        }
+        val kind = if (owner.manualSafetyMessage == null) owner.machineWriteRecoveryKind else null
+        val title = when (kind) {
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.CUP_RESET -> getString(R.string.home_recovery_cups_title)
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.SETTING -> getString(R.string.home_recovery_setting_title)
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE -> getString(R.string.home_recovery_schedule_title)
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.SLEEP_NOW -> getString(R.string.home_recovery_sleep_title)
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.BREW_WAIT -> getString(R.string.home_recovery_preheat_title)
+            else -> getString(R.string.home_recovery_shot_title)
+        }
+        val baseMessage = when (kind) {
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.CUP_RESET -> getString(R.string.home_recovery_cups_message)
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.SETTING -> getString(R.string.home_recovery_setting_message)
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE -> getString(R.string.home_recovery_schedule_message)
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.SLEEP_NOW -> getString(R.string.home_recovery_sleep_message)
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.BREW_WAIT -> getString(R.string.home_recovery_preheat_message)
+            else -> getString(R.string.home_recovery_shot_message)
+        }
+        val currentSummary = if (kind == io.openhoyi.session.MachineWriteRecoveryState.Kind.SETTING) {
+            owner.snapshot.settings?.let {
+                "\n\n" + getString(R.string.recovery_guide_current_machine_summary, settingsPresentation.overview(it))
+            }.orEmpty()
+        } else ""
+        AlertDialog.Builder(host)
+            .setTitle(title)
+            .setMessage(baseMessage + currentSummary)
+            .setPositiveButton(R.string.home_recovery_clear) { _, _ ->
+                service?.acknowledgeManualSafety()
+                render()
+            }
+            .setNegativeButton(R.string.machine_settings_cancel, null)
+            .show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
+    }
+
+    private fun confirm(change: MachineSettingChange) {
+        if (simulatedMock) {
             AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_mock_confirm_title))
                 .setMessage(getString(R.string.machine_settings_mock_confirm_message, settingsPresentation.change(change)))
                 .setPositiveButton(getString(R.string.machine_settings_done), null).show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
+            return
+        }
+        if (!MachineSettingsConfirmPolicy.requiresConfirmation(change)) {
+            submitSetting(change)
+            render()
             return
         }
         AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_confirm_title))
@@ -864,15 +1122,13 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                     ("\n" + getString(R.string.machine_settings_compensation_warning))
                 else ("\n" + getString(R.string.machine_settings_readback_warning)))
             .setPositiveButton(getString(R.string.machine_settings_send)) { _, _ ->
-                service?.changeMachineSetting(change)?.let {
-                    Toast.makeText(this, it, Toast.LENGTH_SHORT).show()
-                }
+                submitSetting(change)
                 render()
             }
             .setNegativeButton(getString(R.string.machine_settings_cancel), null).show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
     }
     private fun confirmCupReset() {
-        if (BuildConfig.MOCK_MODE) {
+        if (simulatedMock) {
             Toast.makeText(this, getString(R.string.machine_settings_mock_cup_unavailable), Toast.LENGTH_SHORT).show()
             return
         }
@@ -897,9 +1153,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_cup_confirm_title))
                     .setMessage(getString(R.string.machine_settings_cup_confirm_message, expected.toString()))
                     .setPositiveButton(getString(R.string.machine_settings_cup_send)) { _, _ ->
-                        service?.resetCupCount(expected)?.let {
-                            Toast.makeText(this, it, Toast.LENGTH_LONG).show()
-                        }
+                        service?.resetCupCount(expected)?.let(::showBlockedBanner)
                         render()
                     }.setNegativeButton(getString(R.string.machine_settings_cancel), null).show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
             }
@@ -914,9 +1168,8 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_standby_delay_title))
             .setItems(labels) { _, index ->
                 val temperature = service?.snapshot?.settings?.standbyTemperatureC
-                if (temperature == null) Toast.makeText(this, getString(R.string.machine_settings_readback_missing), Toast.LENGTH_SHORT).show()
-                else if (temperature !in 0..100) Toast.makeText(this,
-                    getString(R.string.machine_settings_standby_temperature_invalid), Toast.LENGTH_LONG).show()
+                if (temperature == null) showBlockedBanner(getString(R.string.machine_settings_readback_missing))
+                else if (temperature !in 0..100) showBlockedBanner(getString(R.string.machine_settings_standby_temperature_invalid))
                 else confirm(MachineSettingChange.StandbyDelay(values[index], temperature))
             }.show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
     }
@@ -941,7 +1194,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         val viewport=SettingsDialogViewport(this).apply {tag="product/settings/machine/schedule/dialog-scroll";addView(form)}
         val dialog = AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_schedule_day_title, name))
             .setMessage(when {
-                BuildConfig.MOCK_MODE -> getString(R.string.machine_settings_schedule_mock_message)
+                simulatedMock -> getString(R.string.machine_settings_schedule_mock_message)
                 index != null -> getString(R.string.machine_settings_schedule_real_message)
                 else -> null
             })
@@ -960,7 +1213,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 val target = SleepScheduleEdit.target(baseline, index,
                     WeeklySleepDay(enabled.isChecked, SleepDay(sh, sm, wh, wm)))
                 dialog.dismiss()
-                if (BuildConfig.MOCK_MODE) {
+                if (simulatedMock) {
                     AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_schedule_mock_title))
                         .setMessage(String.format(Locale.CHINA,
                             getString(R.string.machine_settings_schedule_preview_mock),
@@ -975,9 +1228,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                         name, getString(if (enabled.isChecked) R.string.machine_settings_preview_enabled
                             else R.string.setting_off), sh, sm, wh, wm))
                     .setPositiveButton(getString(R.string.machine_settings_send)) { _, _ ->
-                        service?.changeSleepSchedule(baseline, target, allDays = index == null)?.let {
-                            Toast.makeText(this, it, Toast.LENGTH_LONG).show()
-                        }
+                        service?.changeSleepSchedule(baseline, target, allDays = index == null)?.let(::showBlockedBanner)
                         render()
                     }.setNegativeButton(getString(R.string.machine_settings_cancel), null).show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
             }

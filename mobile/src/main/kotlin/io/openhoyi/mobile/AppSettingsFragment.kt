@@ -196,6 +196,7 @@ class AppSettingsFragment : Fragment() {
         }
         val machineHeaderActions = root.machineStatus(machineSummary)
         machineControls=MachineSettingsControls(activity).also {
+            it.openSection = { key -> root.navigate(key) }
             it.statusChanged = { value ->
                 if (machineSummary.text.toString() != value) machineSummary.text = value
                 machineSummary.visibility = if (value.isBlank()) View.GONE else View.VISIBLE
