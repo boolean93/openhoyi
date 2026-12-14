@@ -100,7 +100,9 @@ class ShotPrintActivity : ThemedActivity() {
             return
         }
         shotEntry = entry
-        notes = permanent?.notes
+        notes = permanent?.notes?.let { n ->
+            if (n.beanId != null && n.beanName != null) n.copy(beanName = app.beanDisplayNameFor(n.beanId, n.beanName)) else n
+        }
         beanFlavor = app.beanFlavorFor(notes?.beanId)
         curveTitle = historyShotTitle(this, app, entry)
         val libraryItem = if (ShotHistory.isPassiveCurveId(entry.curveId)) null else runCatching { app.curves.find(entry.curveId) }.getOrNull()
@@ -136,7 +138,9 @@ class ShotPrintActivity : ThemedActivity() {
         super.onResume()
         val entry = shotEntry ?: return
         val app = application as MobileApplication
-        val latestNotes = app.journalResult.getOrNull()?.find(entry.id)?.notes
+        val latestNotes = app.journalResult.getOrNull()?.find(entry.id)?.notes?.let { n ->
+            if (n.beanId != null && n.beanName != null) n.copy(beanName = app.beanDisplayNameFor(n.beanId, n.beanName)) else n
+        }
         val latestFlavor = app.beanFlavorFor((latestNotes ?: notes)?.beanId)
         if (latestNotes != notes || latestFlavor != beanFlavor) {
             notes = latestNotes ?: notes

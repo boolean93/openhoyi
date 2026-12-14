@@ -1,10 +1,12 @@
 package io.openhoyi.mobile
 
+import android.Manifest
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.RippleDrawable
@@ -13,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.InputFilter
 import android.text.TextUtils
 import android.view.Gravity
@@ -39,6 +42,7 @@ class ShotShareActivity : ThemedActivity() {
         const val EXTRA_SHOT_ID = "shotId"
         private const val REQUEST_SAVE_PNG_SAF = 91
         private const val REQUEST_EXPORT_CSV = 92
+        private const val REQUEST_BT_PERMISSION = 93
         private const val PREFS_NAME = "shot_share_workbench"
         private const val KEY_STYLE = "style"
         private const val KEY_SHOW_BEAN_FLAVOR = "show_bean_flavor"
@@ -85,6 +89,8 @@ class ShotShareActivity : ThemedActivity() {
     private var showScaleFlow: Boolean = true
     private var showTemperature: Boolean = true
     private var busyAction: Boolean = false
+    private var printingInProgress: Boolean = false
+    private var pendingBtActionAfterPermission: (() -> Unit)? = null
 
     private val renderGeneration = AtomicInteger(0)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -105,8 +111,17 @@ class ShotShareActivity : ThemedActivity() {
     private lateinit var waterChip: LinearLayout
     private lateinit var flowChip: LinearLayout
     private lateinit var tempChip: LinearLayout
+    private lateinit var thermalSection: LinearLayout
+    private lateinit var paperChoice: SettingsBinaryChoice
+    private lateinit var printerValue: TextView
+    private lateinit var recipeInfoChip: LinearLayout
+    private lateinit var autoCutChip: LinearLayout
+    private lateinit var compactPriorityRow: LinearLayout
+    private lateinit var compactPriorityValue: TextView
+    private lateinit var thermalStatusView: TextView
     private lateinit var primaryActionButton: Button
-    private lateinit var thermalSubtitleView: TextView
+    private lateinit var secondaryLeftButton: Button
+    private lateinit var secondaryRightButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -126,10 +141,10 @@ class ShotShareActivity : ThemedActivity() {
 
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         visualMode = VisualMode.fromKey(savedInstanceState?.getString("visualMode") ?: prefs.getString(KEY_STYLE, null))
-        showBeanFlavor = savedInstanceState?.getBoolean("showBeanFlavor", prefs.getBoolean(KEY_SHOW_BEAN_FLAVOR, true))
-            ?: prefs.getBoolean(KEY_SHOW_BEAN_FLAVOR, true)
-        showNotes = savedInstanceState?.getBoolean("showNotes", prefs.getBoolean(KEY_SHOW_NOTES, true))
-            ?: prefs.getBoolean(KEY_SHOW_NOTES, true)
+        showBeanFlavor = savedInstanceState?.getBoolean("showBeanFlavor", printOptions.includeBeanFlavor)
+            ?: printOptions.includeBeanFlavor
+        showNotes = savedInstanceState?.getBoolean("showNotes", printOptions.includeNotes)
+            ?: printOptions.includeNotes
         showSignature = savedInstanceState?.getBoolean("showSignature", prefs.getBoolean(KEY_SHOW_SIGNATURE, true))
             ?: prefs.getBoolean(KEY_SHOW_SIGNATURE, true)
         includeRecipeQr = savedInstanceState?.getBoolean("includeRecipeQr", prefs.getBoolean(KEY_INCLUDE_RECIPE_QR, true))
@@ -157,7 +172,7 @@ class ShotShareActivity : ThemedActivity() {
         }
 
         shotEntry = entry
-        notes = permanent?.notes
+        notes = resolveNotesBeanDisplayName(app, permanent?.notes)
         beanFlavor = app.beanFlavorFor(notes?.beanId)
         curveTitle = historyShotTitle(this, app, entry)
         recipeShareUrl = resolveRecipeShareUrl(app, entry.curveId)
@@ -190,7 +205,7 @@ class ShotShareActivity : ThemedActivity() {
         body.addView(workspace, LinearLayout.LayoutParams(-1, 0, 1f))
 
         buildPreviewPane(workspace)
-        buildControlPane(workspace, entry.id)
+        buildControlPane(workspace)
         syncControls()
         rebuildModelAndRender()
 
@@ -235,7 +250,7 @@ class ShotShareActivity : ThemedActivity() {
         workspace.primaryBody.addView(previewView, previewLp)
     }
 
-    private fun buildControlPane(workspace: TaskWorkspaceLayout, shotId: String) {
+    private fun buildControlPane(workspace: TaskWorkspaceLayout) {
         val controls = style.column("product/shot-share/actions")
 
         // 1. Visual styles: Porcelain / Obsidian / Thermal in one balanced row
@@ -342,9 +357,96 @@ class ShotShareActivity : ThemedActivity() {
         style.add(curvesSection, curvesFlow, top = 6)
         style.add(controls, curvesSection)
 
+        // 3b. Inline Thermal Print settings (shown only when VisualMode.THERMAL is active — one-step printing)
+        thermalSection = style.column("product/shot-share/thermal-section")
+        style.add(
+            thermalSection,
+            style.text(getString(R.string.shot_share_thermal_section), TaskProductVisualStyle.auxiliary, secondary = true),
+            top = 10,
+        )
+        val paperRow = style.row("product/shot-share/paper-row").apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val paperLabel = style.text(getString(R.string.shot_print_paper_width), TaskProductVisualStyle.auxiliary, secondary = true)
+        paperChoice = SettingsBinaryChoice(
+            this,
+            style,
+            getString(R.string.shot_print_paper_80),
+            getString(R.string.shot_print_paper_58),
+        ) { select58 ->
+            val nextPaper = if (select58) ThermalPaperSpec.PAPER_58MM else ThermalPaperSpec.PAPER_80MM
+            updatePrintOptions(printOptions.copy(paper = nextPaper))
+        }.apply {
+            tag = "product/shot-share/paper-choice"
+            present(printOptions.paper == ThermalPaperSpec.PAPER_58MM)
+        }
+        paperRow.addView(paperLabel, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+        paperRow.addView(paperChoice, LinearLayout.LayoutParams(-2, -2))
+        style.add(thermalSection, paperRow, top = 6)
+
+        val printerRow = style.row("product/shot-share/printer-row").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(48)
+            isClickable = true
+            isFocusable = true
+            setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
+            background = style.shape(style.page, outline = true, radius = 10)
+            setOnClickListener { requestBluetoothThen(::showPrinterPickerDialog) }
+        }
+        val printerLabel = style.text(getString(R.string.shot_print_bt_device_label), TaskProductVisualStyle.auxiliary, secondary = true)
+        printerValue = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-share/printer-value").apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        printerRow.addView(printerLabel, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) })
+        printerRow.addView(printerValue, LinearLayout.LayoutParams(0, -2, 1f))
+        style.add(thermalSection, printerRow, top = 6)
+
+        val thermalChips = ShareChipFlowLayout(this, style.dp(8), style.dp(6))
+        recipeInfoChip = ShareWorkbenchControls.toggleChip(
+            this, style, getString(R.string.shot_print_include_recipe), tagName = "product/shot-share/chip-recipe-info",
+        ) {
+            updatePrintOptions(printOptions.copy(includeRecipeInfo = !printOptions.includeRecipeInfo))
+        }
+        autoCutChip = ShareWorkbenchControls.toggleChip(
+            this, style, getString(R.string.shot_print_auto_cut), tagName = "product/shot-share/chip-auto-cut",
+        ) {
+            updatePrintOptions(printOptions.copy(autoCut = !printOptions.autoCut))
+        }
+        thermalChips.addView(recipeInfoChip)
+        thermalChips.addView(autoCutChip)
+        style.add(thermalSection, thermalChips, top = 8)
+
+        compactPriorityRow = style.row("product/shot-share/compact-priority").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(44)
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+            setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
+            background = style.shape(style.page, outline = true, radius = 10)
+            setOnClickListener { showCompactPriorityDialog() }
+        }
+        val priorityLabel = style.text(getString(R.string.shot_print_compact_priority), TaskProductVisualStyle.auxiliary, secondary = true)
+        compactPriorityValue = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-share/compact-priority-value").apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        compactPriorityRow.addView(priorityLabel, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) })
+        compactPriorityRow.addView(compactPriorityValue, LinearLayout.LayoutParams(0, -2, 1f))
+        style.add(thermalSection, compactPriorityRow, top = 6)
+
+        thermalStatusView = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-share/thermal-status", secondary = true).apply {
+            visibility = View.GONE
+        }
+        style.add(thermalSection, thermalStatusView, top = 6)
+        style.add(controls, thermalSection)
+
         style.divider(controls, top = 10, bottom = 10)
 
-        // 4. Primary + 2 secondary actions
+        // 4. Primary + 2 secondary actions (adapts cleanly between Card Share and Thermal Print)
         primaryActionButton = style.action(
             controls,
             getString(R.string.shot_share_action_card),
@@ -352,89 +454,38 @@ class ShotShareActivity : ThemedActivity() {
             primary = true,
             top = 0,
         ) {
-            shareShotCard()
+            if (visualMode == VisualMode.THERMAL) requestBluetoothThen(::performBluetoothPrint)
+            else shareShotCard()
         }
 
         val pairRow = ShareEqualPairRow(this, style.dp(8))
-        val saveBtn = style.button(Button(this), outline = true).apply {
+        secondaryLeftButton = style.button(Button(this), outline = true).apply {
             text = getString(R.string.share_workbench_save_gallery)
             tag = "product/shot-share/save"
             HomeVisualIcon.buttonIcon(this, "image")
-            setOnClickListener { saveShotCardToGallery() }
+            setOnClickListener {
+                if (visualMode == VisualMode.THERMAL) shareShotCard() else saveShotCardToGallery()
+            }
         }
-        val copyBtn = style.button(Button(this), outline = true).apply {
+        secondaryRightButton = style.button(Button(this), outline = true).apply {
             text = getString(R.string.shot_share_action_copy_note)
             tag = "product/shot-share/copy-note"
             HomeVisualIcon.buttonIcon(this, "copy")
-            setOnClickListener { copyShotNote() }
+            setOnClickListener {
+                if (visualMode == VisualMode.THERMAL) saveShotCardToGallery() else copyShotNote()
+            }
         }
-        pairRow.addView(saveBtn)
-        pairRow.addView(copyBtn)
+        pairRow.addView(secondaryLeftButton)
+        pairRow.addView(secondaryRightButton)
         style.add(controls, pairRow, top = 8)
 
-        // 5. Always-visible Print & Export section (no collapsible drawer, no double-nested card)
+        // 5. System Print / PDF & CSV Export
         style.divider(controls, top = 10, bottom = 8)
         val printSection = style.column("product/shot-share/print-section")
         style.add(
             printSection,
             style.text(getString(R.string.shot_share_print_section), TaskProductVisualStyle.auxiliary, secondary = true),
         )
-
-        val thermalTileFill = when {
-            style.studio && style.surface != style.studioCard -> style.studioCard
-            style.studio -> style.page
-            else -> Color.TRANSPARENT
-        }
-        val thermalRow = style.row("product/shot-share/open-thermal").apply {
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = style.dp(56)
-            isClickable = true
-            isFocusable = true
-            background = RippleDrawable(
-                ColorStateList.valueOf(style.selected),
-                style.shape(thermalTileFill, outline = true, radius = 14),
-                style.shape(Color.WHITE, outline = false, radius = 14),
-            )
-            setPadding(style.dp(12), style.dp(8), style.dp(10), style.dp(8))
-            setOnClickListener { startActivity(ShotPrintActivity.intent(this@ShotShareActivity, shotId)) }
-        }
-        val thermalBadge = FrameLayout(this).apply {
-            background = style.shape(style.selected, outline = false, radius = 10)
-            val icon = HomeVisualIcon(this@ShotShareActivity, "print", style.accent).apply {
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            addView(icon, FrameLayout.LayoutParams(style.dp(19), style.dp(19), Gravity.CENTER))
-        }
-        val thermalTexts = style.column().apply {
-            addView(
-                style.text(
-                    getString(R.string.shot_share_thermal_title),
-                    TaskProductVisualStyle.Type(15, 500, 20),
-                ).apply {
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                },
-                LinearLayout.LayoutParams(-1, -2),
-            )
-            thermalSubtitleView = style.text(
-                "",
-                TaskProductVisualStyle.Type(12, 400, 17),
-                "product/shot-share/thermal-subtitle",
-                secondary = true,
-            ).apply {
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            }
-            addView(thermalSubtitleView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(1) })
-        }
-        val thermalChevron = ImageView(this).apply {
-            setImageDrawable(HomeVisualIcon.drawable(this@ShotShareActivity, "chevron", style.muted))
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        thermalRow.addView(thermalBadge, LinearLayout.LayoutParams(style.dp(36), style.dp(36)).apply { marginEnd = style.dp(12) })
-        thermalRow.addView(thermalTexts, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
-        thermalRow.addView(thermalChevron, LinearLayout.LayoutParams(style.dp(18), style.dp(18)))
-        style.add(printSection, thermalRow, top = 6)
 
         val exportPairRow = ShareEqualPairRow(this, style.dp(8))
         val pdfBtn = style.button(Button(this), outline = true).apply {
@@ -515,16 +566,31 @@ class ShotShareActivity : ThemedActivity() {
         super.onResume()
         val entry = shotEntry ?: return
         val app = application as MobileApplication
-        val latestNotes = app.journalResult.getOrNull()?.find(entry.id)?.notes
+        val latestNotes = resolveNotesBeanDisplayName(app, app.journalResult.getOrNull()?.find(entry.id)?.notes)
         val latestFlavor = app.beanFlavorFor((latestNotes ?: notes)?.beanId)
         val latestPrintOptions = printPrefs.current()
         if (latestNotes != notes || latestFlavor != beanFlavor || latestPrintOptions != printOptions) {
             notes = latestNotes ?: notes
             beanFlavor = latestFlavor
             printOptions = latestPrintOptions
+            showBeanFlavor = latestPrintOptions.includeBeanFlavor
+            showNotes = latestPrintOptions.includeNotes
             syncControls()
             rebuildModelAndRender()
         }
+    }
+
+    private fun resolveNotesBeanDisplayName(app: MobileApplication, source: BrewJournal.Notes?): BrewJournal.Notes? {
+        if (source == null || source.beanId == null || source.beanName == null) return source
+        val display = app.beanDisplayNameFor(source.beanId, source.beanName)
+        return if (display == source.beanName) source else source.copy(beanName = display)
+    }
+
+    private fun updatePrintOptions(next: ShotPrintOptions) {
+        printOptions = next
+        printPrefs.save(next)
+        syncControls()
+        rebuildModelAndRender()
     }
 
     private fun selectVisualMode(next: VisualMode) {
@@ -543,6 +609,11 @@ class ShotShareActivity : ThemedActivity() {
             .putBoolean(KEY_SHOW_SIGNATURE, showSignature)
             .putBoolean(KEY_INCLUDE_RECIPE_QR, includeRecipeQr)
             .apply()
+        val synced = printOptions.copy(includeBeanFlavor = showBeanFlavor, includeNotes = showNotes)
+        if (synced != printOptions) {
+            printOptions = synced
+            printPrefs.save(synced)
+        }
     }
 
     private fun syncControls() {
@@ -565,29 +636,190 @@ class ShotShareActivity : ThemedActivity() {
 
         val isThermal = visualMode == VisualMode.THERMAL
         curvesSection.visibility = if (isThermal) View.GONE else View.VISIBLE
+        thermalSection.visibility = if (isThermal) View.VISIBLE else View.GONE
         ShareWorkbenchControls.bindChipSelected(pressureChip, style, showPressure)
         ShareWorkbenchControls.bindChipSelected(waterChip, style, showWaterFlow)
         ShareWorkbenchControls.bindChipSelected(flowChip, style, showScaleFlow)
         ShareWorkbenchControls.bindChipSelected(tempChip, style, showTemperature)
 
-        primaryActionButton.text = getString(
-            if (isThermal) R.string.shot_print_action_share_image else R.string.shot_share_action_card,
-        )
-        HomeVisualIcon.buttonIcon(primaryActionButton, "share")
+        paperChoice.present(printOptions.paper == ThermalPaperSpec.PAPER_58MM)
+        val hasPrinter = !printOptions.printerName.isNullOrBlank()
+        printerValue.text = "${printOptions.printerName ?: getString(R.string.shot_print_printer_none)} ›"
+        printerValue.setTextColor(if (hasPrinter) style.accent else style.muted)
+        ShareWorkbenchControls.bindChipSelected(recipeInfoChip, style, printOptions.includeRecipeInfo)
+        ShareWorkbenchControls.bindChipSelected(autoCutChip, style, printOptions.autoCut)
+        syncCompactPriorityRow()
 
-        val paperLabel = getString(
-            if (printOptions.paper == ThermalPaperSpec.PAPER_58MM) R.string.shot_print_paper_58
-            else R.string.shot_print_paper_80,
+        primaryActionButton.text = getString(
+            if (isThermal) R.string.shot_print_action_bluetooth else R.string.shot_share_action_card,
         )
-        val printerLabel = printOptions.printerName?.takeIf(String::isNotBlank)
-            ?: getString(R.string.shot_print_printer_none)
-        thermalSubtitleView.text = getString(R.string.shot_share_thermal_subtitle, paperLabel, printerLabel)
+        HomeVisualIcon.buttonIcon(primaryActionButton, if (isThermal) "print" else "share")
+        primaryActionButton.isEnabled = !busyAction && !printingInProgress
+
+        if (isThermal) {
+            secondaryLeftButton.text = getString(R.string.shot_print_action_share_image)
+            HomeVisualIcon.buttonIcon(secondaryLeftButton, "share")
+            secondaryRightButton.text = getString(R.string.share_workbench_save_gallery)
+            HomeVisualIcon.buttonIcon(secondaryRightButton, "image")
+        } else {
+            secondaryLeftButton.text = getString(R.string.share_workbench_save_gallery)
+            HomeVisualIcon.buttonIcon(secondaryLeftButton, "image")
+            secondaryRightButton.text = getString(R.string.shot_share_action_copy_note)
+            HomeVisualIcon.buttonIcon(secondaryRightButton, "copy")
+        }
 
         specLabel.text = when (visualMode) {
             VisualMode.PORCELAIN -> "${getString(R.string.share_workbench_style_porcelain)} · PNG"
             VisualMode.OBSIDIAN -> "${getString(R.string.share_workbench_style_obsidian)} · PNG"
             VisualMode.THERMAL -> "${printOptions.paper.rollWidthMm}mm · ${getString(R.string.share_workbench_style_thermal)}"
         }
+    }
+
+    private fun syncCompactPriorityRow() {
+        val model = currentModel
+        val choices = if (model != null) availableCompactPriorities(model) else emptyList()
+        val show = visualMode == VisualMode.THERMAL && printOptions.paper == ThermalPaperSpec.PAPER_58MM && choices.size >= 2
+        compactPriorityRow.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            val active = printOptions.compactPriority.takeIf { it in choices } ?: choices.first()
+            compactPriorityValue.text = "${compactPriorityLabel(active)} ›"
+            compactPriorityValue.setTextColor(style.ink)
+        }
+    }
+
+    private fun availableCompactPriorities(model: ShotPrintModel): List<CompactTextPriority> = buildList {
+        if (!model.beanFlavor.isNullOrBlank()) add(CompactTextPriority.BEAN_FLAVOR)
+        if (!model.tastingNote.isNullOrBlank()) add(CompactTextPriority.TASTING_NOTE)
+        if (!model.recipeAdvice.isNullOrBlank() || !model.recipeHeadline.isNullOrBlank()) {
+            add(CompactTextPriority.RECIPE_INFO)
+        }
+    }
+
+    private fun compactPriorityLabel(priority: CompactTextPriority): String = getString(
+        when (priority) {
+            CompactTextPriority.BEAN_FLAVOR -> R.string.shot_print_priority_flavor
+            CompactTextPriority.TASTING_NOTE -> R.string.shot_print_priority_taste
+            CompactTextPriority.RECIPE_INFO -> R.string.shot_print_priority_recipe
+        },
+    )
+
+    private fun showCompactPriorityDialog() {
+        val model = currentModel ?: return
+        val choices = availableCompactPriorities(model)
+        if (choices.size < 2) return
+        val labels = choices.map(::compactPriorityLabel).toTypedArray()
+        val selected = choices.indexOf(printOptions.compactPriority).coerceAtLeast(0)
+        AppDialog.show(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.shot_print_compact_priority)
+                .setSingleChoiceItems(labels, selected) { dlg, which ->
+                    choices.getOrNull(which)?.let { picked ->
+                        updatePrintOptions(printOptions.copy(compactPriority = picked))
+                    }
+                    dlg.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .create(),
+        )
+    }
+
+    private fun requestBluetoothThen(action: () -> Unit) {
+        if (ShotPrintTransport.hasBluetoothConnectPermission(this)) {
+            action()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            pendingBtActionAfterPermission = action
+            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQUEST_BT_PERMISSION)
+        } else {
+            action()
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_BT_PERMISSION) return
+        val next = pendingBtActionAfterPermission
+        pendingBtActionAfterPermission = null
+        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            next?.invoke()
+        } else {
+            showThermalStatus(getString(R.string.shot_print_bt_permission_needed))
+        }
+    }
+
+    private fun showPrinterPickerDialog() {
+        val result = ShotPrintTransport.listPairedPrinters(this)
+        result.onFailure { err ->
+            showThermalStatus(err.message ?: getString(R.string.shot_print_bt_unavailable))
+            return
+        }
+        val devices = result.getOrThrow()
+        if (devices.isEmpty()) {
+            AppDialog.show(
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.shot_print_select_printer)
+                    .setMessage(R.string.shot_print_no_paired_printers)
+                    .setPositiveButton(R.string.shot_print_open_bt_settings) { _, _ ->
+                        runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .create(),
+            )
+            return
+        }
+        val labels = devices.map { dev ->
+            if (dev.likelyPrinter) "${dev.name} (${dev.address})" else "${dev.name} · ${dev.address}"
+        }
+        AppDialog.choices(this, getString(R.string.shot_print_select_printer), labels) { index ->
+            val picked = devices.getOrNull(index) ?: return@choices
+            updatePrintOptions(printOptions.copy(printerAddress = picked.address, printerName = picked.name))
+            showThermalStatus(getString(R.string.shot_print_printer_selected, picked.name))
+        }
+    }
+
+    private fun performBluetoothPrint() {
+        if (printingInProgress) return
+        val address = printOptions.printerAddress
+        if (address.isNullOrBlank()) {
+            showPrinterPickerDialog()
+            return
+        }
+        val model = currentModel ?: return
+        printingInProgress = true
+        primaryActionButton.isEnabled = false
+        val targetName = printOptions.printerName ?: address
+        showThermalStatus(getString(R.string.shot_print_sending, targetName))
+        val effectiveOptions = printOptions.copy(
+            includeBeanFlavor = showBeanFlavor,
+            includeNotes = showNotes,
+            shopSignature = if (showSignature) printOptions.shopSignature else "",
+        )
+        Thread({
+            val result = ShotPrintTransport.sendEscPosOverBluetooth(this, address, model, effectiveOptions)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                printingInProgress = false
+                primaryActionButton.isEnabled = !busyAction
+                result.onSuccess {
+                    val done = getString(R.string.shot_print_sent_ok, targetName)
+                    showThermalStatus(done)
+                    Toast.makeText(this, done, Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    val detail = err.localizedMessage?.takeIf(String::isNotBlank) ?: err.javaClass.simpleName
+                    showThermalStatus(getString(R.string.shot_print_send_failed, detail))
+                }
+            }
+        }, "shot-share-escpos").start()
+    }
+
+    private fun showThermalStatus(message: String) {
+        thermalStatusView.text = message
+        thermalStatusView.visibility = View.VISIBLE
     }
 
     private fun rebuildModelAndRender() {
@@ -608,6 +840,7 @@ class ShotShareActivity : ThemedActivity() {
             options = effectivePrintOptions,
             beanFlavor = beanFlavor,
         )
+        syncCompactPriorityRow()
         renderPreviewAsync()
     }
 
@@ -643,6 +876,7 @@ class ShotShareActivity : ThemedActivity() {
         if (busyAction) return
         busyAction = true
         primaryActionButton.isEnabled = false
+        secondaryLeftButton.isEnabled = false
         val mode = visualMode
         val cardOptions = currentCardOptions()
         val paper = printOptions.paper
@@ -665,7 +899,8 @@ class ShotShareActivity : ThemedActivity() {
             runOnUiThread {
                 busyAction = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                primaryActionButton.isEnabled = true
+                primaryActionButton.isEnabled = !printingInProgress
+                secondaryLeftButton.isEnabled = true
                 result.onSuccess { uri ->
                     startActivity(
                         ShareMediaHelper.shareFileIntent(

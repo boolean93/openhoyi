@@ -8,6 +8,20 @@ class CurveImportPreviewActivity : ThemedActivity() {
     companion object {
         const val DOCUMENT = "curveDocument"
         const val IMPORT_NOTICE = "importNotice"
+        internal const val IMPORT_STATUS = "io.openhoyi.mobile.import_status"
+        internal const val STATUS_SAVED = "SAVED"
+        internal const val STATUS_ALREADY_EXISTS = "ALREADY_EXISTS"
+    }
+    private fun finishImported(id: String, useAfterSave: Boolean, alreadyExists: Boolean = false) {
+        finishedSave = true
+        setResult(
+            RESULT_OK,
+            android.content.Intent()
+                .putExtra(CurveEditorActivity.SAVED_CURVE_ID, id)
+                .putExtra(CurveSequenceEditorActivity.USE_AFTER_SAVE, useAfterSave)
+                .putExtra(IMPORT_STATUS, if (alreadyExists) STATUS_ALREADY_EXISTS else STATUS_SAVED),
+        )
+        finish()
     }
     private var document: CustomCurveDocument? = null
     private var sequenceDocument: CurveSequenceDocument? = null
@@ -103,21 +117,32 @@ class CurveImportPreviewActivity : ThemedActivity() {
             copy.setOnClickListener {
                 if (finishedSave) return@setOnClickListener
                 copy.isEnabled = false
-                if (runCatching { store.saveCopy(seq) }.isSuccess) { finishedSave = true; finish() } else copy.isEnabled = true
+                runCatching { store.saveCopy(seq) }
+                    .onSuccess { saved -> finishImported(saved.id, useAfterSave = false) }
+                    .onFailure { copy.isEnabled = true }
             }
         } else {
-            val save = HoyiUi.button(this, dock, getString(R.string.profiles_import_save), primary = true) {}.apply {
+            val saveAndUse = HoyiUi.button(this, dock, getString(R.string.curve_import_save_and_use), primary = true) {}.apply {
                 style.button(this, primary = true); layoutParams = LinearLayout.LayoutParams(-1, -2)
             }
-            save.setOnClickListener {
-                if (finishedSave) return@setOnClickListener
-                save.isEnabled = false
+            val save = HoyiUi.button(this, dock, getString(R.string.profiles_import_save), primary = false) {}.apply {
+                style.button(this, outline = true); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
+            }
+            fun runImport(useAfterSave: Boolean) {
+                if (finishedSave) return
+                save.isEnabled = false; saveAndUse.isEnabled = false
                 val result = runCatching { store.importDocument(seq) }
                 result.onSuccess {
                     if (it.status == CurveSequenceStore.ImportStatus.CONFLICT) renderSequence(it.document)
-                    else { finishedSave = true; finish() }
-                }.onFailure { save.isEnabled = true }
+                    else finishImported(
+                        it.document.id,
+                        useAfterSave = useAfterSave,
+                        alreadyExists = it.status == CurveSequenceStore.ImportStatus.ALREADY_EXISTS,
+                    )
+                }.onFailure { save.isEnabled = true; saveAndUse.isEnabled = true }
             }
+            saveAndUse.setOnClickListener { runImport(useAfterSave = true) }
+            save.setOnClickListener { runImport(useAfterSave = false) }
         }
     }
     private fun render(conflicting: CustomCurveDocument? = null) {
@@ -283,25 +308,35 @@ class CurveImportPreviewActivity : ThemedActivity() {
             copy.setOnClickListener {
                 if (finishedSave) return@setOnClickListener
                 copy.isEnabled = false
-                if (runCatching { store.saveCopy(doc) }.isSuccess) { finishedSave = true; finish() }
-                else { showSaveError(); copy.isEnabled = true }
+                runCatching { store.saveCopy(doc) }
+                    .onSuccess { saved -> finishImported(saved.id, useAfterSave = false) }
+                    .onFailure { showSaveError(); copy.isEnabled = true }
             }
             HoyiUi.button(this, dock, getString(R.string.profiles_keep_existing)) { finish() }.apply {
                 style.button(this); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
             }
         } else {
-            val save = HoyiUi.button(this, dock, getString(R.string.profiles_import_save), primary = true) {}.apply {
+            val saveAndUse = HoyiUi.button(this, dock, getString(R.string.curve_import_save_and_use), primary = true) {}.apply {
                 style.button(this, primary = true); layoutParams = LinearLayout.LayoutParams(-1, -2)
             }
-            save.setOnClickListener {
-                if (finishedSave) return@setOnClickListener
-                save.isEnabled = false
+            val save = HoyiUi.button(this, dock, getString(R.string.profiles_import_save), primary = false) {}.apply {
+                style.button(this, outline = true); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
+            }
+            fun runImport(useAfterSave: Boolean) {
+                if (finishedSave) return
+                save.isEnabled = false; saveAndUse.isEnabled = false
                 val result = runCatching { store.importDocument(doc) }
                 result.onSuccess {
                     if (it.status == CustomCurveStore.ImportStatus.CONFLICT) render(it.document)
-                    else { finishedSave = true; finish() }
-                }.onFailure { showSaveError(); save.isEnabled = true }
+                    else finishImported(
+                        it.document.id,
+                        useAfterSave = useAfterSave,
+                        alreadyExists = it.status == CustomCurveStore.ImportStatus.ALREADY_EXISTS,
+                    )
+                }.onFailure { showSaveError(); save.isEnabled = true; saveAndUse.isEnabled = true }
             }
+            saveAndUse.setOnClickListener { runImport(useAfterSave = true) }
+            save.setOnClickListener { runImport(useAfterSave = false) }
         }
         pressureCaption?.let { style.add(information, it, 16) }
         profileConfigurationSummary(doc)?.let {

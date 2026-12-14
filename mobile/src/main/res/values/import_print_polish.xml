@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- B8-1 Curve import return flow -->
+    <string name="curve_import_save_and_use">保存并使用</string>
+    <string name="curve_import_saved_toast">已导入曲库</string>
+    <string name="curve_import_already_exists_toast">曲库中已存在相同配方，已为你定位</string>
+
+    <!-- B8-2 Unified shot share + thermal print workbench -->
+    <string name="shot_share_thermal_section">热敏打印设置</string>
+</resources>
