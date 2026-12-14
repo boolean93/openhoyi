@@ -7,12 +7,15 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 
 /** One shared alignment and projection for every chart in the comparison. */
@@ -48,6 +51,14 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
         set(value) { if (field != value) { field = value; refreshPresentation() } }
     var comparisonMessage: String? = null
         set(value) { if (field != value) { field = value; refreshPresentation() } }
+    var inspectedTimeMs: Long? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value == null) plot.clearScrubBounds()
+            plot.invalidate()
+        }
+    var onInspectTimeChange: ((Long?) -> Unit)? = null
     internal val projection get() = comparisonData.projection
     internal val focusedSeries get() = projection.series.firstOrNull { it.metric == metric }
     internal val plotBounds: RectF get() = if (plot.visibility == VISIBLE) plot.bounds() else RectF()
@@ -70,6 +81,7 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
     internal fun setComparisonData(data: TwoCupComparisonData) {
         if (comparisonData === data) return
         comparisonData = data
+        inspectedTimeMs = null
         refreshPresentation()
     }
     private fun refreshPresentation() {
@@ -95,13 +107,153 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
     private inner class ComparisonPlot(context: Context) : View(context) {
+        private val scrubOverlay = ChartScrubOverlay(context, visual)
+        private val drawnBounds = RectF()
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        private var downX = 0f
+        private var downY = 0f
+        private var hitPlotOnDown = false
+        private var hitTooltipOnDown = false
+        private var scrubbing = false
+        private var verticalScroll = false
+        private var handlingTouchClick = false
+
         init {
             tag = "comparison-plot"
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+            isFocusable = true
+            isClickable = true
         }
         private var spokenReadings: String? = null
 
+        fun clearScrubBounds() { scrubOverlay.clearBounds() }
         fun refreshReadings() { spokenReadings = null }
+
+        private fun applyInspectTime(next: Long?, announce: Boolean = false) {
+            val callback = onInspectTimeChange
+            if (callback != null) {
+                if (next != inspectedTimeMs) callback(next)
+            } else {
+                inspectedTimeMs = next
+            }
+            if (announce && next != null) announceInspection(next)
+        }
+
+        private fun snapFromX(x: Float): Long? {
+            val box = if (!drawnBounds.isEmpty) drawnBounds else bounds()
+            if (box.width() <= 0f || !comparisonData.hasAlignedSamples) return null
+            val rawMs = ChartScrubMath.timeForX(x, box.left, box.right, projection.timeStartMs, projection.timeEndMs)
+            return ChartScrubMath.snapComparisonTime(
+                comparisonData.firstTimeline.points,
+                comparisonData.secondTimeline.points,
+                rawMs,
+            )
+        }
+
+        private fun announceInspection(timeMs: Long) {
+            val snapshot = ChartScrubMath.buildComparisonSnapshot(focusedSeries, timeMs)
+            val parts = buildList {
+                add(ChartScrubMath.formatSeconds(timeMs))
+                add("A ${ChartScrubMath.formatMetricValue(metric, snapshot.first?.value, snapshot.first?.estimated == true)}")
+                add("B ${ChartScrubMath.formatMetricValue(metric, snapshot.second?.value, snapshot.second?.estimated == true)}")
+                snapshot.delta?.let { add("Δ ${ChartScrubMath.formatDelta(metric, it)}") }
+            }
+            announceForAccessibility(parts.joinToString(", "))
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            if (handlingTouchClick) return true
+            if (!comparisonData.hasAlignedSamples) return false
+            if (inspectedTimeMs == null) {
+                val anchor = comparisonData.firstTimeline.points.lastOrNull()?.elapsedMs
+                    ?: comparisonData.secondTimeline.points.lastOrNull()?.elapsedMs
+                applyInspectTime(anchor, announce = true)
+            } else {
+                applyInspectTime(null)
+            }
+            return true
+        }
+
+        private fun notifyTouchClick() {
+            handlingTouchClick = true
+            try { performClick() } finally { handlingTouchClick = false }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!comparisonData.hasAlignedSamples) return false
+            val box = if (!drawnBounds.isEmpty) drawnBounds else bounds()
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    scrubbing = false
+                    verticalScroll = false
+                    hitTooltipOnDown = inspectedTimeMs != null &&
+                        !scrubOverlay.lastTooltipRect.isEmpty && scrubOverlay.lastTooltipRect.contains(event.x, event.y)
+                    hitPlotOnDown = !box.isEmpty && box.contains(event.x, event.y)
+                    return hitTooltipOnDown || hitPlotOnDown || inspectedTimeMs != null
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (verticalScroll) return false
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (!scrubbing && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                        if ((hitPlotOnDown || hitTooltipOnDown) && abs(dx) >= abs(dy) * 0.8f) {
+                            scrubbing = true
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            applyInspectTime(snapFromX(event.x))
+                            return true
+                        } else {
+                            verticalScroll = true
+                            parent?.requestDisallowInterceptTouchEvent(false)
+                            return false
+                        }
+                    }
+                    if (scrubbing) {
+                        applyInspectTime(snapFromX(event.x))
+                        return true
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (scrubbing) {
+                        scrubbing = false
+                        applyInspectTime(snapFromX(event.x), announce = true)
+                        return true
+                    }
+                    if (verticalScroll) {
+                        verticalScroll = false
+                        return false
+                    }
+                    if (hitTooltipOnDown && !scrubOverlay.lastTooltipRect.isEmpty &&
+                        scrubOverlay.lastTooltipRect.contains(event.x, event.y)) {
+                        applyInspectTime(null)
+                        notifyTouchClick()
+                        return true
+                    }
+                    if (!box.isEmpty && box.contains(event.x, event.y)) {
+                        applyInspectTime(snapFromX(event.x), announce = true)
+                        notifyTouchClick()
+                        return true
+                    }
+                    if (inspectedTimeMs != null) {
+                        applyInspectTime(null)
+                        notifyTouchClick()
+                        return true
+                    }
+                    return false
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    scrubbing = false
+                    verticalScroll = false
+                    return false
+                }
+            }
+            return super.onTouchEvent(event)
+        }
 
         override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(info)
@@ -151,10 +303,33 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
         fun bounds() = productRenderer?.bounds(width, height, projection, metric, true) ?: RectF(leftGutter(), line * 1.5f + dp(8f), width - dp(8f), height - line * 1.5f - dp(8f))
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            productRenderer?.let { it.draw(canvas, width, height, projection, metric, metric, true); return }
+            val firstColor = visual?.metric(metric) ?: context.getColor(R.color.chart_pressure)
+            val secondColor = visual?.comparisonReferenceInk ?: context.getColor(R.color.chart_label)
+            productRenderer?.let {
+                drawnBounds.set(it.draw(canvas, width, height, projection, metric, metric, true, inspectedTimeMs))
+                val time = inspectedTimeMs
+                if (time != null) {
+                    val snapshot = ChartScrubMath.buildComparisonSnapshot(focusedSeries, time)
+                    scrubOverlay.drawComparison(
+                        canvas = canvas,
+                        plotBounds = drawnBounds,
+                        projection = projection,
+                        series = focusedSeries,
+                        metric = metric,
+                        snapshot = snapshot,
+                        firstColor = firstColor,
+                        secondColor = secondColor,
+                        drawLine = false,
+                    )
+                } else {
+                    scrubOverlay.clearBounds()
+                }
+                return
+            }
             val series = focusedSeries ?: return
             val box = bounds()
-            if (box.height() < dp(96f) || box.width() < dp(96f)) return
+            drawnBounds.set(box)
+            if (box.height() < dp(96f) || box.width() < dp(96f)) { scrubOverlay.clearBounds(); return }
             val fm = labels.fontMetrics
             labels.textAlign = Paint.Align.LEFT
             canvas.drawText(metric.unit, dp(5f), dp(4f) - fm.ascent, labels)
@@ -199,6 +374,23 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
             }
             drawSegments(series.current, false); drawSegments(series.reference, true)
             canvas.restore()
+            val time = inspectedTimeMs
+            if (time != null) {
+                val snapshot = ChartScrubMath.buildComparisonSnapshot(series, time)
+                scrubOverlay.drawComparison(
+                    canvas = canvas,
+                    plotBounds = box,
+                    projection = projection,
+                    series = series,
+                    metric = metric,
+                    snapshot = snapshot,
+                    firstColor = firstColor,
+                    secondColor = secondColor,
+                    drawLine = true,
+                )
+            } else {
+                scrubOverlay.clearBounds()
+            }
         }
     }
     private fun dp(value: Float) = value * resources.displayMetrics.density

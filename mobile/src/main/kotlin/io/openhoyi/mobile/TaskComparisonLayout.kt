@@ -24,7 +24,18 @@ internal class TaskComparisonLayout(activity: ThemedActivity, visual: Extraction
     val details = style.column("product/comparison/details")
     private val message = style.text("", TaskProductVisualStyle.auxiliary, "comparison-chart-message", secondary = true)
     private val charts = style.column("comparison-charts")
-    private val sections = comparisonMetrics.map { ComparisonChartSection(activity, visual, it) }
+    private var sharedInspectedTimeMs: Long? = null
+    private val sections = comparisonMetrics.map { metric ->
+        ComparisonChartSection(activity, visual, metric) { nextTime ->
+            updateSharedInspectTime(nextTime)
+        }
+    }
+
+    private fun updateSharedInspectTime(nextTime: Long?) {
+        if (sharedInspectedTimeMs == nextTime) return
+        sharedInspectedTimeMs = nextTime
+        sections.forEach { it.setInspectedTime(nextTime) }
+    }
 
     init {
         tag = "comparison-scroll"
@@ -41,6 +52,7 @@ internal class TaskComparisonLayout(activity: ThemedActivity, visual: Extraction
         if (message.text.toString() != status) message.text = status
         message.visibility = if (status.isEmpty()) GONE else VISIBLE
         charts.visibility = if (data.hasAlignedSamples) VISIBLE else GONE
+        sharedInspectedTimeMs = null
         sections.forEach { it.show(data) }
     }
 }
@@ -49,6 +61,7 @@ private class ComparisonChartSection(
     private val activity: ThemedActivity,
     visual: ExtractionHistoryVisualStyle,
     private val metric: ChartMetric,
+    onInspectTimeChange: (Long?) -> Unit,
 ) : LinearLayout(activity) {
     private val style = visual.palette
     private val firstInk = visual.metric(metric)
@@ -65,6 +78,7 @@ private class ComparisonChartSection(
     private val chart = TwoCupChartView(activity, visual).apply {
         this.metric = this@ComparisonChartSection.metric
         tag = "comparison-chart-${metric.name}"
+        this.onInspectTimeChange = onInspectTimeChange
     }
     private val notice = style.text("", TaskProductVisualStyle.auxiliary, "comparison-chart-notice-${metric.name}", secondary = true)
     private var renderedData: TwoCupComparisonData? = null
@@ -85,6 +99,10 @@ private class ComparisonChartSection(
         style.add(this, header)
         addView(chart, LayoutParams(-1, chart.minimumChartHeight(plotMinimumDp = 160f)).apply { topMargin = style.dp(4) })
         style.add(this, notice, 4)
+    }
+
+    fun setInspectedTime(timeMs: Long?) {
+        chart.inspectedTimeMs = timeMs
     }
 
     fun show(data: TwoCupComparisonData) {
