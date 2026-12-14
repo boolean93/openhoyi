@@ -36,7 +36,7 @@
     <string name="scale_owner_required">Grant Bluetooth permission and turn Bluetooth on in connection management first</string>
     <string name="scale_owner_failed">The Bluetooth session has not started. Open connection management.</string>
     <string name="scale_connection_manager">Manage connection</string>
-    <string name="scale_offline_evidence">Felicita and DiFluid support protocol-based target weight, pending hardware acceptance. Other experimental protocols do not. Saved read-only Felicita selections stay read-only; reselect to enable tare and target weight. These protocols do not enable automatic tare or bean capture.</string>
+    <string name="scale_offline_evidence">Felicita and DiFluid support protocol-based target weight, pending hardware acceptance. Other experimental protocols do not. Saved read-only Felicita selections stay read-only; reselect to enable tare and target weight. Tare-capable protocols support post-start automatic tare; none of these protocols enable bean capture.</string>
     <string name="scale_documented_live">Documented protocol, pending hardware acceptance; no weight-target control or bean capture</string>
     <string name="scale_capability_documented">Documented protocol, pending hardware acceptance</string>
     <!-- zh/en copy only by owner decision; other locales use English fallback until translated. -->

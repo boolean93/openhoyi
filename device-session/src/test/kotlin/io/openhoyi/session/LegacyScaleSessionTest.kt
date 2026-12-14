@@ -185,7 +185,7 @@ class LegacyScaleSessionTest {
         f.session.tare({true}) {result=it}
         assertEquals("54",ByteFrame(f.writes().single().bytes).hex())
         assertNull(result);f.complete();assertTrue(result is OperationResult.Success)
-        assertFalse(f.seen.last().eligibleForControl);assertFalse(f.seen.last().capabilities.automaticTare)
+        assertFalse(f.seen.last().eligibleForControl);assertTrue(f.seen.last().capabilities.automaticTare)
     }
     @Test fun duplicateWritableUuidWithOneNonWritableInstanceFailsBeforeSelection() {
         val f=Fixture(FelicitaScaleProtocolAdapter)
@@ -217,7 +217,7 @@ class LegacyScaleSessionTest {
             assertEquals(12345,f.seen.last().hundredthsGram)
             assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.seen.last().evidence)
             assertFalse(f.seen.last().eligibleForControl)
-            assertFalse(f.seen.last().capabilities.automaticTare)
+            assertEquals(adapter == AcaiaLegacyScaleProtocolAdapter, f.seen.last().capabilities.automaticTare)
         }
         assertEquals(KnownGatt.coffeeWrite.characteristic,AcaiaPearlScaleProtocolAdapter.writeEndpoint.characteristic)
         assertNotEquals(KnownGatt.coffeeWrite.service,AcaiaPearlScaleProtocolAdapter.writeEndpoint.service)
@@ -312,7 +312,7 @@ class LegacyScaleSessionTest {
         assertEquals(DeviceState.READY,f.session.state)
         assertEquals(1800,f.seen.last().hundredthsGram)
         assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.seen.last().evidence)
-        assertFalse(f.seen.last().eligibleForControl);assertFalse(f.seen.last().capabilities.automaticTare)
+        assertFalse(f.seen.last().eligibleForControl);assertTrue(f.seen.last().capabilities.automaticTare)
         assertEquals(BookooCodec.initializationCommands().map {it.frame.hex()},f.writes().map {ByteFrame(it.bytes).hex()})
     }
     @Test fun newProfilesCannotExpandWritesOrControlToOtherGattOrFrames() {
@@ -320,7 +320,7 @@ class LegacyScaleSessionTest {
             AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter,DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter)
         for(adapter in adapters) {
             assertFalse(adapter.transportVerified);assertTrue(adapter.documentedTransport)
-            assertFalse(adapter.capabilities.validatedWeightControl);assertFalse(adapter.capabilities.automaticTare)
+            assertFalse(adapter.capabilities.validatedWeightControl);assertEquals(adapter.capabilities.tare,adapter.capabilities.automaticTare)
             assertEquals(adapter in listOf(FelicitaScaleProtocolAdapter,DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter),
                 adapter.capabilities.protocolSupportedWeightControl)
             val endpoint=requireNotNull(adapter.writeEndpoint)

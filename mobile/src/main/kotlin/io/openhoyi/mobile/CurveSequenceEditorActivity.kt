@@ -33,8 +33,12 @@ class CurveSequenceEditorActivity : ThemedActivity() {
     companion object {
         const val SEQUENCE_ID = "sequenceId"
         internal const val USE_AFTER_SAVE = "io.openhoyi.mobile.use_after_save"
+        internal const val AI_DRAFT = "io.openhoyi.mobile.ai_sequence_draft"
     }
 
+    private var aiDraftToken: String? = null
+    private var aiPrefilled = false
+    private var aiInitialTitle: String? = null
     private lateinit var style: TaskProductVisualStyle
     private lateinit var editorColors: CurveEditorColors
     private var editingExistingUserId: String? = null
@@ -86,10 +90,34 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         }
 
         val sourceId = intent.getStringExtra(SEQUENCE_ID)
+        aiDraftToken = intent.getStringExtra(AI_DRAFT)
+        val aiDraft = if (savedInstanceState == null && aiDraftToken != null) {
+            AiActionEditorDrafts.getSequence(aiDraftToken)?.takeIf { it.available() }
+        } else null
+        if (savedInstanceState == null && aiDraftToken != null && aiDraft == null) {
+            AiActionEditorDrafts.removeSequence(aiDraftToken)
+            Toast.makeText(this, R.string.ai_action_draft_expired, Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        aiPrefilled = savedInstanceState?.getBoolean("aiPrefilled") ?: (aiDraft != null)
         if (savedInstanceState != null) {
             restoreDraftState(savedInstanceState, store)
+        } else if (aiDraft != null) {
+            val proposal = aiDraft.proposal
+            sequenceId = proposal.after.id
+            if (proposal.operation == "replace" && proposal.before != null) {
+                editingExistingUserId = proposal.before.id
+                expectedOriginal = proposal.before
+            }
+            aiInitialTitle = proposal.after.name
+            loadDocumentFields(proposal.after)
         } else {
             initializeFromSource(sourceId, app, store)
+        }
+        if (aiPrefilled) {
+            style.add(body, style.text(getString(R.string.ai_prefill_notice),
+                TaskProductVisualStyle.auxiliary, "product/sequence-editor/ai-prefill", true))
         }
 
         val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
@@ -101,7 +129,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
 
         titleInput = EditText(this).apply {
             tag = "product/sequence-editor/name"
-            setText(savedInstanceState?.getString("rawTitle") ?: initialTitle(sourceId, app))
+            setText(savedInstanceState?.getString("rawTitle") ?: aiInitialTitle ?: initialTitle(sourceId, app))
             hint = getString(R.string.profiles_name)
             background = null
             backgroundTintList = null
@@ -1118,6 +1146,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             doc
         }
         saved.onSuccess {
+            AiActionEditorDrafts.removeSequence(aiDraftToken)
             setResult(
                 Activity.RESULT_OK,
                 Intent()
@@ -1167,6 +1196,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean("aiPrefilled", aiPrefilled)
         outState.putBoolean("confirmDiscard", discardDialog?.isShowing == true)
         outState.putString("initialDraftSnapshot", initialDraftSnapshot)
         outState.putString("editingExistingUserId", editingExistingUserId)
@@ -1187,6 +1217,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing) AiActionEditorDrafts.removeSequence(aiDraftToken)
         discardDialog?.dismiss()
         super.onDestroy()
     }

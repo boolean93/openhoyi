@@ -17,6 +17,8 @@ internal class ExtractionScaleReadout {
     data class CompletionWeight(val hundredthsGram: Int, val source: Source)
     data class Owner(val hub:Any,val controller:Any,val shotSerial:Long,val scaleEpoch:Long,val address:String)
     data class Proof(val shotSerial:Long,val baselineHundredthsGram:Int,val confirmedAtMs:Long)
+    data class PassiveOwner(val hub:Any,val shotId:String,val scaleEpoch:Long,val address:String)
+    data class PassiveProof(val shotId:String,val baselineHundredthsGram:Int,val confirmedAtMs:Long,val generation:Int = 1)
     enum class Reason { NO_SCALE, DISCONNECTED, UNAVAILABLE, STALE, END_UNAVAILABLE, UNKNOWN }
     data class Value(val hundredthsGram: Int?, val reason: Reason? = null,
         val targetHundredthsGram: Int? = null, val ended: Boolean = false, val source: Source = Source.RAW_SCALE) {
@@ -34,16 +36,26 @@ internal class ExtractionScaleReadout {
     private var endCandidate: Value? = null
     private var brewingObserved = false
     private var owner:Owner? = null
+    private var passiveOwner:PassiveOwner? = null
     private var proof:Proof? = null
+    private var passiveProof:PassiveProof? = null
     private var proofRevoked = false
     private var lastFrameAt: Long? = null
 
-    fun begin(id: String, targetHundredthsGram: Int?, appOwner:Owner? = null, openingWeight: OpeningWeight? = null) {
+    fun begin(
+        id: String,
+        targetHundredthsGram: Int?,
+        appOwner: Owner? = null,
+        openingWeight: OpeningWeight? = null,
+        passiveOwner: PassiveOwner? = null,
+    ) {
         opening = openingWeight
         endDelta = null
         trace = id; target = targetHundredthsGram?.takeIf { it > 0 }
         terminal = null; endRawHundredthsGram = null; endCandidate = null; brewingObserved = false
-        owner = appOwner?.takeIf { target != null }; proof = null; proofRevoked = false
+        owner = appOwner?.takeIf { target != null }
+        this.passiveOwner = if (owner == null) passiveOwner?.takeIf { it.shotId == id } else null
+        proof = null; passiveProof = null; proofRevoked = false
         lastFrameAt = null
     }
     /** Clears an active target display when right-lever auto-stop is disarmed mid-shot. */
@@ -72,6 +84,34 @@ internal class ExtractionScaleReadout {
         }
         proof = confirmed
     }
+    /** Passive lever auto-tare proof for this cup only; supports cup-placement re-tare generation updates. */
+    fun observePassiveProof(current: PassiveOwner?, confirmed: PassiveProof?, reTaring: Boolean = false) {
+        if (terminal != null || proofRevoked) return
+        val bound = passiveOwner ?: return
+        val matches = current != null && current.hub === bound.hub && current.shotId == bound.shotId &&
+            current.scaleEpoch == bound.scaleEpoch && current.address.equals(bound.address, ignoreCase = true)
+        if (!matches) {
+            proof = null; passiveProof = null; proofRevoked = true; return
+        }
+        if (confirmed == null) {
+            if (reTaring) {
+                // Temporarily hide prior proof while cup-placement settle/re-tare is in progress.
+                proof = null
+                return
+            }
+            if (passiveProof != null) { proof = null; passiveProof = null; proofRevoked = true }
+            return
+        }
+        val previous = passiveProof
+        val validGeneration = confirmed.generation > 0 &&
+            (previous == null || previous == confirmed || confirmed.generation > previous.generation)
+        if (confirmed.shotId != bound.shotId || confirmed.confirmedAtMs < 0 ||
+            confirmed.baselineHundredthsGram !in -50..50 || !validGeneration) {
+            proof = null; passiveProof = null; proofRevoked = true; return
+        }
+        passiveProof = confirmed
+        proof = Proof(0L, confirmed.baselineHundredthsGram, confirmed.confirmedAtMs)
+    }
     private fun reading(sample:ScaleObservation?, state:DeviceState, now:Long):Value {
         val raw = live(sample,state,now)
         val baseline = proof?.takeUnless { proofRevoked } ?: return raw
@@ -93,7 +133,7 @@ internal class ExtractionScaleReadout {
         val raw = sample?.hundredthsGram?.takeIf { endCandidate?.hundredthsGram != null }
         endRawHundredthsGram = raw
         val start = opening
-        if (raw != null && start != null && start.origin == origin) {
+        if (raw != null && start != null && start.origin == origin && endCandidate?.source != Source.BEVERAGE) {
             endDelta = (raw - start.hundredthsGram).takeIf { it >= 0 }
         }
     }

@@ -114,7 +114,7 @@
     <string name="ai_image_preview_description">图片预览</string>
     <string name="ai_model_request_budget">本次回复已达到 50 次模型请求上限，已停止。未自动重试。</string>
     <string name="ai_search_budget">本次回复已达到 4 次联网搜索上限，未继续搜索。</string>
-    <string name="ai_tool_call_budget">本次回复已达到 12 次工具调用上限，已停止。未自动重试。</string>
+    <string name="ai_tool_call_budget">本次回复已达到 16 次工具调用上限，已停止。未自动重试。</string>
     <string name="ai_tool_result_budget">工具返回的内容超过安全长度限制，已停止。请缩小查询范围。</string>
     <string name="ai_agent_iteration_budget">本次回复的内部处理步骤过多，已停止以避免循环。未自动重试。</string>
     <string name="ai_reply_timeout">本次回复处理超过 120 秒，已停止。未自动重试。</string>
@@ -123,4 +123,7 @@
     <string name="ai_response_wire_limit">流式传输超过本机 16 MiB 接收保护上限，已停止，未自动续发。</string>
     <string name="ai_stream_incomplete">未完成 · 仅供查看，未加入对话历史</string>
     <string name="ai_stream_preview_truncated">预览仅显示已接收正文的前段</string>
+    <string name="ai_action_draft_expired">草稿不可用或原始数据已变化，请返回聊天重新生成。未自动保存任何数据。</string>
+    <string name="ai_prefill_notice">已按 HOYI.AI 建议预填，请核对后手动保存。</string>
+    <string name="ai_quick_entry">问 AI</string>
 </resources>

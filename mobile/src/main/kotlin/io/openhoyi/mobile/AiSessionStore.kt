@@ -34,7 +34,8 @@ internal object AiSessionCodec {
     const val MAX_BYTES = 32 * 1024 * 1024
     // Replace (rather than double-count) the active working protocol; inactive model slots stay included.
     const val TURN_RESERVE_BYTES = AiProtocolHistory.MAX_BYTES + AiChatPolicy.OUTPUT_CHARS * 6 +
-        AiContextPolicy.SUMMARY_CHARS * 6 + (AiCurveCard.MAX_CARDS_PER_TURN + 1) * AiCurveCard.MAX_ENCODED_BYTES + 65536
+        AiContextPolicy.SUMMARY_CHARS * 6 + (AiCurveCard.MAX_CARDS_PER_TURN + 1) * AiCurveCard.MAX_ENCODED_BYTES +
+        AiActionCard.MAX_CARDS_PER_TURN * AiActionCard.MAX_ENCODED_BYTES + 65536
     fun hasTurnHeadroomBytes(currentBytes: Int, currentProtocolBytes: Int = 0): Boolean =
         currentBytes in 0..MAX_BYTES && currentProtocolBytes in 0..minOf(currentBytes, AiProtocolHistory.MAX_BYTES) &&
             currentBytes.toLong() - currentProtocolBytes + TURN_RESERVE_BYTES <= MAX_BYTES
@@ -50,9 +51,12 @@ internal object AiSessionCodec {
         return raw
     }
     private fun encodeObject(s: AiSession): JsonObject = buildJsonObject {
+            val hasActionCards = s.lines.any { it.actionCards.isNotEmpty() } ||
+                s.inactive.any { slot -> slot.lines.any { it.actionCards.isNotEmpty() } }
             val hasCompletion = s.lines.any { it.completionShotId != null } ||
                 s.inactive.any { slot -> slot.lines.any { it.completionShotId != null } }
             put("schema", when {
+                hasActionCards -> 9
                 s.unfinished != null || s.otherDraft != null -> 8
                 hasCompletion -> 7
                 else -> 6
@@ -85,6 +89,9 @@ internal object AiSessionCodec {
                         put("text", line.text)
                         put("attachments", AiAttachmentConversation.encode(line.attachments))
                         put("curveCards", JsonArray(line.curveCards.map { card -> Json.parseToJsonElement(card.encode().toString()) }))
+                        if (line.actionCards.isNotEmpty()) {
+                            put("actionCards", JsonArray(line.actionCards.map { card -> Json.parseToJsonElement(card.encode().toString()) }))
+                        }
                         line.completionShotId?.let { put("completionShotId", it) }
                     })
                 }
@@ -112,15 +119,17 @@ internal object AiSessionCodec {
     }
     private fun decodeObject(o: JsonObject, allowInactive: Boolean): AiSession {
         val schema = o.getValue("schema").jsonPrimitive.int
-        require(schema in 1..8)
+        require(schema in 1..9)
         val expected = buildSet {
             addAll(setOf("schema", "epoch", "draft", "lines", "protocol", "usage"))
             if (schema >= 2) add("context")
             if (schema >= 3) add("draftAttachments")
             if (schema >= 4) addAll(setOf("model", "inactive", "ocr"))
             if (schema >= 6) add("hoyiScreenshotSourceId")
-            if (schema >= 8) {
+            if (schema == 8) {
                 require("unfinished" in o || "otherDraft" in o)
+            }
+            if (schema >= 8) {
                 if ("unfinished" in o) add("unfinished")
                 if ("otherDraft" in o) add("otherDraft")
             }
@@ -140,18 +149,27 @@ internal object AiSessionCodec {
             val fields = setOf("user", "text") + (if (schema >= 3) setOf("attachments") else emptySet()) +
                 (if (schema >= 5) setOf("curveCards") else emptySet())
             val completionShotId = if (schema >= 7 && "completionShotId" in line) string(line, "completionShotId") else null
-            val expectedFields = if (completionShotId != null) fields + "completionShotId" else fields
+            val hasLineActions = schema >= 9 && "actionCards" in line
+            val expectedFields = fields +
+                (if (completionShotId != null) setOf("completionShotId") else emptySet()) +
+                (if (hasLineActions) setOf("actionCards") else emptySet())
             require(line.keys == expectedFields)
             val user = (line["user"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: error("Invalid session")
             val cards = if (schema >= 5) line.getValue("curveCards").jsonArray.let { values ->
                 require(values.size <= AiCurveCard.MAX_CARDS_PER_TURN + 1)
                 values.map { AiCurveCard.decode(org.json.JSONObject(it.toString())) }
             } else emptyList()
-            require(!user || cards.isEmpty())
+            val actionCards = if (hasLineActions) line.getValue("actionCards").jsonArray.let { values ->
+                require(values.size in 1..AiActionCard.MAX_CARDS_PER_TURN)
+                values.map { AiActionCard.decode(org.json.JSONObject(it.toString())) }.also { decoded ->
+                    require(decoded.map { it.domain }.distinct().size == decoded.size)
+                }
+            } else emptyList()
+            require(!user || (cards.isEmpty() && actionCards.isEmpty()))
             require(cards.count { it.kind != AiCurveCard.Kind.RECOMMENDATION } <= 1)
             val references = cards.filter { it.kind == AiCurveCard.Kind.RECOMMENDATION }
             require(references.size <= AiCurveCard.MAX_CARDS_PER_TURN && references.map { it.id }.distinct().size == references.size)
-            AiChatLine(user, string(line, "text"), AiAttachmentConversation.decode(line["attachments"]).also { require(user || it.isEmpty()) }, cards, completionShotId)
+            AiChatLine(user, string(line, "text"), AiAttachmentConversation.decode(line["attachments"]).also { require(user || it.isEmpty()) }, cards, completionShotId, actionCards)
         }
         require(lines.size % 2 == 0 && lines.size <= 20000)
         require(lines.withIndex().all { (i, l) -> l.user == (i % 2 == 0) && l.text.isNotBlank() && l.text.length <= if (l.user) AiChatPolicy.INPUT_CHARS else AiChatPolicy.OUTPUT_CHARS })

@@ -200,15 +200,19 @@ internal class BrewJournal(private val storage: Storage,
 
         internal fun readOnlyObservations(value: String,
             evidence: Map<ShotTimingSidecar.Identity, ShotTimingSidecar.Evidence>?,
-        ): List<Observation> = decode(value).values
+        ): List<Observation> = readOnlyEntries(value, evidence).map { it.observation }
+
+        internal fun readOnlyEntries(value: String,
+            evidence: Map<ShotTimingSidecar.Identity, ShotTimingSidecar.Evidence>? = emptyMap(),
+        ): List<Entry> = decode(value).values
             .mapNotNull { entry ->
-                if (evidence == null) entry.observation // Unreadable sidecar does not prove uninterrupted timing.
+                if (evidence == null) entry // Unreadable sidecar does not prove uninterrupted timing.
                 else {
                     val overlaid = entry.copy(observation = overlayTiming(entry.observation, evidence))
-                    overlaid.observation.takeUnless { overlaid.isUnannotatedRinse() }
+                    overlaid.takeUnless { it.isUnannotatedRinse() }
                 }
             }
-            .sortedWith(compareByDescending<Observation> { it.startedAtMs }.thenBy { it.id })
+            .sortedWith(compareByDescending<Entry> { it.observation.startedAtMs }.thenBy { it.observation.id })
 
     private fun Entry.isUnannotatedRinse(): Boolean = notes == Notes() && with(observation) {
         isShortManualRinse(curveId, status == "ENDED", observedMachineElapsedSeconds, machineTimingInterrupted)
