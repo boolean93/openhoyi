@@ -18,7 +18,7 @@ internal class ExtractionScaleReadout {
     data class Owner(val hub:Any,val controller:Any,val shotSerial:Long,val scaleEpoch:Long,val address:String)
     data class Proof(val shotSerial:Long,val baselineHundredthsGram:Int,val confirmedAtMs:Long)
     data class PassiveOwner(val hub:Any,val shotId:String,val scaleEpoch:Long,val address:String)
-    data class PassiveProof(val shotId:String,val baselineHundredthsGram:Int,val confirmedAtMs:Long)
+    data class PassiveProof(val shotId:String,val baselineHundredthsGram:Int,val confirmedAtMs:Long,val generation:Int = 1)
     enum class Reason { NO_SCALE, DISCONNECTED, UNAVAILABLE, STALE, END_UNAVAILABLE, UNKNOWN }
     data class Value(val hundredthsGram: Int?, val reason: Reason? = null,
         val targetHundredthsGram: Int? = null, val ended: Boolean = false, val source: Source = Source.RAW_SCALE) {
@@ -84,8 +84,8 @@ internal class ExtractionScaleReadout {
         }
         proof = confirmed
     }
-    /** Passive lever auto-tare proof for this cup only; mismatch permanently revokes net display. */
-    fun observePassiveProof(current: PassiveOwner?, confirmed: PassiveProof?) {
+    /** Passive lever auto-tare proof for this cup only; supports cup-placement re-tare generation updates. */
+    fun observePassiveProof(current: PassiveOwner?, confirmed: PassiveProof?, reTaring: Boolean = false) {
         if (terminal != null || proofRevoked) return
         val bound = passiveOwner ?: return
         val matches = current != null && current.hub === bound.hub && current.shotId == bound.shotId &&
@@ -94,12 +94,19 @@ internal class ExtractionScaleReadout {
             proof = null; passiveProof = null; proofRevoked = true; return
         }
         if (confirmed == null) {
+            if (reTaring) {
+                // Temporarily hide prior proof while cup-placement settle/re-tare is in progress.
+                proof = null
+                return
+            }
             if (passiveProof != null) { proof = null; passiveProof = null; proofRevoked = true }
             return
         }
+        val previous = passiveProof
+        val validGeneration = confirmed.generation > 0 &&
+            (previous == null || previous == confirmed || confirmed.generation > previous.generation)
         if (confirmed.shotId != bound.shotId || confirmed.confirmedAtMs < 0 ||
-            confirmed.baselineHundredthsGram !in -50..50 ||
-            (passiveProof != null && passiveProof != confirmed)) {
+            confirmed.baselineHundredthsGram !in -50..50 || !validGeneration) {
             proof = null; passiveProof = null; proofRevoked = true; return
         }
         passiveProof = confirmed

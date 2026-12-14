@@ -275,4 +275,84 @@ class RightLeverAutoControllerTest {
             controller.evaluate(9100L, true, true, scaleCanTare = false, WeightReading(2710, 9050L)),
         )
     }
+
+    @Test
+    fun cupPlacementRebasePreventsFalseStopOnCupWeightAndStopsAtTrueTarget() {
+        val controller = RightLeverAutoController()
+        val exp = requireNotNull(
+            RightLeverAutoController.SnapshotExpectation.fromStoredFrameHex(pressureFixedHex, 2800, 100)
+        )
+        controller.begin("shot-12", 1000L, exp)
+        controller.onExternalTareDispatched(1000L)
+        controller.onTareResult(true, 1150L)
+        controller.evaluate(1300L, true, true, scaleCanTare = false, WeightReading(0, 1280L))
+        assertEquals(0, controller.baselineHundredthsGram)
+
+        // At t=5.5s (past 2.5s fallback delay!), user places 150g cup onto empty scale
+        controller.onCupPlacementRebaseStart(5500L)
+        assertNull(controller.baselineHundredthsGram)
+        // Must NOT immediately lock 150g fallback or stop while settling
+        assertEquals(
+            RightLeverAutoController.Action.NONE,
+            controller.evaluate(5650L, true, true, scaleCanTare = false, WeightReading(15000, 5620L)),
+        )
+        assertNull(controller.baselineHundredthsGram)
+
+        // Cup settles -> re-tare dispatched and succeeds -> zero baseline locked at 6.1s
+        controller.onExternalTareDispatched(5850L, allowRetare = true)
+        controller.onTareResult(true, 6000L)
+        assertEquals(
+            RightLeverAutoController.Action.NONE,
+            controller.evaluate(6150L, true, true, scaleCanTare = false, WeightReading(10, 6120L)),
+        )
+        assertEquals(10, controller.baselineHundredthsGram)
+        assertTrue(controller.tareConfirmed)
+
+        // At 8s: stops accurately when true net liquid + compensation reaches 28g
+        controller.observeMachineFrame(frame(elapsedSeconds = 8), 9000L)
+        assertEquals(
+            RightLeverAutoController.Action.NONE,
+            controller.evaluate(9050L, true, true, scaleCanTare = false, WeightReading(2000, 9020L)),
+        )
+        assertEquals(
+            RightLeverAutoController.Action.STOP_TARGET_WEIGHT,
+            controller.evaluate(9500L, true, true, scaleCanTare = false, WeightReading(2710, 9480L)),
+        )
+    }
+
+    @Test
+    fun cupPlacementCancelRestoresBaselineAndLateZeroAfterRetareStillRebases() {
+        // 1. Cancel restores prior baseline without waiting for fallback
+        val cancelled = RightLeverAutoController()
+        val exp = requireNotNull(
+            RightLeverAutoController.SnapshotExpectation.fromStoredFrameHex(pressureFixedHex, 2800, 0)
+        )
+        cancelled.begin("shot-13", 1000L, exp)
+        cancelled.onExternalTareDispatched(1000L)
+        cancelled.onTareResult(true, 1150L)
+        cancelled.evaluate(1300L, true, true, scaleCanTare = false, WeightReading(10, 1280L))
+        assertEquals(10, cancelled.baselineHundredthsGram)
+        cancelled.onCupPlacementRebaseStart(2500L)
+        assertNull(cancelled.baselineHundredthsGram)
+        cancelled.onCupPlacementRebaseCancelled()
+        assertEquals(10, cancelled.baselineHundredthsGram)
+        assertTrue(cancelled.tareConfirmed)
+
+        // 2. Late zero arriving 2.7s after cup re-tare (7.6s into shot) still rebases off 150g fallback
+        val lateRebase = RightLeverAutoController()
+        lateRebase.begin("shot-14", 1000L, exp)
+        lateRebase.onExternalTareDispatched(1000L)
+        lateRebase.onTareResult(true, 1150L)
+        lateRebase.evaluate(1300L, true, true, scaleCanTare = false, WeightReading(0, 1280L))
+        lateRebase.onCupPlacementRebaseStart(5500L)
+        lateRebase.onExternalTareDispatched(5900L, allowRetare = true)
+        lateRebase.onTareResult(true, 6050L)
+        // Fallback locks cup mass (150g) at 5900 + 2500 = 8400ms
+        lateRebase.evaluate(8400L, true, true, scaleCanTare = false, WeightReading(15000, 8380L))
+        assertEquals(15000, lateRebase.baselineHundredthsGram)
+        // Scale zero arrives 200ms later (8600ms, within 5s of re-tare at 5900ms) -> rebases to 0g!
+        lateRebase.evaluate(8600L, true, true, scaleCanTare = false, WeightReading(15, 8580L))
+        assertEquals(15, lateRebase.baselineHundredthsGram)
+        assertTrue(lateRebase.tareConfirmed)
+    }
 }

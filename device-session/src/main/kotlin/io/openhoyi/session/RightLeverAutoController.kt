@@ -101,6 +101,14 @@ class RightLeverAutoController(
     private var lastSampleAtMs: Long? = null
     private var machineElapsedSeconds: Int? = null
     private var machineElapsedAtMs: Long? = null
+    private var cupRebaseInProgress: Boolean = false
+    private var cupRebaseStartedAtMs: Long? = null
+    private var lastRetareWindowStartMs: Long? = null
+    private var savedBaselineHundredthsGram: Int? = null
+    private var savedBaselineSetAtMs: Long = 0L
+    private var savedBaselineFromFallback: Boolean = false
+    private var savedTareConfirmed: Boolean = false
+    private var savedTareDispatchSucceeded: Boolean = false
 
     val targetHundredthsGram: Int
         get() = expectation?.takeIf { mismatch == null && !scaleDisarmed }?.targetHundredthsGram ?: 0
@@ -160,11 +168,58 @@ class RightLeverAutoController(
         return null
     }
 
+    /** Suspends target-weight baseline while a post-start cup placement is settling for re-tare. */
+    fun onCupPlacementRebaseStart(atMs: Long) {
+        if (!active) return
+        savedBaselineHundredthsGram = baselineHundredthsGram
+        savedBaselineSetAtMs = baselineSetAtMs
+        savedBaselineFromFallback = baselineFromFallback
+        savedTareConfirmed = tareConfirmed
+        savedTareDispatchSucceeded = tareDispatchSucceeded
+        cupRebaseInProgress = true
+        cupRebaseStartedAtMs = atMs
+        baselineHundredthsGram = null
+        baselineFromFallback = false
+        tareConfirmed = false
+        tareDispatchSucceeded = false
+    }
+
+    /** Restores the suspended baseline if the cup was lifted back off before re-tare dispatched. */
+    fun onCupPlacementRebaseCancelled() {
+        if (!active || !cupRebaseInProgress) return
+        cupRebaseInProgress = false
+        cupRebaseStartedAtMs = null
+        baselineHundredthsGram = savedBaselineHundredthsGram
+        baselineSetAtMs = savedBaselineSetAtMs
+        baselineFromFallback = savedBaselineFromFallback
+        tareConfirmed = savedTareConfirmed
+        tareDispatchSucceeded = savedTareDispatchSucceeded
+        clearSavedBaseline()
+    }
+
     /** Records a tare already dispatched by the shared passive tare coordinator for this same shot. */
-    fun onExternalTareDispatched(requestedAtMs: Long) {
-        if (!active || tareRequested) return
+    fun onExternalTareDispatched(requestedAtMs: Long, allowRetare: Boolean = false) {
+        if (!active || (!allowRetare && tareRequested)) return
         tareRequested = true
+        tareDispatchSucceeded = false
         tareRequestedAtMs = requestedAtMs
+        if (allowRetare) {
+            clearSavedBaseline()
+            cupRebaseInProgress = true
+            cupRebaseStartedAtMs = requestedAtMs
+            lastRetareWindowStartMs = requestedAtMs
+            baselineHundredthsGram = null
+            baselineFromFallback = false
+            tareConfirmed = false
+        }
+    }
+
+    private fun clearSavedBaseline() {
+        savedBaselineHundredthsGram = null
+        savedBaselineSetAtMs = 0L
+        savedBaselineFromFallback = false
+        savedTareConfirmed = false
+        savedTareDispatchSucceeded = false
     }
 
     fun onTareResult(succeeded: Boolean, atMs: Long) {
@@ -212,14 +267,24 @@ class RightLeverAutoController(
                 baselineSetAtMs = fresh.receivedAtMs
                 baselineFromFallback = false
                 tareConfirmed = true
+                cupRebaseInProgress = false
+                cupRebaseStartedAtMs = null
                 lastSampleAtMs = fresh.receivedAtMs
                 return Action.NONE
             }
-            if (elapsedWallMs >= baselineFallbackDelayMs) {
+            val fallbackReady = if (cupRebaseInProgress) {
+                val rebaseAt = cupRebaseStartedAtMs ?: nowMs
+                nowMs - rebaseAt >= baselineFallbackDelayMs
+            } else {
+                elapsedWallMs >= baselineFallbackDelayMs
+            }
+            if (fallbackReady) {
                 baselineHundredthsGram = fresh.hundredthsGram
                 baselineSetAtMs = fresh.receivedAtMs
                 baselineFromFallback = true
                 tareConfirmed = nearZero
+                cupRebaseInProgress = false
+                cupRebaseStartedAtMs = null
                 lastSampleAtMs = fresh.receivedAtMs
                 return Action.NONE
             }
@@ -228,7 +293,9 @@ class RightLeverAutoController(
 
         // If tare settled slightly after the fallback lock, rebase to the zeroed scale once.
         val currentBaseline = baselineHundredthsGram!!
-        if (baselineFromFallback && elapsedWallMs <= lateZeroWindowMs && currentBaseline > 80 && nearZero &&
+        val lateZeroOpen = lastRetareWindowStartMs?.let { nowMs - it <= lateZeroWindowMs }
+            ?: (elapsedWallMs <= lateZeroWindowMs)
+        if (baselineFromFallback && lateZeroOpen && currentBaseline > 80 && nearZero &&
             (!tareRequested || afterTare)
         ) {
             baselineHundredthsGram = fresh.hundredthsGram
@@ -296,6 +363,10 @@ class RightLeverAutoController(
         lastSampleAtMs = null
         machineElapsedSeconds = null
         machineElapsedAtMs = null
+        cupRebaseInProgress = false
+        cupRebaseStartedAtMs = null
+        lastRetareWindowStartMs = null
+        clearSavedBaseline()
     }
 
     companion object {

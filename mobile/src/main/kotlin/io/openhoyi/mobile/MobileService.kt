@@ -519,9 +519,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         extractionScaleReadout.observeProof(scaleReadoutOwner(),proof,controller?.state ?: shotState)
         if (passiveScaleTare.active) {
             val passiveProof = passiveScaleTare.confirmedBaseline?.let {
-                ExtractionScaleReadout.PassiveProof(it.shotId, it.baselineHundredthsGram, it.confirmedAtMs)
+                ExtractionScaleReadout.PassiveProof(it.shotId, it.baselineHundredthsGram, it.confirmedAtMs, it.generation)
             }
-            extractionScaleReadout.observePassiveProof(passiveScaleReadoutOwner(passiveScaleTare.shotId), passiveProof)
+            extractionScaleReadout.observePassiveProof(
+                passiveScaleReadoutOwner(passiveScaleTare.shotId),
+                passiveProof,
+                reTaring = passiveScaleTare.reTaringForCupPlacement,
+            )
         } else {
             extractionScaleReadout.observePassiveProof(null, null)
         }
@@ -1451,23 +1455,41 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (passiveScaleTare.active) {
             val rawReading = snapshot.scaleObservation?.takeIf { it.capabilities.weight }
                 ?.let { WeightReading(it.hundredthsGram, it.receivedAtMs) }
-            if (passiveScaleTare.evaluate(
-                    nowMs = now,
-                    scaleReady = scaleReady,
-                    scaleCanTare = caps.tare && caps.automaticTare,
-                    reading = rawReading,
-                    scaleEpoch = scaleConnectionEpoch,
-                    sampleSerial = scaleObservationSerial,
-                ) == PassiveScaleTareController.Action.TARE
+            val wasCupPending = passiveScaleTare.cupPlacementPending
+            val tareBusy = tareState in setOf(StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO)
+            val action = passiveScaleTare.evaluate(
+                nowMs = now,
+                scaleReady = scaleReady,
+                scaleCanTare = caps.tare && caps.automaticTare,
+                reading = rawReading,
+                scaleEpoch = scaleConnectionEpoch,
+                sampleSerial = scaleObservationSerial,
+                tareBusy = tareBusy,
+            )
+            if (!wasCupPending && passiveScaleTare.cupPlacementPending && rightLeverAuto.active) {
+                rightLeverAuto.onCupPlacementRebaseStart(now)
+            } else if (wasCupPending && !passiveScaleTare.cupPlacementPending &&
+                action != PassiveScaleTareController.Action.CUP_PLACEMENT_RETARE &&
+                !passiveScaleTare.cupPlacementRetareUsed &&
+                !passiveScaleTare.retareFailed &&
+                !passiveScaleTare.scaleDisarmed &&
+                rightLeverAuto.active
             ) {
+                rightLeverAuto.onCupPlacementRebaseCancelled()
+            }
+            if (action == PassiveScaleTareController.Action.TARE ||
+                action == PassiveScaleTareController.Action.CUP_PLACEMENT_RETARE
+            ) {
+                val isRetare = action == PassiveScaleTareController.Action.CUP_PLACEMENT_RETARE
                 val expectedShotId = passiveScaleTare.shotId
                 val expectedScaleEpoch = scaleConnectionEpoch
                 val expectedCoffeeGeneration = current.coffeeGeneration
                 val kind = if (rightLeverAutoActive) "right_lever" else "manual"
-                if (rightLeverAuto.active) rightLeverAuto.onExternalTareDispatched(now)
+                val reason = if (isRetare) "cup_placement" else "start"
+                if (rightLeverAuto.active) rightLeverAuto.onExternalTareDispatched(now, allowRetare = isRetare)
                 logs.record(
                     "passive_scale.tare_requested",
-                    mapOf("kind" to kind, "target" to rightLeverAuto.targetHundredthsGram.toString()),
+                    mapOf("kind" to kind, "reason" to reason, "target" to rightLeverAuto.targetHundredthsGram.toString()),
                 )
                 current.tareScale(beforeDispatch = {
                     hub === current && current.coffeeGeneration == expectedCoffeeGeneration &&
@@ -1489,7 +1511,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     }
                     logs.record(
                         "passive_scale.tare_result",
-                        mapOf("kind" to kind, "result" to result.javaClass.simpleName),
+                        mapOf("kind" to kind, "reason" to reason, "result" to result.javaClass.simpleName),
                     )
                     if (succeeded && passiveShot.active && passiveScaleTare.shotId == expectedShotId) {
                         evaluatePassiveScale(at)
