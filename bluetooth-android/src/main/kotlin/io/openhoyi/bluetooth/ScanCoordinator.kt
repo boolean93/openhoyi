@@ -51,6 +51,7 @@ class ScanCoordinator(context:Context,private val disabled:Boolean=false,private
         if(scanner==null){onFinished("Bluetooth unavailable");return}
         val gen=++generation
         val loggedTimemoreScans=mutableSetOf<String>()
+        val loggedScaleScans=mutableSetOf<String>()
         fun finish(error:String?){if(gen!=generation)return;close();onFinished(error)}
         val callback=object:ScanCallback(){
             override fun onScanResult(callbackType:Int,result:ScanResult){handler.post {
@@ -67,6 +68,11 @@ class ScanCoordinator(context:Context,private val disabled:Boolean=false,private
                     ScaleAdvertisementClassifier.timemoreScanDiagnostic(deviceName,localName,serviceUuids,timemoreManufacturerData,protocolId)?.let { summary ->
                         if(loggedTimemoreScans.size<16 && loggedTimemoreScans.add(summary)) {
                             runCatching { diagnostic("scale.scan.timemore=$summary") }
+                        }
+                    }
+                    ScaleAdvertisementClassifier.scaleScanDiagnostic(deviceName,localName,serviceUuids,protocolId)?.let { summary ->
+                        if(loggedScaleScans.size<16 && loggedScaleScans.add(summary)) {
+                            runCatching { diagnostic("scale.scan.candidate=$summary") }
                         }
                     }
                     val role=when{known!=null->DeviceRole.BOOKOO;name.contains("HOYI",true)->DeviceRole.COFFEE;protocolId!=null->DeviceRole.BOOKOO;else->return@post }

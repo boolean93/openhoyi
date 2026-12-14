@@ -1223,8 +1223,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         if (keys != candidateKeys) {
             candidateKeys = keys; candidates.removeAllViews()
             s.candidates.forEach { device ->
-                ScaleCandidateStatus.resource(device.scaleProtocolId)?.let { status ->
-                    HoyiUi.label(host, candidates, getString(status), 14, muted = true)
+                ScaleCapabilityPresentation.candidateSummary(host, device.scaleProtocolId)?.let { summary ->
+                    HoyiUi.label(host, candidates, summary, 14, muted = true)
                 }
                 button(candidates, getString(R.string.home_candidate, device.advertisedName, getString(if (device.candidateRole == DeviceRole.COFFEE) R.string.home_coffee else R.string.home_scale))) { choose(device) }
             }

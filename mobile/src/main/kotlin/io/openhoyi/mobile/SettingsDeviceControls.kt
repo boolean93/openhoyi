@@ -178,6 +178,8 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
     private lateinit var quickFixBar:LinearLayout
     private val disconnectActions=mutableListOf<Button>()
     private val states=mutableMapOf<DeviceRole,TextView>()
+    private var scaleCapabilityHost:LinearLayout?=null
+    private var renderedScaleCapabilityKey=""
     private val statusDotColors = mutableMapOf<DeviceRole, Int>()
     private val linkedActions=mutableMapOf<DeviceRole, MutableList<Button>>()
     private var scaleConnect: Button? = null
@@ -203,6 +205,11 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
             style.add(words,
                 style.text(host.getString(if (role == DeviceRole.COFFEE) R.string.home_coffee else R.string.scale_title), TaskProductVisualStyle.body))
             states[role]=style.text("—",TaskProductVisualStyle.auxiliary, "settings/devices/status/${role.name}", secondary=true).also {style.add(words,it,4)}
+            if (role == DeviceRole.BOOKOO) {
+                scaleCapabilityHost = style.column("settings/devices/scale-capabilities").apply {
+                    visibility = View.GONE
+                }.also { style.add(words, it, 6) }
+            }
             val buttons=LinearLayout(host)
             val actions=SettingsWrappingActions(host, style.dp(6)).also { roleActions[role] = it }
             if(role==DeviceRole.COFFEE)coffeeRetry=HoyiUi.button(host,buttons,host.getString(R.string.coffee_connection_retry)) {
@@ -444,6 +451,27 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
                     if (identity.isEmpty()) description else DeviceStatusText.settingsSummary(description, identity)
                 }
             }
+            if (role == DeviceRole.BOOKOO) {
+                scaleCapabilityHost?.let { hostBox ->
+                    val caps = snapshot?.scaleCapabilities?.takeIf { connected }
+                    val evidence = snapshot?.scaleObservation?.evidence
+                    val capKey = if (caps == null) "" else "${caps}|${evidence}"
+                    if (capKey != renderedScaleCapabilityKey) {
+                        renderedScaleCapabilityKey = capKey
+                        hostBox.removeAllViews()
+                        val tags = caps?.let { ScaleCapabilityPresentation.tagsFor(it, evidence) }.orEmpty()
+                        if (tags.isEmpty()) {
+                            hostBox.visibility = View.GONE
+                        } else {
+                            hostBox.addView(
+                                ScaleCapabilityPresentation.buildChipStrip(host, style, tags, "settings/devices/scale-capability-chips"),
+                                LinearLayout.LayoutParams(-1, -2),
+                            )
+                            hostBox.visibility = View.VISIBLE
+                        }
+                    }
+                }
+            }
         }
         val display = localError ?: if (tablet) when {
             currentScan && snapshot?.scanning == true -> host.getString(R.string.settings_device_nearby_hint)
@@ -491,8 +519,20 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
                 candidate.address.filter(Char::isLetterOrDigit).takeLast(4)) else candidate.address
             if (!tablet || candidate.candidateRole == DeviceRole.COFFEE)
                 style.add(words,style.text(identity,TaskProductVisualStyle.auxiliary,secondary=true),4)
-            ScaleCandidateStatus.resource(candidate.scaleProtocolId)?.let { status ->
-                style.add(words,style.text(host.getString(status),TaskProductVisualStyle.auxiliary,secondary=true),4)
+            if (candidate.candidateRole == DeviceRole.BOOKOO) {
+                val tags = ScaleCapabilityPresentation.tagsForProtocol(candidate.scaleProtocolId)
+                if (tags.isNotEmpty()) {
+                    style.add(
+                        words,
+                        ScaleCapabilityPresentation.buildChipStrip(
+                            host,
+                            style,
+                            tags,
+                            "settings/devices/candidate/${candidate.address}/capabilities",
+                        ),
+                        6,
+                    )
+                }
             }
             val candidateScan = snapshot?.nearbyScanOwner
             val connect=HoyiUi.button(host,LinearLayout(host),host.getString(R.string.home_connect)) {

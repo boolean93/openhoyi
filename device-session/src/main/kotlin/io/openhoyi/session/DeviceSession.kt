@@ -406,13 +406,21 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             step(expected,GattOperation.Discover,10_000){ result ->
                 if(role==DeviceRole.BOOKOO && scaleAdapter is DiFluidProtocolAdapter) {
                     val binding=DiFluidGattBinding.resolve(scaleAdapter,result.characteristics)
-                    if(binding==null){fail("required GATT characteristics missing or ambiguous");return@step}
+                    if(binding==null){
+                        diagnostic("scale.gatt.bind_failed requested=${scaleAdapter.id} chars=${result.characteristics.size}")
+                        fail("required GATT characteristics missing or ambiguous");return@step
+                    }
+                    diagnostic("scale.gatt.bound requested=${scaleAdapter.id} bound=${binding.id} write=${binding.writeEndpoint?.characteristic?.take(8) ?: "none"} notify=${binding.notifyEndpoint?.characteristic?.take(8) ?: "none"}")
                     boundScaleAdapter=binding
                     writeEndpoint=binding.writeEndpoint
                     notifyEndpoint=requireNotNull(binding.notifyEndpoint)
                 } else if(role==DeviceRole.BOOKOO && scaleAdapter is AcaiaScaleProtocolAdapter) {
                     val binding=AcaiaGattBinding.resolve(result.characteristics)
-                    if(binding==null){fail("required GATT characteristics missing or ambiguous");return@step}
+                    if(binding==null){
+                        diagnostic("scale.gatt.bind_failed requested=${scaleAdapter.id} chars=${result.characteristics.size}")
+                        fail("required GATT characteristics missing or ambiguous");return@step
+                    }
+                    diagnostic("scale.gatt.bound requested=${scaleAdapter.id} bound=${binding.id} write=${binding.writeEndpoint.characteristic.take(8)} notify=${binding.notifyEndpoint.characteristic.take(8)}")
                     boundScaleAdapter=binding
                     writeEndpoint=binding.writeEndpoint
                     notifyEndpoint=requireNotNull(binding.notifyEndpoint)

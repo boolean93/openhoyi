@@ -76,6 +76,33 @@ object ScaleAdvertisementClassifier {
         return "proto=${matchedProtocolId ?: "none"} fff0=$hasFff0 mfg=$mfgHex local=${clean(localName)} cached=${clean(deviceName)}"
     }
 
+    private val knownNonTimemoreScaleServices = setOf(
+        KnownGatt.bookooWrite.service,
+        FelicitaReadOnlyScaleProtocolAdapter.notifyEndpoint.service,
+        AcaiaLegacyScaleProtocolAdapter.writeEndpoint.service,
+        AcaiaPearlScaleProtocolAdapter.writeEndpoint.service,
+        DiFluidScaleProtocolAdapter.writeEndpoint.service,
+        DiFluidTiScaleProtocolAdapter.writeEndpoint.service,
+        TimemoreLegacyReadOnlyScaleProtocolAdapter.notifyEndpoint.service,
+    )
+
+    /** Bounded, MAC-free diagnostic summary for non-Timemore scale scan candidates; null for unrelated devices. */
+    fun scaleScanDiagnostic(
+        deviceName:String?,
+        localName:String?,
+        serviceUuids:Collection<String>,
+        matchedProtocolId:String?,
+    ):String? {
+        if(matchedProtocolId?.startsWith("timemore-")==true)return null
+        val matchedServices=serviceUuids.filter { uuid ->
+            knownNonTimemoreScaleServices.any { it.equals(uuid,ignoreCase=true) }
+        }
+        if(matchedProtocolId==null && matchedServices.isEmpty())return null
+        val uuids=serviceUuids.take(4).joinToString(",") { it.lowercase(Locale.ROOT).take(8) }.ifEmpty { "none" }
+        fun clean(raw:String?):String = raw?.replace(Regex("[\\r\\n\\t]+")," ")?.trim()?.take(32)?.ifEmpty { "<blank>" } ?: "<null>"
+        return "proto=${matchedProtocolId ?: "none"} uuids=$uuids local=${clean(localName)} cached=${clean(deviceName)}"
+    }
+
     /** TIMEMORE 2025 single scales advertise FFF0 plus 0xFFFF manufacturer data [broadcastType(1|2), modelCode(1=DOT,2=BASIC3,3=ESPRO)]. */
     private fun timemoreManufacturerProtocolId(serviceUuids:Collection<String>,data:ByteArray?):String? {
         if(data==null || data.size<2)return null
