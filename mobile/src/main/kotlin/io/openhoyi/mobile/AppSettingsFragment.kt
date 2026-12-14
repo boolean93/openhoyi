@@ -99,24 +99,12 @@ class AppSettingsFragment : Fragment() {
         diagnosticState?.let { view -> if(view.text.toString()!=diagnosticText)view.text=diagnosticText }
         val snapshot = it?.snapshot
         val actual = snapshot?.scaleCapabilities?.takeIf { snapshot.scaleState == io.openhoyi.session.DeviceState.READY && !BuildConfig.MOCK_MODE }
-        val capabilitiesText = listOf(
-            R.string.scale_capability_weight to actual?.weight,
-            R.string.scale_capability_tare to actual?.tare,
-            R.string.scale_capability_flow to actual?.deviceFlow,
-            R.string.scale_capability_battery to actual?.battery,
-            R.string.scale_capability_timer to actual?.deviceTimer,
-        ).joinToString("\n") { (label, available) ->
-            val value = when {
-                available == null -> R.string.settings_unknown
-                !available -> R.string.scale_capability_no
-                snapshot?.scaleObservation?.evidence == io.openhoyi.protocol.ScaleEvidence.LIVE_READ_ONLY ->
-                    R.string.scale_capability_read_only
-                snapshot?.scaleObservation?.evidence == io.openhoyi.protocol.ScaleEvidence.DOCUMENTED_TRANSPORT ->
-                    R.string.scale_capability_documented
-                else -> R.string.scale_capability_yes
-            }
-            getString(R.string.scale_capability_format, getString(label), getString(value))
-        }
+        val capabilitiesText = ScaleCapabilityPresentation.detailLines(
+            context = requireContext(),
+            capabilities = actual,
+            evidence = snapshot?.scaleObservation?.evidence,
+            disconnectedAsNoDevice = false,
+        )
         scaleCapabilities?.let {view->if(view.text.toString()!=capabilitiesText)view.text=capabilitiesText}
     }
     private val export = registerForActivityResult(object : ActivityResultContracts.CreateDocument("application/zip") {

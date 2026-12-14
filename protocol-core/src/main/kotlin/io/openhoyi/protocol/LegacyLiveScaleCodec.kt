@@ -36,9 +36,11 @@ object AcaiaCodec {
     fun heartbeat(): EncodedCommand = command(0, byteArrayOf(2, 0))
     /** Actively query a 0x08 status frame (documented in Artisan, aioacaia, Beanconqueror). */
     fun getSettings(): EncodedCommand = command(6, ByteArray(16))
-    /** Only the legacy A adapter exposes this old-HOYI command; AP tare is not inferred. */
+    /** Legacy A (1820/2A80) 20-byte old-HOYI tare frame. */
     fun tare(): EncodedCommand = EncodedCommand(ByteFrame(
         byteArrayOf(0xEF.toByte(), 0xDD.toByte(), 4) + ByteArray(15) + byteArrayOf(4, 0)))
+    /** Documented Pyxis / Lunar 2021 / Pearl 2021 / Pearl S 6-byte tare frame (EF DD 04 00 00 00). */
+    fun tarePyxis(): EncodedCommand = command(0x04, byteArrayOf(0))
 
     fun decode(bytes: ByteArray): DecodeResult<AcaiaMessage> {
         val raw = ByteFrame(bytes)

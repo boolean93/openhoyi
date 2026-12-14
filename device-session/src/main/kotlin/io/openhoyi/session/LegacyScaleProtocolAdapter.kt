@@ -67,7 +67,7 @@ object BookooUltraLegacyScaleProtocolAdapter:LegacyDocumentedScaleAdapter() {
 }
 
 abstract class AcaiaScaleProtocolAdapter(private val variant:AcaiaVariant,final override val id:String):LegacyDocumentedScaleAdapter() {
-    override val capabilities=ScaleCapabilities(tare=variant==AcaiaVariant.A,automaticTare=variant==AcaiaVariant.A)
+    override val capabilities=ScaleCapabilities(tare=true,automaticTare=variant==AcaiaVariant.A)
     override val writeEndpoint=if(variant==AcaiaVariant.A)
         Endpoint("00001820-0000-1000-8000-00805f9b34fb","00002a80-0000-1000-8000-00805f9b34fb")
         else Endpoint("49535343-fe7d-4ae5-8fa9-9fafd205e455","49535343-8841-43f4-a8d4-ecbe34729bb3")
@@ -87,7 +87,7 @@ abstract class AcaiaScaleProtocolAdapter(private val variant:AcaiaVariant,final 
     override val statusQueryCommand get()=if(variant==AcaiaVariant.AP) AcaiaCodec.getSettings() else null
     override val streamRevivalCommands get()=if(variant==AcaiaVariant.AP)
         listOf(AcaiaCodec.identify(AcaiaVariant.AP),AcaiaCodec.subscribe(AcaiaVariant.A)) else emptyList()
-    override val tareCommand get()=if(variant==AcaiaVariant.A)AcaiaCodec.tare() else null
+    override val tareCommand get()=if(variant==AcaiaVariant.A)AcaiaCodec.tare() else AcaiaCodec.tarePyxis()
     override fun newDecoder(onEvent:(ScaleProtocolEvent)->Unit):(ByteArray,Long)->DecodeResult<ScaleObservation> {
         val stream=AcaiaStreamDecoder()
         var gramsConfirmed=false

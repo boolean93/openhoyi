@@ -33,6 +33,7 @@ fun legacyLiveScaleChecks() {
     check(AcaiaCodec.heartbeat().frame.hex() == "EFDD0002000200")
     check(AcaiaCodec.getSettings().frame.hex() == "EFDD06" + "00".repeat(16) + "0000")
     check(AcaiaCodec.tare().frame.hex() == "EFDD04" + "00".repeat(15) + "0400")
+    check(AcaiaCodec.tarePyxis().frame.hex() == "EFDD04000000")
     check(DiFluidCodec.subscribe().frame.hex() == "DFDF01000101C1")
     check(DiFluidCodec.setGrams().frame.hex() == "DFDF01040100C4")
     check(DiFluidCodec.readUnit().frame.hex() == "DFDF010400C3")

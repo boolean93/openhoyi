@@ -1,0 +1,165 @@
+package io.openhoyi.mobile
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import io.openhoyi.protocol.ScaleCapabilities
+import io.openhoyi.protocol.ScaleEvidence
+import io.openhoyi.session.ScaleSelectionPolicy
+import io.openhoyi.session.observationEvidence
+
+internal data class ScaleCapabilityTag(
+    val labelRes: Int,
+    val supported: Boolean,
+    val caution: Boolean = false,
+)
+
+/**
+ * Pure capability presentation derived exclusively from [ScaleCapabilities] and [ScaleEvidence].
+ * Never fabricates brand promises or elevates protocol evidence to hardware acceptance.
+ */
+internal object ScaleCapabilityPresentation {
+    fun tagsFor(capabilities: ScaleCapabilities, evidence: ScaleEvidence?): List<ScaleCapabilityTag> {
+        val tags = mutableListOf<ScaleCapabilityTag>()
+        val readOnly = evidence == ScaleEvidence.LIVE_READ_ONLY
+        if (capabilities.weight) {
+            tags += ScaleCapabilityTag(
+                labelRes = if (readOnly) R.string.scale_tag_read_only_weight else R.string.scale_tag_live_weight,
+                supported = true,
+            )
+        }
+        tags += when {
+            capabilities.tare && capabilities.automaticTare ->
+                ScaleCapabilityTag(R.string.scale_tag_remote_tare, supported = true)
+            capabilities.tare ->
+                ScaleCapabilityTag(R.string.scale_tag_manual_tare, supported = true)
+            else ->
+                ScaleCapabilityTag(R.string.scale_tag_tare_on_scale, supported = false, caution = true)
+        }
+        tags += if (capabilities.supportsTargetWeight) {
+            ScaleCapabilityTag(R.string.scale_tag_target_stop, supported = true)
+        } else {
+            ScaleCapabilityTag(R.string.scale_tag_no_target_stop, supported = false)
+        }
+        if (capabilities.battery) {
+            tags += ScaleCapabilityTag(R.string.scale_tag_battery, supported = true)
+        }
+        if (evidence == ScaleEvidence.DOCUMENTED_TRANSPORT) {
+            tags += ScaleCapabilityTag(R.string.scale_tag_community_protocol, supported = false)
+        }
+        return tags
+    }
+
+    fun tagsForProtocol(protocolId: String?): List<ScaleCapabilityTag> {
+        val adapter = protocolId?.let(ScaleSelectionPolicy::adapter) ?: return emptyList()
+        return tagsFor(adapter.capabilities, adapter.observationEvidence)
+    }
+
+    fun summaryLine(context: Context, tags: List<ScaleCapabilityTag>): String =
+        tags.joinToString(" · ") { context.getString(it.labelRes) }
+
+    fun candidateSummary(context: Context, protocolId: String?): String? {
+        val tags = tagsForProtocol(protocolId)
+        if (tags.isEmpty()) return null
+        return summaryLine(context, tags)
+    }
+
+    fun detailLines(
+        context: Context,
+        capabilities: ScaleCapabilities?,
+        evidence: ScaleEvidence?,
+        disconnectedAsNoDevice: Boolean,
+    ): String {
+        if (capabilities == null) {
+            if (disconnectedAsNoDevice) return context.getString(R.string.scale_capability_no_device)
+            return listOf(
+                R.string.scale_capability_weight,
+                R.string.scale_capability_tare,
+                R.string.scale_capability_target_stop,
+                R.string.scale_capability_auto_tare,
+                R.string.scale_capability_flow,
+                R.string.scale_capability_battery,
+                R.string.scale_capability_timer,
+            ).joinToString("\n") { label ->
+                context.getString(
+                    R.string.scale_capability_format,
+                    context.getString(label),
+                    context.getString(R.string.settings_unknown),
+                )
+            }
+        }
+        fun availability(available: Boolean, hardwareValidated: Boolean = evidence == ScaleEvidence.VERIFIED_TRANSPORT): Int = when {
+            !available -> R.string.scale_capability_no
+            evidence == ScaleEvidence.LIVE_READ_ONLY -> R.string.scale_capability_read_only
+            !hardwareValidated -> R.string.scale_capability_documented
+            else -> R.string.scale_capability_yes
+        }
+        val tareStatus = when {
+            !capabilities.tare -> R.string.scale_capability_no
+            !capabilities.automaticTare -> R.string.scale_capability_manual_only
+            else -> availability(true)
+        }
+        val rows = listOf(
+            R.string.scale_capability_weight to availability(capabilities.weight),
+            R.string.scale_capability_tare to tareStatus,
+            R.string.scale_capability_target_stop to availability(
+                capabilities.supportsTargetWeight,
+                hardwareValidated = capabilities.validatedWeightControl && evidence == ScaleEvidence.VERIFIED_TRANSPORT,
+            ),
+            R.string.scale_capability_auto_tare to availability(capabilities.automaticTare),
+            R.string.scale_capability_flow to availability(capabilities.deviceFlow),
+            R.string.scale_capability_battery to availability(capabilities.battery),
+            R.string.scale_capability_timer to availability(capabilities.deviceTimer),
+        )
+        return rows.joinToString("\n") { (label, value) ->
+            context.getString(R.string.scale_capability_format, context.getString(label), context.getString(value))
+        }
+    }
+
+    fun buildChipStrip(
+        context: Context,
+        style: TaskProductVisualStyle,
+        tags: List<ScaleCapabilityTag>,
+        viewTag: String? = null,
+    ): View {
+        val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val container = SettingsWrappingActions(context, style.dp(6)).apply {
+            if (viewTag != null) tag = viewTag
+        }
+        val chipType = TaskProductVisualStyle.Type(12, 500, 16)
+        tags.forEach { item ->
+            val tone = when {
+                item.caution -> ScaleStatusTone.CAUTION
+                item.supported -> ScaleStatusTone.LIVE
+                else -> ScaleStatusTone.INACTIVE
+            }
+            val textColor = when (tone) {
+                ScaleStatusTone.LIVE -> ScaleStudioChrome.toneColor(style, ScaleStatusTone.LIVE)
+                ScaleStatusTone.CAUTION -> ScaleStudioChrome.toneColor(style, ScaleStatusTone.CAUTION)
+                ScaleStatusTone.INACTIVE -> style.muted
+            }
+            val fill = when (tone) {
+                ScaleStatusTone.LIVE -> wallpaperTint(textColor, if (dark) 40 else 22)
+                ScaleStatusTone.CAUTION -> wallpaperTint(textColor, if (dark) 46 else 24)
+                ScaleStatusTone.INACTIVE -> style.selected
+            }
+            val chip = style.text(context.getString(item.labelRes), chipType).apply {
+                setTextColor(textColor)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(style.dp(8), style.dp(3), style.dp(8), style.dp(3))
+                background = GradientDrawable().apply {
+                    cornerRadius = style.dp(8).toFloat()
+                    setColor(fill)
+                    if (tone == ScaleStatusTone.INACTIVE) {
+                        setStroke(style.dp(1), style.border)
+                    }
+                }
+            }
+            container.addView(chip, ViewGroup.LayoutParams(-2, -2))
+        }
+        return container
+    }
+}
