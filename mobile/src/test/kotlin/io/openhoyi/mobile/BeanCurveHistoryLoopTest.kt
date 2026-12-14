@@ -1,0 +1,98 @@
+package io.openhoyi.mobile
+
+import io.openhoyi.bean.Bean
+import io.openhoyi.bean.BeanBatch
+import io.openhoyi.bean.BeanInventory
+import io.openhoyi.bean.InventoryStorage
+import io.openhoyi.session.ExtractionState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class BeanCurveHistoryLoopTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private class MemInventoryStorage : InventoryStorage {
+        var bytes: ByteArray? = null
+        override fun read(): ByteArray? = bytes
+        override fun write(bytes: ByteArray) { this.bytes = bytes.copyOf() }
+    }
+
+    private class MemPrepStorage : BeanPreparation.Storage {
+        var raw: String? = null
+        override fun read(): String? = raw
+        override fun write(value: String) { raw = value }
+    }
+
+    private class MemHistoryStorage : ShotHistory.Storage {
+        var raw: String = ""
+        override fun read(): String = raw
+        override fun write(value: String) { raw = value }
+    }
+
+    private class MemJournalStorage : BrewJournal.Storage {
+        var raw: String? = null
+        override fun read(): String? = raw
+        override fun write(value: String) { raw = value }
+    }
+
+    @Test
+    fun selectAndConfirmDeductsStockAtomicallyAndRejectsInsufficientBalanceWithoutDanglingState() {
+        val inventory = BeanInventory(MemInventoryStorage())
+        val bean = Bean("bean-1", "Geisha")
+        inventory.addBatch("add-1", BeanBatch("batch-1", bean, 20_000L, null, null, null))
+
+        val prepStorage = MemPrepStorage()
+        val prep = BeanPreparation(prepStorage)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            prep.selectAndConfirm("ev-too-big", "batch-1", "bean-1", "Geisha", 25_000L, inventory)
+        }
+        assertNull(prep.current())
+        assertEquals(20_000L, inventory.batches().single().balanceMg)
+
+        val confirmed = prep.selectAndConfirm("ev-ok", "batch-1", "bean-1", "Geisha", 18_000L, inventory)
+        assertTrue(confirmed.confirmed)
+        assertEquals(18_000L, confirmed.amountMg)
+        assertEquals(2_000L, inventory.batches().single().balanceMg)
+    }
+
+    @Test
+    fun shotHistoryAndJournalDeleteCompletedShotButRefuseActiveShot() {
+        val histStorage = MemHistoryStorage()
+        val history = ShotHistory(histStorage, now = { 1_700_000_000_000L })
+        val shotId = history.begin("factory-v3-001", atMs = 1_700_000_000_000L, slot = 7)
+        assertTrue(history.isActive(shotId))
+        assertFalse(history.delete(shotId))
+
+        history.transition(ExtractionState.ENDED_OBSERVED, null, 3600, atMs = 1_700_000_030_000L)
+        assertFalse(history.isActive(shotId))
+        val entry = history.entries.single()
+
+        val journalStorage = MemJournalStorage()
+        val journal = BrewJournal(journalStorage)
+        journal.observe(entry.journalObservation())
+        assertEquals(1, journal.entries().size)
+
+        val samplesDir = temp.newFolder("samples")
+        val samples = ShotSamplesStore(samplesDir)
+        samples.save(shotId, listOf(ShotPoint(1000L, 90, 20, 100, 9300, 100, 10, true, 0)))
+        assertEquals(1, samples.load(shotId).size)
+
+        assertTrue(history.delete(shotId))
+        assertTrue(history.entries.isEmpty())
+        assertTrue(journal.delete(shotId))
+        assertTrue(journal.entries().isEmpty())
+        samples.delete(shotId)
+        assertTrue(samples.load(shotId).isEmpty())
+
+        // Reopen stores to verify persistence & checksum integrity.
+        assertTrue(ShotHistory(histStorage).entries.isEmpty())
+        assertTrue(BrewJournal(journalStorage).entries().isEmpty())
+    }
+}

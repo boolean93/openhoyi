@@ -215,6 +215,20 @@ class ShotHistory(
         activeId = null
     }
 
+    internal fun isActive(id: String): Boolean = activeId == id
+
+    /** User-initiated deletion of a completed/historical shot; refuses to delete an active shot. */
+    internal fun delete(id: String): Boolean {
+        if (activeId == id) return false
+        val index = records.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        val next = records.toMutableList().apply { removeAt(index) }
+        write(next)
+        records.clear()
+        records.addAll(next)
+        return true
+    }
+
     /** Replay hidden terminal evidence too, so a missed Journal write cannot leave a stale running row. */
     internal fun reconcileJournal(journal: BrewJournal) {
         if (journal.reconcileRecent(records.map { it.journalObservation() })) compactRinses(records)

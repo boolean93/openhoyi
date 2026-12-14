@@ -62,4 +62,39 @@ class BeanMetadataStoreTest {
             BeanMetadataStore(storage)
         }
     }
+
+    @Test
+    fun v2MetadataAndBatchOverridesRoundTripAndUpgradeCleanlyFromV1() {
+        val storage = MemoryStorage()
+        val v1Store = BeanMetadataStore(storage)
+        v1Store.setFlavor("bean-1", "白桃、茉莉")
+        // Pure flavor-only record stays v1-compatible.
+        assertEquals(true, storage.raw!!.contains("\"schema\":1"))
+
+        val upgraded = BeanMetadataStore(storage)
+        upgraded.setDisplayName("bean-1", "  瑰夏村  水洗  ")
+        upgraded.setDefaultCurveId("bean-1", "factory-v3-001")
+        upgraded.setDefaultDoseMg("bean-1", 18_500L)
+        upgraded.setLastGrind("bean-1", "2.4")
+        val opened = java.time.LocalDate.of(2026, 12, 14)
+        upgraded.setOpenedOn("batch-1", opened)
+        upgraded.setArchived("batch-2", true)
+        assertEquals(true, storage.raw!!.contains("\"schema\":2"))
+
+        val reopened = BeanMetadataStore(storage)
+        assertEquals("白桃、茉莉", reopened.flavorOf("bean-1"))
+        assertEquals("瑰夏村 水洗", reopened.displayNameOf("bean-1"))
+        assertEquals("factory-v3-001", reopened.defaultCurveIdOf("bean-1"))
+        assertEquals(18_500L, reopened.defaultDoseMgOf("bean-1"))
+        assertEquals("2.4", reopened.lastGrindOf("bean-1"))
+        assertEquals(opened, reopened.openedOnOf("batch-1"))
+        assertEquals(true, reopened.isArchived("batch-2"))
+        assertEquals(false, reopened.isArchived("batch-1"))
+
+        // Tampering v2 checksum must still fail closed.
+        val tampered = MemoryStorage(storage.raw!!.replace("factory-v3-001", "factory-v3-002"))
+        assertThrows(IllegalStateException::class.java) {
+            BeanMetadataStore(tampered)
+        }
+    }
 }

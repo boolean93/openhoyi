@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bean metadata, rename, opened date, archive & curve linkage -->
+    <string name="beans_rename">修改豆名</string>
+    <string name="beans_rename_hint">输入新的咖啡豆名称</string>
+    <string name="beans_rename_save">保存名称</string>
+    <string name="beans_rename_invalid">豆名不能为空且不超过 120 字</string>
+    <string name="beans_rename_save_failed">保存豆名失败</string>
+
+    <string name="beans_opened_edit">修改开袋日期</string>
+    <string name="beans_opened_today">今天开袋</string>
+    <string name="beans_opened_pick_date">选择日期</string>
+    <string name="beans_opened_clear">清除日期</string>
+    <string name="beans_opened_save_failed">保存开袋日期失败</string>
+    <string name="beans_resting_days">养豆第 %1$d 天</string>
+    <string name="beans_resting_today">今日烘焙</string>
+
+    <string name="beans_archive_batch">归档隐藏</string>
+    <string name="beans_unarchive_batch">取消归档</string>
+    <string name="beans_archived_badge">已归档</string>
+    <string name="beans_archived_toggle_show">已隐藏 %1$d 个归档/空批次（点击展开）</string>
+    <string name="beans_archived_toggle_hide">收起归档/空批次</string>
+    <string name="beans_archive_save_failed">更新归档状态失败</string>
+
+    <string name="beans_brew_loop_title">常用方案与冲煮记录</string>
+    <string name="beans_default_curve_label">常用曲线</string>
+    <string name="beans_default_curve_unset">未绑定（点击选择）</string>
+    <string name="beans_default_curve_picker_title">选择常用萃取曲线</string>
+    <string name="beans_default_curve_clear">不绑定默认曲线</string>
+    <string name="beans_last_params_label">上次参数</string>
+    <string name="beans_last_dose_value">粉量 %1$s g</string>
+    <string name="beans_last_grind_value">研磨 %1$s</string>
+    <string name="beans_recent_shots_title">用此豆萃过的杯</string>
+    <string name="beans_recent_shots_empty">还没有用这支豆的萃取记录，点下方按钮直接开萃。</string>
+    <string name="beans_brew_with_bean">以此豆去萃取</string>
+
+    <!-- One-step BeanPreparation -->
+    <string name="dose_quick_last">上次 %1$s g</string>
+    <string name="dose_curve_label">将使用曲线</string>
+    <string name="dose_curve_change">更换</string>
+    <string name="dose_curve_unselected">暂不指定曲线</string>
+    <string name="dose_confirm_and_brew">确认投粉并去萃取</string>
+    <string name="dose_confirm_one_step">确认投粉（扣减库存）</string>
+    <string name="dose_insufficient_stock">剩余库存不足，请调小粉量或更换批次</string>
+    <string name="dose_hidden_batches_show">已隐藏 %1$d 个用完/归档批次（点击展开）</string>
+    <string name="dose_hidden_batches_hide">收起已用完/归档批次</string>
+
+    <!-- Extraction pre-shot bean notice & reference enhancements -->
+    <string name="extraction_unconfirmed_dose_banner">有已选但未确认扣减的投粉（%1$s · %2$s g），点击前往确认</string>
+    <string name="reference_show_all_curves">查看全部曲线的历史杯…</string>
+    <string name="reference_all_curves_title">全部历史杯（选择参考曲线）</string>
+
+    <!-- History bean display, search/filter, delete, brew-again & reference -->
+    <string name="history_search_hint">搜索曲线、豆名或口感</string>
+    <string name="history_filter_all">全部</string>
+    <string name="history_filter_bean">按豆</string>
+    <string name="history_filter_bean_selected">豆：%1$s</string>
+    <string name="history_filter_curve">按曲线</string>
+    <string name="history_filter_curve_selected">曲线：%1$s</string>
+    <string name="history_filter_notes_only">有笔记</string>
+    <string name="history_filter_clear">清除筛选</string>
+    <string name="history_filter_bean_picker_title">按咖啡豆筛选</string>
+    <string name="history_filter_curve_picker_title">按曲线筛选</string>
+    <string name="history_filter_empty_title">没有匹配的记录</string>
+    <string name="history_filter_empty_message">试试清除筛选或换个关键词。</string>
+    <string name="history_row_bean_with_dose">%1$s · %2$s g</string>
+    <string name="history_action_brew_again">以此曲线再萃</string>
+    <string name="history_action_brew_again_with_bean">带「%1$s」备豆并再萃</string>
+    <string name="history_action_brew_again_curve_only">仅用此曲线去萃取</string>
+    <string name="history_action_set_reference">设为参考曲线</string>
+    <string name="history_action_delete_shot">删除此杯记录</string>
+    <string name="history_delete_confirm_title">删除此杯萃取记录？</string>
+    <string name="history_delete_confirm_message">将同时移除本机历史、风味笔记和采样曲线，且无法恢复。咖啡豆库存流水不受影响。</string>
+    <string name="history_delete_confirm_action">删除</string>
+    <string name="history_delete_blocked">正在进行的萃取或待关联记录暂时无法删除</string>
+    <string name="history_delete_done">已删除该条记录</string>
+</resources>

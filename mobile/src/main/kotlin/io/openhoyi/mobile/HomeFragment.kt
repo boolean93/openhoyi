@@ -1183,7 +1183,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             dose.confirmed -> R.string.task_brew_dose_confirmed
             else -> R.string.task_brew_dose_selected
         }
-        beanSummary.show(dose?.beanName ?: getString(R.string.task_brew_dose_entry))
+        beanSummary.show(dose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) } ?: getString(R.string.task_brew_dose_entry))
         doseStateSummary.show(getString(doseState))
         doseQuantity.visibility = if (dose == null) View.GONE else View.VISIBLE
         doseUnit.visibility = doseQuantity.visibility

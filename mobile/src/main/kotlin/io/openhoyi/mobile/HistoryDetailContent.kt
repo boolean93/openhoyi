@@ -305,12 +305,32 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
         plot.metricCells.sumOf { it.inlineNaturalWidth() } + style.dp(24) * (plot.metricCells.size - 1)
     }.apply { tag = "product/history/summary-actions" }
     footer.addView(summary)
-    footer.addView(style.button(Button(this), outline = true).apply {
-        text = getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title)
-        tag = "product/history/details"
-        HomeVisualIcon.buttonIcon(this, "chevron")
+    val moreBtn = android.widget.ImageButton(this).apply {
+        tag = "product/history/more"
+        contentDescription = getString(R.string.history_preview_more_actions)
+        setImageDrawable(HomeVisualIcon.drawable(this@renderProductHistoryDetail, "more", style.accent))
+        setPadding(style.dp(12), style.dp(12), style.dp(12), style.dp(12))
+        minimumHeight = style.dp(48); minimumWidth = style.dp(48)
         protectRoundedBackdropContent(style.surface, style.dp(12))
-        setOnClickListener { showDetails(entry, curve, chart.points) }
+        background = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(style.selected),
+            null, style.shape(android.graphics.Color.WHITE),
+        )
+        setOnClickListener {
+            showHistoryMoreActions(entry, curve, permanent?.notes, chart.points,
+                onShotDeleted = { finish() }, onLaunchBeanPrep = null)
+        }
+    }
+    footer.addView(style.row().apply {
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        addView(style.button(Button(this@renderProductHistoryDetail), outline = true).apply {
+            text = getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title)
+            tag = "product/history/details"
+            HomeVisualIcon.buttonIcon(this, "chevron")
+            protectRoundedBackdropContent(style.surface, style.dp(12))
+            setOnClickListener { showDetails(entry, curve, chart.points) }
+        })
+        addView(moreBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply { marginStart = style.dp(8) })
     })
     style.add(plot, footer, 4)
     if (permanent == null) style.add(summary, style.text(
@@ -369,18 +389,22 @@ internal fun ThemedActivity.historyPreview(entry: ShotHistory.Entry): HistoryPre
 internal fun ThemedActivity.renderHistoryPreview(
     body: LinearLayout, preview: HistoryPreview, recoverTiming: Boolean,
     openFullPage: () -> Unit, visual: ExtractionHistoryVisualStyle, onReadFailure: () -> Unit,
+    onShotDeleted: () -> Unit = {},
+    onLaunchBeanPrep: ((Intent) -> Unit)? = null,
 ) {
     val entry = preview.entry
     val app = application as MobileApplication
     val curve = historyShotTitle(this, app, entry)
     renderEmbeddedHistoryPreview(body, entry, curve, preview.permanent, preview.journalFailed,
-        openFullPage, visual, recoverTiming, onReadFailure)
+        openFullPage, visual, recoverTiming, onReadFailure, onShotDeleted, onLaunchBeanPrep)
 }
 
 private fun ThemedActivity.historyReviewFields(notes: BrewJournal.Notes): Map<Int, String> = buildMap {
-    val beanFlavor = (application as MobileApplication).beanFlavorFor(notes.beanId)
+    val app = application as MobileApplication
+    val beanFlavor = app.beanFlavorFor(notes.beanId)
+    val resolvedBean = notes.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(notes.beanId, it) }
     listOf(
-        R.string.journal_bean to notes.beanName,
+        R.string.journal_bean to resolvedBean,
         R.string.beans_flavor to beanFlavor,
         R.string.journal_dose to notes.doseMg?.let { getString(R.string.journal_grams, BeanQuantity.formatGrams(it)) },
         R.string.journal_grind to notes.grind,
@@ -388,6 +412,100 @@ private fun ThemedActivity.historyReviewFields(notes: BrewJournal.Notes): Map<In
         R.string.journal_taste to notes.taste,
         R.string.journal_next to notes.nextAdjustment,
     ).forEach { (label, value) -> if (!value.isNullOrBlank()) put(label, value) }
+}
+
+private fun ThemedActivity.showHistoryMoreActions(
+    entry: ShotHistory.Entry,
+    curveTitle: String,
+    notes: BrewJournal.Notes?,
+    points: List<ShotPoint>,
+    onShotDeleted: () -> Unit,
+    onLaunchBeanPrep: ((Intent) -> Unit)?,
+) {
+    val app = application as MobileApplication
+    val curveItem = if (ShotHistory.isPassiveCurveId(entry.curveId)) null
+        else runCatching { app.curves.find(entry.curveId) }.getOrNull()?.takeIf { app.curves.canStart(it) }
+    val actions = mutableListOf<Pair<String, () -> Unit>>()
+    if (curveItem != null) {
+        actions += getString(R.string.history_action_brew_again) to {
+            val inv = app.beanInventoryResult.getOrNull()
+            val beanId = notes?.beanId
+            val availableBatch = beanId?.let { id ->
+                inv?.batches()?.firstOrNull { it.batch.bean.id == id && it.balanceMg > 0L && !app.isBatchArchived(it.batch.id) }
+            }
+            fun openCurveDirect() {
+                if (this is MainActivity) {
+                    getSharedPreferences("curves", android.content.Context.MODE_PRIVATE).edit()
+                        .putString("selected", curveItem.id).apply()
+                    useCurve(curveItem.id, slot = 7)
+                } else {
+                    startActivity(Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra(MainActivity.EXTRA_OPEN_EXTRACTION, true)
+                        .putExtra(MainActivity.EXTRA_OPEN_CURVE_ID, curveItem.id))
+                    finish()
+                }
+            }
+            if (availableBatch != null && onLaunchBeanPrep != null) {
+                val resolvedName = app.beanDisplayNameFor(availableBatch.batch.bean.id, availableBatch.batch.bean.name)
+                val opts = listOf(
+                    getString(R.string.history_action_brew_again_with_bean, resolvedName),
+                    getString(R.string.history_action_brew_again_curve_only),
+                )
+                val sub = AppDialog.choices(this, getString(R.string.history_action_brew_again), opts) { idx ->
+                    if (idx == 0) {
+                        val prepIntent = Intent(this, BeanPreparationActivity::class.java)
+                            .putExtra(BeanPreparationActivity.EXTRA_BATCH_ID, availableBatch.batch.id)
+                            .putExtra(BeanPreparationActivity.EXTRA_LAUNCH_EXTRACTION, true)
+                            .putExtra(BeanPreparationActivity.EXTRA_CURVE_ID, curveItem.id)
+                        onLaunchBeanPrep(prepIntent)
+                    } else {
+                        openCurveDirect()
+                    }
+                }
+                (this as? MainActivity)?.trackDialog(sub)
+            } else {
+                openCurveDirect()
+            }
+        }
+    }
+    if (entry.status == ShotHistory.Status.ENDED) {
+        actions += getString(R.string.history_action_set_reference) to {
+            if (this is MainActivity) {
+                openCurveWithReference(entry.curveId, entry.id)
+            } else {
+                startActivity(Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.EXTRA_OPEN_EXTRACTION, true)
+                    .putExtra(MainActivity.EXTRA_OPEN_CURVE_ID, entry.curveId)
+                    .putExtra(MainActivity.EXTRA_REFERENCE_SHOT_ID, entry.id))
+                finish()
+            }
+        }
+    }
+    actions += (getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title)) to {
+        showDetails(entry, curveTitle, points)
+    }
+    actions += getString(R.string.history_action_delete_shot) to {
+        val confirm = android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.history_delete_confirm_title)
+            .setMessage(R.string.history_delete_confirm_message)
+            .setNegativeButton(R.string.beans_cancel, null)
+            .setPositiveButton(R.string.history_delete_confirm_action) { _, _ ->
+                if (app.deleteShot(entry.id)) {
+                    android.widget.Toast.makeText(this, R.string.history_delete_done, android.widget.Toast.LENGTH_SHORT).show()
+                    onShotDeleted()
+                } else {
+                    android.widget.Toast.makeText(this, R.string.history_delete_blocked, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            .create()
+        beanShowDialog(confirm)
+    }
+    val dialog = AppDialog.choices(this, getString(R.string.history_preview_more_actions), actions.map { it.first }) { index ->
+        actions[index].second()
+    }
+    (this as? MainActivity)?.trackDialog(dialog)
 }
 
 private fun Button.showHistoryReviewLabel(hasNotes: Boolean) {
@@ -594,7 +712,8 @@ private class EmbeddedHistoryReview(activity: ThemedActivity, style: TaskProduct
 /** One scroll viewport owns the primary actions, chart, and notes. */
 private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entry: ShotHistory.Entry, curve: String,
     permanent: BrewJournal.Entry?, journalFailed: Boolean, openFullPage: (() -> Unit)?, visual: ExtractionHistoryVisualStyle,
-    recoverTiming: Boolean = true, onReadFailure: () -> Unit = {}) {
+    recoverTiming: Boolean = true, onReadFailure: () -> Unit = {},
+    onShotDeleted: () -> Unit = {}, onLaunchBeanPrep: ((Intent) -> Unit)? = null) {
     val style = visual.palette
     val app = application as MobileApplication
     val chart = ShotChartView(this, visual, embeddedHistory = true).apply { tag = "product/history/chart"; contentDescription = getString(R.string.extraction_chart) }
@@ -622,11 +741,9 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
         protectRoundedBackdropContent(style.surface, style.dp(12))
         background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected), null, style.shape(android.graphics.Color.WHITE))
         setOnClickListener {
-            val choices = listOf(getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title))
-            val dialog = AppDialog.choices(this@renderEmbeddedHistoryPreview, contentDescription.toString(), choices) {
-                this@renderEmbeddedHistoryPreview.showDetails(entry, curve, chart.points)
-            }
-            (this@renderEmbeddedHistoryPreview as? MainActivity)?.trackDialog(dialog)
+            this@renderEmbeddedHistoryPreview.showHistoryMoreActions(
+                entry, curve, permanent?.notes, chart.points, onShotDeleted, onLaunchBeanPrep,
+            )
         }
     }
     val meta = HistoryVisualFlow(this, style.dp(16), style.dp(8)).apply { tag = "product/history/identity-meta" }

@@ -172,6 +172,14 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
     } catch (_: IOException) { false }
     catch (_: SecurityException) { false }
 
+    fun delete(id: String) {
+        if (!directory.isDirectory) return
+        val raw = runCatching { file(id) }.getOrNull() ?: return
+        if (raw.exists()) raw.delete()
+        val sidecar = runCatching { beverageFile(id) }.getOrNull() ?: return
+        if (sidecar.exists() && isOwnedBeverageFile(sidecar)) sidecar.delete()
+    }
+
     fun prune(retainedIds: Set<String>) {
         if (!directory.isDirectory) return
         // A missing/corrupt history index must not erase recoverable recent samples.
@@ -249,6 +257,10 @@ class ShotSamplesRepository(directory: File, private val onError: (Throwable) ->
 
     /** Explicit review must not promise a sample file that is still queued for persistence. */
     internal fun loadPersisted(id: String): List<ShotPoint> = store.load(id)
+    fun delete(id: String) {
+        pending.remove(id)
+        writer.execute { try { store.delete(id) } catch (error: Throwable) { onError(error) } }
+    }
     fun prune(retainedIds: Set<String>) {
         writer.execute { try { store.prune(retainedIds) } catch (error: Throwable) { onError(error) } }
     }

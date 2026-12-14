@@ -112,18 +112,30 @@ class BeanBatchActivity : ThemedActivity() {
         val words = (0 until header.childCount).map(header::getChildAt).filterIsInstance<LinearLayout>().first()
         val pageTitle = words.getChildAt(0) as android.widget.TextView
         words.removeView(pageTitle)
-        val identity = style.text(item.batch.bean.name + " · " + getString(R.string.beans_batch_id, beanBatchNumber(inventory, item.batch.id)),
-            TaskProductVisualStyle.body, "product/batch/identity")
-        words.addView(pair(pageTitle, identity, "identity-layout", false), LinearLayout.LayoutParams(-1, -2))
         val app = application as MobileApplication
+        val resolvedName = app.beanDisplayNameFor(item.batch.bean.id, item.batch.bean.name)
+        val effectiveOpenedOn = app.beanEffectiveOpenedOn(item.batch)
+        val isArchived = app.isBatchArchived(item.batch.id)
+        val identity = style.text(
+            resolvedName + " · " + getString(R.string.beans_batch_id, beanBatchNumber(inventory, item.batch.id)) +
+                if (isArchived) " · ${getString(R.string.beans_archived_badge)}" else "",
+            TaskProductVisualStyle.body, "product/batch/identity",
+        ).apply {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                showBeanRenameDialog(item.batch.bean.id, resolvedName) { render() }
+            }
+        }
+        words.addView(pair(pageTitle, identity, "identity-layout", false), LinearLayout.LayoutParams(-1, -2))
         val beanFlavor = app.beanFlavorFor(item.batch.bean.id)
         style.action(header, getString(R.string.ui_full_details), "product/batch/details", top = 0) {
             val flavorLine = getString(R.string.beans_date_value, getString(R.string.beans_flavor),
                 beanFlavor ?: getString(R.string.beans_not_set))
             val details = listOf(R.string.beans_purchased to item.batch.purchasedOn,
-                R.string.beans_roasted to item.batch.roastedOn, R.string.beans_opened to item.batch.openedOn)
+                R.string.beans_roasted to item.batch.roastedOn, R.string.beans_opened to effectiveOpenedOn)
                 .joinToString("\n") { (label, date) -> getString(R.string.beans_date_value, getString(label), date?.toString() ?: getString(R.string.beans_not_set)) }
-            beanDetails(getString(R.string.beans_batch_title), item.batch.bean.name + "\n" + flavorLine + "\n" + details)
+            beanDetails(getString(R.string.beans_batch_title), resolvedName + "\n" + flavorLine + "\n" + details)
         }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(16) }
             HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true) }
         val summary = style.row("product/batch/summary").apply {
@@ -188,11 +200,32 @@ class BeanBatchActivity : ThemedActivity() {
             if (!phone) foreground = rules(true)
         }
         listOf(R.string.beans_purchased to item.batch.purchasedOn, R.string.beans_roasted to item.batch.roastedOn,
-            R.string.beans_opened to item.batch.openedOn).forEachIndexed { index, (label, date) ->
-            val cell = style.column().apply { setPaddingRelative(if (phone || index == 0) 0 else style.dp(16), 0, style.dp(16), 0) }
+            R.string.beans_opened to effectiveOpenedOn).forEachIndexed { index, (label, date) ->
+            val cell = style.column().apply {
+                setPaddingRelative(if (phone || index == 0) 0 else style.dp(16), 0, style.dp(16), 0)
+                if (index == 2) {
+                    isClickable = true
+                    isFocusable = true
+                    style.clickable(this)
+                    setOnClickListener { showBeanOpenedDatePicker(item.batch.id, effectiveOpenedOn) { render() } }
+                }
+            }
             dates.addView(cell, if (phone) LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (index == 0) 0 else style.dp(12) } else LinearLayout.LayoutParams(0, -2, 1f))
             style.add(cell, style.text(getString(label), TaskProductVisualStyle.auxiliary, "product/batch/date/$index/label", true))
-            style.add(cell, style.text(date?.toString() ?: getString(R.string.beans_not_set), TaskProductVisualStyle.body, "product/batch/date/$index/value"), 8)
+            val dateText = date?.toString() ?: getString(R.string.beans_not_set)
+            style.add(cell, style.text(dateText, TaskProductVisualStyle.body, "product/batch/date/$index/value"), 8)
+            if (index == 1) {
+                beanRestingDaysText(this, date)?.let { resting ->
+                    style.add(cell, style.text(resting, TaskProductVisualStyle.auxiliary, "product/batch/date/resting").apply {
+                        setTextColor(style.accent)
+                    }, 4)
+                }
+            } else if (index == 2 && date == null) {
+                style.add(cell, style.text(getString(R.string.beans_opened_today), TaskProductVisualStyle.auxiliary,
+                    "product/batch/date/open-now").apply {
+                    setTextColor(style.accent)
+                }, 4)
+            }
         }
         val dateRegion = pair(style.text(getString(R.string.batch_information), TaskProductVisualStyle.section), dates, "date-layout", false)
             .apply { protectPhotoSection(style) }
@@ -332,8 +365,23 @@ class BeanBatchActivity : ThemedActivity() {
         }.apply { tag = "product/batch/content-scroll"; isFillViewport = false; addView(content) }
         body.addView(middle, LinearLayout.LayoutParams(-1, 0, 1f))
         val actions = style.row()
+        style.action(actions, getString(R.string.beans_rename), "product/batch/rename", outline = true, top = 0) {
+            showBeanRenameDialog(item.batch.bean.id, resolvedName) { render() }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
+        }
+        if (item.balanceMg == 0L || isArchived) {
+            style.action(actions, getString(if (isArchived) R.string.beans_unarchive_batch else R.string.beans_archive_batch),
+                "product/batch/archive", outline = true, top = 0) {
+                val saved = runCatching { app.beanMetadataResult.getOrThrow().setArchived(item.batch.id, !isArchived) }
+                if (saved.isSuccess) render()
+                else android.widget.Toast.makeText(this, R.string.beans_archive_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
+            }
+        }
         style.action(actions, getString(R.string.beans_flavor_edit), "product/batch/edit-flavor", outline = true, top = 0) {
-            draftFlavor = null; openFlavorEditor(item.batch.bean.id, item.batch.bean.name)
+            draftFlavor = null; openFlavorEditor(item.batch.bean.id, resolvedName)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
             HomeVisualIcon.buttonIcon(this, "edit")

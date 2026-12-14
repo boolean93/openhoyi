@@ -21,6 +21,17 @@ internal class BeanPreparation(private val storage: Storage) {
         validate(dose)
         commit(State(dose,state.usedIds+eventId))
     }
+    /** Atomic one-step selection and stock confirmation; validates stock before mutating state. */
+    @Synchronized fun selectAndConfirm(eventId:String,batchId:String,beanId:String,beanName:String,amountMg:Long,inventory:BeanInventory):Dose {
+        check(state.dose?.let { it.attempted && !it.associated } != true) { "Resolve existing consumption first" }
+        require(eventId !in state.usedIds) { "Preparation ID already used" }
+        val batch = requireNotNull(inventory.batches().firstOrNull { it.batch.id == batchId && it.batch.bean.id == beanId }) {
+            "Selected bean batch unavailable"
+        }
+        require(amountMg > 0 && amountMg <= batch.balanceMg) { "Insufficient batch balance" }
+        select(eventId, batchId, beanId, beanName, amountMg)
+        return confirm(inventory)
+    }
     @Synchronized fun cancel() {
         check(state.dose?.let {it.attempted && !it.confirmed} != true) { "Consumption outcome needs reconciliation" }
         check(state.dose?.let {it.shotId!=null && !it.associated} != true) { "Journal association still pending" }

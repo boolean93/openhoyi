@@ -22,9 +22,32 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
     private lateinit var emptyTitle: TextView
     private lateinit var emptyMessage: TextView
     private lateinit var emptyAction: Button
+    private var allRows = emptyList<ShotHistory.Entry>()
     private var rows = emptyList<ShotHistory.Entry>()
     private var showJournal = false
     private var requestedSource: Boolean? = null
+    private var searchQuery = ""
+    private var filterBeanId: String? = null
+    private var filterBeanLabel: String? = null
+    private var filterCurveId: String? = null
+    private var filterCurveLabel: String? = null
+    private var filterNotesOnly = false
+    private var searchInput: EditText? = null
+    private var beanFilterChip: TextView? = null
+    private var curveFilterChip: TextView? = null
+    private var notesFilterChip: TextView? = null
+    private var clearFilterChip: TextView? = null
+    private val brewFromHistory = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode != android.app.Activity.RESULT_OK) return@registerForActivityResult
+        val curveId = result.data?.getStringExtra(BeanPreparationActivity.RESULT_START_CURVE_ID)?.takeIf { it.isNotBlank() }
+        if (curveId != null && isAdded) {
+            host.getSharedPreferences("curves", android.content.Context.MODE_PRIVATE).edit()
+                .putString("selected", curveId).apply()
+            host.useCurve(curveId, slot = 7)
+        }
+    }
     internal fun showSource(journal: Boolean) {
         if (view == null) {
             requestedSource = journal
@@ -54,6 +77,12 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
         savedInstanceState?.getParcelable<android.os.Parcelable>("journalList")?.let { listStates[true] = it }
         savedInstanceState?.getString("localSelection")?.let { selectedIds[false] = it }
         savedInstanceState?.getString("journalSelection")?.let { selectedIds[true] = it }
+        searchQuery = savedInstanceState?.getString("searchQuery").orEmpty()
+        filterBeanId = savedInstanceState?.getString("filterBeanId")
+        filterBeanLabel = savedInstanceState?.getString("filterBeanLabel")
+        filterCurveId = savedInstanceState?.getString("filterCurveId")
+        filterCurveLabel = savedInstanceState?.getString("filterCurveLabel")
+        filterNotesOnly = savedInstanceState?.getBoolean("filterNotesOnly") ?: false
         restoreDetail = savedInstanceState?.let {
             it.getBoolean("showJournal") == showJournal && it.getBoolean("detailRequested")
         } ?: false
@@ -68,6 +97,12 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
         outState.putBoolean("showJournal", showJournal)
         outState.putString("localSelection", selectedIds[false])
         outState.putString("journalSelection", selectedIds[true])
+        outState.putString("searchQuery", searchQuery)
+        outState.putString("filterBeanId", filterBeanId)
+        outState.putString("filterBeanLabel", filterBeanLabel)
+        outState.putString("filterCurveId", filterCurveId)
+        outState.putString("filterCurveLabel", filterCurveLabel)
+        outState.putBoolean("filterNotesOnly", filterNotesOnly)
         outState.putBoolean("detailRequested", collection.detailRequested)
     }
     private fun buildScreen() {
@@ -128,6 +163,75 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
         body.addView(collection, LinearLayout.LayoutParams(-1, 0, 1f))
         sources = HistoryBrowserSources(host, style, showJournal, ioMenu, onSource = ::showSource)
         style.add(collection.browserBody, sources)
+        val filterBar = style.column("product/history/filter-bar").apply {
+            setPadding(dp(4), dp(4), dp(4), 0)
+        }
+        val search = EditText(host).apply {
+            tag = "product/history/search"
+            hint = getString(R.string.history_search_hint)
+            style.apply(this, TaskProductVisualStyle.auxiliary)
+            setHintTextColor(style.muted)
+            setSingleLine(true)
+            minHeight = dp(40)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = style.shape(style.surface, outline = true, radius = if (style.studio) 999 else 10)
+            keepOwnBackdropTreatment()
+            setText(searchQuery)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val next = s?.toString().orEmpty()
+                    if (next != searchQuery) {
+                        searchQuery = next
+                        applyFiltersAndBind()
+                    }
+                }
+            })
+        }
+        searchInput = search
+        filterBar.addView(search, LinearLayout.LayoutParams(-1, -2))
+        val chipsRow = style.row("product/history/filter-chips").apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        fun makeChip(tagName: String, onClick: () -> Unit): TextView = style.text("", TaskProductVisualStyle.auxiliary, tagName).apply {
+            minHeight = dp(34)
+            gravity = android.view.Gravity.CENTER
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+        beanFilterChip = makeChip("product/history/filter-bean") { openBeanFilterPicker() }.also {
+            chipsRow.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+        }
+        curveFilterChip = makeChip("product/history/filter-curve") { openCurveFilterPicker() }.also {
+            chipsRow.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+        }
+        notesFilterChip = makeChip("product/history/filter-notes") {
+            filterNotesOnly = !filterNotesOnly
+            applyFiltersAndBind()
+        }.also {
+            chipsRow.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+        }
+        clearFilterChip = makeChip("product/history/filter-clear") {
+            searchQuery = ""
+            filterBeanId = null; filterBeanLabel = null
+            filterCurveId = null; filterCurveLabel = null
+            filterNotesOnly = false
+            searchInput?.setText("")
+            applyFiltersAndBind()
+        }.also {
+            it.text = getString(R.string.history_filter_clear)
+            chipsRow.addView(it, LinearLayout.LayoutParams(-2, -2))
+        }
+        val chipsScroll = HorizontalScrollView(host).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipsRow)
+        }
+        filterBar.addView(chipsScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        collection.browserBody.addView(filterBar, LinearLayout.LayoutParams(-1, -2))
+        updateFilterChipVisuals()
         val back = style.button(HoyiUi.button(host, collection.detailBody, getString(R.string.history_back_to_list)) { showList() }).also { portraitDetailBack = it }
         val screen = collection
         screen.onPresentationChanged = { split, visible ->
@@ -211,31 +315,132 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
         rememberList()
         if (showJournal) {
             val journal = (application as MobileApplication).journalResult.getOrNull()
-            rows = journal?.entries()?.map { it.observation.historySummary() }.orEmpty()
+            allRows = journal?.entries()?.map { it.observation.historySummary() }.orEmpty()
             journalActions.forEach { it.isEnabled = journal != null }
-            sources.setCount(rows.size.takeIf { journal != null })
-            emptyTitle.text = getString(if (journal == null) R.string.journal_unavailable else R.string.journal_empty)
-            emptyMessage.text = getString(if (journal == null) R.string.journal_unavailable else R.string.journal_empty_hint)
-            emptyAction.text = getString(R.string.journal_migrate)
-            emptyAction.visibility = if (journal == null) View.GONE else View.VISIBLE
-            adapter.replaceRows(rows)
-            listStates[showJournal]?.let { historyList.onRestoreInstanceState(it) }
-            renderSelection()
+            applyFiltersAndBind(sourceUnavailable = journal == null)
             return
         }
         val history = runCatching { (application as MobileApplication).history }.getOrNull()
-        if (history == null) {
-            rows = emptyList()
-            sources.setCount(null)
-            emptyTitle.text = getString(R.string.history_unavailable)
-            emptyMessage.text = getString(R.string.history_unavailable_message)
+        allRows = history?.entries.orEmpty()
+        applyFiltersAndBind(sourceUnavailable = history == null)
+    }
+
+    private fun hasActiveFilter(): Boolean =
+        searchQuery.isNotBlank() || filterBeanId != null || filterCurveId != null || filterNotesOnly
+
+    private fun updateFilterChipVisuals() {
+        fun styleChip(view: TextView?, active: Boolean) {
+            view ?: return
+            view.background = style.shape(if (active) style.primary else style.surface, outline = !active, radius = 999)
+            view.setTextColor(if (active) style.onPrimary else style.ink)
+            view.keepOwnBackdropTreatment()
+        }
+        beanFilterChip?.text = filterBeanLabel?.let { getString(R.string.history_filter_bean_selected, it) }
+            ?: (getString(R.string.history_filter_bean) + " ▾")
+        curveFilterChip?.text = filterCurveLabel?.let { getString(R.string.history_filter_curve_selected, it) }
+            ?: (getString(R.string.history_filter_curve) + " ▾")
+        notesFilterChip?.text = getString(R.string.history_filter_notes_only)
+        styleChip(beanFilterChip, filterBeanId != null)
+        styleChip(curveFilterChip, filterCurveId != null)
+        styleChip(notesFilterChip, filterNotesOnly)
+        clearFilterChip?.visibility = if (hasActiveFilter()) View.VISIBLE else View.GONE
+        styleChip(clearFilterChip, false)
+    }
+
+    private fun openBeanFilterPicker() {
+        val app = application as MobileApplication
+        val journal = app.journalResult.getOrNull()
+        val seen = linkedMapOf<String, String>()
+        allRows.forEach { entry ->
+            val notes = journal?.find(entry.id)?.notes ?: return@forEach
+            val beanId = notes.beanId ?: return@forEach
+            val fallback = notes.beanName ?: return@forEach
+            seen.putIfAbsent(beanId, app.beanDisplayNameFor(beanId, fallback))
+        }
+        val labels = mutableListOf(getString(R.string.history_filter_all))
+        val ids = mutableListOf<String?>(null)
+        seen.forEach { (id, name) ->
+            labels += if (id == filterBeanId) "✓ $name" else name
+            ids += id
+        }
+        val dialog = AppDialog.choices(host, getString(R.string.history_filter_bean_picker_title), labels) { index ->
+            filterBeanId = ids[index]
+            filterBeanLabel = if (index == 0) null else seen[ids[index]]
+            applyFiltersAndBind()
+        }
+        host.trackDialog(dialog)
+    }
+
+    private fun openCurveFilterPicker() {
+        val app = application as MobileApplication
+        val seen = linkedMapOf<String, String>()
+        allRows.forEach { entry ->
+            seen.putIfAbsent(entry.curveId, historyShotTitle(host, app, entry))
+        }
+        val labels = mutableListOf(getString(R.string.history_filter_all))
+        val ids = mutableListOf<String?>(null)
+        seen.forEach { (id, name) ->
+            labels += if (id == filterCurveId) "✓ $name" else name
+            ids += id
+        }
+        val dialog = AppDialog.choices(host, getString(R.string.history_filter_curve_picker_title), labels) { index ->
+            filterCurveId = ids[index]
+            filterCurveLabel = if (index == 0) null else seen[ids[index]]
+            applyFiltersAndBind()
+        }
+        host.trackDialog(dialog)
+    }
+
+    private fun applyFiltersAndBind(sourceUnavailable: Boolean = false) {
+        updateFilterChipVisuals()
+        val app = application as MobileApplication
+        val journal = app.journalResult.getOrNull()
+        val q = searchQuery.trim().lowercase(java.util.Locale.ROOT)
+        rows = if (sourceUnavailable) emptyList() else allRows.filter { entry ->
+            val notes = journal?.find(entry.id)?.notes
+            if (filterBeanId != null && notes?.beanId != filterBeanId) return@filter false
+            if (filterCurveId != null && entry.curveId != filterCurveId) return@filter false
+            if (filterNotesOnly) {
+                val hasNote = notes != null && (notes.taste.isNotBlank() || notes.nextAdjustment.isNotBlank() ||
+                    notes.grind.isNotBlank() || notes.curveExpectation.isNotBlank())
+                if (!hasNote) return@filter false
+            }
+            if (q.isNotEmpty()) {
+                val curveName = historyShotTitle(host, app, entry).lowercase(java.util.Locale.ROOT)
+                val beanName = notes?.beanName?.let { app.beanDisplayNameFor(notes.beanId, it) }
+                    ?.lowercase(java.util.Locale.ROOT).orEmpty()
+                val taste = notes?.taste?.lowercase(java.util.Locale.ROOT).orEmpty()
+                val nextAdj = notes?.nextAdjustment?.lowercase(java.util.Locale.ROOT).orEmpty()
+                if (q !in curveName && q !in beanName && q !in taste && q !in nextAdj) return@filter false
+            }
+            true
+        }
+        sources.setCount(rows.size.takeUnless { sourceUnavailable })
+        if (sourceUnavailable) {
+            emptyTitle.text = getString(if (showJournal) R.string.journal_unavailable else R.string.history_unavailable)
+            emptyMessage.text = getString(if (showJournal) R.string.journal_unavailable else R.string.history_unavailable_message)
             emptyAction.visibility = View.GONE
-        } else {
-            rows = history.entries
-            sources.setCount(rows.size)
-            emptyTitle.text = getString(R.string.history_empty_title)
-            emptyMessage.text = getString(R.string.history_empty_message)
+        } else if (hasActiveFilter() && allRows.isNotEmpty() && rows.isEmpty()) {
+            emptyTitle.text = getString(R.string.history_filter_empty_title)
+            emptyMessage.text = getString(R.string.history_filter_empty_message)
+            emptyAction.text = getString(R.string.history_filter_clear)
             emptyAction.visibility = View.VISIBLE
+            emptyAction.setOnClickListener {
+                searchQuery = ""
+                filterBeanId = null; filterBeanLabel = null
+                filterCurveId = null; filterCurveLabel = null
+                filterNotesOnly = false
+                searchInput?.setText("")
+                applyFiltersAndBind()
+            }
+        } else {
+            emptyTitle.text = getString(if (showJournal) R.string.journal_empty else R.string.history_empty_title)
+            emptyMessage.text = getString(if (showJournal) R.string.journal_empty_hint else R.string.history_empty_message)
+            emptyAction.text = getString(if (showJournal) R.string.journal_migrate else R.string.history_select_curve)
+            emptyAction.visibility = View.VISIBLE
+            emptyAction.setOnClickListener {
+                if (showJournal) migrateRecent() else host.select(TaskDestination.CURVES)
+            }
         }
         adapter.replaceRows(rows)
         listStates[showJournal]?.let { historyList.onRestoreInstanceState(it) }
@@ -272,6 +477,11 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
             startActivity(Intent(host, HistoryDetailActivity::class.java).putExtra("shotId", preview.entry.id))
         }, visual = visual, onReadFailure = {
             if (renderedPreview === preview) renderedPreview = null
+        }, onShotDeleted = {
+            renderedPreview = null
+            render()
+        }, onLaunchBeanPrep = { prepIntent ->
+            brewFromHistory.launch(prepIntent)
         })
         val inlineDetailBack = TaskLayoutPolicy.inlineHistoryDetailBack(
             resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT,

@@ -18,10 +18,20 @@ import java.util.UUID
 
 /** Explicit human bean/dose intent. This screen never starts extraction or writes a device command. */
 class BeanPreparationActivity : ScaleOwnerActivity() {
-    companion object { private const val CAPTURE = 63; const val EXTRA_BATCH_ID = "prepareBeanBatchId" }
+    companion object {
+        private const val CAPTURE = 63
+        const val EXTRA_BATCH_ID = "prepareBeanBatchId"
+        const val EXTRA_LAUNCH_EXTRACTION = "launchExtraction"
+        const val EXTRA_CURVE_ID = "prepareCurveId"
+        const val RESULT_START_CURVE_ID = "resultStartCurveId"
+    }
     private var nextEventId = UUID.randomUUID().toString()
     private var draftBatchId: String? = null
     private var draftAmount = ""
+    private var draftCurveId: String? = null
+    private var launchExtraction = false
+    private var showHiddenBatches = false
+    private var amountAutoFilledForBatch: String? = null
     private var amount: EditText? = null
     private var capture: Button? = null
     private var scaleGuard: TextView? = null
@@ -36,6 +46,11 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         nextEventId = savedInstanceState?.getString("nextEventId") ?: nextEventId
         draftBatchId = savedInstanceState?.getString("draftBatchId") ?: intent.getStringExtra(EXTRA_BATCH_ID)
         draftAmount = savedInstanceState?.getString("draftAmount").orEmpty()
+        launchExtraction = savedInstanceState?.getBoolean("launchExtraction")
+            ?: intent.getBooleanExtra(EXTRA_LAUNCH_EXTRACTION, false)
+        draftCurveId = savedInstanceState?.getString("draftCurveId") ?: intent.getStringExtra(EXTRA_CURVE_ID)
+        showHiddenBatches = savedInstanceState?.getBoolean("showHiddenBatches") ?: false
+        amountAutoFilledForBatch = savedInstanceState?.getString("amountAutoFilledForBatch")
         errorResource = savedInstanceState?.getInt("errorResource", 0)?.takeIf { it != 0 }
         renderPreparation()
     }
@@ -124,7 +139,9 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             HoyiUi.button(this, actions, value, primary = primary, action = onClick).apply {
                 style.button(this, primary, outline = !primary)
                 val icon = when (value) {
-                    getString(R.string.dose_save_selection), getString(R.string.dose_confirm) -> "check"
+                    getString(R.string.dose_save_selection), getString(R.string.dose_confirm),
+                    getString(R.string.dose_confirm_one_step) -> "check"
+                    getString(R.string.dose_confirm_and_brew) -> "coffee"
                     getString(R.string.dose_return) -> "back"
                     getString(R.string.dose_add_beans) -> "bean"
                     else -> null
@@ -184,12 +201,14 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             val selected = current ?: return
             heading()
             inventory.batches().forEach { batch ->
-                val row = choice(batch.batch.id, batch.batch.bean.name, app.beanFlavorFor(batch.batch.bean.id), batch.balanceMg,
-                    getString(R.string.dose_batch_choice, batch.batch.bean.name, BeanQuantity.formatGrams(batch.balanceMg),
+                val resolvedName = app.beanDisplayNameFor(batch.batch.bean.id, batch.batch.bean.name)
+                val row = choice(batch.batch.id, resolvedName, app.beanFlavorFor(batch.batch.bean.id), batch.balanceMg,
+                    getString(R.string.dose_batch_choice, resolvedName, BeanQuantity.formatGrams(batch.balanceMg),
                         getString(R.string.beans_batch_id, beanBatchNumber(inventory, batch.batch.id))), false)
                 decorateChoice(row, batch.batch.id == selected.batchId)
             }
-            message(support, getString(R.string.dose_summary, selected.beanName,
+            val selectedName = app.beanDisplayNameFor(selected.beanId, selected.beanName)
+            message(support, getString(R.string.dose_summary, selectedName,
                 beanBatchNumber(inventory, selected.batchId), BeanQuantity.formatGrams(selected.amountMg)), true)
         }
         fun showReceipt() {
@@ -236,6 +255,17 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             if (current.confirmed) {
                 message(support, getString(if (matches) R.string.dose_confirmed else R.string.dose_ledger_conflict,
                     BeanQuantity.formatGrams(current.amountMg)))
+                if (launchExtraction && matches) {
+                    val targetCurveId = draftCurveId
+                        ?: app.resolvedDefaultCurveIdForBean(current.beanId)
+                        ?: getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
+                    if (!targetCurveId.isNullOrBlank()) {
+                        action(getString(R.string.beans_brew_with_bean), primary = true) {
+                            setResult(RESULT_OK, Intent().putExtra(RESULT_START_CURVE_ID, targetCurveId))
+                            finish()
+                        }
+                    }
+                }
             } else {
                 message(support, getString(if (current.attempted) R.string.dose_attempted else R.string.dose_saved))
                 val confirm = action(getString(if (current.attempted) R.string.dose_retry else R.string.dose_confirm), primary = true) {}
@@ -283,23 +313,80 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             style.add(content, style.text(getString(R.string.dose_next_cup), TaskProductVisualStyle.auxiliary, secondary = true), 8)
             if (nextEventId == current.eventId) { nextEventId = UUID.randomUUID().toString(); draftAmount = "" }
         }
-        val batches = inventory.batches()
-        if (batches.isEmpty()) {
+        val allBatches = inventory.batches()
+        if (allBatches.isEmpty()) {
             message(content, getString(R.string.dose_empty))
             action(getString(R.string.dose_add_beans), primary = true) { startActivity(Intent(this, BeanEntryActivity::class.java)) }
             return
         }
+        val activeBatches = allBatches.filter { it.balanceMg > 0L && !app.isBatchArchived(it.batch.id) }
+        val hiddenBatches = allBatches.filterNot { it.balanceMg > 0L && !app.isBatchArchived(it.batch.id) }
+        val explicitHidden = draftBatchId != null && hiddenBatches.any { it.batch.id == draftBatchId }
+        val batches = if (showHiddenBatches || activeBatches.isEmpty() || explicitHidden) allBatches else activeBatches
         heading()
         if (batches.none { it.batch.id == draftBatchId }) draftBatchId = batches.first().batch.id
+        val initialSelected = batches.first { it.batch.id == draftBatchId }
+        if (draftAmount.isBlank() && amountAutoFilledForBatch != initialSelected.batch.id) {
+            app.lastDoseMgForBean(initialSelected.batch.bean.id)?.let { lastMg ->
+                draftAmount = BeanQuantity.formatGrams(lastMg)
+                amountAutoFilledForBatch = initialSelected.batch.id
+            }
+        }
+        if (draftCurveId.isNullOrBlank()) {
+            draftCurveId = app.resolvedDefaultCurveIdForBean(initialSelected.batch.bean.id)
+                ?: getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
+        }
         val form = style.column("bean-full-field")
         support.addView(form, LinearLayout.LayoutParams(-1, -2))
         val selectedBean = style.text("", TaskProductVisualStyle.title, "product/preparation/selected-bean")
-        form.addView(selectedBean, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(16) })
+        form.addView(selectedBean, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(12) })
         val preview = DoseBalanceView(this, style = style)
+        val quickDoseRow = ShareChipFlowLayout(this, style.dp(8), style.dp(6)).apply {
+            tag = "product/preparation/quick-doses"
+        }
+        var curveValueView: TextView? = null
+        var primaryActionBtn: Button? = null
+        fun refreshCurveUi() {
+            val curveItem = draftCurveId?.let { runCatching { app.curves.find(it) }.getOrNull() }
+            curveValueView?.text = curveItem?.name ?: getString(R.string.dose_curve_unselected)
+            curveValueView?.setTextColor(if (curveItem != null) style.ink else style.muted)
+            primaryActionBtn?.text = getString(
+                if (launchExtraction && curveItem != null) R.string.dose_confirm_and_brew
+                else R.string.dose_confirm_one_step,
+            )
+        }
+        fun rebuildQuickDoses(beanId: String) {
+            quickDoseRow.removeAllViews()
+            val lastMg = app.lastDoseMgForBean(beanId)
+            val presets = linkedMapOf<Long, String>()
+            if (lastMg != null && lastMg > 0L) {
+                presets[lastMg] = getString(R.string.dose_quick_last, BeanQuantity.formatGrams(lastMg))
+            }
+            listOf(15_000L, 18_000L, 19_000L, 20_000L).forEach { mg ->
+                presets.putIfAbsent(mg, "${BeanQuantity.formatGrams(mg)} g")
+            }
+            presets.forEach { (mg, label) ->
+                val chip = style.text(label, TaskProductVisualStyle.auxiliary, "product/preparation/quick-dose/$mg").apply {
+                    minHeight = style.dp(36)
+                    gravity = Gravity.CENTER
+                    setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
+                    background = style.shape(style.page, outline = true, radius = 999)
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        val formatted = BeanQuantity.formatGrams(mg)
+                        draftAmount = formatted
+                        amount?.setText(formatted)
+                        amount?.setSelection(formatted.length)
+                    }
+                }
+                quickDoseRow.addView(chip)
+            }
+        }
         fun updatePreview() {
             val batch = batches.find { it.batch.id == draftBatchId }
             val mg = runCatching { BeanQuantity.parseGrams(amount?.text?.toString().orEmpty()) }.getOrNull()
-            if (mg != null && mg > 0 && errorResource == R.string.dose_bad_amount) {
+            if (mg != null && mg > 0 && (errorResource == R.string.dose_bad_amount || errorResource == R.string.dose_insufficient_stock)) {
                 errorResource = null
                 error?.text = ""
             }
@@ -310,19 +397,45 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         val choices = linkedMapOf<String, LinearLayout>()
         fun updateChoice() {
             val selected = batches.first { it.batch.id == draftBatchId }
-            selectedBean.text = selected.batch.bean.name + " · " +
+            val resolvedName = app.beanDisplayNameFor(selected.batch.bean.id, selected.batch.bean.name)
+            selectedBean.text = resolvedName + " · " +
                 getString(R.string.beans_batch_id, beanBatchNumber(inventory, selected.batch.id))
             choices.forEach { (id, row) -> decorateChoice(row, id == draftBatchId) }
+            rebuildQuickDoses(selected.batch.bean.id)
+            refreshCurveUi()
             updatePreview()
         }
         batches.forEach { batch ->
-            choices[batch.batch.id] = choice(batch.batch.id, batch.batch.bean.name, app.beanFlavorFor(batch.batch.bean.id), batch.balanceMg,
-                getString(R.string.dose_batch_choice, batch.batch.bean.name, BeanQuantity.formatGrams(batch.balanceMg),
+            val resolvedName = app.beanDisplayNameFor(batch.batch.bean.id, batch.batch.bean.name)
+            choices[batch.batch.id] = choice(batch.batch.id, resolvedName, app.beanFlavorFor(batch.batch.bean.id), batch.balanceMg,
+                getString(R.string.dose_batch_choice, resolvedName, BeanQuantity.formatGrams(batch.balanceMg),
                     getString(R.string.beans_batch_id, beanBatchNumber(inventory, batch.batch.id))), true).apply {
                 setOnClickListener {
                     draftBatchId = batch.batch.id
+                    app.lastDoseMgForBean(batch.batch.bean.id)?.let { lastMg ->
+                        val formatted = BeanQuantity.formatGrams(lastMg)
+                        draftAmount = formatted
+                        amountAutoFilledForBatch = batch.batch.id
+                        amount?.setText(formatted)
+                    }
+                    app.resolvedDefaultCurveIdForBean(batch.batch.bean.id)?.let { bound ->
+                        draftCurveId = bound
+                    }
                     updateChoice()
                 }
+            }
+        }
+        if (hiddenBatches.isNotEmpty() && activeBatches.isNotEmpty() && !explicitHidden) {
+            style.action(
+                content,
+                if (showHiddenBatches) getString(R.string.dose_hidden_batches_hide)
+                else getString(R.string.dose_hidden_batches_show, hiddenBatches.size),
+                "product/preparation/toggle-hidden-batches",
+                top = 4,
+            ) {
+                rememberDraft()
+                showHiddenBatches = !showHiddenBatches
+                renderPreparation()
             }
         }
         amount = beanInput(form, R.string.dose_amount, true).apply {
@@ -358,12 +471,44 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             }
         }
         form.addView(doseRow, LinearLayout.LayoutParams(-1, -2))
+        form.addView(quickDoseRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
         amount?.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updatePreview() }
             override fun afterTextChanged(s: Editable?) = Unit
         })
-        updateChoice()
+        if (launchExtraction) {
+            val curveRow = style.row("product/preparation/curve-row").apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = style.dp(48)
+                isClickable = true
+                isFocusable = true
+                setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+                background = style.shape(style.page, outline = true, radius = 12)
+                setOnClickListener {
+                    showBeanCurvePickerDialog(draftCurveId, allowClear = false) { pickedId ->
+                        if (pickedId != null) {
+                            draftCurveId = pickedId
+                            refreshCurveUi()
+                        }
+                    }
+                }
+            }
+            val curveLabel = style.text(getString(R.string.dose_curve_label), TaskProductVisualStyle.auxiliary, secondary = true)
+            val curveVal = style.text("", TaskProductVisualStyle.body, "product/preparation/curve-value").apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.END
+            }
+            curveValueView = curveVal
+            val changeText = style.text(getString(R.string.dose_curve_change), TaskProductVisualStyle.auxiliary).apply {
+                setTextColor(style.accent)
+            }
+            curveRow.addView(curveLabel, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) })
+            curveRow.addView(curveVal, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+            curveRow.addView(changeText, LinearLayout.LayoutParams(-2, -2))
+            support.addView(curveRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        }
         capture = HoyiUi.button(this, support, getString(R.string.dose_scale)) {
             if (!captureAllowed()) { errorResource = R.string.dose_scale_blocked; error?.setText(R.string.dose_scale_blocked); return@button }
             rememberDraft()
@@ -374,22 +519,47 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         style.add(support, style.text(getString(R.string.dose_scale_hint), TaskProductVisualStyle.auxiliary, secondary = true), 8)
         scaleGuard = style.text("", TaskProductVisualStyle.auxiliary, "product/preparation/scale-guard", true).also { style.add(support, it, 8) }
         support.addView(preview, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(16) })
-        val select = action(getString(R.string.dose_save_selection), primary = true) {}
+        val select = action(getString(if (launchExtraction) R.string.dose_confirm_and_brew else R.string.dose_confirm_one_step), primary = true) {}
+        primaryActionBtn = select
+        updateChoice()
         select.setOnClickListener {
             if (preparation.current()?.shotId == null && preparation.current() != null) { renderPreparation(); return@setOnClickListener }
             val mg = runCatching { BeanQuantity.parseGrams(amount?.text?.toString().orEmpty()).also { require(it > 0) } }.getOrElse {
                 errorResource = R.string.dose_bad_amount; error?.setText(R.string.dose_bad_amount); return@setOnClickListener
             }
-            val batch = batches.find { it.batch.id == draftBatchId }?.batch ?: return@setOnClickListener
+            val batchBalance = batches.find { it.batch.id == draftBatchId } ?: return@setOnClickListener
+            if (mg > batchBalance.balanceMg) {
+                errorResource = R.string.dose_insufficient_stock; error?.setText(R.string.dose_insufficient_stock); return@setOnClickListener
+            }
+            val batch = batchBalance.batch
+            val resolvedName = app.beanDisplayNameFor(batch.bean.id, batch.bean.name)
             rememberDraft()
             select.isEnabled = false
             val result = runCatching { synchronized(preparation) {
                 val active = preparation.current()
                 check(active == null || active.shotId != null)
-                preparation.select(nextEventId, batch.id, batch.bean.id, batch.bean.name, mg)
+                preparation.selectAndConfirm(nextEventId, batch.id, batch.bean.id, resolvedName, mg, inventory)
             } }
-            errorResource = if (result.isSuccess) null else R.string.dose_save_failed
-            if (result.isSuccess) renderPreparation() else { error?.setText(R.string.dose_save_failed); select.isEnabled = true }
+            if (result.isSuccess) {
+                errorResource = null
+                runCatching {
+                    val meta = app.beanMetadataResult.getOrThrow()
+                    meta.setDefaultDoseMg(batch.bean.id, mg)
+                    if (launchExtraction && !draftCurveId.isNullOrBlank()) {
+                        meta.setDefaultCurveId(batch.bean.id, draftCurveId)
+                    }
+                }
+                val resultIntent = Intent()
+                if (launchExtraction && !draftCurveId.isNullOrBlank()) {
+                    resultIntent.putExtra(RESULT_START_CURVE_ID, draftCurveId)
+                }
+                setResult(RESULT_OK, resultIntent)
+                finish()
+            } else {
+                errorResource = R.string.dose_confirm_failed
+                error?.setText(R.string.dose_confirm_failed)
+                select.isEnabled = true
+            }
         }
         val back = action(getString(R.string.dose_return)) { finish() }
         workspace.actionRowButtons = select to back
@@ -419,6 +589,10 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         rememberDraft()
         outState.putInt("errorResource", errorResource ?: 0)
         outState.putString("nextEventId", nextEventId); outState.putString("draftBatchId", draftBatchId); outState.putString("draftAmount", draftAmount)
+        outState.putBoolean("launchExtraction", launchExtraction)
+        outState.putString("draftCurveId", draftCurveId)
+        outState.putBoolean("showHiddenBatches", showHiddenBatches)
+        outState.putString("amountAutoFilledForBatch", amountAutoFilledForBatch)
     }
 }
 
