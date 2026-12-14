@@ -1,6 +1,5 @@
 package io.openhoyi.mobile
 
-import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,15 +9,16 @@ import android.graphics.Path
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.MotionEvent
 import android.graphics.RectF
-import android.widget.SeekBar
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 
 /** A display-only, shared-time plot. Each metric retains its own physical range. */
@@ -87,8 +87,9 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             if (field == value) return
             field = value
             stopRenderTransition()
-            inspectionDialog?.dismiss()
             inspectedTime = null
+            cachedFlowPoints = null
+            cachedFlowValues = emptyList()
             previousRanges = emptyMap()
             lastPointUpdateAt = null
             // The Activity sets identity before replacing points; do not animate or retain the
@@ -129,8 +130,18 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         }.joinToString("\n")
     }
 
-    private var inspectedTime: Long? = null
-    private var inspectionDialog: AlertDialog? = null
+    internal var inspectedTime: Long? = null
+        private set
+    private var cachedFlowPoints: List<ShotPoint>? = null
+    private var cachedFlowValues: List<Float?> = emptyList()
+    private fun liveFlowValues(): List<Float?> {
+        if (!liveChart) return emptyList()
+        if (cachedFlowPoints !== points) {
+            cachedFlowPoints = points
+            cachedFlowValues = CupFlowProjection.values(points)
+        }
+        return cachedFlowValues
+    }
     private val axisPreferences = context.getSharedPreferences(FixedChartAxes.PREFERENCES, Context.MODE_PRIVATE)
     private var fixedAxes = axisPreferences.getBoolean(FixedChartAxes.KEY, FixedChartAxes.DEFAULT)
     private var fixedInitialTimeSeconds = FixedChartAxes.readInitialTimeSeconds(axisPreferences)
@@ -661,7 +672,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         }
         if (inspectedTime != null && points.none { it.elapsedMs == inspectedTime }) {
             inspectedTime = null
-            inspectionDialog?.dismiss()
+            plot.clearScrubBounds()
         }
         updateSelection()
         updateDescription()
@@ -893,63 +904,30 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     fun dismissInspection() {
         stopRevealTransition()
         finishAxisAnimation()
-        inspectionDialog?.dismiss()
-    }
-
-    private fun inspectSample() {
-        if (points.isEmpty() || inspectionDialog != null) return
-        // A live append must not move the observation under a user's finger.
-        val samples = points.toList()
-        val inspectedFlow = if (liveChart) CupFlowProjection.values(samples) else emptyList()
-        val body = LinearLayout(context).apply {
-            orientation = VERTICAL
-            setPadding(dp(20f).toInt(), dp(12f).toInt(), dp(20f).toInt(), dp(12f).toInt())
-        }
-        val readout = TextView(context).apply {
-            tag = "chart-sample-readout"
-            textSize = 18f
-            setTextColor(context.getColor(R.color.mobile_text))
-            setTextIsSelectable(true)
-        }
-        body.addView(ScrollView(context).apply { addView(readout) }, LayoutParams(-1, dp(220f).toInt()))
-        val slider = SeekBar(context).apply {
-            tag = "chart-sample-slider"
-            max = samples.lastIndex
-            isEnabled = samples.size > 1
-            contentDescription = context.getString(R.string.task_chart_inspect_hint)
-        }
-        body.addView(slider, LayoutParams(-1, dp(48f).toInt()))
-        fun show(index: Int) {
-            val point = samples[index]
-            inspectedTime = point.elapsedMs
-            val title = context.getString(R.string.task_chart_sample_time,
-                String.format(Locale.ROOT, "%.2f", point.elapsedMs / 1000.0))
-            readout.text = (listOf(title) + ChartInspection.values(point, liveChart, inspectedFlow.getOrNull(index), includeLiveWeight = liveChart).filterKeys { !liveChart || it in visibleMetrics }.map { (metric, value) ->
-                val displayed = value?.let { (if (metric == ChartMetric.YIELD && point.beverageSource == BeverageWeightSource.ESTIMATED) "≈ " else "") + String.format(Locale.ROOT,
-                    if (metric == ChartMetric.WEIGHT || metric == ChartMetric.FLOW || metric == ChartMetric.TEMPERATURE) "%.2f" else "%.1f", it) + " " + metric.unit }
-                    ?: context.getString(when (metric) {
-                        ChartMetric.PRESSURE -> R.string.task_chart_not_brewing
-                        ChartMetric.FLOW -> R.string.task_chart_flow_unavailable
-                        else -> R.string.task_chart_missing_scale
-                    })
-                "${metricName(metric)}: $displayed"
-            }).joinToString("\n\n")
-            if (android.os.Build.VERSION.SDK_INT >= 30) slider.stateDescription = title
-            else slider.contentDescription = title + "; " + context.getString(R.string.task_chart_inspect_hint)
+        if (inspectedTime != null) {
+            inspectedTime = null
+            plot.clearScrubBounds()
             plot.invalidate()
         }
-        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) { show(progress) }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
-        val initial = ChartInspection.nearestIndex(samples, inspectedTime ?: samples.last().elapsedMs)!!
-        slider.progress = initial
-        show(initial)
-        inspectionDialog = AppDialog.show(context, context.getString(R.string.extraction_chart), body,
-            AppDialog.Action(context.getString(android.R.string.ok), onClick = {})).also { dialog ->
-                dialog.setOnDismissListener { inspectionDialog = null }
-            }
+    }
+
+    private fun buildScrubSnapshot(targetMs: Long): ChartScrubMath.SingleCupSnapshot? =
+        ChartScrubMath.buildSingleCupSnapshot(
+            points = points,
+            targetMs = targetMs,
+            liveChart = liveChart,
+            visibleMetrics = visibleMetrics,
+            pauseBaselineMs = data.pauseBaselineMs,
+            flowValues = liveFlowValues(),
+        )
+
+    private fun announceInspectedSample() {
+        val time = inspectedTime ?: return
+        val snapshot = buildScrubSnapshot(time) ?: return
+        val summary = (listOf(ChartScrubMath.formatSeconds(snapshot.elapsedMs)) + snapshot.entries.map { entry ->
+            "${metricName(entry.metric)} ${ChartScrubMath.formatMetricValue(entry.metric, entry.value, entry.estimated, entry.unit)}"
+        }).joinToString(", ")
+        plot.announceForAccessibility(summary)
     }
 
     private fun metricName(metric: ChartMetric) = context.getString(when (metric) {
@@ -1196,42 +1174,163 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     }
 
     private inner class MetricPlot(context: Context) : View(context) {
-        private val endpointLabels=LiveEndpointLabelLayer(context,::metricColor)
+        private val endpointLabels = LiveEndpointLabelLayer(context, ::metricColor)
+        private val scrubOverlay = ChartScrubOverlay(context, visual)
         private val plotBounds = RectF()
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         private var pendingRecipeTap = false
+        private var downX = 0f
+        private var downY = 0f
+        private var hitPlotOnDown = false
+        private var hitTooltipOnDown = false
+        private var scrubbing = false
+        private var verticalScroll = false
+        private var handlingTouchClick = false
+
+        fun clearScrubBounds() {
+            scrubOverlay.clearBounds()
+        }
+
+        private fun updateInspectedFromX(x: Float): Boolean {
+            if (!allowSampleInspection || points.isEmpty() || plotBounds.width() <= 0f) return false
+            val start = if (liveChart) renderTimeStart else data.timeStartMs
+            val end = if (liveChart) renderTimeEnd else data.timeEndMs
+            val targetMs = ChartScrubMath.timeForX(x, plotBounds.left, plotBounds.right, start, end)
+            val next = ChartInspection.nearestIndex(points, targetMs)?.let { points[it].elapsedMs }
+            if (next != inspectedTime) {
+                inspectedTime = next
+                invalidate()
+                return true
+            }
+            return false
+        }
+
         init {
             isFocusable = true
-            setOnClickListener {
-                if (pendingRecipeTap) {
-                    pendingRecipeTap = false
-                    onRecipeOverlayClick?.invoke()
-                } else if (allowSampleInspection) {
-                    inspectSample()
-                }
-            }
+            isClickable = true
         }
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                val recipeHit = productRenderer?.lastInteractiveRecipeRect?.let {
-                    !it.isEmpty && it.contains(event.x, event.y)
-                } == true
-                pendingRecipeTap = recipeHit && onRecipeOverlayClick != null
-            } else if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            if (handlingTouchClick) return true
+            if (pendingRecipeTap) {
                 pendingRecipeTap = false
-            } else if (event.actionMasked == MotionEvent.ACTION_UP) {
-                val recipeHit = productRenderer?.lastInteractiveRecipeRect?.let {
-                    !it.isEmpty && it.contains(event.x, event.y)
-                } == true
-                if (pendingRecipeTap && recipeHit && onRecipeOverlayClick != null) {
-                    return super.onTouchEvent(event)
+                onRecipeOverlayClick?.invoke()
+                return true
+            }
+            if (allowSampleInspection && points.isNotEmpty()) {
+                // Keyboard / TalkBack activation toggles inspection at the latest observed sample.
+                if (inspectedTime == null) {
+                    inspectedTime = points.last().elapsedMs
+                    invalidate()
+                    announceInspectedSample()
+                } else {
+                    inspectedTime = null
+                    scrubOverlay.clearBounds()
+                    invalidate()
                 }
-                pendingRecipeTap = false
-                if (allowSampleInspection && plotBounds.contains(event.x, event.y) && points.isNotEmpty()) {
-                    val fraction = ((event.x - plotBounds.left) / plotBounds.width()).coerceIn(0f, 1f)
-                    val start = if (liveChart) renderTimeStart else data.timeStartMs
-                    val end = if (liveChart) renderTimeEnd else data.timeEndMs
-                    val time = start + (fraction.toDouble() * (end - start)).toLong()
-                    inspectedTime = ChartInspection.nearestIndex(points, time)?.let { points[it].elapsedMs }
+                return true
+            }
+            return false
+        }
+
+        private fun notifyTouchClick() {
+            handlingTouchClick = true
+            try { performClick() } finally { handlingTouchClick = false }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!isEnabled) return false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    scrubbing = false
+                    verticalScroll = false
+                    val recipeHit = productRenderer?.lastInteractiveRecipeRect?.let {
+                        !it.isEmpty && it.contains(event.x, event.y)
+                    } == true
+                    pendingRecipeTap = recipeHit && onRecipeOverlayClick != null
+                    hitTooltipOnDown = !pendingRecipeTap && inspectedTime != null &&
+                        !scrubOverlay.lastTooltipRect.isEmpty && scrubOverlay.lastTooltipRect.contains(event.x, event.y)
+                    hitPlotOnDown = !pendingRecipeTap && !plotBounds.isEmpty && plotBounds.contains(event.x, event.y)
+                    return pendingRecipeTap || hitTooltipOnDown || (allowSampleInspection && points.isNotEmpty() && (hitPlotOnDown || inspectedTime != null))
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (verticalScroll) return false
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (!scrubbing && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                        pendingRecipeTap = false
+                        if (allowSampleInspection && points.isNotEmpty() && (hitPlotOnDown || hitTooltipOnDown) &&
+                            abs(dx) >= abs(dy) * 0.8f) {
+                            scrubbing = true
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            updateInspectedFromX(event.x)
+                            return true
+                        } else {
+                            verticalScroll = true
+                            parent?.requestDisallowInterceptTouchEvent(false)
+                            return false
+                        }
+                    }
+                    if (scrubbing) {
+                        updateInspectedFromX(event.x)
+                        return true
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (scrubbing) {
+                        scrubbing = false
+                        updateInspectedFromX(event.x)
+                        announceInspectedSample()
+                        return true
+                    }
+                    if (verticalScroll) {
+                        verticalScroll = false
+                        return false
+                    }
+                    val recipeHit = productRenderer?.lastInteractiveRecipeRect?.let {
+                        !it.isEmpty && it.contains(event.x, event.y)
+                    } == true
+                    if (pendingRecipeTap && recipeHit && onRecipeOverlayClick != null) {
+                        pendingRecipeTap = false
+                        notifyTouchClick()
+                        onRecipeOverlayClick?.invoke()
+                        return true
+                    }
+                    pendingRecipeTap = false
+                    if (hitTooltipOnDown && !scrubOverlay.lastTooltipRect.isEmpty &&
+                        scrubOverlay.lastTooltipRect.contains(event.x, event.y)) {
+                        inspectedTime = null
+                        scrubOverlay.clearBounds()
+                        invalidate()
+                        notifyTouchClick()
+                        return true
+                    }
+                    if (allowSampleInspection && points.isNotEmpty() && !plotBounds.isEmpty && plotBounds.contains(event.x, event.y)) {
+                        updateInspectedFromX(event.x)
+                        announceInspectedSample()
+                        notifyTouchClick()
+                        return true
+                    }
+                    if (inspectedTime != null) {
+                        inspectedTime = null
+                        scrubOverlay.clearBounds()
+                        invalidate()
+                        notifyTouchClick()
+                        return true
+                    }
+                    return false
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    pendingRecipeTap = false
+                    scrubbing = false
+                    verticalScroll = false
+                    return false
                 }
             }
             return super.onTouchEvent(event)
@@ -1275,9 +1374,25 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                     if (liveChart) revealThroughMs else null, if (liveChart) unavailableLiveMetrics else emptySet(),
                     simpleLivePresentation = liveCompactChrome, stageMarkersMs = stageMarkersMs,
                     stageOverlay = if (liveChart) stageOverlay else null))
-                if (liveChart && liveCompactChrome &&
-                    endpointLabels.draw(canvas, plotBounds, rendered, revealThroughMs, unavailableLiveMetrics, traceIdentity)) {
-                    postInvalidateOnAnimation()
+                val activeSnapshot = if (allowSampleInspection) inspectedTime?.let(::buildScrubSnapshot) else null
+                if (activeSnapshot != null) {
+                    val railBottom = if (!it.lastStageRailRect.isEmpty) it.lastStageRailRect.bottom else plotBounds.top
+                    scrubOverlay.drawSingleCup(
+                        canvas = canvas,
+                        plotBounds = plotBounds,
+                        topObstructionBottom = railBottom,
+                        data = rendered,
+                        snapshot = activeSnapshot,
+                        metricName = ::metricName,
+                        metricColor = ::metricColor,
+                        drawLine = false,
+                    )
+                } else {
+                    scrubOverlay.clearBounds()
+                    if (liveChart && liveCompactChrome &&
+                        endpointLabels.draw(canvas, plotBounds, rendered, revealThroughMs, unavailableLiveMetrics, traceIdentity)) {
+                        postInvalidateOnAnimation()
+                    }
                 }
                 return
             }
@@ -1361,6 +1476,21 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                 stroke.pathEffect = null
             }
             canvas.restore()
+            val fallbackSnapshot = if (allowSampleInspection) inspectedTime?.let(::buildScrubSnapshot) else null
+            if (fallbackSnapshot != null) {
+                scrubOverlay.drawSingleCup(
+                    canvas = canvas,
+                    plotBounds = plotBounds,
+                    topObstructionBottom = plotBounds.top,
+                    data = data,
+                    snapshot = fallbackSnapshot,
+                    metricName = ::metricName,
+                    metricColor = ::metricColor,
+                    drawLine = false,
+                )
+            } else {
+                scrubOverlay.clearBounds()
+            }
             if (points.isEmpty() && reference.isEmpty()) {
                 val empty = context.getString(R.string.chart_empty_title)
                 if (labels.measureText(empty) <= right - left) {
