@@ -230,15 +230,27 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                     getString(R.string.home_recovery_preheat_message)
                 else -> getString(R.string.home_recovery_shot_message)
             }
-            AlertDialog.Builder(host).setTitle(title).setMessage(message)
+            val currentSummary = if (recoveryKind == MachineWriteRecoveryState.Kind.SETTING) {
+                service?.snapshot?.settings?.let {
+                    "\n\n" + getString(R.string.recovery_guide_current_machine_summary, settingsPresentation.overview(it))
+                }.orEmpty()
+            } else ""
+            val guide = service?.machineRecoveryGuide()
+            AlertDialog.Builder(host).setTitle(title).setMessage(message + currentSummary)
                 .setPositiveButton(getString(R.string.home_recovery_clear)) { _, _ -> service?.acknowledgeManualSafety(); render() }
                 .apply {
-                    if (recoveryKind == MachineWriteRecoveryState.Kind.SETTING &&
-                        service?.canRefreshUnknownBoilerSettings == true)
+                    if (guide?.canRefreshReadback == true) {
+                        setNeutralButton(getString(R.string.recovery_guide_action_refresh)) { _, _ ->
+                            service?.requestMachineSettingsReadback(includeMissingSchedule = true, force = true)
+                            render()
+                        }
+                    } else if (recoveryKind == MachineWriteRecoveryState.Kind.SETTING &&
+                        service?.canRefreshUnknownBoilerSettings == true) {
                         setNeutralButton(getString(R.string.home_boiler_refresh)) { _, _ ->
                             service?.refreshUnknownBoilerSettings()?.let(::toast)
                             render()
                         }
+                    }
                 }
                 .setNegativeButton(getString(R.string.machine_settings_cancel), null).let(::showTransient)
         }.apply { visibility = View.GONE }
@@ -823,14 +835,15 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         dialog.setOnDismissListener { dialogMachineModes = null }
         AppDialog.show(dialog); transientDialogs += dialog
     }
+    private val simulatedMock: Boolean get() = BuildConfig.MOCK_MODE && service?.isFirmwareVmActive != true
     private fun sleepNow() {
-        if (BuildConfig.MOCK_MODE) { toast(getString(R.string.home_sleep_mock)); return }
+        if (simulatedMock) { toast(getString(R.string.home_sleep_mock)); return }
         service?.enterSleepNow()?.let(::toast)
         render()
     }
     private fun changeBoilerSetting(change: MachineSettingChange) {
         try {
-            if (BuildConfig.MOCK_MODE) return
+            if (simulatedMock) return
             val owner = service ?: return
             val admission = BoilerHeatingAdmission.evaluate(owner)
             if (!admission.canSubmit) {
@@ -845,7 +858,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         }
     }
     private fun refreshBoilerSettings() {
-        if (!BuildConfig.MOCK_MODE) service?.refreshUnknownBoilerSettings()?.let(::toast)
+        if (!simulatedMock) service?.refreshUnknownBoilerSettings()?.let(::toast)
         render()
     }
 
@@ -1005,12 +1018,12 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         steamBoilerTarget.showTarget(dial.steamTarget)
         renderBoilerTargetControls(owner)
         val heatingAdmission = BoilerHeatingAdmission.evaluate(owner, s, now)
-        val boilerEditable = heatingAdmission.canSubmit && !BuildConfig.MOCK_MODE
+        val boilerEditable = heatingAdmission.canSubmit && !simulatedMock
         val brewRecovery=owner?.settingWriteState==SettingsWriteTracker.State.UNKNOWN && owner.pendingSetting is MachineSettingChange.BrewHeating
         val steamRecovery=owner?.settingWriteState==SettingsWriteTracker.State.UNKNOWN && owner.pendingSetting is MachineSettingChange.SteamHeating
         fun allowSwitchOrObservation(toggle:HoyiSwitch,recovery:Boolean,brew:Boolean) {
             val admit=boilerEditable && !recovery
-            val observation=if(!admit && !BuildConfig.MOCK_MODE)owner?.captureBoilerReadbackRetry(recovery,brew) else null
+            val observation=if(!admit && !simulatedMock)owner?.captureBoilerReadbackRetry(recovery,brew) else null
             toggle.readbackRetry=observation?.let { retry ->
                 {if(service===owner) {retry();render()}}
             }
@@ -1038,7 +1051,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 val label = HomeBoilerSwitchPresentation.label(brew, checked,
                     owner?.pendingSetting, owner?.settingWriteState, owner?.boilerSettingsRecoveryBusy==true,
                     owner?.boilerReadbackReconnecting==true, preheatOccupied,
-                    heatingAdmission.reason.takeUnless { BuildConfig.MOCK_MODE })
+                    heatingAdmission.reason.takeUnless { simulatedMock })
                 val state = getString(label)
                 val heading = getString(if (brew) R.string.home_brew_boiler else R.string.home_steam_boiler)
                 boilerExceptions[toggle]?.let { status ->

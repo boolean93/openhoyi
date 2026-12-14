@@ -1,0 +1,42 @@
+<resources>
+    <string name="recovery_guide_title_setting">上次设置未收到咖啡机确认</string>
+    <string name="recovery_guide_title_schedule">每周开关机计划可能未保存完整</string>
+    <string name="recovery_guide_title_cups">累计杯数重置未收到确认</string>
+    <string name="recovery_guide_title_sleep">休眠指令未收到确认</string>
+    <string name="recovery_guide_title_preheat">预热状态未收到确认</string>
+    <string name="recovery_guide_title_shot">上次萃取结束未收到确认</string>
+    <string name="recovery_guide_title_unknown">检测到无法识别的历史操作记录</string>
+
+    <string name="recovery_guide_body_setting">刚才的设置修改未收到咖啡机确认，已暂停后续修改且不会自动重发。请先核对机器当前状态。</string>
+    <string name="recovery_guide_body_setting_item">修改“%1$s”时未收到咖啡机确认，已暂停后续修改且不会自动重发。请先核对机器当前状态。</string>
+    <string name="recovery_guide_body_schedule">同步每周开关机计划时失去确认，已暂停修改且不会自动补发。请查看咖啡机上的每日时间。</string>
+    <string name="recovery_guide_body_cups">累计杯数重置未收到咖啡机确认，已暂停相关操作且不会自动重发。请查看咖啡机屏幕杯数。</string>
+    <string name="recovery_guide_body_sleep">休眠操作未收到咖啡机确认，已暂停相关控制且不会自动重发。请查看机器是否已进入休眠。</string>
+    <string name="recovery_guide_body_preheat">预热或取消结果未收到确认，请确认咖啡机是否仍在预热；必要时可先在萃取页点“取消预热”。</string>
+    <string name="recovery_guide_body_shot">上次萃取结束状态未收到确认，请先确认咖啡机已停止出水，再恢复远程控制。</string>
+    <string name="recovery_guide_body_unknown">为防止误操作已暂停远程控制，请连接原咖啡机后前往维护页导出诊断日志排查。</string>
+    <string name="recovery_guide_unsent_summary">排队中的其余 %1$d 项设置已自动暂停，均未发送。</string>
+
+    <string name="recovery_guide_step_connect">已连接原咖啡机</string>
+    <string name="recovery_guide_step_awake">咖啡机处于待机唤醒状态</string>
+    <string name="recovery_guide_step_settings">已读取咖啡机当前设置</string>
+    <string name="recovery_guide_step_reconnect_settings">请重新连接咖啡机以读取最新设置</string>
+    <string name="recovery_guide_step_schedule">已读取完整每周计划</string>
+    <string name="recovery_guide_step_cups">已核对咖啡机当前杯数</string>
+    <string name="recovery_guide_step_sleep_state">已收到咖啡机最新休眠或待机状态</string>
+
+    <string name="recovery_guide_action_connect">去连接设备</string>
+    <string name="recovery_guide_action_reconnect">去重连并核对</string>
+    <string name="recovery_guide_action_refresh">读取当前设置</string>
+    <string name="recovery_guide_action_refreshing">正在读取…</string>
+    <string name="recovery_guide_action_acknowledge">我已核对机器，恢复操作</string>
+    <string name="recovery_guide_action_maintenance">前往维护排查</string>
+    <string name="recovery_guide_current_machine_summary">当前从咖啡机读取到的状态：\n%1$s</string>
+
+    <string name="settings_queue_syncing">正在同步：%1$s</string>
+    <string name="settings_queue_pending_count">另有 %1$d 项等待发送</string>
+    <string name="settings_queue_chip_cancel">待同步：%1$s · 取消</string>
+    <string name="settings_queue_unsent_notice">前一项未确认或失败，已停止发送：%1$s</string>
+    <string name="settings_queue_failed_notice">同步失败：%1$s（未自动重发）</string>
+    <string name="settings_queue_dismiss">知道了</string>
+</resources>
