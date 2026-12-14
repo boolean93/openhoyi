@@ -15,6 +15,7 @@ import io.openhoyi.session.ManualRecoverySettingsEvidence
 import io.openhoyi.session.BrewWriteDispatchPermit
 import io.openhoyi.session.BrewPreparationWatchdog
 import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.PassiveScaleTareController
 import io.openhoyi.session.PassiveShotDetector
 import io.openhoyi.session.RightLeverAutoController
 import io.openhoyi.session.WeightReading
@@ -139,6 +140,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal var brewFeedbackResult: BrewFeedbackResult? = null
         private set
     private val passiveShot = PassiveShotDetector()
+    private val passiveScaleTare = PassiveScaleTareController()
     private val rightLeverAuto = RightLeverAutoController()
     private var passiveCurveId: String = ShotHistory.MANUAL_CURVE_ID
     private var passiveSlot: Int = 6
@@ -248,6 +250,19 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         MachineWriteRecoveryState.Kind.SLEEP_NOW -> MachineRecoveryActivity.isBusy(sleepNow.state) &&
             machineWriteRecovery.owns(sleepRecoveryOwner)
         else -> false
+    }
+    /** True when any unresolved safety record (excluding a normal in-flight routine setting write) holds the gate. */
+    internal val hasUnresolvedSafetyBlockForSettingQueue: Boolean get() {
+        if (leverWriteBlock != null || shotRecovery.pending || opaqueV2RecoveryFence) return true
+        if (machineOperations?.splitStorageFailed == true ||
+            machineOperations?.restoredAndResolved == true ||
+            machineOperations?.splitRecoveryBlocked == true ||
+            splitRecoveryChoices.isNotEmpty()
+        ) return true
+        if (machineWriteRecovery.pending) {
+            return !(machineWriteRecovery.kind == MachineWriteRecoveryState.Kind.SETTING && ongoingSettingsWrite)
+        }
+        return false
     }
     /** Display-only update gate. The service remains the sole machine-control authority. */
     internal val updateInterruptionBlocked: Boolean get() = releaseUpdateInterruptionBlocked(
@@ -503,12 +518,30 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val address = it.scaleAddress ?: return@let null
         ExtractionScaleReadout.Owner(it,it.extraction,it.extraction.displayShotSerial,scaleConnectionEpoch,address)
     }
+    private fun passiveScaleReadoutOwner(shotId: String?, current: NativeDeviceHub? = hub): ExtractionScaleReadout.PassiveOwner? {
+        val id = shotId ?: return null
+        val activeHub = current ?: return null
+        val address = activeHub.scaleAddress ?: return null
+        return ExtractionScaleReadout.PassiveOwner(activeHub, id, scaleConnectionEpoch, address)
+    }
     private fun observeScaleReadoutProof() {
         val controller = hub?.extraction
         val proof = controller?.displayTareBaseline?.let {
             ExtractionScaleReadout.Proof(it.shotSerial,it.baselineHundredthsGram,it.confirmedAtMs)
         }
         extractionScaleReadout.observeProof(scaleReadoutOwner(),proof,controller?.state ?: shotState)
+        if (passiveScaleTare.active) {
+            val passiveProof = passiveScaleTare.confirmedBaseline?.let {
+                ExtractionScaleReadout.PassiveProof(it.shotId, it.baselineHundredthsGram, it.confirmedAtMs, it.generation)
+            }
+            extractionScaleReadout.observePassiveProof(
+                passiveScaleReadoutOwner(passiveScaleTare.shotId),
+                passiveProof,
+                reTaring = passiveScaleTare.reTaringForCupPlacement,
+            )
+        } else {
+            extractionScaleReadout.observePassiveProof(null, null)
+        }
     }
     internal fun extractionScaleValue(now: Long): ExtractionScaleReadout.Value {
         observeScaleReadoutProof()
@@ -888,7 +921,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             checkPendingIdleFreshStartTimeout(elapsedNow())
             if (mock == null && mockExtractionOwner == null) {
                 advanceSequence(elapsedNow())
-                evaluateRightLeverAuto(elapsedNow())
+                evaluatePassiveScale(elapsedNow())
             }
             val current = shotState
             val historyState = if (v2SettingEvidence && mock == null)
@@ -972,6 +1005,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     internal fun scaleTrendAt(now: Long): List<ScaleTrendWindow.Point> = scaleTrend.points(now)
     private var scaleConnectionEpoch = 0L
+    private var scaleObservationSerial = 0L
     private val beanDoseCapture = BeanDoseCapturePolicy()
     internal fun resetBeanDoseCapture() = beanDoseCapture.reset()
     internal fun beanDoseCaptureAt(now: Long): Int? {
@@ -984,13 +1018,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now), now)
     }
     private fun onScaleObservation(observation: ScaleObservation) {
+        scaleObservationSerial++
         if (BuildConfig.MOCK_MODE && mockScaleVisualInput.isInstalled) mockScaleVisualObservationSerial++
         scaleTrend.observe(observation, snapshot.scaleState, elapsedNow())
         snapshot = snapshot.copy(scaleObservation = observation, scaleCapabilities = observation.capabilities)
         // Consume every notification, not just the last frame at the UI refresh.
         val now = elapsedNow()
         beanDoseCaptureAt(now)
-        evaluateRightLeverAuto(now)
+        evaluatePassiveScale(now)
     }
     fun requestCoffeeRecoverySoon(){if(!BuildConfig.MANUAL_REAL_BLE_EXISTING_ID && appVisibility.visible)hub?.requestCoffeeRecoverySoon()}
     private fun onDeviceState(role: DeviceRole, state: DeviceState) {
@@ -1005,6 +1040,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (role == DeviceRole.BOOKOO && state != DeviceState.READY) {
             scaleConnectionEpoch++; beanDoseCapture.reset()
             scaleTrend.observe(null, state, elapsedNow())
+            if (passiveScaleTare.active) passiveScaleTare.onScaleDisconnected()
             if (rightLeverAuto.active) {
                 rightLeverAuto.onScaleDisconnected()
                 activeShotTargetHundredthsGram = null
@@ -1064,6 +1100,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (role == DeviceRole.COFFEE && state != DeviceState.READY) {
             temperatureWrite.disconnected(settingsSampleSerial)
             boilerTargetSteps.sessionChanged(null)
+            routineSettingQueue.sessionChanged(null)
         }
         // The controller consumes idle synchronously; a link loss between that proof and
         // watchShot finalization cannot undo it. A passive cup has its own end boundary.
@@ -1095,6 +1132,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 // without confirming an end, abandoning history or raising a recovery warning.
                 discardPassiveSeries(requireDeviceMatch = false, observedEnd = false)
             }
+            passiveScaleTare.reset()
         }
         event("${getString(if (role == DeviceRole.COFFEE) R.string.home_coffee else R.string.home_scale)}: ${state.name}")
         if (role == DeviceRole.COFFEE) refreshSafetyNotification()
@@ -1267,6 +1305,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     }
                     passiveSlot = if (isRightLever) ShotHistory.RIGHT_LEVER_SLOT else 6
                     resetRightLeverAutoState(clearSnapshot = true)
+                    passiveScaleTare.begin(
+                        id = provisionalId,
+                        startedAtMs = passiveEvent.first.atMs,
+                        initialElapsedSeconds = passiveEvent.first.frame.elapsedSeconds,
+                        scaleReadyAtStart = snapshot.scaleState == DeviceState.READY &&
+                            hub?.scaleCapabilities?.weight == true,
+                        initialScaleEpoch = scaleConnectionEpoch,
+                    )
                     if (isRightLever) {
                         rightLeverAutoSnapshot = sentSnapshot
                         val expectation = sentSnapshot?.let {
@@ -1295,24 +1341,27 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         activeShotTargetHundredthsGram = null
                     }
                     series.begin(provisionalId, passiveEvent.first.atMs, passiveCurveId, passive = true, slot = passiveSlot)
-                    extractionScaleReadout.begin(provisionalId, activeShotTargetHundredthsGram,
-                        openingWeight = passiveOpeningWeight?.takeIf { it.frameAt == passiveEvent.first.atMs })
+                    extractionScaleReadout.begin(
+                        provisionalId,
+                        activeShotTargetHundredthsGram,
+                        openingWeight = passiveOpeningWeight?.takeIf { it.frameAt == passiveEvent.first.atMs },
+                        passiveOwner = passiveScaleReadoutOwner(provisionalId),
+                    )
                     passiveOpeningWeight = null
                     observeExtractionScaleEndpoint(frame, receivedAtMs, now, currentShot = true)
                     manualPresentation.started(provisionalId)
                     val feedbackSlot = passiveEvent.first.frame.slotOrPhase
                     beginBrewFeedback(provisionalId, feedbackSlot, if (feedbackSlot == 6) 0 else null,
                         appShot = false)
+                    evaluatePassiveScale(now)
                     recordMachinePoint(passiveEvent.first.frame, passiveEvent.first.atMs)
                     recordMachinePoint(passiveEvent.second.frame, passiveEvent.second.atMs)
-                    if (isRightLever) evaluateRightLeverAuto(now)
                     refreshSafetyNotification()
                 }
                 PassiveShotDetector.Event.Committed -> {
                     ensurePassiveHistoryCommitted()
                 }
                 is PassiveShotDetector.Event.Point -> {
-                    recordMachinePoint(passiveEvent.value.frame, passiveEvent.value.atMs)
                     if (rightLeverAuto.active) {
                         val newlyMismatched = rightLeverAuto.observeMachineFrame(
                             passiveEvent.value.frame, passiveEvent.value.atMs)
@@ -1335,10 +1384,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                                 passiveSlot = 6
                                 series.updateCurveId(ShotHistory.MANUAL_CURVE_ID, slot = 6)
                             }
-                        } else {
-                            evaluateRightLeverAuto(now)
                         }
                     }
+                    evaluatePassiveScale(now)
+                    recordMachinePoint(passiveEvent.value.frame, passiveEvent.value.atMs)
                 }
                 PassiveShotDetector.Event.Ended -> {
                     val timing = currentTimingEvidence()
@@ -1372,6 +1421,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     } else {
                         discardPassiveSeries(requireDeviceMatch = true, observedEnd = true)
                     }
+                    passiveScaleTare.reset()
                 }
                 PassiveShotDetector.Event.Interrupted -> Unit
             }
@@ -1411,6 +1461,82 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
     }
 
+    private fun evaluatePassiveScale(now: Long) {
+        if (!passiveShot.active) return
+        val current = hub ?: return
+        val caps = current.scaleCapabilities
+        val scaleReady = snapshot.scaleState == DeviceState.READY
+        if (passiveScaleTare.active) {
+            val rawReading = snapshot.scaleObservation?.takeIf { it.capabilities.weight }
+                ?.let { WeightReading(it.hundredthsGram, it.receivedAtMs) }
+            val wasCupPending = passiveScaleTare.cupPlacementPending
+            val tareBusy = tareState in setOf(StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO)
+            val action = passiveScaleTare.evaluate(
+                nowMs = now,
+                scaleReady = scaleReady,
+                scaleCanTare = caps.tare && caps.automaticTare,
+                reading = rawReading,
+                scaleEpoch = scaleConnectionEpoch,
+                sampleSerial = scaleObservationSerial,
+                tareBusy = tareBusy,
+            )
+            if (!wasCupPending && passiveScaleTare.cupPlacementPending && rightLeverAuto.active) {
+                rightLeverAuto.onCupPlacementRebaseStart(now)
+            } else if (wasCupPending && !passiveScaleTare.cupPlacementPending &&
+                action != PassiveScaleTareController.Action.CUP_PLACEMENT_RETARE &&
+                !passiveScaleTare.cupPlacementRetareUsed &&
+                !passiveScaleTare.retareFailed &&
+                !passiveScaleTare.scaleDisarmed &&
+                rightLeverAuto.active
+            ) {
+                rightLeverAuto.onCupPlacementRebaseCancelled()
+            }
+            if (action == PassiveScaleTareController.Action.TARE ||
+                action == PassiveScaleTareController.Action.CUP_PLACEMENT_RETARE
+            ) {
+                val isRetare = action == PassiveScaleTareController.Action.CUP_PLACEMENT_RETARE
+                val expectedShotId = passiveScaleTare.shotId
+                val expectedScaleEpoch = scaleConnectionEpoch
+                val expectedCoffeeGeneration = current.coffeeGeneration
+                val kind = if (rightLeverAutoActive) "right_lever" else "manual"
+                val reason = if (isRetare) "cup_placement" else "start"
+                if (rightLeverAuto.active) rightLeverAuto.onExternalTareDispatched(now, allowRetare = isRetare)
+                logs.record(
+                    "passive_scale.tare_requested",
+                    mapOf("kind" to kind, "reason" to reason, "target" to rightLeverAuto.targetHundredthsGram.toString()),
+                )
+                current.tareScale(beforeDispatch = {
+                    hub === current && current.coffeeGeneration == expectedCoffeeGeneration &&
+                        scaleConnectionEpoch == expectedScaleEpoch &&
+                        passiveShot.active && passiveScaleTare.active &&
+                        passiveScaleTare.shotId == expectedShotId &&
+                        !passiveScaleTare.scaleDisarmed &&
+                        !(rightLeverAuto.active && rightLeverAuto.stopIssued) &&
+                        snapshot.scaleState == DeviceState.READY &&
+                        current.scaleCapabilities.tare && current.scaleCapabilities.automaticTare
+                }) { result ->
+                    val succeeded = result is OperationResult.Success
+                    val at = elapsedNow()
+                    if (passiveScaleTare.active && passiveScaleTare.shotId == expectedShotId) {
+                        passiveScaleTare.onTareResult(succeeded, at)
+                    }
+                    if (rightLeverAuto.active && rightLeverAuto.shotId == expectedShotId) {
+                        rightLeverAuto.onTareResult(succeeded, at)
+                    }
+                    logs.record(
+                        "passive_scale.tare_result",
+                        mapOf("kind" to kind, "reason" to reason, "result" to result.javaClass.simpleName),
+                    )
+                    if (succeeded && passiveShot.active && passiveScaleTare.shotId == expectedShotId) {
+                        evaluatePassiveScale(at)
+                    }
+                }
+            }
+            observeScaleReadoutProof()
+        }
+        evaluateRightLeverAuto(now)
+    }
+
     private fun evaluateRightLeverAuto(now: Long) {
         if (!rightLeverAuto.active || !rightLeverAutoActive) return
         val current = hub ?: return
@@ -1421,7 +1547,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             nowMs = now,
             scaleReady = snapshot.scaleState == DeviceState.READY,
             scaleSupportsTargetWeight = caps.supportsTargetWeight,
-            scaleCanTare = caps.tare && caps.automaticTare,
+            scaleCanTare = false,
             reading = reading,
             scaleEpoch = scaleConnectionEpoch,
         )) {
@@ -1431,21 +1557,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     extractionScaleReadout.clearTarget()
                 }
             }
-            RightLeverAutoController.Action.TARE -> {
-                val expectedScaleEpoch = scaleConnectionEpoch
-                val expectedCoffeeGeneration = current.coffeeGeneration
-                logs.record("lever_auto.tare_requested", mapOf("target" to rightLeverAuto.targetHundredthsGram.toString()))
-                current.tareScale(beforeDispatch = {
-                    hub === current && current.coffeeGeneration == expectedCoffeeGeneration &&
-                        scaleConnectionEpoch == expectedScaleEpoch &&
-                        rightLeverAutoActive && rightLeverAuto.active && !rightLeverAuto.stopIssued &&
-                        !rightLeverAuto.scaleDisarmed && snapshot.scaleState == DeviceState.READY &&
-                        current.scaleCapabilities.automaticTare
-                }) { result ->
-                    rightLeverAuto.onTareResult(result is OperationResult.Success, elapsedNow())
-                    logs.record("lever_auto.tare_result", mapOf("result" to result.javaClass.simpleName))
-                }
-            }
+            RightLeverAutoController.Action.TARE -> Unit
             RightLeverAutoController.Action.STOP_TARGET_WEIGHT -> {
                 ensurePassiveHistoryCommitted()
                 dispatchRightLeverAutoStop(io.openhoyi.session.StopReason.TARGET_WEIGHT)
@@ -2317,9 +2429,310 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (boilerTargetSteps.active) handler.postDelayed(boilerTargetPump, 100L)
     }
 
+    private val routineSettingQueue = MachineSettingsWriteQueue()
+    private val routineSettingPump = Runnable { pumpRoutineSettings() }
+
+    internal val machineSettingInFlightSlot: MachineSettingsWriteQueue.Slot? get() = routineSettingQueue.inFlightSlot
+    internal val machineSettingQueueActive: Boolean get() = routineSettingQueue.active
+    internal val machineSettingQueueCount: Int get() = routineSettingQueue.queuedCount
+    internal fun machineSettingSlotFeedback(slot: MachineSettingsWriteQueue.Slot): MachineSettingsWriteQueue.Feedback? =
+        routineSettingQueue.feedback(slot)
+    internal fun machineSettingQueuedIntent(slot: MachineSettingsWriteQueue.Slot): MachineSettingsWriteQueue.Intent? =
+        routineSettingQueue.queuedIntent(slot)
+    internal fun cancelQueuedMachineSetting(slot: MachineSettingsWriteQueue.Slot): Boolean {
+        val removed = routineSettingQueue.cancelQueued(slot)
+        if (removed) pumpRoutineSettings()
+        return removed
+    }
+    internal fun clearMachineSettingQueueNotices() {
+        routineSettingQueue.clearNotices()
+    }
+
+    internal fun submitMachineSetting(change: MachineSettingChange): String? {
+        clearPendingIdleFreshStart()
+        val intent = MachineSettingsWriteQueue.Intent.fromChange(change)
+        if (intent == null) {
+            if (routineSettingQueue.active) return getString(R.string.service_write_setting_pending)
+            return changeMachineSetting(change)
+        }
+        routineSettingQueue.sessionChanged(boilerTargetSession())
+        if (!appVisibility.visible || !MachineSettingsEditGate.canQueueSetting(this, intent.slot)) {
+            return changeMachineSetting(change)
+        }
+        if (change is MachineSettingChange.SleepScheduleEnabled && change.enabled && !sleepScheduleFresh) {
+            return changeMachineSetting(change)
+        }
+        if (change is MachineSettingChange.LeverMode &&
+            !io.openhoyi.session.MachineModeFirmwarePolicy.permits(change, coffeeFirmware)) {
+            return getString(R.string.slow_global_firmware_required)
+        }
+        if (!routineSettingQueue.enqueue(intent, snapshot.settings)) return null
+        return pumpRoutineSettings()
+    }
+
+    private fun routineChannelState(channel: MachineSettingsWriteQueue.Channel): Pair<MachineSettingChange?, SettingsWriteTracker.State> =
+        if (mock != null) {
+            pendingSetting to settingWriteState
+        } else when (channel) {
+            MachineSettingsWriteQueue.Channel.TEMPERATURE -> temperatureWrite.change to temperatureWrite.state
+            MachineSettingsWriteQueue.Channel.ORDINARY,
+            MachineSettingsWriteQueue.Channel.SPLIT_BOILER -> settingsWrite.change to settingsWrite.state
+        }
+
+    private fun stopRoutineQueue(reason: String) {
+        logs.record("settings.queue_stopped", mapOf("ownerId" to ownerId, "reason" to reason))
+        routineSettingQueue.stop(MachineSettingsWriteQueue.Feedback.NOT_SENT)
+    }
+
+    private fun pumpRoutineSettings(): String? {
+        handler.removeCallbacks(routineSettingPump)
+        routineSettingQueue.sessionChanged(boilerTargetSession())
+        if (!routineSettingQueue.active) return null
+        routineSettingQueue.inFlight?.let { active ->
+            val (observedChange, observedState) = routineChannelState(active.channel)
+            routineSettingQueue.observe(active.channel, observedChange, observedState)
+        }
+        var immediateBlock: String? = null
+        if (routineSettingQueue.inFlight == null && routineSettingQueue.active) {
+            val stopReason = when {
+                !appVisibility.visible -> "not_visible"
+                manualShotActive -> "manual_shot"
+                ShotGate.active(shotState) -> "shot_active"
+                brewPreparation.active -> "preheat_active"
+                hasUnresolvedSafetyBlockForSettingQueue -> "safety_block"
+                settingsWrite.state in setOf(SettingsWriteTracker.State.FAILED, SettingsWriteTracker.State.UNKNOWN) -> "settings_${settingsWrite.state}"
+                temperatureWrite.state in setOf(SettingsWriteTracker.State.FAILED, SettingsWriteTracker.State.UNKNOWN) -> "temp_${temperatureWrite.state}"
+                sleepNowUnresolved -> "sleep_unresolved"
+                cupResetBusy -> "cup_busy"
+                scheduleBusy -> "schedule_busy"
+                else -> null
+            }
+            if (stopReason != null) {
+                stopRoutineQueue(stopReason)
+                return null
+            }
+            val syncBusy = boilerTargetSteps.active ||
+                blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK) ||
+                temperatureWrite.busy ||
+                temperatureWrite.state == SettingsWriteTracker.State.WAITING_READBACK
+            if (!syncBusy) {
+                if (!MachineSettingsEditGate.allowed(this)) {
+                    stopRoutineQueue("edit_gate_disallowed")
+                    return null
+                }
+                val observed = snapshot.settings
+                if (observed == null) {
+                    stopRoutineQueue("settings_missing")
+                    return null
+                }
+                val nextIntent = routineSettingQueue.peekNext(observed)
+                if (nextIntent != null) {
+                    val resolved = nextIntent.resolve(observed)
+                    if (resolved == null) {
+                        stopRoutineQueue("resolve_failed")
+                        return null
+                    }
+                    val waitingCompanion = mock == null &&
+                        (resolved is MachineSettingChange.StandbyDelay || resolved is MachineSettingChange.StandbyTemperature) &&
+                        !temperatureWrite.companionAvailable(resolved, settingsSampleSerial, hub?.coffeeAddress)
+                    if (!waitingCompanion) {
+                        val channel = when {
+                            SettingsReadbackPolicy.isBoiler(resolved) && allowsSplitBoiler() ->
+                                MachineSettingsWriteQueue.Channel.SPLIT_BOILER
+                            SettingsReadbackPolicy.isTemperature(resolved) ->
+                                MachineSettingsWriteQueue.Channel.TEMPERATURE
+                            else -> MachineSettingsWriteQueue.Channel.ORDINARY
+                        }
+                        val blocked = applyMachineSetting(resolved)
+                        if (blocked != null) {
+                            stopRoutineQueue("apply_blocked:$blocked")
+                            immediateBlock = blocked
+                            return immediateBlock
+                        }
+                        routineSettingQueue.markDispatched(nextIntent, resolved, channel)
+                        if (mock != null) {
+                            routineSettingQueue.observe(channel, pendingSetting, settingWriteState)
+                        }
+                    }
+                }
+            }
+        }
+        if (routineSettingQueue.active) handler.postDelayed(routineSettingPump, 100L)
+        return immediateBlock
+    }
+
+    internal fun machineRecoveryGuide(): MachineRecoveryGuide? {
+        val now = elapsedNow()
+        val idle = snapshot.coffee as? IdleTelemetry
+        val freshAwake = idle?.let { it.sleepStateRaw == 0 && it.alarmBits and 0xBFFF == 0 } == true &&
+            TelemetryFreshness.isFresh(snapshot.coffeeAt, now)
+        val unsentCount = routineSettingQueue.allFeedbacks().values.count {
+            it == MachineSettingsWriteQueue.Feedback.NOT_SENT
+        }
+        val splitChoices = splitRecoveryChoices
+        if (splitChoices.isNotEmpty()) {
+            val firstChoice = splitChoices.first()
+            val connected = snapshot.coffeeState == DeviceState.READY &&
+                hub?.coffeeAddress?.equals(firstChoice.entry.address, ignoreCase = true) == true
+            val obsReady = splitObservation(firstChoice) != null
+            val kind = if (firstChoice.entry.kind == SplitMachineWriteJournal.Kind.SCHEDULE)
+                MachineRecoveryGuide.Kind.SLEEP_SCHEDULE else MachineRecoveryGuide.Kind.SPLIT
+            val canRefresh = connected && !obsReady && (canRefreshUnknownSleepSchedule ||
+                canRefreshUnknownBoilerSettings || (!staleSettingsRefreshBusy && settingsRefreshSafe() && hub?.canRefreshStaleSettings == true))
+            return MachineRecoveryGuide.build(
+                kind = kind,
+                connectedOriginal = connected,
+                awakeIdle = freshAwake,
+                freshEvidenceReady = obsReady,
+                canAcknowledge = obsReady,
+                canRefreshReadback = canRefresh,
+                refreshBusy = staleSettingsRefreshBusy || boilerSettingsRecoveryBusy || sleepScheduleRecoveryBusy,
+                unsentQueueCount = unsentCount,
+                isSplit = true,
+            )
+        }
+        if (manualSafetyResource != null) {
+            val connected = snapshot.coffeeState == DeviceState.READY && shotRecovery.matchesDevice(hub?.coffeeAddress)
+            return MachineRecoveryGuide.build(
+                kind = MachineRecoveryGuide.Kind.SHOT,
+                connectedOriginal = connected,
+                awakeIdle = freshAwake && shotRecoveryClearBlock == null,
+                freshEvidenceReady = shotRecoveryClearBlock == null,
+                canAcknowledge = shotRecoveryClearBlock == null,
+                canRefreshReadback = false,
+                refreshBusy = false,
+                unsentQueueCount = unsentCount,
+            )
+        }
+        if (opaqueV2RecoveryFence) {
+            return MachineRecoveryGuide.build(
+                kind = MachineRecoveryGuide.Kind.UNKNOWN,
+                connectedOriginal = false,
+                awakeIdle = false,
+                freshEvidenceReady = false,
+                canAcknowledge = false,
+                canRefreshReadback = false,
+                refreshBusy = false,
+            )
+        }
+        val writeKind = machineWriteRecovery.kind ?: return null
+        if (ongoingMachineWrite) return null
+        val connected = snapshot.coffeeState == DeviceState.READY && machineWriteRecovery.matchesDevice(hub?.coffeeAddress)
+        val current = hub
+        val canAck = machineWriteAcknowledgementAvailable && when (writeKind) {
+            MachineWriteRecoveryState.Kind.SETTING -> {
+                val strict = v2SettingEvidence
+                val ownFallback = boilerFallback?.takeIf {
+                    strict && current === it.hub && it.owner === settingRecoveryOwner && machineWriteRecovery.owns(it.owner)
+                }
+                val reassessed = if (ownFallback?.used == true) current?.preheatSettingsBaseline?.takeIf {
+                    current.qualifiesBoilerReboundSettings(ordinarySettingRequestedSource, settingsWrite.change, it.value)
+                } else null
+                val resolved = if (strict) ManualRecoverySettingsEvidence.settingSample(
+                    currentSource = current?.coffeeReadbackCursor?.source,
+                    originalSource = ordinarySettingRequestedSource,
+                    ordinary = current?.latestOrdinaryCoffeeSettings,
+                    reassessed = reassessed,
+                    allowReconnectedBaseline = ownFallback?.used != true,
+                    baseline = current?.preheatSettingsBaseline,
+                ) else null
+                val report = resolved?.value
+                val source = resolved?.source
+                val settingsPresent = if (!strict) snapshot.settings != null else
+                    report != null && report === snapshot.settings && source != null &&
+                        SettingsFreshness.isFresh(resolved.receivedAtMs, now) &&
+                        (ordinarySettingRequestedSource !== source || acceptsSettingEvidence(settingsWrite.change, ordinarySettingEvidence, report))
+                val nativeIdle = if (strict) current?.latestNativeIdle?.takeIf { it.value === idle } else null
+                val evidence = MachineWriteRecoveryState.SettingEvidence(
+                    current?.coffeeAddress, settingsPresent, settingsSampleSerial,
+                    (!strict || nativeIdle != null) && idle?.let { it.sleepStateRaw == 0 && it.alarmBits and 0xBFFF == 0 } == true,
+                    if (strict) nativeIdle?.capturedAtMs else snapshot.coffeeAt, now,
+                    MachineRecoveryActivity.isBusy(settingsWrite.state),
+                )
+                connected && machineWriteRecovery.canClearSetting(evidence, recoveryAfterSettingsSerial)
+            }
+            MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE -> {
+                val native = current?.latestNativeIdle?.takeIf { it.value === idle && TelemetryFreshness.isFresh(it.capturedAtMs, now) }
+                val first = current?.latestNativeWeeklyFirst?.takeIf { it.value === snapshot.sleepFirst }
+                val second = current?.latestNativeWeeklySecond?.takeIf { it.value === snapshot.sleepSecond }
+                val coherent = first != null && second != null && first.cursor.sequence < second.cursor.sequence &&
+                    SleepScheduleFreshness.isFresh(first.value, first.receivedAtMs, second.value, second.receivedAtMs, now)
+                val owner = if (v2SettingEvidence && coherent) manualPassiveOwner(PassiveKind.WEEKLY, current,
+                    native?.capturedAtMs, first?.receivedAtMs, second?.receivedAtMs) else null
+                val evidence = MachineWriteRecoveryState.ScheduleEvidence(
+                    current?.coffeeAddress, sleepScheduleFresh && (!v2SettingEvidence || owner != null),
+                    firstSleepSerial, secondSleepSerial,
+                    idle?.let { it.sleepStateRaw == 0 && it.alarmBits and 0xBFFF == 0 } == true,
+                    snapshot.coffeeAt, now, scheduleBusy,
+                )
+                connected && machineWriteRecovery.canClearSchedule(evidence, recoveryAfterFirstSleepSerial, recoveryAfterSecondSleepSerial)
+            }
+            MachineWriteRecoveryState.Kind.CUP_RESET -> {
+                val native = current?.latestNativeIdle?.takeIf { it.value === idle && TelemetryFreshness.isFresh(it.capturedAtMs, now) }
+                val nativeSettingsAt = ManualRecoverySettingsEvidence.cupResetSettingsAtMs(
+                    currentSource = current?.coffeeReadbackCursor?.source,
+                    requestSource = passiveRequests[PassiveKind.CUPS]?.source,
+                    snapshotSettings = snapshot.settings,
+                    ordinary = current?.latestOrdinaryCoffeeSettings,
+                    baseline = current?.preheatSettingsBaseline,
+                    nowMs = now,
+                )
+                val owner = if (v2SettingEvidence) manualPassiveOwner(PassiveKind.CUPS, current, native?.capturedAtMs, nativeSettingsAt) else null
+                val evidence = MachineWriteRecoveryState.CupResetEvidence(
+                    current?.coffeeAddress, snapshot.settings?.cupCount?.takeIf { !v2SettingEvidence || owner != null },
+                    cupSettingsSerial, idle?.cupCount, cupIdleSerial, snapshot.coffeeAt, now, cupResetBusy,
+                )
+                connected && machineWriteRecovery.canClearCupReset(evidence, recoveryAfterSettingsSerial, recoveryAfterIdleSerial)
+            }
+            MachineWriteRecoveryState.Kind.SLEEP_NOW -> {
+                val native = current?.latestNativeIdle?.takeIf { it.value === idle && TelemetryFreshness.isFresh(it.capturedAtMs, now) }
+                val owner = if (v2SettingEvidence) manualPassiveOwner(PassiveKind.SLEEP, current, native?.capturedAtMs) else null
+                val evidence = MachineWriteRecoveryState.SleepEvidence(
+                    current?.coffeeAddress, idle?.sleepStateRaw?.takeIf { !v2SettingEvidence || owner != null },
+                    sleepSampleSerial, snapshot.coffeeAt, now, MachineRecoveryActivity.isBusy(sleepNow.state),
+                )
+                connected && machineWriteRecovery.canClearSleep(evidence, recoveryAfterSleepSerial)
+            }
+            MachineWriteRecoveryState.Kind.BREW_WAIT -> {
+                val native = current?.latestNativeIdle?.takeIf { it.value === idle && TelemetryFreshness.isFresh(it.capturedAtMs, now) }
+                val owner = if (v2SettingEvidence) manualPassiveOwner(PassiveKind.PREHEAT, current, native?.capturedAtMs) else null
+                val evidence = MachineWriteRecoveryState.BrewWaitEvidence(
+                    current?.coffeeAddress,
+                    (!v2SettingEvidence || owner != null) && idle?.let { it.sleepStateRaw == 0 && it.alarmBits and 0xBFFF == 0 } == true,
+                    idleSampleSerial, snapshot.coffeeAt, now, MachineRecoveryActivity.isBusy(brewPreparation.state),
+                )
+                connected && !shotRecovery.pending && !ShotGate.active(shotState) &&
+                    machineWriteRecovery.canClearBrewWait(evidence, recoveryAfterBrewWaitIdleSerial)
+            }
+            MachineWriteRecoveryState.Kind.UNKNOWN -> false
+        }
+        val canRefresh = connected && !canAck && when (writeKind) {
+            MachineWriteRecoveryState.Kind.SETTING ->
+                canRefreshUnknownBoilerSettings || (!staleSettingsRefreshBusy && settingsRefreshSafe() && current?.canRefreshStaleSettings == true)
+            MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE ->
+                canRefreshUnknownSleepSchedule || (!staleSettingsRefreshBusy && settingsRefreshSafe() && current?.canRefreshStaleSettings == true)
+            MachineWriteRecoveryState.Kind.CUP_RESET ->
+                !staleSettingsRefreshBusy && settingsRefreshSafe() && current?.canRefreshStaleSettings == true
+            else -> false
+        }
+        return MachineRecoveryGuide.build(
+            kind = MachineRecoveryGuide.fromWriteKind(writeKind),
+            connectedOriginal = connected,
+            awakeIdle = freshAwake,
+            freshEvidenceReady = canAck,
+            canAcknowledge = canAck,
+            canRefreshReadback = canRefresh,
+            refreshBusy = staleSettingsRefreshBusy || boilerSettingsRecoveryBusy || sleepScheduleRecoveryBusy,
+            pendingChange = if (writeKind == MachineWriteRecoveryState.Kind.SETTING) settingsWrite.change else null,
+            unsentQueueCount = unsentCount,
+        )
+    }
+
     fun changeMachineSetting(change: MachineSettingChange): String? {
         clearPendingIdleFreshStart()
         if (boilerTargetSteps.active && io.openhoyi.session.SettingsReadbackPolicy.isTemperature(change))
+            return getString(R.string.service_write_setting_pending)
+        if (routineSettingQueue.active && MachineSettingsWriteQueue.Intent.fromChange(change) == null)
             return getString(R.string.service_write_setting_pending)
         return applyMachineSetting(change)
     }
@@ -4673,7 +5086,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     ) {
         val result = MachineWriteAcknowledgement.acknowledge(machineWriteRecovery,
             snapshot.coffeeState == DeviceState.READY, request,expectedOwner)
-        if (result == MachineWriteAcknowledgement.Result.ACKNOWLEDGED) onAcknowledged()
+        if (result == MachineWriteAcknowledgement.Result.ACKNOWLEDGED) {
+            routineSettingQueue.clearNotices()
+            onAcknowledged()
+        }
         val (resource, suffix) = when (result) {
             MachineWriteAcknowledgement.Result.WAITING -> waitingResource to "waiting"
             MachineWriteAcknowledgement.Result.CLEAR_FAILED -> failedResource to "clear_failed"
@@ -4764,6 +5180,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     override fun onDestroy() {
         machineWriterFence.beginDrain(retire=true)
         handler.removeCallbacks(boilerTargetPump)
+        handler.removeCallbacks(routineSettingPump)
         manualPresentation.disconnected(requireIdle = passiveCommitted, points = terminalManualPoints())
         settleLeverWriteUnknown()
         (application as MobileApplication).releaseUpdates.serviceDestroyed(this)
@@ -4778,6 +5195,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (isFirmwareVmActive) MockFirmwareVm.releaseDrivers()
         if (passiveShot.disconnected() == PassiveShotDetector.Event.Interrupted) {
             resetRightLeverAutoState(clearSnapshot = true)
+            passiveScaleTare.reset()
             val committed = passiveCommitted
             passiveCommitted = false
             if (committed) {

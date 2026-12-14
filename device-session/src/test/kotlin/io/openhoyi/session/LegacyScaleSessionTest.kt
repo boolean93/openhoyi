@@ -103,7 +103,8 @@ class LegacyScaleSessionTest {
         assertEquals(DeviceState.READY,f.session.state)
         assertEquals(12345,f.seen.last().hundredthsGram)
         assertFalse(f.seen.last().eligibleForControl)
-        assertFalse(f.seen.last().capabilities.tare)
+        assertTrue(f.seen.last().capabilities.tare)
+        assertFalse(f.seen.last().capabilities.automaticTare)
         val count=f.seen.size;val at=f.seen.last().receivedAtMs
         f.now+=100;f.notify(eventRecords(hex("07000503"),hex("065a")))
         f.notify(eventRecords(record,hex("63"),record))
@@ -185,7 +186,7 @@ class LegacyScaleSessionTest {
         f.session.tare({true}) {result=it}
         assertEquals("54",ByteFrame(f.writes().single().bytes).hex())
         assertNull(result);f.complete();assertTrue(result is OperationResult.Success)
-        assertFalse(f.seen.last().eligibleForControl);assertFalse(f.seen.last().capabilities.automaticTare)
+        assertFalse(f.seen.last().eligibleForControl);assertTrue(f.seen.last().capabilities.automaticTare)
     }
     @Test fun duplicateWritableUuidWithOneNonWritableInstanceFailsBeforeSelection() {
         val f=Fixture(FelicitaScaleProtocolAdapter)
@@ -217,7 +218,7 @@ class LegacyScaleSessionTest {
             assertEquals(12345,f.seen.last().hundredthsGram)
             assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.seen.last().evidence)
             assertFalse(f.seen.last().eligibleForControl)
-            assertFalse(f.seen.last().capabilities.automaticTare)
+            assertEquals(adapter == AcaiaLegacyScaleProtocolAdapter, f.seen.last().capabilities.automaticTare)
         }
         assertEquals(KnownGatt.coffeeWrite.characteristic,AcaiaPearlScaleProtocolAdapter.writeEndpoint.characteristic)
         assertNotEquals(KnownGatt.coffeeWrite.service,AcaiaPearlScaleProtocolAdapter.writeEndpoint.service)
@@ -312,7 +313,7 @@ class LegacyScaleSessionTest {
         assertEquals(DeviceState.READY,f.session.state)
         assertEquals(1800,f.seen.last().hundredthsGram)
         assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.seen.last().evidence)
-        assertFalse(f.seen.last().eligibleForControl);assertFalse(f.seen.last().capabilities.automaticTare)
+        assertFalse(f.seen.last().eligibleForControl);assertTrue(f.seen.last().capabilities.automaticTare)
         assertEquals(BookooCodec.initializationCommands().map {it.frame.hex()},f.writes().map {ByteFrame(it.bytes).hex()})
     }
     @Test fun newProfilesCannotExpandWritesOrControlToOtherGattOrFrames() {
@@ -320,7 +321,8 @@ class LegacyScaleSessionTest {
             AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter,DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter)
         for(adapter in adapters) {
             assertFalse(adapter.transportVerified);assertTrue(adapter.documentedTransport)
-            assertFalse(adapter.capabilities.validatedWeightControl);assertFalse(adapter.capabilities.automaticTare)
+            assertFalse(adapter.capabilities.validatedWeightControl)
+            assertEquals(adapter != AcaiaPearlScaleProtocolAdapter, adapter.capabilities.automaticTare)
             assertEquals(adapter in listOf(FelicitaScaleProtocolAdapter,DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter),
                 adapter.capabilities.protocolSupportedWeightControl)
             val endpoint=requireNotNull(adapter.writeEndpoint)
@@ -330,12 +332,41 @@ class LegacyScaleSessionTest {
                 val corrupt=command.toByteArray().apply {this[lastIndex]=(this[lastIndex].toInt() xor 1).toByte()}
                 assertFalse(OutboundWritePolicy.permits(DeviceRole.BOOKOO,GattOperation.Write(endpoint,corrupt,true),adapter))
             }
-            assertFalse(adapter.initializationCommands.any {it.frame.hex() in listOf("54","DFDF03020101C5","030A0700000E")})
+            assertFalse(adapter.initializationCommands.any {it.frame.hex() in listOf("54","DFDF03020101C5","030A0700000E","EFDD04000000")})
         }
-        assertNull(AcaiaPearlScaleProtocolAdapter.tareCommand);assertFalse(AcaiaPearlScaleProtocolAdapter.capabilities.tare)
+        // Acaia AP exposes documented 6-byte manual tare only (no automatic tare, no target weight control).
+        assertEquals("EFDD04000000",AcaiaPearlScaleProtocolAdapter.tareCommand.frame.hex())
+        assertTrue(AcaiaPearlScaleProtocolAdapter.capabilities.tare)
+        assertFalse(AcaiaPearlScaleProtocolAdapter.capabilities.automaticTare)
+        assertFalse(AcaiaPearlScaleProtocolAdapter.capabilities.protocolSupportedWeightControl)
+        assertFalse(OutboundWritePolicy.permits(DeviceRole.BOOKOO,
+            GattOperation.Write(AcaiaPearlScaleProtocolAdapter.writeEndpoint,AcaiaCodec.tare().frame.toByteArray(),false),
+            AcaiaPearlScaleProtocolAdapter))
         val f=Fixture(AcaiaPearlScaleProtocolAdapter);f.boot();f.notify(unit+weight)
-        val count=f.writes().size;var result:OperationResult?=null
-        f.session.tare({true}) {result=it};assertTrue(result is OperationResult.Failed);assertEquals(count,f.writes().size)
+        assertTrue(f.diagnostics.any { it.startsWith("scale.gatt.bound requested=acaia-ap-legacy bound=acaia-ap-legacy") })
+        val zero=hex("EFDD0C08050000000002000A05")
+        val tracker=StandaloneTare(clock={f.now})
+        val token=requireNotNull(tracker.begin())
+        var tareWriteResult:OperationResult?=null
+        f.session.tare({true}) {tareWriteResult=it;tracker.written(token,it,f.seen.size.toLong())}
+        val lastWrite=f.writes().last()
+        assertEquals("EFDD04000000",ByteFrame(lastWrite.bytes).hex())
+        assertEquals(AcaiaPearlScaleProtocolAdapter.writeEndpoint,lastWrite.endpoint)
+        f.complete()
+        assertTrue(tareWriteResult is OperationResult.Success)
+        assertEquals(StandaloneTare.State.WAITING_ZERO,tracker.state)
+        f.now+=100;f.notify(zero)
+        tracker.sample(f.seen.size.toLong(),f.seen.last().hundredthsGram,f.seen.last().receivedAtMs)
+        assertEquals(StandaloneTare.State.CONFIRMED,tracker.state)
+        // Timeout without near-zero readback stays UNKNOWN without auto-retry.
+        val timeoutTracker=StandaloneTare(clock={f.now})
+        val timeoutToken=requireNotNull(timeoutTracker.begin())
+        val writesBeforeTimeout=f.writes().size
+        f.session.tare({true}) {timeoutTracker.written(timeoutToken,it,f.seen.size.toLong())}
+        f.complete()
+        f.now+=5001;timeoutTracker.tick()
+        assertEquals(StandaloneTare.State.UNKNOWN,timeoutTracker.state)
+        assertEquals(writesBeforeTimeout+1,f.writes().size)
     }
     @Test fun felicitaCoalescedAndSplitNotificationsStayReadyWithoutDiagnosticsAndReconnectClearsFragment() {
         val states=mutableListOf<DeviceState>()
@@ -498,9 +529,10 @@ class LegacyScaleSessionTest {
         complete(apDriver,apSession,OperationResult.Success(listOf(
             CharacteristicInfo(apWrite,true,true,false,false),
             CharacteristicInfo(apNotify,false,false,true,false))))
-        // Bound to AP: negotiates MTU 247, uses writeWithoutResponse, and keeps AP tare disabled.
+        // Bound to AP: negotiates MTU 247, uses writeWithoutResponse, and switches to AP manual-only tare (no auto-tare).
         assertEquals(GattOperation.RequestMtu(247),apDriver.operations.last().third)
-        assertFalse(apSession.scaleCapabilities.tare)
+        assertTrue(apSession.scaleCapabilities.tare)
+        assertFalse(apSession.scaleCapabilities.automaticTare)
         complete(apDriver,apSession) // MTU
         complete(apDriver,apSession) // Subscribe
         val apStart=apNow

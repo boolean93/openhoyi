@@ -83,6 +83,24 @@ class ScaleAdvertisementClassifierTest {
         val unmatched = ScaleAdvertisementClassifier.timemoreScanDiagnostic(null,"",fff0,byteArrayOf(2,9),null)
         assertEquals("proto=none fff0=true mfg=0209 local=<blank> cached=<null>", unmatched)
     }
+    @Test fun scaleScanDiagnosticLogsNonTimemoreCandidatesWithoutMac() {
+        assertNull(ScaleAdvertisementClassifier.scaleScanDiagnostic("ESP32-Dev","ESP32-Dev",emptyList(),null))
+        assertNull(ScaleAdvertisementClassifier.scaleScanDiagnostic("BM-ESP","BM-ESP",listOf(ScaleAdvertisementClassifier.TIMEMORE_SERVICE_UUID),TimemoreEspScaleProtocolAdapter.id))
+        val acaia = ScaleAdvertisementClassifier.scaleScanDiagnostic(
+            "PEARL-1234",
+            "PEARL\nS",
+            listOf(AcaiaPearlScaleProtocolAdapter.writeEndpoint.service),
+            AcaiaPearlScaleProtocolAdapter.id,
+        )
+        assertEquals("proto=acaia-ap-legacy uuids=49535343 local=PEARL S cached=PEARL-1234", acaia)
+        val serviceHint = ScaleAdvertisementClassifier.scaleScanDiagnostic(
+            null,
+            "Renamed",
+            listOf(DiFluidScaleProtocolAdapter.writeEndpoint.service),
+            null,
+        )
+        assertEquals("proto=none uuids=000000ee local=Renamed cached=<null>", serviceHint)
+    }
     @Test fun existingBookooNamesKeepTheirProtocolAndOtherFamiliesAreNotGuessed() {
         assertEquals(BookooScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("BOOKOO MINI"))
         assertEquals(BookooScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("bookoo"))

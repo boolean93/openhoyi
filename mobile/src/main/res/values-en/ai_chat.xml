@@ -114,7 +114,7 @@
     <string name="ai_image_preview_description">Image preview</string>
     <string name="ai_model_request_budget">This reply reached its 50-model-request limit and stopped. No automatic retry was sent.</string>
     <string name="ai_search_budget">This reply reached its 4-web-search limit. No further search was sent.</string>
-    <string name="ai_tool_call_budget">This reply reached its 12-tool-call limit and stopped. No automatic retry was sent.</string>
+    <string name="ai_tool_call_budget">This reply reached its 16-tool-call limit and stopped. No automatic retry was sent.</string>
     <string name="ai_tool_result_budget">Tool results exceeded the safe size limit. The reply stopped; narrow the query.</string>
     <string name="ai_agent_iteration_budget">This reply stopped after too many internal steps to prevent a loop. No automatic retry was sent.</string>
     <string name="ai_reply_timeout">This reply exceeded its 120-second processing limit and stopped. No automatic retry was sent.</string>
@@ -123,4 +123,7 @@
     <string name="ai_response_wire_limit">Streaming data exceeded the local 16 MiB receive safety limit. Stopped without automatic continuation.</string>
     <string name="ai_stream_incomplete">Incomplete · Preview only, not added to conversation history</string>
     <string name="ai_stream_preview_truncated">Preview shows only the beginning of the received answer</string>
+    <string name="ai_action_draft_expired">This draft is unavailable or its source data changed. Return to chat to generate a new draft. Nothing was saved automatically.</string>
+    <string name="ai_prefill_notice">Prefilled from HOYI.AI draft. Review and tap Save to confirm.</string>
+    <string name="ai_quick_entry">Ask AI</string>
 </resources>

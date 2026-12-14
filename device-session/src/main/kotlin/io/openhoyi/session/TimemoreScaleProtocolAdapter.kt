@@ -5,7 +5,7 @@ import io.openhoyi.protocol.*
 /** DOT TES017 / Basic3 Link TES016 (public v1.0.3 protocol) and Black Mirror ESP TES015 (TIMEMORE 2.7.1).
  * No hardware/control validation. Decode state (units, battery and fragmented packets) belongs to one connection. */
 abstract class TimemoreDocumentedScaleProtocolAdapter(final override val id:String):ScaleProtocolAdapter {
-    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true)
+    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true,automaticTare=true)
     override val writeEndpoint=Endpoint("0000fff0-0000-1000-8000-00805f9b34fb","0000fff2-0000-1000-8000-00805f9b34fb")
     override val notifyEndpoint=Endpoint(writeEndpoint.service,"0000fff1-0000-1000-8000-00805f9b34fb")
     override val transportVerified=false
@@ -88,8 +88,8 @@ object TimemoreBasicLinkScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdap
 object TimemoreEspScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdapter("timemore-esp") {
     // Hardware trace (BM-ESP, mfg=020303/010303) and TIMEMORE 2.7.1 confirm ESPRO streams 9-byte gram weight
     // frames, replies to 0x05 battery and 0x0D {0x00, 0x00} tare, and ignores 0x06 unit commands.
-    // Incoming non-gram 0x06 notifications still revoke trust immediately; automaticTare remains disabled.
-    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true,protocolSupportedWeightControl=true)
+    // Incoming non-gram 0x06 notifications still revoke trust immediately.
+    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true,automaticTare=true,protocolSupportedWeightControl=true)
     override val requiresUnitReadback:Boolean=false
     override val initializationCommands get()=listOf(TimedCommand(500,TimemoreCodec.readBattery().frame))
     override val tareCommand get()=TimemoreCodec.tareEspro()

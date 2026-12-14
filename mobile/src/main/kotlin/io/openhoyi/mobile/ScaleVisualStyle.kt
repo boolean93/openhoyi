@@ -269,17 +269,51 @@ internal fun presentScaleConnection(
     }
 }
 
-internal fun TextView.presentScaleTareStatus(state: StandaloneTare.State?, unsupported: Boolean) {
-    val resource = when (state) {
-        StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO -> R.string.scale_tare_waiting
-        StandaloneTare.State.CONFIRMED -> R.string.scale_tare_confirmed
-        StandaloneTare.State.FAILED -> R.string.scale_tare_failed
-        StandaloneTare.State.UNKNOWN -> R.string.scale_tare_unknown
-        else -> if (unsupported) R.string.scale_tare_unsupported else null
+internal fun TextView.presentScaleTareStatus(
+    state: StandaloneTare.State?,
+    unsupported: Boolean,
+    disconnected: Boolean = false,
+    stale: Boolean = false,
+    style: TaskProductVisualStyle? = null,
+) {
+    val (resource, tone) = when (state) {
+        StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO -> R.string.scale_tare_waiting to ScaleStatusTone.INACTIVE
+        StandaloneTare.State.CONFIRMED -> R.string.scale_tare_confirmed to ScaleStatusTone.LIVE
+        StandaloneTare.State.FAILED -> R.string.scale_tare_failed to ScaleStatusTone.CAUTION
+        StandaloneTare.State.UNKNOWN -> R.string.scale_tare_unknown to ScaleStatusTone.CAUTION
+        else -> when {
+            disconnected -> R.string.scale_tare_disconnected_hint to ScaleStatusTone.INACTIVE
+            stale -> R.string.scale_tare_stale_hint to ScaleStatusTone.CAUTION
+            unsupported -> R.string.scale_tare_unsupported to ScaleStatusTone.CAUTION
+            else -> null to ScaleStatusTone.INACTIVE
+        }
     }
     val value = resource?.let(context::getString).orEmpty()
     if (text.toString() != value) text = value
     visibility = if (resource == null) View.GONE else View.VISIBLE
+    if (style != null) {
+        val textColor = when (tone) {
+            ScaleStatusTone.LIVE -> ScaleStudioChrome.toneColor(style, ScaleStatusTone.LIVE)
+            ScaleStatusTone.CAUTION -> ScaleStudioChrome.toneColor(style, ScaleStatusTone.CAUTION)
+            ScaleStatusTone.INACTIVE -> style.muted
+        }
+        if (currentTextColor != textColor) setTextColor(textColor)
+        if (style.studio) {
+            val isBanner = resource != null && tone == ScaleStatusTone.CAUTION
+            val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            if (isBanner) {
+                setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
+                background = GradientDrawable().apply {
+                    cornerRadius = style.dp(10).toFloat()
+                    setColor(wallpaperTint(textColor, if (dark) 44 else 24))
+                    setStroke(style.dp(1), wallpaperTint(textColor, if (dark) 110 else 90))
+                }
+            } else {
+                setPadding(0, 0, 0, 0)
+                background = null
+            }
+        }
+    }
 }
 
 /** The same two groups wrap under the plot: a row on wide portrait tablets, a stack otherwise. */

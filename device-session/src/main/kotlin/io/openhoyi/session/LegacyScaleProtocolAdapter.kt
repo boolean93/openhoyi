@@ -2,7 +2,7 @@ package io.openhoyi.session
 
 import io.openhoyi.protocol.*
 
-/** Independently recorded legacy profiles. No hardware-validation or automatic-tare claim.
+/** Independently recorded legacy profiles. No hardware-validation claim; automatic tare is enabled only for writable tare-capable profiles.
  * Wire evidence and exact scope: docs/plans/legacy-scale-parity.md. No endpoint probing/retries. */
 abstract class LegacyDocumentedScaleAdapter:ScaleProtocolAdapter {
     final override val transportVerified=false
@@ -17,7 +17,7 @@ abstract class LegacyDocumentedScaleAdapter:ScaleProtocolAdapter {
 /** Existing saved felicita-ascii-read-only selections stay read-only. Re-select to enable tare. */
 object FelicitaScaleProtocolAdapter:LegacyDocumentedScaleAdapter() {
     override val id="felicita-ascii-legacy"
-    override val capabilities=ScaleCapabilities(tare=true,protocolSupportedWeightControl=true)
+    override val capabilities=ScaleCapabilities(tare=true,automaticTare=true,protocolSupportedWeightControl=true)
     override val notifyEndpoint=FelicitaReadOnlyScaleProtocolAdapter.notifyEndpoint
     override val writeEndpoint=notifyEndpoint
     override val initializationCommands=emptyList<TimedCommand>()
@@ -51,7 +51,7 @@ object FelicitaScaleProtocolAdapter:LegacyDocumentedScaleAdapter() {
 /** ULTRA-only legacy discovery is not covered by the hardware evidence of existing BOOKOO. */
 object BookooUltraLegacyScaleProtocolAdapter:LegacyDocumentedScaleAdapter() {
     override val id="bookoo-ultra-legacy"
-    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true)
+    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true,automaticTare=true)
     override val writeEndpoint=KnownGatt.bookooWrite
     override val notifyEndpoint=KnownGatt.bookooNotify
     override val initializationCommands get()=BookooCodec.initializationCommands()
@@ -67,7 +67,7 @@ object BookooUltraLegacyScaleProtocolAdapter:LegacyDocumentedScaleAdapter() {
 }
 
 abstract class AcaiaScaleProtocolAdapter(private val variant:AcaiaVariant,final override val id:String):LegacyDocumentedScaleAdapter() {
-    override val capabilities=ScaleCapabilities(tare=variant==AcaiaVariant.A)
+    override val capabilities=ScaleCapabilities(tare=true,automaticTare=variant==AcaiaVariant.A)
     override val writeEndpoint=if(variant==AcaiaVariant.A)
         Endpoint("00001820-0000-1000-8000-00805f9b34fb","00002a80-0000-1000-8000-00805f9b34fb")
         else Endpoint("49535343-fe7d-4ae5-8fa9-9fafd205e455","49535343-8841-43f4-a8d4-ecbe34729bb3")
@@ -87,7 +87,7 @@ abstract class AcaiaScaleProtocolAdapter(private val variant:AcaiaVariant,final 
     override val statusQueryCommand get()=if(variant==AcaiaVariant.AP) AcaiaCodec.getSettings() else null
     override val streamRevivalCommands get()=if(variant==AcaiaVariant.AP)
         listOf(AcaiaCodec.identify(AcaiaVariant.AP),AcaiaCodec.subscribe(AcaiaVariant.A)) else emptyList()
-    override val tareCommand get()=if(variant==AcaiaVariant.A)AcaiaCodec.tare() else null
+    override val tareCommand get()=if(variant==AcaiaVariant.A)AcaiaCodec.tare() else AcaiaCodec.tarePyxis()
     override fun newDecoder(onEvent:(ScaleProtocolEvent)->Unit):(ByteArray,Long)->DecodeResult<ScaleObservation> {
         val stream=AcaiaStreamDecoder()
         var gramsConfirmed=false
@@ -128,7 +128,7 @@ object AcaiaPearlScaleProtocolAdapter:AcaiaScaleProtocolAdapter(AcaiaVariant.AP,
  * Exact 12-byte payloads require a connection-local protocol gram-unit response.
  * No heuristic offsets or implicit unit from successful writes. */
 abstract class DiFluidProtocolAdapter(service:String,final override val id:String):LegacyDocumentedScaleAdapter() {
-    override val capabilities=ScaleCapabilities(tare=true,protocolSupportedWeightControl=true)
+    override val capabilities=ScaleCapabilities(tare=true,automaticTare=true,protocolSupportedWeightControl=true)
     override val writeEndpoint=Endpoint(service,"0000aa02-0000-1000-8000-00805f9b34fb")
     override val notifyEndpoint=Endpoint(service,"0000aa01-0000-1000-8000-00805f9b34fb")
     override val initializationCommands get()=listOf(TimedCommand(500,DiFluidCodec.subscribe().frame),

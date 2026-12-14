@@ -1,0 +1,42 @@
+<resources>
+    <string name="recovery_guide_title_setting">Last setting change not confirmed by machine</string>
+    <string name="recovery_guide_title_schedule">Weekly schedule may not be fully saved</string>
+    <string name="recovery_guide_title_cups">Cup count reset not confirmed</string>
+    <string name="recovery_guide_title_sleep">Sleep command not confirmed</string>
+    <string name="recovery_guide_title_preheat">Preheat state not confirmed</string>
+    <string name="recovery_guide_title_shot">Previous shot end not confirmed</string>
+    <string name="recovery_guide_title_unknown">Unrecognized previous control record</string>
+
+    <string name="recovery_guide_body_setting">The coffee machine did not confirm your last setting change. Further edits are paused and will not be resent automatically. Check the machine first.</string>
+    <string name="recovery_guide_body_setting_item">The coffee machine did not confirm “%1$s”. Further edits are paused and will not be resent automatically. Check the machine first.</string>
+    <string name="recovery_guide_body_schedule">Confirmation was lost while saving the weekly schedule. Further edits are paused and will not be resent automatically. Check the daily times on the machine.</string>
+    <string name="recovery_guide_body_cups">The coffee machine did not confirm the cup count reset. Further actions are paused and will not be resent automatically. Check the cup count on the machine.</string>
+    <string name="recovery_guide_body_sleep">The coffee machine did not confirm the sleep request. Further controls are paused and will not be resent automatically. Check whether the machine is asleep.</string>
+    <string name="recovery_guide_body_preheat">Preheat or cancel status was not confirmed. Check whether the machine is still preheating, and tap Cancel preheat on the Brew screen if needed.</string>
+    <string name="recovery_guide_body_shot">The end of the previous extraction was not confirmed. Verify the coffee machine has stopped brewing before resuming remote control.</string>
+    <string name="recovery_guide_body_unknown">Remote control is paused for safety. Reconnect the original coffee machine and open Maintenance to export diagnostic logs.</string>
+    <string name="recovery_guide_unsent_summary">%1$d queued setting changes were automatically paused and not sent.</string>
+
+    <string name="recovery_guide_step_connect">Connected to original coffee machine</string>
+    <string name="recovery_guide_step_awake">Machine is awake and idle</string>
+    <string name="recovery_guide_step_settings">Latest machine settings read</string>
+    <string name="recovery_guide_step_reconnect_settings">Reconnect the machine to read latest settings</string>
+    <string name="recovery_guide_step_schedule">Complete weekly schedule read</string>
+    <string name="recovery_guide_step_cups">Current cup count verified</string>
+    <string name="recovery_guide_step_sleep_state">Latest sleep or standby state received</string>
+
+    <string name="recovery_guide_action_connect">Connect device</string>
+    <string name="recovery_guide_action_reconnect">Reconnect to verify</string>
+    <string name="recovery_guide_action_refresh">Read current settings</string>
+    <string name="recovery_guide_action_refreshing">Reading…</string>
+    <string name="recovery_guide_action_acknowledge">Checked machine, resume control</string>
+    <string name="recovery_guide_action_maintenance">Open Maintenance</string>
+    <string name="recovery_guide_current_machine_summary">Current state read from the machine:\n%1$s</string>
+
+    <string name="settings_queue_syncing">Syncing: %1$s</string>
+    <string name="settings_queue_pending_count">%1$d more queued</string>
+    <string name="settings_queue_chip_cancel">Queued: %1$s · Cancel</string>
+    <string name="settings_queue_unsent_notice">Stopped after earlier issue, not sent: %1$s</string>
+    <string name="settings_queue_failed_notice">Sync failed: %1$s (not resent automatically)</string>
+    <string name="settings_queue_dismiss">Dismiss</string>
+</resources>

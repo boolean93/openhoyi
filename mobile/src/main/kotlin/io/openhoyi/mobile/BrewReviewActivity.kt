@@ -15,7 +15,12 @@ import java.util.Date
 import java.util.Locale
 
 class BrewReviewActivity : ThemedActivity() {
-    companion object { const val SHOT_ID = "shotId" }
+    companion object {
+        const val SHOT_ID = "shotId"
+        internal const val AI_DRAFT = "io.openhoyi.mobile.ai_review_draft"
+    }
+    private var aiDraftToken: String? = null
+    private var aiPrefilled = false
     private val fields = linkedMapOf<String, EditText>()
     private var selectedBeanId: String? = null
     private var section = 0
@@ -185,13 +190,40 @@ class BrewReviewActivity : ThemedActivity() {
             }
         })
         if (!style.visual.studio) style.visual.divider(body, 0, 8)
-        section = savedInstanceState?.getInt("section") ?: 0
+        aiDraftToken = intent.getStringExtra(AI_DRAFT)
+        val aiProposal = if (savedInstanceState == null && aiDraftToken != null) {
+            AiActionEditorDrafts.getReview(aiDraftToken)?.takeIf { it.available() && it.proposal.shotId == entry.observation.id }?.proposal
+        } else null
+        if (savedInstanceState == null && aiDraftToken != null && aiProposal == null) {
+            AiActionEditorDrafts.removeReview(aiDraftToken)
+            android.widget.Toast.makeText(this, R.string.ai_action_draft_expired, android.widget.Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        aiPrefilled = savedInstanceState?.getBoolean("aiPrefilled") ?: (aiProposal != null)
+        if (aiPrefilled) {
+            style.visual.add(body, style.visual.text(getString(R.string.ai_prefill_notice),
+                TaskProductVisualStyle.auxiliary, "product/form/review/ai-prefill", true))
+        }
+        val seedNotes = aiProposal?.after ?: entry.notes
+        val defaultSection = if (aiProposal != null) {
+            val b = aiProposal.before; val a = aiProposal.after
+            when {
+                a.beanId != b.beanId || a.doseMg != b.doseMg -> 0
+                a.grind != b.grind -> 1
+                a.curveExpectation != b.curveExpectation -> 2
+                a.taste != b.taste -> 3
+                a.nextAdjustment != b.nextAdjustment -> 4
+                else -> 0
+            }
+        } else 0
+        section = savedInstanceState?.getInt("section") ?: defaultSection
         val sections = TaskReviewSections(this, body, listOf(R.string.journal_bean, R.string.journal_grind, R.string.journal_expectation, R.string.journal_taste, R.string.journal_next).map(::getString), section, style) { section = it }
         form = sections
         val card = sections.panels[0]
         val previousBean = entry.notes.beanId?.let { Bean(it, requireNotNull(entry.notes.beanName)) }
         val beans = (listOfNotNull(previousBean) + app.beanInventoryResult.getOrNull()?.batches().orEmpty().map { it.batch.bean }).distinctBy { it.id }
-        selectedBeanId = if (savedInstanceState == null) entry.notes.beanId else savedInstanceState.getString("selectedBeanId")
+        selectedBeanId = if (savedInstanceState == null) seedNotes.beanId else savedInstanceState.getString("selectedBeanId")
         val beanLabel = style.label(HoyiUi.label(this, card, getString(R.string.journal_bean), 14), belowGap = true)
         val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
         val studioFieldFill = android.graphics.Color.parseColor(if (dark) "#222226" else "#F5F5F2")
@@ -269,9 +301,9 @@ class BrewReviewActivity : ThemedActivity() {
             it.setSelection((savedInstanceState?.getInt("selectionStart:$key", 0) ?: 0).coerceIn(0, length),
                 (savedInstanceState?.getInt("selectionEnd:$key", 0) ?: 0).coerceIn(0, length))
         }
-        val dose = field("dose", R.string.journal_dose, entry.notes.doseMg?.let(BeanQuantity::formatGrams).orEmpty(), true)
+        val dose = field("dose", R.string.journal_dose, seedNotes.doseMg?.let(BeanQuantity::formatGrams).orEmpty(), true)
         style.unit(dose, "g", "review", "dose")
-        val grind = field("grind", R.string.journal_grind, entry.notes.grind, hintRes = R.string.journal_grind_hint)
+        val grind = field("grind", R.string.journal_grind, seedNotes.grind, hintRes = R.string.journal_grind_hint)
         HoyiUi.button(this, sections.panels[1], getString(R.string.journal_detail)) {
             beanDetails(journalCurve(entry.observation.curveId), journalObservationText(entry.observation))
         }.apply {
@@ -284,9 +316,9 @@ class BrewReviewActivity : ThemedActivity() {
                 HomeVisualIcon.buttonIcon(this, "history")
             }
         }
-        val expectation = field("expectation", R.string.journal_expectation, entry.notes.curveExpectation, hintRes = R.string.journal_expectation_hint)
-        val taste = field("taste", R.string.journal_taste, entry.notes.taste, hintRes = R.string.journal_taste_hint)
-        val next = field("next", R.string.journal_next, entry.notes.nextAdjustment, hintRes = R.string.journal_next_hint)
+        val expectation = field("expectation", R.string.journal_expectation, seedNotes.curveExpectation, hintRes = R.string.journal_expectation_hint)
+        val taste = field("taste", R.string.journal_taste, seedNotes.taste, hintRes = R.string.journal_taste_hint)
+        val next = field("next", R.string.journal_next, seedNotes.nextAdjustment, hintRes = R.string.journal_next_hint)
         sections.fitMultiline(listOf(grind, expectation, taste, next))
         sections.restore(savedInstanceState, fields)
         val error = style.error(beanError(body))
@@ -341,12 +373,20 @@ class BrewReviewActivity : ThemedActivity() {
             val notes = BrewJournal.Notes(bean?.id, bean?.name, doseMg, grind.text.toString().trim(),
                 expectation.text.toString().trim(), taste.text.toString().trim(), next.text.toString().trim())
             save.isEnabled = false
-            if (runCatching { available.edit(entry.observation.id, notes) }.isSuccess) finish()
+            if (runCatching { available.edit(entry.observation.id, notes) }.isSuccess) {
+                AiActionEditorDrafts.removeReview(aiDraftToken)
+                finish()
+            }
             else { error.setText(R.string.journal_save_failed); save.isEnabled = true }
         }
     }
+    override fun onDestroy() {
+        if (isFinishing) AiActionEditorDrafts.removeReview(aiDraftToken)
+        super.onDestroy()
+    }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean("aiPrefilled", aiPrefilled)
         outState.putString("selectedBeanId", selectedBeanId)
         outState.putInt("section", section)
         form?.save(outState, fields)

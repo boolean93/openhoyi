@@ -9,7 +9,7 @@ data class ScaleCapabilities(
     val battery:Boolean = false,
     val deviceTimer:Boolean = false,
     val validatedWeightControl:Boolean = false,
-    /** Independently verified automatic tare policy; explicit tare alone never grants this. */
+    /** Automatic tare policy for writable tare-capable scales; read-only and non-tare adapters remain false. */
     val automaticTare:Boolean = false,
     /** Explicit protocol-supported target weight; not hardware validation or automatic tare. */
     val protocolSupportedWeightControl:Boolean = false,

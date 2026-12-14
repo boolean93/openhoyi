@@ -82,6 +82,9 @@ internal class ExtractionScaleReadoutView(
         val readingText = "${value.number} g"
         reading.text = readingText
         reading.setTextColor(if (value.number == "—") style.muted else style.ink)
+        val rawTarget = value.targetHundredthsGram?.let {
+            context.getString(R.string.extraction_scale_target, java.lang.String.format(java.util.Locale.ROOT, "%.1f", it / 100.0))
+        } ?: ""
         val rawDetail = when (value.reason) {
             ExtractionScaleReadout.Reason.NO_SCALE -> context.getString(R.string.extraction_scale_no_data)
             ExtractionScaleReadout.Reason.DISCONNECTED -> context.getString(R.string.extraction_scale_disconnected)
@@ -89,13 +92,14 @@ internal class ExtractionScaleReadoutView(
             ExtractionScaleReadout.Reason.STALE -> context.getString(R.string.extraction_scale_stale)
             ExtractionScaleReadout.Reason.END_UNAVAILABLE -> context.getString(R.string.extraction_scale_end_unavailable)
             ExtractionScaleReadout.Reason.UNKNOWN -> context.getString(R.string.extraction_scale_unknown)
-            null -> if (value.ended) context.getString(if (net) R.string.extraction_scale_yield_ended else R.string.extraction_scale_ended) else ""
+            null -> when {
+                value.ended -> context.getString(if (net) R.string.extraction_scale_yield_ended else R.string.extraction_scale_ended)
+                !net && value.number != "—" && rawTarget.isEmpty() -> context.getString(R.string.extraction_scale_untared)
+                else -> ""
+            }
         }
         detail.text = if (rawDetail.isNotEmpty()) "· $rawDetail" else ""
         detail.visibility = if (rawDetail.isEmpty()) GONE else VISIBLE
-        val rawTarget = value.targetHundredthsGram?.let {
-            context.getString(R.string.extraction_scale_target, java.lang.String.format(java.util.Locale.ROOT, "%.1f", it / 100.0))
-        } ?: ""
         target.text = if (rawTarget.isNotEmpty()) "· $rawTarget" else ""
         target.visibility = if (rawTarget.isEmpty() || rawDetail.isNotEmpty()) GONE else VISIBLE
         contentDescription = listOf(heading.text, reading.text, rawDetail, rawTarget).filter { it.isNotEmpty() }.joinToString(" · ")

@@ -35,6 +35,9 @@ class ScaleFragment : Fragment() {
     private lateinit var freshness:TextView
     private lateinit var battery:TextView
     private lateinit var deviceStatus:TextView
+    private var deviceCapabilitiesRow:View?=null
+    private var deviceCapabilitiesDivider:View?=null
+    private var deviceCapabilities:TextView?=null
     private var deviceStatusDot:View?=null
     private lateinit var guard:TextView
     private lateinit var tareStatus:TextView
@@ -309,6 +312,22 @@ class ScaleFragment : Fragment() {
         }
         deviceStatus=deviceRow(R.string.scale_device_status_label,"product/scale/device-status",withStatusDot=true)
         battery=deviceRow(R.string.scale_device_battery_label,"product/scale/battery")
+        val capDivider = View(host).apply {
+            setBackgroundColor(style.border)
+            visibility = View.GONE
+        }
+        device.addView(capDivider, LinearLayout.LayoutParams(-1, style.dp(1)))
+        deviceCapabilitiesDivider = capDivider
+        val capRow = style.column("product/scale/device-capabilities").apply {
+            setPadding(0, style.dp(if (style.studio) 8 else 10), 0, style.dp(if (style.studio) 8 else 10))
+            visibility = View.GONE
+        }
+        style.add(capRow, style.text(getString(R.string.scale_capabilities_title), TaskProductVisualStyle.auxiliary, secondary = true))
+        deviceCapabilities = style.text("", TaskProductVisualStyle.auxiliary, "product/scale/device-capabilities-text", secondary = false).apply {
+            style.add(capRow, this, 4)
+        }
+        style.add(device, capRow)
+        deviceCapabilitiesRow = capRow
         if (style.studio) {
             device.addView(View(host).apply { setBackgroundColor(style.border) },
                 LinearLayout.LayoutParams(-1, style.dp(1)))
@@ -427,15 +446,29 @@ class ScaleFragment : Fragment() {
             val targetColor = if (hasBattery) style.ink else style.muted
             if (battery.currentTextColor != targetColor) battery.setTextColor(targetColor)
         }
+        val connected = snapshot?.scaleState == DeviceState.READY
+        val capTags = snapshot?.scaleCapabilities?.takeIf { connected }?.let {
+            ScaleCapabilityPresentation.tagsFor(it, snapshot.scaleObservation?.evidence)
+        }.orEmpty()
+        val capSummary = if (capTags.isEmpty()) "" else ScaleCapabilityPresentation.summaryLine(requireContext(), capTags)
+        deviceCapabilities?.setIfChanged(capSummary)
+        val showCaps = capSummary.isNotEmpty()
+        deviceCapabilitiesRow?.visibility = if (showCaps) View.VISIBLE else View.GONE
+        deviceCapabilitiesDivider?.visibility = if (showCaps) View.VISIBLE else View.GONE
         val allowed=changesAllowed()
         guard.setIfChanged(if(service!=null && !allowed)getString(R.string.scale_active_guard)else "")
         guard.visibility=if(guard.text.isEmpty())android.view.View.GONE else android.view.View.VISIBLE
         tare.setIfChanged(getString(if (service?.tareState in setOf(StandaloneTare.State.UNKNOWN, StandaloneTare.State.FAILED))
             R.string.scale_tare_retry else R.string.scale_tare))
-        tare.isEnabled=!BuildConfig.MOCK_MODE && allowed && snapshot?.scaleState==DeviceState.READY && snapshot.scaleCapabilities?.tare==true &&
+        tare.isEnabled=!BuildConfig.MOCK_MODE && allowed && connected && snapshot?.scaleCapabilities?.tare==true &&
             service?.tareState !in setOf(StandaloneTare.State.WRITING,StandaloneTare.State.WAITING_ZERO)
-        tareStatus.presentScaleTareStatus(service?.tareState,
-            unsupported = snapshot?.scaleState == DeviceState.READY && snapshot.scaleCapabilities?.tare == false)
+        tareStatus.presentScaleTareStatus(
+            state = service?.tareState,
+            unsupported = connected && snapshot?.scaleCapabilities?.tare == false,
+            disconnected = !connected,
+            stale = connected && live == null,
+            style = studioPalette,
+        )
         val tenths=timer.elapsedMs(now)/100
         timerValue.setIfChanged(getString(R.string.scale_timer_format,tenths/600,(tenths/10)%60,tenths%10))
         timerToggle.setIfChanged(getString(if(timer.running)R.string.scale_timer_pause else R.string.scale_timer_start))

@@ -35,17 +35,22 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             if(scaleAdapter.readOnlyTransport) require(!scaleAdapter.transportVerified && !scaleAdapter.documentedTransport &&
                 scaleAdapter.notifyEndpoint!=null && scaleAdapter.writeEndpoint==null &&
                 scaleAdapter.initializationCommands.isEmpty() && scaleAdapter.tareCommand==null && scaleAdapter.heartbeat==null &&
-                !scaleAdapter.capabilities.tare && !scaleAdapter.capabilities.validatedWeightControl &&
+                !scaleAdapter.capabilities.tare && !scaleAdapter.capabilities.automaticTare &&
+                !scaleAdapter.capabilities.validatedWeightControl &&
                 !scaleAdapter.capabilities.protocolSupportedWeightControl) {
                 "Read-only scale adapter cannot expose control or characteristic writes"
             } else {
+                require(!scaleAdapter.capabilities.automaticTare ||
+                    (scaleAdapter.capabilities.tare && scaleAdapter.tareCommand!=null)) {
+                    "Automatic tare requires writable tare transport"
+                }
                 require(!scaleAdapter.capabilities.protocolSupportedWeightControl ||
                     (scaleAdapter.documentedTransport && scaleAdapter.capabilities.tare && scaleAdapter.tareCommand!=null)) {
                     "Protocol-supported target control requires documented writable tare transport"
                 }
                 require(!scaleAdapter.documentedTransport || (!scaleAdapter.transportVerified &&
-                    !scaleAdapter.capabilities.validatedWeightControl && !scaleAdapter.capabilities.automaticTare)) {
-                    "Documented scale transport is not hardware validated or approved for automatic tare"
+                    !scaleAdapter.capabilities.validatedWeightControl)) {
+                    "Documented scale transport is not hardware validated"
                 }
                 require((scaleAdapter.transportVerified || scaleAdapter.documentedTransport) && scaleAdapter.writeEndpoint!=null &&
                     scaleAdapter.notifyEndpoint!=null) { "Offline scale candidates cannot connect" }
@@ -401,13 +406,21 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             step(expected,GattOperation.Discover,10_000){ result ->
                 if(role==DeviceRole.BOOKOO && scaleAdapter is DiFluidProtocolAdapter) {
                     val binding=DiFluidGattBinding.resolve(scaleAdapter,result.characteristics)
-                    if(binding==null){fail("required GATT characteristics missing or ambiguous");return@step}
+                    if(binding==null){
+                        diagnostic("scale.gatt.bind_failed requested=${scaleAdapter.id} chars=${result.characteristics.size}")
+                        fail("required GATT characteristics missing or ambiguous");return@step
+                    }
+                    diagnostic("scale.gatt.bound requested=${scaleAdapter.id} bound=${binding.id} write=${binding.writeEndpoint?.characteristic?.take(8) ?: "none"} notify=${binding.notifyEndpoint?.characteristic?.take(8) ?: "none"}")
                     boundScaleAdapter=binding
                     writeEndpoint=binding.writeEndpoint
                     notifyEndpoint=requireNotNull(binding.notifyEndpoint)
                 } else if(role==DeviceRole.BOOKOO && scaleAdapter is AcaiaScaleProtocolAdapter) {
                     val binding=AcaiaGattBinding.resolve(result.characteristics)
-                    if(binding==null){fail("required GATT characteristics missing or ambiguous");return@step}
+                    if(binding==null){
+                        diagnostic("scale.gatt.bind_failed requested=${scaleAdapter.id} chars=${result.characteristics.size}")
+                        fail("required GATT characteristics missing or ambiguous");return@step
+                    }
+                    diagnostic("scale.gatt.bound requested=${scaleAdapter.id} bound=${binding.id} write=${binding.writeEndpoint.characteristic.take(8)} notify=${binding.notifyEndpoint.characteristic.take(8)}")
                     boundScaleAdapter=binding
                     writeEndpoint=binding.writeEndpoint
                     notifyEndpoint=requireNotNull(binding.notifyEndpoint)

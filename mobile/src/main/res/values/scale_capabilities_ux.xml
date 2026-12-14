@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="scale_tag_live_weight">实时称重</string>
+    <string name="scale_tag_read_only_weight">仅实时称重</string>
+    <string name="scale_tag_remote_tare">远程去皮</string>
+    <string name="scale_tag_manual_tare">手动去皮</string>
+    <string name="scale_tag_tare_on_scale">需秤面去皮</string>
+    <string name="scale_tag_target_stop">按重停机</string>
+    <string name="scale_tag_no_target_stop">不支持按重停机</string>
+    <string name="scale_tag_battery">电量</string>
+    <string name="scale_tag_community_protocol">社区协议</string>
+    <string name="scale_capability_target_stop">按重自动停机</string>
+    <string name="scale_capability_auto_tare">萃取自动去皮</string>
+    <string name="scale_capability_manual_only">仅手动</string>
+    <string name="scale_tare_disconnected_hint">电子秤未连接，请先在设备管理中连接</string>
+    <string name="scale_tare_stale_hint">电子秤已连接，但超过 1.5 秒未收到重量（请检查是否休眠）</string>
+    <string name="extraction_scale_untared">未归零</string>
+</resources>
