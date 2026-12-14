@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- B8-1 Curve import return flow -->
+    <string name="curve_import_save_and_use">Save &amp; Use</string>
+    <string name="curve_import_saved_toast">Imported to curve library</string>
+    <string name="curve_import_already_exists_toast">Same recipe already exists; highlighted in library</string>
+
+    <!-- B8-2 Unified shot share + thermal print workbench -->
+    <string name="shot_share_thermal_section">Thermal Print Settings</string>
+</resources>

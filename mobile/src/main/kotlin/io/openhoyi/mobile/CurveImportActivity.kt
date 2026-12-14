@@ -19,6 +19,7 @@ class CurveImportActivity : ThemedActivity() {
         private const val OPEN = 62
         private const val SCAN_QR = 64
         private const val PICK_IMAGE = 65
+        private const val PREVIEW = 66
         private val restoreAnimationOwners = java.util.WeakHashMap<View, Any>()
     }
     private var cancelRawRestore: (() -> Unit)? = null
@@ -281,8 +282,11 @@ class CurveImportActivity : ThemedActivity() {
         val decoded = attempt.getOrNull()
         if (decoded != null) {
             error.text = ""
-            startActivity(Intent(this, CurveImportPreviewActivity::class.java)
-                .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encodeAsJson()))
+            startActivityForResult(
+                Intent(this, CurveImportPreviewActivity::class.java)
+                    .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encodeAsJson()),
+                PREVIEW,
+            )
             return
         }
         val err = attempt.exceptionOrNull()
@@ -314,12 +318,15 @@ class CurveImportActivity : ThemedActivity() {
                 }
                 result.onSuccess { imported ->
                     error.text = ""
-                    startActivity(
-                        Intent(this, CurveImportPreviewActivity::class.java)
-                            .putExtra(CurveImportPreviewActivity.DOCUMENT, imported.share.encodeAsJson())
-                            .putExtra(CurveImportPreviewActivity.IMPORT_NOTICE, imported.formatImportNotice(this)),
-                    )
-                    if (finishOnSuccess) finish()
+                    val previewIntent = Intent(this, CurveImportPreviewActivity::class.java)
+                        .putExtra(CurveImportPreviewActivity.DOCUMENT, imported.share.encodeAsJson())
+                        .putExtra(CurveImportPreviewActivity.IMPORT_NOTICE, imported.formatImportNotice(this))
+                    if (finishOnSuccess) {
+                        startActivity(previewIntent)
+                        finish()
+                    } else {
+                        startActivityForResult(previewIntent, PREVIEW)
+                    }
                 }.onFailure { failure ->
                     if (failure is XBloomImportError) {
                         error.text = XBloomCurveImporter.formatErrorMessage(this, failure)
@@ -354,6 +361,10 @@ class CurveImportActivity : ThemedActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
         when (requestCode) {
+            PREVIEW -> {
+                setResult(RESULT_OK, data)
+                finish()
+            }
             SCAN_QR -> {
                 val scanned = data?.getStringExtra(CurveQrScannerActivity.EXTRA_CURVE_TEXT)?.trim().orEmpty()
                 if (scanned.isEmpty()) return

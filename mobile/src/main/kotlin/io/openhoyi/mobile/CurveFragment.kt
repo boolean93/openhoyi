@@ -19,6 +19,12 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         if (result.resultCode == Activity.RESULT_OK) {
             val savedId = result.data?.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID) ?: return@registerForActivityResult
             val useAfterSave = result.data?.getBooleanExtra(CurveSequenceEditorActivity.USE_AFTER_SAVE, false) == true
+            when (result.data?.getStringExtra(CurveImportPreviewActivity.IMPORT_STATUS)) {
+                CurveImportPreviewActivity.STATUS_ALREADY_EXISTS ->
+                    Toast.makeText(requireContext(), R.string.curve_import_already_exists_toast, Toast.LENGTH_SHORT).show()
+                CurveImportPreviewActivity.STATUS_SAVED ->
+                    Toast.makeText(requireContext(), R.string.curve_import_saved_toast, Toast.LENGTH_SHORT).show()
+            }
             revealSavedCurve(savedId, useAfterSave)
         }
     }
@@ -268,7 +274,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) }
         }
         val importCurve = HoyiUi.button(host, creation, getString(R.string.profiles_import)) {
-            startActivity(Intent(host, CurveImportActivity::class.java))
+            editor.launch(Intent(host, CurveImportActivity::class.java))
         }.apply { isEnabled = customAvailable; productStyle.button(this); layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(8) } }
         if (!customAvailable) HoyiUi.label(host, browser, getString(R.string.profiles_unavailable), 14, muted = true)
             .apply {

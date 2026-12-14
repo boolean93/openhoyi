@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- B6-1 Single curve editor enhancements -->
+    <string name="curve_editor_category_label">Category: %1$s</string>
+    <string name="curve_editor_category_uncategorized">Uncategorized</string>
+    <string name="curve_editor_category_picker_title">Choose curve category</string>
+    <string name="curve_editor_save_and_use">Save &amp; Use</string>
+    <string name="curve_editor_save_as_copy">Save Copy</string>
+    <string name="curve_editor_preview_tap_hint">Tap a stage bar to highlight its card</string>
+    <string name="curve_editor_global_mode_label">Curve control mode</string>
+    <string name="curve_editor_kpi_water">Stage water</string>
+    <string name="curve_editor_step_minus">Decrease</string>
+    <string name="curve_editor_step_plus">Increase</string>
+
+    <!-- B7-3 Single-page BrewReview with chart and quick flavor tags -->
+    <string name="review_chart_title">Shot Curve</string>
+    <string name="review_kpi_yield">Yield</string>
+    <string name="review_kpi_duration">Time</string>
+    <string name="review_kpi_water">Water</string>
+    <string name="review_kpi_ratio">Ratio</string>
+    <string name="review_quick_tags_label">Quick tasting tags</string>
+    <string name="review_tag_sour">Bright/Sour</string>
+    <string name="review_tag_balanced">Balanced</string>
+    <string name="review_tag_bitter">Bitter</string>
+    <string name="review_tag_clean">Clean</string>
+    <string name="review_tag_body">Full-bodied</string>
+    <string name="review_tag_sweet">Sweet</string>
+    <string name="review_tag_astringent">Dry/Astringent</string>
+    <string name="review_last_grind_hint">Last grind for bean: %1$s</string>
+    <string name="review_expectation_toggle_show">Add curve expectation ▾</string>
+    <string name="review_expectation_toggle_hide">Hide curve expectation ▴</string>
+</resources>

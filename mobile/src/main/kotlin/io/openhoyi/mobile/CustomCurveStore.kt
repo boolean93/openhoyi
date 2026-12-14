@@ -28,7 +28,7 @@ class CustomCurveStore(private val storage: Storage) {
     /** History can still resolve the retained name, without making archived parameters executable. */
     @Synchronized fun historicalName(id: String): String? = state.documents[id]?.name
     @Synchronized fun items(): List<CurveLibraryItem> = list().map {
-        CurveLibraryItem(it.id, it.name, "local-draft", "", null, customDocument = it)
+        CurveLibraryItem(it.id, it.name, it.category ?: "local-draft", "", null, customDocument = it)
     }
     @Synchronized fun presetBinding(slot: Int, stored: String?): String? =
         if (stored != null && state.clearedBindings[slot] == stored) PresetSlots.EMPTY else stored

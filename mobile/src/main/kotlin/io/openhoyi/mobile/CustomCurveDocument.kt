@@ -19,6 +19,8 @@ data class CustomCurveDocument(
     val totalWaterLimitMl: Int? = null,
     /** Schema 3 carries the complete recipe, never an executable frame or source proof. */
     val configuration: Configuration? = null,
+    /** Optional roast/style category matching CurveCategoryFilter legacy keys (null = local-draft). */
+    val category: String? = null,
 ) {
     enum class ControlMode { PRESSURE, FLOW, FLOW_RAW }
     data class Stage(val target: Int, val waterTenthsMl: Int)
@@ -39,6 +41,7 @@ data class CustomCurveDocument(
     fun validate() {
         require(id.startsWith("draft-") && runCatching { UUID.fromString(id.removePrefix("draft-")).toString() == id.removePrefix("draft-") }.getOrDefault(false)) { "Invalid draft ID" }
         require(name.isNotBlank() && name.length <= 100)
+        require(category == null || category in ALLOWED_CATEGORIES) { "Unsupported curve category" }
         // Friendly draft limits, narrower than the wire's unsigned 8/16-bit fields.
         require(temperatureC in CurveMetadataInput.temperatureRange)
         require(targetHundredthsGram in CurveMetadataInput.targetWeightRange)
@@ -97,10 +100,12 @@ data class CustomCurveDocument(
                             tails.put(JSONObject().put("target", it.target).put("waterTenthsMl", it.waterTenthsMl))
                         } }))
                 } else totalWaterLimitMl?.let { json.put("totalWaterLimitMl", it) }
+                category?.let { json.put("category", it) }
             }
     }
     companion object {
         const val MAX_BYTES = 64 * 1024
+        val ALLOWED_CATEGORIES = setOf("深烘", "中烘", "浅烘", "超萃")
         fun newId(): String = "draft-${UUID.randomUUID()}"
         fun fromLibraryItem(item: CurveLibraryItem, id: String = newId()): CustomCurveDocument {
             item.customDocument?.let { return it }
@@ -123,7 +128,8 @@ data class CustomCurveDocument(
                     factory?.preinfusionSeconds ?: requireNotNull(parameters).preinfusionSeconds,
                     factory?.firstDurationSeconds ?: requireNotNull(parameters).firstDurationSeconds,
                     factory?.weightCompensationTenthsGram?.let { Math.multiplyExact(it, 10) } ?: requireNotNull(profile).compensationHundredthsGram,
-                    (count until 4).map { Stage(targets[it], water[it]) })).also { it.validate() }
+                    (count until 4).map { Stage(targets[it], water[it]) }),
+                item.category.takeIf { it in ALLOWED_CATEGORIES }).also { it.validate() }
         }
         fun decode(value: String): CustomCurveDocument {
             require(value.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "Curve document too large" }
@@ -133,7 +139,10 @@ data class CustomCurveDocument(
             val schema = CurveDocumentJson.number(root, "schema")
             require(schema in 1..3) { "Unsupported curve version" }
             val keys = setOf("schema", "kind", "id", "name", "temperatureC", "targetHundredthsGram", "controlMode", "stages")
-            CurveDocumentJson.keys(root, when(schema) { 1 -> keys; 2 -> keys + "totalWaterLimitMl"; else -> keys + setOf("totalWaterLimitMl", "configuration") })
+            val expectedKeys = when(schema) { 1 -> keys; 2 -> keys + "totalWaterLimitMl"; else -> keys + setOf("totalWaterLimitMl", "configuration") }
+            val actualKeys = root.keys().asSequence().toSet()
+            require(actualKeys == expectedKeys || actualKeys == expectedKeys + "category") { "Unexpected curve keys" }
+            val parsedCategory = if (root.has("category")) CurveDocumentJson.string(root, "category") else null
             require(CurveDocumentJson.string(root, "kind") == "openhoyi.local-curve")
             val mode = when (CurveDocumentJson.string(root, "controlMode")) {
                 "pressure" -> ControlMode.PRESSURE
@@ -159,7 +168,7 @@ data class CustomCurveDocument(
             return CustomCurveDocument(CurveDocumentJson.string(root, "id"), CurveDocumentJson.string(root, "name"),
                 CurveDocumentJson.number(root, "temperatureC"), CurveDocumentJson.number(root, "targetHundredthsGram"), mode,
                 (0 until stages.length()).map { stage(stages.getJSONObject(it)) },
-                if (schema == 1 || (schema == 3 && root.isNull("totalWaterLimitMl"))) null else CurveDocumentJson.number(root, "totalWaterLimitMl"), configuration).also { it.validate() }
+                if (schema == 1 || (schema == 3 && root.isNull("totalWaterLimitMl"))) null else CurveDocumentJson.number(root, "totalWaterLimitMl"), configuration, parsedCategory).also { it.validate() }
         }
     }
 }
