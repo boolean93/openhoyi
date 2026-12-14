@@ -304,6 +304,61 @@ class MobileApplication : Application() {
     }
     internal fun beanFlavorFor(beanId: String?): String? =
         beanMetadataResult.getOrNull()?.flavorOf(beanId)
+
+    internal fun beanDisplayNameFor(beanId: String?, fallback: String): String =
+        beanMetadataResult.getOrNull()?.displayNameOf(beanId) ?: fallback
+
+    internal fun beanEffectiveOpenedOn(batch: io.openhoyi.bean.BeanBatch): java.time.LocalDate? =
+        beanMetadataResult.getOrNull()?.openedOnOf(batch.id) ?: batch.openedOn
+
+    internal fun isBatchArchived(batchId: String?): Boolean =
+        beanMetadataResult.getOrNull()?.isArchived(batchId) == true
+
+    internal fun beanShotsFor(beanId: String): List<BrewJournal.Entry> =
+        journalResult.getOrNull()?.entries().orEmpty().filter { it.notes.beanId == beanId }
+
+    internal fun lastDoseMgForBean(beanId: String): Long? {
+        beanMetadataResult.getOrNull()?.defaultDoseMgOf(beanId)?.let { return it }
+        journalResult.getOrNull()?.entries().orEmpty()
+            .firstOrNull { it.notes.beanId == beanId && (it.notes.doseMg ?: 0L) > 0L }
+            ?.notes?.doseMg?.let { return it }
+        val inv = beanInventoryResult.getOrNull() ?: return null
+        val batchIds = inv.batches().filter { it.batch.bean.id == beanId }.mapTo(mutableSetOf()) { it.batch.id }
+        return inv.events().asReversed()
+            .firstOrNull { it.batchId in batchIds && it.kind == io.openhoyi.bean.InventoryEventKind.CONSUME && it.deltaMg < 0L }
+            ?.let { -it.deltaMg }
+    }
+
+    internal fun lastGrindForBean(beanId: String): String? {
+        beanMetadataResult.getOrNull()?.lastGrindOf(beanId)?.let { return it }
+        return journalResult.getOrNull()?.entries().orEmpty()
+            .firstOrNull { it.notes.beanId == beanId && it.notes.grind.isNotBlank() }
+            ?.notes?.grind
+    }
+
+    internal fun resolvedDefaultCurveIdForBean(beanId: String): String? {
+        val explicit = beanMetadataResult.getOrNull()?.defaultCurveIdOf(beanId)
+        if (!explicit.isNullOrBlank() && runCatching { curves.find(explicit) }.getOrNull() != null) return explicit
+        return journalResult.getOrNull()?.entries().orEmpty()
+            .firstOrNull { entry ->
+                entry.notes.beanId == beanId &&
+                    !ShotHistory.isPassiveCurveId(entry.observation.curveId) &&
+                    runCatching { curves.find(entry.observation.curveId) }.getOrNull() != null
+            }?.observation?.curveId
+    }
+
+    internal fun deleteShot(shotId: String): Boolean {
+        if (runCatching { history.isActive(shotId) }.getOrDefault(false)) return false
+        val pendingDose = beanPreparationResult.getOrNull()?.current()
+        if (pendingDose != null && pendingDose.shotId == shotId && !pendingDose.associated) return false
+        var deleted = false
+        runCatching { if (history.delete(shotId)) deleted = true }
+        runCatching { if (journalResult.getOrNull()?.delete(shotId) == true) deleted = true }
+        if (deleted) {
+            samples.delete(shotId)
+        }
+        return deleted
+    }
     internal val beanPreparationResult by lazy {
         runCatching {
             val atomic = AtomicDocumentStorage(File(filesDir, "bean_preparation_v1.json").toPath())

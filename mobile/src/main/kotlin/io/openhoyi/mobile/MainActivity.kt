@@ -1028,6 +1028,19 @@ class MainActivity : ThemedActivity() {
         owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let { PreheatToast.show(this, it) }
     }
 
+    internal fun openCurveWithReference(curveId: String?, referenceShotId: String) {
+        val targetCurveId = curveId?.takeIf {
+            !ShotHistory.isPassiveCurveId(it) && runCatching { (application as MobileApplication).curves.find(it) }.getOrNull() != null
+        }
+        if (targetCurveId != null) {
+            getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", targetCurveId).apply()
+            useCurve(targetCurveId, slot = 7)
+        } else {
+            showExtraction(7, freshPreparation = true)
+        }
+        (supportFragmentManager.findFragmentByTag("extraction") as? ExtractionFragment)?.applyReferenceShot(referenceShotId)
+    }
+
     private fun leaveCurvePreparation() {
         service?.leaveAutoPreheat()?.let { PreheatToast.show(this, it) }
     }
@@ -1122,7 +1135,18 @@ class MainActivity : ThemedActivity() {
         pendingAiCurveReference = null
         aiCurveReturnToChat = false
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_OPEN_EXTRACTION, false)) showExtraction(intent.getIntExtra(PresetSlots.EXTRA_SLOT, 7))
+        if (intent.getBooleanExtra(EXTRA_OPEN_EXTRACTION, false)) {
+            val openCurveId = intent.getStringExtra(EXTRA_OPEN_CURVE_ID)?.takeIf { it.isNotBlank() }
+            val refShotId = intent.getStringExtra(EXTRA_REFERENCE_SHOT_ID)?.takeIf { it.isNotBlank() }
+            if (refShotId != null) {
+                openCurveWithReference(openCurveId, refShotId)
+            } else if (openCurveId != null) {
+                getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", openCurveId).apply()
+                useCurve(openCurveId, slot = 7)
+            } else {
+                showExtraction(intent.getIntExtra(PresetSlots.EXTRA_SLOT, 7))
+            }
+        }
         else if (extractionVisible && extractionNavigationLocked) return
         else if(!intent.hasExtra("settingsSection")) intent.getStringExtra(EXTRA_INITIAL_DESTINATION)?.let { name ->
             runCatching { TaskDestination.valueOf(name) }.getOrNull()?.let(::select)
@@ -1206,6 +1230,8 @@ class MainActivity : ThemedActivity() {
     companion object {
         const val EXTRA_INITIAL_DESTINATION = "io.openhoyi.mobile.initial_destination"
         const val EXTRA_OPEN_EXTRACTION = "io.openhoyi.mobile.open_extraction"
+        const val EXTRA_OPEN_CURVE_ID = "io.openhoyi.mobile.open_curve_id"
+        const val EXTRA_REFERENCE_SHOT_ID = "io.openhoyi.mobile.reference_shot_id"
         private const val STATE_DESTINATION = "task.destination"
         private const val STATE_PAGE_ID = "task.page_id"
         private const val STATE_EXTRACTION = "task.extraction"

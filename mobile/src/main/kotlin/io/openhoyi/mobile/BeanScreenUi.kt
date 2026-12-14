@@ -551,3 +551,134 @@ internal fun ThemedActivity.showBeanFlavorEditorDialog(
     beanShowDialog(dialog) { onDismiss?.invoke() }
     return dialog
 }
+
+internal fun beanRestingDaysText(context: android.content.Context, roastedOn: java.time.LocalDate?): String? {
+    val roasted = roastedOn ?: return null
+    val days = java.time.temporal.ChronoUnit.DAYS.between(roasted, java.time.LocalDate.now())
+    if (days < 0) return null
+    return if (days == 0L) context.getString(R.string.beans_resting_today)
+    else context.getString(R.string.beans_resting_days, days.toInt())
+}
+
+internal fun ThemedActivity.showBeanRenameDialog(
+    beanId: String,
+    currentName: String,
+    onSaved: () -> Unit,
+): AlertDialog {
+    val app = application as MobileApplication
+    val formStyle = TaskProductFormStyle(this)
+    val visual = formStyle.visual
+    val container = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(visual.dp(20), visual.dp(12), visual.dp(20), visual.dp(8))
+    }
+    val editor = android.widget.EditText(this).apply {
+        tag = "product/bean/rename-input"
+        hint = getString(R.string.beans_rename_hint)
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        setSingleLine(true)
+        filters = arrayOf(android.text.InputFilter.LengthFilter(BeanMetadataStore.MAX_DISPLAY_NAME_CHARS))
+        formStyle.input(this, "bean-rename", "name")
+        setText(currentName)
+        setSelection(text.length)
+    }
+    container.addView(editor, LinearLayout.LayoutParams(-1, -2))
+    val errorView = formStyle.error(HoyiUi.label(this, container, "", 14).apply {
+        setTextColor(getColor(R.color.mobile_danger))
+        visibility = View.GONE
+    })
+    val dialog = AlertDialog.Builder(this)
+        .setTitle(R.string.beans_rename)
+        .setView(ScrollView(this).apply { addView(container) })
+        .setNegativeButton(R.string.beans_cancel, null)
+        .setPositiveButton(R.string.beans_rename_save, null)
+        .create()
+    dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    dialog.setOnShowListener {
+        editor.requestFocus()
+        val saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        saveButton.setOnClickListener {
+            errorView.visibility = View.GONE
+            errorView.text = ""
+            val normalized = runCatching { BeanMetadataStore.normalizeDisplayName(editor.text.toString()) }
+                .getOrNull()?.takeIf { it.isNotEmpty() }
+            if (normalized == null) {
+                errorView.setText(R.string.beans_rename_invalid)
+                errorView.visibility = View.VISIBLE
+                return@setOnClickListener
+            }
+            saveButton.isEnabled = false
+            val saved = runCatching { app.beanMetadataResult.getOrThrow().setDisplayName(beanId, normalized) }
+            if (saved.isSuccess) {
+                dialog.dismiss()
+                onSaved()
+            } else {
+                errorView.setText(R.string.beans_rename_save_failed)
+                errorView.visibility = View.VISIBLE
+                saveButton.isEnabled = true
+            }
+        }
+    }
+    beanShowDialog(dialog)
+    return dialog
+}
+
+internal fun ThemedActivity.showBeanOpenedDatePicker(
+    batchId: String,
+    currentOpenedOn: java.time.LocalDate?,
+    onSaved: () -> Unit,
+) {
+    val app = application as MobileApplication
+    fun saveDate(date: java.time.LocalDate?) {
+        val saved = runCatching { app.beanMetadataResult.getOrThrow().setOpenedOn(batchId, date) }
+        if (saved.isSuccess) onSaved()
+        else android.widget.Toast.makeText(this, R.string.beans_opened_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+    }
+    fun openCalendar() {
+        val base = currentOpenedOn ?: java.time.LocalDate.now()
+        android.app.DatePickerDialog(this, { _, y, m, d ->
+            saveDate(java.time.LocalDate.of(y, m + 1, d))
+        }, base.year, base.monthValue - 1, base.dayOfMonth).show()
+    }
+    val options = mutableListOf(
+        getString(R.string.beans_opened_today),
+        getString(R.string.beans_opened_pick_date),
+    )
+    if (currentOpenedOn != null) options += getString(R.string.beans_opened_clear)
+    val dialog = AppDialog.choices(this, getString(R.string.beans_opened_edit), options) { index ->
+        when (index) {
+            0 -> saveDate(java.time.LocalDate.now())
+            1 -> openCalendar()
+            2 -> saveDate(null)
+        }
+    }
+    if (this is MainActivity) trackDialog(dialog)
+}
+
+internal fun ThemedActivity.showBeanCurvePickerDialog(
+    currentCurveId: String?,
+    allowClear: Boolean = true,
+    onSelected: (String?) -> Unit,
+) {
+    val app = application as MobileApplication
+    val startable = app.curves.items.filter { app.curves.canStart(it) }
+    val items = app.curveUsageResult.getOrNull()?.let { ledger ->
+        CurveOrdering.sort(startable, CurveSortMode.RECENT, ledger)
+    } ?: startable
+    val labels = mutableListOf<String>()
+    val ids = mutableListOf<String?>()
+    if (allowClear) {
+        labels += getString(R.string.beans_default_curve_clear)
+        ids += null
+    }
+    items.forEach { item ->
+        val summary = CurveListRowSummary.format(this, item, null).subtitle
+        val mark = if (item.id == currentCurveId) "✓ " else ""
+        labels += if (summary.isNotBlank()) "$mark${item.name}\n$summary" else "$mark${item.name}"
+        ids += item.id
+    }
+    val dialog = AppDialog.choices(this, getString(R.string.beans_default_curve_picker_title), labels) { index ->
+        onSelected(ids[index])
+    }
+    if (this is MainActivity) trackDialog(dialog)
+}

@@ -163,7 +163,8 @@ internal class HistoryBrowserAdapter(
     private val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
     private var currentYear = ""
     private data class RowViews(val title: TextView, val time: TextView, val metadata: HistoryVisualFlow,
-        val timing: TextView, val scale: TextView, val slot: TextView, val status: TextView, val taste: TextView,
+        val timing: TextView, val scale: TextView, val slot: TextView, val status: TextView,
+        val bean: TextView, val taste: TextView,
         val morandiAccent: View? = null)
 
     fun replaceRows(rows: List<ShotHistory.Entry>) {
@@ -199,8 +200,15 @@ internal class HistoryBrowserAdapter(
         views.status.tag = "$prefix/status"
         views.status.showText(exceptionStatus(entry.status)?.let { activity.getString(it) })
         views.status.setTextColor(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningInk else style.accent)
+        val notes = app.journalResult.getOrNull()?.find(entry.id)?.notes
+        val beanDisplay = notes?.beanName?.takeIf { it.isNotBlank() }?.let { raw ->
+            val resolved = app.beanDisplayNameFor(notes.beanId, raw)
+            notes.doseMg?.let { activity.getString(R.string.history_row_bean_with_dose, resolved, BeanQuantity.formatGrams(it)) } ?: resolved
+        }
+        views.bean.tag = "$prefix/metadata/bean"
+        views.bean.showText(beanDisplay)
         views.taste.tag = "$prefix/metadata/taste"
-        val taste = if (journal) app.journalResult.getOrNull()?.find(entry.id)?.notes?.taste?.takeIf { it.isNotBlank() } else null
+        val taste = if (journal) notes?.taste?.takeIf { it.isNotBlank() } else null
         views.taste.showText(taste?.let { activity.getString(R.string.journal_field_value, activity.getString(R.string.journal_taste), it) })
         views.morandiAccent?.background = style.shape(StudioMorandiPalette.forSeed(entry.curveId ?: entry.id), radius = 999)
         return row
@@ -251,9 +259,15 @@ internal class HistoryBrowserAdapter(
         val status = style.text("", TaskProductVisualStyle.auxiliary)
         listOf(timing, scale, slot, status).forEach { metadata.addView(it) }
         style.add(content, metadata, 2)
+        val bean = style.text("", TaskProductVisualStyle.auxiliary).apply {
+            setTextColor(style.accent)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        style.add(content, bean, 2)
         val taste = style.text("", TaskProductVisualStyle.auxiliary, secondary = true)
         style.add(content, taste, 2)
-        outer.tag = RowViews(title, time, metadata, timing, scale, slot, status, taste, accentBar)
+        outer.tag = RowViews(title, time, metadata, timing, scale, slot, status, bean, taste, accentBar)
         return outer
     }
 

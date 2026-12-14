@@ -374,6 +374,13 @@ class BrewReviewActivity : ThemedActivity() {
                 expectation.text.toString().trim(), taste.text.toString().trim(), next.text.toString().trim())
             save.isEnabled = false
             if (runCatching { available.edit(entry.observation.id, notes) }.isSuccess) {
+                if (bean != null) {
+                    runCatching {
+                        val meta = app.beanMetadataResult.getOrThrow()
+                        if (notes.grind.isNotBlank()) meta.setLastGrind(bean.id, notes.grind)
+                        if (doseMg != null && doseMg > 0L) meta.setDefaultDoseMg(bean.id, doseMg)
+                    }
+                }
                 AiActionEditorDrafts.removeReview(aiDraftToken)
                 finish()
             }

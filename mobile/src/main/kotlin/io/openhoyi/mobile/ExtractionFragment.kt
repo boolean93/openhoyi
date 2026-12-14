@@ -55,6 +55,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var curveSummary: TextView
     private lateinit var overviewHeading: TextView
     private lateinit var recipeSummary: TaskRecipeSummary
+    private lateinit var unconfirmedDoseBanner: TextView
+    private var pendingReferenceShotId: String? = null
     private lateinit var deviceSummary: TextView
     private lateinit var shotSummary: TextView
     private lateinit var readiness: TextView
@@ -380,6 +382,17 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         curveSummary.protectSummary()
         recipeSummary = TaskRecipeSummary(host, visual).apply { protectSummary() }
         sidePanel.addView(recipeSummary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
+        unconfirmedDoseBanner = visual.palette.text("", TaskProductVisualStyle.auxiliary, "product/extraction/unconfirmed-dose").apply {
+            visibility = View.GONE
+            setTextColor(visual.warningInk)
+            background = visual.palette.shape(visual.warningSurface, outline = true, radius = 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            isClickable = true
+            isFocusable = true
+            keepOwnBackdropTreatment()
+            setOnClickListener { startActivity(Intent(host, BeanPreparationActivity::class.java)) }
+        }
+        sidePanel.addView(unconfirmedDoseBanner, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         deviceSummary = text(sidePanel, getString(R.string.extraction_devices_initial), 14).apply { protectSummary() }
         val metrics = TaskLiveReadouts(host, visual)
         // Replaced by the chart's single four-metric strip; detached legacy readouts remain details inputs.
@@ -1210,9 +1223,29 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val elapsedText = elapsed?.let { String.format(Locale.ROOT, "%02d:%02d", it / 60, it % 60) } ?: "—"
         curveSummary.show(getString(R.string.extraction_curve_summary, displayCurveName,
             if (observedCup) "" else slotLabel))
+        val app = application as MobileApplication
         val cupNotes = if (observedCup) cupOwner?.chartTraceIdentity?.let {
-            (application as MobileApplication).journalResult.getOrNull()?.find(it)?.notes
+            app.journalResult.getOrNull()?.find(it)?.notes
         } else null
+        val preparedDose = if (!observedCup) app.beanPreparationResult.getOrNull()?.current()
+            ?.takeIf { it.shotId == null } else null
+        val confirmedPreparedDose = preparedDose?.takeIf { it.confirmed }
+        val unconfirmedPreparedDose = preparedDose?.takeIf { !it.confirmed }
+        if (unconfirmedPreparedDose != null) {
+            val unconfirmedBeanName = app.beanDisplayNameFor(unconfirmedPreparedDose.beanId, unconfirmedPreparedDose.beanName)
+            unconfirmedDoseBanner.text = getString(
+                R.string.extraction_unconfirmed_dose_banner,
+                unconfirmedBeanName,
+                BeanQuantity.formatGrams(unconfirmedPreparedDose.amountMg),
+            )
+            unconfirmedDoseBanner.visibility = View.VISIBLE
+        } else {
+            unconfirmedDoseBanner.visibility = View.GONE
+        }
+        val shownBeanName = cupNotes?.let { n ->
+            n.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(n.beanId, it) }
+        } ?: confirmedPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        val shownDoseMg = cupNotes?.doseMg ?: confirmedPreparedDose?.amountMg
         val selectedSequence = (if (observedCup) displayCurve else item)?.sequenceDocument
         val seqLive = cupOwner?.activeSequenceStatus(now)
         val tempText = if (selectedSequence != null && selectedSequence.initialTemperatureC != selectedSequence.finalTemperatureC) {
@@ -1226,8 +1259,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             } else recipe?.let {
                 if (it.targetHundredthsGram > 0) "${number(it.targetHundredthsGram)} g" else getString(R.string.extraction_no_weight_target)
             }),
-            R.string.journal_bean to cupNotes?.beanName?.takeIf { it.isNotBlank() },
-            R.string.task_recipe_dose to cupNotes?.doseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
+            R.string.journal_bean to shownBeanName,
+            R.string.task_recipe_dose to shownDoseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
         ))
         deviceSummary.show(getString(R.string.extraction_device_summary, DeviceStatusText.connectionLabel(host, snapshot.coffeeState), DeviceStatusText.scaleConnectionLabel(host, snapshot.scaleState, snapshot.scaleNonGramUnit)))
         val manualOutcome = cupOwner?.manualTerminalOutcome
@@ -1564,7 +1597,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 else R.string.profiles_missing)) else "")
         val referenceCurve = plottedItem?.id?.takeIf { owner?.manualShotActive != true }
         referenceChoice.isEnabled = referenceCurve != null
-        if (referenceCurveId != referenceCurve) {
+        val pendingRef = pendingReferenceShotId
+        if (pendingRef != null && referenceCurve != null) {
+            pendingReferenceShotId = null
+            referenceCurveId = referenceCurve
+            loadReference(pendingRef, referenceCurve, allowAnyCurve = true)
+        } else if (referenceCurveId != referenceCurve) {
             referenceCurveId = referenceCurve
             loadReference(referenceId, referenceCurve)
         }
@@ -1859,34 +1897,78 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             group.present(number, suffix); contentDescription = value
         } else if (text.toString() != value) text = value
     }
-    private fun chooseReference() {
-        val curveId=referenceCurveId ?: return
-        val app=application as MobileApplication
-        val records=app.journalResult.getOrNull()?.entries().orEmpty().filter {
-            it.observation.curveId==curveId && it.observation.status=="ENDED"
-        }.take(20)
-        val labels = listOf(getString(R.string.reference_off)) + records.map { entry ->
-            val shot = entry.observation
-            host.journalDate(shot.startedAtMs) + "\n" + host.historyCupReadings(shot)
-        }
-        AlertDialog.Builder(host).setTitle(R.string.reference_choose)
-            .setAdapter(visual.choiceAdapter(host, labels)) { _, index ->
+    internal fun applyReferenceShot(shotId: String) {
+        pendingReferenceShotId = shotId
+        if (view != null) {
+            val activeCurve = referenceCurveId
+            if (activeCurve != null) {
+                pendingReferenceShotId = null
+                loadReference(shotId, activeCurve, allowAnyCurve = true)
+            } else {
                 render()
-                if (referenceCurveId == curveId) loadReference(if(index==0) null else records[index-1].observation.id,curveId)
             }
-            .setNegativeButton(R.string.machine_settings_cancel,null).let(::showTransient)
+        }
     }
-    private fun loadReference(id:String?,curveId:String?) {
+
+    private fun referenceEntryLabel(app: MobileApplication, entry: BrewJournal.Entry, includeCurveName: Boolean): String {
+        val shot = entry.observation
+        val notes = entry.notes
+        val header = if (includeCurveName) {
+            val title = historyShotTitle(host, app, shot.historySummary())
+            "$title · ${host.journalDate(shot.startedAtMs)}"
+        } else {
+            host.journalDate(shot.startedAtMs)
+        }
+        val beanPart = notes.beanName?.takeIf { it.isNotBlank() }?.let { raw ->
+            val resolved = app.beanDisplayNameFor(notes.beanId, raw)
+            notes.doseMg?.let { "$resolved ${BeanQuantity.formatGrams(it)}g" } ?: resolved
+        }
+        val tastePart = notes.taste.takeIf { it.isNotBlank() }?.take(28)
+        val details = listOfNotNull(host.historyCupReadings(shot), beanPart, tastePart).joinToString(" · ")
+        return "$header\n$details"
+    }
+
+    private fun chooseReference(allCurves: Boolean = false) {
+        val curveId = referenceCurveId ?: return
+        val app = application as MobileApplication
+        val ended = app.journalResult.getOrNull()?.entries().orEmpty().filter { it.observation.status == "ENDED" }
+        val records = if (allCurves) ended.take(30) else ended.filter { it.observation.curveId == curveId }.take(20)
+        val hasOtherCurves = !allCurves && ended.any { it.observation.curveId != curveId }
+        val labels = mutableListOf(getString(R.string.reference_off))
+        labels += records.map { referenceEntryLabel(app, it, includeCurveName = allCurves) }
+        if (hasOtherCurves) labels += getString(R.string.reference_show_all_curves)
+        AlertDialog.Builder(host)
+            .setTitle(if (allCurves) R.string.reference_all_curves_title else R.string.reference_choose)
+            .setAdapter(visual.choiceAdapter(host, labels)) { _, index ->
+                if (hasOtherCurves && index == labels.lastIndex) {
+                    chooseReference(allCurves = true)
+                    return@setAdapter
+                }
+                render()
+                if (referenceCurveId == curveId) {
+                    loadReference(
+                        if (index == 0) null else records[index - 1].observation.id,
+                        curveId,
+                        allowAnyCurve = allCurves,
+                    )
+                }
+            }
+            .setNegativeButton(R.string.machine_settings_cancel, null).let(::showTransient)
+    }
+    private fun loadReference(id: String?, curveId: String?, allowAnyCurve: Boolean = false) {
         if (curveId != referenceCurveId) return
-        val app=application as MobileApplication
-        val record=id?.let {app.journalResult.getOrNull()?.find(it)}
-            ?.takeIf {it.observation.curveId==curveId && it.observation.status=="ENDED"}
-        val timeline=record?.let {runCatching {ExtractionReference.align(app.samples.load(it.observation.id))}.getOrNull()}
-        val available=timeline?.points?.isNotEmpty()==true
-        referenceId=if(available) id else null
-        chart.reference=if(available) requireNotNull(timeline).points else emptyList()
-        val source = if (available) getString(R.string.reference_source,
-            host.journalDate(requireNotNull(record).observation.startedAtMs), "").trim() else null
+        val app = application as MobileApplication
+        val record = id?.let { app.journalResult.getOrNull()?.find(it) }
+            ?.takeIf { (allowAnyCurve || it.observation.curveId == curveId) && it.observation.status == "ENDED" }
+        val timeline = record?.let { runCatching { ExtractionReference.align(app.samples.load(it.observation.id)) }.getOrNull() }
+        val available = timeline?.points?.isNotEmpty() == true
+        referenceId = if (available) id else null
+        chart.reference = if (available) requireNotNull(timeline).points else emptyList()
+        val source = if (available) {
+            val rec = requireNotNull(record)
+            val suffix = if (rec.observation.curveId != curveId) " · ${historyShotTitle(host, app, rec.observation.historySummary())}" else ""
+            getString(R.string.reference_source, host.journalDate(rec.observation.startedAtMs), suffix).trim()
+        } else null
         referenceStatus.show(if (source != null) source
             else getString(if (id == null) R.string.reference_off else R.string.reference_unavailable))
         chart.referenceLabel = source

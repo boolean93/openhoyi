@@ -84,6 +84,13 @@ internal class BrewJournal(private val storage: Storage,
     }
 
     @Synchronized
+    fun delete(id: String): Boolean {
+        if (!records.containsKey(id)) return false
+        commit(LinkedHashMap(records).apply { remove(id) })
+        return true
+    }
+
+    @Synchronized
     fun find(id: String): Entry? = records[id]?.takeUnless(::hideRinse)
 
     @Synchronized

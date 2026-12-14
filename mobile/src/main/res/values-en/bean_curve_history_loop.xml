@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bean metadata, rename, opened date, archive & curve linkage -->
+    <string name="beans_rename">Rename bean</string>
+    <string name="beans_rename_hint">Enter a new bean name</string>
+    <string name="beans_rename_save">Save name</string>
+    <string name="beans_rename_invalid">Bean name cannot be empty and must be at most 120 characters</string>
+    <string name="beans_rename_save_failed">Failed to save bean name</string>
+
+    <string name="beans_opened_edit">Edit opened date</string>
+    <string name="beans_opened_today">Opened today</string>
+    <string name="beans_opened_pick_date">Pick date</string>
+    <string name="beans_opened_clear">Clear date</string>
+    <string name="beans_opened_save_failed">Failed to save opened date</string>
+    <string name="beans_resting_days">Day %1$d post-roast</string>
+    <string name="beans_resting_today">Roasted today</string>
+
+    <string name="beans_archive_batch">Archive</string>
+    <string name="beans_unarchive_batch">Unarchive</string>
+    <string name="beans_archived_badge">Archived</string>
+    <string name="beans_archived_toggle_show">Hidden %1$d archived/empty batches (tap to show)</string>
+    <string name="beans_archived_toggle_hide">Hide archived/empty batches</string>
+    <string name="beans_archive_save_failed">Failed to update archive state</string>
+
+    <string name="beans_brew_loop_title">Default Recipe &amp; Brews</string>
+    <string name="beans_default_curve_label">Default curve</string>
+    <string name="beans_default_curve_unset">Not set (tap to choose)</string>
+    <string name="beans_default_curve_picker_title">Choose default curve</string>
+    <string name="beans_default_curve_clear">No default curve</string>
+    <string name="beans_last_params_label">Last dial-in</string>
+    <string name="beans_last_dose_value">Dose %1$s g</string>
+    <string name="beans_last_grind_value">Grind %1$s</string>
+    <string name="beans_recent_shots_title">Brews with this bean</string>
+    <string name="beans_recent_shots_empty">No recorded brews with this bean yet. Tap below to start brewing.</string>
+    <string name="beans_brew_with_bean">Brew with this bean</string>
+
+    <!-- One-step BeanPreparation -->
+    <string name="dose_quick_last">Last %1$s g</string>
+    <string name="dose_curve_label">Curve to brew</string>
+    <string name="dose_curve_change">Change</string>
+    <string name="dose_curve_unselected">Not selected</string>
+    <string name="dose_confirm_and_brew">Confirm dose &amp; brew</string>
+    <string name="dose_confirm_one_step">Confirm dose (deduct stock)</string>
+    <string name="dose_insufficient_stock">Not enough stock remaining in this batch</string>
+    <string name="dose_hidden_batches_show">Hidden %1$d empty/archived batches (tap to show)</string>
+    <string name="dose_hidden_batches_hide">Hide empty/archived batches</string>
+
+    <!-- Extraction pre-shot bean notice & reference enhancements -->
+    <string name="extraction_unconfirmed_dose_banner">Unconfirmed dose (%1$s · %2$s g) — tap to confirm</string>
+    <string name="reference_show_all_curves">Browse shots from all curves…</string>
+    <string name="reference_all_curves_title">All shots (choose reference)</string>
+
+    <!-- History bean display, search/filter, delete, brew-again & reference -->
+    <string name="history_search_hint">Search curve, bean, or taste</string>
+    <string name="history_filter_all">All</string>
+    <string name="history_filter_bean">Bean</string>
+    <string name="history_filter_bean_selected">Bean: %1$s</string>
+    <string name="history_filter_curve">Curve</string>
+    <string name="history_filter_curve_selected">Curve: %1$s</string>
+    <string name="history_filter_notes_only">With notes</string>
+    <string name="history_filter_clear">Clear filter</string>
+    <string name="history_filter_bean_picker_title">Filter by bean</string>
+    <string name="history_filter_curve_picker_title">Filter by curve</string>
+    <string name="history_filter_empty_title">No matching records</string>
+    <string name="history_filter_empty_message">Try clearing the filter or changing your search.</string>
+    <string name="history_row_bean_with_dose">%1$s · %2$s g</string>
+    <string name="history_action_brew_again">Brew again with curve</string>
+    <string name="history_action_brew_again_with_bean">Prep &amp; brew with “%1$s”</string>
+    <string name="history_action_brew_again_curve_only">Brew with curve only</string>
+    <string name="history_action_set_reference">Set as reference curve</string>
+    <string name="history_action_delete_shot">Delete this shot</string>
+    <string name="history_delete_confirm_title">Delete this extraction record?</string>
+    <string name="history_delete_confirm_message">This removes the local record, tasting notes, and curve samples permanently. Bean stock ledger entries are unaffected.</string>
+    <string name="history_delete_confirm_action">Delete</string>
+    <string name="history_delete_blocked">Active or pending-association shots cannot be deleted</string>
+    <string name="history_delete_done">Shot deleted</string>
+</resources>
