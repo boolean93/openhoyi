@@ -453,8 +453,9 @@ class ScaleFragment : Fragment() {
         val capSummary = if (capTags.isEmpty()) "" else ScaleCapabilityPresentation.summaryLine(requireContext(), capTags)
         deviceCapabilities?.setIfChanged(capSummary)
         val showCaps = capSummary.isNotEmpty()
-        deviceCapabilitiesRow?.visibility = if (showCaps) View.VISIBLE else View.GONE
-        deviceCapabilitiesDivider?.visibility = if (showCaps) View.VISIBLE else View.GONE
+        val capVisibility = if (showCaps) View.VISIBLE else View.GONE
+        deviceCapabilitiesRow?.let { if (it.visibility != capVisibility) it.visibility = capVisibility }
+        deviceCapabilitiesDivider?.let { if (it.visibility != capVisibility) it.visibility = capVisibility }
         val allowed=changesAllowed()
         guard.setIfChanged(if(service!=null && !allowed)getString(R.string.scale_active_guard)else "")
         guard.visibility=if(guard.text.isEmpty())android.view.View.GONE else android.view.View.VISIBLE

@@ -453,8 +453,9 @@ class ScaleActivity:ScaleOwnerActivity() {
         val capSummary = if (capTags.isEmpty()) "" else ScaleCapabilityPresentation.summaryLine(this, capTags)
         deviceCapabilities?.setIfChanged(capSummary)
         val showCaps = capSummary.isNotEmpty()
-        deviceCapabilitiesRow?.visibility = if (showCaps) android.view.View.VISIBLE else android.view.View.GONE
-        deviceCapabilitiesDivider?.visibility = if (showCaps) android.view.View.VISIBLE else android.view.View.GONE
+        val capVisibility = if (showCaps) android.view.View.VISIBLE else android.view.View.GONE
+        deviceCapabilitiesRow?.let { if (it.visibility != capVisibility) it.visibility = capVisibility }
+        deviceCapabilitiesDivider?.let { if (it.visibility != capVisibility) it.visibility = capVisibility }
         val allowed=changesAllowed()
         guard.setIfChanged(if(service!=null && !allowed)getString(R.string.scale_active_guard)else "")
         guard.visibility=if(guard.text.isEmpty())android.view.View.GONE else android.view.View.VISIBLE
