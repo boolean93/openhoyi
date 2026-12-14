@@ -77,7 +77,7 @@ class TimemoreSessionTest {
             f.receive(unit(1)+weight());assertTrue(f.samples.isEmpty()) // oz cannot authorize grams.
             f.receive(unit()+weight(-123));assertEquals(-1230,f.samples.single().hundredthsGram)
             assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.samples.single().evidence)
-            assertFalse(f.samples.single().eligibleForControl);assertFalse(adapter.capabilities.automaticTare)
+            assertFalse(f.samples.single().eligibleForControl);assertTrue(adapter.capabilities.automaticTare)
             val unsupported=Fixture(adapter);unsupported.start(wnr=false);assertEquals(DeviceState.FAILED,unsupported.session.state)
             val indicateOnly=Fixture(adapter);indicateOnly.start(notify=false);assertEquals(DeviceState.FAILED,indicateOnly.session.state)
         }
@@ -108,7 +108,7 @@ class TimemoreSessionTest {
         assertEquals(-170,f.samples.single().hundredthsGram)
         assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.samples.single().evidence)
         assertFalse(f.samples.single().eligibleForControl);assertTrue(f.samples.single().eligibleForTargetWeight)
-        assertFalse(adapter.capabilities.automaticTare);assertTrue(adapter.capabilities.supportsTargetWeight)
+        assertTrue(adapter.capabilities.automaticTare);assertTrue(adapter.capabilities.supportsTargetWeight)
         // Battery readback attaches cleanly without disturbing READY.
         f.receive(notify(5,0,85))
         f.receive(weight(100))

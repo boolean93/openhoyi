@@ -15,6 +15,7 @@ import io.openhoyi.session.ManualRecoverySettingsEvidence
 import io.openhoyi.session.BrewWriteDispatchPermit
 import io.openhoyi.session.BrewPreparationWatchdog
 import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.PassiveScaleTareController
 import io.openhoyi.session.PassiveShotDetector
 import io.openhoyi.session.RightLeverAutoController
 import io.openhoyi.session.WeightReading
@@ -139,6 +140,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal var brewFeedbackResult: BrewFeedbackResult? = null
         private set
     private val passiveShot = PassiveShotDetector()
+    private val passiveScaleTare = PassiveScaleTareController()
     private val rightLeverAuto = RightLeverAutoController()
     private var passiveCurveId: String = ShotHistory.MANUAL_CURVE_ID
     private var passiveSlot: Int = 6
@@ -503,12 +505,26 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val address = it.scaleAddress ?: return@let null
         ExtractionScaleReadout.Owner(it,it.extraction,it.extraction.displayShotSerial,scaleConnectionEpoch,address)
     }
+    private fun passiveScaleReadoutOwner(shotId: String?, current: NativeDeviceHub? = hub): ExtractionScaleReadout.PassiveOwner? {
+        val id = shotId ?: return null
+        val activeHub = current ?: return null
+        val address = activeHub.scaleAddress ?: return null
+        return ExtractionScaleReadout.PassiveOwner(activeHub, id, scaleConnectionEpoch, address)
+    }
     private fun observeScaleReadoutProof() {
         val controller = hub?.extraction
         val proof = controller?.displayTareBaseline?.let {
             ExtractionScaleReadout.Proof(it.shotSerial,it.baselineHundredthsGram,it.confirmedAtMs)
         }
         extractionScaleReadout.observeProof(scaleReadoutOwner(),proof,controller?.state ?: shotState)
+        if (passiveScaleTare.active) {
+            val passiveProof = passiveScaleTare.confirmedBaseline?.let {
+                ExtractionScaleReadout.PassiveProof(it.shotId, it.baselineHundredthsGram, it.confirmedAtMs)
+            }
+            extractionScaleReadout.observePassiveProof(passiveScaleReadoutOwner(passiveScaleTare.shotId), passiveProof)
+        } else {
+            extractionScaleReadout.observePassiveProof(null, null)
+        }
     }
     internal fun extractionScaleValue(now: Long): ExtractionScaleReadout.Value {
         observeScaleReadoutProof()
@@ -888,7 +904,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             checkPendingIdleFreshStartTimeout(elapsedNow())
             if (mock == null && mockExtractionOwner == null) {
                 advanceSequence(elapsedNow())
-                evaluateRightLeverAuto(elapsedNow())
+                evaluatePassiveScale(elapsedNow())
             }
             val current = shotState
             val historyState = if (v2SettingEvidence && mock == null)
@@ -972,6 +988,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     internal fun scaleTrendAt(now: Long): List<ScaleTrendWindow.Point> = scaleTrend.points(now)
     private var scaleConnectionEpoch = 0L
+    private var scaleObservationSerial = 0L
     private val beanDoseCapture = BeanDoseCapturePolicy()
     internal fun resetBeanDoseCapture() = beanDoseCapture.reset()
     internal fun beanDoseCaptureAt(now: Long): Int? {
@@ -984,13 +1001,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now), now)
     }
     private fun onScaleObservation(observation: ScaleObservation) {
+        scaleObservationSerial++
         if (BuildConfig.MOCK_MODE && mockScaleVisualInput.isInstalled) mockScaleVisualObservationSerial++
         scaleTrend.observe(observation, snapshot.scaleState, elapsedNow())
         snapshot = snapshot.copy(scaleObservation = observation, scaleCapabilities = observation.capabilities)
         // Consume every notification, not just the last frame at the UI refresh.
         val now = elapsedNow()
         beanDoseCaptureAt(now)
-        evaluateRightLeverAuto(now)
+        evaluatePassiveScale(now)
     }
     fun requestCoffeeRecoverySoon(){if(!BuildConfig.MANUAL_REAL_BLE_EXISTING_ID && appVisibility.visible)hub?.requestCoffeeRecoverySoon()}
     private fun onDeviceState(role: DeviceRole, state: DeviceState) {
@@ -1005,6 +1023,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (role == DeviceRole.BOOKOO && state != DeviceState.READY) {
             scaleConnectionEpoch++; beanDoseCapture.reset()
             scaleTrend.observe(null, state, elapsedNow())
+            if (passiveScaleTare.active) passiveScaleTare.onScaleDisconnected()
             if (rightLeverAuto.active) {
                 rightLeverAuto.onScaleDisconnected()
                 activeShotTargetHundredthsGram = null
@@ -1095,6 +1114,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 // without confirming an end, abandoning history or raising a recovery warning.
                 discardPassiveSeries(requireDeviceMatch = false, observedEnd = false)
             }
+            passiveScaleTare.reset()
         }
         event("${getString(if (role == DeviceRole.COFFEE) R.string.home_coffee else R.string.home_scale)}: ${state.name}")
         if (role == DeviceRole.COFFEE) refreshSafetyNotification()
@@ -1267,6 +1287,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     }
                     passiveSlot = if (isRightLever) ShotHistory.RIGHT_LEVER_SLOT else 6
                     resetRightLeverAutoState(clearSnapshot = true)
+                    passiveScaleTare.begin(
+                        id = provisionalId,
+                        startedAtMs = passiveEvent.first.atMs,
+                        initialElapsedSeconds = passiveEvent.first.frame.elapsedSeconds,
+                        scaleReadyAtStart = snapshot.scaleState == DeviceState.READY &&
+                            hub?.scaleCapabilities?.weight == true,
+                        initialScaleEpoch = scaleConnectionEpoch,
+                    )
                     if (isRightLever) {
                         rightLeverAutoSnapshot = sentSnapshot
                         val expectation = sentSnapshot?.let {
@@ -1295,24 +1323,27 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         activeShotTargetHundredthsGram = null
                     }
                     series.begin(provisionalId, passiveEvent.first.atMs, passiveCurveId, passive = true, slot = passiveSlot)
-                    extractionScaleReadout.begin(provisionalId, activeShotTargetHundredthsGram,
-                        openingWeight = passiveOpeningWeight?.takeIf { it.frameAt == passiveEvent.first.atMs })
+                    extractionScaleReadout.begin(
+                        provisionalId,
+                        activeShotTargetHundredthsGram,
+                        openingWeight = passiveOpeningWeight?.takeIf { it.frameAt == passiveEvent.first.atMs },
+                        passiveOwner = passiveScaleReadoutOwner(provisionalId),
+                    )
                     passiveOpeningWeight = null
                     observeExtractionScaleEndpoint(frame, receivedAtMs, now, currentShot = true)
                     manualPresentation.started(provisionalId)
                     val feedbackSlot = passiveEvent.first.frame.slotOrPhase
                     beginBrewFeedback(provisionalId, feedbackSlot, if (feedbackSlot == 6) 0 else null,
                         appShot = false)
+                    evaluatePassiveScale(now)
                     recordMachinePoint(passiveEvent.first.frame, passiveEvent.first.atMs)
                     recordMachinePoint(passiveEvent.second.frame, passiveEvent.second.atMs)
-                    if (isRightLever) evaluateRightLeverAuto(now)
                     refreshSafetyNotification()
                 }
                 PassiveShotDetector.Event.Committed -> {
                     ensurePassiveHistoryCommitted()
                 }
                 is PassiveShotDetector.Event.Point -> {
-                    recordMachinePoint(passiveEvent.value.frame, passiveEvent.value.atMs)
                     if (rightLeverAuto.active) {
                         val newlyMismatched = rightLeverAuto.observeMachineFrame(
                             passiveEvent.value.frame, passiveEvent.value.atMs)
@@ -1335,10 +1366,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                                 passiveSlot = 6
                                 series.updateCurveId(ShotHistory.MANUAL_CURVE_ID, slot = 6)
                             }
-                        } else {
-                            evaluateRightLeverAuto(now)
                         }
                     }
+                    evaluatePassiveScale(now)
+                    recordMachinePoint(passiveEvent.value.frame, passiveEvent.value.atMs)
                 }
                 PassiveShotDetector.Event.Ended -> {
                     val timing = currentTimingEvidence()
@@ -1372,6 +1403,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     } else {
                         discardPassiveSeries(requireDeviceMatch = true, observedEnd = true)
                     }
+                    passiveScaleTare.reset()
                 }
                 PassiveShotDetector.Event.Interrupted -> Unit
             }
@@ -1411,6 +1443,64 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
     }
 
+    private fun evaluatePassiveScale(now: Long) {
+        if (!passiveShot.active) return
+        val current = hub ?: return
+        val caps = current.scaleCapabilities
+        val scaleReady = snapshot.scaleState == DeviceState.READY
+        if (passiveScaleTare.active) {
+            val rawReading = snapshot.scaleObservation?.takeIf { it.capabilities.weight }
+                ?.let { WeightReading(it.hundredthsGram, it.receivedAtMs) }
+            if (passiveScaleTare.evaluate(
+                    nowMs = now,
+                    scaleReady = scaleReady,
+                    scaleCanTare = caps.tare && caps.automaticTare,
+                    reading = rawReading,
+                    scaleEpoch = scaleConnectionEpoch,
+                    sampleSerial = scaleObservationSerial,
+                ) == PassiveScaleTareController.Action.TARE
+            ) {
+                val expectedShotId = passiveScaleTare.shotId
+                val expectedScaleEpoch = scaleConnectionEpoch
+                val expectedCoffeeGeneration = current.coffeeGeneration
+                val kind = if (rightLeverAutoActive) "right_lever" else "manual"
+                if (rightLeverAuto.active) rightLeverAuto.onExternalTareDispatched(now)
+                logs.record(
+                    "passive_scale.tare_requested",
+                    mapOf("kind" to kind, "target" to rightLeverAuto.targetHundredthsGram.toString()),
+                )
+                current.tareScale(beforeDispatch = {
+                    hub === current && current.coffeeGeneration == expectedCoffeeGeneration &&
+                        scaleConnectionEpoch == expectedScaleEpoch &&
+                        passiveShot.active && passiveScaleTare.active &&
+                        passiveScaleTare.shotId == expectedShotId &&
+                        !passiveScaleTare.scaleDisarmed &&
+                        !(rightLeverAuto.active && rightLeverAuto.stopIssued) &&
+                        snapshot.scaleState == DeviceState.READY &&
+                        current.scaleCapabilities.tare && current.scaleCapabilities.automaticTare
+                }) { result ->
+                    val succeeded = result is OperationResult.Success
+                    val at = elapsedNow()
+                    if (passiveScaleTare.active && passiveScaleTare.shotId == expectedShotId) {
+                        passiveScaleTare.onTareResult(succeeded, at)
+                    }
+                    if (rightLeverAuto.active && rightLeverAuto.shotId == expectedShotId) {
+                        rightLeverAuto.onTareResult(succeeded, at)
+                    }
+                    logs.record(
+                        "passive_scale.tare_result",
+                        mapOf("kind" to kind, "result" to result.javaClass.simpleName),
+                    )
+                    if (succeeded && passiveShot.active && passiveScaleTare.shotId == expectedShotId) {
+                        evaluatePassiveScale(at)
+                    }
+                }
+            }
+            observeScaleReadoutProof()
+        }
+        evaluateRightLeverAuto(now)
+    }
+
     private fun evaluateRightLeverAuto(now: Long) {
         if (!rightLeverAuto.active || !rightLeverAutoActive) return
         val current = hub ?: return
@@ -1421,7 +1511,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             nowMs = now,
             scaleReady = snapshot.scaleState == DeviceState.READY,
             scaleSupportsTargetWeight = caps.supportsTargetWeight,
-            scaleCanTare = caps.tare && caps.automaticTare,
+            scaleCanTare = false,
             reading = reading,
             scaleEpoch = scaleConnectionEpoch,
         )) {
@@ -1431,21 +1521,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     extractionScaleReadout.clearTarget()
                 }
             }
-            RightLeverAutoController.Action.TARE -> {
-                val expectedScaleEpoch = scaleConnectionEpoch
-                val expectedCoffeeGeneration = current.coffeeGeneration
-                logs.record("lever_auto.tare_requested", mapOf("target" to rightLeverAuto.targetHundredthsGram.toString()))
-                current.tareScale(beforeDispatch = {
-                    hub === current && current.coffeeGeneration == expectedCoffeeGeneration &&
-                        scaleConnectionEpoch == expectedScaleEpoch &&
-                        rightLeverAutoActive && rightLeverAuto.active && !rightLeverAuto.stopIssued &&
-                        !rightLeverAuto.scaleDisarmed && snapshot.scaleState == DeviceState.READY &&
-                        current.scaleCapabilities.automaticTare
-                }) { result ->
-                    rightLeverAuto.onTareResult(result is OperationResult.Success, elapsedNow())
-                    logs.record("lever_auto.tare_result", mapOf("result" to result.javaClass.simpleName))
-                }
-            }
+            RightLeverAutoController.Action.TARE -> Unit
             RightLeverAutoController.Action.STOP_TARGET_WEIGHT -> {
                 ensurePassiveHistoryCommitted()
                 dispatchRightLeverAutoStop(io.openhoyi.session.StopReason.TARGET_WEIGHT)
@@ -4778,6 +4854,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (isFirmwareVmActive) MockFirmwareVm.releaseDrivers()
         if (passiveShot.disconnected() == PassiveShotDetector.Event.Interrupted) {
             resetRightLeverAutoState(clearSnapshot = true)
+            passiveScaleTare.reset()
             val committed = passiveCommitted
             passiveCommitted = false
             if (committed) {

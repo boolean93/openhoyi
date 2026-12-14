@@ -253,4 +253,50 @@ class ExtractionScaleReadoutTest {
         assertEquals(3620, net.completionWeight("app")?.hundredthsGram)
     }
 
+    @Test fun passiveAutoTareProofSwitchesToBeverageAndPreservesCompletionWeightAfterTare() {
+        val passiveOwner = ExtractionScaleReadout.PassiveOwner(hub, "manual-1", 1L, "AA:BB:CC:DD:EE:FF")
+        val passiveProof = ExtractionScaleReadout.PassiveProof("manual-1", 15, 2700L)
+        val cup = ExtractionScaleReadout()
+        cup.begin(
+            id = "manual-1",
+            targetHundredthsGram = null,
+            openingWeight = ExtractionScaleReadout.OpeningWeight(1000L, 18000, origin),
+            passiveOwner = passiveOwner,
+        )
+        // Before 1.5s auto-tare confirms: stays RAW_SCALE without revoking
+        cup.observePassiveProof(passiveOwner, null)
+        assertEquals(ExtractionScaleReadout.Source.RAW_SCALE, cup.value(sample(18000, 1500), ready, 1500).source)
+        cup.completionFrame(completionBrewing().copy(elapsedSeconds = 1), 1500, reading = sample(18000, 1500))
+
+        // After auto-tare confirms near-zero: switches to BEVERAGE and subtracts baseline
+        cup.observePassiveProof(passiveOwner, passiveProof)
+        val live = cup.value(sample(3615, 18000), ready, 18000)
+        assertEquals(ExtractionScaleReadout.Source.BEVERAGE, live.source)
+        assertEquals(3600, live.hundredthsGram)
+        assertEquals(3600, live.confirmedBeverageSample())
+
+        // Idle endpoint after tare (tareGeneration incremented from 0 -> 1) preserves BEVERAGE completion weight
+        cup.completionFrame(completionIdle(), 18000, reading = sample(3615, 18000), scaleOrigin = origin.copy(tareGeneration = 1))
+        cup.finish(true)
+        cup.observePassiveProof(null, null)
+        assertEquals(
+            ExtractionScaleReadout.CompletionWeight(3600, ExtractionScaleReadout.Source.BEVERAGE),
+            cup.completionWeight("manual-1"),
+        )
+    }
+
+    @Test fun passiveProofDisconnectOrMismatchPermanentlyRevokesOnlyThisCup() {
+        val passiveOwner = ExtractionScaleReadout.PassiveOwner(hub, "manual-2", 1L, "AA:BB:CC:DD:EE:FF")
+        val passiveProof = ExtractionScaleReadout.PassiveProof("manual-2", 10, 2700L)
+        val cup = ExtractionScaleReadout()
+        cup.begin("manual-2", null, passiveOwner = passiveOwner)
+        cup.observePassiveProof(passiveOwner, passiveProof)
+        assertEquals(ExtractionScaleReadout.Source.BEVERAGE, cup.value(sample(1010, 3000), ready, 3000).source)
+
+        // Epoch change revokes permanently even if the original owner is replayed
+        cup.observePassiveProof(passiveOwner.copy(scaleEpoch = 2L), null)
+        cup.observePassiveProof(passiveOwner, passiveProof)
+        assertEquals(ExtractionScaleReadout.Source.RAW_SCALE, cup.value(sample(1010, 3200), ready, 3200).source)
+    }
+
 }

@@ -248,4 +248,31 @@ class RightLeverAutoControllerTest {
         controller.onStopResult(StopReason.MANUAL, RightLeverAutoController.StopOutcome.SUCCEEDED)
         assertEquals(StopReason.MANUAL, controller.stopReason)
     }
+
+    @Test
+    fun externalTareDispatchCoordinatesBaselineWithoutDuplicateTare() {
+        val controller = RightLeverAutoController()
+        val exp = requireNotNull(
+            RightLeverAutoController.SnapshotExpectation.fromStoredFrameHex(pressureFixedHex, 2800, 100)
+        )
+        controller.begin("shot-11", 1000L, exp)
+        controller.onExternalTareDispatched(2500L)
+        assertTrue(controller.tareRequested)
+        assertEquals(
+            RightLeverAutoController.Action.NONE,
+            controller.evaluate(2500L, true, true, scaleCanTare = true, WeightReading(18000, 2450L)),
+        )
+        controller.onTareResult(true, 2550L)
+        assertEquals(
+            RightLeverAutoController.Action.NONE,
+            controller.evaluate(2800L, true, true, scaleCanTare = false, WeightReading(10, 2750L)),
+        )
+        assertEquals(10, controller.baselineHundredthsGram)
+        assertTrue(controller.tareConfirmed)
+        controller.observeMachineFrame(frame(elapsedSeconds = 8), 9000L)
+        assertEquals(
+            RightLeverAutoController.Action.STOP_TARGET_WEIGHT,
+            controller.evaluate(9100L, true, true, scaleCanTare = false, WeightReading(2710, 9050L)),
+        )
+    }
 }

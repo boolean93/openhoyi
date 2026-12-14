@@ -160,6 +160,13 @@ class RightLeverAutoController(
         return null
     }
 
+    /** Records a tare already dispatched by the shared passive tare coordinator for this same shot. */
+    fun onExternalTareDispatched(requestedAtMs: Long) {
+        if (!active || tareRequested) return
+        tareRequested = true
+        tareRequestedAtMs = requestedAtMs
+    }
+
     fun onTareResult(succeeded: Boolean, atMs: Long) {
         if (!active || !tareRequested) return
         if (succeeded) {
