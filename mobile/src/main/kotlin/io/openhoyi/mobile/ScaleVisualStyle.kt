@@ -269,6 +269,8 @@ internal fun presentScaleConnection(
     }
 }
 
+private val renderedScaleTareBannerStyle = java.util.WeakHashMap<TextView, Int>()
+
 internal fun TextView.presentScaleTareStatus(
     state: StandaloneTare.State?,
     unsupported: Boolean,
@@ -290,7 +292,8 @@ internal fun TextView.presentScaleTareStatus(
     }
     val value = resource?.let(context::getString).orEmpty()
     if (text.toString() != value) text = value
-    visibility = if (resource == null) View.GONE else View.VISIBLE
+    val nextVisibility = if (resource == null) View.GONE else View.VISIBLE
+    if (visibility != nextVisibility) visibility = nextVisibility
     if (style != null) {
         val textColor = when (tone) {
             ScaleStatusTone.LIVE -> ScaleStudioChrome.toneColor(style, ScaleStatusTone.LIVE)
@@ -301,16 +304,20 @@ internal fun TextView.presentScaleTareStatus(
         if (style.studio) {
             val isBanner = resource != null && tone == ScaleStatusTone.CAUTION
             val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-            if (isBanner) {
-                setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
-                background = GradientDrawable().apply {
-                    cornerRadius = style.dp(10).toFloat()
-                    setColor(wallpaperTint(textColor, if (dark) 44 else 24))
-                    setStroke(style.dp(1), wallpaperTint(textColor, if (dark) 110 else 90))
+            val styleKey = (if (isBanner) 1 else 0) or (if (dark) 2 else 0) or (tone.ordinal shl 2)
+            if (renderedScaleTareBannerStyle[this] != styleKey) {
+                renderedScaleTareBannerStyle[this] = styleKey
+                if (isBanner) {
+                    setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
+                    background = GradientDrawable().apply {
+                        cornerRadius = style.dp(10).toFloat()
+                        setColor(wallpaperTint(textColor, if (dark) 44 else 24))
+                        setStroke(style.dp(1), wallpaperTint(textColor, if (dark) 110 else 90))
+                    }
+                } else {
+                    setPadding(0, 0, 0, 0)
+                    background = null
                 }
-            } else {
-                setPadding(0, 0, 0, 0)
-                background = null
             }
         }
     }
