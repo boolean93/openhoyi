@@ -135,7 +135,23 @@ class ScaleProtocolAdapterTest {
         val parameters=StartParameters(true,true,3,7,92,136,false,0,20,35,18,0,150,5,400,130,0)
         assertFalse(controller.start(parameters,3400,0));assertEquals(0,scale.tares);assertEquals(0,coffee.starts)
     }
-    @Test fun manualTareCapabilityDoesNotEnableAutomaticTareDuringFlowOnlyExtraction() {
+    @Test fun flowOnlyAutomaticTareRespectsAutomaticTareCapability() {
+        val parameters=StartParameters(true,true,3,7,92,136,false,0,20,35,18,0,150,5,400,130,0)
+        // Explicit tare without automaticTare (and non-tare AP/read-only) never auto-tares.
+        for(caps in listOf(ScaleCapabilities(tare=true,automaticTare=false),AcaiaPearlScaleProtocolAdapter.capabilities)) {
+            var tares=0
+            val scale=object:ScaleControl {
+                override val ready=true;override val startAllowed=true
+                override val capabilities=caps
+                override fun tare(beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {tares++;done(OperationResult.Success())}
+            }
+            var now=1000L
+            val coffee=Coffee();val controller=ExtractionController(coffee,scale,{now})
+            assertTrue(controller.start(parameters,0,0));assertEquals(1,coffee.starts)
+            now=2500;controller.tick()
+            assertEquals(0,tares)
+        }
+        // Tare-capable adapters with automaticTare enabled (e.g. TIMEMORE DOT) auto-tare once at 1500ms.
         var tares=0
         val scale=object:ScaleControl {
             override val ready=true;override val startAllowed=true
@@ -144,10 +160,11 @@ class ScaleProtocolAdapterTest {
         }
         var now=1000L
         val coffee=Coffee();val controller=ExtractionController(coffee,scale,{now})
-        val parameters=StartParameters(true,true,3,7,92,136,false,0,20,35,18,0,150,5,400,130,0)
         assertTrue(controller.start(parameters,0,0));assertEquals(1,coffee.starts)
         now=2500;controller.tick()
-        assertEquals(0,tares)
+        assertEquals(1,tares)
+        now=4000;controller.tick()
+        assertEquals(1,tares)
     }
     @Test fun offlineObservationCannotPopulateExtractionPreflight() {
         val coffee=Coffee();val scale=object:ScaleControl {
