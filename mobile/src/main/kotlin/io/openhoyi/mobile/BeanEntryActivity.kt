@@ -15,6 +15,11 @@ import java.time.LocalDate
 import java.util.UUID
 
 class BeanEntryActivity : ThemedActivity() {
+    companion object {
+        internal const val AI_DRAFT = "io.openhoyi.mobile.ai_bean_draft"
+    }
+    private var aiDraftToken: String? = null
+    private var aiPrefilled = false
     private var eventId = UUID.randomUUID().toString()
     private var batchId = UUID.randomUUID().toString()
     private var newBeanId = UUID.randomUUID().toString()
@@ -50,6 +55,34 @@ class BeanEntryActivity : ThemedActivity() {
         val style = TaskProductFormStyle(this)
         val body = style.visual.page(this, getString(R.string.beans_entry_title))
         val inventory = beanInventory(body) ?: return
+        aiDraftToken = intent.getStringExtra(AI_DRAFT)
+        val aiProposal = if (savedInstanceState == null && aiDraftToken != null) {
+            AiActionEditorDrafts.getBean(aiDraftToken)?.takeIf { it.available() }?.proposal
+        } else null
+        if (savedInstanceState == null && aiDraftToken != null && aiProposal == null) {
+            AiActionEditorDrafts.removeBean(aiDraftToken)
+            android.widget.Toast.makeText(this, R.string.ai_action_draft_expired, android.widget.Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        aiPrefilled = savedInstanceState?.getBoolean("aiPrefilled") ?: (aiProposal != null)
+        if (aiProposal != null) {
+            if (aiProposal.beanId != null) {
+                existingMode = true
+                selectedBeanId = aiProposal.beanId
+                rememberedBeanId = aiProposal.beanId
+                aiProposal.flavorNotes?.let { existingFlavorDrafts[aiProposal.beanId] = it }
+            } else {
+                existingMode = false
+                selectedBeanId = null
+                newNameDraft = aiProposal.beanName
+                newFlavorDraft = aiProposal.flavorNotes.orEmpty()
+            }
+        }
+        if (aiPrefilled) {
+            style.visual.add(body, style.visual.text(getString(R.string.ai_prefill_notice),
+                TaskProductVisualStyle.auxiliary, "product/form/bean-entry/ai-prefill", true))
+        }
         section = savedInstanceState?.getInt("section") ?: 0
         val sections = TaskFormSections(this, body, listOf(getString(R.string.task_form_bean_identity), getString(R.string.task_form_stock), getString(R.string.task_form_dates)), section, style) { section = it }
         form = sections
@@ -216,6 +249,12 @@ class BeanEntryActivity : ThemedActivity() {
             }
         }
         renderIdentity(preserveFlavor = savedInstanceState != null)
+        if (aiProposal != null) {
+            aiProposal.initialMg?.let { quantity.setText(BeanQuantity.formatGrams(it)) }
+            aiProposal.purchasedOn?.let { purchased.setText(it) }
+            aiProposal.roastedOn?.let { roasted.setText(it) }
+            aiProposal.openedOn?.let { opened.setText(it) }
+        }
         sections.restore(savedInstanceState, fields)
         val error = beanError(body)
         style.error(error)
@@ -268,16 +307,19 @@ class BeanEntryActivity : ThemedActivity() {
                 }
             }
             saved = true
+            AiActionEditorDrafts.removeBean(aiDraftToken)
             finish()
         }
     }
     override fun onDestroy() {
+        if (isFinishing) AiActionEditorDrafts.removeBean(aiDraftToken)
         dateDialog?.dismiss()
         dateDialog = null
         super.onDestroy()
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean("aiPrefilled", aiPrefilled)
         val currentFlavor = fields["flavor"]?.text?.toString()
         if (currentFlavor != null) {
             val activeId = activeFlavorBeanId

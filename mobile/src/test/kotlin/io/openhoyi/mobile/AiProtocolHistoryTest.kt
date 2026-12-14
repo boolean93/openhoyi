@@ -157,7 +157,7 @@ class AiProtocolHistoryTest {
             assertTrue(runCatching { AiLiveProbePolicy.scenarioRequest(raw.replace("web_search", "unknown_remote_tool")) }.isFailure)
             assertTrue(runCatching { AiLiveProbePolicy.scenarioRequest(raw.replace("present_curve_cards", "unknown_card_tool")) }.isFailure)
             val bytes = AiLiveProbePolicy.scenarioRequest(raw)
-            assertTrue(bytes.size <= 8192)
+            assertTrue(bytes.size <= AiLiveProbePolicy.MAX_REQUEST_BYTES)
             assertFalse(bytes.toString(Charsets.UTF_8).contains("\"name\":\"web_search\""))
             assertEquals(256, Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject["max_tokens"]?.jsonPrimitive?.int)
         }

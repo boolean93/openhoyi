@@ -162,7 +162,13 @@ class AiChatSessionTest {
                 assertTrue("Missing selection rule: $rule", selectionDescription.contains(rule))
             }
             assertFalse(selectionDescription.contains("1–3 best fits"))
-            assertEquals(setOf("current_status", "curves", "extraction_history", "extraction_samples", "web_search", "propose_custom_curve", "custom_curve_document", "present_curve_cards"), names)
+            assertEquals(setOf(
+                "current_status", "machine_context", "bean_inventory",
+                "curves", "curve_sequences", "curve_sequence_document",
+                "extraction_history", "extraction_samples", "web_search",
+                "propose_custom_curve", "propose_bean_entry", "propose_curve_sequence", "propose_brew_review",
+                "custom_curve_document", "present_curve_cards",
+            ), names)
         }
         assertTrue(calls.last().sent.toString("UTF-8").contains("PRIVATE_TOOL_SENTINEL"))
         val freshCalls = CopyOnWriteArrayList<FakeAiConnection>(); val freshBudget = AiRequestBudget()
@@ -291,7 +297,7 @@ class AiChatSessionTest {
     @Test fun endlessToolLoopStillStopsAtIndependentToolBudget() = runBlocking {
         val budget = AiRequestBudget(); val calls = CopyOnWriteArrayList<FakeAiConnection>()
         val error = runCatching { AiChatSession(Data(), transport(emptyList(), budget, calls), budget, Dispatchers.Unconfined).reply(emptyList(), "status") }.exceptionOrNull()
-        assertEquals(AiProblem.TOOL_LIMIT, (error as AiFailure).problem); assertEquals(13, calls.size); assertEquals(AiFailureKind.TOOL_CALL_BUDGET, error.diagnostic?.kind); assertNull(error.cause)
+        assertEquals(AiProblem.TOOL_LIMIT, (error as AiFailure).problem); assertEquals(AiChatPolicy.TOOL_CALLS + 1, calls.size); assertEquals(AiFailureKind.TOOL_CALL_BUDGET, error.diagnostic?.kind); assertNull(error.cause)
     }
     @Test fun providerErrorBodyIsNotLoggedOrReturnedByActualAgent() = runBlocking { privateLogs {
         val budget = AiRequestBudget()

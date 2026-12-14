@@ -40,7 +40,7 @@ class AiLiveProbePolicyTest {
         val raw = call.sent.toString("UTF-8")
         val bytes = AiLiveProbePolicy.request(raw, 128)
         val value = Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
-        assertTrue(bytes.size <= 8192); assertEquals(128, value["max_tokens"]?.jsonPrimitive?.int)
+        assertTrue(bytes.size <= AiLiveProbePolicy.MAX_REQUEST_BYTES); assertEquals(128, value["max_tokens"]?.jsonPrimitive?.int)
         assertEquals("enabled", value.getValue("thinking").jsonObject["type"]?.jsonPrimitive?.content)
         assertEquals("low", value["reasoning_effort"]?.jsonPrimitive?.content)
         assertEquals("high", value.getValue("safety_check").jsonObject["level"]?.jsonPrimitive?.content)

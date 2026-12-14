@@ -260,6 +260,13 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             tag = "product/curve-library/new-sequence"
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) }
         }
+        HoyiUi.button(host, searchActions, getString(R.string.ai_quick_entry)) {
+            startActivity(Intent(host, AiChatActivity::class.java))
+        }.apply {
+            iconOnly(this, "spark", getString(R.string.ai_quick_entry))
+            tag = "product/curve-library/ai-entry"
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) }
+        }
         val importCurve = HoyiUi.button(host, creation, getString(R.string.profiles_import)) {
             startActivity(Intent(host, CurveImportActivity::class.java))
         }.apply { isEnabled = customAvailable; productStyle.button(this); layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(8) } }

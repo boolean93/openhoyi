@@ -64,6 +64,9 @@ internal class AiChatPresentation(
     private val curveReviewable: (AiCurveCard) -> Boolean = { false },
     private val onViewCurve: ((AiCurveCard) -> Unit)? = null,
     private val curveLibraryAvailable: (AiCurveCard) -> Boolean = { false },
+    private val onReviewAction: ((AiActionCard) -> Unit)? = null,
+    private val actionReviewable: (AiActionCard) -> Boolean = { false },
+    private val resolveActionCurveName: (String) -> String = { it },
     private val onChooseAttachment: ((Boolean) -> Unit)? = null,
     private val onSwapDraft: (() -> Unit)? = null,
     private val pageBackgrounds: AppBackgroundStore? = null,
@@ -847,6 +850,7 @@ internal class AiChatPresentation(
         val ownerEpoch: String?,
         val previewSession: String?,
         val cardActions: List<CardActions>,
+        val actionCardReviewable: List<Boolean>,
         val unfinished: AiUnfinishedTurn?,
     )
 
@@ -855,6 +859,7 @@ internal class AiChatPresentation(
     private fun renderContent(state: ContentRender) {
         val (lines, busy, draft, pendingAttachments, attachments, draftImagesEnabled, ownerEpoch, previewSession) = state
         val cardActions = state.cardActions.iterator()
+        val actionStates = state.actionCardReviewable.iterator()
         // Synthetic offline shells pass no owner, so they never open storage or create a loader.
         if (ownerEpoch != null && imagePreviews == null) imagePreviews = AiImagePreviews(context, root)
         val unfinished = state.unfinished
@@ -891,6 +896,26 @@ internal class AiChatPresentation(
                 cardHost.addView(cardView, FrameLayout.LayoutParams(-2, -2, Gravity.START))
                 style.add(transcript, cardHost, 8)
             }
+            if (!line.user) line.actionCards.forEach { card ->
+                val reviewable = actionStates.next()
+                val cardView = AiActionCardView(
+                    context = context,
+                    card = card,
+                    style = style,
+                    english = context.resources.configuration.locales[0].language != "zh",
+                    resolveCurveName = resolveActionCurveName,
+                    onReview = if (reviewable) onReviewAction?.let { callback -> { callback(card) } } else null,
+                )
+                val cardHost = object : FrameLayout(context) {
+                    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                        val available = View.MeasureSpec.getSize(widthMeasureSpec)
+                        getChildAt(0).layoutParams.width = AiCurveCardLayoutPolicy.cardWidth(available, style.dp(520))
+                        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                    }
+                }
+                cardHost.addView(cardView, FrameLayout.LayoutParams(-2, -2, Gravity.START))
+                style.add(transcript, cardHost, 8)
+            }
         }
         if (busy) bubble(AiImagePreviewPolicy.visibleText(requireNotNull(draft), pendingAttachments), true,
             pendingAttachments.filter { it.kind == AiAttachmentKind.IMAGE })
@@ -915,10 +940,13 @@ internal class AiChatPresentation(
         val cardActions = lines.filterNot { it.user }.flatMap { line ->
             line.curveCards.map { CardActions(curveAvailable(it), !busy && curveReviewable(it), curveLibraryAvailable(it)) }
         }
+        val actionStates = lines.filterNot { it.user }.flatMap { line ->
+            line.actionCards.map { !busy && actionReviewable(it) }
+        }
         // A status refresh must not detach the view that owns an in-flight long press.
         // Snapshot the mutable host lists; actual content, ownership or card action changes still rebuild.
         val content = ContentRender(lines.toList(), busy, draft.takeIf { busy }, pendingAttachments.takeIf { busy }.orEmpty().toList(), attachments.toList(),
-            !busy && !attachmentBusy, ownerEpoch, previewSession, cardActions, unfinished)
+            !busy && !attachmentBusy, ownerEpoch, previewSession, cardActions, actionStates, unfinished)
         if (content != renderedContent) {
             dismissMessageCopy()
             renderContent(content)

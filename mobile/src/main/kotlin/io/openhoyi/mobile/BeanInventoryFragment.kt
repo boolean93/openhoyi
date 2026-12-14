@@ -76,10 +76,57 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         val radius = productStyle.dp(12)
         val photoFill = wallpaperTint(productStyle.surface)
         val regions = body.tag as BeanPageRegions
-        val tools = if (batches.isEmpty()) null else LinearLayout(host).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            isBaselineAligned = false
+        val tools = if (batches.isEmpty()) null else object : LinearLayout(host) {
+            private val rows = mutableListOf<List<View>>()
+            private val gap = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
+            init {
+                orientation = HORIZONTAL
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+            }
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val bounded = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED
+                val limit = if (bounded) MeasureSpec.getSize(widthMeasureSpec) else Int.MAX_VALUE
+                rows.clear()
+                var current = mutableListOf<View>()
+                var rowWidth = 0
+                var widest = 0
+                for (i in 0 until childCount) {
+                    val child = getChildAt(i)
+                    if (child.visibility == View.GONE) continue
+                    child.measure(
+                        if (bounded) MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST) else MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                    )
+                    val needed = child.measuredWidth + if (current.isEmpty()) 0 else gap
+                    if (bounded && current.isNotEmpty() && rowWidth + needed > limit) {
+                        rows += current; widest = maxOf(widest, rowWidth)
+                        current = mutableListOf(); rowWidth = 0
+                    }
+                    rowWidth += child.measuredWidth + if (current.isEmpty()) 0 else gap
+                    current += child
+                }
+                if (current.isNotEmpty()) { rows += current; widest = maxOf(widest, rowWidth) }
+                val height = rows.sumOf { row -> row.maxOf { it.measuredHeight } } + gap * (rows.size - 1).coerceAtLeast(0)
+                setMeasuredDimension(resolveSize(widest, widthMeasureSpec), resolveSize(height, heightMeasureSpec))
+            }
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+                var y = 0
+                rows.forEach { row ->
+                    val rowH = row.maxOf { it.measuredHeight }
+                    val rowW = row.sumOf { it.measuredWidth } + gap * (row.size - 1).coerceAtLeast(0)
+                    var start = (width - rowW).coerceAtLeast(0)
+                    row.forEach { child ->
+                        val top = y + (rowH - child.measuredHeight) / 2
+                        val left = if (rtl) width - start - child.measuredWidth else start
+                        child.layout(left, top, left + child.measuredWidth, top + child.measuredHeight)
+                        start += child.measuredWidth + gap
+                    }
+                    y += rowH + gap
+                }
+            }
+        }.apply {
             inventoryLink(this, getString(R.string.beans_add)) {
                 startActivity(Intent(host, BeanEntryActivity::class.java))
             }.apply {
@@ -101,6 +148,17 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     marginStart = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
                 }
             }
+            inventoryLink(this, getString(R.string.ai_quick_entry)) {
+                startActivity(Intent(host, AiChatActivity::class.java))
+            }.apply {
+                tag = "product/inventory/ai-entry"
+                if (productStyle.studio) productStyle.button(this, outline = true)
+                HomeVisualIcon.buttonIcon(this, "spark", iconSizeDp = 16)
+                maxWidth = HoyiUi.dp(host, 180)
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                    marginStart = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
+                }
+            }
         }
         val header = regions.header.installInventoryHeader(productStyle, batches, tools).apply {
             protectRoundedBackdropContent(productStyle.surface, radius, clipContent = true, photoFill = photoFill)
@@ -115,6 +173,14 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             HoyiUi.button(host,dock,getString(R.string.beans_add),primary=true) {
                 startActivity(Intent(host,BeanEntryActivity::class.java))
             }.apply { tag = "product/inventory/add"; keepOwnBackdropTreatment() }
+            HoyiUi.button(host, dock, getString(R.string.ai_quick_entry)) {
+                startActivity(Intent(host, AiChatActivity::class.java))
+            }.apply {
+                tag = "product/inventory/ai-entry"
+                productStyle.button(this, outline = true)
+                HomeVisualIcon.buttonIcon(this, "spark", iconSizeDp = 16)
+                keepOwnBackdropTreatment()
+            }
             collection = null; selectedBatchId = null; detailRequested = false
             val list = host.beanList(body)
             listScroll = list.parent as ScrollView
