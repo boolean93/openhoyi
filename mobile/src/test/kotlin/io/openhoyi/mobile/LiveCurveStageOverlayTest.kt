@@ -24,7 +24,6 @@ class LiveCurveStageOverlayTest {
         recipeAction = "配方 ▸",
         totalLimit = { "总量 ${it} mL 止" },
         orCond = { s, ml -> "${s}s 或 $ml" },
-        measuredTag = "实测",
         honestySingle = "single-honesty",
         honestySequence = "seq-honesty",
         honestyIdle = "idle-honesty",
@@ -134,6 +133,9 @@ class LiveCurveStageOverlayTest {
         assertEquals("#1", overlay.observedSegments[0].id)
         assertEquals(LiveChartStageOverlay.SegmentKind.BLOOM, overlay.observedSegments[1].kind)
         assertTrue(overlay.observedSegments[1].observedFact)
+        assertEquals("5s", overlay.observedSegments[1].targetText)
+        assertEquals("", overlay.observedSegments[1].subText)
+        assertEquals("5s", overlay.detailRows[1].condition)
         assertEquals(5_000L, overlay.observedSegments[1].startMs)
         assertEquals("#2", overlay.observedSegments[2].id)
         assertEquals(10_000L, overlay.observedSegments[2].startMs)
@@ -142,6 +144,37 @@ class LiveCurveStageOverlayTest {
         assertEquals(21_000L, overlay.observedSegments[3].startMs)
         assertEquals(2, overlay.activeStageIndex)
         assertEquals(listOf("#4"), overlay.upcomingStages.map { it.id })
+    }
+
+    @Test
+    fun activeBloomSegmentShowsDurationWithoutMeasuredTag() {
+        val (item, profile) = fourStagePressureItem()
+        val points = listOf(
+            ShotPoint(0L, 10, 20, 10, 9200, 0, 0, brewing = true, statusBits = 0x40),
+            ShotPoint(5_000L, 24, 0, 150, 9210, 0, 0, brewing = false, statusBits = 0x60),
+            ShotPoint(7_000L, 15, 0, 150, 9208, 20, 0, brewing = false, statusBits = 0x60),
+        )
+        val overlay = LiveCurveStageProjection.build(
+            item = item,
+            profile = profile,
+            points = points,
+            rawPointsOffsetMs = 0L,
+            sequenceStatus = null,
+            extractionState = ExtractionState.RUNNING,
+            isManual = false,
+            targetWeightHundredthsGram = 3600,
+            beanSummary = null,
+            labels = labels,
+        )!!
+        assertEquals(LiveChartStageOverlay.ActivePhase.BLOOM, overlay.activePhase)
+        val bloomSeg = overlay.observedSegments.last()
+        assertEquals(LiveChartStageOverlay.SegmentKind.BLOOM, bloomSeg.kind)
+        assertTrue(bloomSeg.active)
+        assertTrue(bloomSeg.observedFact)
+        assertEquals("闷蒸", bloomSeg.id)
+        assertEquals("2/5s", bloomSeg.targetText)
+        assertEquals("", bloomSeg.subText)
+        assertEquals("5s", overlay.detailRows[1].condition)
     }
 
     @Test

@@ -91,7 +91,6 @@ internal data class LiveChartStageOverlay(
         val recipeAction: String,
         val totalLimit: (Int) -> String,
         val orCond: (Int, String) -> String,
-        val measuredTag: String,
         val honestySingle: String,
         val honestySequence: String,
         val honestyIdle: String,
@@ -124,7 +123,6 @@ internal data class LiveChartStageOverlay(
                 recipeAction = context.getString(R.string.live_stage_recipe_action),
                 totalLimit = { ml -> context.getString(R.string.live_stage_total_limit, ml) },
                 orCond = { s, ml -> context.getString(R.string.live_stage_or_cond, s, ml) },
-                measuredTag = context.getString(R.string.live_stage_measured_tag),
                 honestySingle = context.getString(R.string.live_stage_honesty_single),
                 honestySequence = context.getString(R.string.live_stage_honesty_sequence),
                 honestyIdle = context.getString(R.string.live_stage_honesty_idle),
@@ -561,7 +559,7 @@ internal object LiveCurveStageProjection {
                     targetMetric = null,
                     targetValue = null,
                     targetText = targetTxt,
-                    subText = if (seg.observedFact) labels.measuredTag else "",
+                    subText = "",
                     kind = LiveChartStageOverlay.SegmentKind.BLOOM,
                     active = isActiveSeg,
                     progress = prog,
@@ -967,18 +965,12 @@ internal object LiveCurveStageProjection {
                     currentStageIndex >= 1 -> LiveChartStageOverlay.RowState.DONE
                     else -> LiveChartStageOverlay.RowState.FUTURE
                 }
-                val bloomCond = buildString {
-                    if (preinfusionSec > 0) append("${preinfusionSec}s")
-                    if (bloomObserved) {
-                        if (isNotEmpty()) append(" · ")
-                        append(labels.measuredTag)
-                    }
-                }
+                val bloomCond = if (preinfusionSec > 0) "${preinfusionSec}s" else labels.bloom
                 add(
                     LiveChartStageOverlay.DetailRow(
                         label = labels.bloom,
                         target = labels.bloomTarget,
-                        condition = bloomCond.ifEmpty { labels.bloom },
+                        condition = bloomCond,
                         state = bloomState,
                         observedFact = bloomObserved,
                     )
