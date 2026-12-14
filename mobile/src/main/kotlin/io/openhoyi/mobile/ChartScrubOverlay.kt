@@ -439,7 +439,7 @@ internal class ChartScrubOverlay(
         val padH = dp(9f)
         val padV = dp(7f)
         val swatchSlot = dp(11f)
-        val labelGap = dp(6f)
+        val labelGap = dp(10f)
         val colGap = dp(10f)
         val rowGap = dp(3f)
         val headerGap = dp(5f)

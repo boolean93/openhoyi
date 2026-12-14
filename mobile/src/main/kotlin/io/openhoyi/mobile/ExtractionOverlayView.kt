@@ -1385,7 +1385,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                         snapshot = activeSnapshot,
                         metricName = ::metricName,
                         metricColor = ::metricColor,
-                        drawLine = false,
+                        drawLine = liveChart,
                     )
                 } else {
                     scrubOverlay.clearBounds()
