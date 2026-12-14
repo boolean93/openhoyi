@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- B6-1 Single curve editor enhancements -->
+    <string name="curve_editor_category_label">分类：%1$s</string>
+    <string name="curve_editor_category_uncategorized">未分类</string>
+    <string name="curve_editor_category_picker_title">选择曲线分类</string>
+    <string name="curve_editor_save_and_use">保存并使用</string>
+    <string name="curve_editor_save_as_copy">另存为副本</string>
+    <string name="curve_editor_preview_tap_hint">点击预览阶段可高亮定位对应卡片</string>
+    <string name="curve_editor_global_mode_label">整条曲线控制模式</string>
+    <string name="curve_editor_kpi_water">阶段合计</string>
+    <string name="curve_editor_step_minus">减少</string>
+    <string name="curve_editor_step_plus">增加</string>
+
+    <!-- B7-3 Single-page BrewReview with chart and quick flavor tags -->
+    <string name="review_chart_title">本杯萃取曲线</string>
+    <string name="review_kpi_yield">出液重</string>
+    <string name="review_kpi_duration">耗时</string>
+    <string name="review_kpi_water">注水量</string>
+    <string name="review_kpi_ratio">粉液比</string>
+    <string name="review_quick_tags_label">快捷风味标签（点选追加）</string>
+    <string name="review_tag_sour">偏酸</string>
+    <string name="review_tag_balanced">均衡</string>
+    <string name="review_tag_bitter">偏苦</string>
+    <string name="review_tag_clean">干净</string>
+    <string name="review_tag_body">醇厚</string>
+    <string name="review_tag_sweet">甜感高</string>
+    <string name="review_tag_astringent">略涩</string>
+    <string name="review_last_grind_hint">该豆上次研磨：%1$s</string>
+    <string name="review_expectation_toggle_show">展开填写曲线预期 ▾</string>
+    <string name="review_expectation_toggle_hide">收起曲线预期 ▴</string>
+</resources>

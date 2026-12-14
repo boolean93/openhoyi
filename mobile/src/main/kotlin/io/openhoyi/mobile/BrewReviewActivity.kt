@@ -24,6 +24,7 @@ class BrewReviewActivity : ThemedActivity() {
     private val fields = linkedMapOf<String, EditText>()
     private var selectedBeanId: String? = null
     private var section = 0
+    private var expectationExpanded = false
     private var form: TaskReviewSections? = null
     val productHeaderLayoutEvidence = org.json.JSONObject()
 
@@ -220,6 +221,90 @@ class BrewReviewActivity : ThemedActivity() {
         section = savedInstanceState?.getInt("section") ?: defaultSection
         val sections = TaskReviewSections(this, body, listOf(R.string.journal_bean, R.string.journal_grind, R.string.journal_expectation, R.string.journal_taste, R.string.journal_next).map(::getString), section, style) { section = it }
         form = sections
+        // Embedded shot chart + 4 KPIs card so the user sees the curve while filling the review.
+        sections.chartHost.visibility = View.VISIBLE
+        val chartHeader = style.visual.row().apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(style.visual.text(getString(R.string.review_chart_title),
+                if (style.visual.studio) TaskProductVisualStyle.Type(15, 500, 22) else TaskProductVisualStyle.section),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(android.widget.Button(this@BrewReviewActivity).apply {
+                text = getString(R.string.journal_detail)
+                tag = "product/review/full-data"
+                isAllCaps = false
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = TaskTypography.face(this@BrewReviewActivity, 500)
+                setTextColor(style.visual.ink)
+                minimumHeight = style.dp(36); minHeight = style.dp(36)
+                minWidth = 0; minimumWidth = 0
+                setPadding(style.dp(12), style.dp(4), style.dp(12), style.dp(4))
+                background = style.visual.shape(style.visual.page, true, 12)
+                keepOwnBackdropTreatment()
+                setOnClickListener {
+                    beanDetails(journalCurve(entry.observation.curveId), journalObservationText(entry.observation))
+                }
+            }, LinearLayout.LayoutParams(-2, -2))
+        }
+        sections.chartHost.addView(chartHeader, LinearLayout.LayoutParams(-1, -2))
+        val reviewChart = ShotChartView(this, ExtractionHistoryVisualStyle(this), embeddedHistory = true).apply {
+            background = style.visual.shape(if (style.visual.studio) style.visual.page else style.visual.surface, true, 12)
+            clipToOutline = true
+            keepOwnBackdropTreatment()
+            tag = "product/review/chart"
+            contentDescription = getString(R.string.extraction_chart)
+        }
+        val isPortrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        sections.chartHost.addView(reviewChart, LinearLayout.LayoutParams(-1, style.dp(if (isPortrait) 244 else 264)).apply {
+            topMargin = style.dp(8)
+        })
+        val kpiYield = style.visual.text(
+            observation.weightHundredthsGram?.let {
+                "${BigDecimal.valueOf(it.toLong(), 2).stripTrailingZeros().toPlainString()}g"
+            } ?: "—", TaskProductVisualStyle.auxiliary, secondary = false)
+        val kpiDuration = style.visual.text(
+            observation.historySummary().timingValue?.let { "${it}s" } ?: "—",
+            TaskProductVisualStyle.auxiliary, secondary = false)
+        val kpiWater = style.visual.text("—", TaskProductVisualStyle.auxiliary, secondary = false)
+        val kpiRatio = style.visual.text("—", TaskProductVisualStyle.auxiliary, secondary = false)
+        val kpiStrip = style.visual.row().apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            fun cell(labelRes: Int, valueView: android.widget.TextView, gapEnd: Boolean): LinearLayout =
+                style.visual.column().apply {
+                    gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    setPadding(style.dp(4), style.dp(6), style.dp(4), style.dp(6))
+                    background = style.visual.shape(style.visual.page, true, 10)
+                    addView(style.visual.text(getString(labelRes), TaskProductVisualStyle.auxiliary, secondary = true).apply {
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
+                    })
+                    addView(valueView.apply {
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+                        typeface = TaskTypography.face(this@BrewReviewActivity, 700)
+                        fontFeatureSettings = "tnum"
+                    })
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { if (gapEnd) marginEnd = style.dp(6) }
+                }
+            addView(cell(R.string.review_kpi_yield, kpiYield, true))
+            addView(cell(R.string.review_kpi_duration, kpiDuration, true))
+            addView(cell(R.string.review_kpi_water, kpiWater, true))
+            addView(cell(R.string.review_kpi_ratio, kpiRatio, false))
+        }
+        sections.chartHost.addView(kpiStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+        Thread({
+            val loaded = runCatching { app.samples.load(observation.id) }.getOrNull()
+            reviewChart.post {
+                if (isFinishing || isDestroyed) return@post
+                val points = loaded.orEmpty()
+                if (points.isNotEmpty()) {
+                    val recovered = app.recoverViewedSampleCoverage(observation.historySummary(), points)
+                    reviewChart.stageMarkersMs = if (CurveSequenceDocument.isSequenceId(observation.curveId)) SequenceStageMarkers.fromPoints(points) else emptyList()
+                    reviewChart.points = points
+                    recovered.timingValue?.let { kpiDuration.text = "${it}s" }
+                    points.lastOrNull()?.waterTenthsMl?.let { water ->
+                        kpiWater.text = "%.1fmL".format(Locale.ROOT, water / 10.0)
+                    }
+                }
+            }
+        }, "review-chart-reader").start()
         val card = sections.panels[0]
         val previousBean = entry.notes.beanId?.let { Bean(it, requireNotNull(entry.notes.beanName)) }
         val beans = (listOfNotNull(previousBean) + app.beanInventoryResult.getOrNull()?.batches().orEmpty().map { it.batch.bean }).distinctBy { it.id }
@@ -243,7 +328,7 @@ class BrewReviewActivity : ThemedActivity() {
         val select = Spinner(this).apply {
             this.id=android.view.View.generateViewId()
             beanLabel.labelFor=this.id
-            adapter = style.choiceAdapter(listOf(getString(R.string.journal_no_bean)) + beans.map { it.name })
+            adapter = style.choiceAdapter(listOf(getString(R.string.journal_no_bean)) + beans.map { app.beanDisplayNameFor(it.id, it.name) })
             minimumHeight = HoyiUi.dp(this@BrewReviewActivity, 52)
             if (style.visual.studio) {
                 val base = android.graphics.drawable.GradientDrawable().apply {
@@ -261,6 +346,7 @@ class BrewReviewActivity : ThemedActivity() {
             setPadding(0, style.dp(6), 0, 0)
             card.addView(this, LinearLayout.LayoutParams(-1, -2))
         }
+        var renderLastGrindHint: () -> Unit = {}
         fun renderSelectedBeanFlavor() {
             val flavor = app.beanFlavorFor(selectedBeanId)
             if (flavor.isNullOrBlank()) {
@@ -270,6 +356,7 @@ class BrewReviewActivity : ThemedActivity() {
                 flavorSummary.text = getString(R.string.beans_date_value, getString(R.string.beans_flavor), flavor)
                 flavorSummary.visibility = View.VISIBLE
             }
+            renderLastGrindHint()
         }
         select.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
@@ -303,22 +390,164 @@ class BrewReviewActivity : ThemedActivity() {
         }
         val dose = field("dose", R.string.journal_dose, seedNotes.doseMg?.let(BeanQuantity::formatGrams).orEmpty(), true)
         style.unit(dose, "g", "review", "dose")
+        fun updateRatioKpi() {
+            val weightHundredths = observation.weightHundredthsGram
+            val doseMg = runCatching {
+                dose.text.toString().trim().takeIf { it.isNotEmpty() }?.let(BeanQuantity::parseGrams)
+            }.getOrNull()
+            kpiRatio.text = if (weightHundredths != null && weightHundredths > 0 && doseMg != null && doseMg > 0L) {
+                val ratio = (weightHundredths / 100.0) / (doseMg / 1000.0)
+                "1:%.1f".format(Locale.ROOT, ratio)
+            } else "—"
+        }
+        updateRatioKpi()
+        dose.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = updateRatioKpi()
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
         val grind = field("grind", R.string.journal_grind, seedNotes.grind, hintRes = R.string.journal_grind_hint)
-        HoyiUi.button(this, sections.panels[1], getString(R.string.journal_detail)) {
-            beanDetails(journalCurve(entry.observation.curveId), journalObservationText(entry.observation))
-        }.apply {
-            if (style.visual.studio) {
-                ScaleStudioChrome.styleTimerReset(this, style.visual)
-                HomeVisualIcon.buttonIcon(this, "history", iconSizeDp = 18, strokeDp = 1.4f)
-                (layoutParams as? LinearLayout.LayoutParams)?.topMargin = style.dp(14)
+        val lastGrindHint = style.visual.text("", TaskProductVisualStyle.auxiliary, "product/review/last-grind-hint", secondary = true).apply {
+            visibility = View.GONE
+            setPadding(0, style.dp(6), 0, 0)
+            sections.panels[1].addView(this, LinearLayout.LayoutParams(-1, -2))
+        }
+        renderLastGrindHint = {
+            val lastGrind = selectedBeanId?.let { app.lastGrindForBean(it) }
+            if (lastGrind.isNullOrBlank()) {
+                lastGrindHint.visibility = View.GONE
+                lastGrindHint.text = ""
             } else {
-                style.visual.button(this, outline = false)
-                HomeVisualIcon.buttonIcon(this, "history")
+                lastGrindHint.text = getString(R.string.review_last_grind_hint, lastGrind)
+                lastGrindHint.visibility = View.VISIBLE
             }
         }
-        val expectation = field("expectation", R.string.journal_expectation, seedNotes.curveExpectation, hintRes = R.string.journal_expectation_hint)
+        renderLastGrindHint()
+        // Quick flavor tags right above the Taste input for one-tap review notes.
+        val tastePanel = sections.panels[3]
+        val tasteTagSeparator = if (resources.configuration.locales.get(0)?.language == "zh") "、" else ", "
+        val quickTagValues = listOf(
+            R.string.review_tag_sour, R.string.review_tag_balanced, R.string.review_tag_bitter,
+            R.string.review_tag_clean, R.string.review_tag_body, R.string.review_tag_sweet, R.string.review_tag_astringent,
+        ).map(::getString)
+        val quickTagRow = object : android.view.ViewGroup(this) {
+            private val rows = mutableListOf<List<View>>()
+            override fun onMeasure(w: Int, h: Int) {
+                val maxW = View.MeasureSpec.getSize(w)
+                val gap = style.dp(6)
+                val free = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                rows.clear()
+                var current = mutableListOf<View>()
+                var used = 0
+                for (i in 0 until childCount) {
+                    val child = getChildAt(i)
+                    child.measure(View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST), free)
+                    val need = if (current.isEmpty()) child.measuredWidth else gap + child.measuredWidth
+                    if (current.isNotEmpty() && used + need > maxW) {
+                        rows += current; current = mutableListOf(); used = 0
+                    }
+                    if (current.isNotEmpty()) used += gap
+                    current += child; used += child.measuredWidth
+                }
+                if (current.isNotEmpty()) rows += current
+                val totalH = rows.sumOf { r -> r.maxOf { it.measuredHeight } } + gap * (rows.size - 1).coerceAtLeast(0)
+                setMeasuredDimension(maxW, totalH)
+            }
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                val gap = style.dp(6)
+                var y = 0
+                rows.forEach { row ->
+                    val rowH = row.maxOf { it.measuredHeight }
+                    var x = 0
+                    row.forEach { child ->
+                        child.layout(x, y + (rowH - child.measuredHeight) / 2, x + child.measuredWidth, y + (rowH + child.measuredHeight) / 2)
+                        x += child.measuredWidth + gap
+                    }
+                    y += rowH + gap
+                }
+            }
+        }
         val taste = field("taste", R.string.journal_taste, seedNotes.taste, hintRes = R.string.journal_taste_hint)
+        val quickTagChips = quickTagValues.map { tagText ->
+            android.widget.Button(this).apply {
+                text = tagText
+                isAllCaps = false
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                minimumHeight = style.dp(34); minHeight = style.dp(34)
+                minimumWidth = 0; minWidth = 0
+                setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
+                keepOwnBackdropTreatment()
+            }.also { quickTagRow.addView(it) }
+        }
+        fun syncQuickTagStyles() {
+            val current = taste.text.toString()
+            quickTagChips.forEach { chip ->
+                val active = current.contains(chip.text.toString())
+                chip.setTextColor(if (active) style.visual.onAccent else style.visual.ink)
+                chip.background = style.visual.shape(
+                    if (active) style.visual.accent else style.visual.page,
+                    !active,
+                    999,
+                )
+            }
+        }
+        quickTagChips.forEach { chip ->
+            chip.setOnClickListener {
+                val tagText = chip.text.toString()
+                val raw = taste.text.toString().trim()
+                val updated = if (raw.contains(tagText)) {
+                    raw.split("、", ",", "，")
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && it != tagText }
+                        .joinToString(tasteTagSeparator)
+                } else if (raw.isEmpty()) tagText else "$raw$tasteTagSeparator$tagText"
+                taste.setText(updated)
+                taste.setSelection(updated.length)
+                syncQuickTagStyles()
+            }
+        }
+        taste.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = syncQuickTagStyles()
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
+        syncQuickTagStyles()
+        val quickTagLabel = style.visual.text(getString(R.string.review_quick_tags_label),
+            TaskProductVisualStyle.auxiliary, secondary = true).apply {
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+        }
+        // Insert quick tag chips right after the taste label and before the taste EditText.
+        val tasteIndex = tastePanel.indexOfChild(taste).coerceAtLeast(0)
+        tastePanel.addView(quickTagLabel, tasteIndex, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(4) })
+        tastePanel.addView(quickTagRow, tasteIndex + 1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(8) })
         val next = field("next", R.string.journal_next, seedNotes.nextAdjustment, hintRes = R.string.journal_next_hint)
+        val expectation = field("expectation", R.string.journal_expectation, seedNotes.curveExpectation, hintRes = R.string.journal_expectation_hint)
+        val expectationPanel = sections.panels[2]
+        val expectationChildren = (0 until expectationPanel.childCount).map { expectationPanel.getChildAt(it) }
+        expectationExpanded = savedInstanceState?.getBoolean("expectationExpanded")
+            ?: (seedNotes.curveExpectation.isNotBlank() || aiPrefilled)
+        val expectationToggle = android.widget.Button(this).apply {
+            tag = "product/review/expectation-toggle"
+            isAllCaps = false
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = TaskTypography.face(this@BrewReviewActivity, 500)
+            setTextColor(style.visual.ink)
+            minimumHeight = style.dp(40); minHeight = style.dp(40)
+            minWidth = 0; minimumWidth = 0
+            setPadding(style.dp(14), style.dp(6), style.dp(14), style.dp(6))
+            background = style.visual.shape(style.visual.page, true, 12)
+            keepOwnBackdropTreatment()
+        }
+        fun applyExpectationVisibility() {
+            expectationToggle.text = getString(if (expectationExpanded) R.string.review_expectation_toggle_hide else R.string.review_expectation_toggle_show)
+            expectationChildren.forEach { it.visibility = if (expectationExpanded) View.VISIBLE else View.GONE }
+        }
+        expectationToggle.setOnClickListener {
+            expectationExpanded = !expectationExpanded
+            applyExpectationVisibility()
+        }
+        expectationPanel.addView(expectationToggle, 0, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = style.dp(6) })
+        applyExpectationVisibility()
         sections.fitMultiline(listOf(grind, expectation, taste, next))
         sections.restore(savedInstanceState, fields)
         val error = style.error(beanError(body))
@@ -370,7 +599,8 @@ class BrewReviewActivity : ThemedActivity() {
                 BeanQuantity.parseGrams(it).also { mg -> require(mg > 0) }
             } }.getOrElse { sections.jumpTo(0); error.setText(R.string.journal_bad_dose); return@setOnClickListener }
             val bean = beans.find { it.id == selectedBeanId }
-            val notes = BrewJournal.Notes(bean?.id, bean?.name, doseMg, grind.text.toString().trim(),
+            val resolvedBeanName = bean?.let { app.beanDisplayNameFor(it.id, it.name) }
+            val notes = BrewJournal.Notes(bean?.id, resolvedBeanName, doseMg, grind.text.toString().trim(),
                 expectation.text.toString().trim(), taste.text.toString().trim(), next.text.toString().trim())
             save.isEnabled = false
             if (runCatching { available.edit(entry.observation.id, notes) }.isSuccess) {
@@ -396,6 +626,7 @@ class BrewReviewActivity : ThemedActivity() {
         outState.putBoolean("aiPrefilled", aiPrefilled)
         outState.putString("selectedBeanId", selectedBeanId)
         outState.putInt("section", section)
+        outState.putBoolean("expectationExpanded", expectationExpanded)
         form?.save(outState, fields)
         fields.forEach { (key, field) ->
             outState.putString(key, field.text.toString())

@@ -13,6 +13,23 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
     private val portrait = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
     private val pageScroll=ScrollView(activity).apply {tag="product/form/review/page-scroll"}
     private var selectedIndex = selected.coerceIn(labels.indices)
+    val chartHost = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        tag = "product/form/review/chart-host"
+        visibility = View.GONE
+        if (style.visual.studio) {
+            background = ScaleStudioChrome.cardBackground(style.visual, photo = false, compact = false)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            keepOwnBackdropTreatment()
+        } else {
+            background = style.visual.shape(style.visual.surface, true, 12)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            keepOwnBackdropTreatment()
+        }
+    }
+    private val leftColumn = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+    }
     private val parameters = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         if (style.visual.studio) {
@@ -31,6 +48,7 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
     }
     fun setWallpaperActive(photo: Boolean) {
         if (!style.visual.studio) return
+        chartHost.background = ScaleStudioChrome.cardBackground(style.visual, photo = photo, compact = false)
         parameters.background = ScaleStudioChrome.cardBackground(style.visual, photo = photo, compact = false)
         notes.background = ScaleStudioChrome.cardBackground(style.visual, photo = photo, compact = false)
     }
@@ -40,7 +58,12 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
             super.onSizeChanged(w, h, oldw, oldh)
             post { fitEditors() }
         }
-    }.apply { tag = "product/form/review/parameter-scroll"; addView(parameters) }
+    }.apply {
+        tag = "product/form/review/parameter-scroll"
+        leftColumn.addView(chartHost, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        leftColumn.addView(parameters, LinearLayout.LayoutParams(-1, -2))
+        addView(leftColumn)
+    }
     private val noteScroll = object : ScrollView(activity) {
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
@@ -57,7 +80,7 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
             val split = TaskLayoutPolicy.decide(resources.configuration.screenWidthDp.coerceAtLeast(1),
                 (height / density).toInt(), twoPaneMinimumHeightDp = 0).twoPaneAllowed && width >= dp(624)
             val nextOrientation = if (split) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            val parameterWidth = if (split) dp(if (style.visual.studio) 300 else 280) else width
+            val parameterWidth = if (split) minOf(dp(if (style.visual.studio) 368 else 348), (width * 0.45f).toInt()).coerceAtLeast(dp(300)) else width
             // A short native input is at least 52dp, before panel padding. Do not allocate
             // a 48dp viewport merely because that is the minimum touch target elsewhere.
             var parameterMinimum = dp(52)
@@ -119,15 +142,23 @@ internal class TaskReviewSections(private val activity: ThemedActivity, body: Li
             orientation = LinearLayout.VERTICAL
             tag = "bean-full-field"
             setPadding(0, 0, 0, 0)
-            (if (index < 2) parameters else notes).addView(this, LinearLayout.LayoutParams(-1, -2).apply {
-                if (index == 1 || index > 2) topMargin = dp(if (style.visual.studio) 12 else 16)
-            })
         }
     }
     init {
+        // Parameters: bean/dose (0), grind (1). Notes: taste (3), next (4), collapsible expectation (2).
+        parameters.addView(panels[0], LinearLayout.LayoutParams(-1, -2))
+        parameters.addView(panels[1], LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (style.visual.studio) 12 else 16) })
+        notes.addView(panels[3], LinearLayout.LayoutParams(-1, -2))
+        notes.addView(panels[4], LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (style.visual.studio) 12 else 16) })
+        notes.addView(panels[2], LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (style.visual.studio) 12 else 16) })
         if(portrait) {
-            parameterScroll.removeView(parameters);noteScroll.removeView(notes)
-            val stack=LinearLayout(activity).apply {orientation=LinearLayout.VERTICAL;addView(parameters,LinearLayout.LayoutParams(-1,-2));addView(notes,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(20)})}
+            leftColumn.removeView(chartHost); leftColumn.removeView(parameters); noteScroll.removeView(notes)
+            val stack=LinearLayout(activity).apply {
+                orientation=LinearLayout.VERTICAL
+                addView(chartHost, LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = dp(12) })
+                addView(parameters, LinearLayout.LayoutParams(-1,-2))
+                addView(notes, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(16) })
+            }
             pageScroll.addView(stack);host.addView(pageScroll,LinearLayout.LayoutParams(-1,0,1f))
         } else host.addView(regions, LinearLayout.LayoutParams(-1, 0, 1f))
     }

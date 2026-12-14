@@ -249,4 +249,18 @@ class CustomCurveTest {
         store.save(doc().copy(name = "Updated"))
         assertEquals("Updated", library.find(doc().id)!!.name)
     }
+    @Test fun categoryRoundTripAndStorePropagation() {
+        val plain = doc()
+        assertFalse(plain.encode().contains("\"category\""))
+        assertNull(CustomCurveDocument.decode(plain.encode()).category)
+        val light = plain.copy(category = "浅烘")
+        assertEquals("浅烘", CustomCurveDocument.decode(light.encode()).category)
+        rejects { plain.copy(category = "非法分类").validate() }
+        val disk = Store()
+        val store = CustomCurveStore(disk)
+        store.save(light)
+        assertEquals("浅烘", store.items().single().category)
+        store.save(plain)
+        assertEquals("local-draft", store.items().single().category)
+    }
 }
