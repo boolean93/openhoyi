@@ -9,7 +9,7 @@ internal object AiContextPolicy {
     const val OUTPUT_TOKENS = 8192
     const val SUMMARY_TOKENS = 2048
     const val TOOL_RESERVE_TOKENS = 4096
-    const val DEFAULT_SCHEMA_TOKENS = 16384L
+    const val DEFAULT_SCHEMA_TOKENS = 24576L
     const val INPUT_TOKENS = WORKING_TOKENS - OUTPUT_TOKENS - TOOL_RESERVE_TOKENS
     const val COMPACT_AT = 200000
     const val SUMMARY_CHARS = 12000

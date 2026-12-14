@@ -130,11 +130,16 @@ class AiChatActivity : ThemedActivity() {
     private var linkDialog: AlertDialog? = null
     private var usageDialog: AlertDialog? = null
     private var recoveryDialog: AlertDialog? = null
+    private var flavorDialog: AlertDialog? = null
     private val curveSession = java.util.UUID.randomUUID().toString()
     private var curveCoordinator: AiCurveWriteCoordinator? = null
+    private var actionCoordinator: AiActionProposalCoordinator? = null
     private fun curveEpoch(revision: Long = AiKeyStore(this).revision()) =
         AiCurveWriteCoordinator.Epoch("$curveSession:${memory.contextGeneration}", revision)
-    private fun cancelCurveProposal() { curveCoordinator?.cancel() }
+    private fun cancelCurveProposal() {
+        curveCoordinator?.cancel()
+        actionCoordinator?.cancel()
+    }
     private var stopKeyObserver: (() -> Unit)? = null
     private lateinit var visual: SettingsVisualStyle
     private lateinit var transcript: LinearLayout
@@ -179,6 +184,8 @@ class AiChatActivity : ThemedActivity() {
             onOpenCurve = ::openCurveCard, curveAvailable = ::curveCardAvailable,
             onReviewCurve = ::reviewCurveCard, curveReviewable = ::curveCardReviewable,
             onViewCurve = ::viewCurveInLibrary, curveLibraryAvailable = ::curveLibraryAvailable,
+            onReviewAction = ::reviewActionCard, actionReviewable = ::actionCardReviewable,
+            resolveActionCurveName = { id -> (application as MobileApplication).historicalCurveName(id) ?: id },
             onSwapDraft = ::swapDraft, pageBackgrounds = (application as MobileApplication).pageBackgrounds)
         transcript = presentation.transcript
         input = presentation.input
@@ -825,11 +832,21 @@ class AiChatActivity : ThemedActivity() {
                 val coordinator = app.customCurvesResult.getOrNull()?.let { store ->
                     curveCoordinator ?: AiCurveWriteCoordinator(store, resolveFactory = { id -> app.curves.find(id) }) { id -> app.curveDeletionGuards.values.none { it(id) } }.also { curveCoordinator = it }
                 }
+                val actionProposals = AiActionProposalCoordinator(
+                    findBean = { id -> app.beanInventoryResult.getOrNull()?.batches()?.firstOrNull { it.batch.bean.id == id }?.batch?.bean },
+                    beanFlavor = { id -> app.beanFlavorFor(id) },
+                    findUserSequence = { id -> app.curveSequencesResult.getOrNull()?.find(id) },
+                    findPresetSequence = { id -> app.curves.find(id)?.sequenceDocument?.takeIf { it.isPreset } },
+                    findShot = { id -> app.journalResult.getOrNull()?.find(id) },
+                    selectedHistoryId = selectedHistoryId,
+                    otherPendingCount = { if (coordinator?.pending(curveEpoch()) != null) 1 else 0 },
+                ).also { actionCoordinator = it }
                 val sink = object : AiCurveProposalSink {
                     override fun propose(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus {
                         if (token != generation || AiKeyStore(this@AiChatActivity).revision() != credentialRevision) return AiCurveProposalStatus.UNAVAILABLE
                         val c = coordinator ?: return AiCurveProposalStatus.UNAVAILABLE
                         if (c.pending(curveEpoch(credentialRevision)) != null) return AiCurveProposalStatus.REQUIRES_CANCEL
+                        if (actionProposals.snapshot(curveEpoch(credentialRevision)).size >= AiActionCard.MAX_CARDS_PER_TURN) return AiCurveProposalStatus.REQUIRES_CANCEL
                         return try { c.propose(argumentsJson, curveEpoch(credentialRevision)); AiCurveProposalStatus.AWAITING_EDITOR }
                         catch (_: Exception) { AiCurveProposalStatus.INVALID_ARGUMENTS }
                     }
@@ -838,7 +855,21 @@ class AiChatActivity : ThemedActivity() {
                     override fun readDocument(id: String, credentialRevision: Long): CustomCurveDocument? =
                         if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) coordinator?.readDocument(id) else null
                 }
-                val result = AiChatEngine(this@AiChatActivity, data, memory.usage, sink) { id -> app.curves.find(id) }.reply(memory.lines.toList(), text, memory.protocol, attachments, reasoningEffort = reasoningEffort, onProgress = { delta ->
+                val actionSink = object : AiActionProposalSink {
+                    override fun proposeBean(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus {
+                        if (token != generation || AiKeyStore(this@AiChatActivity).revision() != credentialRevision) return AiCurveProposalStatus.UNAVAILABLE
+                        return actionProposals.proposeBean(argumentsJson, curveEpoch(credentialRevision))
+                    }
+                    override fun proposeSequence(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus {
+                        if (token != generation || AiKeyStore(this@AiChatActivity).revision() != credentialRevision) return AiCurveProposalStatus.UNAVAILABLE
+                        return actionProposals.proposeSequence(argumentsJson, curveEpoch(credentialRevision))
+                    }
+                    override fun proposeReview(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus {
+                        if (token != generation || AiKeyStore(this@AiChatActivity).revision() != credentialRevision) return AiCurveProposalStatus.UNAVAILABLE
+                        return actionProposals.proposeReview(argumentsJson, curveEpoch(credentialRevision))
+                    }
+                }
+                val result = AiChatEngine(this@AiChatActivity, data, memory.usage, sink, actionSink) { id -> app.curves.find(id) }.reply(memory.lines.toList(), text, memory.protocol, attachments, reasoningEffort = reasoningEffort, onProgress = { delta ->
                     preview.append(delta)
                     scheduleStreamPreview(token, retryKeyRevision, preview)
                 }, onToolStarted = {
@@ -875,7 +906,8 @@ class AiChatActivity : ThemedActivity() {
                 memory.lines += line
                 memory.protocol = result.history
                 val proposalCard = coordinator?.pending(curveEpoch())?.let { runCatching { AiCurveCard.proposal(it) }.getOrNull() }
-                memory.lines += AiChatLine(false, result.text, curveCards = result.curveCards + listOfNotNull(proposalCard))
+                val actionCards = actionProposals.snapshot(curveEpoch())
+                memory.lines += AiChatLine(false, result.text, curveCards = result.curveCards + listOfNotNull(proposalCard), actionCards = actionCards)
                 memory.unfinished = null
                 pendingCompletionQuestion = null
                 if (!preservesDraft) {
@@ -1059,6 +1091,101 @@ class AiChatActivity : ThemedActivity() {
                 .create().also { it.show(); visual.dialog(it) }
         }
     }
+    private fun actionCardReviewable(card: AiActionCard): Boolean = !busy && !attachmentBusy &&
+        memory.lines.any { line -> !line.user && !line.text.endsWith(AiContextPolicy.INCOMPLETE) && line.actionCards.any { it === card } }
+    private fun reviewActionCard(card: AiActionCard) {
+        if (!actionCardReviewable(card)) return
+        rememberInput(); if (!persistSession()) return
+        val app = application as MobileApplication
+        val origin = memory
+        val contextVersion = memory.contextGeneration
+        val epoch = memory.credentialEpoch
+        val credentialRevision = AiKeyStore(this).revision()
+        fun originCurrent() = origin.contextGeneration == contextVersion && origin.credentialEpoch == epoch &&
+            AiKeyStore(app).revision() == credentialRevision
+        fun showExpired() {
+            AlertDialog.Builder(this).setMessage(R.string.ai_action_draft_expired).setPositiveButton(android.R.string.ok, null)
+                .create().also { it.show(); visual.dialog(it) }
+        }
+        when (card.kind) {
+            AiActionCard.Kind.BEAN_CREATE, AiActionCard.Kind.BEAN_ADD_BATCH -> {
+                var token: String? = null
+                try {
+                    val proposal = requireNotNull(card.beanProposal())
+                    val inventory = app.beanInventoryResult.getOrThrow()
+                    val draft = AiActionEditorDrafts.BeanDraft(
+                        proposal = proposal,
+                        beanExists = { id -> inventory.batches().any { it.batch.bean.id == id } },
+                        originCurrent = ::originCurrent,
+                    )
+                    token = AiActionEditorDrafts.putBean(draft)
+                    cancelCurveProposal()
+                    startActivity(Intent(this, BeanEntryActivity::class.java).putExtra(BeanEntryActivity.AI_DRAFT, token))
+                } catch (_: Exception) {
+                    AiActionEditorDrafts.removeBean(token)
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.BEAN_FLAVOR -> {
+                try {
+                    val proposal = requireNotNull(card.beanProposal())
+                    val beanId = requireNotNull(proposal.beanId)
+                    val inventory = app.beanInventoryResult.getOrThrow()
+                    val bean = requireNotNull(inventory.batches().firstOrNull { it.batch.bean.id == beanId }?.batch?.bean)
+                    if (!originCurrent()) { showExpired(); return }
+                    flavorDialog?.dismiss()
+                    flavorDialog = showBeanFlavorEditorDialog(
+                        beanId = bean.id,
+                        beanName = bean.name,
+                        initialDraft = proposal.flavorNotes,
+                        onDismiss = { flavorDialog = null },
+                        onSaved = { render() },
+                    )
+                } catch (_: Exception) {
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.SEQUENCE_CREATE, AiActionCard.Kind.SEQUENCE_REPLACE, AiActionCard.Kind.SEQUENCE_COPY_PRESET -> {
+                var token: String? = null
+                try {
+                    val proposal = requireNotNull(card.sequenceProposal())
+                    val store = app.curveSequencesResult.getOrThrow()
+                    val draft = AiActionEditorDrafts.SequenceDraft(
+                        proposal = proposal,
+                        store = store,
+                        expectedRevision = store.revision,
+                        originCurrent = ::originCurrent,
+                    )
+                    token = AiActionEditorDrafts.putSequence(draft)
+                    cancelCurveProposal()
+                    startActivity(Intent(this, CurveSequenceEditorActivity::class.java).putExtra(CurveSequenceEditorActivity.AI_DRAFT, token))
+                } catch (_: Exception) {
+                    AiActionEditorDrafts.removeSequence(token)
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.BREW_REVIEW -> {
+                var token: String? = null
+                try {
+                    val proposal = requireNotNull(card.reviewProposal())
+                    val journal = app.journalResult.getOrThrow()
+                    val draft = AiActionEditorDrafts.ReviewDraft(
+                        proposal = proposal,
+                        journal = journal,
+                        originCurrent = ::originCurrent,
+                    )
+                    token = AiActionEditorDrafts.putReview(draft)
+                    cancelCurveProposal()
+                    startActivity(Intent(this, BrewReviewActivity::class.java)
+                        .putExtra(BrewReviewActivity.SHOT_ID, proposal.shotId)
+                        .putExtra(BrewReviewActivity.AI_DRAFT, token))
+                } catch (_: Exception) {
+                    AiActionEditorDrafts.removeReview(token)
+                    showExpired()
+                }
+            }
+        }
+    }
     private fun networkErrorNotice(diagnostic: AiDiagnostic?): Int = when (AiErrorPresentation.semantic(AiProblem.NETWORK, diagnostic)) {
         AiErrorPresentation.Semantic.PROTOCOL -> R.string.ai_error_protocol
         AiErrorPresentation.Semantic.ACCESS -> R.string.ai_error_auth
@@ -1183,7 +1310,7 @@ class AiChatActivity : ThemedActivity() {
         super.onPause()
     }
     override fun onStop() {
-        presentation.dismissOptions(); attachmentDialog?.dismiss(); consentDialog?.dismiss(); linkDialog?.dismiss(); usageDialog?.dismiss(); recoveryDialog?.dismiss(); binding.stop()
+        presentation.dismissOptions(); attachmentDialog?.dismiss(); consentDialog?.dismiss(); linkDialog?.dismiss(); usageDialog?.dismiss(); recoveryDialog?.dismiss(); flavorDialog?.dismiss(); binding.stop()
         super.onStop()
     }
     override fun onDestroy() {
@@ -1196,6 +1323,7 @@ class AiChatActivity : ThemedActivity() {
         linkDialog?.dismiss()
         usageDialog?.dismiss()
         recoveryDialog?.dismiss()
+        flavorDialog?.dismiss()
         stopKeyObserver?.invoke(); stopKeyObserver = null
         scope.cancel()
         super.onDestroy()

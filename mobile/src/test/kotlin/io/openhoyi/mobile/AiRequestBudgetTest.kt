@@ -17,7 +17,7 @@ class AiRequestBudgetTest {
         val next = AiRequestBudget(); repeat(50) { next.request() }
     }
     @Test fun hardToolExhaustionPreventsFurtherModelSearchAndTools() {
-        val budget = AiRequestBudget(); repeat(12) { budget.tool() }
+        val budget = AiRequestBudget(); repeat(16) { budget.tool() }
         val original = runCatching { budget.tool() }.exceptionOrNull() as AiFailure
         assertEquals(AiFailureKind.TOOL_CALL_BUDGET, original.diagnostic?.kind)
         assertSame(original, runCatching { budget.request() }.exceptionOrNull())
@@ -35,7 +35,7 @@ class AiRequestBudgetTest {
     }
     @Test fun configuredLimitsMatchUserChoiceAndGraphHasRoomForTools() {
         assertEquals(50, AiChatPolicy.MODEL_REQUESTS)
-        assertEquals(12, AiChatPolicy.TOOL_CALLS)
+        assertEquals(16, AiChatPolicy.TOOL_CALLS)
         assertEquals(4, AiChatPolicy.SEARCH_CALLS)
         assertEquals(120_000L, AiChatPolicy.REPLY_TIMEOUT_MS)
         assertEquals(104, AiChatPolicy.AGENT_ITERATIONS)
@@ -63,7 +63,7 @@ class AiRequestBudgetTest {
     @Test fun searchAndToolCapsRemainIndependent() {
         val search = AiRequestBudget(); repeat(4) { search.search() }
         assertEquals(AiFailureKind.SEARCH_BUDGET, (runCatching { search.search() }.exceptionOrNull() as AiFailure).diagnostic?.kind)
-        val tools = AiRequestBudget(); repeat(12) { tools.tool() }
+        val tools = AiRequestBudget(); repeat(16) { tools.tool() }
         assertEquals(AiFailureKind.TOOL_CALL_BUDGET, (runCatching { tools.tool() }.exceptionOrNull() as AiFailure).diagnostic?.kind)
 
     }

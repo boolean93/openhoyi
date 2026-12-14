@@ -148,4 +148,153 @@ class AiReadOnlyDataTest {
         assertFalse(page.toString().contains("private tips"))
     }
 
+    @Test fun beansQueryIncludesPreparationFiltersEmptyAndSearchesFlavors() {
+        val b1 = io.openhoyi.bean.Bean("bean-1", "Ethiopia Yirgacheffe")
+        val b2 = io.openhoyi.bean.Bean("bean-2", "Colombia Pink Bourbon")
+        val batches = listOf(
+            io.openhoyi.bean.BatchBalance(
+                io.openhoyi.bean.BeanBatch("batch-empty", b1, 250_000L, roastedOn = java.time.LocalDate.of(2026, 11, 1)),
+                0L,
+            ),
+            io.openhoyi.bean.BatchBalance(
+                io.openhoyi.bean.BeanBatch("batch-active", b2, 200_000L,
+                    purchasedOn = java.time.LocalDate.of(2026, 11, 10),
+                    roastedOn = java.time.LocalDate.of(2026, 11, 8),
+                    openedOn = java.time.LocalDate.of(2026, 11, 15)),
+                145_500L,
+            ),
+        )
+        val flavors = mapOf(
+            "bean-1" to BeanMetadataStore.Metadata("Jasmine · Bergamot"),
+            "bean-2" to BeanMetadataStore.Metadata("White Peach · Oolong"),
+        )
+        val prep = BeanPreparation.Dose("ev-1", "batch-active", "bean-2", "Colombia Pink Bourbon", 18_000L, attempted = true, confirmed = true)
+
+        val activeOnly = AiReadOnlyQuery.beans(batches, flavors, prep, "", includeEmpty = false, offset = 0, limit = 10)
+        assertEquals("available", activeOnly.getString("status"))
+        assertTrue(activeOnly.getBoolean("dataOnly"))
+        assertEquals(1, activeOnly.getInt("total"))
+        val item = activeOnly.getJSONArray("items").getJSONObject(0)
+        assertEquals("batch-active", item.getString("batchId"))
+        assertEquals(145.5, item.getDouble("balanceGrams"), 0.001)
+        assertEquals(200.0, item.getDouble("initialGrams"), 0.001)
+        assertEquals("White Peach · Oolong", item.getString("flavorNotes"))
+        assertEquals("2026-11-08", item.getString("roastedOn"))
+        val prepJson = activeOnly.getJSONObject("currentPreparation")
+        assertEquals(18.0, prepJson.getDouble("doseGrams"), 0.001)
+        assertTrue(prepJson.getBoolean("confirmed"))
+
+        val withEmptyFlavorSearch = AiReadOnlyQuery.beans(batches, flavors, null, "bergamot", includeEmpty = true, offset = 0, limit = 10)
+        assertEquals(1, withEmptyFlavorSearch.getInt("total"))
+        assertEquals("batch-empty", withEmptyFlavorSearch.getJSONArray("items").getJSONObject(0).getString("batchId"))
+        assertTrue(withEmptyFlavorSearch.isNull("currentPreparation"))
+    }
+
+    @Test fun sequencesQueryAndDocumentExposeAutoPourAndPresetCopyTemplate() {
+        val preset = CurveSequenceDocument(
+            id = "seq-preset-light-five-pour",
+            name = "Light Five Pour",
+            targetHundredthsGram = 0,
+            mode = CurveSequenceDocument.Mode.AUTO_POUR,
+            autoPour = CurveSequenceDocument.AutoPourConfig(pours = 5, waterPerPourMl = 45, startTemperatureC = 93, laterTemperatureC = 90, changeAtPour = 4),
+            brewNote = "Medium-fine grind",
+        )
+        val userId = CurveSequenceDocument.newId()
+        val userSeq = preset.copy(id = userId, name = "My V60")
+        val list = AiReadOnlyQuery.sequences(listOf(userSeq, preset), "", "auto-pour", 0, 10)
+        assertEquals(2, list.getInt("total"))
+        assertEquals("local", list.getJSONArray("items").getJSONObject(0).getString("origin"))
+        assertEquals("preset", list.getJSONArray("items").getJSONObject(1).getString("origin"))
+        assertEquals(225, list.getJSONArray("items").getJSONObject(0).getInt("totalPlannedWaterMl"))
+        assertEquals("invalid_arguments", AiReadOnlyQuery.sequences(listOf(preset), "", "bad-mode", 0, 10).getString("status"))
+
+        val presetDoc = AiReadOnlyQuery.sequenceDocument(preset.id, preset)
+        assertEquals("preset", presetDoc.getString("origin"))
+        assertTrue(presetDoc.getBoolean("readOnly"))
+        assertFalse(presetDoc.getJSONObject("copyTemplate").has("id"))
+
+        val localDoc = AiReadOnlyQuery.sequenceDocument(userId, userSeq)
+        assertEquals("local", localDoc.getString("origin"))
+        assertFalse(localDoc.getBoolean("readOnly"))
+        assertEquals(userId, localDoc.getJSONObject("document").getString("id"))
+        assertEquals("not_found", AiReadOnlyQuery.sequenceDocument(userId, null).getString("status"))
+    }
+
+    @Test fun machineContextRespectsFreshnessAndReportsPresetSlots() {
+        val stale = AiReadOnlyQuery.machineContext(
+            connectionState = "DISCONNECTED",
+            settings = null,
+            settingsAgeMs = null,
+            weeklySleep = null,
+            sleepUnconfigured = false,
+            alarmBits = null,
+            presetSlots = listOf(AiReadOnlyQuery.PresetSlotSummary(1, "A", "factory-v3-001", "Classic", "factory")),
+        )
+        assertFalse(stale.getJSONObject("settings").getBoolean("fresh"))
+        assertFalse(stale.getJSONObject("weeklySleepSchedule").getBoolean("fresh"))
+        assertEquals(1, stale.getJSONArray("presetSlots").length())
+        assertEquals("A", stale.getJSONArray("presetSlots").getJSONObject(0).getString("label"))
+
+        val settings = io.openhoyi.protocol.Settings(
+            firmwareMajor = 1, firmwareMinor = 1, firmwarePatch = 6,
+            flags = 0x80 or 0x20 or 0x10 or 0x04 or 0x02 or 0x01,
+            brewTemperatureC = 93, brewCompensationTenthsC = -15, steamTemperatureC = 128,
+            standbyMinutes = 30, standbyTemperatureC = 65, cupCount = 42, filterFlags = 2,
+            raw = io.openhoyi.protocol.ByteFrame(ByteArray(0)),
+        )
+        val sleep = io.openhoyi.protocol.WeeklySleepSchedule(
+            List(7) { io.openhoyi.protocol.WeeklySleepDay(it % 2 == 0, io.openhoyi.protocol.SleepDay(22, 30, 7, 15)) }
+        )
+        val fresh = AiReadOnlyQuery.machineContext(
+            connectionState = "CONNECTED",
+            settings = settings,
+            settingsAgeMs = 1200L,
+            weeklySleep = sleep,
+            sleepUnconfigured = false,
+            alarmBits = 0,
+            presetSlots = emptyList(),
+        )
+        val s = fresh.getJSONObject("settings")
+        assertTrue(s.getBoolean("fresh"))
+        assertEquals("1.1.6", s.getString("firmware"))
+        assertEquals(93, s.getInt("brewTargetC"))
+        assertEquals(-1.5, s.getDouble("brewCompensationC"), 0.001)
+        assertEquals("studio", s.getString("runMode"))
+        assertEquals("piped", s.getString("waterSupply"))
+        assertEquals("pressure", s.getString("leverMode"))
+        assertTrue(s.getBoolean("sleepScheduleEnabled"))
+        val w = fresh.getJSONObject("weeklySleepSchedule")
+        assertTrue(w.getBoolean("fresh"))
+        assertTrue(w.getBoolean("configured"))
+        assertEquals(7, w.getJSONArray("days").length())
+        assertEquals("22:30", w.getJSONArray("days").getJSONObject(0).getString("sleep"))
+    }
+
+    @Test fun historyEntriesFilterByBeanAndProjectNotesWithoutReason() {
+        val e1 = BrewJournal.Entry(
+            shot(1, "curve-A"),
+            BrewJournal.Notes(beanId = "bean-1", beanName = "Ethiopia Guji", doseMg = 18_500L,
+                grind = "C40 16", taste = "Bright citrus", nextAdjustment = "Grind 1 click finer"),
+        )
+        val e2 = BrewJournal.Entry(
+            shot(2, "curve-B"),
+            BrewJournal.Notes(beanId = "bean-2", beanName = "Brazil Santos", doseMg = 19_000L),
+        )
+        val byBeanId = AiReadOnlyQuery.historyEntries(listOf(e1, e2), null, "bean-1", null, 0, 10)
+        assertEquals(1, byBeanId.getInt("total"))
+        val row = byBeanId.getJSONArray("items").getJSONObject(0)
+        assertEquals("bean-1", row.getString("beanId"))
+        assertEquals("Ethiopia Guji", row.getString("beanName"))
+        assertEquals(18.5, row.getDouble("doseGrams"), 0.001)
+        assertEquals("C40 16", row.getString("grind"))
+        assertEquals("Bright citrus", row.getString("taste"))
+        assertEquals("Grind 1 click finer", row.getString("nextAdjustment"))
+        assertTrue(row.getBoolean("hasReviewNotes"))
+        assertFalse(byBeanId.toString().contains("private raw error"))
+
+        val byQuery = AiReadOnlyQuery.historyEntries(listOf(e1, e2), null, null, "santos", 0, 10)
+        assertEquals(1, byQuery.getInt("total"))
+        assertEquals("2", byQuery.getJSONArray("items").getJSONObject(0).getString("shotId"))
+    }
+
 }

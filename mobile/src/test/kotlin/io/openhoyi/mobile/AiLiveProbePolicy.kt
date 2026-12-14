@@ -22,7 +22,7 @@ internal data class AiProbeBody(
     fun wordLabel() = words.joinToString("|") { it.name }
 }
 internal object AiLiveProbePolicy {
-    const val MAX_REQUEST_BYTES = 8192
+    const val MAX_REQUEST_BYTES = 9216
     const val MAX_RESPONSE_BYTES = 4096
     const val PROMPT = "Reply OK only. Do not use tools."
     private val tokens = Regex("(?<![A-Za-z0-9_])[A-Za-z_]+(?![A-Za-z0-9_])")
@@ -118,9 +118,15 @@ internal object AiLiveProbePolicy {
     private fun localOnlyTools(root: JsonObject): List<JsonElement> {
         // This existing live probe is approved for local reads only, never paid web search.
         val allTools = root.getValue("tools").jsonArray
-        val knownNames = setOf("current_status", "curves", "extraction_history", "extraction_samples", "web_search", "propose_custom_curve", "custom_curve_document", "present_curve_cards")
+        val knownNames = setOf(
+            "current_status", "machine_context", "bean_inventory",
+            "curves", "curve_sequences", "curve_sequence_document",
+            "extraction_history", "extraction_samples", "web_search",
+            "propose_custom_curve", "propose_bean_entry", "propose_curve_sequence", "propose_brew_review",
+            "custom_curve_document", "present_curve_cards",
+        )
         val allNames = allTools.map { it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content }
-        require(allNames.size in 4..8 && allNames.distinct().size == allNames.size && allNames.all { it in knownNames })
+        require(allNames.size in 4..15 && allNames.distinct().size == allNames.size && allNames.all { it in knownNames })
         val webTools = allTools.filter { it.jsonObject.getValue("function").jsonObject.getValue("name") == JsonPrimitive("web_search") }
         require(webTools.size <= 1)
         val proposals = allTools.filter { it.jsonObject.getValue("function").jsonObject.getValue("name") == JsonPrimitive("propose_custom_curve") }
@@ -130,8 +136,13 @@ internal object AiLiveProbePolicy {
             val properties = function.getValue("parameters").jsonObject.getValue("properties").jsonObject
             require(properties.keys == setOf("query") && properties.getValue("query").jsonObject["type"] == JsonPrimitive("string"))
         }
+        val excluded = setOf(
+            "web_search", "propose_custom_curve", "propose_bean_entry", "propose_curve_sequence", "propose_brew_review",
+            "custom_curve_document", "curve_sequence_document", "curve_sequences", "bean_inventory", "machine_context",
+            "present_curve_cards",
+        ).map(::JsonPrimitive).toSet()
         val localTools = allTools.filterNot {
-            it.jsonObject.getValue("function").jsonObject.getValue("name") in setOf(JsonPrimitive("web_search"), JsonPrimitive("propose_custom_curve"), JsonPrimitive("custom_curve_document"), JsonPrimitive("present_curve_cards"))
+            it.jsonObject.getValue("function").jsonObject.getValue("name") in excluded
         }
         val names = localTools.map { it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content }
         require(names.size == 4 && names.toSet() == setOf("current_status", "curves", "extraction_history", "extraction_samples"))

@@ -98,6 +98,16 @@ class BeanInventoryActivity : ThemedActivity() {
                     marginStart = HoyiUi.dp(this@BeanInventoryActivity, TaskVisualTokens.RELATED_GAP_DP)
                 }
             }
+            inventoryLink(this, getString(R.string.ai_quick_entry)) {
+                startActivity(Intent(this@BeanInventoryActivity, AiChatActivity::class.java))
+            }.apply {
+                tag = "product/inventory/ai-entry"
+                HomeVisualIcon.buttonIcon(this, "spark", iconSizeDp = 16)
+                maxWidth = HoyiUi.dp(this@BeanInventoryActivity, 180)
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                    marginStart = HoyiUi.dp(this@BeanInventoryActivity, TaskVisualTokens.RELATED_GAP_DP)
+                }
+            }
         }
         val header = regions.header.installInventoryHeader(productStyle, batches, tools).apply {
             tag = "product/inventory/header"; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
@@ -109,6 +119,13 @@ class BeanInventoryActivity : ThemedActivity() {
             beanActions(body).addView(dock,LinearLayout.LayoutParams(-1,-2))
             HoyiUi.button(this,dock,getString(R.string.beans_add),primary=true) {
                 startActivity(Intent(this,BeanEntryActivity::class.java))
+            }
+            HoyiUi.button(this, dock, getString(R.string.ai_quick_entry)) {
+                startActivity(Intent(this, AiChatActivity::class.java))
+            }.apply {
+                tag = "product/inventory/ai-entry"
+                productStyle.button(this, outline = true)
+                HomeVisualIcon.buttonIcon(this, "spark", iconSizeDp = 16)
             }
             collection = null; selectedBatchId = null; detailRequested = false
             val list = beanList(body)
