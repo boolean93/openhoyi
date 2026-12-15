@@ -1467,7 +1467,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }))
         val scaleDisplay = cupOwner?.extractionScaleValue(now)
             ?: ExtractionScaleReadout.live(snapshot.scaleObservation, snapshot.scaleState, now)
-        scaleReadout.present(scaleDisplay)
+        val readoutShotActive = owner?.manualShotActive == true ||
+            ShotGate.active(owner?.shotState ?: ExtractionState.IDLE)
+        val readoutManuallyTared = owner?.tareState == io.openhoyi.session.StandaloneTare.State.CONFIRMED
+        scaleReadout.present(scaleDisplay, shotActive = readoutShotActive, manuallyTared = readoutManuallyTared)
         val scale = LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now)?.hundredthsGram
         val points = ExtractionReference.align(rawPoints).points
         val plottedItem = if (hasCupTrace) displayCurve else item

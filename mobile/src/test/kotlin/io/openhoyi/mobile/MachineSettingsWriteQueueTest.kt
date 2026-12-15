@@ -134,4 +134,58 @@ class MachineSettingsWriteQueueTest {
         assertEquals(MachineSettingsWriteQueue.Feedback.NOT_SENT, queue.feedback(MachineSettingsWriteQueue.Slot.BREW_COMPENSATION))
         assertNotNull(queue.allFeedbacks()[MachineSettingsWriteQueue.Slot.LIGHT])
     }
+
+    @Test fun failureHaltsCurrentBatchButAllowsLaterFreshUserSubmission() {
+        val queue = MachineSettingsWriteQueue()
+        val observed = sampleSettings()
+        queue.sessionChanged("session-1")
+
+        assertTrue(queue.enqueue(MachineSettingsWriteQueue.Intent.Light(true), observed))
+        assertTrue(queue.enqueue(MachineSettingsWriteQueue.Intent.BrewHeating(false), observed))
+
+        val first = requireNotNull(queue.peekNext(observed))
+        val firstChange = requireNotNull(first.resolve(observed))
+        queue.markDispatched(first, firstChange, MachineSettingsWriteQueue.Channel.ORDINARY)
+        queue.observe(MachineSettingsWriteQueue.Channel.ORDINARY, firstChange, SettingsWriteTracker.State.FAILED)
+
+        assertFalse(queue.active)
+        assertEquals(MachineSettingsWriteQueue.Feedback.FAILED_WITH_UNSENT, queue.feedback(MachineSettingsWriteQueue.Slot.LIGHT))
+        assertEquals(MachineSettingsWriteQueue.Feedback.NOT_SENT, queue.feedback(MachineSettingsWriteQueue.Slot.BREW_HEATING))
+
+        // A later explicit user click can enqueue and dispatch cleanly without being permanently deadlocked.
+        assertTrue(queue.enqueue(MachineSettingsWriteQueue.Intent.BrewHeating(false), observed))
+        val retry = requireNotNull(queue.peekNext(observed))
+        assertEquals(MachineSettingsWriteQueue.Slot.BREW_HEATING, retry.slot)
+        val retryChange = requireNotNull(retry.resolve(observed))
+        queue.markDispatched(retry, retryChange, MachineSettingsWriteQueue.Channel.ORDINARY)
+        queue.observe(MachineSettingsWriteQueue.Channel.ORDINARY, retryChange, SettingsWriteTracker.State.CONFIRMED)
+        assertFalse(queue.active)
+        assertNull(queue.feedback(MachineSettingsWriteQueue.Slot.BREW_HEATING))
+    }
+
+    @Test fun cancelPendingDropsQueuedTailWhileKeepingInFlightObserved() {
+        val queue = MachineSettingsWriteQueue()
+        val observed = sampleSettings()
+        queue.sessionChanged("session-1")
+
+        assertTrue(queue.enqueue(MachineSettingsWriteQueue.Intent.Light(true), observed))
+        assertTrue(queue.enqueue(MachineSettingsWriteQueue.Intent.RunMode(true), observed))
+        assertTrue(queue.enqueue(MachineSettingsWriteQueue.Intent.BrewHeating(false), observed))
+
+        val first = requireNotNull(queue.peekNext(observed))
+        val firstChange = requireNotNull(first.resolve(observed))
+        queue.markDispatched(first, firstChange, MachineSettingsWriteQueue.Channel.ORDINARY)
+
+        // Interruption (e.g. backgrounding or lever pull) cancels only unsent tail; in-flight stays observed.
+        assertTrue(queue.cancelPending())
+        assertTrue(queue.active)
+        assertEquals(MachineSettingsWriteQueue.Slot.LIGHT, queue.inFlightSlot)
+        assertEquals(0, queue.queuedCount)
+        assertEquals(MachineSettingsWriteQueue.Feedback.CONFIRMING, queue.feedback(MachineSettingsWriteQueue.Slot.LIGHT))
+        assertEquals(MachineSettingsWriteQueue.Feedback.NOT_SENT, queue.feedback(MachineSettingsWriteQueue.Slot.RUN_MODE))
+        assertEquals(MachineSettingsWriteQueue.Feedback.NOT_SENT, queue.feedback(MachineSettingsWriteQueue.Slot.BREW_HEATING))
+
+        queue.observe(MachineSettingsWriteQueue.Channel.ORDINARY, firstChange, SettingsWriteTracker.State.CONFIRMED)
+        assertFalse(queue.active)
+    }
 }

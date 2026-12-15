@@ -705,8 +705,15 @@ class ExtractionActivity : ThemedActivity() {
             is IdleTelemetry -> String.format(Locale.ROOT, "%.1f", frame.brewPressureTenthsBar / 10.0)
             else -> "—"
         }))
-        scaleReadout.present(owner?.extractionScaleValue(now)
-            ?: ExtractionScaleReadout.live(snapshot.scaleObservation, snapshot.scaleState, now))
+        val readoutShotActive = owner?.manualShotActive == true ||
+            ShotGate.active(owner?.shotState ?: ExtractionState.IDLE)
+        val readoutManuallyTared = owner?.tareState == io.openhoyi.session.StandaloneTare.State.CONFIRMED
+        scaleReadout.present(
+            owner?.extractionScaleValue(now)
+                ?: ExtractionScaleReadout.live(snapshot.scaleObservation, snapshot.scaleState, now),
+            shotActive = readoutShotActive,
+            manuallyTared = readoutManuallyTared,
+        )
         val scale = LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now)?.hundredthsGram
         // Connected but stale scales stay explicitly unknown; no cup/tare evidence is inferred.
         val scaleQuantity = scale != null || snapshot.scaleState == DeviceState.READY

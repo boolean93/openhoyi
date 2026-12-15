@@ -63,10 +63,14 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     private var visible = false
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var recoveryCard: MachineRecoveryCard
+    private var maintenanceRecoveryCard: MachineRecoveryCard? = null
+    private var maintenanceBlockedBanner: TextView? = null
+    private var disclaimerView: TextView? = null
     private lateinit var queueBanner: LinearLayout
     private lateinit var queueBannerText: TextView
     private lateinit var queueBannerChips: SettingsWrappingActions
     private var transientBlockedBanner: String? = null
+    private var transientMaintenanceBanner: String? = null
     private var renderedQueueSignature: String = ""
     private lateinit var connectionState: TextView
     private lateinit var settings: TextView
@@ -128,7 +132,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         detailsExpanded = savedInstanceState?.getBoolean("settingsExpanded") ?: false
         selectedSettingsSection = savedInstanceState?.getInt("settingsSection") ?: 0
         val style=visual.palette
-        if (!embedded) text(body, if (simulatedMock) getString(R.string.machine_settings_mock_disclaimer)
+        if (!embedded) disclaimerView = text(body, if (simulatedMock) getString(R.string.machine_settings_mock_disclaimer)
             else getString(R.string.machine_settings_real_disclaimer), 14).apply {
             val warning=ExtractionHistoryVisualStyle(this@MachineSettingsControls)
             setTextColor(warning.warningInk);setPadding(dp(16),dp(16),dp(16),dp(16))
@@ -551,7 +555,26 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             body.addView(settings)
             standbySection.removeView(standbyCard)
             style.add(documentSections.getValue("schedule"), standbyCard)
-            controlsPane.removeView(maintenanceSection);maintenanceSection.visibility=View.VISIBLE;documentSections.getValue("maintenance").addView(maintenanceSection)
+            controlsPane.removeView(maintenanceSection);maintenanceSection.visibility=View.VISIBLE
+            val maintRecovery = MachineRecoveryCard(
+                context = host,
+                style = style,
+                onConnect = { openSection("devices") },
+                onRefreshReadback = { refreshReadback() },
+                onAcknowledge = { showRecoveryConfirmDialog() },
+                onOpenMaintenance = { openSection("maintenance") },
+            ).also { maintenanceRecoveryCard = it }
+            val maintWarning = ExtractionHistoryVisualStyle(host)
+            val maintBanner = style.text("", TaskProductVisualStyle.auxiliary, "settings/maintenance/blocked-banner").apply {
+                setTextColor(maintWarning.warningInk)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = style.shape(maintWarning.warningSurface, outline = true, radius = 12)
+                keepOwnBackdropTreatment()
+                visibility = View.GONE
+            }.also { maintenanceBlockedBanner = it }
+            maintenanceSection.addView(maintRecovery, 0, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            maintenanceSection.addView(maintBanner, 1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            documentSections.getValue("maintenance").addView(maintenanceSection)
         } else         if (embedded) {
             overview.visibility = View.GONE
             tabsScroll.visibility = View.GONE
@@ -700,6 +723,8 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         val owner = service
         val snapshot = owner?.snapshot ?: MobileSnapshot()
         val ready = snapshot.coffeeState == DeviceState.READY
+        disclaimerView?.update(if (simulatedMock) getString(R.string.machine_settings_mock_disclaimer)
+            else getString(R.string.machine_settings_real_disclaimer))
         connectionState.update(if (simulatedMock) getString(R.string.machine_settings_mock_connection) else
             getString(R.string.machine_settings_connection_summary,
                 DeviceStatusText.label(this, snapshot.coffeeState), getString(if (ready)
@@ -845,6 +870,13 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 owner?.sleepScheduleFresh == true)
         val recoveryGuide = if (simulatedMock) null else owner?.machineRecoveryGuide()
         recoveryCard.present(recoveryGuide, settingsPresentation)
+        maintenanceRecoveryCard?.present(recoveryGuide, settingsPresentation)
+        maintenanceBlockedBanner?.let { banner ->
+            val msg = transientMaintenanceBanner?.takeIf { recoveryGuide == null }.orEmpty()
+            banner.update(msg)
+            val vis = if (msg.isEmpty()) View.GONE else View.VISIBLE
+            if (banner.visibility != vis) banner.visibility = vis
+        }
         renderQueueBanner(owner, recoveryGuide != null)
         fun status(control:View,label:Int,value:Int,format:Int=R.string.setting_toggle_status) {
             if (control is SettingsBinaryChoice) {
@@ -878,8 +910,8 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 } else null
                 button.readbackRetry=retry?.let {action -> {if(service===owner){action();render()}}}
                 if(boiler && owner?.usesAutomaticBoilerSettingsSync==true) {
-                    button.authoritativeToggleIdentity={service?.takeIf {it===owner}?.freshBoilerInteraction(brew)}
-                    button.drawnToggleIdentity=if(slotEnabled)owner.freshBoilerInteraction(brew) else null
+                    button.authoritativeToggleIdentity={service?.takeIf {it===owner}?.freshSettingsBoilerInteraction(brew)}
+                    button.drawnToggleIdentity=if(slotEnabled)owner.freshSettingsBoilerInteraction(brew) else null
                 } else {button.authoritativeToggleIdentity=null;button.drawnToggleIdentity=null}
                 (button.parent as SettingsObservedSwitch).present(
                     snapshot.settings?.let { value == R.string.setting_on }, slotEnabled || retry!=null)
@@ -929,6 +961,14 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     private fun showBlockedBanner(message: String) {
         transientBlockedBanner = message
         render()
+    }
+    private fun showMaintenanceBlockedBanner(message: String) {
+        if (documentMode) {
+            transientMaintenanceBanner = message
+            render()
+        } else {
+            showBlockedBanner(message)
+        }
     }
 
     private fun submitSetting(change: MachineSettingChange) {
@@ -1153,7 +1193,8 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_cup_confirm_title))
                     .setMessage(getString(R.string.machine_settings_cup_confirm_message, expected.toString()))
                     .setPositiveButton(getString(R.string.machine_settings_cup_send)) { _, _ ->
-                        service?.resetCupCount(expected)?.let(::showBlockedBanner)
+                        transientMaintenanceBanner = null
+                        service?.resetCupCount(expected)?.let(::showMaintenanceBlockedBanner)
                         render()
                     }.setNegativeButton(getString(R.string.machine_settings_cancel), null).show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
             }
