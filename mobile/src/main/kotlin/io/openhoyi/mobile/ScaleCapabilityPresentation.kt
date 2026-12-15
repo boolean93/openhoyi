@@ -76,7 +76,7 @@ internal object ScaleCapabilityPresentation {
     ): String {
         if (capabilities == null) {
             if (nonGramUnit != null) {
-                return context.getString(R.string.device_state_scale_non_gram, nonGramUnit)
+                return context.getString(R.string.device_state_scale_non_gram)
             }
             if (disconnectedAsNoDevice) return context.getString(R.string.scale_capability_no_device)
             return listOf(
