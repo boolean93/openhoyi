@@ -217,9 +217,12 @@ class ShotHistory(
 
     internal fun isActive(id: String): Boolean = activeId == id
 
-    /** User-initiated deletion of a completed/historical shot; refuses to delete an active shot. */
+    internal fun contains(id: String): Boolean = records.any { it.id == id }
+
+    /** User-initiated deletion of a completed/historical shot; refuses active or unrecognized-row histories. */
     internal fun delete(id: String): Boolean {
         if (activeId == id) return false
+        if (unrecognizedRows) throw IllegalStateException("Cannot delete while unreadable shot history rows exist")
         val index = records.indexOfFirst { it.id == id }
         if (index < 0) return false
         val next = records.toMutableList().apply { removeAt(index) }

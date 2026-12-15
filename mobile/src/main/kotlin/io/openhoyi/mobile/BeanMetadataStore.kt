@@ -33,8 +33,9 @@ internal class BeanMetadataStore(private val storage: Storage) {
     data class BatchMetadata(
         val openedOn: String = "",
         val archived: Boolean = false,
+        val openedOnCleared: Boolean = false,
     ) {
-        fun isEmpty(): Boolean = openedOn.isEmpty() && !archived
+        fun isEmpty(): Boolean = openedOn.isEmpty() && !archived && !openedOnCleared
     }
 
     private data class Snapshot(
@@ -85,6 +86,10 @@ internal class BeanMetadataStore(private val storage: Storage) {
             ?.takeIf(String::isNotBlank)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
     @Synchronized
+    fun isOpenedOnCleared(batchId: String?): Boolean =
+        batchId?.takeIf(String::isNotBlank)?.let { batchEntries[it]?.openedOnCleared } == true
+
+    @Synchronized
     fun isArchived(batchId: String?): Boolean =
         batchId?.takeIf(String::isNotBlank)?.let { batchEntries[it]?.archived } == true
 
@@ -120,7 +125,10 @@ internal class BeanMetadataStore(private val storage: Storage) {
 
     @Synchronized
     fun setOpenedOn(batchId: String, date: LocalDate?) {
-        updateBatch(batchId) { it.copy(openedOn = date?.toString().orEmpty()) }
+        updateBatch(batchId) {
+            if (date == null) it.copy(openedOn = "", openedOnCleared = true)
+            else it.copy(openedOn = date.toString(), openedOnCleared = false)
+        }
     }
 
     @Synchronized
@@ -195,6 +203,7 @@ internal class BeanMetadataStore(private val storage: Storage) {
             val meta = batches.getValue(batchId)
             val obj = JSONObject()
             if (meta.openedOn.isNotEmpty()) obj.put("openedOn", meta.openedOn)
+            if (meta.openedOnCleared && meta.openedOn.isEmpty()) obj.put("openedOnCleared", true)
             if (meta.archived) obj.put("archived", true)
             batchesJson.put(batchId, obj)
         }
@@ -281,7 +290,7 @@ internal class BeanMetadataStore(private val storage: Storage) {
             if (!meta.isEmpty()) beanResult[beanId] = meta
         }
         val batchResult = linkedMapOf<String, BatchMetadata>()
-        val allowedBatchKeys = setOf("openedOn", "archived")
+        val allowedBatchKeys = setOf("openedOn", "openedOnCleared", "archived")
         batches.keys().asSequence().sorted().forEach { batchId ->
             require(batchId.isNotBlank() && batchId.length <= MAX_BEAN_ID_CHARS) { "Invalid batch ID" }
             val item = batches.getJSONObject(batchId)
@@ -291,10 +300,13 @@ internal class BeanMetadataStore(private val storage: Storage) {
                 require(v is String)
                 if (v.isNotEmpty()) LocalDate.parse(v).toString() else ""
             } else ""
+            val openedOnCleared = if (item.has("openedOnCleared")) {
+                val v = item.get("openedOnCleared"); require(v is Boolean); v && openedOn.isEmpty()
+            } else false
             val archived = if (item.has("archived")) {
                 val v = item.get("archived"); require(v is Boolean); v
             } else false
-            val meta = BatchMetadata(openedOn, archived)
+            val meta = BatchMetadata(openedOn, archived, openedOnCleared)
             if (!meta.isEmpty()) batchResult[batchId] = meta
         }
         return Snapshot(beanResult, batchResult)

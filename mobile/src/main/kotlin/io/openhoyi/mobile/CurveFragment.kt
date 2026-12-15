@@ -724,7 +724,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         footer.addView(parameterShortcut, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
         select = HoyiUi.button(host, footer, getString(R.string.curve_use), primary = true) {
             selected?.let { item ->
-                getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", item.id).apply()
                 host.useCurve(item.id, slot = 7)
             }
         }.apply {
@@ -791,7 +790,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             if (position >= 0 && position !in curveList.firstVisiblePosition..curveList.lastVisiblePosition)
                 curveList.setSelection(position)
             if (useAfterSave && library.canStart(item)) {
-                getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", item.id).apply()
                 host.useCurve(item.id, slot = 7)
             }
         }

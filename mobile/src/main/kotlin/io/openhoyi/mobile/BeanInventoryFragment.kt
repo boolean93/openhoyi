@@ -32,8 +32,6 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         if (result.resultCode != android.app.Activity.RESULT_OK) return@registerForActivityResult
         val curveId = result.data?.getStringExtra(BeanPreparationActivity.RESULT_START_CURVE_ID)?.takeIf { it.isNotBlank() }
         if (curveId != null && isAdded) {
-            host.getSharedPreferences("curves", android.content.Context.MODE_PRIVATE).edit()
-                .putString("selected", curveId).apply()
             host.useCurve(curveId, slot = 7)
         }
     }
@@ -239,6 +237,8 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         val back = productStyle.button(HoyiUi.button(host, panes.detailBody, getString(R.string.beans_back_to_list)) { showList() })
         val metadata = host.beanList(panes.detailBody).apply {
             tag = "inventory-batch-metadata"
+            setPaddingRelative(0, 0, productStyle.dp(12), 0)
+            clipToPadding = false
             // The ScrollView fills the viewport; its empty tail should still show the photo.
             protectPhotoSection(productStyle, photoContentEnd = { getChildAt(childCount - 1) })
         }

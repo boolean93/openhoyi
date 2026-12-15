@@ -47,6 +47,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     }
     internal fun clearReference() {
         referenceId = null
+        referenceAllowAnyCurve = false
         if (view != null) loadReference(null, referenceCurveId)
     }
     private var service: MobileService? = null
@@ -120,6 +121,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var stageTargets: TextView
     private var referenceId: String? = null
     private var referenceCurveId: String? = null
+    private var referenceAllowAnyCurve: Boolean = false
     private enum class StartButtonTone { READY, PREHEATING, COOLING, BLOCKED }
     private lateinit var start: Button
     private lateinit var protectedStart: Button
@@ -154,6 +156,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     override fun onCreateView(inflater: android.view.LayoutInflater, container: android.view.ViewGroup?, savedInstanceState: Bundle?): View {
         setPresetSlot(savedInstanceState?.getInt(PresetSlots.EXTRA_SLOT) ?: arguments?.getInt(PresetSlots.EXTRA_SLOT) ?: 7)
         referenceId = savedInstanceState?.getString("referenceShotId")
+        referenceAllowAnyCurve = savedInstanceState?.getBoolean("referenceAllowAnyCurve") ?: false
         feedbackUi = BrewFeedbackDialog(host, savedInstanceState)
         val root = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
@@ -1122,6 +1125,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     override fun onSaveInstanceState(outState: Bundle) {
         feedbackUi.save(outState)
         outState.putString("referenceShotId",referenceId)
+        outState.putBoolean("referenceAllowAnyCurve", referenceAllowAnyCurve)
         outState.putInt(PresetSlots.EXTRA_SLOT,presetSlot)
         super.onSaveInstanceState(outState)
     }
@@ -1607,7 +1611,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             loadReference(pendingRef, referenceCurve, allowAnyCurve = true)
         } else if (referenceCurveId != referenceCurve) {
             referenceCurveId = referenceCurve
-            loadReference(referenceId, referenceCurve)
+            loadReference(referenceId, referenceCurve, allowAnyCurve = referenceAllowAnyCurve)
         }
         stageTargets.show(plottedItem?.let { source ->
             val targets=CurveStageParameters.pressureTargets(source)
@@ -1966,6 +1970,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val timeline = record?.let { runCatching { ExtractionReference.align(app.samples.load(it.observation.id)) }.getOrNull() }
         val available = timeline?.points?.isNotEmpty() == true
         referenceId = if (available) id else null
+        referenceAllowAnyCurve = available && allowAnyCurve
         chart.reference = if (available) requireNotNull(timeline).points else emptyList()
         val source = if (available) {
             val rec = requireNotNull(record)
