@@ -138,6 +138,14 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         color = if (liveMode) this@ProductHistoryChartRenderer.style.livePlotFrame else this@ProductHistoryChartRenderer.style.palette.muted
         strokeWidth = dp(1f); strokeCap = Paint.Cap.BUTT
     }
+    private val inspectionLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(1.25f)
+        strokeCap = Paint.Cap.BUTT
+        color = (this@ProductHistoryChartRenderer.style.palette.ink and 0x00FFFFFF) or
+            (if (this@ProductHistoryChartRenderer.style.isDark) 0x8C000000.toInt() else 0x73000000)
+        pathEffect = DashPathEffect(floatArrayOf(dp(4f), dp(3f)), 0f)
+    }
     private val plotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = this@ProductHistoryChartRenderer.style.livePlotCanvas
@@ -853,7 +861,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 .put("endpointsPx", JSONArray(listOf(px(time),box.top,px(time),box.bottom))).put("dashIntervalsPx",JSONArray(listOf(dp(3f),dp(3f)))))
             axis.pathEffect = null
         }
-        inspectedTime?.let { time -> canvas.drawLine(px(time), box.top, px(time), box.bottom, axis)
+        inspectedTime?.let { time -> canvas.drawLine(px(time), box.top, px(time), box.bottom, inspectionLine)
             evidence.put(JSONObject().put("operation", "line").put("role", "inspection").put("endpointsPx", JSONArray(listOf(px(time),box.top,px(time),box.bottom)))) }
         // Live endpoint names and values remain in the persistent metric tiles.
         canvas.restore()

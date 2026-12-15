@@ -117,6 +117,7 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
         private var scrubbing = false
         private var verticalScroll = false
         private var handlingTouchClick = false
+        private var activePointerId = MotionEvent.INVALID_POINTER_ID
 
         init {
             tag = "comparison-plot"
@@ -185,6 +186,7 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
             val box = if (!drawnBounds.isEmpty) drawnBounds else bounds()
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    activePointerId = event.getPointerId(0)
                     downX = event.x
                     downY = event.y
                     scrubbing = false
@@ -192,17 +194,26 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
                     hitTooltipOnDown = inspectedTimeMs != null &&
                         !scrubOverlay.lastTooltipRect.isEmpty && scrubOverlay.lastTooltipRect.contains(event.x, event.y)
                     hitPlotOnDown = !box.isEmpty && box.contains(event.x, event.y)
-                    return hitTooltipOnDown || hitPlotOnDown || inspectedTimeMs != null
+                    val canHandle = hitTooltipOnDown || hitPlotOnDown || inspectedTimeMs != null
+                    if (canHandle && (hitPlotOnDown || hitTooltipOnDown)) {
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    return canHandle
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (verticalScroll) return false
-                    val dx = event.x - downX
-                    val dy = event.y - downY
+                    if (activePointerId == MotionEvent.INVALID_POINTER_ID) return true
+                    val pointerIndex = event.findPointerIndex(activePointerId)
+                    if (pointerIndex < 0) return false
+                    val x = event.getX(pointerIndex)
+                    val y = event.getY(pointerIndex)
+                    val dx = x - downX
+                    val dy = y - downY
                     if (!scrubbing && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                         if ((hitPlotOnDown || hitTooltipOnDown) && abs(dx) >= abs(dy) * 0.8f) {
                             scrubbing = true
                             parent?.requestDisallowInterceptTouchEvent(true)
-                            applyInspectTime(snapFromX(event.x))
+                            applyInspectTime(snapFromX(x))
                             return true
                         } else {
                             verticalScroll = true
@@ -211,16 +222,36 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
                         }
                     }
                     if (scrubbing) {
-                        applyInspectTime(snapFromX(event.x))
+                        applyInspectTime(snapFromX(x))
                         return true
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    val liftedId = event.getPointerId(event.actionIndex)
+                    if (liftedId == activePointerId) {
+                        activePointerId = MotionEvent.INVALID_POINTER_ID
+                        if (scrubbing) {
+                            scrubbing = false
+                            inspectedTimeMs?.let(::announceInspection)
+                        }
                     }
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
+                    if (activePointerId == MotionEvent.INVALID_POINTER_ID) {
+                        scrubbing = false
+                        verticalScroll = false
+                        return true
+                    }
+                    val pointerIndex = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
+                    val x = event.getX(pointerIndex)
+                    val y = event.getY(pointerIndex)
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
                     if (scrubbing) {
                         scrubbing = false
-                        applyInspectTime(snapFromX(event.x), announce = true)
+                        applyInspectTime(snapFromX(x), announce = true)
                         return true
                     }
                     if (verticalScroll) {
@@ -228,13 +259,13 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
                         return false
                     }
                     if (hitTooltipOnDown && !scrubOverlay.lastTooltipRect.isEmpty &&
-                        scrubOverlay.lastTooltipRect.contains(event.x, event.y)) {
+                        scrubOverlay.lastTooltipRect.contains(x, y)) {
                         applyInspectTime(null)
                         notifyTouchClick()
                         return true
                     }
-                    if (!box.isEmpty && box.contains(event.x, event.y)) {
-                        applyInspectTime(snapFromX(event.x), announce = true)
+                    if (!box.isEmpty && box.contains(x, y)) {
+                        applyInspectTime(snapFromX(x), announce = true)
                         notifyTouchClick()
                         return true
                     }
@@ -247,6 +278,7 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
                     scrubbing = false
                     verticalScroll = false
                     return false
