@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.URI
 import java.net.URL
 import java.util.Properties
 import javax.net.ssl.HttpsURLConnection
@@ -11,18 +12,24 @@ import javax.net.ssl.HttpsURLConnection
 internal enum class PagesQrAsset(
     val cacheKey: String,
     val relativePath: String,
+    val cnbFileName: String,
     val galleryFileName: String,
 ) {
     WECHAT_GROUP(
         cacheKey = "wechat-group",
         relativePath = "assets/community/wechat-group.png",
+        cnbFileName = "wechat-group.png",
         galleryFileName = "openhoyi-wechat-group.png",
     ),
     WECHAT_SPONSOR(
         cacheKey = "wechat-pay",
         relativePath = "assets/sponsor/wechat-pay.png",
+        cnbFileName = "wechat-pay.png",
         galleryFileName = "openhoyi-wechat-pay.png",
     );
+
+    fun cnbUrl(cacheBuster: Long? = null): String =
+        appendCacheBuster(PagesQrAssets.CNB_BASE + cnbFileName, cacheBuster)
 
     fun acceleratedUrl(cacheBuster: Long? = null): String =
         appendCacheBuster(PagesQrAssets.ACCELERATED_BASE + relativePath, cacheBuster)
@@ -35,6 +42,7 @@ internal enum class PagesQrAsset(
 }
 
 internal object PagesQrAssets {
+    const val CNB_BASE = "https://cnb.cool/openhoyi/openhoyi/-/releases/download/site-assets/"
     const val ACCELERATED_BASE = "https://openhoyi.ios.dog/boolean93.github.io/openhoyi/"
     const val GITHUB_PAGES_BASE = "https://boolean93.github.io/openhoyi/"
     const val SUPPORT_PAGE_URL = "https://boolean93.github.io/openhoyi/#support"
@@ -187,6 +195,7 @@ internal class PagesQrFetchCall(
         val cachedMeta = if (!forceRefresh && cachedBytes != null) store.readMeta(asset) else PagesQrCacheMeta()
         val cacheBuster = if (forceRefresh) nowMillis() else null
         val urls = listOf(
+            asset.cnbUrl(cacheBuster),
             asset.acceleratedUrl(cacheBuster),
             asset.githubPagesUrl(cacheBuster),
         )
@@ -210,70 +219,83 @@ internal class PagesQrFetchCall(
         cachedBytes: ByteArray?,
         cachedMeta: PagesQrCacheMeta,
     ): PagesQrFetchResult {
-        checkActive()
-        val connection = open(URL(url))
-        activeConnection = connection
-        try {
-            connection.instanceFollowRedirects = false
-            connection.useCaches = false
-            connection.connectTimeout = 4_000
-            connection.readTimeout = 6_000
-            connection.requestMethod = "GET"
-            connection.setRequestProperty("Accept", "image/png,image/webp,image/jpeg,*/*;q=0.8")
-            connection.setRequestProperty("Cache-Control", "no-cache")
-            if (!forceRefresh && cachedBytes != null) {
-                cachedMeta.etag?.let { connection.setRequestProperty("If-None-Match", it) }
-                cachedMeta.lastModified?.let { connection.setRequestProperty("If-Modified-Since", it) }
-            }
-            val code = connection.responseCode
+        val initialUri = URI(url)
+        var address = initialUri
+        var redirects = 0
+        while (true) {
             checkActive()
-            if (code == 304) {
-                if (cachedBytes != null) {
-                    return PagesQrFetchResult(
-                        status = PagesQrFetchStatus.NOT_MODIFIED,
-                        bytes = cachedBytes,
-                        sourceUrl = url,
-                    )
+            val connection = open(address.toURL())
+            activeConnection = connection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.useCaches = false
+                connection.connectTimeout = 4_000
+                connection.readTimeout = 6_000
+                connection.requestMethod = "GET"
+                connection.setRequestProperty("Accept", "image/png,image/webp,image/jpeg,*/*;q=0.8")
+                connection.setRequestProperty("Cache-Control", "no-cache")
+                if (!forceRefresh && cachedBytes != null) {
+                    cachedMeta.etag?.let { connection.setRequestProperty("If-None-Match", it) }
+                    cachedMeta.lastModified?.let { connection.setRequestProperty("If-Modified-Since", it) }
                 }
-                throw IOException("Received 304 without valid cached image")
-            }
-            if (code != 200) {
-                throw IOException("Unexpected QR HTTP status $code")
-            }
-            if (connection.contentLengthLong > PagesQrAssets.MAX_IMAGE_BYTES) {
-                throw IOException("QR image exceeds max size")
-            }
-            val bytes = connection.inputStream.use { input ->
-                val output = ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                while (true) {
-                    checkActive()
-                    val count = input.read(buffer)
-                    if (count == -1) break
-                    if (output.size() + count > PagesQrAssets.MAX_IMAGE_BYTES) {
-                        throw IOException("QR image stream exceeds max size")
+                val code = connection.responseCode
+                checkActive()
+                if (initialUri.host == "cnb.cool" && code in setOf(301, 302, 303, 307, 308)) {
+                    if (++redirects > 1) throw IOException("Too many QR redirects")
+                    val location = connection.getHeaderField("Location") ?: throw IOException("Missing QR redirect")
+                    val resolved = address.resolve(location)
+                    if (!cnbAssetRedirectAllowed(resolved)) throw IOException("QR redirect rejected")
+                    address = resolved
+                    continue
+                }
+                if (code == 304) {
+                    if (cachedBytes != null) {
+                        return PagesQrFetchResult(
+                            status = PagesQrFetchStatus.NOT_MODIFIED,
+                            bytes = cachedBytes,
+                            sourceUrl = url,
+                        )
                     }
-                    output.write(buffer, 0, count)
+                    throw IOException("Received 304 without valid cached image")
                 }
-                output.toByteArray()
+                if (code != 200) {
+                    throw IOException("Unexpected QR HTTP status $code")
+                }
+                if (connection.contentLengthLong > PagesQrAssets.MAX_IMAGE_BYTES) {
+                    throw IOException("QR image exceeds max size")
+                }
+                val bytes = connection.inputStream.use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        checkActive()
+                        val count = input.read(buffer)
+                        if (count == -1) break
+                        if (output.size() + count > PagesQrAssets.MAX_IMAGE_BYTES) {
+                            throw IOException("QR image stream exceeds max size")
+                        }
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                }
+                checkActive()
+                if (!PagesQrAssets.isSupportedImageBytes(bytes)) {
+                    throw IOException("QR response is not a supported image")
+                }
+                val meta = PagesQrCacheMeta(
+                    etag = connection.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() },
+                    lastModified = connection.getHeaderField("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() },
+                )
+                store.writeCache(asset, bytes, meta)
+                return PagesQrFetchResult(
+                    status = PagesQrFetchStatus.UPDATED,
+                    bytes = bytes,
+                    sourceUrl = url,
+                )
+            } finally {
+                activeConnection = null
+                runCatching { connection.disconnect() }
             }
-            checkActive()
-            if (!PagesQrAssets.isSupportedImageBytes(bytes)) {
-                throw IOException("QR response is not a supported image")
-            }
-            val meta = PagesQrCacheMeta(
-                etag = connection.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() },
-                lastModified = connection.getHeaderField("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() },
-            )
-            store.writeCache(asset, bytes, meta)
-            return PagesQrFetchResult(
-                status = PagesQrFetchStatus.UPDATED,
-                bytes = bytes,
-                sourceUrl = url,
-            )
-        } finally {
-            activeConnection = null
-            runCatching { connection.disconnect() }
         }
     }
 }

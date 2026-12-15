@@ -7,6 +7,7 @@ on:
       - 'scripts/test_product_pages.py'
       - 'scripts/*release_update_index*'
       - 'scripts/*r2_sync*'
+      - 'scripts/*cnb_sync*'
       - 'scripts/curve_import_prompt.py'
       - 'scripts/test_curve_import_prompt.py'
       - 'docs/curve-import/**'
@@ -19,6 +20,7 @@ on:
       - 'scripts/test_product_pages.py'
       - 'scripts/*release_update_index*'
       - 'scripts/*r2_sync*'
+      - 'scripts/*cnb_sync*'
       - 'scripts/curve_import_prompt.py'
       - 'scripts/test_curve_import_prompt.py'
       - 'docs/curve-import/**'
@@ -54,6 +56,7 @@ jobs:
           python3 -m unittest discover -s scripts -p test_product_pages.py -v
           python3 -m unittest discover -s scripts -p test_release_update_index.py -v
           python3 -m unittest discover -s scripts -p test_r2_sync.py -v
+          python3 -m unittest discover -s scripts -p test_cnb_sync.py -v
           python3 -m unittest discover -s scripts -p test_curve_import_prompt.py -v
 
   deploy:
@@ -96,6 +99,7 @@ jobs:
           python3 -m unittest discover -s scripts -p test_product_pages.py -v
           python3 -m unittest discover -s scripts -p test_release_update_index.py -v
           python3 -m unittest discover -s scripts -p test_r2_sync.py -v
+          python3 -m unittest discover -s scripts -p test_cnb_sync.py -v
           python3 -m unittest discover -s scripts -p test_curve_import_prompt.py -v
           python3 scripts/release_update_index.py generate
       - if: steps.gate.outputs.needed == 'true'
@@ -124,6 +128,12 @@ jobs:
       - name: Confirm public index bytes (including CDN propagation)
         if: steps.gate.outputs.needed == 'true'
         run: python3 scripts/release_update_index.py verify-public
+      - name: Sync verified release APK to CNB China mirror
+        if: steps.gate.outputs.needed == 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          CNB_REPO: ${{ secrets.CNB_REPO }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: python3 scripts/cnb_sync.py --skip-if-unconfigured --warn-on-error
       - name: Sync verified release assets to Cloudflare R2
         if: steps.gate.outputs.needed == 'true' || github.event_name == 'workflow_dispatch'
         env:

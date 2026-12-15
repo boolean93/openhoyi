@@ -66,6 +66,33 @@ class ReleaseApkTransferTest {
             } finally { output.parentFile!!.deleteRecursively() }
         }
     }
+    @Test fun cnbToExactAssetHostIsAllowedButUntrustedRedirectsNeverConnect() {
+        val cnbUrl = "https://cnb.cool/openhoyi/openhoyi/-/releases/download/dev-94/update.apk"
+        val assetUrl = "https://asset.cnb.cool/assets/t/1v185cOV9EVvcIF7c83YA2zL4uC"
+        val opened = mutableListOf<String>(); val part = file()
+        try {
+            ReleaseApkTransfer({ u -> opened += u.toString(); if (u.toString() == cnbUrl)
+                Connection(cnbUrl, byteArrayOf(), 302, mapOf("Location" to assetUrl)) else Connection(assetUrl, byteArrayOf(1)) })
+                .downloadFrom(target(1), cnbUrl, part) { }
+            assertEquals(listOf(cnbUrl, assetUrl), opened)
+        } finally { part.parentFile!!.deleteRecursively() }
+        for (bad in listOf("http://asset.cnb.cool/assets/t/abc",
+            "https://asset.cnb.cool.evil.example/assets/t/abc",
+            "https://asset.cnb.cool/other/abc",
+            "https://asset.cnb.cool/assets/../secret",
+            "https://asset.cnb.cool:444/assets/t/abc",
+            "https://user@asset.cnb.cool/assets/t/abc",
+            "https://asset.cnb.cool/assets/t/abc#frag",
+            "https://cnb.cool/other/repo/-/releases/download/dev-94/update.apk",
+            "https://evil.example/assets/t/abc")) {
+            var opens = 0; val output = file()
+            try {
+                reject { ReleaseApkTransfer({ opens++; Connection(cnbUrl, byteArrayOf(), 302, mapOf("Location" to bad)) })
+                    .downloadFrom(target(1), cnbUrl, output) { } }
+                assertEquals(1, opens); assertFalse(output.exists())
+            } finally { output.parentFile!!.deleteRecursively() }
+        }
+    }
     @Test fun declaredShortOverflowEncodedAndRedirectLoopsFailAndOwnPartIsRemoved() {
         for (connection in listOf(Connection(url, byteArrayOf(1), length = 3),
             Connection(url, byteArrayOf(1)), Connection(url, byteArrayOf(1,2,3)),
