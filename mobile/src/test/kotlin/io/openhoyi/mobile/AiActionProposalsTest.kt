@@ -203,7 +203,8 @@ class AiActionProposalsTest {
             AiActionCard.SequenceProposal("replace", null, original, edited),
             store,
             store.revision,
-        ) { true }
+            originCurrent = { true },
+        )
         val token = AiActionEditorDrafts.putSequence(seqDraft)
         assertTrue(AiActionEditorDrafts.getSequence(token)!!.available())
         // Mutating the store invalidates the staged draft.
@@ -254,5 +255,179 @@ class AiActionProposalsTest {
         )
         assertEquals("All set.", session.reply(emptyList(), "Check beans and stage entry"))
         assertEquals(listOf("beans:gesha:true", "machine_context", "propose_bean"), dispatched)
+    }
+
+    @Test fun reviewProposalTreatsBlankStringsAsOmittedToPreserveNotes() {
+        val shot = BrewJournal.Entry(
+            BrewJournal.Observation("shot-7", "factory-v3-001", 1_700_000_000_000L, 1_700_000_030_000L, 30_000L, "ENDED", null, 3600, 30),
+            BrewJournal.Notes(beanId = "bean-1", beanName = "Guji", doseMg = 18_000L, grind = "C40 16", taste = "Sweet peach", nextAdjustment = "Keep"),
+        )
+        val coordinator = AiActionProposalCoordinator(findShot = { id -> shot.takeIf { it.observation.id == id } })
+
+        // Passing only blank strings makes no change -> rejected instead of wiping notes.
+        val onlyBlanks = JSONObject().put("shotId", "shot-7").put("grind", "").put("taste", "   ").toString()
+        assertEquals(AiCurveProposalStatus.INVALID_ARGUMENTS, coordinator.proposeReview(onlyBlanks, epoch))
+
+        // Blank fields alongside a real change preserve the original notes.
+        val partialWithBlanks = JSONObject()
+            .put("shotId", "shot-7")
+            .put("grind", "")
+            .put("taste", "   ")
+            .put("nextAdjustment", "Grind 1 click finer")
+            .toString()
+        assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeReview(partialWithBlanks, epoch))
+        val proposal = requireNotNull(coordinator.snapshot(epoch).single().reviewProposal())
+        assertEquals("C40 16", proposal.after.grind)
+        assertEquals("Sweet peach", proposal.after.taste)
+        assertEquals("Grind 1 click finer", proposal.after.nextAdjustment)
+    }
+
+    @Test fun saveTimeDraftGuardsBlockStaleEditsAndDuplicateCommits() {
+        // 1. SequenceDraft saveFromEditor blocks concurrent drift & replay.
+        var seqRaw: String? = null
+        val store = CurveSequenceStore(object : CurveSequenceStore.Storage {
+            override fun read(): String? = seqRaw
+            override fun write(value: String) { seqRaw = value }
+        })
+        val seqId = CurveSequenceDocument.newId()
+        val v1 = CurveSequenceDocument.decode(autoPourSequenceJson("V1").put("id", seqId).toString())
+        val v2 = CurveSequenceDocument.decode(autoPourSequenceJson("V2").put("id", seqId).toString())
+        store.save(v1)
+        var seqCommitted = 0
+        val seqDraft = AiActionEditorDrafts.SequenceDraft(
+            AiActionCard.SequenceProposal("replace", null, v1, v2),
+            store,
+            store.revision,
+            originCurrent = { true },
+            onCommitted = { seqCommitted++ },
+        )
+        assertNotNull(seqDraft.saveFromEditor(v2, store))
+        assertEquals(1, seqCommitted)
+        assertFalse(seqDraft.available())
+        assertNull(seqDraft.saveFromEditor(v2, store)) // Replay blocked.
+
+        // Concurrent external edit before Save -> saveFromEditor returns null without overwriting.
+        val v3 = CurveSequenceDocument.decode(autoPourSequenceJson("V3").put("id", seqId).toString())
+        val external = CurveSequenceDocument.decode(autoPourSequenceJson("External").put("id", seqId).toString())
+        val staleSeqDraft = AiActionEditorDrafts.SequenceDraft(
+            AiActionCard.SequenceProposal("replace", null, v2, v3),
+            store,
+            store.revision,
+            originCurrent = { true },
+        )
+        store.save(external, v2)
+        assertNull(staleSeqDraft.saveFromEditor(v3, store))
+        assertEquals("External", store.find(seqId)?.name)
+
+        // 2. ReviewDraft saveFromEditor blocks concurrent note drift & replay.
+        var journalRaw: String? = null
+        val journal = BrewJournal(object : BrewJournal.Storage {
+            override fun read(): String? = journalRaw
+            override fun write(value: String) { journalRaw = value }
+        })
+        val obs = BrewJournal.Observation("shot-1", "factory-v3-001", 1000L, 2000L, 1000L, "ENDED", null, 3600, 28)
+        journal.observe(obs)
+        val initialNotes = journal.find("shot-1")!!.notes
+        val proposedNotes = initialNotes.copy(taste = "Sweet")
+        var reviewCommitted = 0
+        val reviewDraft = AiActionEditorDrafts.ReviewDraft(
+            AiActionCard.BrewReviewProposal("shot-1", "factory-v3-001", 1000L, initialNotes, proposedNotes),
+            journal,
+            originCurrent = { true },
+            onCommitted = { reviewCommitted++ },
+        )
+        // Simulate external manual note edit before Save.
+        journal.edit("shot-1", initialNotes.copy(taste = "Manual edit"))
+        assertFalse(reviewDraft.saveFromEditor(proposedNotes, journal))
+        assertEquals(0, reviewCommitted)
+        assertEquals("Manual edit", journal.find("shot-1")!!.notes.taste)
+
+        // Fresh draft commits once and blocks replay.
+        val freshBefore = journal.find("shot-1")!!.notes
+        val freshAfter = freshBefore.copy(nextAdjustment = "Finer")
+        val freshReviewDraft = AiActionEditorDrafts.ReviewDraft(
+            AiActionCard.BrewReviewProposal("shot-1", "factory-v3-001", 1000L, freshBefore, freshAfter),
+            journal,
+            originCurrent = { true },
+            onCommitted = { reviewCommitted++ },
+        )
+        assertTrue(freshReviewDraft.saveFromEditor(freshAfter, journal))
+        assertEquals(1, reviewCommitted)
+        assertFalse(freshReviewDraft.saveFromEditor(freshAfter, journal))
+
+        // 3. BeanDraft enforces flavor baseline and single-use commit.
+        var currentFlavor = "Jasmine"
+        var beanCommitted = 0
+        val beanDraft = AiActionEditorDrafts.BeanDraft(
+            AiActionCard.BeanProposal("add_batch_to_bean", "bean-1", "Guji", 250_000L, "Jasmine · Peach", null, null, null, previousFlavor = "Jasmine"),
+            beanExists = { it == "bean-1" },
+            originCurrent = { true },
+            currentFlavor = { currentFlavor },
+            onCommitted = { beanCommitted++ },
+        )
+        assertTrue(beanDraft.available())
+        currentFlavor = "User manual flavor"
+        assertFalse(beanDraft.available())
+        assertFalse(beanDraft.commit { })
+        assertEquals(0, beanCommitted)
+
+        currentFlavor = "Jasmine"
+        var writes = 0
+        assertTrue(beanDraft.commit { writes++ })
+        assertEquals(1, writes)
+        assertEquals(1, beanCommitted)
+        assertFalse(beanDraft.commit { writes++ })
+        assertEquals(1, writes)
+    }
+
+    @Test fun largeMultiStepCustomGroupReplaceFitsWithinActionCardBudget() {
+        fun stepJson(index: Int): JSONObject {
+            val curve = CustomCurveDocument(
+                id = "draft-${UUID.randomUUID()}",
+                name = "Step $index Pour",
+                temperatureC = 92,
+                targetHundredthsGram = 0,
+                controlMode = CustomCurveDocument.ControlMode.FLOW,
+                stages = listOf(CustomCurveDocument.Stage(30, 300), CustomCurveDocument.Stage(25, 250)),
+                totalWaterLimitMl = 55,
+                configuration = CustomCurveDocument.Configuration(
+                    pressureLogic = false,
+                    variableFlowLogic = true,
+                    firstSegmentFlowMode = true,
+                    preinfusionSeconds = 0,
+                    firstDurationSeconds = 5,
+                    compensationHundredthsGram = 0,
+                    inactiveStages = listOf(CustomCurveDocument.Stage(0, 0), CustomCurveDocument.Stage(0, 0)),
+                ),
+            )
+            return JSONObject()
+                .put("sourceCurveId", JSONObject.NULL)
+                .put("stepName", "Step $index Pour")
+                .put("curve", JSONObject(curve.encode()))
+                .put("repeatCount", 1)
+                .put("restAfterSeconds", 20)
+        }
+        val steps = org.json.JSONArray((1..10).map { stepJson(it) })
+        val seqObj = JSONObject()
+            .put("schema", 1)
+            .put("kind", CurveSequenceDocument.KIND)
+            .put("name", "Ten Step Custom Group")
+            .put("targetHundredthsGram", 0)
+            .put("mode", "custom-group")
+            .put("brewNote", "Multi-stage low pressure experiment")
+            .put("customGroup", JSONObject().put("groupRepeatCount", 1).put("steps", steps))
+        val seqId = CurveSequenceDocument.newId()
+        val beforeDoc = CurveSequenceDocument.decode(JSONObject(seqObj.toString()).put("id", seqId).toString())
+        val coordinator = AiActionProposalCoordinator(findUserSequence = { id -> beforeDoc.takeIf { it.id == id } })
+        val replaceArgs = JSONObject()
+            .put("operation", "replace")
+            .put("targetId", seqId)
+            .put("sequence", JSONObject(seqObj.toString()).put("name", "Ten Step Custom Group V2"))
+            .toString()
+        assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeSequence(replaceArgs, epoch))
+        val card = coordinator.snapshot(epoch).single()
+        val roundTripped = AiActionCard.decode(card.encode())
+        assertEquals(card, roundTripped)
+        assertEquals(10, roundTripped.sequenceProposal()!!.after.customGroup!!.steps.size)
     }
 }

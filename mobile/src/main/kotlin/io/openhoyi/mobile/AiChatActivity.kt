@@ -80,7 +80,8 @@ internal class AiChatViewState : ViewModel() {
     var failureAttemptId: String? = null
     var failureNotice = 0
     var notice = 0
-    fun clearCurrent() { ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId); lines.clear(); submission.clear(); unfinished = null; otherDraft = null; selectionStart = 0; selectionEnd = 0; notice = 0; diagnostic = null; failureAttemptId = null; failureNotice = 0 }
+    val committedActionFingerprints = mutableSetOf<String>()
+    fun clearCurrent() { ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId); lines.clear(); committedActionFingerprints.clear(); submission.clear(); unfinished = null; otherDraft = null; selectionStart = 0; selectionEnd = 0; notice = 0; diagnostic = null; failureAttemptId = null; failureNotice = 0 }
     fun clear() { clearCurrent(); inactive.clear(); protocol = AiProtocolHistory.empty() }
     override fun onCleared() = clear()
 }
@@ -92,6 +93,7 @@ class AiChatActivity : ThemedActivity() {
         internal const val SETTINGS_REASONING = "reasoning"
         internal const val SETTINGS_USAGE = "usage"
         private const val COMPLETION_REVIEW_TICKET = "openhoyi.completion-review-ticket"
+        private const val REQUEST_SEQUENCE_EDITOR = 8418
 
         internal fun completionReviewIntent(context: Context, ticket: String): Intent =
             Intent(context, AiChatActivity::class.java)
@@ -185,6 +187,7 @@ class AiChatActivity : ThemedActivity() {
             onReviewCurve = ::reviewCurveCard, curveReviewable = ::curveCardReviewable,
             onViewCurve = ::viewCurveInLibrary, curveLibraryAvailable = ::curveLibraryAvailable,
             onReviewAction = ::reviewActionCard, actionReviewable = ::actionCardReviewable,
+            actionCommitted = { card -> card.fingerprint in memory.committedActionFingerprints },
             resolveActionCurveName = { id -> (application as MobileApplication).historicalCurveName(id) ?: id },
             onSwapDraft = ::swapDraft, pageBackgrounds = (application as MobileApplication).pageBackgrounds)
         transcript = presentation.transcript
@@ -251,6 +254,7 @@ class AiChatActivity : ThemedActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
+        if (::presentation.isInitialized && !busy) render()
         val ticket = memory.completionReviewTicket ?: return
         if (!completionReviewAccess.hasConfiguredKey()) {
             abandonCompletionReview()
@@ -657,6 +661,23 @@ class AiChatActivity : ThemedActivity() {
             }
             return
         }
+        if (requestCode == REQUEST_SEQUENCE_EDITOR) {
+            if (::presentation.isInitialized && !busy) render()
+            if (resultCode == RESULT_OK && data?.getBooleanExtra(CurveSequenceEditorActivity.USE_AFTER_SAVE, false) == true) {
+                val savedId = data.getStringExtra(CurveEditorActivity.SAVED_CURVE_ID)
+                val app = application as MobileApplication
+                if (savedId != null && CurveSequenceDocument.isSequenceId(savedId) && app.curves.find(savedId)?.sequenceDocument != null) {
+                    rememberInput()
+                    if (persistSession() && getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", savedId).commit()) {
+                        cancelCurveProposal()
+                        startActivity(Intent(this, MainActivity::class.java)
+                            .putExtra(MainActivity.EXTRA_OPEN_EXTRACTION, true)
+                            .putExtra(PresetSlots.EXTRA_SLOT, 7))
+                    }
+                }
+            }
+            return
+        }
         if (requestCode != 8417 || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         val epoch = pickerEpoch ?: return
@@ -833,7 +854,11 @@ class AiChatActivity : ThemedActivity() {
                     curveCoordinator ?: AiCurveWriteCoordinator(store, resolveFactory = { id -> app.curves.find(id) }) { id -> app.curveDeletionGuards.values.none { it(id) } }.also { curveCoordinator = it }
                 }
                 val actionProposals = AiActionProposalCoordinator(
-                    findBean = { id -> app.beanInventoryResult.getOrNull()?.batches()?.firstOrNull { it.batch.bean.id == id }?.batch?.bean },
+                    findBean = { id ->
+                        app.beanInventoryResult.getOrNull()?.batches()?.firstOrNull { it.batch.bean.id == id }?.batch?.bean?.let { b ->
+                            io.openhoyi.bean.Bean(b.id, app.beanDisplayNameFor(b.id, b.name))
+                        }
+                    },
                     beanFlavor = { id -> app.beanFlavorFor(id) },
                     findUserSequence = { id -> app.curveSequencesResult.getOrNull()?.find(id) },
                     findPresetSequence = { id -> app.curves.find(id)?.sequenceDocument?.takeIf { it.isPreset } },
@@ -1092,6 +1117,7 @@ class AiChatActivity : ThemedActivity() {
         }
     }
     private fun actionCardReviewable(card: AiActionCard): Boolean = !busy && !attachmentBusy &&
+        card.fingerprint !in memory.committedActionFingerprints &&
         memory.lines.any { line -> !line.user && !line.text.endsWith(AiContextPolicy.INCOMPLETE) && line.actionCards.any { it === card } }
     private fun reviewActionCard(card: AiActionCard) {
         if (!actionCardReviewable(card)) return
@@ -1117,6 +1143,8 @@ class AiChatActivity : ThemedActivity() {
                         proposal = proposal,
                         beanExists = { id -> inventory.batches().any { it.batch.bean.id == id } },
                         originCurrent = ::originCurrent,
+                        currentFlavor = { id -> app.beanFlavorFor(id) },
+                        onCommitted = { origin.committedActionFingerprints += card.fingerprint },
                     )
                     token = AiActionEditorDrafts.putBean(draft)
                     cancelCurveProposal()
@@ -1132,14 +1160,23 @@ class AiChatActivity : ThemedActivity() {
                     val beanId = requireNotNull(proposal.beanId)
                     val inventory = app.beanInventoryResult.getOrThrow()
                     val bean = requireNotNull(inventory.batches().firstOrNull { it.batch.bean.id == beanId }?.batch?.bean)
-                    if (!originCurrent()) { showExpired(); return }
+                    fun baselineMatches(): Boolean = originCurrent() &&
+                        card.fingerprint !in origin.committedActionFingerprints &&
+                        inventory.batches().any { it.batch.bean.id == beanId } &&
+                        app.beanFlavorFor(beanId).orEmpty() == proposal.previousFlavor.orEmpty()
+                    if (!baselineMatches()) { showExpired(); return }
                     flavorDialog?.dismiss()
                     flavorDialog = showBeanFlavorEditorDialog(
                         beanId = bean.id,
-                        beanName = bean.name,
+                        beanName = app.beanDisplayNameFor(bean.id, bean.name),
                         initialDraft = proposal.flavorNotes,
                         onDismiss = { flavorDialog = null },
-                        onSaved = { render() },
+                        validateBeforeSave = ::baselineMatches,
+                        validationErrorRes = R.string.ai_action_draft_expired,
+                        onSaved = {
+                            origin.committedActionFingerprints += card.fingerprint
+                            render()
+                        },
                     )
                 } catch (_: Exception) {
                     showExpired()
@@ -1155,10 +1192,14 @@ class AiChatActivity : ThemedActivity() {
                         store = store,
                         expectedRevision = store.revision,
                         originCurrent = ::originCurrent,
+                        onCommitted = { origin.committedActionFingerprints += card.fingerprint },
                     )
                     token = AiActionEditorDrafts.putSequence(draft)
                     cancelCurveProposal()
-                    startActivity(Intent(this, CurveSequenceEditorActivity::class.java).putExtra(CurveSequenceEditorActivity.AI_DRAFT, token))
+                    startActivityForResult(
+                        Intent(this, CurveSequenceEditorActivity::class.java).putExtra(CurveSequenceEditorActivity.AI_DRAFT, token),
+                        REQUEST_SEQUENCE_EDITOR,
+                    )
                 } catch (_: Exception) {
                     AiActionEditorDrafts.removeSequence(token)
                     showExpired()
@@ -1173,6 +1214,7 @@ class AiChatActivity : ThemedActivity() {
                         proposal = proposal,
                         journal = journal,
                         originCurrent = ::originCurrent,
+                        onCommitted = { origin.committedActionFingerprints += card.fingerprint },
                     )
                     token = AiActionEditorDrafts.putReview(draft)
                     cancelCurveProposal()

@@ -24,6 +24,7 @@ class BeanEntryActivity : ThemedActivity() {
     private var batchId = UUID.randomUUID().toString()
     private var newBeanId = UUID.randomUUID().toString()
     private var dateDialog: DatePickerDialog? = null
+    private var expiredDialog: android.app.AlertDialog? = null
     private var saved = false
     private var section = 0
     private var selectedBeanId: String? = null
@@ -61,8 +62,7 @@ class BeanEntryActivity : ThemedActivity() {
         } else null
         if (savedInstanceState == null && aiDraftToken != null && aiProposal == null) {
             AiActionEditorDrafts.removeBean(aiDraftToken)
-            android.widget.Toast.makeText(this, R.string.ai_action_draft_expired, android.widget.Toast.LENGTH_LONG).show()
-            finish()
+            showExpiredDraftDialog(finishOnDismiss = true)
             return
         }
         aiPrefilled = savedInstanceState?.getBoolean("aiPrefilled") ?: (aiProposal != null)
@@ -80,8 +80,15 @@ class BeanEntryActivity : ThemedActivity() {
             }
         }
         if (aiPrefilled) {
-            style.visual.add(body, style.visual.text(getString(R.string.ai_prefill_notice),
-                TaskProductVisualStyle.auxiliary, "product/form/bean-entry/ai-prefill", true))
+            val expiredAfterRestore = aiDraftToken != null && AiActionEditorDrafts.getBean(aiDraftToken)?.available() != true
+            style.visual.add(body, style.visual.text(
+                getString(if (expiredAfterRestore) R.string.ai_action_draft_expired else R.string.ai_prefill_notice),
+                TaskProductVisualStyle.auxiliary,
+                "product/form/bean-entry/ai-prefill",
+                secondary = !expiredAfterRestore,
+            ).apply {
+                if (expiredAfterRestore) setTextColor(getColor(R.color.mobile_danger))
+            })
         }
         section = savedInstanceState?.getInt("section") ?: 0
         val sections = TaskFormSections(this, body, listOf(getString(R.string.task_form_bean_identity), getString(R.string.task_form_stock), getString(R.string.task_form_dates)), section, style) { section = it }
@@ -292,7 +299,30 @@ class BeanEntryActivity : ThemedActivity() {
                 sections.jumpTo(0); error.setText(R.string.beans_flavor_save_failed); return@setOnClickListener
             }
             save.isEnabled = false
-            val batchResult = runCatching { inventory.addBatch(eventId, BeanBatch(batchId, bean, mg, dates[0], dates[1], dates[2])) }
+            val batchResult = if (aiDraftToken != null) {
+                val draft = AiActionEditorDrafts.getBean(aiDraftToken)
+                if (draft == null || !draft.available()) {
+                    error.setText(R.string.ai_action_draft_expired)
+                    save.isEnabled = false
+                    showExpiredDraftDialog(finishOnDismiss = false)
+                    return@setOnClickListener
+                }
+                var committed = false
+                val res = runCatching {
+                    committed = draft.commit {
+                        inventory.addBatch(eventId, BeanBatch(batchId, bean, mg, dates[0], dates[1], dates[2]))
+                    }
+                }
+                if (res.isSuccess && !committed) {
+                    error.setText(R.string.ai_action_draft_expired)
+                    save.isEnabled = false
+                    showExpiredDraftDialog(finishOnDismiss = false)
+                    return@setOnClickListener
+                }
+                res
+            } else {
+                runCatching { inventory.addBatch(eventId, BeanBatch(batchId, bean, mg, dates[0], dates[1], dates[2])) }
+            }
             if (batchResult.isFailure) {
                 error.setText(R.string.beans_save_failed)
                 save.isEnabled = true
@@ -311,8 +341,22 @@ class BeanEntryActivity : ThemedActivity() {
             finish()
         }
     }
+    private fun showExpiredDraftDialog(finishOnDismiss: Boolean) {
+        expiredDialog?.dismiss()
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setMessage(R.string.ai_action_draft_expired)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        dialog.setOnDismissListener {
+            if (expiredDialog === dialog) expiredDialog = null
+            if (finishOnDismiss && !isFinishing && !isChangingConfigurations) finish()
+        }
+        expiredDialog = AppDialog.show(dialog)
+    }
     override fun onDestroy() {
         if (isFinishing) AiActionEditorDrafts.removeBean(aiDraftToken)
+        expiredDialog?.dismiss()
+        expiredDialog = null
         dateDialog?.dismiss()
         dateDialog = null
         super.onDestroy()

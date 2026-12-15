@@ -297,4 +297,93 @@ class AiReadOnlyDataTest {
         assertEquals("2", byQuery.getJSONArray("items").getJSONObject(0).getString("shotId"))
     }
 
+    @Test fun beansQueryReflectsMetadataV2DisplayNameOpenedOverrideArchivedAndDefaults() {
+        val b1 = io.openhoyi.bean.Bean("bean-1", "Original Name")
+        val batches = listOf(
+            io.openhoyi.bean.BatchBalance(
+                io.openhoyi.bean.BeanBatch("batch-archived", b1, 250_000L, roastedOn = java.time.LocalDate.of(2026, 11, 1)),
+                50_000L,
+            ),
+            io.openhoyi.bean.BatchBalance(
+                io.openhoyi.bean.BeanBatch("batch-active", b1, 250_000L, roastedOn = java.time.LocalDate.of(2026, 11, 5)),
+                180_000L,
+            ),
+        )
+        val meta = mapOf(
+            "bean-1" to BeanMetadataStore.Metadata(
+                flavorNotes = "Peach · Jasmine",
+                displayName = "Renamed Gesha",
+                defaultCurveId = "factory-v3-002",
+                defaultDoseMg = 18_500L,
+                lastGrind = "C40 16",
+            ),
+        )
+        val batchMeta = mapOf(
+            "batch-archived" to BeanMetadataStore.BatchMetadata(archived = true),
+            "batch-active" to BeanMetadataStore.BatchMetadata(openedOn = "2026-11-12", archived = false),
+        )
+        val prep = BeanPreparation.Dose("ev-1", "batch-active", "bean-1", "Original Name", 18_500L, attempted = true, confirmed = true)
+
+        val active = AiReadOnlyQuery.beans(
+            batches, meta, prep, query = "Renamed", includeEmpty = false, offset = 0, limit = 10,
+            batchMetadata = batchMeta, metadataAvailable = true, preparationAvailable = true,
+        )
+        assertEquals(1, active.getInt("total"))
+        assertTrue(active.getBoolean("metadataAvailable"))
+        assertTrue(active.getBoolean("preparationAvailable"))
+        val item = active.getJSONArray("items").getJSONObject(0)
+        assertEquals("batch-active", item.getString("batchId"))
+        assertEquals("Renamed Gesha", item.getString("beanName"))
+        assertEquals("2026-11-12", item.getString("openedOn"))
+        assertFalse(item.getBoolean("archived"))
+        assertEquals("factory-v3-002", item.getString("defaultCurveId"))
+        assertEquals(18.5, item.getDouble("defaultDoseGrams"), 0.001)
+        assertEquals("C40 16", item.getString("lastGrind"))
+        assertEquals("Renamed Gesha", active.getJSONObject("currentPreparation").getString("beanName"))
+
+        val withArchived = AiReadOnlyQuery.beans(
+            batches, meta, null, query = "Original", includeEmpty = true, offset = 0, limit = 10,
+            batchMetadata = batchMeta, metadataAvailable = false, preparationAvailable = false,
+        )
+        assertEquals(2, withArchived.getInt("total"))
+        assertFalse(withArchived.getBoolean("metadataAvailable"))
+        assertFalse(withArchived.getBoolean("preparationAvailable"))
+        assertTrue(withArchived.getJSONArray("items").getJSONObject(1).getBoolean("archived"))
+    }
+
+    @Test fun historyEntriesResolveRenamedBeanDisplayNameAndMatchBothNames() {
+        val entry = BrewJournal.Entry(
+            shot(1, "curve-A"),
+            BrewJournal.Notes(beanId = "bean-1", beanName = "Old Name", doseMg = 18_000L),
+        )
+        val overrides = mapOf("bean-1" to "New Display Name")
+        val byNewName = AiReadOnlyQuery.historyEntries(listOf(entry), null, null, "Display", 0, 10, overrides)
+        assertEquals(1, byNewName.getInt("total"))
+        assertEquals("New Display Name", byNewName.getJSONArray("items").getJSONObject(0).getString("beanName"))
+        val byOldName = AiReadOnlyQuery.historyEntries(listOf(entry), null, null, "Old", 0, 10, overrides)
+        assertEquals(1, byOldName.getInt("total"))
+    }
+
+    @Test fun liveTelemetryAlarmBitsRespect1500msWindowAndMachineContextReportsServiceBound() {
+        assertEquals(0x04, LiveTelemetry.alarmBits(0x04, io.openhoyi.session.DeviceState.READY, 10_000L, 11_500L))
+        assertNull(LiveTelemetry.alarmBits(0x04, io.openhoyi.session.DeviceState.READY, 10_000L, 11_501L))
+        assertNull(LiveTelemetry.alarmBits(0x04, io.openhoyi.session.DeviceState.DISCONNECTED, 10_000L, 10_100L))
+
+        val unbound = AiReadOnlyQuery.machineContext(
+            connectionState = "UNKNOWN",
+            settings = null,
+            settingsAgeMs = null,
+            weeklySleep = null,
+            sleepUnconfigured = false,
+            alarmBits = null,
+            presetSlots = emptyList(),
+            serviceBound = false,
+        )
+        assertFalse(unbound.getBoolean("serviceBound"))
+        assertEquals("UNKNOWN", unbound.getString("connectionState"))
+
+        val degradedSeq = AiReadOnlyQuery.sequences(emptyList(), "", null, 0, 10, localSequencesAvailable = false)
+        assertFalse(degradedSeq.getBoolean("localSequencesAvailable"))
+    }
+
 }

@@ -11,6 +11,9 @@ import io.openhoyi.protocol.WeeklySleepSchedule
 import io.openhoyi.session.DeviceState
 import io.openhoyi.session.SettingsFreshness
 import io.openhoyi.session.SleepScheduleFreshness
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -32,6 +35,8 @@ internal interface AiReadOnlyData {
     fun sequences(query: String = "", mode: String? = null, offset: Int = 0, limit: Int = 10): String = "{\"status\":\"unavailable\"}"
     fun sequenceDocument(id: String): String = "{\"status\":\"unavailable\"}"
     fun machineContext(): String = "{\"status\":\"unavailable\"}"
+    suspend fun machineContextAsync(statusDispatcher: CoroutineDispatcher): String =
+        withContext(statusDispatcher) { machineContext() }
 }
 
 /** Read only on demand. The caller supplies a main-thread-safe snapshot supplier, not a service. */
@@ -107,7 +112,11 @@ internal class LocalAiReadOnlyData(
         return safe {
             val entries = historyEntries()
             val selected = if (selectedHistoryId == null) entries else entries.filter { it.observation.id == selectedHistoryId }
-            AiReadOnlyQuery.historyEntries(selected, curveId, beanId, beanQuery, offset, limit)
+            val displayNames = readOnlyBeanMetadata().first?.all()
+                ?.mapValues { it.value.displayName }
+                ?.filterValues { it.isNotBlank() }
+                .orEmpty()
+            AiReadOnlyQuery.historyEntries(selected, curveId, beanId, beanQuery, offset, limit, displayNames)
         }
     }
 
@@ -126,17 +135,30 @@ internal class LocalAiReadOnlyData(
                 override fun read(): ByteArray? = inventoryBytes
                 override fun write(bytes: ByteArray) { error("Read-only capability") }
             }).batches()
-            val metadataText = readBounded(File(context.filesDir, "bean_metadata_v1.json"))
-            val flavors = if (metadataText == null) emptyMap() else BeanMetadataStore(object : BeanMetadataStore.Storage {
-                override fun read(): String? = metadataText
-                override fun write(value: String) { error("Read-only capability") }
-            }).all()
-            val prepText = readBounded(File(context.filesDir, "bean_preparation_v1.json"))
-            val preparation = if (prepText == null) null else BeanPreparation(object : BeanPreparation.Storage {
-                override fun read(): String? = prepText
-                override fun write(value: String) { error("Read-only capability") }
-            }).current()
-            AiReadOnlyQuery.beans(batches, flavors, preparation, query, includeEmpty, offset, limit)
+            val (metadataStore, metadataAvailable) = readOnlyBeanMetadata()
+            val flavors = metadataStore?.all().orEmpty()
+            val batchMeta = metadataStore?.allBatches().orEmpty()
+            val prepResult = runCatching {
+                readBounded(File(context.filesDir, "bean_preparation_v1.json"))?.let { prepText ->
+                    BeanPreparation(object : BeanPreparation.Storage {
+                        override fun read(): String? = prepText
+                        override fun write(value: String) { error("Read-only capability") }
+                    }).current()
+                }
+            }
+            val preparation = prepResult.getOrNull()
+            AiReadOnlyQuery.beans(
+                batches = batches,
+                flavors = flavors,
+                preparation = preparation,
+                query = query,
+                includeEmpty = includeEmpty,
+                offset = offset,
+                limit = limit,
+                batchMetadata = batchMeta,
+                metadataAvailable = metadataAvailable,
+                preparationAvailable = prepResult.isSuccess,
+            )
         }
     }
 
@@ -145,21 +167,29 @@ internal class LocalAiReadOnlyData(
             return AiReadOnlyQuery.invalidArguments()
         }
         return safe {
-            val all = readOnlySequences()
-            AiReadOnlyQuery.sequences(all, query, mode, offset, limit)
+            val (all, localAvailable) = readOnlySequencesWithStatus()
+            AiReadOnlyQuery.sequences(all, query, mode, offset, limit, localSequencesAvailable = localAvailable)
         }
     }
 
     override fun sequenceDocument(id: String): String {
         if (!CurveSequenceDocument.isSequenceId(id)) return AiReadOnlyQuery.invalidArguments()
         return safe(maxChars = MAX_SEQUENCE_DOCUMENT_CHARS) {
-            val doc = readOnlySequences().firstOrNull { it.id == id }
+            val (all, localAvailable) = readOnlySequencesWithStatus()
+            if (CurveSequenceDocument.isUserId(id) && !localAvailable) return@safe unavailable()
+            val doc = all.firstOrNull { it.id == id }
             AiReadOnlyQuery.sequenceDocument(id, doc)
         }
     }
 
-    override fun machineContext(): String = safe {
-        val state = snapshot()
+    override fun machineContext(): String = buildMachineContext(snapshot())
+
+    override suspend fun machineContextAsync(statusDispatcher: CoroutineDispatcher): String {
+        val state = withContext(statusDispatcher) { snapshot() }
+        return withContext(Dispatchers.IO) { buildMachineContext(state) }
+    }
+
+    private fun buildMachineContext(state: MobileSnapshot?): String = safe {
         val now = MobileMonotonicClock.elapsedRealtime()
         val connected = state != null && state.coffeeState == DeviceState.READY
         val settings = state?.settings?.takeIf { connected && SettingsFreshness.isFresh(state.settingsAt, now) }
@@ -171,27 +201,44 @@ internal class LocalAiReadOnlyData(
         val weeklySleep = if (sleepFresh && state?.sleepFirst != null && state.sleepSecond != null) {
             WeeklySleepSchedule.fromReadback(state.sleepFirst, state.sleepSecond)
         } else null
-        val alarmBits = state?.alarmBits?.takeIf { connected && SettingsFreshness.isFresh(state.alarmAt, now) }
+        val alarmBits = state?.let { LiveTelemetry.alarmBits(it.alarmBits, it.coffeeState, it.alarmAt, now) }
         val presetSlots = readOnlyPresetSlots()
         AiReadOnlyQuery.machineContext(
-            connectionState = state?.coffeeState?.name ?: DeviceState.DISCONNECTED.name,
+            connectionState = state?.coffeeState?.name ?: "UNKNOWN",
             settings = settings,
             settingsAgeMs = state?.settingsAt?.let { if (it >= 0 && now >= it) now - it else null },
             weeklySleep = weeklySleep,
             sleepUnconfigured = sleepUnconfigured,
             alarmBits = alarmBits,
             presetSlots = presetSlots,
+            serviceBound = state != null,
         )
     }
 
-    private fun readOnlySequences(): List<CurveSequenceDocument> {
-        val localText = readBounded(File(context.filesDir, "curve_sequences_v1.json"))
-        val local = if (localText == null) emptyList() else CurveSequenceStore(object : CurveSequenceStore.Storage {
-            override fun read(): String? = localText
-            override fun write(value: String) { error("Read-only capability") }
-        }).list()
+    private fun readOnlyBeanMetadata(): Pair<BeanMetadataStore?, Boolean> {
+        val result = runCatching {
+            readBounded(File(context.filesDir, "bean_metadata_v1.json"))?.let { metadataText ->
+                BeanMetadataStore(object : BeanMetadataStore.Storage {
+                    override fun read(): String? = metadataText
+                    override fun write(value: String) { error("Read-only capability") }
+                })
+            }
+        }
+        return result.getOrNull() to result.isSuccess
+    }
+
+    private fun readOnlySequencesWithStatus(): Pair<List<CurveSequenceDocument>, Boolean> {
+        val localResult = runCatching {
+            readBounded(File(context.filesDir, "curve_sequences_v1.json"))?.let { localText ->
+                CurveSequenceStore(object : CurveSequenceStore.Storage {
+                    override fun read(): String? = localText
+                    override fun write(value: String) { error("Read-only capability") }
+                }).list()
+            }.orEmpty()
+        }
+        val local = localResult.getOrDefault(emptyList())
         val presets = CurveSequenceCatalog.builtInItems(context).mapNotNull { it.sequenceDocument }
-        return local + presets
+        return (local + presets) to localResult.isSuccess
     }
 
     private fun readOnlyPresetSlots(): List<AiReadOnlyQuery.PresetSlotSummary> {
@@ -390,23 +437,30 @@ internal object AiReadOnlyQuery {
         beanQuery: String?,
         offset: Int,
         limit: Int,
+        beanDisplayNames: Map<String, String> = emptyMap(),
     ): JSONObject {
         if (!validCurveId(curveId) || !validBeanId(beanId) || !validQuery(beanQuery ?: "")) {
             return JSONObject(invalidArguments())
         }
         val query = beanQuery?.trim().orEmpty()
+        fun resolvedBeanName(notes: BrewJournal.Notes): String? =
+            notes.beanId?.let { beanDisplayNames[it]?.takeIf(String::isNotBlank) } ?: notes.beanName
         val matching = rows.filter { entry ->
+            val effectiveName = resolvedBeanName(entry.notes)
             (curveId == null || entry.observation.curveId == curveId) &&
                 (beanId == null || entry.notes.beanId == beanId) &&
-                (query.isEmpty() || entry.notes.beanName?.contains(query, ignoreCase = true) == true)
+                (query.isEmpty() ||
+                    effectiveName?.contains(query, ignoreCase = true) == true ||
+                    entry.notes.beanName?.contains(query, ignoreCase = true) == true)
         }
         return page(matching, offset, limit) { entry ->
             val notes = entry.notes
+            val effectiveName = resolvedBeanName(notes)
             val hasNotes = notes.beanId != null || notes.doseMg != null || notes.grind.isNotBlank() ||
                 notes.curveExpectation.isNotBlank() || notes.taste.isNotBlank() || notes.nextAdjustment.isNotBlank()
             observationJson(entry.observation)
                 .put("beanId", notes.beanId?.take(80) ?: JSONObject.NULL)
-                .put("beanName", notes.beanName?.take(100) ?: JSONObject.NULL)
+                .put("beanName", effectiveName?.take(100) ?: JSONObject.NULL)
                 .put("doseGrams", notes.doseMg?.div(1000.0) ?: JSONObject.NULL)
                 .put("grind", notes.grind.trim().takeIf { it.isNotEmpty() }?.take(120) ?: JSONObject.NULL)
                 .put("curveExpectation", notes.curveExpectation.trim().takeIf { it.isNotEmpty() }?.take(160) ?: JSONObject.NULL)
@@ -434,42 +488,64 @@ internal object AiReadOnlyQuery {
         includeEmpty: Boolean,
         offset: Int,
         limit: Int,
+        batchMetadata: Map<String, BeanMetadataStore.BatchMetadata> = emptyMap(),
+        metadataAvailable: Boolean = true,
+        preparationAvailable: Boolean = true,
     ): JSONObject {
         if (!validQuery(query)) return JSONObject(invalidArguments())
         val trimmed = query.trim()
         val ordered = batches.asReversed()
         val matching = ordered.filter { item ->
-            (includeEmpty || item.balanceMg > 0L) && (trimmed.isEmpty() ||
+            val meta = flavors[item.batch.bean.id]
+            val effectiveName = meta?.displayName?.takeIf { it.isNotBlank() } ?: item.batch.bean.name
+            val archived = batchMetadata[item.batch.id]?.archived == true
+            (includeEmpty || (item.balanceMg > 0L && !archived)) && (trimmed.isEmpty() ||
+                effectiveName.contains(trimmed, ignoreCase = true) ||
                 item.batch.bean.name.contains(trimmed, ignoreCase = true) ||
                 item.batch.bean.id.contains(trimmed, ignoreCase = true) ||
                 item.batch.id.contains(trimmed, ignoreCase = true) ||
-                flavors[item.batch.bean.id]?.flavorNotes?.contains(trimmed, ignoreCase = true) == true)
+                meta?.flavorNotes?.contains(trimmed, ignoreCase = true) == true)
         }
         val prepJson = preparation?.let { dose ->
+            val prepName = flavors[dose.beanId]?.displayName?.takeIf { it.isNotBlank() } ?: dose.beanName
             JSONObject()
                 .put("batchId", dose.batchId.take(80))
                 .put("beanId", dose.beanId.take(80))
-                .put("beanName", dose.beanName.take(100))
+                .put("beanName", prepName.take(100))
                 .put("doseGrams", dose.amountMg / 1000.0)
                 .put("confirmed", dose.confirmed)
                 .put("attempted", dose.attempted)
                 .put("shotId", dose.shotId?.take(64) ?: JSONObject.NULL)
                 .put("associated", dose.associated)
         } ?: JSONObject.NULL
-        val extra = mapOf("currentPreparation" to prepJson, "includeEmpty" to includeEmpty)
+        val extra = mapOf(
+            "currentPreparation" to prepJson,
+            "includeEmpty" to includeEmpty,
+            "metadataAvailable" to metadataAvailable,
+            "preparationAvailable" to preparationAvailable,
+        )
         return page(matching, offset, limit, extra = extra) { item ->
             val batch = item.batch
-            val flavor = flavors[batch.bean.id]?.flavorNotes?.takeIf { it.isNotBlank() }?.take(300)
+            val meta = flavors[batch.bean.id]
+            val bMeta = batchMetadata[batch.id]
+            val effectiveName = meta?.displayName?.takeIf { it.isNotBlank() } ?: batch.bean.name
+            val flavor = meta?.flavorNotes?.takeIf { it.isNotBlank() }?.take(300)
+            val effectiveOpenedOn = bMeta?.openedOn?.takeIf { it.isNotBlank() } ?: batch.openedOn?.toString()
+            val archived = bMeta?.archived == true
             JSONObject()
                 .put("batchId", batch.id.take(80))
                 .put("beanId", batch.bean.id.take(80))
-                .put("beanName", batch.bean.name.take(100))
+                .put("beanName", effectiveName.take(100))
                 .put("balanceGrams", item.balanceMg / 1000.0)
                 .put("initialGrams", batch.initialMg / 1000.0)
+                .put("archived", archived)
                 .put("flavorNotes", flavor ?: JSONObject.NULL)
                 .put("purchasedOn", batch.purchasedOn?.toString() ?: JSONObject.NULL)
                 .put("roastedOn", batch.roastedOn?.toString() ?: JSONObject.NULL)
-                .put("openedOn", batch.openedOn?.toString() ?: JSONObject.NULL)
+                .put("openedOn", effectiveOpenedOn ?: JSONObject.NULL)
+                .put("defaultCurveId", meta?.defaultCurveId?.takeIf { it.isNotBlank() }?.take(80) ?: JSONObject.NULL)
+                .put("defaultDoseGrams", meta?.defaultDoseMg?.div(1000.0) ?: JSONObject.NULL)
+                .put("lastGrind", meta?.lastGrind?.takeIf { it.isNotBlank() }?.take(80) ?: JSONObject.NULL)
         }
     }
 
@@ -479,6 +555,7 @@ internal object AiReadOnlyQuery {
         mode: String?,
         offset: Int,
         limit: Int,
+        localSequencesAvailable: Boolean = true,
     ): JSONObject {
         if (!validQuery(query) || !validSequenceMode(mode)) return JSONObject(invalidArguments())
         val trimmed = query.trim()
@@ -493,7 +570,7 @@ internal object AiReadOnlyQuery {
                 doc.id.contains(trimmed, ignoreCase = true) ||
                 doc.brewNote?.contains(trimmed, ignoreCase = true) == true)
         }
-        return page(matching, offset, limit) { doc ->
+        return page(matching, offset, limit, extra = mapOf("localSequencesAvailable" to localSequencesAvailable)) { doc ->
             JSONObject()
                 .put("id", doc.id.take(80))
                 .put("name", doc.name.take(100))
@@ -572,6 +649,7 @@ internal object AiReadOnlyQuery {
         sleepUnconfigured: Boolean,
         alarmBits: Int?,
         presetSlots: List<PresetSlotSummary>,
+        serviceBound: Boolean = true,
     ): JSONObject {
         val settingsJson = if (settings == null) {
             JSONObject().put("fresh", false).put("ageMs", settingsAgeMs ?: JSONObject.NULL)
@@ -630,6 +708,7 @@ internal object AiReadOnlyQuery {
         return JSONObject()
             .put("status", "available")
             .put("capturedAtEpochMs", System.currentTimeMillis())
+            .put("serviceBound", serviceBound)
             .put("connectionState", connectionState)
             .put("settings", settingsJson)
             .put("weeklySleepSchedule", sleepJson)
