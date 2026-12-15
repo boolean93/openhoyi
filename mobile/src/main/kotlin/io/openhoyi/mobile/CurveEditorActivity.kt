@@ -361,31 +361,21 @@ class CurveEditorActivity : ThemedActivity() {
         }
         sections.supportingBody.addView(previewStatus, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
 
-        // 4. Stage Selector Pills (1 2 3 +) & Delete Active Stage inside sections.stageSelectorHost
-        val selectorHeader = style.visual.row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-        }
+        // 4. Stage Selector Pills (1 2 3 +) with corner × badge on active stage inside sections.stageSelectorHost
+        sections.stageSelectorHost.clipChildren = false
+        sections.stageSelectorHost.clipToPadding = false
         val selectorTitle = style.visual.text(getString(R.string.curve_editor_stage_select), TaskProductVisualStyle.auxiliary, secondary = true).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         }
-        val deleteStageBtn = TextView(this).apply {
-            tag = "curve-stage-remove-active"
-            text = getString(R.string.curve_editor_delete_stage)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = TaskTypography.face(this@CurveEditorActivity, 500)
-            setTextColor(getColor(R.color.mobile_danger))
-            setPadding(style.dp(6), style.dp(2), style.dp(2), style.dp(2))
-            isClickable = true; isFocusable = true
-        }
-        selectorHeader.addView(selectorTitle, LinearLayout.LayoutParams(0, -2, 1f))
-        selectorHeader.addView(deleteStageBtn, LinearLayout.LayoutParams(-2, -2))
-        sections.stageSelectorHost.addView(selectorHeader, LinearLayout.LayoutParams(-1, -2))
+        sections.stageSelectorHost.addView(selectorTitle, LinearLayout.LayoutParams(-1, -2))
 
         val pillsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.BOTTOM
+            clipChildren = false
+            clipToPadding = false
         }
-        sections.stageSelectorHost.addView(pillsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+        sections.stageSelectorHost.addView(pillsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
 
         // 5. Per-stage fine-tune steppers inside sections.stageRows[0..3]
         var previewChanged: () -> Unit = {}
@@ -715,11 +705,34 @@ class CurveEditorActivity : ThemedActivity() {
             previewChanged()
         }
 
+        fun removeStageAt(removeIndex: Int) {
+            if (stageCount <= 1 || removeIndex !in 0 until stageCount) return
+            for (i in removeIndex until stageCount - 1) {
+                fields.getValue("target-$i").setText(fields.getValue("target-${i + 1}").text.toString())
+                fields.getValue("water-$i").setText(fields.getValue("water-${i + 1}").text.toString())
+            }
+            val vacated = stageCount - 1
+            val fallback = source.allStages.getOrNull(vacated) ?: CustomCurveDocument.Stage(0, 0)
+            fields.getValue("target-$vacated").setText(if (source.configuration == null) "" else CurveDraftNumber.format(fallback.target, 1))
+            fields.getValue("water-$vacated").setText(if (source.configuration == null) "" else CurveDraftNumber.format(fallback.waterTenthsMl, 1))
+            stageCount -= 1
+            selectedStageIndex = removeIndex.coerceAtMost(stageCount - 1)
+            refreshStageVisibility()
+        }
+
         renderStagePills = {
             pillsRow.removeAllViews()
-            val pillSize = style.dp(32)
+            val pillSize = style.dp(34)
+            val overhang = style.dp(5)
+            val slotHeight = pillSize + overhang
+            val badgeSize = style.dp(17)
+            val badgeHit = style.dp(24)
             for (i in 0 until stageCount) {
                 val active = i == selectedStageIndex
+                val slot = android.widget.FrameLayout(this).apply {
+                    clipChildren = false
+                    clipToPadding = false
+                }
                 val btn = Button(this).apply {
                     text = "${i + 1}"
                     tag = "curve-stage-pill-$i"
@@ -742,11 +755,39 @@ class CurveEditorActivity : ThemedActivity() {
                     keepOwnBackdropTreatment()
                     setOnClickListener { selectStage(i) }
                 }
-                pillsRow.addView(btn, LinearLayout.LayoutParams(pillSize, pillSize).apply {
-                    if (i > 0) marginStart = style.dp(6)
+                slot.addView(btn, android.widget.FrameLayout.LayoutParams(pillSize, pillSize, Gravity.BOTTOM or Gravity.START))
+                if (active && stageCount > 1) {
+                    val badgeWrap = android.widget.FrameLayout(this).apply {
+                        tag = "curve-stage-remove-active"
+                        contentDescription = getString(R.string.curve_editor_delete_stage)
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener { removeStageAt(i) }
+                    }
+                    val badgeDot = TextView(this).apply {
+                        text = "×"
+                        includeFontPadding = false
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        typeface = TaskTypography.face(this@CurveEditorActivity, 700)
+                        setTextColor(Color.WHITE)
+                        setPadding(0, 0, 0, style.dp(1))
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            shape = android.graphics.drawable.GradientDrawable.OVAL
+                            setColor(getColor(R.color.mobile_danger))
+                            setStroke(style.dp(1) + 1, style.visual.surface)
+                        }
+                        keepOwnBackdropTreatment()
+                    }
+                    badgeWrap.addView(badgeDot, android.widget.FrameLayout.LayoutParams(badgeSize, badgeSize, Gravity.TOP or Gravity.END))
+                    slot.addView(badgeWrap, android.widget.FrameLayout.LayoutParams(badgeHit, badgeHit, Gravity.TOP or Gravity.END))
+                }
+                pillsRow.addView(slot, LinearLayout.LayoutParams(pillSize + overhang, slotHeight).apply {
+                    if (i > 0) marginStart = style.dp(4)
                 })
             }
             if (stageCount < 4) {
+                val addSlot = android.widget.FrameLayout(this)
                 val addBtn = Button(this).apply {
                     text = "+"
                     tag = "curve-stage-add"
@@ -783,25 +824,9 @@ class CurveEditorActivity : ThemedActivity() {
                         }
                     }
                 }
-                pillsRow.addView(addBtn, LinearLayout.LayoutParams(pillSize, pillSize).apply { marginStart = style.dp(6) })
+                addSlot.addView(addBtn, android.widget.FrameLayout.LayoutParams(pillSize, pillSize, Gravity.BOTTOM or Gravity.START))
+                pillsRow.addView(addSlot, LinearLayout.LayoutParams(pillSize, slotHeight).apply { marginStart = style.dp(4) })
             }
-            deleteStageBtn.visibility = if (stageCount > 1) View.VISIBLE else View.INVISIBLE
-        }
-
-        deleteStageBtn.setOnClickListener {
-            if (stageCount <= 1 || selectedStageIndex !in 0 until stageCount) return@setOnClickListener
-            val removeIndex = selectedStageIndex
-            for (i in removeIndex until stageCount - 1) {
-                fields.getValue("target-$i").setText(fields.getValue("target-${i + 1}").text.toString())
-                fields.getValue("water-$i").setText(fields.getValue("water-${i + 1}").text.toString())
-            }
-            val vacated = stageCount - 1
-            val fallback = source.allStages.getOrNull(vacated) ?: CustomCurveDocument.Stage(0, 0)
-            fields.getValue("target-$vacated").setText(if (source.configuration == null) "" else CurveDraftNumber.format(fallback.target, 1))
-            fields.getValue("water-$vacated").setText(if (source.configuration == null) "" else CurveDraftNumber.format(fallback.waterTenthsMl, 1))
-            stageCount -= 1
-            selectedStageIndex = removeIndex.coerceAtMost(stageCount - 1)
-            refreshStageVisibility()
         }
 
         // Error banner

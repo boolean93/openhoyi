@@ -147,7 +147,7 @@ internal class TaskCurveEditorForm(
                 gravity = Gravity.CENTER_VERTICAL
                 isBaselineAligned = false
             }
-            row.addView(stageSelectorHost, LinearLayout.LayoutParams(dp(168), -2))
+            row.addView(stageSelectorHost, LinearLayout.LayoutParams(dp(180), -2))
             row.addView(vDivider(), LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), dp(54)).apply {
                 marginStart = dp(14); marginEnd = dp(14)
             })
