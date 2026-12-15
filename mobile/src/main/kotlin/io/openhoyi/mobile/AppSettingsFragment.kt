@@ -98,12 +98,14 @@ class AppSettingsFragment : Fragment() {
         ).joinToString("\n")
         diagnosticState?.let { view -> if(view.text.toString()!=diagnosticText)view.text=diagnosticText }
         val snapshot = it?.snapshot
-        val actual = snapshot?.scaleCapabilities?.takeIf { snapshot.scaleState == io.openhoyi.session.DeviceState.READY && !BuildConfig.MOCK_MODE }
+        val realScale = !BuildConfig.MOCK_MODE || it?.isFirmwareVmActive == true
+        val actual = snapshot?.scaleCapabilities?.takeIf { snapshot.scaleState == io.openhoyi.session.DeviceState.READY && realScale }
         val capabilitiesText = ScaleCapabilityPresentation.detailLines(
             context = requireContext(),
             capabilities = actual,
             evidence = snapshot?.scaleObservation?.evidence,
             disconnectedAsNoDevice = false,
+            nonGramUnit = snapshot?.scaleNonGramUnit?.takeIf { realScale },
         )
         scaleCapabilities?.let {view->if(view.text.toString()!=capabilitiesText)view.text=capabilitiesText}
     }

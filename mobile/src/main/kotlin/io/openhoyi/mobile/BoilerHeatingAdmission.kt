@@ -15,8 +15,11 @@ internal enum class BoilerHeatingAdmission(val reason: Int? = null) {
     companion object {
         fun evaluate(owner: MobileService?, snapshot: MobileSnapshot = owner?.snapshot ?: MobileSnapshot(),
             now: Long = android.os.SystemClock.elapsedRealtime()): BoilerHeatingAdmission =
-            resolve(MachineSettingsEditGate.allowed(owner, snapshot, now) || owner?.allowsSplitBoiler() == true,
-                owner?.scheduleWriteState)
+            resolve(
+                owner?.machineSettingQueueActive != true &&
+                    (MachineSettingsEditGate.allowed(owner, snapshot, now) || owner?.allowsSplitBoiler() == true),
+                owner?.scheduleWriteState,
+            )
 
         // These phases may be more specific than the shared durable recovery warning, but
         // no display classification may override the original admission predicate.

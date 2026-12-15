@@ -47,12 +47,15 @@ class ScaleSettingsActivity:ScaleOwnerActivity() {
     override fun renderScale() {
         if(!::capabilities.isInitialized)return
         val snapshot=owner?.snapshot
-        val actual=snapshot?.scaleCapabilities?.takeIf {snapshot.scaleState==DeviceState.READY && !BuildConfig.MOCK_MODE}
-        capabilities.text=ScaleCapabilityPresentation.detailLines(
+        val realScale = !BuildConfig.MOCK_MODE || owner?.isFirmwareVmActive == true
+        val actual=snapshot?.scaleCapabilities?.takeIf {snapshot.scaleState==DeviceState.READY && realScale}
+        val nextText = ScaleCapabilityPresentation.detailLines(
             context = this,
             capabilities = actual,
             evidence = snapshot?.scaleObservation?.evidence,
             disconnectedAsNoDevice = true,
+            nonGramUnit = snapshot?.scaleNonGramUnit?.takeIf { realScale },
         )
+        if (capabilities.text.toString() != nextText) capabilities.text = nextText
     }
 }

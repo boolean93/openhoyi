@@ -772,6 +772,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         override fun run() {
             if (appVisibility.visible || !hubForeground) return
             selectingDevice=false
+            cancelPendingRoutineSettings("not_visible")
             hub?.background(keepCoffeeRecovery=ShotGate.active(shotState)||manualShotActive)
             hubForeground = false
             snapshot = snapshot.copy(scanning = false)
@@ -790,6 +791,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             shortcutConfiguration.observe(listOf(value.settings, value.coffeeState, value.scaleState, value.scaleCapabilities))
             if (value.coffeeState != DeviceState.READY || value.coffee is io.openhoyi.protocol.ExtractionTelemetry)
                 autoPreheatIntent?.invalidate()
+            if (value.coffee is io.openhoyi.protocol.ExtractionTelemetry)
+                cancelPendingRoutineSettings("extraction_telemetry")
             field = value
         }
     val coffeeFirmware: CoffeeFirmware? get() = if(mock != null)
@@ -1068,7 +1071,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val nonGram = if (state == DeviceState.SYNCHRONIZING || state == DeviceState.FAILED) hub?.scaleNonGramUnit else null
             snapshot.copy(scaleState = state, scaleObservation = null, scaleCapabilities = null, scaleNonGramUnit = nonGram)
         }
-        else snapshot.copy(scaleState = state, scaleNonGramUnit = null)
+        else snapshot.copy(
+            scaleState = state,
+            scaleCapabilities = hub?.scaleCapabilities ?: snapshot.scaleCapabilities,
+            scaleNonGramUnit = null,
+        )
         if (role == DeviceRole.COFFEE) when (state) {
             DeviceState.READY -> {
                 boilerDisplayRebound = boilerDisplayRebound?.takeIf { rebound ->
@@ -2378,7 +2385,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return true
     }
 
-    internal fun mayStepBoilerTarget(): Boolean = appVisibility.visible && boilerTargetSession() != null &&
+    internal fun mayStepBoilerTarget(): Boolean = appVisibility.visible && !routineSettingQueue.active &&
+        boilerTargetSession() != null &&
         boilerTargetSteps.acceptsAlongsideTemperature(temperatureWrite.state) &&
         (MachineSettingsEditGate.allowed(this) ||
             boilerTargetSteps.active && temperatureWrite.busy && machineControlSafetyMessage == null &&
@@ -2431,6 +2439,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
 
     private val routineSettingQueue = MachineSettingsWriteQueue()
     private val routineSettingPump = Runnable { pumpRoutineSettings() }
+    private var routineCompanionWaitSinceMs: Long? = null
 
     internal val machineSettingInFlightSlot: MachineSettingsWriteQueue.Slot? get() = routineSettingQueue.inFlightSlot
     internal val machineSettingQueueActive: Boolean get() = routineSettingQueue.active
@@ -2456,7 +2465,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             return changeMachineSetting(change)
         }
         routineSettingQueue.sessionChanged(boilerTargetSession())
+        if (routineSettingQueue.inFlightSlot == intent.slot) {
+            return getString(R.string.service_write_setting_pending)
+        }
         if (!appVisibility.visible || !MachineSettingsEditGate.canQueueSetting(this, intent.slot)) {
+            if (routineSettingQueue.active || temperatureWrite.busy ||
+                temperatureWrite.state == SettingsWriteTracker.State.WAITING_READBACK) {
+                return getString(R.string.service_write_setting_pending)
+            }
             return changeMachineSetting(change)
         }
         if (change is MachineSettingChange.SleepScheduleEnabled && change.enabled && !sleepScheduleFresh) {
@@ -2480,17 +2496,43 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
 
     private fun stopRoutineQueue(reason: String) {
+        routineCompanionWaitSinceMs = null
         logs.record("settings.queue_stopped", mapOf("ownerId" to ownerId, "reason" to reason))
         routineSettingQueue.stop(MachineSettingsWriteQueue.Feedback.NOT_SENT)
+    }
+
+    private fun cancelPendingRoutineSettings(reason: String) {
+        if (!routineSettingQueue.active) return
+        if (routineSettingQueue.inFlight == null) {
+            stopRoutineQueue(reason)
+        } else if (routineSettingQueue.cancelPending()) {
+            routineCompanionWaitSinceMs = null
+            logs.record("settings.queue_pending_cancelled", mapOf("ownerId" to ownerId, "reason" to reason))
+        }
     }
 
     private fun pumpRoutineSettings(): String? {
         handler.removeCallbacks(routineSettingPump)
         routineSettingQueue.sessionChanged(boilerTargetSession())
-        if (!routineSettingQueue.active) return null
+        if (!routineSettingQueue.active) {
+            routineCompanionWaitSinceMs = null
+            return null
+        }
         routineSettingQueue.inFlight?.let { active ->
             val (observedChange, observedState) = routineChannelState(active.channel)
             routineSettingQueue.observe(active.channel, observedChange, observedState)
+        }
+        if (routineSettingQueue.inFlight != null && routineSettingQueue.queuedCount > 0) {
+            val interruptReason = when {
+                !appVisibility.visible -> "not_visible"
+                manualShotActive -> "manual_shot"
+                ShotGate.active(shotState) -> "shot_active"
+                brewPreparation.active -> "preheat_active"
+                else -> null
+            }
+            if (interruptReason != null) {
+                cancelPendingRoutineSettings(interruptReason)
+            }
         }
         var immediateBlock: String? = null
         if (routineSettingQueue.inFlight == null && routineSettingQueue.active) {
@@ -2500,8 +2542,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 ShotGate.active(shotState) -> "shot_active"
                 brewPreparation.active -> "preheat_active"
                 hasUnresolvedSafetyBlockForSettingQueue -> "safety_block"
-                settingsWrite.state in setOf(SettingsWriteTracker.State.FAILED, SettingsWriteTracker.State.UNKNOWN) -> "settings_${settingsWrite.state}"
-                temperatureWrite.state in setOf(SettingsWriteTracker.State.FAILED, SettingsWriteTracker.State.UNKNOWN) -> "temp_${temperatureWrite.state}"
+                settingsWrite.state == SettingsWriteTracker.State.UNKNOWN -> "settings_UNKNOWN"
+                temperatureWrite.state == SettingsWriteTracker.State.UNKNOWN -> "temp_UNKNOWN"
                 sleepNowUnresolved -> "sleep_unresolved"
                 cupResetBusy -> "cup_busy"
                 scheduleBusy -> "schedule_busy"
@@ -2535,7 +2577,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     val waitingCompanion = mock == null &&
                         (resolved is MachineSettingChange.StandbyDelay || resolved is MachineSettingChange.StandbyTemperature) &&
                         !temperatureWrite.companionAvailable(resolved, settingsSampleSerial, hub?.coffeeAddress)
-                    if (!waitingCompanion) {
+                    if (waitingCompanion) {
+                        val now = elapsedNow()
+                        val started = routineCompanionWaitSinceMs ?: now.also { routineCompanionWaitSinceMs = it }
+                        if (now - started >= 6_000L) {
+                            stopRoutineQueue("companion_timeout")
+                            return null
+                        }
+                    } else {
+                        routineCompanionWaitSinceMs = null
                         val channel = when {
                             SettingsReadbackPolicy.isBoiler(resolved) && allowsSplitBoiler() ->
                                 MachineSettingsWriteQueue.Channel.SPLIT_BOILER
@@ -2554,6 +2604,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                             routineSettingQueue.observe(channel, pendingSetting, settingWriteState)
                         }
                     }
+                } else {
+                    routineCompanionWaitSinceMs = null
                 }
             }
         }
@@ -2732,7 +2784,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         clearPendingIdleFreshStart()
         if (boilerTargetSteps.active && io.openhoyi.session.SettingsReadbackPolicy.isTemperature(change))
             return getString(R.string.service_write_setting_pending)
-        if (routineSettingQueue.active && MachineSettingsWriteQueue.Intent.fromChange(change) == null)
+        if (routineSettingQueue.active)
             return getString(R.string.service_write_setting_pending)
         return applyMachineSetting(change)
     }
@@ -2988,6 +3040,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     internal fun freshBoilerInteraction(brew:Boolean):Any? {
         if(!v2SettingEvidence || !BoilerHeatingAdmission.evaluate(this,now=elapsedNow()).canSubmit)return null
+        val current=hub ?: return null
+        val source=current.coffeeReadbackCursor?.source ?: return null
+        val native=current.preheatSettingsBaseline ?: return null
+        if(native.cursor.source!==source || native.value!==snapshot.settings)return null
+        return Triple(current,source,if(brew)native.value.brewHeating else native.value.steamHeating)
+    }
+    internal fun freshSettingsBoilerInteraction(brew:Boolean):Any? {
+        val slot=if(brew) MachineSettingsWriteQueue.Slot.BREW_HEATING else MachineSettingsWriteQueue.Slot.STEAM_HEATING
+        val allowed=BoilerHeatingAdmission.evaluate(this,now=elapsedNow()).canSubmit ||
+            MachineSettingsEditGate.canQueueSetting(this,slot)
+        if(!v2SettingEvidence || !allowed)return null
         val current=hub ?: return null
         val source=current.coffeeReadbackCursor?.source ?: return null
         val native=current.preheatSettingsBaseline ?: return null
@@ -3685,6 +3748,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             }
         }
         if(!broker.restoredAndResolved)broker.returnToLegacy()
+        routineSettingQueue.clearNotices()
         refreshSafetyNotification()
         if(broker.splitStorageFailed)return false
         event(ResourceMessage(if(broker.restoredAndResolved) R.string.service_v2_split_restart_required
@@ -5011,6 +5075,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         ownFallback.hub.completeBoilerReadbackRecovery()
                     }
                     if (unknownToken!=null && settingsWrite.acknowledgeUnknown(unknownToken)) {
+                        routineSettingQueue.clearNotices()
                         settingRecoveryOwner=null
                         ordinarySettingEvidence=null
                         ordinarySettingRequestedSource=null

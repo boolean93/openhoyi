@@ -76,15 +76,36 @@ internal class ExtractionScaleReadoutView(
         val fillWidth = compact || !showDivider
         addView(stack, LayoutParams(if (fillWidth) 0 else (128 * density).toInt(), -2, if (fillWidth) 1f else 0f))
     }
-    fun present(value: ExtractionScaleReadout.Value) {
+    private data class RenderedKey(
+        val value: ExtractionScaleReadout.Value,
+        val shotActive: Boolean,
+        val manuallyTared: Boolean,
+    )
+    private var lastRendered: RenderedKey? = null
+
+    fun present(
+        value: ExtractionScaleReadout.Value,
+        shotActive: Boolean = false,
+        manuallyTared: Boolean = false,
+    ) {
+        val key = RenderedKey(value, shotActive, manuallyTared)
+        if (key == lastRendered) return
+        lastRendered = key
+
         val net = value.source == ExtractionScaleReadout.Source.BEVERAGE
-        heading.text = context.getString(if (net) R.string.extraction_scale_yield else R.string.extraction_scale_raw)
+        val headingText = context.getString(if (net) R.string.extraction_scale_yield else R.string.extraction_scale_raw)
+        if (heading.text.toString() != headingText) heading.text = headingText
         val readingText = "${value.number} g"
-        reading.text = readingText
-        reading.setTextColor(if (value.number == "—") style.muted else style.ink)
+        if (reading.text.toString() != readingText) reading.text = readingText
+        val readingColor = if (value.number == "—") style.muted else style.ink
+        if (reading.currentTextColor != readingColor) reading.setTextColor(readingColor)
         val rawTarget = value.targetHundredthsGram?.let {
             context.getString(R.string.extraction_scale_target, java.lang.String.format(java.util.Locale.ROOT, "%.1f", it / 100.0))
         } ?: ""
+        val untaredDuringShot = shotActive && !manuallyTared && !net && !value.ended &&
+            value.reason == null && value.hundredthsGram != null &&
+            value.hundredthsGram !in -50..50 &&
+            rawTarget.isEmpty()
         val rawDetail = when (value.reason) {
             ExtractionScaleReadout.Reason.NO_SCALE -> context.getString(R.string.extraction_scale_no_data)
             ExtractionScaleReadout.Reason.DISCONNECTED -> context.getString(R.string.extraction_scale_disconnected)
@@ -94,14 +115,19 @@ internal class ExtractionScaleReadoutView(
             ExtractionScaleReadout.Reason.UNKNOWN -> context.getString(R.string.extraction_scale_unknown)
             null -> when {
                 value.ended -> context.getString(if (net) R.string.extraction_scale_yield_ended else R.string.extraction_scale_ended)
-                !net && value.number != "—" && rawTarget.isEmpty() -> context.getString(R.string.extraction_scale_untared)
+                untaredDuringShot -> context.getString(R.string.extraction_scale_untared)
                 else -> ""
             }
         }
-        detail.text = if (rawDetail.isNotEmpty()) "· $rawDetail" else ""
-        detail.visibility = if (rawDetail.isEmpty()) GONE else VISIBLE
-        target.text = if (rawTarget.isNotEmpty()) "· $rawTarget" else ""
-        target.visibility = if (rawTarget.isEmpty() || rawDetail.isNotEmpty()) GONE else VISIBLE
-        contentDescription = listOf(heading.text, reading.text, rawDetail, rawTarget).filter { it.isNotEmpty() }.joinToString(" · ")
+        val detailText = if (rawDetail.isNotEmpty()) "· $rawDetail" else ""
+        if (detail.text.toString() != detailText) detail.text = detailText
+        val detailVis = if (rawDetail.isEmpty()) GONE else VISIBLE
+        if (detail.visibility != detailVis) detail.visibility = detailVis
+        val targetText = if (rawTarget.isNotEmpty()) "· $rawTarget" else ""
+        if (target.text.toString() != targetText) target.text = targetText
+        val targetVis = if (rawTarget.isEmpty() || rawDetail.isNotEmpty()) GONE else VISIBLE
+        if (target.visibility != targetVis) target.visibility = targetVis
+        val nextDesc = listOf(headingText, readingText, rawDetail, rawTarget).filter { it.isNotEmpty() }.joinToString(" · ")
+        if (contentDescription?.toString() != nextDesc) contentDescription = nextDesc
     }
 }

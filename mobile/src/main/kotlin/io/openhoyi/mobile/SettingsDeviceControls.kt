@@ -453,7 +453,8 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
             }
             if (role == DeviceRole.BOOKOO) {
                 scaleCapabilityHost?.let { hostBox ->
-                    val caps = snapshot?.scaleCapabilities?.takeIf { connected }
+                    val realScale = !BuildConfig.MOCK_MODE || service?.isFirmwareVmActive == true
+                    val caps = snapshot?.scaleCapabilities?.takeIf { connected && realScale }
                     val evidence = snapshot?.scaleObservation?.evidence
                     val capKey = if (caps == null) "" else "${caps}|${evidence}"
                     if (capKey != renderedScaleCapabilityKey) {

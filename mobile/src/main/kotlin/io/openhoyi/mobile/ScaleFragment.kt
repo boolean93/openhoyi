@@ -447,7 +447,8 @@ class ScaleFragment : Fragment() {
             if (battery.currentTextColor != targetColor) battery.setTextColor(targetColor)
         }
         val connected = snapshot?.scaleState == DeviceState.READY
-        val capTags = snapshot?.scaleCapabilities?.takeIf { connected }?.let {
+        val realScale = !BuildConfig.MOCK_MODE || service?.isFirmwareVmActive == true
+        val capTags = snapshot?.scaleCapabilities?.takeIf { connected && realScale }?.let {
             ScaleCapabilityPresentation.tagsFor(it, snapshot.scaleObservation?.evidence)
         }.orEmpty()
         val capSummary = if (capTags.isEmpty()) "" else ScaleCapabilityPresentation.summaryLine(requireContext(), capTags)
@@ -461,11 +462,11 @@ class ScaleFragment : Fragment() {
         guard.visibility=if(guard.text.isEmpty())android.view.View.GONE else android.view.View.VISIBLE
         tare.setIfChanged(getString(if (service?.tareState in setOf(StandaloneTare.State.UNKNOWN, StandaloneTare.State.FAILED))
             R.string.scale_tare_retry else R.string.scale_tare))
-        tare.isEnabled=!BuildConfig.MOCK_MODE && allowed && connected && snapshot?.scaleCapabilities?.tare==true &&
+        tare.isEnabled=realScale && allowed && connected && snapshot?.scaleCapabilities?.tare==true &&
             service?.tareState !in setOf(StandaloneTare.State.WRITING,StandaloneTare.State.WAITING_ZERO)
         tareStatus.presentScaleTareStatus(
             state = service?.tareState,
-            unsupported = connected && snapshot?.scaleCapabilities?.tare == false,
+            unsupported = connected && realScale && snapshot?.scaleCapabilities?.tare == false,
             disconnected = !connected,
             stale = connected && live == null,
             style = studioPalette,

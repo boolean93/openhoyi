@@ -72,8 +72,12 @@ internal object ScaleCapabilityPresentation {
         capabilities: ScaleCapabilities?,
         evidence: ScaleEvidence?,
         disconnectedAsNoDevice: Boolean,
+        nonGramUnit: String? = null,
     ): String {
         if (capabilities == null) {
+            if (nonGramUnit != null) {
+                return context.getString(R.string.device_state_scale_non_gram, nonGramUnit)
+            }
             if (disconnectedAsNoDevice) return context.getString(R.string.scale_capability_no_device)
             return listOf(
                 R.string.scale_capability_weight,

@@ -181,6 +181,14 @@ internal class MachineSettingsWriteQueue {
 
     fun cancelQueued(slot: Slot): Boolean = queued.remove(slot) != null
 
+    /** Cancels all unsent queued items as NOT_SENT while keeping any already-dispatched in-flight item observed. */
+    fun cancelPending(): Boolean {
+        if (queued.isEmpty()) return false
+        queued.keys.forEach { notices[it] = Feedback.NOT_SENT }
+        queued.clear()
+        return true
+    }
+
     /** Drops already-satisfied heads and peeks the next intent to dispatch. */
     fun peekNext(observed: Settings): Intent? {
         if (inFlight != null) return null
