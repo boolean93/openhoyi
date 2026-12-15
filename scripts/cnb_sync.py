@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""Sync verified OpenHOYI release APKs to CNB (cnb.cool) for mainland China mirror (pure stdlib).
+"""Sync verified OpenHOYI release artifacts to CNB (cnb.cool) for mainland China mirror (pure stdlib).
 
 Required environment variables:
   - CNB_REPO:  Target public CNB repository slug, e.g. ``openhoyi/openhoyi``
   - CNB_TOKEN: Personal access token with ``repo-release:rw`` permission
 
-Upload workflow via CNB OpenAPI (https://api.cnb.cool):
-  1. Look up release by tag (``GET /{repo}/-/releases/tags/{tag}``); create it on
-     ``main`` if missing.
-  2. Download and strictly verify the canonical GitHub APK (size + SHA-256).
-  3. Request a pre-signed upload URL (``POST /{repo}/-/releases/{id}/asset-upload-url``).
-  4. Stream the APK bytes via ``PUT <upload_url>`` WITHOUT sending ``Authorization``.
-  5. Confirm the upload (``POST <verify_url>?ttl=0``) WITH ``Authorization: Bearer``.
-  6. Re-fetch the release and verify asset size/digest, then prune older ``dev-N``
-     releases beyond ``--keep-releases`` (default 20).
+Maintains two release channels on the public CNB mirror repo:
+  1. Per-version release ``dev-<N>`` hosting ``OpenHOYI-0.2.0-dev.<N>.apk``
+     (pruned to keep the newest ``--keep-releases``, default 20).
+  2. Persistent release ``site-assets`` (never pruned by ``dev-N`` cleanup) hosting:
+     - ``wechat-group.png``
+     - ``wechat-pay.png``
+     - ``dev.json`` (updated LAST so clients never observe a newer CNB index
+       pointing to an APK that has not been uploaded yet)
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -40,6 +40,7 @@ from r2_sync import (  # noqa: E402
     DEFAULT_KEEP_RELEASES,
     DEFAULT_PUBLIC_INDEX_URL,
     DEV_TAG_RE,
+    ROOT,
     SyncError,
     VerifiedReleaseIndex,
     download_and_verify_apk,
@@ -49,6 +50,12 @@ from r2_sync import (  # noqa: E402
 
 CNB_API_HOST = "api.cnb.cool"
 CNB_WEB_HOST = "cnb.cool"
+SITE_ASSETS_TAG = "site-assets"
+INDEX_ASSET_NAME = "dev.json"
+CNB_STATIC_QR_ASSETS = (
+    ("site/assets/community/wechat-group.png", "wechat-group.png"),
+    ("site/assets/sponsor/wechat-pay.png", "wechat-pay.png"),
+)
 REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$")
 RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
 
@@ -101,7 +108,7 @@ def _parse_release(payload: dict[str, object]) -> CnbRelease:
     release_id = str(payload.get("id") or "").strip()
     tag_name = str(payload.get("tag_name") or "").strip()
     if not release_id or not tag_name:
-        raise SyncError(f"Malformed CNB release payload: missing id or tag_name")
+        raise SyncError("Malformed CNB release payload: missing id or tag_name")
     raw_assets = payload.get("assets") or []
     assets: list[CnbReleaseAsset] = []
     if isinstance(raw_assets, list):
@@ -127,12 +134,21 @@ def _parse_release(payload: dict[str, object]) -> CnbRelease:
     return CnbRelease(release_id=release_id, tag_name=tag_name, assets=tuple(assets))
 
 
-def _asset_matches(asset: CnbReleaseAsset | None, *, expected_size: int, expected_sha256: str) -> bool:
+def _asset_matches(
+    asset: CnbReleaseAsset | None,
+    *,
+    expected_size: int,
+    expected_sha256: str,
+    expected_md5: str | None = None,
+    require_hash_match: bool = False,
+) -> bool:
     if asset is None or asset.size != expected_size:
         return False
     if asset.hash_algo == "sha256" and asset.hash_value:
         return asset.hash_value == expected_sha256.lower()
-    return True
+    if asset.hash_algo == "md5" and asset.hash_value and expected_md5:
+        return asset.hash_value == expected_md5.lower()
+    return not require_hash_match
 
 
 def _resolve_verify_path(verify_url: str, *, expected_host: str) -> str:
@@ -242,19 +258,23 @@ class CnbReleaseClient:
             return None
         return _parse_release(json.loads(body.decode("utf-8")))
 
-    def create_release(self, index: VerifiedReleaseIndex) -> CnbRelease:
+    def create_release(
+        self,
+        *,
+        tag_name: str,
+        name: str,
+        body_text: str,
+        prerelease: bool = True,
+        make_latest: str = "true",
+    ) -> CnbRelease:
         payload = {
-            "tag_name": index.release_tag,
+            "tag_name": tag_name,
             "target_commitish": self.config.target_commitish,
-            "name": f"OpenHOYI Develop 测试版 · {index.version_code}",
-            "body": (
-                f"Mirror of https://github.com/boolean93/openhoyi/releases/tag/{index.release_tag}\n\n"
-                f"APK: `{index.apk_file}`\n"
-                f"SHA-256: `{index.apk_sha256}`\n"
-            ),
+            "name": name,
+            "body": body_text,
             "draft": False,
-            "prerelease": True,
-            "make_latest": "true",
+            "prerelease": prerelease,
+            "make_latest": make_latest,
         }
         _, body = self._api_request(
             "POST",
@@ -284,7 +304,14 @@ class CnbReleaseClient:
             raise SyncError("CNB asset-upload-url response missing upload_url or verify_url")
         return CnbUploadTarget(upload_url=upload_url, verify_url=verify_url)
 
-    def put_presigned_file(self, upload_url: str, file_path: Path, *, size: int) -> None:
+    def put_presigned_file(
+        self,
+        upload_url: str,
+        file_path: Path,
+        *,
+        size: int,
+        content_type: str = "application/octet-stream",
+    ) -> None:
         parsed = urllib.parse.urlsplit(upload_url)
         if parsed.scheme != "https" or not parsed.hostname:
             raise SyncError(f"Refusing non-HTTPS CNB upload_url: {upload_url!r}")
@@ -304,7 +331,7 @@ class CnbReleaseClient:
                 with file_path.open("rb") as fh:
                     # Never forward CNB Authorization header to pre-signed object storage URLs.
                     conn.putrequest("PUT", path, skip_host=False, skip_accept_encoding=True)
-                    conn.putheader("Content-Type", "application/octet-stream")
+                    conn.putheader("Content-Type", content_type)
                     conn.putheader("Content-Length", str(size))
                     conn.putheader("User-Agent", "OpenHOYI-CNB-Sync/1.0")
                     conn.endheaders()
@@ -384,11 +411,45 @@ class CnbReleaseClient:
         )
 
 
+def _upload_bytes_asset(
+    client,
+    release_id: str,
+    *,
+    tag_name: str,
+    asset_name: str,
+    data: bytes,
+    content_type: str,
+) -> None:
+    expected_sha256 = hashlib.sha256(data).hexdigest()
+    expected_md5 = hashlib.md5(data).hexdigest()
+    with tempfile.TemporaryDirectory(prefix="openhoyi-cnb-asset-") as tmp:
+        asset_path = Path(tmp) / asset_name
+        asset_path.write_bytes(data)
+        target = client.request_asset_upload_url(release_id, asset_name=asset_name, size=len(data))
+        client.put_presigned_file(target.upload_url, asset_path, size=len(data), content_type=content_type)
+        client.confirm_asset_upload(target.verify_url)
+    verified_release = client.get_release_by_tag(tag_name)
+    verified_asset = (
+        next((a for a in verified_release.assets if a.name == asset_name), None)
+        if verified_release is not None
+        else None
+    )
+    if not _asset_matches(
+        verified_asset,
+        expected_size=len(data),
+        expected_sha256=expected_sha256,
+        expected_md5=expected_md5,
+        require_hash_match=False,
+    ):
+        raise SyncError(f"CNB post-upload verification failed for {tag_name}/{asset_name}")
+
+
 def sync_release_to_cnb(
     client,
     index: VerifiedReleaseIndex,
     *,
     repo_slug: str,
+    repo_root: Path = ROOT,
     keep_releases: int = DEFAULT_KEEP_RELEASES,
     apk_downloader=download_and_verify_apk,
 ) -> dict[str, object]:
@@ -398,21 +459,35 @@ def sync_release_to_cnb(
         "versionCode": index.version_code,
         "apkFile": index.apk_file,
         "downloadUrl": f"https://{CNB_WEB_HOST}/{repo_slug}/-/releases/download/{index.release_tag}/{index.apk_file}",
+        "indexUrl": f"https://{CNB_WEB_HOST}/{repo_slug}/-/releases/download/{SITE_ASSETS_TAG}/{INDEX_ASSET_NAME}",
         "releaseCreated": False,
         "apkUploaded": False,
+        "assetsUploaded": [],
+        "indexUploaded": False,
         "prunedTags": [],
     }
 
+    # 1. Ensure the versioned APK release is uploaded and verified BEFORE updating site-assets/dev.json.
     release = client.get_release_by_tag(index.release_tag)
     if release is None:
-        release = client.create_release(index)
+        release = client.create_release(
+            tag_name=index.release_tag,
+            name=f"OpenHOYI Develop 测试版 · {index.version_code}",
+            body_text=(
+                f"Mirror of https://github.com/boolean93/openhoyi/releases/tag/{index.release_tag}\n\n"
+                f"APK: `{index.apk_file}`\n"
+                f"SHA-256: `{index.apk_sha256}`\n"
+            ),
+            prerelease=True,
+            make_latest="true",
+        )
         summary["releaseCreated"] = True
 
     existing_asset = next((a for a in release.assets if a.name == index.apk_file), None)
     if not _asset_matches(existing_asset, expected_size=index.apk_size, expected_sha256=index.apk_sha256):
         with tempfile.TemporaryDirectory(prefix="openhoyi-cnb-sync-") as tmp:
             apk_path = Path(tmp) / index.apk_file
-            apk_downloader(
+            apk_md5 = apk_downloader(
                 index.download_url,
                 apk_path,
                 expected_size=index.apk_size,
@@ -423,7 +498,12 @@ def sync_release_to_cnb(
                 asset_name=index.apk_file,
                 size=index.apk_size,
             )
-            client.put_presigned_file(upload_target.upload_url, apk_path, size=index.apk_size)
+            client.put_presigned_file(
+                upload_target.upload_url,
+                apk_path,
+                size=index.apk_size,
+                content_type="application/vnd.android.package-archive",
+            )
             client.confirm_asset_upload(upload_target.verify_url)
 
         verified_release = client.get_release_by_tag(index.release_tag)
@@ -432,12 +512,75 @@ def sync_release_to_cnb(
             if verified_release is not None
             else None
         )
-        if not _asset_matches(verified_asset, expected_size=index.apk_size, expected_sha256=index.apk_sha256):
+        if not _asset_matches(
+            verified_asset,
+            expected_size=index.apk_size,
+            expected_sha256=index.apk_sha256,
+            expected_md5=apk_md5,
+        ):
             raise SyncError(
                 f"CNB post-upload verification failed for {repo_slug} {index.release_tag}/{index.apk_file}"
             )
         summary["apkUploaded"] = True
 
+    # 2. Ensure persistent site-assets release exists for static QR PNGs and updates/dev.json.
+    site_release = client.get_release_by_tag(SITE_ASSETS_TAG)
+    if site_release is None:
+        site_release = client.create_release(
+            tag_name=SITE_ASSETS_TAG,
+            name="OpenHOYI Site & Update Index Assets",
+            body_text="Automated mirror of verified updates/dev.json and official QR assets.",
+            prerelease=True,
+            make_latest="false",
+        )
+
+    uploaded_assets: list[str] = []
+    for rel_path, asset_name in CNB_STATIC_QR_ASSETS:
+        local_file = repo_root / rel_path
+        if not local_file.is_file():
+            continue
+        raw = local_file.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        md5 = hashlib.md5(raw).hexdigest()
+        existing_qr = next((a for a in site_release.assets if a.name == asset_name), None)
+        if not _asset_matches(
+            existing_qr,
+            expected_size=len(raw),
+            expected_sha256=sha,
+            expected_md5=md5,
+            require_hash_match=True,
+        ):
+            _upload_bytes_asset(
+                client,
+                site_release.release_id,
+                tag_name=SITE_ASSETS_TAG,
+                asset_name=asset_name,
+                data=raw,
+                content_type="image/png",
+            )
+            uploaded_assets.append(asset_name)
+    summary["assetsUploaded"] = uploaded_assets
+
+    # 3. Publish site-assets/dev.json LAST so CNB index never leads CNB APK availability.
+    existing_index = next((a for a in site_release.assets if a.name == INDEX_ASSET_NAME), None)
+    if not _asset_matches(
+        existing_index,
+        expected_size=len(index.raw_bytes),
+        expected_sha256=index.raw_sha256,
+        expected_md5=index.raw_md5,
+        require_hash_match=True,
+    ):
+        _upload_bytes_asset(
+            client,
+            site_release.release_id,
+            tag_name=SITE_ASSETS_TAG,
+            asset_name=INDEX_ASSET_NAME,
+            data=index.raw_bytes,
+            content_type="application/json; charset=utf-8",
+        )
+        summary["indexUploaded"] = True
+
+    # 4. Prune old dev-N releases beyond keep_releases (never touches site-assets or non-dev tags).
     all_releases = client.list_releases()
     stale = select_stale_releases(all_releases, current_tag=index.release_tag, keep_releases=keep_releases)
     pruned_tags: list[str] = []
@@ -451,7 +594,7 @@ def sync_release_to_cnb(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Sync verified OpenHOYI release APKs to CNB (cnb.cool).")
+    parser = argparse.ArgumentParser(description="Sync verified OpenHOYI release artifacts to CNB (cnb.cool).")
     parser.add_argument("--index-file", type=Path, default=None, help="Local verified updates/dev.json path")
     parser.add_argument(
         "--index-url",

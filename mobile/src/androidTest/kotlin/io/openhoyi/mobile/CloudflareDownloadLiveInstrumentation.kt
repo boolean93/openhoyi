@@ -33,7 +33,10 @@ class CloudflareDownloadLiveInstrumentation : Instrumentation() {
             val mirror = ReleaseUpdateHttpCall(acceleratedEnabled = true,
                 installedSignerSha256 = canonical.signerSha256, diagnostic = events::add).execute()
             phase = "accelerated-index-source"
-            check(events.any { it.source == ReleaseSource.CLOUDFLARE && it.outcome == ReleaseTransferOutcome.SUCCESS })
+            check(events.any {
+                it.source in setOf(ReleaseSource.CNB, ReleaseSource.CLOUDFLARE) &&
+                    it.outcome == ReleaseTransferOutcome.SUCCESS
+            })
             check(mirror.versionCode == canonical.versionCode && mirror.apkSha256 == canonical.apkSha256 &&
                 mirror.signerSha256 == canonical.signerSha256 && mirror.apkSize == canonical.apkSize &&
                 mirror.downloadUrl == canonical.downloadUrl) { "Mirror does not match current canonical release" }
