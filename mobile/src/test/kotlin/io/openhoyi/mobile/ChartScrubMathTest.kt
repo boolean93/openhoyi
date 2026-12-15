@@ -94,6 +94,43 @@ class ChartScrubMathTest {
         assertNull(insideGap.first)
         assertNull(insideGap.second)
         assertNull(insideGap.delta)
+
+        // Never extrapolate >300 ms past shorter cup's end, and never bridge a 2500 ms telemetry gap.
+        val justAfterFirstEnd = ChartScrubMath.buildComparisonSnapshot(series, 5_400L)
+        assertNull(justAfterFirstEnd.first)
+        assertEquals(8.6f, justAfterFirstEnd.second!!.value, 0.001f)
+        assertNull(justAfterFirstEnd.delta)
+
+        val gappedSeries = MetricChartSeries(
+            metric = ChartMetric.PRESSURE,
+            current = listOf(
+                listOf(ChartValue(0L, 4.0f), ChartValue(5_000L, 9.0f)),
+                listOf(ChartValue(7_500L, 8.5f), ChartValue(10_000L, 8.0f)),
+            ),
+            reference = emptyList(),
+            range = ChartRange(0f, 12f),
+            step = 2f,
+        )
+        assertNull(ChartScrubMath.nearestSeriesValue(gappedSeries.current, 6_200L))
+        assertEquals(9.0f, ChartScrubMath.nearestSeriesValue(gappedSeries.current, 5_000L)!!.value, 0.001f)
+    }
+
+    @Test fun formatDeltaSuppressesNegativeZero() {
+        assertEquals("0.0 bar", ChartScrubMath.formatDelta(ChartMetric.PRESSURE, -0.02f))
+        assertEquals("0.0 bar", ChartScrubMath.formatDelta(ChartMetric.PRESSURE, 0.02f))
+        assertEquals("0.00 °C", ChartScrubMath.formatDelta(ChartMetric.TEMPERATURE, -0.002f))
+        assertEquals("-0.1 bar", ChartScrubMath.formatDelta(ChartMetric.PRESSURE, -0.1f))
+        assertEquals("+0.05 °C", ChartScrubMath.formatDelta(ChartMetric.TEMPERATURE, 0.05f))
+    }
+
+    @Test fun splitTwoColumnsRespectsAsymmetricContentWidths() {
+        val (left, right) = ChartScrubMath.splitTwoColumns(innerWidth = 210f, leftMeasured = 140f, rightMeasured = 70f)
+        assertEquals(140f, left, 0.01f)
+        assertEquals(70f, right, 0.01f)
+
+        val (clampedLeft, clampedRight) = ChartScrubMath.splitTwoColumns(innerWidth = 150f, leftMeasured = 140f, rightMeasured = 70f)
+        assertEquals(100f, clampedLeft, 0.01f)
+        assertEquals(50f, clampedRight, 0.01f)
     }
 
     @Test fun tooltipPlacementAvoidsCrosshairAndFallsBackToTwoColumnsInTightHeight() {
