@@ -66,9 +66,9 @@ internal class AboutCommunitySponsorCard(
 
     init {
         val shell = style.column("product/settings/app/community/shell").apply {
-            setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(12))
+            setPadding(style.dp(19), style.dp(14), style.dp(19), style.dp(21))
             background = style.shape(style.surface, true, 16)
-            markSettingsGroupMaterial(style)
+            markSettingsGroupMaterial(style, emphasizedShadow = true)
         }
 
         headerRow = style.row("product/settings/app/community/toggle").apply {

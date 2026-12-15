@@ -56,25 +56,6 @@ class AppSettingsActivity : ThemedActivity() {
         settingsDivider(this, theme, visual)
         navigationVisibilityCard = NavigationVisibilityPreferencesCard(this, theme, visual)
         feedbackCard = BrewFeedbackPreferencesCard(this, body, visual)
-        val info = settingsGroup(this, body, getString(R.string.application_info), visual)
-        fun infoRow(label: Int, value: String, description: String = value, selectable: Boolean = false) {
-            if (info.childCount > 0) settingsDivider(this, info, visual)
-            val key=when(label) {R.string.settings_info_name->"name";R.string.settings_info_version->"version";R.string.settings_info_mode->"mode";else->"package"}
-            val name=style.text(getString(label),TaskProductVisualStyle.auxiliary,"product/settings/app/info/$key/label",true)
-            val content=style.text(value,TaskProductVisualStyle.body,"product/settings/app/info/$key/value").apply {
-                contentDescription=description
-                if(selectable) {setTextIsSelectable(true);minimumHeight=style.dp(48);minHeight=style.dp(48)}
-            }
-            style.add(info,visual.pair(name,content,"product/settings/app/info/$key",false))
-        }
-        infoRow(R.string.settings_info_name, getString(R.string.app_name))
-        infoRow(R.string.settings_info_version,
-            getString(R.string.settings_info_version_value, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
-            getString(R.string.application_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
-        infoRow(R.string.settings_info_mode,
-            getString(if (BuildConfig.MOCK_MODE) R.string.application_mode_mock else R.string.application_mode_alpha))
-        infoRow(R.string.settings_info_package, BuildConfig.APPLICATION_ID,
-            getString(R.string.application_package, BuildConfig.APPLICATION_ID), selectable = true)
         val diagnostics = settingsGroup(this, body, getString(R.string.settings_diagnostics_devices), visual)
         style.add(diagnostics,style.text(getString(R.string.app_settings_export_hint),TaskProductVisualStyle.auxiliary,secondary=true))
         HoyiUi.button(this, diagnostics, getString(R.string.app_settings_export)) {
@@ -95,6 +76,25 @@ class AppSettingsActivity : ThemedActivity() {
         }.apply { asTaskTextAction(); gravity = Gravity.START or Gravity.CENTER_VERTICAL
             visual.action(this,icon="chevron",atEnd=true);tag="product/settings/app/machine"
         }
+        val info = settingsGroup(this, body, getString(R.string.application_info), visual)
+        fun infoRow(label: Int, value: String, description: String = value, selectable: Boolean = false) {
+            if (info.childCount > 0) settingsDivider(this, info, visual)
+            val key=when(label) {R.string.settings_info_name->"name";R.string.settings_info_version->"version";R.string.settings_info_mode->"mode";else->"package"}
+            val name=style.text(getString(label),TaskProductVisualStyle.auxiliary,"product/settings/app/info/$key/label",true)
+            val content=style.text(value,TaskProductVisualStyle.body,"product/settings/app/info/$key/value").apply {
+                contentDescription=description
+                if(selectable) {setTextIsSelectable(true);minimumHeight=style.dp(48);minHeight=style.dp(48)}
+            }
+            style.add(info,visual.pair(name,content,"product/settings/app/info/$key",false))
+        }
+        infoRow(R.string.settings_info_name, getString(R.string.app_name))
+        infoRow(R.string.settings_info_version,
+            getString(R.string.settings_info_version_value, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+            getString(R.string.application_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
+        infoRow(R.string.settings_info_mode,
+            getString(if (BuildConfig.MOCK_MODE) R.string.application_mode_mock else R.string.application_mode_alpha))
+        infoRow(R.string.settings_info_package, BuildConfig.APPLICATION_ID,
+            getString(R.string.application_package, BuildConfig.APPLICATION_ID), selectable = true)
     }
     override fun onStart() {
         super.onStart()

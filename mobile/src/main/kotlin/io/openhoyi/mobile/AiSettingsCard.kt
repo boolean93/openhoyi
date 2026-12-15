@@ -112,7 +112,6 @@ internal object AiSettingsCard {
         }
         row(R.string.ai_reasoning_title, "settings/ai/reasoning",
             { activity.getString(AiReasoningPreference.read(activity).label) }) { openChat(AiChatActivity.SETTINGS_REASONING) }
-        row(R.string.ai_usage_title, "settings/ai/usage") { openChat(AiChatActivity.SETTINGS_USAGE) }
         if (!BuildConfig.MOCK_MODE) {
             val reviews = (activity.application as MobileApplication).shotReviews
             row(R.string.settings_ai_review, "settings/ai/review", { activity.getString(when {
@@ -123,6 +122,7 @@ internal object AiSettingsCard {
                 else -> R.string.settings_ai_off
             }) }) { openKey(review = keyStore.status() == AiKeyStatus.SAVED) }
         }
+        row(R.string.ai_usage_title, "settings/ai/usage") { openChat(AiChatActivity.SETTINGS_USAGE) }
         style.divider(card, top = 1, bottom = 4)
         if (BuildConfig.MOCK_MODE) {
             style.action(card, activity.getString(R.string.ai_preview_title), "settings/ai-chat-preview", top = 0) {
