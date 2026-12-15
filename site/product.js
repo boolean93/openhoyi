@@ -32,7 +32,8 @@
         if (index.releaseTag !== tag || index.apkFile !== filename ||
             index.downloadUrl !== apkUrl || index.releaseUrl !== releaseUrl) return;
 
-        directApk.href = apkUrl;
+        const cnbApkUrl = `https://cnb.cool/openhoyi/openhoyi/-/releases/download/${tag}/${filename}`;
+        directApk.href = cnbApkUrl;
         downloadRelease.href = releaseUrl;
         downloadRelease.classList.replace('button-primary', 'button-outline');
         directApk.hidden = false;

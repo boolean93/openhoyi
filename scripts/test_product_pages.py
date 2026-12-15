@@ -254,6 +254,7 @@ class ProductPagesTest(unittest.TestCase):
         self.assertEqual(fallback["href"], RELEASES)
         self.assertIn("index.downloadUrl !== apkUrl", self.js)
         self.assertIn("index.releaseUrl !== releaseUrl", self.js)
+        self.assertIn("directApk.href = cnbApkUrl", self.js)
         self.assertIn("directApk.hidden = false", self.js)
         download = self.section("download")
         before_button = download.split(f'href="{RELEASES}"', 1)[0]
@@ -309,9 +310,11 @@ class ProductPagesTest(unittest.TestCase):
         # arbitrary outbound links may be added to the progressive enhancement.
         request = "fetch('./updates/dev.json', { signal: controller.signal, cache: 'no-cache', redirect: 'error' })"
         github = "https://github.com/${repository}/releases"
+        cnb = "https://cnb.cool/openhoyi/openhoyi/-/releases/download/${tag}/${filename}"
         self.assertEqual(self.js.count(request), 1)
         self.assertEqual(self.js.count(github), 1)
-        local_js = self.js.replace(request, "", 1).replace(github, "", 1)
+        self.assertEqual(self.js.count(cnb), 1)
+        local_js = self.js.replace(request, "", 1).replace(github, "", 1).replace(cnb, "", 1)
         for forbidden in ("fetch(", "XMLHttpRequest", "WebSocket", "navigator.bluetooth",
                           "sendBeacon", "eval(", "https://", "clipboard"):
             self.assertNotIn(forbidden, local_js)

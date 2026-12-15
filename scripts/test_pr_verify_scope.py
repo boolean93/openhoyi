@@ -106,7 +106,8 @@ class ClassifyPathsTests(unittest.TestCase):
         self.assertTrue(scope.is_non_app_release_path("docs/ble-protocol.md"))
         self.assertTrue(scope.is_non_app_release_path("site/index.html"))
         # Distribution/Pages-only sync scripts & Cloudflare Worker mirror do not affect APK or Mock AVD.
-        for path in ("scripts/r2_sync.py", "scripts/test_r2_sync.py",
+        for path in ("scripts/cnb_sync.py", "scripts/test_cnb_sync.py",
+                     "scripts/r2_sync.py", "scripts/test_r2_sync.py",
                      "scripts/release_update_index.py", "scripts/test_release_update_index.py",
                      "infra/cloudflare-worker/github-proxy.js"):
             with self.subTest(path=path):
