@@ -1,10 +1,12 @@
 package io.openhoyi.mobile
 
+import android.Manifest
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.content.ServiceConnection
 import android.os.Build
@@ -24,6 +26,7 @@ import kotlinx.coroutines.delay
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.View
 import android.view.WindowManager
@@ -93,7 +96,10 @@ class AiChatActivity : ThemedActivity() {
         internal const val SETTINGS_REASONING = "reasoning"
         internal const val SETTINGS_USAGE = "usage"
         private const val COMPLETION_REVIEW_TICKET = "openhoyi.completion-review-ticket"
+        private const val REQUEST_PICK_ATTACHMENT = 8417
         private const val REQUEST_SEQUENCE_EDITOR = 8418
+        private const val REQUEST_CAPTURE_IMAGE = 8419
+        private const val REQUEST_CAMERA_PERMISSION = 8420
 
         internal fun completionReviewIntent(context: Context, ticket: String): Intent =
             Intent(context, AiChatActivity::class.java)
@@ -124,6 +130,8 @@ class AiChatActivity : ThemedActivity() {
     private var attachmentDialog: AlertDialog? = null
     private var pickerEpoch: String? = null
     private var pickerGeneration = -1L
+    private var pendingCameraFile: String? = null
+    private var stickToBottomOnEntry = false
     private var busy = false
     private var pendingCompletionQuestion: String? = null
     private val completionReviewAccess get() = (application as MobileApplication).completionShotReviewAccess
@@ -174,6 +182,11 @@ class AiChatActivity : ThemedActivity() {
         if (savedInstanceState == null) memory.completionReviewTicket = intent.getStringExtra(COMPLETION_REVIEW_TICKET)
         pickerEpoch = savedInstanceState?.getString("ai-picker-epoch")
         pickerGeneration = savedInstanceState?.getLong("ai-picker-generation", -1L) ?: -1L
+        pendingCameraFile = savedInstanceState?.getString("ai-camera-file")
+            ?.takeIf(AiAttachmentCameraPolicy::isValidFileName)
+        if (pendingCameraFile == null) {
+            scope.launch(Dispatchers.IO) { AiAttachmentCameraCapture.cleanupStale(this@AiChatActivity) }
+        }
         visual = SettingsVisualStyle(this)
         presentation = AiChatPresentation(this, visual, memory.draft, memory.selectionStart, memory.selectionEnd,
             onBack = { finish() },
@@ -181,7 +194,7 @@ class AiChatActivity : ThemedActivity() {
             onKey = { stop(); startActivity(Intent(this, AiKeyActivity::class.java)) },
             onSendOrStop = { if (busy) stop() else sendOrConfirm() },
             onOpenLink = ::confirmExternalLink,
-            onUsage = ::showUsage, onChooseAttachment = { pickAttachment(it) },
+            onUsage = ::showUsage, onChooseAttachment = ::chooseAttachment,
             onRemoveAttachment = ::removeAttachment, onModel = ::showModels, onReasoning = ::showReasoning,
             onOpenCurve = ::openCurveCard, curveAvailable = ::curveCardAvailable,
             onReviewCurve = ::reviewCurveCard, curveReviewable = ::curveCardReviewable,
@@ -189,7 +202,8 @@ class AiChatActivity : ThemedActivity() {
             onReviewAction = ::reviewActionCard, actionReviewable = ::actionCardReviewable,
             actionCommitted = { card -> card.fingerprint in memory.committedActionFingerprints },
             resolveActionCurveName = { id -> (application as MobileApplication).historicalCurveName(id) ?: id },
-            onSwapDraft = ::swapDraft, pageBackgrounds = (application as MobileApplication).pageBackgrounds)
+            onSwapDraft = ::swapDraft, onSelectTemplate = ::selectPromptTemplate,
+            pageBackgrounds = (application as MobileApplication).pageBackgrounds)
         transcript = presentation.transcript
         input = presentation.input
         send = presentation.send
@@ -219,9 +233,24 @@ class AiChatActivity : ThemedActivity() {
                 memory.keyRevision = AiKeyStore(this@AiChatActivity).revision(); render()
             }
         }
+        stickToBottomOnEntry = AiChatScrollPolicy.shouldScrollToLatestOnEntry(
+            freshSession = freshSession,
+            lineCount = memory.lines.size,
+            hasUnfinished = memory.unfinished != null,
+        )
+        scroll?.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) stickToBottomOnEntry = false
+            false
+        }
+        val keepLatest = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (stickToBottomOnEntry) scroll?.post { if (stickToBottomOnEntry) scrollToLatest() }
+        }
+        scroll?.addOnLayoutChangeListener(keepLatest)
+        scroll?.getChildAt(0)?.addOnLayoutChangeListener(keepLatest)
         scroll?.doOnLayout {
-            // A fresh Activity has no scroll position; bring an interrupted exchange into view.
-            it.scrollTo(0, if (freshSession && memory.unfinished != null) transcript.height else memory.scrollY)
+            // A fresh entry with conversation history jumps straight to the latest messages.
+            if (stickToBottomOnEntry) scrollToLatest()
+            else it.scrollTo(0, memory.scrollY)
         }
         if (savedInstanceState == null) {
             val entry = intent.getStringExtra(SETTINGS_ENTRY)
@@ -368,6 +397,7 @@ class AiChatActivity : ThemedActivity() {
         return saved
     }
     private fun newConversation() {
+        stickToBottomOnEntry = false
         cancelOcr()
         stop()
         val epoch = memory.credentialEpoch
@@ -579,6 +609,8 @@ class AiChatActivity : ThemedActivity() {
                 restoreComposer(candidate)
                 memory.ocr.addAll(candidate.ocr); memory.inactive.addAll(candidate.inactive); memory.usage = AiUsageLedger(candidate.usage)
                 configureUsage(); render()
+                if (memory.lines.isNotEmpty() || memory.unfinished != null) scrollToLatestSoon()
+                else scroll?.scrollTo(0, 0)
             }.create().also { dialog ->
                 attachmentDialog = dialog
                 dialog.setOnDismissListener { if (attachmentDialog === dialog) attachmentDialog = null }
@@ -609,6 +641,92 @@ class AiChatActivity : ThemedActivity() {
                 dialog.show(); visual.dialog(dialog)
             }
     }
+    private fun chooseAttachment(choice: AiAttachmentChoice) {
+        when (choice) {
+            AiAttachmentChoice.CAMERA -> takePhotoAttachment()
+            AiAttachmentChoice.IMAGE -> pickAttachment(image = true)
+            AiAttachmentChoice.DOCUMENT -> pickAttachment(image = false)
+        }
+    }
+    private fun takePhotoAttachment() {
+        when (AiAttachmentCameraPolicy.gate(
+            busy = busy,
+            attachmentBusy = attachmentBusy,
+            dialogOpen = attachmentDialog != null,
+            modelId = memory.protocol.modelId,
+            existingCount = memory.attachments.size,
+            hasEpoch = memory.credentialEpoch != null,
+        )) {
+            AiAttachmentCameraPolicy.Gate.IGNORE -> return
+            AiAttachmentCameraPolicy.Gate.MODEL_UNSUPPORTED -> {
+                memory.notice = R.string.ai_model_image_unavailable; render(); scrollToLatestSoon(); return
+            }
+            AiAttachmentCameraPolicy.Gate.LIMIT_REACHED -> {
+                memory.notice = R.string.ai_attachment_error_count; render(); scrollToLatestSoon(); return
+            }
+            AiAttachmentCameraPolicy.Gate.SESSION_UNAVAILABLE -> {
+                memory.notice = R.string.ai_session_unavailable; render(); scrollToLatestSoon(); return
+            }
+            AiAttachmentCameraPolicy.Gate.READY -> Unit
+        }
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            launchCameraCapture()
+        } else {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA_PERMISSION)
+        }
+    }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_CAMERA_PERMISSION) return
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            launchCameraCapture()
+        } else {
+            memory.notice = R.string.ai_attachment_camera_permission_denied
+            render()
+            scrollToLatestSoon()
+        }
+    }
+    private fun launchCameraCapture() {
+        when (AiAttachmentCameraPolicy.gate(
+            busy = busy,
+            attachmentBusy = attachmentBusy,
+            dialogOpen = attachmentDialog != null,
+            modelId = memory.protocol.modelId,
+            existingCount = memory.attachments.size,
+            hasEpoch = memory.credentialEpoch != null,
+        )) {
+            AiAttachmentCameraPolicy.Gate.IGNORE -> return
+            AiAttachmentCameraPolicy.Gate.MODEL_UNSUPPORTED -> {
+                memory.notice = R.string.ai_model_image_unavailable; render(); scrollToLatestSoon(); return
+            }
+            AiAttachmentCameraPolicy.Gate.LIMIT_REACHED -> {
+                memory.notice = R.string.ai_attachment_error_count; render(); scrollToLatestSoon(); return
+            }
+            AiAttachmentCameraPolicy.Gate.SESSION_UNAVAILABLE -> {
+                memory.notice = R.string.ai_session_unavailable; render(); scrollToLatestSoon(); return
+            }
+            AiAttachmentCameraPolicy.Gate.READY -> Unit
+        }
+        rememberInput()
+        val target = runCatching { AiAttachmentCameraCapture.prepare(this, pendingCameraFile) }.getOrNull()
+        if (target == null) {
+            memory.notice = R.string.ai_attachment_camera_unavailable; render(); scrollToLatestSoon(); return
+        }
+        pickerEpoch = memory.credentialEpoch
+        pickerGeneration = memory.attachmentGeneration
+        pendingCameraFile = target.file.name
+        try {
+            startActivityForResult(target.intent, REQUEST_CAPTURE_IMAGE)
+        } catch (_: Exception) {
+            AiAttachmentCameraCapture.revoke(this, target.uri)
+            AiAttachmentCameraCapture.deleteSilently(target.file)
+            pickerEpoch = null
+            pendingCameraFile = null
+            memory.notice = R.string.ai_attachment_camera_unavailable
+            render()
+            scrollToLatestSoon()
+        }
+    }
     private fun pickAttachment(image: Boolean) {
         if (busy || attachmentBusy || attachmentDialog != null) return
         if (image && !AiModelPolicy.known(memory.protocol.modelId).images) {
@@ -617,8 +735,41 @@ class AiChatActivity : ThemedActivity() {
         rememberInput()
         pickerEpoch = memory.credentialEpoch; pickerGeneration = memory.attachmentGeneration
         if (pickerEpoch == null) { memory.notice = R.string.ai_session_unavailable; render() }
-        else try { startActivityForResult(if (image) AiAttachmentPicker.imageIntent() else AiAttachmentPicker.documentIntent(), 8417) }
+        else try { startActivityForResult(if (image) AiAttachmentPicker.imageIntent() else AiAttachmentPicker.documentIntent(), REQUEST_PICK_ATTACHMENT) }
         catch (_: Exception) { memory.notice = R.string.ai_attachment_unavailable; render() }
+    }
+    private fun selectPromptTemplate(template: AiPromptTemplate) {
+        if (busy || attachmentBusy || attachmentDialog != null) return
+        val text = getString(template.promptRes)
+        when (AiPromptTemplates.applyAction(input.text.toString(), text)) {
+            AiPromptTemplates.ApplyAction.NO_OP -> {
+                val cursor = AiPromptTemplates.cursorIndex(text).coerceIn(0, input.length())
+                input.requestFocus()
+                input.setSelection(cursor)
+            }
+            AiPromptTemplates.ApplyAction.INSERT_DIRECTLY -> applyPromptTemplate(text)
+            AiPromptTemplates.ApplyAction.CONFIRM_OVERWRITE -> {
+                attachmentDialog = AlertDialog.Builder(this)
+                    .setTitle(R.string.ai_template_replace_title)
+                    .setMessage(R.string.ai_template_replace_body)
+                    .setNegativeButton(R.string.ai_cancel, null)
+                    .setPositiveButton(R.string.ai_template_replace_confirm) { _, _ ->
+                        if (!busy && !attachmentBusy) applyPromptTemplate(text)
+                    }
+                    .create().also { dialog ->
+                        dialog.setOnDismissListener { if (attachmentDialog === dialog) attachmentDialog = null }
+                        dialog.show(); visual.dialog(dialog)
+                    }
+            }
+        }
+    }
+    private fun applyPromptTemplate(text: String) {
+        presentation.setDraftCapacity(AiChatPolicy.INPUT_CHARS)
+        input.setText(text)
+        val cursor = AiPromptTemplates.cursorIndex(text).coerceIn(0, input.length())
+        input.requestFocus()
+        input.setSelection(cursor)
+        rememberInput()
     }
     private fun removeAttachment(item: AiAttachment) {
         if (busy || attachmentBusy) return
@@ -678,12 +829,40 @@ class AiChatActivity : ThemedActivity() {
             }
             return
         }
-        if (requestCode != 8417 || resultCode != RESULT_OK) return
+        if (requestCode == REQUEST_CAPTURE_IMAGE) {
+            val fileName = pendingCameraFile
+            pendingCameraFile = null
+            val file = AiAttachmentCameraCapture.resolve(this, fileName)
+            val uri = file?.let { runCatching { AiAttachmentCameraCapture.uriFor(this, it) }.getOrNull() }
+            uri?.let { AiAttachmentCameraCapture.revoke(this, it) }
+            if (resultCode != RESULT_OK) {
+                AiAttachmentCameraCapture.deleteSilently(file)
+                pickerEpoch = null
+                return
+            }
+            if (file == null || uri == null || !file.isFile || file.length() <= 0L) {
+                AiAttachmentCameraCapture.deleteSilently(file)
+                pickerEpoch = null
+                memory.notice = R.string.ai_attachment_unavailable
+                render()
+                scrollToLatestSoon()
+                return
+            }
+            importAttachment(uri) { AiAttachmentCameraCapture.deleteSilently(file) }
+            return
+        }
+        if (requestCode != REQUEST_PICK_ATTACHMENT || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-        val epoch = pickerEpoch ?: return
+        importAttachment(uri)
+    }
+    private fun importAttachment(uri: Uri, onCleanup: () -> Unit = {}) {
+        val epoch = pickerEpoch
         val version = pickerGeneration
         pickerEpoch = null
-        if (epoch != memory.credentialEpoch || version != memory.attachmentGeneration || busy || attachmentBusy) return
+        if (epoch == null || epoch != memory.credentialEpoch || version != memory.attachmentGeneration || busy || attachmentBusy) {
+            runCatching(onCleanup)
+            return
+        }
         val existing = memory.attachments.toList()
         attachmentBusy = true; render()
         scope.launch {
@@ -740,13 +919,14 @@ class AiChatActivity : ThemedActivity() {
             }
             catch (_: Exception) { attachmentFailed = true; attachmentTrace.failed(AiAttachmentProblem.UNAVAILABLE); memory.notice = R.string.ai_attachment_unavailable }
             finally {
+                withContext(NonCancellable + Dispatchers.IO) { runCatching(onCleanup) }
                 if (!referenced) created.get()?.let { item -> withContext(NonCancellable + Dispatchers.IO) {
                     AiAttachmentVault(this@AiChatActivity, epoch).remove(item)
                 } }
                 attachmentBusy = false
                 if (!isDestroyed) {
                     render()
-                    if (attachmentFailed) scroll?.post { scroll?.fullScroll(View.FOCUS_DOWN) }
+                    if (attachmentFailed) scrollToLatestSoon()
                 }
             }
         }
@@ -815,6 +995,7 @@ class AiChatActivity : ThemedActivity() {
             pendingCompletionQuestion = line.text
         } else if (!memory.submission.begin(line.text)) return
         cancelCurveProposal()
+        stickToBottomOnEntry = false
         busy = true
         compactionStatus = CompactionStatus.IDLE
         streamPreview = AiStreamPreview()
@@ -833,7 +1014,7 @@ class AiChatActivity : ThemedActivity() {
             input.text.clear()
         }
         render()
-        scroll?.post { scroll?.fullScroll(View.FOCUS_DOWN) }
+        scrollToLatestSoon()
         // Checkpoint the draft before any request or tool can begin.
         if (!persistSession()) {
             closeQuestionWrite(); restoreUnsentSubmission(); busy = false; render(); return
@@ -1003,7 +1184,7 @@ class AiChatActivity : ThemedActivity() {
                     // Partial/safety/error results may keep display evidence, never a live save action.
                     cancelCurveProposal()
                     persistSession(previousUnfinished); render()
-                    scroll?.post { scroll?.fullScroll(View.FOCUS_DOWN) }
+                    scrollToLatestSoon()
                 }
             }
         }
@@ -1337,14 +1518,24 @@ class AiChatActivity : ThemedActivity() {
         memory.focused = input.hasFocus()
         memory.scrollY = scroll?.scrollY ?: 0
     }
+    private fun scrollToLatest() {
+        val view = scroll ?: return
+        val child = view.getChildAt(0) ?: return
+        view.scrollTo(0, AiChatScrollPolicy.bottomScrollY(child.height, view.height, view.paddingTop, view.paddingBottom))
+    }
+    private fun scrollToLatestSoon() {
+        scroll?.post { scrollToLatest() }
+    }
     override fun onSaveInstanceState(outState: Bundle) {
         rememberInput()
         outState.putString("ai-picker-epoch", pickerEpoch)
         outState.putLong("ai-picker-generation", pickerGeneration)
+        outState.putString("ai-camera-file", pendingCameraFile)
         super.onSaveInstanceState(outState)
     }
     override fun onPause() {
         // Cancel before another screen can replace/delete the key; never resume from the checkpoint.
+        stickToBottomOnEntry = false
         rememberInput(); presentation.dismissOptions()
         val stopped = stop()
         cancelOcr(); draftSave?.cancel()
@@ -1356,7 +1547,11 @@ class AiChatActivity : ThemedActivity() {
         super.onStop()
     }
     override fun onDestroy() {
-        if (isFinishing) abandonCompletionReview()
+        if (isFinishing) {
+            abandonCompletionReview()
+            AiAttachmentCameraCapture.deleteSilently(AiAttachmentCameraCapture.resolve(this, pendingCameraFile))
+            pendingCameraFile = null
+        }
         // A cancelled transport can finish on IO after this Activity has been replaced.
         synchronized(sessionLock) { usageGeneration++ }
         presentation.dismissOptions()

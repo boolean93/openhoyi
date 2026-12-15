@@ -6,6 +6,7 @@
     <queries>
         <intent><action android:name="android.intent.action.INSTALL_PACKAGE" /><data android:mimeType="application/vnd.android.package-archive" /></intent>
         <intent><action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" /></intent>
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
     </queries>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
@@ -83,6 +84,10 @@
         <provider android:name=".CurveShareFileProvider" android:authorities="${applicationId}.curveshare"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/curve_share_paths" />
+        </provider>
+        <provider android:name=".AiCameraFileProvider" android:authorities="${applicationId}.aicamera"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/ai_camera_paths" />
         </provider>
         <service android:name=".MobileService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="false" />
     </application>

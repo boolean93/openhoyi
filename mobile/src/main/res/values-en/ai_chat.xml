@@ -52,8 +52,11 @@
     <string name="ai_compact_failed">Context summarization did not complete. Original history and draft are retained. The answer was not requested and no automatic retry was sent. The summary request may still incur charges.</string>
     <string name="ai_compacted">The first %1$d turns were summarized for the model; the full visible chat remains. Summaries may omit details; restate important requirements.</string>
     <string name="ai_attachment_add">Add attachment</string>
+    <string name="ai_attachment_camera">Take photo</string>
     <string name="ai_attachment_image">Choose image</string>
     <string name="ai_attachment_document">Choose file</string>
+    <string name="ai_attachment_camera_permission_denied">Camera permission was denied. Enable camera access in system settings to take a photo.</string>
+    <string name="ai_attachment_camera_unavailable">Camera is unavailable. Check the device camera or try again later.</string>
     <string name="ai_attachment_remove">Remove %1$s</string>
     <string name="ai_attachment_question">Please help with the attachments.</string>
     <string name="ai_attachment_local">Attachment stored on this device, not uploaded. Sending still requires confirmation.</string>
@@ -126,4 +129,21 @@
     <string name="ai_action_draft_expired">This draft is unavailable or its source data changed. Return to chat to generate a new draft. Nothing was saved automatically.</string>
     <string name="ai_prefill_notice">Prefilled from HOYI.AI draft. Review and tap Save to confirm.</string>
     <string name="ai_quick_entry">Ask AI</string>
+    <string name="ai_template_replace_title">Replace current input?</string>
+    <string name="ai_template_replace_body">The message box already has text. Applying this template will replace it.</string>
+    <string name="ai_template_replace_confirm">Replace</string>
+    <string name="ai_template_bean_bag_label">Scan bean bag</string>
+    <string name="ai_template_bean_bag_prompt">Read the bean bag photo I took and extract the bean name, roast/purchase date, weight, and flavor notes to prepare an inventory draft.</string>
+    <string name="ai_template_recommend_curve_label">Match curve to bean</string>
+    <string name="ai_template_recommend_curve_prompt">Check my current coffee bean inventory and recommend a suitable extraction curve for them.</string>
+    <string name="ai_template_review_latest_label">Review latest shot</string>
+    <string name="ai_template_review_latest_prompt">Review my latest extraction record including its telemetry curve, identify any issues, and suggest grind or curve adjustments for the next shot.</string>
+    <string name="ai_template_compare_shots_label">Compare two shots</string>
+    <string name="ai_template_compare_shots_prompt">Compare the curves and parameters of my last two extractions, explain what likely changed in taste, and suggest the next adjustment.</string>
+    <string name="ai_template_custom_curve_label">Create / tweak curve</string>
+    <string name="ai_template_custom_curve_prompt">I want to create or tweak an extraction curve. Bean and target taste: , please generate a curve draft I can review and save.</string>
+    <string name="ai_template_sequence_label">Design multi-pour</string>
+    <string name="ai_template_sequence_prompt">Design a multi-pour or multi-curve sequence. Bean, dose, and target style: , and generate a sequence draft.</string>
+    <string name="ai_template_machine_check_label">Check machine &amp; presets</string>
+    <string name="ai_template_machine_check_prompt">Check my current coffee machine, scale status, and Home A-D presets. Is there anything I should watch out for?</string>
 </resources>
