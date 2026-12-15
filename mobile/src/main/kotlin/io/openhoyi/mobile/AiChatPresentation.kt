@@ -394,7 +394,6 @@ internal class AiChatPresentation(
                     minHeight = style.dp(48)
                     minimumWidth = style.dp(48)
                     minimumHeight = style.dp(48)
-                    setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
                     setSingleLine(false)
                     maxLines = 1
                     ellipsize = null
@@ -406,6 +405,8 @@ internal class AiChatPresentation(
                         ),
                         0, style.dp(7), 0, style.dp(5),
                     )
+                    // Set padding after background so InsetDrawable's zero horizontal padding does not wipe it.
+                    setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
                     keepOwnBackdropTreatment()
                     setOnClickListener { selectTemplate(template) }
                 }.also { chip ->
