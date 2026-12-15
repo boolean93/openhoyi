@@ -52,54 +52,71 @@ class PagesQrAssetLoaderTest {
     }
 
     @Test
-    fun prefersAcceleratedMirrorAndPersistsCacheWithConditionalHeaders() {
+    fun prefersCnbMirrorFollowsAssetRedirectAndPersistsCacheWithConditionalHeaders() {
         val cacheDir = tempFolder.newFolder("qr-cache")
         val urls = mutableListOf<String>()
         val connections = mutableListOf<FakeConnection>()
         val png = fakePng(1)
+        val assetUrl = "https://asset.cnb.cool/assets/t/qr-token-1"
 
         val store = PagesQrAssetStore(cacheDir, nowMillis = { 1_700_000_000_000L }) { url ->
             urls += url.toString()
-            FakeConnection(
-                url = url,
-                bytes = png,
-                code = 200,
-                responseHeaders = mapOf(
-                    "ETag" to "\"abc-123\"",
-                    "Last-Modified" to "Wed, 09 Dec 2026 17:13:18 GMT",
-                ),
-            ).also { connections += it }
+            if (url.toString() == PagesQrAsset.WECHAT_GROUP.cnbUrl()) {
+                FakeConnection(
+                    url = url,
+                    code = 302,
+                    responseHeaders = mapOf("Location" to assetUrl),
+                ).also { connections += it }
+            } else {
+                FakeConnection(
+                    url = url,
+                    bytes = png,
+                    code = 200,
+                    responseHeaders = mapOf(
+                        "ETag" to "\"abc-123\"",
+                        "Last-Modified" to "Wed, 09 Dec 2026 17:13:18 GMT",
+                    ),
+                ).also { connections += it }
+            }
         }
 
         val result = store.newFetchCall(PagesQrAsset.WECHAT_GROUP).execute()
         assertEquals(PagesQrFetchStatus.UPDATED, result.status)
         assertArrayEquals(png, result.bytes)
-        assertEquals(listOf(PagesQrAsset.WECHAT_GROUP.acceleratedUrl()), urls)
-        assertTrue(connections.single().disconnected)
+        assertEquals(listOf(PagesQrAsset.WECHAT_GROUP.cnbUrl(), assetUrl), urls)
+        assertTrue(connections.all { it.disconnected })
         assertArrayEquals(png, store.readCachedBytes(PagesQrAsset.WECHAT_GROUP))
         assertEquals("\"abc-123\"", store.readMeta(PagesQrAsset.WECHAT_GROUP).etag)
 
         val secondConnections = mutableListOf<FakeConnection>()
         val store2 = PagesQrAssetStore(cacheDir) { url ->
-            FakeConnection(url = url, code = 304).also { secondConnections += it }
+            if (url.toString() == PagesQrAsset.WECHAT_GROUP.cnbUrl()) {
+                FakeConnection(url = url, code = 302, responseHeaders = mapOf("Location" to assetUrl))
+                    .also { secondConnections += it }
+            } else {
+                FakeConnection(url = url, code = 304).also { secondConnections += it }
+            }
         }
         val secondResult = store2.newFetchCall(PagesQrAsset.WECHAT_GROUP).execute()
         assertEquals(PagesQrFetchStatus.NOT_MODIFIED, secondResult.status)
         assertArrayEquals(png, secondResult.bytes)
-        assertEquals("\"abc-123\"", secondConnections.single().sentHeaders["If-None-Match"])
-        assertEquals("Wed, 09 Dec 2026 17:13:18 GMT", secondConnections.single().sentHeaders["If-Modified-Since"])
+        assertEquals("\"abc-123\"", secondConnections.last().sentHeaders["If-None-Match"])
+        assertEquals("Wed, 09 Dec 2026 17:13:18 GMT", secondConnections.last().sentHeaders["If-Modified-Since"])
     }
 
     @Test
-    fun fallsBackToGithubPagesWhenAcceleratedMirrorFails() {
+    fun fallsBackToCloudflareThenGithubPagesAndRejectsUntrustedCnbRedirect() {
         val cacheDir = tempFolder.newFolder("qr-fallback")
         val urls = mutableListOf<String>()
         val png = fakePng(2)
 
         val store = PagesQrAssetStore(cacheDir) { url ->
             urls += url.toString()
-            if (urls.size == 1) throw IOException("Mirror unreachable")
-            FakeConnection(url = url, bytes = png, code = 200)
+            when (urls.size) {
+                1 -> FakeConnection(url = url, code = 302, responseHeaders = mapOf("Location" to "https://evil.example/assets/x"))
+                2 -> throw IOException("Cloudflare unreachable")
+                else -> FakeConnection(url = url, bytes = png, code = 200)
+            }
         }
 
         val result = store.newFetchCall(PagesQrAsset.WECHAT_SPONSOR).execute()
@@ -107,6 +124,7 @@ class PagesQrAssetLoaderTest {
         assertArrayEquals(png, result.bytes)
         assertEquals(
             listOf(
+                PagesQrAsset.WECHAT_SPONSOR.cnbUrl(),
                 PagesQrAsset.WECHAT_SPONSOR.acceleratedUrl(),
                 PagesQrAsset.WECHAT_SPONSOR.githubPagesUrl(),
             ),
@@ -152,7 +170,7 @@ class PagesQrAssetLoaderTest {
         val result = store.newFetchCall(PagesQrAsset.WECHAT_GROUP, forceRefresh = true).execute()
         assertEquals(PagesQrFetchStatus.UPDATED, result.status)
         assertArrayEquals(newPng, result.bytes)
-        assertEquals(listOf("${PagesQrAsset.WECHAT_GROUP.acceleratedUrl()}?t=123456789"), urls)
+        assertEquals(listOf("${PagesQrAsset.WECHAT_GROUP.cnbUrl()}?t=123456789"), urls)
         assertNull(connections.single().sentHeaders["If-None-Match"])
         assertNull(connections.single().sentHeaders["If-Modified-Since"])
     }

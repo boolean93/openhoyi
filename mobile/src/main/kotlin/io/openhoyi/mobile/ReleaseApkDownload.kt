@@ -24,8 +24,14 @@ internal class ReleaseApkDownload(
         // Existing cached indices may contain Gitee mirrors; routing is now fixed locally.
         var last: Exception? = null
         var rateLimit: ReleaseUpdateHttpException? = null
-        for (url in listOf(releaseAcceleratedApkUrl(target), target.downloadUrl)) {
-            val source = if (url == target.downloadUrl) ReleaseSource.GITHUB else ReleaseSource.CLOUDFLARE
+        val cnbUrl = releaseCnbMirrorApkUrl(target)
+        val cloudflareUrl = releaseAcceleratedApkUrl(target)
+        for (url in listOf(cnbUrl, cloudflareUrl, target.downloadUrl)) {
+            val source = when (url) {
+                cnbUrl -> ReleaseSource.CNB
+                cloudflareUrl -> ReleaseSource.CLOUDFLARE
+                else -> ReleaseSource.GITHUB
+            }
             for (attempt in 1..2) {
                 active()
                 var transferred = false

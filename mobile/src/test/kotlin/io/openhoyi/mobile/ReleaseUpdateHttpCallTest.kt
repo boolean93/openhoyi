@@ -43,50 +43,65 @@ class ReleaseUpdateHttpCallTest {
     private fun fails(block: () -> Unit) {
         try { block(); fail("Invalid HTTP response accepted") } catch (_: Exception) { }
     }
-    @Test fun cloudflareIsPreferredByDefault() {
+    @Test fun cnbIsPreferredByDefaultAndFollowsSingleExactAssetRedirect() {
         val urls = mutableListOf<String>()
-        ReleaseUpdateHttpCall { url -> urls += url.toString(); Connection(fixture()) }.execute()
-        assertEquals(listOf(ReleaseUpdateIndex.ACCELERATED_URL), urls)
+        val assetUrl = "https://asset.cnb.cool/assets/t/index-token-1"
+        val result = ReleaseUpdateHttpCall { url ->
+            urls += url.toString()
+            if (url.toString() == ReleaseUpdateIndex.CNB_URL) {
+                Connection(byteArrayOf(), 302, headers = mapOf("Location" to assetUrl))
+            } else {
+                Connection(fixture())
+            }
+        }.execute()
+        assertEquals(94L, result.versionCode)
+        assertEquals(listOf(ReleaseUpdateIndex.CNB_URL, assetUrl), urls)
     }
     @Test fun mismatchedMirrorSignerCannotMaskCanonicalRelease() {
         val urls = mutableListOf<String>()
         val result = ReleaseUpdateHttpCall(acceleratedEnabled = true, installedVersionCode = 93,
             installedSignerSha256 = "b".repeat(64)) { url ->
             urls += url.toString()
-            if (urls.size == 1) Connection(String(fixture(96)).replace("b".repeat(64), "d".repeat(64)).toByteArray())
+            if (urls.size <= 2) Connection(String(fixture(96)).replace("b".repeat(64), "d".repeat(64)).toByteArray())
             else Connection(fixture(95))
         }.execute()
         assertEquals(95L, result.versionCode)
-        assertEquals(listOf(ReleaseUpdateIndex.ACCELERATED_URL, ReleaseUpdateIndex.URL), urls)
+        assertEquals(listOf(ReleaseUpdateIndex.CNB_URL, ReleaseUpdateIndex.ACCELERATED_URL, ReleaseUpdateIndex.URL), urls)
     }
     @Test fun domesticFirstAnonymousBoundedRequest() {
         val c = Connection(fixture()); val urls = mutableListOf<String>()
         val result = ReleaseUpdateHttpCall(acceleratedEnabled = true) { url -> urls += url.toString(); c }.execute()
-        assertEquals(94L, result.versionCode); assertEquals(listOf(ReleaseUpdateIndex.ACCELERATED_URL), urls)
+        assertEquals(94L, result.versionCode); assertEquals(listOf(ReleaseUpdateIndex.CNB_URL), urls)
         assertFalse(c.instanceFollowRedirects); assertFalse(c.useCaches)
         assertEquals(2000, c.connectTimeout); assertEquals(2000, c.readTimeout)
         assertEquals("GET", c.requestMethod); assertNull(c.getRequestProperty("Authorization"))
         assertTrue(c.inputClosed); assertTrue(c.disconnected)
     }
-    @Test fun acceleratedRedirectsAreRejectedAndGithubIsSeparate() {
-        for (bad in listOf("https://evil.test/updates", ReleaseUpdateIndex.URL, ReleaseUpdateIndex.ACCELERATED_URL + "?token=secret")) {
+    @Test fun untrustedRedirectsAreRejectedAndFallBackAcrossSources() {
+        for (bad in listOf("https://evil.test/updates", "http://asset.cnb.cool/assets/t/x",
+            "https://asset.cnb.cool/assets/../secret", ReleaseUpdateIndex.URL,
+            ReleaseUpdateIndex.ACCELERATED_URL + "?token=secret")) {
             val attempts = mutableListOf<String>()
             assertEquals(94L, ReleaseUpdateHttpCall { url ->
                 attempts += url.toString()
-                if(attempts.size == 1) Connection(byteArrayOf(), 302, headers=mapOf("Location" to bad)) else Connection(fixture())
+                if (attempts.size <= 2) Connection(byteArrayOf(), 302, headers = mapOf("Location" to bad))
+                else Connection(fixture())
             }.execute().versionCode)
-            assertEquals(listOf(ReleaseUpdateIndex.ACCELERATED_URL, ReleaseUpdateIndex.URL), attempts)
+            assertEquals(listOf(ReleaseUpdateIndex.CNB_URL, ReleaseUpdateIndex.ACCELERATED_URL, ReleaseUpdateIndex.URL), attempts)
         }
     }
-    @Test fun networkHttpAndMalformedMirrorFallBackToGithub() {
+    @Test fun networkHttpAndMalformedMirrorFallBackToCloudflareThenGithub() {
         for (bad in listOf(Connection(fixture(),404),Connection(byteArrayOf(0xc3.toByte(),0x28)),
             Connection("not JSON".toByteArray()),Connection(fixture(),length=ReleaseUpdateIndex.MAX_BYTES+1L),
             Connection(ByteArray(ReleaseUpdateIndex.MAX_BYTES+1){32}),Connection(fixture()).apply {
                 stream=object:InputStream(){override fun read():Int=throw SocketTimeoutException("secret URL")}
             })) {
             val urls=mutableListOf<String>(); val good=Connection(fixture())
-            assertEquals(94L,ReleaseUpdateHttpCall(acceleratedEnabled = true) { url -> urls+=url.toString();if(urls.size==1)bad else good }.execute().versionCode)
-            assertEquals(listOf(ReleaseUpdateIndex.ACCELERATED_URL,ReleaseUpdateIndex.URL),urls)
+            assertEquals(94L,ReleaseUpdateHttpCall(acceleratedEnabled = true) { url ->
+                urls+=url.toString()
+                if(urls.size==1) bad else if (urls.size==2) Connection(byteArrayOf(), 503) else good
+            }.execute().versionCode)
+            assertEquals(listOf(ReleaseUpdateIndex.CNB_URL,ReleaseUpdateIndex.ACCELERATED_URL,ReleaseUpdateIndex.URL),urls)
             assertTrue(bad.disconnected);assertTrue(good.inputClosed);assertTrue(good.disconnected)
         }
     }
@@ -95,7 +110,7 @@ class ReleaseUpdateHttpCallTest {
         try { ReleaseUpdateHttpCall(acceleratedEnabled = true) { calls++;Connection(byteArrayOf(),if(calls==1)429 else 500,
             headers=mapOf("Retry-After" to "120")) }.execute();fail("failure expected") }
         catch(error:ReleaseUpdateHttpException){assertEquals(429,error.code);assertEquals("120",error.retryAfter)}
-        assertEquals(2,calls)
+        assertEquals(3,calls)
         fails { ReleaseUpdateHttpCall(acceleratedEnabled = true) { Connection(byteArrayOf(),302) }.execute() }
     }
     @Test fun cancellationNeverStartsFallbackAndTotalDeadlineIsBounded() {
@@ -112,10 +127,10 @@ class ReleaseUpdateHttpCallTest {
     }
     @Test fun staleMirrorChecksGithubButKeepsHealthyMirrorWhenGithubFails() {
         var calls=0
-        assertEquals(95L,ReleaseUpdateHttpCall(acceleratedEnabled = true, installedVersionCode=94){calls++;Connection(fixture(if(calls==1)94 else 95))}.execute().versionCode)
-        assertEquals(2,calls);calls=0
+        assertEquals(95L,ReleaseUpdateHttpCall(acceleratedEnabled = true, installedVersionCode=94){calls++;Connection(fixture(if(calls<=2)94 else 95))}.execute().versionCode)
+        assertEquals(3,calls);calls=0
         assertEquals(94L,ReleaseUpdateHttpCall(acceleratedEnabled = true, installedVersionCode=94){calls++;Connection(fixture(),if(calls==1)200 else 500)}.execute().versionCode)
-        assertEquals(2,calls);calls=0
+        assertEquals(3,calls);calls=0
         assertEquals(95L,ReleaseUpdateHttpCall(acceleratedEnabled = true, installedVersionCode=94){calls++;Connection(fixture(95))}.execute().versionCode)
         assertEquals(1,calls)
     }

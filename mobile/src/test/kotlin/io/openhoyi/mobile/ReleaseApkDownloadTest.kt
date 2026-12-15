@@ -12,6 +12,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReleaseApkDownloadTest {
+    private val cnb="https://cnb.cool/openhoyi/openhoyi/-/releases/download/dev-94/update.apk"
     private val github="https://github.com/boolean93/openhoyi/releases/download/dev-94/update.apk"
     private val mirror="https://openhoyi.ios.dog/boolean93/openhoyi/releases/download/dev-94/update.apk"
     private val bytes=byteArrayOf(1,2,3,4)
@@ -34,21 +35,36 @@ class ReleaseApkDownloadTest {
     private fun output()=kotlin.io.path.createTempDirectory().toFile().resolve("one.part")
     private fun rejected(block:()->Unit){try{block();fail("expected rejection")}catch(_:Exception){}}
 
-    @Test fun acceleratorVerifiesSameBytesEvenForPreviouslyCachedCanonicalIndex() {
+    @Test fun cnbMirrorIsPreferredEvenForPreviouslyCachedCanonicalIndex() {
         val opened = mutableListOf<String>(); val part = output()
         try {
             val call = ReleaseApkDownload(ReleaseApkTransfer({url ->
                 opened += url.toString(); Connection(url.toString(), bytes)
             }), ::verify, pause={error("no retry expected")})
             call.download(target().copy(mirrorDownloadUrls=emptyList()), part){_,_->}
-            assertEquals(listOf(mirror), opened); assertArrayEquals(bytes, part.readBytes())
+            assertEquals(listOf(cnb), opened); assertArrayEquals(bytes, part.readBytes())
+        } finally { part.parentFile!!.deleteRecursively() }
+    }
+    @Test fun cnbNotFoundFallsBackImmediatelyToCloudflareThenGithub() {
+        val opened = mutableListOf<String>(); val part = output()
+        try {
+            val call = ReleaseApkDownload(ReleaseApkTransfer({url ->
+                opened += url.toString()
+                when (url.toString()) {
+                    cnb -> Connection(cnb, byteArrayOf(), 404)
+                    mirror -> Connection(mirror, bytes)
+                    else -> error("github should not be reached")
+                }
+            }), ::verify, pause={error("no retry expected on 404")})
+            call.download(target(), part){_,_->}
+            assertEquals(listOf(cnb, mirror), opened); assertArrayEquals(bytes, part.readBytes())
         } finally { part.parentFile!!.deleteRecursively() }
     }
     @Test fun partialTransferRetriesWholeFileThenFallsBackWithBoundedAttempts() {
         val opened=mutableListOf<String>();val waits=mutableListOf<Long>();val part=output()
         try {
             val call=ReleaseApkDownload(ReleaseApkTransfer({url->opened+=url.toString()
-                if(url.toString()==mirror)Connection(mirror,bytes).apply {stream=object:InputStream(){
+                if(url.toString()==cnb || url.toString()==mirror)Connection(url.toString(),bytes).apply {stream=object:InputStream(){
                     var first=true
                     override fun read():Int=throw SocketTimeoutException("https://private.example/?token=secret")
                     override fun read(b:ByteArray,off:Int,len:Int):Int {
@@ -57,7 +73,7 @@ class ReleaseApkDownloadTest {
                 }} else Connection(github,bytes)
             }),::verify,pause=waits::add)
             call.download(target(),part){_,_->}
-            assertEquals(listOf(mirror,mirror,github),opened);assertEquals(listOf(1000L),waits)
+            assertEquals(listOf(cnb,cnb,mirror,mirror,github),opened);assertEquals(listOf(1000L,1000L),waits)
             assertArrayEquals(bytes,part.readBytes())
         }finally{part.parentFile!!.deleteRecursively()}
     }
@@ -65,10 +81,11 @@ class ReleaseApkDownloadTest {
         val opened=mutableListOf<String>();val events=mutableListOf<ReleaseTransferEvent>();val part=output()
         try {
             val call=ReleaseApkDownload(ReleaseApkTransfer({url->opened+=url.toString();Connection(url.toString(),
-                if(url.toString()==mirror)byteArrayOf(9,9,9,9)else bytes)}),::verify,events::add,pause={error("no retry")})
+                if(url.toString()==cnb || url.toString()==mirror)byteArrayOf(9,9,9,9)else bytes)}),::verify,events::add,pause={error("no retry")})
             call.download(target(),part){_,_->}
-            assertEquals(listOf(mirror,github),opened);assertArrayEquals(bytes,part.readBytes())
+            assertEquals(listOf(cnb,mirror,github),opened);assertArrayEquals(bytes,part.readBytes())
             assertEquals(ReleaseTransferStage.VERIFY,events.first().stage);assertEquals(ReleaseTransferOutcome.FAILED,events.first().outcome)
+            assertEquals(ReleaseSource.CNB,events.first().source)
         }finally{part.parentFile!!.deleteRecursively()}
     }
     @Test fun rateLimitSkipsSameSourceAndSurvivesTotalFailure() {
@@ -77,14 +94,14 @@ class ReleaseApkDownloadTest {
             val call=ReleaseApkDownload(ReleaseApkTransfer({url->opened+=url.toString();Connection(url.toString(),byteArrayOf(),
                 if(url.toString()==mirror)429 else 500,if(url.toString()==mirror)mapOf("Retry-After" to "120")else emptyMap())}),::verify,pause={})
             try{call.download(target(),part){_,_->};fail("expected limit")}catch(error:ReleaseUpdateHttpException){assertEquals(429,error.code)}
-            assertEquals(listOf(mirror,github,github),opened);assertFalse(part.exists())
+            assertEquals(listOf(cnb,cnb,mirror,github,github),opened);assertFalse(part.exists())
         }finally{part.parentFile!!.deleteRecursively()}
     }
     @Test fun cancelDoesNotRetrySwitchSourceOrDeletePreexistingFile() {
         val part=output();var opens=0
         try{
             lateinit var call:ReleaseApkDownload
-            call=ReleaseApkDownload(ReleaseApkTransfer({opens++;Connection(mirror,bytes)}),::verify,pause={error("no retry")})
+            call=ReleaseApkDownload(ReleaseApkTransfer({opens++;Connection(cnb,bytes)}),::verify,pause={error("no retry")})
             rejected{call.download(target(),part){_,_->call.cancel()}}
             assertEquals(1,opens);assertFalse(part.exists())
             part.writeText("existing")

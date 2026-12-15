@@ -63,6 +63,7 @@ NON_APP_RELEASE_EXACT_FILES = frozenset({
     ".github/pull_request_template.md",
     ".github/workflows/product-pages.yml",
     ".github/workflows/branch-policy.yml",
+    "scripts/cnb_sync.py",
     "scripts/r2_sync.py",
     "scripts/release_update_index.py",
 })
@@ -80,6 +81,8 @@ NON_MOCK_EXACT_FILES = frozenset({
     ".github/pull_request_template.md",
     ".github/workflows/product-pages.yml",
     ".github/workflows/branch-policy.yml",
+    "scripts/cnb_sync.py",
+    "scripts/test_cnb_sync.py",
     "scripts/r2_sync.py",
     "scripts/test_r2_sync.py",
     "scripts/release_update_index.py",

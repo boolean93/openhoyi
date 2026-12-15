@@ -4,10 +4,18 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import javax.net.ssl.HttpsURLConnection
+
+internal fun cnbAssetRedirectAllowed(value: URI): Boolean {
+    if (value.scheme != "https" || value.port !in setOf(-1, 443) || value.userInfo != null || value.fragment != null) return false
+    val rawPath = value.rawPath ?: return false
+    if (".." in rawPath.split('/')) return false
+    return value.host == "asset.cnb.cool" && rawPath.startsWith("/assets/")
+}
 
 /** Anonymous fixed-index fallback. Never fetches APKs or follows arbitrary redirects. */
 internal class ReleaseUpdateHttpCall(
@@ -29,13 +37,16 @@ internal class ReleaseUpdateHttpCall(
         var known: ReleaseUpdate? = null
         var last: Exception? = null
         var limited: ReleaseUpdateHttpException? = null
-        val sources = if (acceleratedEnabled) listOf(ReleaseSource.CLOUDFLARE to ReleaseUpdateIndex.ACCELERATED_URL,
-            ReleaseSource.GITHUB to ReleaseUpdateIndex.URL) else listOf(ReleaseSource.GITHUB to ReleaseUpdateIndex.URL)
+        val sources = if (acceleratedEnabled) listOf(
+            ReleaseSource.CNB to ReleaseUpdateIndex.CNB_URL,
+            ReleaseSource.CLOUDFLARE to ReleaseUpdateIndex.ACCELERATED_URL,
+            ReleaseSource.GITHUB to ReleaseUpdateIndex.URL,
+        ) else listOf(ReleaseSource.GITHUB to ReleaseUpdateIndex.URL)
         for ((source, url) in sources) {
             active()
             try {
                 val result = request(url) { active() }
-                if (source == ReleaseSource.CLOUDFLARE && installedSignerSha256 != null) {
+                if (source != ReleaseSource.GITHUB && installedSignerSha256 != null) {
                     require(result.signerSha256 == installedSignerSha256) { "Mirror signer mismatch" }
                 }
                 active()
@@ -61,10 +72,12 @@ internal class ReleaseUpdateHttpCall(
             active()
             if (clock() - sourceStarted > 4_000_000_000L) throw SocketTimeoutException("Update source timed out")
         }
-        val address = initial
+        val initialUri = URI(initial)
+        var address = initialUri
+        var redirects = 0
         while (true) {
             checkActive()
-            val current = open(URL(address))
+            val current = open(address.toURL())
             try {
                 current.instanceFollowRedirects = false
                 current.useCaches = false
@@ -75,6 +88,14 @@ internal class ReleaseUpdateHttpCall(
                 current.setRequestProperty("Cache-Control", "no-cache")
                 val responseCode = current.responseCode
                 checkActive()
+                if (initialUri.host == "cnb.cool" && responseCode in setOf(301, 302, 303, 307, 308)) {
+                    if (++redirects > 1) throw IOException("Too many update redirects")
+                    val location = current.getHeaderField("Location") ?: throw IOException("Missing update redirect")
+                    val resolved = address.resolve(location)
+                    if (!cnbAssetRedirectAllowed(resolved)) throw IOException("Update redirect rejected")
+                    address = resolved
+                    continue
+                }
                 if (responseCode != 200) throw ReleaseUpdateHttpException(responseCode, current.getHeaderField("Retry-After"))
                 if (current.contentLengthLong > ReleaseUpdateIndex.MAX_BYTES) throw IOException("Update index too large")
                 val bytes = current.inputStream.use { input ->

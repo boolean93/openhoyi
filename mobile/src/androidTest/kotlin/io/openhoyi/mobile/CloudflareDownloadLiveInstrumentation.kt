@@ -33,7 +33,10 @@ class CloudflareDownloadLiveInstrumentation : Instrumentation() {
             val mirror = ReleaseUpdateHttpCall(acceleratedEnabled = true,
                 installedSignerSha256 = canonical.signerSha256, diagnostic = events::add).execute()
             phase = "accelerated-index-source"
-            check(events.any { it.source == ReleaseSource.CLOUDFLARE && it.outcome == ReleaseTransferOutcome.SUCCESS })
+            check(events.any {
+                it.source in setOf(ReleaseSource.CNB, ReleaseSource.CLOUDFLARE) &&
+                    it.outcome == ReleaseTransferOutcome.SUCCESS
+            })
             check(mirror.versionCode == canonical.versionCode && mirror.apkSha256 == canonical.apkSha256 &&
                 mirror.signerSha256 == canonical.signerSha256 && mirror.apkSize == canonical.apkSize &&
                 mirror.downloadUrl == canonical.downloadUrl) { "Mirror does not match current canonical release" }
@@ -61,18 +64,21 @@ class CloudflareDownloadLiveInstrumentation : Instrumentation() {
             val primary = File(directory, "primary.part")
             events.clear()
             ReleaseApkDownload(verify = ::verify, diagnostic = events::add).download(mirror, primary) { _, _ -> }
-            check(events.last().source == ReleaseSource.CLOUDFLARE && events.last().outcome == ReleaseTransferOutcome.SUCCESS)
+            check(events.last().source in setOf(ReleaseSource.CNB, ReleaseSource.CLOUDFLARE) &&
+                events.last().outcome == ReleaseTransferOutcome.SUCCESS)
             check(primary.delete())
             phase = "github-fallback"
+            var blockedCnb = 0
             var blockedMirror = 0
             val fallback = File(directory, "fallback.part")
             events.clear()
             val transfer = ReleaseApkTransfer(open = { url ->
+                if (url.host == "cnb.cool") { blockedCnb++; throw IOException("Injected CNB mirror transport failure") }
                 if (url.host == "openhoyi.ios.dog") { blockedMirror++; throw IOException("Injected mirror transport failure") }
                 url.openConnection() as HttpsURLConnection
             })
             ReleaseApkDownload(transfer, ::verify, events::add).download(mirror, fallback) { _, _ -> }
-            check(blockedMirror == 2 && events.last().source == ReleaseSource.GITHUB &&
+            check(blockedCnb == 2 && blockedMirror == 2 && events.last().source == ReleaseSource.GITHUB &&
                 events.last().outcome == ReleaseTransferOutcome.SUCCESS)
             report.putString("stream", "CLOUDFLARE_DOWNLOAD_LIVE_PASSED version=${mirror.versionCode} bytes=${mirror.apkSize} " +
                 "sha256=${mirror.apkSha256} index=true cloudflareApk=true githubFallback=true signed=true noInstall=true noBle=true\n")
