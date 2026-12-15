@@ -47,3 +47,11 @@ Use bean_inventory, curve_sequences, curve_sequence_document, machine_context an
     fun accepts(lines: List<AiChatLine>, input: String): Boolean =
         runCatching { AiContextPolicy.checkTranscript(lines, input) }.isSuccess
 }
+
+internal object AiChatScrollPolicy {
+    fun shouldScrollToLatestOnEntry(freshSession: Boolean, lineCount: Int, hasUnfinished: Boolean): Boolean =
+        freshSession && (lineCount > 0 || hasUnfinished)
+
+    fun bottomScrollY(contentHeight: Int, viewportHeight: Int, paddingTop: Int = 0, paddingBottom: Int = 0): Int =
+        (contentHeight - viewportHeight + paddingTop + paddingBottom).coerceAtLeast(0)
+}

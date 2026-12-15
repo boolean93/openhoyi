@@ -52,8 +52,11 @@
     <string name="ai_compact_failed">上下文摘要未完成，原历史和草稿已保留，本次未继续回答、未自动重试。摘要请求仍可能产生费用。</string>
     <string name="ai_compacted">已摘要前 %1$d 轮供模型使用；上方完整聊天仍保留。摘要可能遗漏细节，重要要求请再次说明。</string>
     <string name="ai_attachment_add">添加附件</string>
+    <string name="ai_attachment_camera">拍照</string>
     <string name="ai_attachment_image">选择图片</string>
     <string name="ai_attachment_document">选择文件</string>
+    <string name="ai_attachment_camera_permission_denied">未授予相机权限，无法拍照。请在系统设置中允许相机权限后重试。</string>
+    <string name="ai_attachment_camera_unavailable">无法打开相机，请检查设备相机或稍后重试。</string>
     <string name="ai_attachment_remove">移除 %1$s</string>
     <string name="ai_attachment_question">请根据附件回答。</string>
     <string name="ai_attachment_local">附件保存在本机，尚未上传。点发送后仍需确认。</string>
@@ -126,4 +129,21 @@
     <string name="ai_action_draft_expired">草稿不可用或原始数据已变化，请返回聊天重新生成。未自动保存任何数据。</string>
     <string name="ai_prefill_notice">已按 HOYI.AI 建议预填，请核对后手动保存。</string>
     <string name="ai_quick_entry">问 AI</string>
+    <string name="ai_template_replace_title">覆盖当前输入？</string>
+    <string name="ai_template_replace_body">输入框已有内容，应用此模板将覆盖原有文字。</string>
+    <string name="ai_template_replace_confirm">覆盖</string>
+    <string name="ai_template_bean_bag_label">拍豆袋入库</string>
+    <string name="ai_template_bean_bag_prompt">请识别我拍的豆袋照片，整理豆名、烘焙/购买日期、重量和风味，帮我生成入库草稿。</string>
+    <string name="ai_template_recommend_curve_label">按豆荐曲线</string>
+    <string name="ai_template_recommend_curve_prompt">看看我现有的咖啡豆库存，结合豆子特点推荐一条合适的萃取曲线。</string>
+    <string name="ai_template_review_latest_label">复盘最近一杯</string>
+    <string name="ai_template_review_latest_prompt">帮我复盘最近一次萃取记录（含采样曲线），分析问题并给出下次研磨或曲线调整建议。</string>
+    <string name="ai_template_compare_shots_label">对比两杯萃取</string>
+    <string name="ai_template_compare_shots_prompt">对比我最近两次萃取的曲线和参数差异，分析口感变化原因并给下一步调整建议。</string>
+    <string name="ai_template_custom_curve_label">定制/改曲线</string>
+    <string name="ai_template_custom_curve_prompt">我想新建或调整一条萃取曲线，豆子和期望口感是：，请生成可核对保存的曲线草稿。</string>
+    <string name="ai_template_sequence_label">编排手冲/多段</string>
+    <string name="ai_template_sequence_prompt">帮我设计一套手冲分段注水或多曲线组合方案，豆子/粉量/风格是：，生成方案草稿。</string>
+    <string name="ai_template_machine_check_label">检查机器预设</string>
+    <string name="ai_template_machine_check_prompt">帮我检查当前咖啡机、电子秤状态和首页 A-D 预设配置，有需要注意的地方吗？</string>
 </resources>

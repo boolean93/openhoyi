@@ -68,8 +68,9 @@ internal class AiChatPresentation(
     private val actionReviewable: (AiActionCard) -> Boolean = { false },
     private val actionCommitted: (AiActionCard) -> Boolean = { false },
     private val resolveActionCurveName: (String) -> String = { it },
-    private val onChooseAttachment: ((Boolean) -> Unit)? = null,
+    private val onChooseAttachment: ((AiAttachmentChoice) -> Unit)? = null,
     private val onSwapDraft: (() -> Unit)? = null,
+    private val onSelectTemplate: ((AiPromptTemplate) -> Unit)? = null,
     private val pageBackgrounds: AppBackgroundStore? = null,
 ) {
     private val style = visual.palette
@@ -83,6 +84,9 @@ internal class AiChatPresentation(
     private var swapDraftButton: Button? = null
     private lateinit var draftImages: LinearLayout
     private lateinit var draftImageScroll: HorizontalScrollView
+    private var promptTemplateHost: FrameLayout? = null
+    private var promptTemplateButtons: List<Button> = emptyList()
+    private var imeVisible = false
     private var imagePreviews: AiImagePreviews? = null
     val status: TextView
     val scroll: ScrollView
@@ -108,13 +112,20 @@ internal class AiChatPresentation(
         root = style.column("ai/chat/root").apply {
             setBackgroundColor(style.page)
             setOnApplyWindowInsetsListener { view, insets ->
-                if (Build.VERSION.SDK_INT >= 30) {
+                val imeOpen = if (Build.VERSION.SDK_INT >= 30) {
                     val area = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
                     view.setPadding(area.left, area.top, area.right, area.bottom)
+                    insets.isVisible(WindowInsets.Type.ime())
                 } else {
                     @Suppress("DEPRECATION")
                     view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
                         insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                    @Suppress("DEPRECATION")
+                    insets.systemWindowInsetBottom > style.dp(100)
+                }
+                if (imeVisible != imeOpen) {
+                    imeVisible = imeOpen
+                    updatePromptTemplatesVisibility()
                 }
                 insets
             }
@@ -363,6 +374,64 @@ internal class AiChatPresentation(
                 root.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(16) })
             }
         }
+        onSelectTemplate?.let { selectTemplate ->
+            val row = style.row("ai/chat/prompt-templates").apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(style.dp(12), 0, style.dp(12), 0)
+            }
+            promptTemplateButtons = AiPromptTemplates.all.mapIndexed { index, template ->
+                Button(context).apply {
+                    tag = "ai/chat/prompt-template/${template.id}"
+                    text = context.getString(template.labelRes)
+                    style.apply(this, TaskProductVisualStyle.auxiliary)
+                    setTextColor(style.ink)
+                    isAllCaps = false
+                    stateListAnimator = null
+                    elevation = 0f
+                    backgroundTintList = null
+                    gravity = Gravity.CENTER
+                    minWidth = style.dp(48)
+                    minHeight = style.dp(48)
+                    minimumWidth = style.dp(48)
+                    minimumHeight = style.dp(48)
+                    setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
+                    setSingleLine(false)
+                    maxLines = 1
+                    ellipsize = null
+                    background = android.graphics.drawable.InsetDrawable(
+                        RippleDrawable(
+                            ColorStateList.valueOf(style.selected),
+                            style.shape(style.surface, outline = true, radius = 999),
+                            style.shape(Color.WHITE, radius = 999),
+                        ),
+                        0, style.dp(7), 0, style.dp(5),
+                    )
+                    keepOwnBackdropTreatment()
+                    setOnClickListener { selectTemplate(template) }
+                }.also { chip ->
+                    row.addView(chip, LinearLayout.LayoutParams(-2, -2).apply {
+                        if (index > 0) marginStart = style.dp(8)
+                    })
+                }
+            }
+            val stripScroll = HorizontalScrollView(context).apply {
+                tag = "ai/chat/prompt-templates-scroll"
+                isHorizontalScrollBarEnabled = false
+                clipToPadding = false
+                addView(row, FrameLayout.LayoutParams(-2, -2))
+            }
+            promptTemplateHost = object : FrameLayout(context) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val width = View.MeasureSpec.getSize(widthMeasureSpec)
+                    (stripScroll.layoutParams as FrameLayout.LayoutParams).width = minOf(width, style.dp(760))
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }.apply {
+                tag = "ai/chat/prompt-templates-host"
+                addView(stripScroll, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL))
+            }
+            root.addView(promptTemplateHost, LinearLayout.LayoutParams(-1, -2))
+        }
         root.addView(composerFrame, LinearLayout.LayoutParams(-1, -2))
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) = Unit
@@ -414,6 +483,9 @@ internal class AiChatPresentation(
         imagePreviews = null
         renderedContent = null
     }
+    private fun updatePromptTemplatesVisibility() {
+        promptTemplateHost?.visibility = if (!busy && !imeVisible) View.VISIBLE else View.GONE
+    }
     private fun showAttachmentMenu(anchor: View) {
         if (!anchor.isEnabled || !anchor.isAttachedToWindow) return
         dismissOptions()
@@ -433,8 +505,9 @@ internal class AiChatPresentation(
                 }
             }, LinearLayout.LayoutParams(-1, -2))
         }
-        choice(R.string.ai_attachment_image) { onChooseAttachment?.invoke(true) ?: onAttachment?.invoke() }
-        choice(R.string.ai_attachment_document) { onChooseAttachment?.invoke(false) ?: onAttachment?.invoke() }
+        choice(R.string.ai_attachment_camera) { onChooseAttachment?.invoke(AiAttachmentChoice.CAMERA) ?: onAttachment?.invoke() }
+        choice(R.string.ai_attachment_image) { onChooseAttachment?.invoke(AiAttachmentChoice.IMAGE) ?: onAttachment?.invoke() }
+        choice(R.string.ai_attachment_document) { onChooseAttachment?.invoke(AiAttachmentChoice.DOCUMENT) ?: onAttachment?.invoke() }
         val width = minOf(style.dp(208), (root.width - style.dp(24)).coerceAtLeast(style.dp(48)))
         list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
@@ -972,6 +1045,8 @@ internal class AiChatPresentation(
         draftFiles.visibility = if (files.isEmpty()) View.GONE else View.VISIBLE
         swapDraftButton?.visibility = if (otherDraftAvailable && !busy) View.VISIBLE else View.GONE
         swapDraftButton?.isEnabled = !attachmentBusy
+        updatePromptTemplatesVisibility()
+        promptTemplateButtons.forEach { it.isEnabled = !busy && !attachmentBusy }
         attachmentButton?.isEnabled = !busy && !attachmentBusy
         if (status.text.toString() != statusText) status.text = statusText
         status.visibility = if (statusText.isBlank()) View.GONE else View.VISIBLE

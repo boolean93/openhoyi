@@ -21,6 +21,7 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.TextView
 import androidx.lifecycle.ViewModelProvider
 import org.json.JSONArray
@@ -110,7 +111,16 @@ internal class AiAndroidUiChecks(private val test: Instrumentation, private val 
                 val send = field<Button>(chat, "send")
                 fullyVisibleTarget(send)
                 fullyVisibleTarget(input)
-                descendants(chat.window.decorView).filter { it.isShown && it.isClickable && it !is EditText }.forEach(::fullyVisibleTarget)
+                descendants(chat.window.decorView).filter { it.isShown && it.isClickable && it !is EditText }.forEach { target ->
+                    if (insideHorizontalScroll(target)) minimumTargetSize(target) else fullyVisibleTarget(target)
+                }
+                val templateStrip = chat.window.decorView.findViewWithTag<HorizontalScrollView>("ai/chat/prompt-templates-scroll")
+                if (templateStrip != null && templateStrip.isShown) {
+                    val stripRect = Rect()
+                    expect(templateStrip.getGlobalVisibleRect(stripRect) && stripRect.height() == templateStrip.height)
+                    val firstChip = descendants(templateStrip).filterIsInstance<Button>().first()
+                    fullyVisibleTarget(firstChip)
+                }
                 val transcript = field<View>(chat, "transcript")
                 expect(transcript.height > chat.window.decorView.height)
                 descendants(chat.window.decorView).filterIsInstance<TextView>().filter { it.isShown && it !is EditText }.forEach(::uncroppedText)
@@ -405,6 +415,18 @@ internal class AiAndroidUiChecks(private val test: Instrumentation, private val 
         val rect = Rect()
         expect(view.getGlobalVisibleRect(rect) && rect.width() == view.width && rect.height() == view.height)
         expect(rect.width() >= (48 * view.resources.displayMetrics.density).toInt() && rect.height() >= (48 * view.resources.displayMetrics.density).toInt())
+    }
+    private fun minimumTargetSize(view: View) {
+        val minimum = (48 * view.resources.displayMetrics.density).toInt()
+        expect(view.width >= minimum && view.height >= minimum)
+    }
+    private fun insideHorizontalScroll(view: View): Boolean {
+        var current = view.parent
+        while (current is View) {
+            if (current is HorizontalScrollView) return true
+            current = current.parent
+        }
+        return false
     }
     private fun uncroppedText(view: TextView) {
         if (view.text.isEmpty()) return

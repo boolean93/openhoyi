@@ -106,7 +106,7 @@ internal class PageBackgroundAiChecks(
         fun visibleAttachmentMenu(): ViewGroup? {
             val menu = ui.options?.takeIf { it.isShowing }?.contentView as? ViewGroup ?: return null
             return menu.takeIf {
-                it.tag == "ai/chat/attachment-menu" && composerReady() && it.childCount == 2 &&
+                it.tag == "ai/chat/attachment-menu" && composerReady() && it.childCount == 3 &&
                     (0 until it.childCount).map(it::getChildAt).all { choice ->
                         choice is Button && choice.isEnabled && choice.isClickable && fullyVisible(choice)
                     } && screenBounds(it).bottom <= screenBounds(inputFrame).top

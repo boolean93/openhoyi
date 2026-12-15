@@ -70,6 +70,8 @@ class AiCredentialPolicyTest(unittest.TestCase):
                 "files-path", {"name": "verified_updates", "path": "updates/verified/"}),
             "${applicationId}.curveshare": (".CurveShareFileProvider", "curve_share_paths",
                 "cache-path", {"name": "shared_curves", "path": "curve_share/"}),
+            "${applicationId}.aicamera": (".AiCameraFileProvider", "ai_camera_paths",
+                "cache-path", {"name": "ai_camera_captures", "path": "ai_camera/"}),
         }
         self.assertEqual(len(contracts), len(providers))
         self.assertEqual(set(contracts), {provider.get(ANDROID + "authorities") for provider in providers})
