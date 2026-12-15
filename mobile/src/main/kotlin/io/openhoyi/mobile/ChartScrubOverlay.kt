@@ -17,6 +17,8 @@ import kotlin.math.ceil
 internal object ChartScrubMath {
     /** Matches ExtractionOverlayView's gap threshold so missing segments stay explicit. */
     const val MAX_COMPARISON_SNAP_GAP_MS = 1_500L
+    /** Small endpoint alignment margin (~1 sample cadence) that never bridges a >1500 ms gap. */
+    const val MAX_COMPARISON_EDGE_TOLERANCE_MS = 300L
 
     data class SingleCupEntry(
         val metric: ChartMetric,
@@ -100,22 +102,28 @@ internal object ChartScrubMath {
         }
     }
 
-    /** Finds the nearest actual series value within [maxGapMs] and within the series' observed span. */
+    /**
+     * Finds the nearest actual series value inside an observed continuous segment
+     * (within [edgeToleranceMs] at segment endpoints so shorter cups and >1500 ms gaps stay explicit).
+     */
     fun nearestSeriesValue(
         segments: List<List<ChartValue>>,
         targetMs: Long,
         maxGapMs: Long = MAX_COMPARISON_SNAP_GAP_MS,
+        edgeToleranceMs: Long = MAX_COMPARISON_EDGE_TOLERANCE_MS,
     ): ChartValue? {
+        val edge = edgeToleranceMs.coerceIn(0L, maxGapMs)
         var best: ChartValue? = null
         var bestDiff = Long.MAX_VALUE
         for (segment in segments) {
             if (segment.isEmpty()) continue
             val firstMs = segment.first().elapsedMs
             val lastMs = segment.last().elapsedMs
-            if (targetMs < firstMs - maxGapMs || targetMs > lastMs + maxGapMs) continue
+            if (targetMs < firstMs - edge || targetMs > lastMs + edge) continue
             val candidate = nearestInSegment(segment, targetMs) ?: continue
             val diff = abs(candidate.elapsedMs - targetMs)
-            if (diff <= maxGapMs && diff < bestDiff) {
+            val limit = if (targetMs < firstMs || targetMs > lastMs) edge else maxGapMs
+            if (diff <= limit && diff < bestDiff) {
                 bestDiff = diff
                 best = candidate
             }
@@ -154,9 +162,33 @@ internal object ChartScrubMath {
     }
 
     fun formatDelta(metric: ChartMetric, delta: Float): String {
-        val digits = if (metric == ChartMetric.WEIGHT || metric == ChartMetric.FLOW || metric == ChartMetric.TEMPERATURE) "%+.2f" else "%+.1f"
+        val twoDecimals = metric == ChartMetric.WEIGHT || metric == ChartMetric.FLOW || metric == ChartMetric.TEMPERATURE
+        val halfStep = if (twoDecimals) 0.005f else 0.05f
+        if (abs(delta) < halfStep) {
+            val zero = if (twoDecimals) "0.00" else "0.0"
+            return "$zero ${metric.unit}"
+        }
+        val digits = if (twoDecimals) "%+.2f" else "%+.1f"
         val formatted = String.format(Locale.ROOT, digits, delta)
         return "$formatted ${metric.unit}"
+    }
+
+    /** Allocates two-column tooltip widths proportionally to measured content rather than splitting 50/50. */
+    fun splitTwoColumns(innerWidth: Float, leftMeasured: Float, rightMeasured: Float): Pair<Float, Float> {
+        val safeInner = innerWidth.coerceAtLeast(2f)
+        val safeLeft = leftMeasured.coerceAtLeast(0f)
+        val safeRight = rightMeasured.coerceAtLeast(0f)
+        val total = safeLeft + safeRight
+        if (total <= 0f) {
+            val half = safeInner / 2f
+            return half to (safeInner - half)
+        }
+        val leftWidth = if (total <= safeInner) {
+            safeLeft + (safeInner - total) / 2f
+        } else {
+            (safeInner * (safeLeft / total)).coerceIn(1f, safeInner - 1f)
+        }
+        return leftWidth to (safeInner - leftWidth).coerceAtLeast(1f)
     }
 
     fun formatSeconds(ms: Long): String = String.format(Locale.ROOT, "%.1f s", ms / 1000.0)
@@ -250,6 +282,10 @@ internal class ChartScrubOverlay(
         style = Paint.Style.STROKE
         strokeWidth = dp(1.25f)
     }
+    private val crosshairDash = DashPathEffect(floatArrayOf(dp(4f), dp(3f)), 0f)
+    private val headerFm = Paint.FontMetrics()
+    private val valueFm = Paint.FontMetrics()
+    private val labelFm = Paint.FontMetrics()
 
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val dotHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -416,7 +452,7 @@ internal class ChartScrubOverlay(
     private fun drawCrosshairLine(canvas: Canvas, x: Float, top: Float, bottom: Float) {
         val base = inkColor
         linePaint.color = (base and 0x00FFFFFF) or (if (dark) 0x8C000000.toInt() else 0x73000000)
-        linePaint.pathEffect = DashPathEffect(floatArrayOf(dp(4f), dp(3f)), 0f)
+        linePaint.pathEffect = crosshairDash
         canvas.drawLine(x, top, x, bottom, linePaint)
         linePaint.pathEffect = null
     }
@@ -445,10 +481,11 @@ internal class ChartScrubOverlay(
         val headerGap = dp(5f)
         val closeSize = dp(8f)
 
-        val headerFm = headerPaint.fontMetrics
+        headerPaint.getFontMetrics(headerFm)
         val headerHeight = headerFm.descent - headerFm.ascent
-        val rowFm = valuePaint.fontMetrics
-        val rowHeight = maxOf(rowFm.descent - rowFm.ascent, labelPaint.fontMetrics.descent - labelPaint.fontMetrics.ascent)
+        valuePaint.getFontMetrics(valueFm)
+        labelPaint.getFontMetrics(labelFm)
+        val rowHeight = maxOf(valueFm.descent - valueFm.ascent, labelFm.descent - labelFm.ascent)
 
         val rowWidths = rows.map { row ->
             val leading = if (row.swatchColor != null) swatchSlot else 0f
@@ -526,25 +563,30 @@ internal class ChartScrubOverlay(
                     xRight = placement.right - padH,
                     yTop = yTop,
                     rowHeight = rowHeight,
-                    rowFm = rowFm,
+                    rowFm = valueFm,
                     swatchSlot = swatchSlot,
                 )
             }
         } else {
-            val cellWidth = ((placement.width - padH * 2f - colGap) / 2f).coerceAtLeast(1f)
+            val (leftWidth, rightWidth) = ChartScrubMath.splitTwoColumns(
+                innerWidth = placement.width - padH * 2f - colGap,
+                leftMeasured = leftColMax,
+                rightMeasured = rightColMax,
+            )
             rows.forEachIndexed { index, row ->
                 val col = index % 2
                 val r = index / 2
-                val xLeft = placement.left + padH + col * (cellWidth + colGap)
+                val xLeft = if (col == 0) placement.left + padH else placement.left + padH + leftWidth + colGap
+                val xRight = xLeft + if (col == 0) leftWidth else rightWidth
                 val yTop = bodyTop + r * (rowHeight + rowGap)
                 drawRow(
                     canvas = canvas,
                     row = row,
                     xLeft = xLeft,
-                    xRight = xLeft + cellWidth,
+                    xRight = xRight,
                     yTop = yTop,
                     rowHeight = rowHeight,
-                    rowFm = rowFm,
+                    rowFm = valueFm,
                     swatchSlot = swatchSlot,
                 )
             }

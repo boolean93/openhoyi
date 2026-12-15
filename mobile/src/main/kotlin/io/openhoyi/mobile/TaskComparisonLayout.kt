@@ -24,6 +24,7 @@ internal class TaskComparisonLayout(activity: ThemedActivity, visual: Extraction
     val details = style.column("product/comparison/details")
     private val message = style.text("", TaskProductVisualStyle.auxiliary, "comparison-chart-message", secondary = true)
     private val charts = style.column("comparison-charts")
+    private var renderedData: TwoCupComparisonData? = null
     private var sharedInspectedTimeMs: Long? = null
     private val sections = comparisonMetrics.map { metric ->
         ComparisonChartSection(activity, visual, metric) { nextTime ->
@@ -32,7 +33,7 @@ internal class TaskComparisonLayout(activity: ThemedActivity, visual: Extraction
     }
 
     private fun updateSharedInspectTime(nextTime: Long?) {
-        if (sharedInspectedTimeMs == nextTime) return
+        if (sharedInspectedTimeMs == nextTime && sections.all { it.inspectedTimeMs == nextTime }) return
         sharedInspectedTimeMs = nextTime
         sections.forEach { it.setInspectedTime(nextTime) }
     }
@@ -52,8 +53,15 @@ internal class TaskComparisonLayout(activity: ThemedActivity, visual: Extraction
         if (message.text.toString() != status) message.text = status
         message.visibility = if (status.isEmpty()) GONE else VISIBLE
         charts.visibility = if (data.hasAlignedSamples) VISIBLE else GONE
-        sharedInspectedTimeMs = null
+        val dataChanged = renderedData !== data
+        renderedData = data
+        if (dataChanged) {
+            sharedInspectedTimeMs = null
+        }
         sections.forEach { it.show(data) }
+        if (dataChanged) {
+            sections.forEach { it.setInspectedTime(null) }
+        }
     }
 }
 
@@ -100,6 +108,8 @@ private class ComparisonChartSection(
         addView(chart, LayoutParams(-1, chart.minimumChartHeight(plotMinimumDp = 160f)).apply { topMargin = style.dp(4) })
         style.add(this, notice, 4)
     }
+
+    val inspectedTimeMs: Long? get() = chart.inspectedTimeMs
 
     fun setInspectedTime(timeMs: Long?) {
         chart.inspectedTimeMs = timeMs
