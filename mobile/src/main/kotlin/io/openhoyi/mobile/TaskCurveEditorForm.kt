@@ -3,6 +3,7 @@ package io.openhoyi.mobile
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -10,301 +11,258 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import org.json.JSONObject
 
-/** Stable field parents, a single scroll surface and responsive, simultaneously visible stage cards. */
-internal class TaskCurveEditorForm(private val activity: ThemedActivity, body: LinearLayout,
-    private val style: TaskProductFormStyle) {
+/**
+ * Hero interactive profile canvas + single unified bottom inspector + collapsible advanced drawer.
+ * Keeps all EditText instances permanently attached (switching stages toggles visibility, never reparents)
+ * so focus/IME/draft restoration stays rock-solid across configuration & font-size changes.
+ */
+internal class TaskCurveEditorForm(
+    private val activity: ThemedActivity,
+    body: LinearLayout,
+    private val style: TaskProductFormStyle,
+) {
     private fun dp(value: Int) = style.dp(value)
     private fun cell() = style.visual.column("bean-full-field")
-    private fun panel() = cell().apply {
+    private fun cardPanel() = cell().apply {
         val studio = style.visual.studio
         background = style.visual.shape(style.visual.surface, true, if (studio) 16 else 12)
-        setPadding(dp(16), dp(if (studio) 12 else 8), dp(16), dp(if (studio) 12 else 8))
+        setPadding(dp(16), dp(if (studio) 12 else 10), dp(16), dp(if (studio) 12 else 10))
+        keepOwnBackdropTreatment()
     }
-    private inner class MetadataCell : LinearLayout(activity) {
-        init { tag = "bean-full-field"; orientation = HORIZONTAL; isBaselineAligned = false; gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, 0)
-        }
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            if (tag == "curve-editor-title-host") {
-                orientation = HORIZONTAL
-                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-                return
-            }
-            val vertical = MeasureSpec.getSize(widthMeasureSpec) < dp((210 * resources.configuration.fontScale).toInt())
-            orientation = if (vertical) VERTICAL else HORIZONTAL
-            for (i in 0 until childCount) {
-                val child = getChildAt(i)
-                (child.layoutParams as LayoutParams).apply {
-                    width = if (vertical) -1 else if (i == 0) -2 else 0
-                    weight = if (!vertical && i > 0) 1f else 0f
-                    marginStart = if (!vertical && i > 0) dp(10) else 0
-                    resolveLayoutDirection(this@MetadataCell.layoutDirection)
-                }
-                if (i == 0) child.setPadding(0, 0, 0, if (vertical) dp(6) else 0)
-            }
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        }
+    private fun vDivider() = View(activity).apply {
+        setBackgroundColor(style.visual.border)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    val metadata: List<LinearLayout> = List(3) { MetadataCell() }
+    private fun hDivider() = View(activity).apply {
+        setBackgroundColor(style.visual.border)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    val wideLandscape = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
+        activity.resources.configuration.screenWidthDp >= 720
+
+    val metadata: List<LinearLayout> = listOf(
+        LinearLayout(activity).apply {
+            tag = "curve-editor-title-host"
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        },
+        cell(),
+        cell(),
+    )
     val headerCategoryHost = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
-        gravity = android.view.Gravity.CENTER_VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
     }
-    val globalModeHost = cell()
-    val globalLogicHost = cell()
-    val stageRows = List(4) { panel() }
-    private val stageDots = mutableListOf<View>()
-    private val stageTitles = List(4) { index -> style.visual.text(activity.getString(R.string.profiles_stage, index + 1), TaskProductVisualStyle.body).apply {
-        typeface = TaskTypography.face(activity, 500)
-    } }
+    val globalModeHost = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    val globalLogicHost = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    val stageSelectorHost = cell()
+    val stageRows: List<LinearLayout> = List(4) { index ->
+        LinearLayout(activity).apply {
+            tag = "curve-editor-stage-$index"
+            orientation = LinearLayout.VERTICAL
+            isBaselineAligned = false
+            visibility = if (index == 0) View.VISIBLE else View.GONE
+        }
+    }
     val stageHeader = style.visual.row()
-    val stageModes = List(4) { style.visual.text("", TaskProductVisualStyle.body).apply {
-        gravity = android.view.Gravity.CENTER; minimumHeight = dp(32); minHeight = dp(32)
-        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
-        if (android.os.Build.VERSION.SDK_INT >= 28) setLineHeight(AppTextUnits.pixels(resources, 17f).toInt())
-        setPadding(dp(8), dp(2), dp(8), dp(2))
-        tag = "curve-stage-mode-$it"
-    } }
-    val firstModeHost = cell()
+    val firstModeHost = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }
     val waterLimit = cell()
+    val configurationFields = cell()
+    val supportingBody = cardPanel()
+    val inspectorBody = cardPanel()
+    val settingsBody = cardPanel().apply {
+        tag = "product/form/curve-editor/advanced-drawer"
+        visibility = View.GONE
+    }
     val actions = cell().apply {
         tag = "product/form/curve-editor/fixed-actions"
         setPadding(0, dp(8), 0, 0)
         setBackgroundColor(style.visual.page)
-        tintPanelForWallpaper((activity.application as MobileApplication).pageBackgrounds,
-            android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        tintPanelForWallpaper(
+            (activity.application as MobileApplication).pageBackgrounds,
+            android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT),
+        )
     }
-    val configurationFields = cell()
-    val supportingBody = panel()
-    val wideLandscape = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
-        activity.resources.configuration.screenWidthDp >= 720
-    private val settingsBody = panel()
+
+    private val stageStack = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        stageRows.forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
+    }
     private val column = cell()
     private val contentScroll = ScrollView(activity).apply {
-        tag = "product/form/curve-editor/content-scroll"; isFillViewport = true; addView(column)
+        tag = "product/form/curve-editor/content-scroll"
+        isFillViewport = true
+        addView(column)
     }
-    // Historical restore keys map to the same single content surface; the final key is authoritative.
     private val stages = contentScroll
     private val metadataScroll = contentScroll
     private val host = LinearLayout(activity).apply {
-        orientation = if (wideLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        orientation = LinearLayout.VERTICAL
         tag = "task-inline-form"
-        if (wideLandscape) {
-            val previewWrap = ScrollView(activity).apply {
-                isFillViewport = false
-                addView(supportingBody, android.widget.FrameLayout.LayoutParams(-1, -2))
-            }
-            addView(previewWrap, LinearLayout.LayoutParams(dp(336), -1).apply { marginEnd = dp(12) })
-            addView(contentScroll, LinearLayout.LayoutParams(0, -1, 1f))
-        } else {
-            addView(supportingBody, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-            addView(contentScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        }
     }
+
     var productLayoutEvidence = JSONObject()
         private set
-    private val add = style.visual.action(LinearLayout(activity), "+\n" + activity.getString(R.string.curve_editor_add_stage),
-        "curve-stage-add", top = 0) {}.apply {
-        (parent as ViewGroup).removeView(this)
-        textSize = 18f; gravity = android.view.Gravity.CENTER
-        minimumHeight = dp(132)
-        if (style.visual.studio) setTextColor(style.visual.muted)
-        background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(style.visual.surface); cornerRadius = dp(if (style.visual.studio) 16 else 14).toFloat()
-            setStroke(dp(1), if (style.visual.studio) style.visual.border else style.visual.accent, dp(5).toFloat(), dp(4).toFloat())
-        }
-    }
-    private val removes = mutableListOf<android.widget.Button>()
+
     private var activeCount = 2
-    private var highlightedStage = -1
-    private var changeCount: (Int) -> Unit = {}
-    private var removeStage: (Int) -> Unit = { index ->
-        if (activeCount > 1 && index == activeCount - 1) changeCount(activeCount - 1)
-    }
-    /** A measured grid: wraps cards rather than shrinking type or making stages a carousel. */
-    private inner class CardGrid(private val minimumDp: Int, private val maxColumns: Int, private val measuredMinimum: (() -> Int)? = null) : ViewGroup(activity) {
-        private var columns = 1
-        private var rowHeights = emptyList<Int>()
-        override fun generateDefaultLayoutParams() = LayoutParams(-1, -2)
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val width = MeasureSpec.getSize(widthMeasureSpec)
-            val gap = dp(12)
-            val min = maxOf(dp((minimumDp * activity.resources.configuration.fontScale.coerceAtLeast(1f)).toInt()), measuredMinimum?.invoke() ?: 0)
-            val visible = (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }
-            columns = ((width - paddingLeft - paddingRight + gap) / (min + gap)).coerceIn(1, maxColumns).coerceAtMost(visible.size.coerceAtLeast(1))
-            val cellWidth = ((width - paddingLeft - paddingRight - gap * (columns - 1)) / columns).coerceAtLeast(0)
-            visible.forEach { it.measure(MeasureSpec.makeMeasureSpec(cellWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)) }
-            rowHeights = visible.chunked(columns).map { row -> row.maxOf { it.measuredHeight } }
-            visible.forEachIndexed { index, child -> child.measure(MeasureSpec.makeMeasureSpec(cellWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(rowHeights[index / columns], MeasureSpec.EXACTLY)) }
-            setMeasuredDimension(width, paddingTop + paddingBottom + rowHeights.sum() + gap * (rowHeights.size - 1).coerceAtLeast(0))
-        }
-        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-            val gap = dp(12); var top = paddingTop
-            (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }.chunked(columns).forEachIndexed { rowIndex, row ->
-                row.forEachIndexed { index, child ->
-                    val left = if (layoutDirection == LAYOUT_DIRECTION_RTL) width - (index + 1) * child.measuredWidth - index * gap else paddingLeft + index * (child.measuredWidth + gap)
-                    child.layout(left, top, left + child.measuredWidth, top + child.measuredHeight)
-                }
-                top += rowHeights[rowIndex] + gap
-            }
-        }
-    }
+    private var selectedStage = 0
+
     init {
-        body.addView(host, LinearLayout.LayoutParams(-1, 0, 1f))
-        // A sibling of the scrolling form: always above navigation bars and the IME insets.
-        body.addView(actions, LinearLayout.LayoutParams(-1, -2))
-        column.setPadding(0, 0, 0, dp(12))
-        // The curve name is the title itself; retain the back/tools/details controls.
+        // 1. Header: [Back] [Editable Curve Name] [Mode/Logic (wide only)] [Category Pill] [Tools]
         val header = (body.tag as BeanPageRegions).header
         header.protectPhotoSection(style.visual)
-        val words = (0 until header.childCount).map(header::getChildAt)
-            .first { it is LinearLayout }
+        val words = (0 until header.childCount).map(header::getChildAt).first { it is LinearLayout }
         val titleIndex = header.indexOfChild(words)
         header.removeView(words)
-        metadata[0].apply {
-            tag = "curve-editor-title-host"
-            background = null
-            setPadding(0, 0, 0, 0)
-        }
         header.addView(metadata[0], titleIndex, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(headerCategoryHost, titleIndex + 1, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        if (wideLandscape) {
+            val headerModes = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(globalModeHost, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+                addView(globalLogicHost, LinearLayout.LayoutParams(-2, -2))
+            }
+            header.addView(headerModes, titleIndex + 1, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            header.addView(headerCategoryHost, titleIndex + 2, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        } else {
+            header.addView(headerCategoryHost, titleIndex + 1, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        }
         header.contentDescription = null
-        val toolbarCard = panel().apply {
-            tag = "curve-editor-light-toolbar"
-            keepOwnBackdropTreatment()
+
+        // 2. Unified Inspector Bar (zero nested grey boxes; hairline dividers separate logical sections)
+        if (wideLandscape) {
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+            }
+            row.addView(stageSelectorHost, LinearLayout.LayoutParams(dp(168), -2))
+            row.addView(vDivider(), LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), dp(54)).apply {
+                marginStart = dp(14); marginEnd = dp(14)
+            })
+            row.addView(stageStack, LinearLayout.LayoutParams(0, -2, 1.35f))
+            row.addView(vDivider(), LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), dp(54)).apply {
+                marginStart = dp(14); marginEnd = dp(14)
+            })
+            val globalRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                addView(metadata[1], LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(18) })
+                addView(metadata[2], LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            row.addView(globalRow, LinearLayout.LayoutParams(0, -2, 1.0f))
+            inspectorBody.addView(row, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            val modeBar = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(globalModeHost, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+                addView(globalLogicHost, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            inspectorBody.addView(modeBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            inspectorBody.addView(hDivider(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { bottomMargin = dp(10) })
+            inspectorBody.addView(stageSelectorHost, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            inspectorBody.addView(stageStack, LinearLayout.LayoutParams(-1, -2))
+            inspectorBody.addView(hDivider(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply {
+                topMargin = dp(10); bottomMargin = dp(10)
+            })
+            val globalRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                addView(metadata[1], LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(10) })
+                addView(metadata[2], LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            inspectorBody.addView(globalRow, LinearLayout.LayoutParams(-1, -2))
         }
-        val toolbarFields = CardGrid(160, 2)
-        listOf(metadata[1], metadata[2]).forEach(toolbarFields::addView)
-        toolbarCard.addView(toolbarFields, LinearLayout.LayoutParams(-1, -2))
-        val globalModeGrid = CardGrid(160, 2).apply {
-            addView(globalModeHost)
-            addView(globalLogicHost)
+
+        // 3. Collapsible Advanced Settings Drawer (sleek 4-column row on wide landscape)
+        if (wideLandscape) {
+            configurationFields.orientation = LinearLayout.HORIZONTAL
+            configurationFields.isBaselineAligned = false
         }
-        toolbarCard.addView(globalModeGrid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        column.addView(toolbarCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2); bottomMargin = dp(10) })
-        column.addView(stageHeader, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
-        val grid = CardGrid(240, 2) {
-            dp(32 + 6 + 11 + 48) + maxOf(dp(96), (0 until firstModeHost.childCount).mapNotNull { firstModeHost.getChildAt(it) as? CurveEditorSegments }.maxOfOrNull { it.requiredWidth() } ?: 0) + stageTitles.maxOf { kotlin.math.ceil(android.text.Layout.getDesiredWidth(it.text, it.paint).toDouble()).toInt() }
-        }.apply { tag = "curve-stage-cards" }
-        stageRows.forEachIndexed { index, card ->
-            card.tag = "curve-editor-stage-$index"
-            card.keepOwnBackdropTreatment()
-            val heading = object : ViewGroup(activity) {
-                private var inline = true
-                override fun generateDefaultLayoutParams() = LayoutParams(-2, -2)
-                override fun onMeasure(w: Int, h: Int) {
-                    val width = MeasureSpec.getSize(w)
-                    val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-                    getChildAt(0).measure(MeasureSpec.makeMeasureSpec(dp(6), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(6), MeasureSpec.EXACTLY))
-                    getChildAt(1).measure(free, free)
-                    getChildAt(3).measure(MeasureSpec.makeMeasureSpec(dp(44), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(44), MeasureSpec.EXACTLY))
-                    val modeBudget = width - dp(6 + 11 + 44) - getChildAt(1).measuredWidth
-                    val needed = if (index == 0) maxOf(dp(96), (0 until firstModeHost.childCount).mapNotNull { firstModeHost.getChildAt(it) as? CurveEditorSegments }.maxOfOrNull { it.requiredWidth() } ?: 0) else dp(76)
-                    inline = modeBudget >= needed
-                    getChildAt(2).measure(MeasureSpec.makeMeasureSpec(if (inline) modeBudget else width, MeasureSpec.EXACTLY), free)
-                    val rowHeight = maxOf(dp(44), getChildAt(1).measuredHeight)
-                    setMeasuredDimension(width, if (inline) maxOf(rowHeight, getChildAt(2).measuredHeight) else rowHeight + getChildAt(2).measuredHeight)
-                }
-                override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-                    val rowHeight = if (inline) height else maxOf(dp(44), getChildAt(1).measuredHeight)
-                    fun place(child: View, start: Int, top: Int) {
-                        val left = if (layoutDirection == LAYOUT_DIRECTION_RTL) width - start - child.measuredWidth else start
-                        child.layout(left, top, left + child.measuredWidth, top + child.measuredHeight)
-                    }
-                    place(getChildAt(0), 0, (rowHeight - dp(6)) / 2)
-                    place(getChildAt(1), dp(11), (rowHeight - getChildAt(1).measuredHeight) / 2)
-                    place(getChildAt(3), width - dp(44), (rowHeight - dp(44)) / 2)
-                    place(getChildAt(2), if (inline) dp(17) + getChildAt(1).measuredWidth else 0,
-                        if (inline) (rowHeight - getChildAt(2).measuredHeight) / 2 else rowHeight)
-                }
-            }.apply { tag = "curve-stage-heading-$index" }
-            val dot = View(activity).apply { background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(CurveEditorColors(activity).pressureInk)
-            } }
-            stageDots += dot
-            heading.addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)))
-            heading.addView(stageTitles[index])
-            if (index == 0) {
-                firstModeHost.addView(stageModes[0], LinearLayout.LayoutParams(-1, -2))
-                heading.addView(firstModeHost)
+        val advRow = LinearLayout(activity).apply {
+            orientation = if (wideLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            isBaselineAligned = false
+            if (wideLandscape) {
+                addView(waterLimit, LinearLayout.LayoutParams(0, -2, 1.15f).apply { marginEnd = dp(14) })
+                addView(configurationFields, LinearLayout.LayoutParams(0, -2, 2.85f))
             } else {
-                heading.addView(stageModes[index])
-            }
-            val remove = style.visual.action(LinearLayout(activity), "×", "curve-stage-remove-$index", top = 0) {
-                if (activeCount > 1 && index < activeCount) removeStage(index)
-            }.apply {
-                (parent as ViewGroup).removeView(this)
-                heading.addView(this)
-                contentDescription = activity.getString(R.string.curve_editor_remove_stage, index + 1)
-                minWidth = dp(44); minimumWidth = dp(44); setPadding(0, 0, 0, 0)
-                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-            }
-            removes += remove
-            card.addView(heading, LinearLayout.LayoutParams(-1, -2))
-            grid.addView(card)
-        }
-        add.setOnClickListener { if (activeCount < 4) changeCount(activeCount + 1) }
-        grid.addView(add)
-        column.addView(grid, LinearLayout.LayoutParams(-1, -2))
-        style.visual.add(settingsBody, style.visual.text(activity.getString(R.string.curve_editor_more_settings), TaskProductVisualStyle.section))
-        val settingsGrid = CardGrid(190, 2)
-        settingsGrid.addView(waterLimit); settingsGrid.addView(configurationFields)
-        settingsBody.addView(settingsGrid, LinearLayout.LayoutParams(-1, -2))
-        settingsBody.keepOwnBackdropTreatment()
-        column.addView(settingsBody, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-    }
-    fun setStageType(index: Int, flow: Boolean) {
-        val colors = CurveEditorColors(activity)
-        stageDots[index].background = android.graphics.drawable.GradientDrawable().apply {
-            shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(colors.ink(flow))
-        }
-        stageModes[index].setTextColor(colors.ink(flow))
-        stageModes[index].background = style.visual.shape(colors.tint(flow), false, if (style.visual.studio) 999 else 6)
-        if (style.visual.studio) stageModes[index].setPadding(dp(10), dp(2), dp(10), dp(2))
-    }
-    fun onStageCountChanged(action: (Int) -> Unit) { changeCount = action }
-    fun onStageRemoved(action: (Int) -> Unit) { removeStage = action }
-    fun highlightStage(index: Int) {
-        if (highlightedStage == index) return
-        highlightedStage = index
-        val studio = style.visual.studio
-        val radius = dp(if (studio) 16 else 12).toFloat()
-        stageRows.forEachIndexed { i, card ->
-            card.background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(style.visual.surface)
-                cornerRadius = radius
-                setStroke(
-                    dp(if (i == index) 2 else 1).coerceAtLeast(1),
-                    if (i == index) style.visual.accent else style.visual.border,
-                )
+                addView(waterLimit, LinearLayout.LayoutParams(-1, -2))
+                addView(configurationFields, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
         }
-    }
-    fun scrollToStage(index: Int) {
-        val target = stageRows.getOrNull(index) ?: return
-        if (target.visibility != View.VISIBLE) return
-        contentScroll.post {
-            val top = target.top + (target.parent as? View)?.top.let { it ?: 0 }
-            contentScroll.smoothScrollTo(0, (top - dp(8)).coerceAtLeast(0))
+        settingsBody.addView(advRow, LinearLayout.LayoutParams(-1, -2))
+
+        // 4. Assemble main body
+        if (wideLandscape) {
+            // Single-screen zero-void workbench: Hero canvas stretches to fill remaining height;
+            // Inspector + optional advanced drawer sit cleanly right below.
+            column.setPadding(0, dp(2), 0, dp(4))
+            column.addView(supportingBody, LinearLayout.LayoutParams(-1, 0, 1f))
+            column.addView(stageHeader, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            column.addView(inspectorBody, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            column.addView(settingsBody, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            host.addView(contentScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        } else {
+            column.setPadding(0, dp(2), 0, dp(12))
+            column.addView(supportingBody, LinearLayout.LayoutParams(-1, -2))
+            column.addView(stageHeader, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            column.addView(inspectorBody, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            column.addView(settingsBody, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            host.addView(contentScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
+
+        body.addView(host, LinearLayout.LayoutParams(-1, 0, 1f))
+        body.addView(actions, LinearLayout.LayoutParams(-1, -2))
     }
+
     fun setStageCount(count: Int) {
-        activeCount = count
-        stageRows.forEachIndexed { index, row -> row.visibility = if (index < count) View.VISIBLE else View.GONE }
-        removes.forEachIndexed { index, button -> button.visibility = if (index < count && count > 1) View.VISIBLE else View.INVISIBLE }
-        add.visibility = if (count < 4) View.VISIBLE else View.GONE
+        activeCount = count.coerceIn(1, 4)
+        selectStage(selectedStage.coerceAtMost(activeCount - 1))
     }
+
+    fun selectStage(index: Int) {
+        selectedStage = index.coerceIn(0, (activeCount - 1).coerceAtLeast(0))
+        stageRows.forEachIndexed { i, row ->
+            row.visibility = if (i == selectedStage) View.VISIBLE else View.GONE
+        }
+    }
+
+    fun setAdvancedExpanded(expanded: Boolean) {
+        settingsBody.visibility = if (expanded) View.VISIBLE else View.GONE
+        if (expanded) {
+            contentScroll.post { contentScroll.smoothScrollTo(0, column.bottom) }
+        }
+    }
+
     val productRestoreEvidence = JSONObject()
     fun save(state: Bundle, fields: Map<String, EditText>) {
         if (android.os.Build.VERSION.SDK_INT >= 30) host.rootWindowInsets?.let { insets ->
             state.putBoolean("editor-ime-visible", insets.isVisible(android.view.WindowInsets.Type.ime()))
         }
-        state.putInt("form-scroll", stages.scrollY); state.putInt("metadata-scroll", metadataScroll.scrollY); state.putInt("editor-content-scroll", contentScroll.scrollY)
+        state.putInt("form-scroll", stages.scrollY)
+        state.putInt("metadata-scroll", metadataScroll.scrollY)
+        state.putInt("editor-content-scroll", contentScroll.scrollY)
         fields.entries.firstOrNull { it.value.hasFocus() }?.let { (key, field) ->
-            state.putString("form-focus", key); state.putInt("form-start", field.selectionStart); state.putInt("form-end", field.selectionEnd)
+            state.putString("form-focus", key)
+            state.putInt("form-start", field.selectionStart)
+            state.putInt("form-end", field.selectionEnd)
         }
     }
+
     fun restore(state: Bundle?, fields: Map<String, EditText>) {
         if (state == null) return
         val field = fields[state.getString("form-focus")]
@@ -397,9 +355,6 @@ internal class TaskCurveEditorForm(private val activity: ThemedActivity, body: L
                 if (pending) { bindTree(); view.invalidate() }
             }
             override fun onViewDetachedFromWindow(view: View) {
-                // TaskPageFrame reparents content while choosing its initial rail/bottom layout.
-                // No restored input session exists before the first stable draw. Await its real attach
-                // instead of losing the saved focus; genuine later detach still cancels restoration.
                 if (pending && !restorationStarted && !showRequested &&
                     !activity.isFinishing && !activity.isDestroyed) {
                     sessionEvent("waiting_initial_reattach")
@@ -463,9 +418,6 @@ internal class TaskCurveEditorForm(private val activity: ThemedActivity, body: L
                     host.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) else null
                 productRestoreEvidence.put("observedImeVisible", observedIme ?: JSONObject.NULL)
                     .put("activeImeAnimationCount", activeImeAnimations.size)
-                // An inherited visible inset is not confirmation for this new editor.
-                // Wait for its active native input connection, one processed show request,
-                // then a later real draw after any observed animation and pending layout.
                 if (pending && activeImeAnimations.isEmpty() && (savedIme != true || (resultCode in setOf(android.view.inputmethod.InputMethodManager.RESULT_SHOWN,
                         android.view.inputmethod.InputMethodManager.RESULT_UNCHANGED_SHOWN) && preDrawSequence > resultPreDrawSequence &&
                         observedIme == true && field != null && inputMethod.isActive(field))) && !host.isLayoutRequested &&
@@ -516,7 +468,6 @@ internal class TaskCurveEditorForm(private val activity: ThemedActivity, body: L
                 override fun onEnd(animation: android.view.WindowInsetsAnimation) {
                     if (pending && ime(animation)) {
                         activeImeAnimations.remove(animation); event("end")
-                        // Invalidate schedules the next real draw; this callback never applies scroll.
                         host.invalidate()
                     }
                 }

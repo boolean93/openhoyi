@@ -11,6 +11,16 @@
     <string name="curve_editor_kpi_water">阶段合计</string>
     <string name="curve_editor_step_minus">减少</string>
     <string name="curve_editor_step_plus">增加</string>
+    <string name="curve_editor_drag_hint">↕ 拖横杠调压力 · ↔ 拖分隔线调水量</string>
+    <string name="curve_editor_drag_hint_flow">↕ 拖横杠调流速 · ↔ 拖分隔线调水量</string>
+    <string name="curve_editor_stage_select">阶段选择</string>
+    <string name="curve_editor_delete_stage">删除本段</string>
+    <string name="curve_editor_advanced_btn">高级参数</string>
+    <string name="curve_editor_advanced_default">默认</string>
+    <string name="curve_editor_advanced_custom">已调整</string>
+    <string name="curve_editor_summary_stages">共 %1$d 段</string>
+    <string name="curve_editor_summary_water">总注水 %1$s mL</string>
+    <string name="curve_editor_first_stage_mode">首段方式</string>
 
     <!-- B7-3 Single-page BrewReview with chart and quick flavor tags -->
     <string name="review_chart_title">本杯萃取曲线</string>

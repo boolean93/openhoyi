@@ -232,6 +232,10 @@ class BrewReviewActivity : ThemedActivity() {
                 text = getString(R.string.journal_detail)
                 tag = "product/review/full-data"
                 isAllCaps = false
+                stateListAnimator = null
+                elevation = 0f
+                includeFontPadding = false
+                gravity = android.view.Gravity.CENTER
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = TaskTypography.face(this@BrewReviewActivity, 500)
                 setTextColor(style.visual.ink)
@@ -253,10 +257,12 @@ class BrewReviewActivity : ThemedActivity() {
             tag = "product/review/chart"
             contentDescription = getString(R.string.extraction_chart)
         }
-        val isPortrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
-        sections.chartHost.addView(reviewChart, LinearLayout.LayoutParams(-1, style.dp(if (isPortrait) 244 else 264)).apply {
-            topMargin = style.dp(8)
-        })
+        val chartLp = if (sections.portrait) {
+            LinearLayout.LayoutParams(-1, style.dp(248)).apply { topMargin = style.dp(8) }
+        } else {
+            LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = style.dp(8) }
+        }
+        sections.chartHost.addView(reviewChart, chartLp)
         val kpiYield = style.visual.text(
             observation.weightHundredthsGram?.let {
                 "${BigDecimal.valueOf(it.toLong(), 2).stripTrailingZeros().toPlainString()}g"
@@ -367,28 +373,52 @@ class BrewReviewActivity : ThemedActivity() {
         }
         select.setSelection(beans.indexOfFirst { it.id == selectedBeanId }.let { if (it < 0) 0 else it + 1 })
         renderSelectedBeanFlavor()
-        fun field(key: String, label: Int, initial: String, numeric: Boolean = false, hintRes: Int? = null) = beanInput(sections.panels[when (key) { "grind" -> 1; "expectation" -> 2; "taste" -> 3; "next" -> 4; else -> 0 }].apply { tag = "bean-full-field" }, label, numeric, emphasizeLabel=true).also {
+        fun field(key: String, label: Int, initial: String, numeric: Boolean = false, hintRes: Int? = null, singleLineText: Boolean = false) = beanInput(
+            when (key) {
+                "dose" -> sections.doseHost
+                "grind" -> sections.panels[1]
+                "expectation" -> sections.panels[2]
+                "taste" -> sections.panels[3]
+                "next" -> sections.panels[4]
+                else -> sections.panels[0]
+            }.apply { tag = "bean-full-field" },
+            label,
+            numeric,
+            emphasizeLabel = true,
+        ).also {
             fields[key] = it
             style.input(it, "review", key)
             if (style.visual.studio) {
                 it.background = studioFieldBackground()
-                if (!numeric) it.setPaddingRelative(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
-                else it.setPaddingRelative(style.dp(14), style.dp(8), style.dp(14), style.dp(8))
+                if (!numeric && !singleLineText) it.setPaddingRelative(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+                else it.setPaddingRelative(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
                 if (hintRes != null) it.setHint(hintRes)
             }
             val parent = it.parent as LinearLayout
             val labelView = (0 until parent.childCount).map { index -> parent.getChildAt(index) }
                 .filterIsInstance<android.widget.TextView>().single { labelView -> labelView.labelFor == it.id }
             style.label(labelView)
-            if (style.visual.studio) labelView.setPadding(0, 0, 0, style.dp(6))
-            (labelView.layoutParams as LinearLayout.LayoutParams).topMargin = if (key == "dose") style.dp(if (style.visual.studio) 12 else 16) else 0
-            if (!numeric) { it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE; it.setSingleLine(false); it.minLines = 2; it.gravity = android.view.Gravity.TOP; it.layoutParams = (it.layoutParams as LinearLayout.LayoutParams).apply { height = style.twoLineMinimum(it); weight = 0f }; it.filters = arrayOf(InputFilter.LengthFilter(16000)) }
+            if (style.visual.studio) labelView.setPadding(0, 0, 0, style.dp(4))
+            (labelView.layoutParams as LinearLayout.LayoutParams).topMargin = 0
+            if (singleLineText) {
+                it.inputType = InputType.TYPE_CLASS_TEXT
+                it.setSingleLine(true)
+                it.minimumHeight = style.dp(48); it.minHeight = style.dp(48)
+                it.filters = arrayOf(InputFilter.LengthFilter(160))
+            } else if (!numeric) {
+                it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                it.setSingleLine(false); it.minLines = 2; it.gravity = android.view.Gravity.TOP
+                it.layoutParams = (it.layoutParams as LinearLayout.LayoutParams).apply { height = style.twoLineMinimum(it); weight = 0f }
+                it.filters = arrayOf(InputFilter.LengthFilter(16000))
+            } else {
+                it.minimumHeight = style.dp(48); it.minHeight = style.dp(48)
+            }
             it.setText(savedInstanceState?.getString(key) ?: initial)
             val length = it.text.length
             it.setSelection((savedInstanceState?.getInt("selectionStart:$key", 0) ?: 0).coerceIn(0, length),
                 (savedInstanceState?.getInt("selectionEnd:$key", 0) ?: 0).coerceIn(0, length))
         }
-        val dose = field("dose", R.string.journal_dose, seedNotes.doseMg?.let(BeanQuantity::formatGrams).orEmpty(), true)
+        val dose = field("dose", R.string.journal_dose, seedNotes.doseMg?.let(BeanQuantity::formatGrams).orEmpty(), numeric = true)
         style.unit(dose, "g", "review", "dose")
         fun updateRatioKpi() {
             val weightHundredths = observation.weightHundredthsGram
@@ -406,11 +436,11 @@ class BrewReviewActivity : ThemedActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = updateRatioKpi()
             override fun afterTextChanged(s: android.text.Editable?) = Unit
         })
-        val grind = field("grind", R.string.journal_grind, seedNotes.grind, hintRes = R.string.journal_grind_hint)
+        val grind = field("grind", R.string.journal_grind, seedNotes.grind, hintRes = R.string.journal_grind_hint, singleLineText = true)
         val lastGrindHint = style.visual.text("", TaskProductVisualStyle.auxiliary, "product/review/last-grind-hint", secondary = true).apply {
             visibility = View.GONE
-            setPadding(0, style.dp(6), 0, 0)
-            sections.panels[1].addView(this, LinearLayout.LayoutParams(-1, -2))
+            setPadding(0, style.dp(5), 0, 0)
+            sections.lastGrindHost.addView(this, LinearLayout.LayoutParams(-1, -2))
         }
         renderLastGrindHint = {
             val lastGrind = selectedBeanId?.let { app.lastGrindForBean(it) }
@@ -472,8 +502,12 @@ class BrewReviewActivity : ThemedActivity() {
             android.widget.Button(this).apply {
                 text = tagText
                 isAllCaps = false
+                stateListAnimator = null
+                elevation = 0f
+                includeFontPadding = false
+                gravity = android.view.Gravity.CENTER
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
-                minimumHeight = style.dp(34); minHeight = style.dp(34)
+                minimumHeight = style.dp(32); minHeight = style.dp(32)
                 minimumWidth = 0; minWidth = 0
                 setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
                 keepOwnBackdropTreatment()
@@ -529,12 +563,16 @@ class BrewReviewActivity : ThemedActivity() {
         val expectationToggle = android.widget.Button(this).apply {
             tag = "product/review/expectation-toggle"
             isAllCaps = false
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+            stateListAnimator = null
+            elevation = 0f
+            includeFontPadding = false
+            gravity = android.view.Gravity.CENTER
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = TaskTypography.face(this@BrewReviewActivity, 500)
             setTextColor(style.visual.ink)
-            minimumHeight = style.dp(40); minHeight = style.dp(40)
+            minimumHeight = style.dp(36); minHeight = style.dp(36)
             minWidth = 0; minimumWidth = 0
-            setPadding(style.dp(14), style.dp(6), style.dp(14), style.dp(6))
+            setPadding(style.dp(12), style.dp(4), style.dp(12), style.dp(4))
             background = style.visual.shape(style.visual.page, true, 12)
             keepOwnBackdropTreatment()
         }
@@ -548,7 +586,7 @@ class BrewReviewActivity : ThemedActivity() {
         }
         expectationPanel.addView(expectationToggle, 0, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = style.dp(6) })
         applyExpectationVisibility()
-        sections.fitMultiline(listOf(grind, expectation, taste, next))
+        sections.fitMultiline(listOf(expectation, taste, next))
         sections.restore(savedInstanceState, fields)
         val error = style.error(beanError(body))
         val footer = beanActions(body)
