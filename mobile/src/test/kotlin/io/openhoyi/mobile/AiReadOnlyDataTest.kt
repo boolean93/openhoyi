@@ -301,7 +301,7 @@ class AiReadOnlyDataTest {
         val b1 = io.openhoyi.bean.Bean("bean-1", "Original Name")
         val batches = listOf(
             io.openhoyi.bean.BatchBalance(
-                io.openhoyi.bean.BeanBatch("batch-archived", b1, 250_000L, roastedOn = java.time.LocalDate.of(2026, 11, 1)),
+                io.openhoyi.bean.BeanBatch("batch-archived", b1, 250_000L, roastedOn = java.time.LocalDate.of(2026, 11, 1), openedOn = java.time.LocalDate.of(2026, 11, 2)),
                 50_000L,
             ),
             io.openhoyi.bean.BatchBalance(
@@ -319,7 +319,7 @@ class AiReadOnlyDataTest {
             ),
         )
         val batchMeta = mapOf(
-            "batch-archived" to BeanMetadataStore.BatchMetadata(archived = true),
+            "batch-archived" to BeanMetadataStore.BatchMetadata(archived = true, openedOnCleared = true),
             "batch-active" to BeanMetadataStore.BatchMetadata(openedOn = "2026-11-12", archived = false),
         )
         val prep = BeanPreparation.Dose("ev-1", "batch-active", "bean-1", "Original Name", 18_500L, attempted = true, confirmed = true)
@@ -349,6 +349,7 @@ class AiReadOnlyDataTest {
         assertFalse(withArchived.getBoolean("metadataAvailable"))
         assertFalse(withArchived.getBoolean("preparationAvailable"))
         assertTrue(withArchived.getJSONArray("items").getJSONObject(1).getBoolean("archived"))
+        assertTrue(withArchived.getJSONArray("items").getJSONObject(1).isNull("openedOn"))
     }
 
     @Test fun historyEntriesResolveRenamedBeanDisplayNameAndMatchBothNames() {

@@ -530,7 +530,11 @@ internal object AiReadOnlyQuery {
             val bMeta = batchMetadata[batch.id]
             val effectiveName = meta?.displayName?.takeIf { it.isNotBlank() } ?: batch.bean.name
             val flavor = meta?.flavorNotes?.takeIf { it.isNotBlank() }?.take(300)
-            val effectiveOpenedOn = bMeta?.openedOn?.takeIf { it.isNotBlank() } ?: batch.openedOn?.toString()
+            val effectiveOpenedOn = when {
+                bMeta?.openedOnCleared == true -> null
+                !bMeta?.openedOn.isNullOrBlank() -> bMeta?.openedOn
+                else -> batch.openedOn?.toString()
+            }
             val archived = bMeta?.archived == true
             JSONObject()
                 .put("batchId", batch.id.take(80))
