@@ -39,4 +39,10 @@
     <string name="review_last_grind_hint">Last grind for bean: %1$s</string>
     <string name="review_expectation_toggle_show">Add curve expectation ▾</string>
     <string name="review_expectation_toggle_hide">Hide curve expectation ▴</string>
+
+    <!-- Group B safety & preparation notices -->
+    <string name="extraction_switch_blocked_active">Cannot switch curves while extraction or recovery confirmation is active.</string>
+    <string name="dose_existing_other_bean_notice">An unused prepared dose for %1$s already exists. Brew or discard it before switching beans.</string>
+    <string name="dose_confirm_deducts_hint">Confirming deducts batch inventory immediately; discarding will not refund stock.</string>
+    <string name="dose_scale_mock_disabled">Live Bluetooth scale capture is disabled in Mock mode; enter grams manually.</string>
 </resources>

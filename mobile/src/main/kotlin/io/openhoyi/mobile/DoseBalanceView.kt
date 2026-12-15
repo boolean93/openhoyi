@@ -48,7 +48,7 @@ internal class DoseBalanceView(private val activity: ThemedActivity, private val
             tag = if (receipt) "product/preparation/receipt" else "product/preparation/preview"
             val id = if (receipt) "receipt" else "preview"
             addView(style.text(activity.getString(if (receipt) R.string.bean_workflow_receipt else R.string.bean_workflow_preview),
-                TaskProductVisualStyle.section), LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                TaskProductVisualStyle.section), LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
             val row = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
             addView(row, LayoutParams(-1, -2))
             fun value(label: Int, key: String, accent: Boolean): TextView {
@@ -69,8 +69,8 @@ internal class DoseBalanceView(private val activity: ThemedActivity, private val
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LayoutParams(dp(24), dp(24)).apply { marginStart = dp(8); marginEnd = dp(8) })
             after = value(R.string.dose_balance_after, "after", true)
-            val notice = style.row().apply { setPadding(dp(16), dp(16), dp(16), dp(16)); background = style.shape(style.selected) }
-            addView(notice, LayoutParams(-1, -2).apply { topMargin = dp(16) })
+            val notice = style.row().apply { setPadding(dp(12), dp(10), dp(12), dp(10)); background = style.shape(style.selected) }
+            addView(notice, LayoutParams(-1, -2).apply { topMargin = dp(10) })
             notice.addView(HomeVisualIcon(activity, "info", style.accent), LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(8) })
             summary = style.text("", TaskProductVisualStyle.auxiliary, if (receipt) "dose-balance-receipt" else "dose-balance-preview")
             notice.addView(summary, LayoutParams(0, -2, 1f))

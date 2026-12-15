@@ -242,6 +242,14 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         }
         if (current != null && current.shotId == null) {
             showCurrentContext()
+            val requestedBatch = intent.getStringExtra(EXTRA_BATCH_ID)?.let { reqId ->
+                inventory.batches().find { it.batch.id == reqId }
+            }
+            val differentBeanRequested = requestedBatch != null && requestedBatch.batch.bean.id != current.beanId
+            if (differentBeanRequested) {
+                val currentDisplay = app.beanDisplayNameFor(current.beanId, current.beanName)
+                message(support, getString(R.string.dose_existing_other_bean_notice, currentDisplay))
+            }
             val ledger = inventory.events().find { it.eventId == current.eventId }
             val matches = ledger?.let { it.kind == InventoryEventKind.CONSUME && it.batchId == current.batchId && it.deltaMg == -current.amountMg } == true
             showReceipt()
@@ -256,7 +264,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 message(support, getString(if (matches) R.string.dose_confirmed else R.string.dose_ledger_conflict,
                     BeanQuantity.formatGrams(current.amountMg)))
                 if (launchExtraction && matches) {
-                    val targetCurveId = draftCurveId
+                    val targetCurveId = (if (differentBeanRequested) null else draftCurveId)
                         ?: app.resolvedDefaultCurveIdForBean(current.beanId)
                         ?: getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
                     if (!targetCurveId.isNullOrBlank()) {
@@ -339,7 +347,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         val form = style.column("bean-full-field")
         support.addView(form, LinearLayout.LayoutParams(-1, -2))
         val selectedBean = style.text("", TaskProductVisualStyle.title, "product/preparation/selected-bean")
-        form.addView(selectedBean, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(12) })
+        form.addView(selectedBean, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(8) })
         val preview = DoseBalanceView(this, style = style)
         val quickDoseRow = ShareChipFlowLayout(this, style.dp(8), style.dp(6)).apply {
             tag = "product/preparation/quick-doses"
@@ -507,18 +515,27 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             curveRow.addView(curveLabel, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) })
             curveRow.addView(curveVal, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
             curveRow.addView(changeText, LinearLayout.LayoutParams(-2, -2))
-            support.addView(curveRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+            support.addView(curveRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
         }
         capture = HoyiUi.button(this, support, getString(R.string.dose_scale)) {
-            if (!captureAllowed()) { errorResource = R.string.dose_scale_blocked; error?.setText(R.string.dose_scale_blocked); return@button }
+            if (!captureAllowed()) {
+                val msg = if (BuildConfig.MOCK_MODE) R.string.dose_scale_mock_disabled else R.string.dose_scale_blocked
+                errorResource = msg; error?.setText(msg); return@button
+            }
             rememberDraft()
             startActivityForResult(Intent(this, ScaleActivity::class.java).putExtra(ScaleActivity.EXTRA_CAPTURE_BEAN_DOSE, true), CAPTURE)
         }
         capture?.let { style.button(it, outline = true); HomeVisualIcon.buttonIcon(it, "scale")
             it.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) } }
-        style.add(support, style.text(getString(R.string.dose_scale_hint), TaskProductVisualStyle.auxiliary, secondary = true), 8)
-        scaleGuard = style.text("", TaskProductVisualStyle.auxiliary, "product/preparation/scale-guard", true).also { style.add(support, it, 8) }
-        support.addView(preview, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(16) })
+        if (!BuildConfig.MOCK_MODE) {
+            style.add(support, style.text(getString(R.string.dose_scale_hint), TaskProductVisualStyle.auxiliary, secondary = true), 6)
+        }
+        scaleGuard = style.text("", TaskProductVisualStyle.auxiliary, "product/preparation/scale-guard", true).also {
+            it.visibility = View.GONE
+            style.add(support, it, 6)
+        }
+        support.addView(preview, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        style.add(support, style.text(getString(R.string.dose_confirm_deducts_hint), TaskProductVisualStyle.auxiliary, "product/preparation/deduct-hint", true), 8)
         val select = action(getString(if (launchExtraction) R.string.dose_confirm_and_brew else R.string.dose_confirm_one_step), primary = true) {}
         primaryActionBtn = select
         updateChoice()
@@ -557,8 +574,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 finish()
             } else {
                 errorResource = R.string.dose_confirm_failed
-                error?.setText(R.string.dose_confirm_failed)
-                select.isEnabled = true
+                renderPreparation()
             }
         }
         val back = action(getString(R.string.dose_return)) { finish() }
@@ -568,10 +584,15 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
     private fun captureAllowed(): Boolean = !BuildConfig.MOCK_MODE && changesAllowed() && owner?.machineControlSafetyMessage == null
     override fun renderScale() {
         capture?.isEnabled = newSelection && captureAllowed()
-        scaleGuard?.text = when {
+        val guardText = when {
+            BuildConfig.MOCK_MODE -> getString(R.string.dose_scale_mock_disabled)
             owner == null -> getString(R.string.dose_scale_wait)
             !captureAllowed() -> getString(R.string.dose_scale_blocked)
             else -> ""
+        }
+        scaleGuard?.apply {
+            text = guardText
+            visibility = if (guardText.isEmpty()) View.GONE else View.VISIBLE
         }
     }
     @Deprecated("Platform activity results")

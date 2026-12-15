@@ -177,6 +177,52 @@ class CurveEditorActivity : ThemedActivity() {
         val targetLabels = mutableListOf<TextView>()
         val targetUnits = mutableListOf<TextView>()
 
+        fun isCompleteConfig(): Boolean {
+            if (source.configuration != null || flowMode || pressureLogic) return true
+            if (listOf("preinfusion", "first-duration", "compensation").any { key ->
+                    (fields[key]?.text?.toString()?.trim()?.toBigDecimalOrNull()?.signum() ?: 0) != 0
+                }) return true
+            val tail = (stageCount..3).map { index ->
+                val t = fields["target-$index"]?.text?.toString() ?: return@map source.allStages[index]
+                val w = fields["water-$index"]?.text?.toString() ?: return@map source.allStages[index]
+                runCatching {
+                    CustomCurveDocument.Stage(
+                        CurveDraftNumber.parse(t, 1),
+                        CurveDraftNumber.parse(w, 1),
+                    ).also { require(it.target in 0..255 && it.waterTenthsMl in 0..65535) }
+                }.getOrDefault(source.allStages[index])
+            }
+            val editedTail = tail.indices.any { tail[it] != source.allStages[stageCount + it] }
+            return (sourceId != null || editedTail) && tail.any { it.target != 0 || it.waterTenthsMl != 0 }
+        }
+
+        fun minStageCount(): Int = if (isCompleteConfig()) 2 else 1
+
+        fun targetRangeFor(index: Int): IntRange {
+            val flow = flowMode && (index > 0 || firstFlow)
+            val complete = isCompleteConfig()
+            return when {
+                flow -> 10..100
+                flowMode -> 5..100
+                complete && index == 0 -> 5..120
+                complete -> 10..120
+                else -> 0..120
+            }
+        }
+
+        fun ensureMinStagesForCompleteMode() {
+            if (isCompleteConfig() && stageCount < 2) {
+                stageCount = 2
+                if (fields["target-1"]?.text.isNullOrBlank()) {
+                    fields["target-1"]?.setText(if (flowMode) "3" else "6")
+                }
+                if (fields["water-1"]?.text.isNullOrBlank()) {
+                    fields["water-1"]?.setText("20")
+                }
+                sections.setStageCount(stageCount)
+            }
+        }
+
         fun inlineStepper(
             parent: LinearLayout,
             key: String,
@@ -190,6 +236,7 @@ class CurveEditorActivity : ThemedActivity() {
             primaryMetric: Boolean = true,
             integerOnly: Boolean = false,
             onStep: (() -> Unit)? = null,
+            dynamicStepScaled: (() -> Int)? = null,
         ): Triple<EditText, TextView, TextView> {
             val col = style.visual.column().apply {
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -236,7 +283,7 @@ class CurveEditorActivity : ThemedActivity() {
             }
 
             val btnSize = style.dp(if (primaryMetric) 34 else 30)
-            fun circleBtn(symbol: String, descRes: Int, delta: Int) = Button(this).apply {
+            fun circleBtn(symbol: String, descRes: Int, sign: Int) = Button(this).apply {
                 text = symbol
                 isAllCaps = false
                 stateListAnimator = null
@@ -255,6 +302,7 @@ class CurveEditorActivity : ThemedActivity() {
                 background = style.visual.shape(style.visual.page, true, 999)
                 keepOwnBackdropTreatment()
                 setOnClickListener {
+                    val delta = sign * (dynamicStepScaled?.invoke() ?: stepScaled)
                     val current = runCatching { CurveDraftNumber.parse(editor.text.toString(), scale) }
                         .getOrElse { minScaled() }
                     val next = (current + delta).coerceIn(minScaled(), maxScaled())
@@ -271,11 +319,11 @@ class CurveEditorActivity : ThemedActivity() {
                 addView(editor, LinearLayout.LayoutParams(-2, -2))
                 addView(unitView, LinearLayout.LayoutParams(-2, -2))
             }
-            ctrlRow.addView(circleBtn("−", R.string.curve_editor_step_minus, -stepScaled), LinearLayout.LayoutParams(btnSize, btnSize))
+            ctrlRow.addView(circleBtn("−", R.string.curve_editor_step_minus, -1), LinearLayout.LayoutParams(btnSize, btnSize))
             ctrlRow.addView(valueWrap, LinearLayout.LayoutParams(-2, -2).apply {
                 marginStart = style.dp(8); marginEnd = style.dp(8)
             })
-            ctrlRow.addView(circleBtn("+", R.string.curve_editor_step_plus, stepScaled), LinearLayout.LayoutParams(btnSize, btnSize))
+            ctrlRow.addView(circleBtn("+", R.string.curve_editor_step_plus, 1), LinearLayout.LayoutParams(btnSize, btnSize))
             col.addView(ctrlRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
 
             val errView = style.visual.text("", TaskProductVisualStyle.auxiliary).apply {
@@ -414,16 +462,11 @@ class CurveEditorActivity : ThemedActivity() {
                 unitText = "bar",
                 stepScaled = 5,
                 scale = 1,
-                minScaled = {
-                    val flow = flowMode && (index > 0 || firstFlow)
-                    if (flow) 10 else if (index == 0) 5 else 10
-                },
-                maxScaled = {
-                    val flow = flowMode && (index > 0 || firstFlow)
-                    if (flow) 100 else 120
-                },
+                minScaled = { targetRangeFor(index).first },
+                maxScaled = { targetRangeFor(index).last },
                 primaryMetric = true,
                 onStep = { selectStage(index) },
+                dynamicStepScaled = { if (flowMode && (index > 0 || firstFlow)) 2 else 5 },
             )
             val (water, _, _) = inlineStepper(
                 parent = rightSlot,
@@ -588,20 +631,7 @@ class CurveEditorActivity : ThemedActivity() {
         sections.stageHeader.addView(modeHint, LinearLayout.LayoutParams(-1, -2))
 
         fun updateModeHint() {
-            val tail = (stageCount..3).map { index ->
-                runCatching {
-                    CustomCurveDocument.Stage(
-                        CurveDraftNumber.parse(fields.getValue("target-$index").text.toString(), 1),
-                        CurveDraftNumber.parse(fields.getValue("water-$index").text.toString(), 1),
-                    ).also { require(it.target in 0..255 && it.waterTenthsMl in 0..65535) }
-                }.getOrDefault(source.allStages[index])
-            }
-            val editedTail = tail.indices.any { tail[it] != source.allStages[stageCount + it] }
-            val configured = flowMode || pressureLogic || source.configuration != null ||
-                ((sourceId != null || editedTail) && tail.any { it.target != 0 || it.waterTenthsMl != 0 }) ||
-                listOf("preinfusion", "first-duration", "compensation").any { key ->
-                    fields[key]?.text?.toString()?.trim()?.toBigDecimalOrNull()?.signum()?.let { it != 0 } == true
-                }
+            val configured = isCompleteConfig()
             modeHint.visibility = if (stageCount == 1 && configured) View.VISIBLE else View.GONE
             modeHint.setText(R.string.flow_editor_complete_stage_error)
         }
@@ -652,6 +682,8 @@ class CurveEditorActivity : ThemedActivity() {
                 getString(if (flowMode) R.string.curve_control_fast else R.string.curve_control_follow),
             )
             logicSwitch.select(pressureLogic)
+            ensureMinStagesForCompleteMode()
+            renderStagePills()
             updateModeHint()
             previewChanged()
         }
@@ -706,7 +738,8 @@ class CurveEditorActivity : ThemedActivity() {
         }
 
         fun removeStageAt(removeIndex: Int) {
-            if (stageCount <= 1 || removeIndex !in 0 until stageCount) return
+            if (stageCount <= minStageCount() || removeIndex !in 0 until stageCount) return
+            val shiftingFlowIntoFirstPressure = flowMode && !firstFlow && removeIndex == 0
             for (i in removeIndex until stageCount - 1) {
                 fields.getValue("target-$i").setText(fields.getValue("target-${i + 1}").text.toString())
                 fields.getValue("water-$i").setText(fields.getValue("water-${i + 1}").text.toString())
@@ -717,115 +750,127 @@ class CurveEditorActivity : ThemedActivity() {
             fields.getValue("water-$vacated").setText(if (source.configuration == null) "" else CurveDraftNumber.format(fallback.waterTenthsMl, 1))
             stageCount -= 1
             selectedStageIndex = removeIndex.coerceAtMost(stageCount - 1)
-            refreshStageVisibility()
+            if (shiftingFlowIntoFirstPressure) {
+                // Stage 2 was a flow stage (mL/s); keep its unit as flow instead of mixing into pressure (bar).
+                firstFlow = true
+                units()
+            } else {
+                refreshStageVisibility()
+            }
         }
 
+        var lastPillState: Triple<Int, Int, Int>? = null
         renderStagePills = {
-            pillsRow.removeAllViews()
-            val pillSize = style.dp(34)
-            val overhang = style.dp(5)
-            val slotHeight = pillSize + overhang
-            val badgeSize = style.dp(17)
-            val badgeHit = style.dp(24)
-            for (i in 0 until stageCount) {
-                val active = i == selectedStageIndex
-                val slot = android.widget.FrameLayout(this).apply {
-                    clipChildren = false
-                    clipToPadding = false
-                }
-                val btn = Button(this).apply {
-                    text = "${i + 1}"
-                    tag = "curve-stage-pill-$i"
-                    isAllCaps = false
-                    stateListAnimator = null
-                    elevation = 0f
-                    includeFontPadding = false
-                    gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                    typeface = TaskTypography.face(this@CurveEditorActivity, if (active) 700 else 500)
-                    setTextColor(if (active) style.visual.onAccent else style.visual.ink)
-                    setPadding(0, 0, 0, 0)
-                    minWidth = pillSize; minimumWidth = pillSize
-                    minHeight = pillSize; minimumHeight = pillSize
-                    background = style.visual.shape(
-                        if (active) style.visual.accent else style.visual.page,
-                        !active,
-                        999,
-                    )
-                    keepOwnBackdropTreatment()
-                    setOnClickListener { selectStage(i) }
-                }
-                slot.addView(btn, android.widget.FrameLayout.LayoutParams(pillSize, pillSize, Gravity.BOTTOM or Gravity.START))
-                if (active && stageCount > 1) {
-                    val badgeWrap = android.widget.FrameLayout(this).apply {
-                        tag = "curve-stage-remove-active"
-                        contentDescription = getString(R.string.curve_editor_delete_stage)
-                        isClickable = true
-                        isFocusable = true
-                        setOnClickListener { removeStageAt(i) }
+            val minStages = minStageCount()
+            val stateKey = Triple(stageCount, selectedStageIndex, minStages)
+            if (stateKey != lastPillState) {
+                lastPillState = stateKey
+                pillsRow.removeAllViews()
+                val pillSize = style.dp(34)
+                val overhang = style.dp(5)
+                val slotHeight = pillSize + overhang
+                val badgeSize = style.dp(17)
+                val badgeHit = style.dp(24)
+                for (i in 0 until stageCount) {
+                    val active = i == selectedStageIndex
+                    val slot = android.widget.FrameLayout(this).apply {
+                        clipChildren = false
+                        clipToPadding = false
                     }
-                    val badgeDot = TextView(this).apply {
-                        text = "×"
+                    val btn = Button(this).apply {
+                        text = "${i + 1}"
+                        tag = "curve-stage-pill-$i"
+                        isAllCaps = false
+                        stateListAnimator = null
+                        elevation = 0f
                         includeFontPadding = false
                         gravity = Gravity.CENTER
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                        typeface = TaskTypography.face(this@CurveEditorActivity, 700)
-                        setTextColor(Color.WHITE)
-                        setPadding(0, 0, 0, style.dp(1))
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                        typeface = TaskTypography.face(this@CurveEditorActivity, if (active) 700 else 500)
+                        setTextColor(if (active) style.visual.onAccent else style.visual.ink)
+                        setPadding(0, 0, 0, 0)
+                        minWidth = pillSize; minimumWidth = pillSize
+                        minHeight = pillSize; minimumHeight = pillSize
+                        background = style.visual.shape(
+                            if (active) style.visual.accent else style.visual.page,
+                            !active,
+                            999,
+                        )
+                        keepOwnBackdropTreatment()
+                        setOnClickListener { selectStage(i) }
+                    }
+                    slot.addView(btn, android.widget.FrameLayout.LayoutParams(pillSize, pillSize, Gravity.BOTTOM or Gravity.START))
+                    if (active && stageCount > minStages) {
+                        val badgeWrap = android.widget.FrameLayout(this).apply {
+                            tag = "curve-stage-remove-active"
+                            contentDescription = getString(R.string.curve_editor_delete_stage)
+                            isClickable = true
+                            isFocusable = true
+                            setOnClickListener { removeStageAt(i) }
+                        }
+                        val badgeDot = TextView(this).apply {
+                            text = "×"
+                            includeFontPadding = false
+                            gravity = Gravity.CENTER
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                            typeface = TaskTypography.face(this@CurveEditorActivity, 700)
+                            setTextColor(Color.WHITE)
+                            setPadding(0, 0, 0, style.dp(1))
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                shape = android.graphics.drawable.GradientDrawable.OVAL
+                                setColor(getColor(R.color.mobile_danger))
+                                setStroke(style.dp(1) + 1, style.visual.surface)
+                            }
+                            keepOwnBackdropTreatment()
+                        }
+                        badgeWrap.addView(badgeDot, android.widget.FrameLayout.LayoutParams(badgeSize, badgeSize, Gravity.TOP or Gravity.END))
+                        slot.addView(badgeWrap, android.widget.FrameLayout.LayoutParams(badgeHit, badgeHit, Gravity.TOP or Gravity.END))
+                    }
+                    pillsRow.addView(slot, LinearLayout.LayoutParams(pillSize + overhang, slotHeight).apply {
+                        if (i > 0) marginStart = style.dp(4)
+                    })
+                }
+                if (stageCount < 4) {
+                    val addSlot = android.widget.FrameLayout(this)
+                    val addBtn = Button(this).apply {
+                        text = "+"
+                        tag = "curve-stage-add"
+                        contentDescription = getString(R.string.curve_editor_add_stage)
+                        isAllCaps = false
+                        stateListAnimator = null
+                        elevation = 0f
+                        includeFontPadding = false
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                        typeface = TaskTypography.face(this@CurveEditorActivity, 500)
+                        setTextColor(style.visual.muted)
+                        setPadding(0, 0, 0, 0)
+                        minWidth = pillSize; minimumWidth = pillSize
+                        minHeight = pillSize; minimumHeight = pillSize
                         background = android.graphics.drawable.GradientDrawable().apply {
-                            shape = android.graphics.drawable.GradientDrawable.OVAL
-                            setColor(getColor(R.color.mobile_danger))
-                            setStroke(style.dp(1) + 1, style.visual.surface)
+                            setColor(style.visual.surface)
+                            cornerRadius = style.dp(999).toFloat()
+                            setStroke(style.dp(1), style.visual.border, style.dp(3).toFloat(), style.dp(2).toFloat())
                         }
                         keepOwnBackdropTreatment()
-                    }
-                    badgeWrap.addView(badgeDot, android.widget.FrameLayout.LayoutParams(badgeSize, badgeSize, Gravity.TOP or Gravity.END))
-                    slot.addView(badgeWrap, android.widget.FrameLayout.LayoutParams(badgeHit, badgeHit, Gravity.TOP or Gravity.END))
-                }
-                pillsRow.addView(slot, LinearLayout.LayoutParams(pillSize + overhang, slotHeight).apply {
-                    if (i > 0) marginStart = style.dp(4)
-                })
-            }
-            if (stageCount < 4) {
-                val addSlot = android.widget.FrameLayout(this)
-                val addBtn = Button(this).apply {
-                    text = "+"
-                    tag = "curve-stage-add"
-                    contentDescription = getString(R.string.curve_editor_add_stage)
-                    isAllCaps = false
-                    stateListAnimator = null
-                    elevation = 0f
-                    includeFontPadding = false
-                    gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                    typeface = TaskTypography.face(this@CurveEditorActivity, 500)
-                    setTextColor(style.visual.muted)
-                    setPadding(0, 0, 0, 0)
-                    minWidth = pillSize; minimumWidth = pillSize
-                    minHeight = pillSize; minimumHeight = pillSize
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(style.visual.surface)
-                        cornerRadius = style.dp(999).toFloat()
-                        setStroke(style.dp(1), style.visual.border, style.dp(3).toFloat(), style.dp(2).toFloat())
-                    }
-                    keepOwnBackdropTreatment()
-                    setOnClickListener {
-                        if (stageCount < 4) {
-                            val newIdx = stageCount
-                            stageCount += 1
-                            if (fields.getValue("target-$newIdx").text.isNullOrBlank()) {
-                                fields.getValue("target-$newIdx").setText(if (flowMode) "3" else "6")
+                        setOnClickListener {
+                            if (stageCount < 4) {
+                                val newIdx = stageCount
+                                stageCount += 1
+                                if (fields.getValue("target-$newIdx").text.isNullOrBlank()) {
+                                    fields.getValue("target-$newIdx").setText(if (flowMode) "3" else "6")
+                                }
+                                if (fields.getValue("water-$newIdx").text.isNullOrBlank()) {
+                                    fields.getValue("water-$newIdx").setText("20")
+                                }
+                                selectedStageIndex = newIdx
+                                refreshStageVisibility()
                             }
-                            if (fields.getValue("water-$newIdx").text.isNullOrBlank()) {
-                                fields.getValue("water-$newIdx").setText("20")
-                            }
-                            selectedStageIndex = newIdx
-                            refreshStageVisibility()
                         }
                     }
+                    addSlot.addView(addBtn, android.widget.FrameLayout.LayoutParams(pillSize, pillSize, Gravity.BOTTOM or Gravity.START))
+                    pillsRow.addView(addSlot, LinearLayout.LayoutParams(pillSize, slotHeight).apply { marginStart = style.dp(4) })
                 }
-                addSlot.addView(addBtn, android.widget.FrameLayout.LayoutParams(pillSize, pillSize, Gravity.BOTTOM or Gravity.START))
-                pillsRow.addView(addSlot, LinearLayout.LayoutParams(pillSize, slotHeight).apply { marginStart = style.dp(4) })
             }
         }
 
@@ -1042,6 +1087,7 @@ class CurveEditorActivity : ThemedActivity() {
             preview.selectedStageIndex = selectedStageIndex.coerceIn(0, (stageCount - 1).coerceAtLeast(0))
             previewStatus.visibility = if (draftPreview.invalid) View.VISIBLE else View.GONE
             previewStatus.setText(R.string.curve_editor_preview_incomplete)
+            renderStagePills()
         }
 
         fields.values.forEach { field ->
@@ -1204,6 +1250,16 @@ class CurveEditorActivity : ThemedActivity() {
     }
 
     private fun finishSaved(id: String, useAfterSave: Boolean = false) {
+        if (useAfterSave && callingActivity == null) {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.EXTRA_OPEN_EXTRACTION, true)
+                    .putExtra(MainActivity.EXTRA_OPEN_CURVE_ID, id),
+            )
+            finish()
+            return
+        }
         setResult(
             RESULT_OK,
             Intent()

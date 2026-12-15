@@ -95,4 +95,46 @@ class BeanCurveHistoryLoopTest {
         assertTrue(ShotHistory(histStorage).entries.isEmpty())
         assertTrue(BrewJournal(journalStorage).entries().isEmpty())
     }
+
+    @Test
+    fun shotHistoryDeleteRefusesWhenUnrecognizedRowsExist() {
+        val histStorage = MemHistoryStorage()
+        val history = ShotHistory(histStorage, now = { 1_700_000_000_000L })
+        val shotId = history.begin("factory-v3-001", atMs = 1_700_000_000_000L, slot = 7)
+        history.transition(ExtractionState.ENDED_OBSERVED, null, 3600, atMs = 1_700_000_030_000L)
+        histStorage.raw += "future-unrecognized-row\tbad\n"
+        val snapshotBefore = histStorage.raw
+
+        val reopened = ShotHistory(histStorage, now = { 1_700_000_000_000L })
+        assertTrue(reopened.contains(shotId))
+        assertThrows(IllegalStateException::class.java) {
+            reopened.delete(shotId)
+        }
+        assertEquals(snapshotBefore, histStorage.raw)
+    }
+
+    @Test
+    fun beanMetadataOpenedOnClearPersistsDistinctFromUnset() {
+        var raw: String? = null
+        val storage = object : BeanMetadataStore.Storage {
+            override fun read(): String? = raw
+            override fun write(value: String) { raw = value }
+        }
+        val store = BeanMetadataStore(storage)
+        assertFalse(store.isOpenedOnCleared("batch-1"))
+        assertNull(store.openedOnOf("batch-1"))
+
+        store.setOpenedOn("batch-1", null)
+        assertTrue(store.isOpenedOnCleared("batch-1"))
+        assertNull(store.openedOnOf("batch-1"))
+
+        val reloaded = BeanMetadataStore(storage)
+        assertTrue(reloaded.isOpenedOnCleared("batch-1"))
+        assertNull(reloaded.openedOnOf("batch-1"))
+
+        val date = java.time.LocalDate.of(2026, 12, 15)
+        reloaded.setOpenedOn("batch-1", date)
+        assertFalse(reloaded.isOpenedOnCleared("batch-1"))
+        assertEquals(date, reloaded.openedOnOf("batch-1"))
+    }
 }

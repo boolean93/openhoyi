@@ -39,4 +39,10 @@
     <string name="review_last_grind_hint">该豆上次研磨：%1$s</string>
     <string name="review_expectation_toggle_show">展开填写曲线预期 ▾</string>
     <string name="review_expectation_toggle_hide">收起曲线预期 ▴</string>
+
+    <!-- Group B safety & preparation notices -->
+    <string name="extraction_switch_blocked_active">当前正在萃取或等待设备恢复确认，暂不能切换曲线。</string>
+    <string name="dose_existing_other_bean_notice">当前已有待用备粉（%1$s），请先完成萃取或放弃该笔备粉后再切换其他豆款。</string>
+    <string name="dose_confirm_deducts_hint">确认后即扣减该批次库存，放弃备粉不会退回。</string>
+    <string name="dose_scale_mock_disabled">当前为演示（Mock）模式，不支持蓝牙称豆，请手动输入克数。</string>
 </resources>
