@@ -10,6 +10,15 @@ import javax.net.ssl.HttpsURLConnection
 
 internal fun releaseApkUrlAllowed(value: URI, initial: URI): Boolean {
     if (value.scheme != "https" || value.port !in setOf(-1, 443) || value.userInfo != null || value.fragment != null) return false
+    if (initial.host == "cnb.cool") {
+        val rawPath = value.rawPath ?: return false
+        if (".." in rawPath.split('/')) return false
+        return when (value.host) {
+            "cnb.cool" -> rawPath == initial.rawPath && value.rawQuery == null
+            "asset.cnb.cool" -> rawPath.startsWith("/assets/")
+            else -> false
+        }
+    }
     if (initial.host == "openhoyi.ios.dog") {
         return value.host == initial.host && value.rawPath == initial.rawPath && value.rawQuery == null
     }
@@ -20,15 +29,26 @@ internal fun releaseApkUrlAllowed(value: URI, initial: URI): Boolean {
     }
 }
 
-/** Build the accelerator URL only from the already validated canonical identity, never from an index mirror list. */
-internal fun releaseAcceleratedApkUrl(target: ReleaseUpdate): String {
+private fun validatedCanonicalApkFilename(target: ReleaseUpdate): String {
     val canonical = URI(target.downloadUrl)
     require(canonical.scheme == "https" && canonical.host == "github.com" && canonical.port == -1 &&
         canonical.rawQuery == null && canonical.userInfo == null && canonical.fragment == null)
     val filename = canonical.rawPath.substringAfterLast('/')
     require(filename.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*\\.apk")))
     require(canonical.rawPath == "/boolean93/openhoyi/releases/download/dev-${target.versionCode}/$filename")
-    return "https://openhoyi.ios.dog${canonical.rawPath}"
+    return filename
+}
+
+/** Build the CNB China mirror URL only from the already validated canonical identity, never from an index mirror list. */
+internal fun releaseCnbMirrorApkUrl(target: ReleaseUpdate): String {
+    val filename = validatedCanonicalApkFilename(target)
+    return "https://cnb.cool/openhoyi/openhoyi/-/releases/download/dev-${target.versionCode}/$filename"
+}
+
+/** Build the accelerator URL only from the already validated canonical identity, never from an index mirror list. */
+internal fun releaseAcceleratedApkUrl(target: ReleaseUpdate): String {
+    val filename = validatedCanonicalApkFilename(target)
+    return "https://openhoyi.ios.dog/boolean93/openhoyi/releases/download/dev-${target.versionCode}/$filename"
 }
 
 /** A single explicit attempt. Redirect credentials and signed query strings are never logged. */
@@ -42,10 +62,17 @@ internal class ReleaseApkTransfer(
     fun downloadFrom(target: ReleaseUpdate, url: String, part: File, progress: (Long) -> Unit) {
         require(target.apkSize in 1..256L * 1024 * 1024)
         val initial = URI(url)
-        require(url == target.downloadUrl || url == releaseAcceleratedApkUrl(target))
-        require(initial.scheme == "https" && initial.host in setOf("github.com", "openhoyi.ios.dog") && initial.port == -1 &&
-            initial.userInfo == null && initial.rawQuery == null && initial.fragment == null &&
-            initial.path == "/boolean93/openhoyi/releases/download/dev-${target.versionCode}/" + initial.path.substringAfterLast('/') &&
+        val cnbUrl = releaseCnbMirrorApkUrl(target)
+        val cloudflareUrl = releaseAcceleratedApkUrl(target)
+        require(url == target.downloadUrl || url == cloudflareUrl || url == cnbUrl)
+        val expectedPath = if (initial.host == "cnb.cool") {
+            "/openhoyi/openhoyi/-/releases/download/dev-${target.versionCode}/" + initial.path.substringAfterLast('/')
+        } else {
+            "/boolean93/openhoyi/releases/download/dev-${target.versionCode}/" + initial.path.substringAfterLast('/')
+        }
+        require(initial.scheme == "https" && initial.host in setOf("cnb.cool", "openhoyi.ios.dog", "github.com") &&
+            initial.port == -1 && initial.userInfo == null && initial.rawQuery == null && initial.fragment == null &&
+            initial.path == expectedPath &&
             initial.path.substringAfterLast('/').matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*\\.apk")))
         val started = clock()
         fun active() {

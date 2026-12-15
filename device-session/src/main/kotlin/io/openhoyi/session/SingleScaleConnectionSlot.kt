@@ -56,11 +56,17 @@ class DynamicScaleControl(private val current:()->ScaleControl?,private val unre
     override val startAllowed get()=!unresolved() && (current()?.startAllowed ?: true)
     override fun canRetryUnknownTare(readingAtMs:Long)=current()?.canRetryUnknownTare(readingAtMs)==true
     override val capabilities get()=current()?.capabilities ?: ScaleCapabilities(weight=false)
-    override fun tare(beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
+    override fun tare(beforeDispatch:()->Boolean,done:(OperationResult)->Unit) =
+        dispatchTare(bestEffort=false,beforeDispatch=beforeDispatch,done=done)
+    override fun tareBestEffort(beforeDispatch:()->Boolean,done:(OperationResult)->Unit) =
+        dispatchTare(bestEffort=true,beforeDispatch=beforeDispatch,done=done)
+    private fun dispatchTare(bestEffort:Boolean,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
         val owner=current()
         if(owner==null){done(OperationResult.Failed("scale not ready"));return}
-        owner.tare({current()===owner && beforeDispatch() && current()===owner}) {result->
+        val guard={current()===owner && beforeDispatch() && current()===owner}
+        val callback:(OperationResult)->Unit={result->
             done(if(current()===owner)result else OperationResult.Unknown("scale owner changed during tare"))
         }
+        if(bestEffort)owner.tareBestEffort(guard,callback) else owner.tare(guard,callback)
     }
 }

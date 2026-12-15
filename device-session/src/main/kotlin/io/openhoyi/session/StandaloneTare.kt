@@ -22,21 +22,26 @@ class StandaloneTare(private val storage:Storage=VolatileStorage(),private val c
         return state == State.UNKNOWN && (unknownAt == null || readingAtMs > unknownAt)
     }
     private var priorUnknown = false
+    private var bestEffort = false
     private var serial = 0L
     val generation: Long get() = serial
     private var writtenAt = 0L
     private var writtenAfterSample = 0L
     private var deadline: Long? = null
 
-    fun begin(): Long? {
+    fun begin(bestEffort: Boolean = false): Long? {
         if (state == State.WRITING || state == State.WAITING_ZERO) return null
         deadline = null
         priorUnknown = state == State.UNKNOWN
-        // Persist before obtaining a token: no request may enter the queue without this record.
-        if(!persist(true)) { state=State.UNKNOWN;return null }
+        this.bestEffort = bestEffort
+        // Persist before obtaining a token for durable tares: no durable request may enter the queue without this record.
+        // Best-effort (passive/flush) tares keep single-flight exclusion without arming durable UNKNOWN recovery.
+        if (!bestEffort && !persist(true)) { state = State.UNKNOWN; return null }
         state = State.WRITING
         return ++serial
     }
+
+    private fun settleUnconfirmed(): State = if (bestEffort && !priorUnknown) State.IDLE else State.UNKNOWN
 
     fun written(token: Long, result: OperationResult, sampleSerial: Long): Boolean {
         if (token != serial || state != State.WRITING) return false
@@ -47,8 +52,13 @@ class StandaloneTare(private val storage:Storage=VolatileStorage(),private val c
                 deadline = writtenAt + 5000L
                 State.WAITING_ZERO
             }
-            is OperationResult.Failed, is OperationResult.Cancelled -> if (priorUnknown || !persist(false)) State.UNKNOWN else State.FAILED
-            is OperationResult.Unknown -> State.UNKNOWN
+            is OperationResult.Failed, is OperationResult.Cancelled -> when {
+                priorUnknown -> State.UNKNOWN
+                bestEffort -> State.IDLE
+                !persist(false) -> State.UNKNOWN
+                else -> State.FAILED
+            }
+            is OperationResult.Unknown -> settleUnconfirmed()
         }
         return true
     }
@@ -58,20 +68,23 @@ class StandaloneTare(private val storage:Storage=VolatileStorage(),private val c
         if (state != State.WAITING_ZERO || sampleSerial <= writtenAfterSample) return
         writtenAfterSample = sampleSerial
         if (capturedAtMs != null && (capturedAtMs <= writtenAt || !TelemetryFreshness.isFresh(capturedAtMs, clock()))) return
-        if (ScaleReadingPolicy.isNearZero(hundredthsGram)) state = if(persist(false))State.CONFIRMED else State.UNKNOWN
+        if (ScaleReadingPolicy.isNearZero(hundredthsGram)) {
+            val clearRequired = !bestEffort || priorUnknown
+            state = if (!clearRequired || persist(false)) State.CONFIRMED else State.UNKNOWN
+        }
     }
 
     private fun persist(pending:Boolean)=runCatching { storage.write(pending) }.getOrDefault(false)
 
     fun tick() {
-        if (state == State.WAITING_ZERO && deadline?.let { clock() >= it } == true) state = State.UNKNOWN
+        if (state == State.WAITING_ZERO && deadline?.let { clock() >= it } == true) state = settleUnconfirmed()
     }
 
     fun timeout(token: Long) {
-        if (token == serial && state == State.WAITING_ZERO) state = State.UNKNOWN
+        if (token == serial && state == State.WAITING_ZERO) state = settleUnconfirmed()
     }
 
     fun disconnected() {
-        if (state == State.WRITING || state == State.WAITING_ZERO) state = State.UNKNOWN
+        if (state == State.WRITING || state == State.WAITING_ZERO) state = settleUnconfirmed()
     }
 }

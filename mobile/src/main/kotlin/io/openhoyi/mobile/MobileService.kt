@@ -1512,7 +1512,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     "passive_scale.tare_requested",
                     mapOf("kind" to kind, "reason" to reason, "target" to rightLeverAuto.targetHundredthsGram.toString()),
                 )
-                current.tareScale(beforeDispatch = {
+                current.tareScalePassive(beforeDispatch = {
                     hub === current && current.coffeeGeneration == expectedCoffeeGeneration &&
                         scaleConnectionEpoch == expectedScaleEpoch &&
                         passiveShot.active && passiveScaleTare.active &&
