@@ -11,6 +11,16 @@
     <string name="curve_editor_kpi_water">阶段合计</string>
     <string name="curve_editor_step_minus">减少</string>
     <string name="curve_editor_step_plus">增加</string>
+    <string name="curve_editor_drag_hint">↕ 拖横杠调压力 · ↔ 拖分隔线调水量</string>
+    <string name="curve_editor_drag_hint_flow">↕ 拖横杠调流速 · ↔ 拖分隔线调水量</string>
+    <string name="curve_editor_stage_select">阶段选择</string>
+    <string name="curve_editor_delete_stage">删除本段</string>
+    <string name="curve_editor_advanced_btn">高级参数</string>
+    <string name="curve_editor_advanced_default">默认</string>
+    <string name="curve_editor_advanced_custom">已调整</string>
+    <string name="curve_editor_summary_stages">共 %1$d 段</string>
+    <string name="curve_editor_summary_water">总注水 %1$s mL</string>
+    <string name="curve_editor_first_stage_mode">首段方式</string>
 
     <!-- B7-3 Single-page BrewReview with chart and quick flavor tags -->
     <string name="review_chart_title">本杯萃取曲线</string>
@@ -29,4 +39,10 @@
     <string name="review_last_grind_hint">该豆上次研磨：%1$s</string>
     <string name="review_expectation_toggle_show">展开填写曲线预期 ▾</string>
     <string name="review_expectation_toggle_hide">收起曲线预期 ▴</string>
+
+    <!-- Group B safety & preparation notices -->
+    <string name="extraction_switch_blocked_active">当前正在萃取或等待设备恢复确认，暂不能切换曲线。</string>
+    <string name="dose_existing_other_bean_notice">当前已有待用备粉（%1$s），请先完成萃取或放弃该笔备粉后再切换其他豆款。</string>
+    <string name="dose_confirm_deducts_hint">确认后即扣减该批次库存，放弃备粉不会退回。</string>
+    <string name="dose_scale_mock_disabled">当前为演示（Mock）模式，不支持蓝牙称豆，请手动输入克数。</string>
 </resources>

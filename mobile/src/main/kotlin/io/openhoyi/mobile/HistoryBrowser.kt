@@ -135,7 +135,10 @@ internal fun historyBrowserList(activity: ThemedActivity, style: TaskProductVisu
     if (style.studio) {
         divider = null
         dividerHeight = style.dp(4)
-        selector = style.shape(style.selected, radius = 14)
+        selector = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), style.shape(style.selected, radius = 14))
+            addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+        }
     } else {
         divider = ColorDrawable(style.border)
         dividerHeight = style.dp(1)
@@ -181,6 +184,7 @@ internal class HistoryBrowserAdapter(
         val entry = requireNotNull(getItem(position))
         val prefix = "product/history/list/${entry.id}"
         row.isActivated = selectedId() == entry.id
+        row.jumpDrawablesToCurrentState()
 
         views.title.tag = "$prefix/name"
         views.title.text = historyShotTitle(activity, app, entry)
