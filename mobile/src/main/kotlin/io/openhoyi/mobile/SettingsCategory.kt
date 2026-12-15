@@ -6,7 +6,7 @@ internal enum class SettingsCategory(val key: String, val sections: List<String>
     BREWING("brewing", listOf("shortcuts", "recipe-dock", "chart", "stage-overlay", "feedback")),
     APPEARANCE("appearance", listOf("appearance")),
     AI("ai", listOf("ai")),
-    MAINTENANCE("maintenance", listOf("about", "maintenance"));
+    MAINTENANCE("maintenance", listOf("maintenance", "about"));
 
     companion object {
         fun forSection(key: String): SettingsCategory? = entries.firstOrNull { key in it.sections }

@@ -19,6 +19,22 @@ class SettingsCategoryTest {
         expected.forEach { (section, category) -> assertEquals(category, SettingsCategory.forSection(section)) }
     }
 
+    @Test fun categoriesKeepAppearanceBeforeAiAndAboutAtBottom() {
+        assertEquals(
+            listOf(
+                SettingsCategory.DEVICE,
+                SettingsCategory.MACHINE,
+                SettingsCategory.BREWING,
+                SettingsCategory.APPEARANCE,
+                SettingsCategory.AI,
+                SettingsCategory.MAINTENANCE,
+            ),
+            SettingsCategory.entries,
+        )
+        assertEquals(listOf("maintenance", "about"), SettingsCategory.MAINTENANCE.sections)
+        assertEquals("about", SettingsCategory.entries.flatMap { it.sections }.last())
+    }
+
     @Test fun narrowAndShortWidthCanKeepEveryCategoryVisible() {
         assertFalse(SettingsCategory.usesRail(320))
         assertFalse(SettingsCategory.usesRail(799))

@@ -156,8 +156,8 @@ class AppSettingsFragment : Fragment() {
             "stage-overlay" to root.section("stage-overlay", getString(R.string.settings_live_stage_recipe_title)),
             "appearance" to root.section("appearance", getString(R.string.settings_appearance_language)),
             "feedback" to root.section("feedback", getString(R.string.settings_section_feedback)),
-            "about" to root.section("about", getString(R.string.settings_section_about)),
-            "maintenance" to root.section("maintenance", getString(R.string.settings_section_maintenance)))
+            "maintenance" to root.section("maintenance", getString(R.string.settings_section_maintenance)),
+            "about" to root.section("about", getString(R.string.settings_section_about)))
         val scanSection = root.arrangeDeviceOverview()
         val diagnostics = sections.getValue("maintenance")
         val cupGroup = style.column()
@@ -350,7 +350,8 @@ class AppSettingsFragment : Fragment() {
         aboutDetails.removeView(guide)
         val projectLinks = SettingsColumns(activity, style, website, guide, org.json.JSONObject(),
             firstFraction = .5f, minimumFirstWidth = { style.dp(160) }, minimumSecondWidth = { style.dp(160) },
-            stackGapDp = 0).apply { tag = "settings/maintenance/project-links" }
+            stackGapDp = 0).apply { tag = "settings/about/project-links" }
+        style.add(info, projectLinks, 6)
         backupCard = AppBackupCard(
             activity = activity,
             parent = diagnostics,
@@ -397,7 +398,6 @@ class AppSettingsFragment : Fragment() {
             storageSummaryChanged = { value -> root.setDisclosureValue("maintenance", value) }
         }
         deviceControls?.addShutdown(maintenanceDetails)
-        style.add(diagnostics, projectLinks, 6)
         root.finishSections()
         pendingSection?.let { root.navigate(it); pendingSection=null }
         return root
