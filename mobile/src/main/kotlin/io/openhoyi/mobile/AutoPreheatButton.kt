@@ -42,6 +42,7 @@ internal object AutoPreheatButton {
             String.format(Locale.getDefault(), "%.1f / %d °C", current / 100.0, targetC) else ""
         val hasTwoLines = temperature.isNotEmpty()
         val hasProgress = model.progress != null && message.isNullOrBlank()
+        val showStartIcon = XmoreStartIconLayout.showIcon(model.phase, message, hasTwoLines, hasProgress)
         val text = if (hasTwoLines) "$title$percentage\n$temperature" else title + percentage
         val ink = button.currentTextColor
         val subInk = Color.argb((Color.alpha(ink) * 0.78f).roundToInt().coerceIn(0, 255), Color.red(ink), Color.green(ink), Color.blue(ink))
@@ -52,6 +53,29 @@ internal object AutoPreheatButton {
         val bottomPad = ((if (hasProgress) 11f else if (hasTwoLines) 6f else 8f) * density).roundToInt()
         if (button.paddingLeft != hPad || button.paddingTop != topPad || button.paddingRight != hPad || button.paddingBottom != bottomPad) {
             button.setPadding(hPad, topPad, hPad, bottomPad)
+        }
+        val currentStartIcon = button.compoundDrawablesRelative[0]
+        if (showStartIcon) {
+            val iconMetrics = XmoreStartIconLayout.metrics(button.textSize)
+            if (currentStartIcon is XmoreStartIconDrawable &&
+                currentStartIcon.intrinsicWidth == iconMetrics.widthPx &&
+                currentStartIcon.intrinsicHeight == iconMetrics.heightPx
+            ) {
+                currentStartIcon.updateColor(ink)
+            } else {
+                val icon = XmoreStartIconDrawable(button, iconMetrics.widthPx, iconMetrics.heightPx, ink)
+                button.setCompoundDrawablesRelative(icon, null, null, null)
+            }
+            if (button.compoundDrawablePadding != iconMetrics.gapPx) {
+                button.compoundDrawablePadding = iconMetrics.gapPx
+            }
+        } else {
+            if (currentStartIcon != null) {
+                button.setCompoundDrawablesRelative(null, null, null, null)
+            }
+            if (button.compoundDrawablePadding != 0) {
+                button.compoundDrawablePadding = 0
+            }
         }
         button.text = SpannableString(text).apply {
             if (hasTwoLines) {
