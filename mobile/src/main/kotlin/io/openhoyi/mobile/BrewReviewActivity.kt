@@ -197,14 +197,20 @@ class BrewReviewActivity : ThemedActivity() {
         } else null
         if (savedInstanceState == null && aiDraftToken != null && aiProposal == null) {
             AiActionEditorDrafts.removeReview(aiDraftToken)
-            android.widget.Toast.makeText(this, R.string.ai_action_draft_expired, android.widget.Toast.LENGTH_LONG).show()
-            finish()
+            showExpiredDraftDialog(finishOnDismiss = true)
             return
         }
         aiPrefilled = savedInstanceState?.getBoolean("aiPrefilled") ?: (aiProposal != null)
         if (aiPrefilled) {
-            style.visual.add(body, style.visual.text(getString(R.string.ai_prefill_notice),
-                TaskProductVisualStyle.auxiliary, "product/form/review/ai-prefill", true))
+            val expiredAfterRestore = aiDraftToken != null && AiActionEditorDrafts.getReview(aiDraftToken)?.available() != true
+            style.visual.add(body, style.visual.text(
+                getString(if (expiredAfterRestore) R.string.ai_action_draft_expired else R.string.ai_prefill_notice),
+                TaskProductVisualStyle.auxiliary,
+                "product/form/review/ai-prefill",
+                secondary = !expiredAfterRestore,
+            ).apply {
+                if (expiredAfterRestore) setTextColor(getColor(R.color.mobile_danger))
+            })
         }
         val seedNotes = aiProposal?.after ?: entry.notes
         val defaultSection = if (aiProposal != null) {
@@ -641,7 +647,24 @@ class BrewReviewActivity : ThemedActivity() {
             val notes = BrewJournal.Notes(bean?.id, resolvedBeanName, doseMg, grind.text.toString().trim(),
                 expectation.text.toString().trim(), taste.text.toString().trim(), next.text.toString().trim())
             save.isEnabled = false
-            if (runCatching { available.edit(entry.observation.id, notes) }.isSuccess) {
+            val savedOk = if (aiDraftToken != null) {
+                val draft = AiActionEditorDrafts.getReview(aiDraftToken)
+                if (draft == null || !draft.available()) {
+                    error.setText(R.string.ai_action_draft_expired)
+                    showExpiredDraftDialog(finishOnDismiss = false)
+                    return@setOnClickListener
+                }
+                val result = runCatching { draft.saveFromEditor(notes, available) }
+                if (result.isSuccess && result.getOrNull() == false) {
+                    error.setText(R.string.ai_action_draft_expired)
+                    showExpiredDraftDialog(finishOnDismiss = false)
+                    return@setOnClickListener
+                }
+                result.isSuccess
+            } else {
+                runCatching { available.edit(entry.observation.id, notes) }.isSuccess
+            }
+            if (savedOk) {
                 if (bean != null) {
                     runCatching {
                         val meta = app.beanMetadataResult.getOrThrow()
@@ -655,8 +678,23 @@ class BrewReviewActivity : ThemedActivity() {
             else { error.setText(R.string.journal_save_failed); save.isEnabled = true }
         }
     }
+    private var expiredDialog: android.app.AlertDialog? = null
+    private fun showExpiredDraftDialog(finishOnDismiss: Boolean) {
+        expiredDialog?.dismiss()
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setMessage(R.string.ai_action_draft_expired)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        dialog.setOnDismissListener {
+            if (expiredDialog === dialog) expiredDialog = null
+            if (finishOnDismiss && !isFinishing && !isChangingConfigurations) finish()
+        }
+        expiredDialog = AppDialog.show(dialog)
+    }
     override fun onDestroy() {
         if (isFinishing) AiActionEditorDrafts.removeReview(aiDraftToken)
+        expiredDialog?.dismiss()
+        expiredDialog = null
         super.onDestroy()
     }
     override fun onSaveInstanceState(outState: Bundle) {

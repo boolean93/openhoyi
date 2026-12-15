@@ -16,6 +16,7 @@ internal class AiActionCardView(
     english: Boolean,
     resolveCurveName: (String) -> String = { it },
     onReview: (() -> Unit)? = null,
+    committed: Boolean = false,
 ) : LinearLayout(context) {
     init {
         orientation = VERTICAL
@@ -87,10 +88,11 @@ internal class AiActionCardView(
                     addRow(dates.joinToString(" · "), TaskProductVisualStyle.auxiliary, secondary = true)
                 }
                 if (p.flavorNotes != null) {
+                    val target = p.flavorNotes.ifBlank { words("(clear)", "（清空）") }
                     val flavorText = if (!p.previousFlavor.isNullOrBlank() && p.previousFlavor != p.flavorNotes) {
-                        words("Flavor: ", "风味：") + "${p.previousFlavor} → ${p.flavorNotes}"
+                        words("Flavor: ", "风味：") + "${p.previousFlavor} → $target"
                     } else {
-                        words("Flavor: ", "风味：") + p.flavorNotes
+                        words("Flavor: ", "风味：") + target
                     }
                     addRow(flavorText, TaskProductVisualStyle.auxiliary, secondary = false)
                 }
@@ -150,10 +152,17 @@ internal class AiActionCardView(
             }
         }
 
-        addRow(words("Draft preview only. Tap below to review and Save in the native form.",
-            "仅草稿预览，点击后请在原生页面核对并保存。"), TaskProductVisualStyle.auxiliary, secondary = true, topDp = 8)
+        addRow(if (committed) {
+            words("Saved in native form. Ask AI again if you want another draft.",
+                "已在原生表单保存。如需再次添加或修改，请重新让 AI 生成草稿。")
+        } else {
+            words("Draft preview only. Tap below to review and Save in the native form.",
+                "仅草稿预览，点击后请在原生页面核对并保存。")
+        }, TaskProductVisualStyle.auxiliary, secondary = true, topDp = 8)
 
-        val actionLabel = when (card.kind) {
+        val actionLabel = if (committed) {
+            words("Saved", "已保存")
+        } else when (card.kind) {
             AiActionCard.Kind.BEAN_CREATE -> words("Review in Bean Entry", "打开入库表单确认")
             AiActionCard.Kind.BEAN_ADD_BATCH -> words("Review New Batch", "打开新增批次确认")
             AiActionCard.Kind.BEAN_FLAVOR -> words("Review Flavor Notes", "打开风味编辑确认")
@@ -162,11 +171,11 @@ internal class AiActionCardView(
             AiActionCard.Kind.SEQUENCE_COPY_PRESET -> words("Review in Sequence Editor", "打开编排编辑器确认")
             AiActionCard.Kind.BREW_REVIEW -> words("Review in Brew Notes", "打开复盘页确认")
         }
-        val actionButton = style.button(Button(context), primary = true).apply {
+        val actionButton = style.button(Button(context), primary = !committed).apply {
             tag = "ai/action-card/review"
             text = actionLabel
-            isEnabled = onReview != null
-            setOnClickListener { onReview?.invoke() }
+            isEnabled = !committed && onReview != null
+            setOnClickListener { if (!committed) onReview?.invoke() }
         }
         addView(actionButton, LayoutParams(-2, -2).apply { topMargin = style.dp(8) })
     }

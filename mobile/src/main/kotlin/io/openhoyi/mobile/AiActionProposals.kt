@@ -79,7 +79,9 @@ internal class AiActionCard private constructor(
 
     companion object {
         const val MAX_CARDS_PER_TURN = 2
-        const val MAX_ENCODED_BYTES = 32 * 1024
+        const val MAX_PAYLOAD_BYTES = 48 * 1024
+        const val MAX_BASELINE_BYTES = 48 * 1024
+        const val MAX_ENCODED_BYTES = 96 * 1024
         const val MAX_ARGUMENT_BYTES = 24 * 1024
 
         fun bean(proposal: BeanProposal): AiActionCard {
@@ -149,8 +151,8 @@ internal class AiActionCard private constructor(
         }
 
         private fun make(kind: Kind, payload: String, baseline: String?): AiActionCard {
-            require(payload.toByteArray(Charsets.UTF_8).size <= MAX_ENCODED_BYTES / 2)
-            require(baseline == null || baseline.toByteArray(Charsets.UTF_8).size <= MAX_ENCODED_BYTES / 2)
+            require(payload.toByteArray(Charsets.UTF_8).size <= MAX_PAYLOAD_BYTES)
+            require(baseline == null || baseline.toByteArray(Charsets.UTF_8).size <= MAX_BASELINE_BYTES)
             when (kind.domain) {
                 Domain.BEAN -> decodeBean(kind, JSONObject(payload), baseline?.let(::JSONObject))
                 Domain.SEQUENCE -> decodeSequence(kind, JSONObject(payload), baseline?.let(::JSONObject))
@@ -158,7 +160,9 @@ internal class AiActionCard private constructor(
             }
             val bytes = "${kind.name}\n$payload\n${baseline ?: ""}".toByteArray(Charsets.UTF_8)
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-            return AiActionCard(kind, digest, payload, baseline)
+            return AiActionCard(kind, digest, payload, baseline).also { card ->
+                require(card.encode().toString().toByteArray(Charsets.UTF_8).size <= MAX_ENCODED_BYTES)
+            }
         }
 
         private fun encodeNotes(notes: BrewJournal.Notes): JSONObject = JSONObject()
@@ -411,6 +415,7 @@ internal class AiActionProposalCoordinator(
             fun optionalNoteField(key: String, fallback: String): String {
                 if (!root.has(key) || root.isNull(key)) return fallback
                 val text = CurveDocumentJson.string(root, key).trim()
+                if (text.isEmpty()) return fallback
                 require(AiActionCard.isSafeMultiLine(text, 4000))
                 return text
             }
@@ -509,13 +514,27 @@ internal object AiActionEditorDrafts {
         val proposal: AiActionCard.BeanProposal,
         private val beanExists: (String) -> Boolean,
         private val originCurrent: () -> Boolean,
+        private val currentFlavor: (String) -> String? = { null },
+        private val onCommitted: () -> Unit = {},
     ) {
         private var closed = false
         @Synchronized fun available(): Boolean = !closed && runCatching {
             check(originCurrent())
-            proposal.beanId?.let { check(beanExists(it)) }
+            proposal.beanId?.let { id ->
+                check(beanExists(id))
+                if (proposal.flavorNotes != null) {
+                    check(currentFlavor(id).orEmpty() == proposal.previousFlavor.orEmpty())
+                }
+            }
             true
         }.getOrDefault(false)
+        @Synchronized fun commit(write: () -> Unit): Boolean {
+            if (!available()) return false
+            write()
+            closed = true
+            runCatching { onCommitted() }
+            return true
+        }
         @Synchronized fun close() { closed = true }
     }
 
@@ -524,6 +543,7 @@ internal object AiActionEditorDrafts {
         private val store: CurveSequenceStore,
         private val expectedRevision: Long,
         private val originCurrent: () -> Boolean,
+        private val onCommitted: () -> Unit = {},
     ) {
         private var closed = false
         @Synchronized fun available(): Boolean = !closed && runCatching {
@@ -536,6 +556,23 @@ internal object AiActionEditorDrafts {
             }
             true
         }.getOrDefault(false)
+        @Synchronized fun saveFromEditor(
+            edited: CurveSequenceDocument,
+            actualStore: CurveSequenceStore,
+            permitted: (String) -> Boolean = { true },
+        ): CurveSequenceDocument? {
+            if (actualStore !== store || !available()) return null
+            if (edited.id != proposal.after.id) return null
+            if (proposal.operation == "replace") {
+                if (!permitted(edited.id)) return null
+                actualStore.save(edited, proposal.before)
+            } else {
+                actualStore.save(edited, null)
+            }
+            closed = true
+            runCatching { onCommitted() }
+            return edited
+        }
         @Synchronized fun close() { closed = true }
     }
 
@@ -543,6 +580,7 @@ internal object AiActionEditorDrafts {
         val proposal: AiActionCard.BrewReviewProposal,
         private val journal: BrewJournal,
         private val originCurrent: () -> Boolean,
+        private val onCommitted: () -> Unit = {},
     ) {
         private var closed = false
         @Synchronized fun available(): Boolean = !closed && runCatching {
@@ -551,6 +589,16 @@ internal object AiActionEditorDrafts {
             check(current != null && current.notes == proposal.before)
             true
         }.getOrDefault(false)
+        @Synchronized fun saveFromEditor(
+            edited: BrewJournal.Notes,
+            actualJournal: BrewJournal,
+        ): Boolean {
+            if (actualJournal !== journal || !available()) return false
+            actualJournal.edit(proposal.shotId, edited)
+            closed = true
+            runCatching { onCommitted() }
+            return true
+        }
         @Synchronized fun close() { closed = true }
     }
 

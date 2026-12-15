@@ -19,6 +19,9 @@ object LiveTelemetry {
     fun machine(frame: HoyiMessage?, state: DeviceState, at: Long?, now: Long): HoyiMessage? =
         frame.takeIf { fresh(state, at, now) }
 
+    fun alarmBits(bits: Int?, state: DeviceState, at: Long?, now: Long): Int? =
+        bits?.takeIf { fresh(state, at, now) }
+
     /** Display-only machine frame with a 10s grace window; never used for control or start gates. */
     fun machineDisplay(frame: HoyiMessage?, state: DeviceState, at: Long?, now: Long): HoyiMessage? =
         frame.takeIf { fresh(state, at, now, MACHINE_DISPLAY_MAX_AGE_MS) }
