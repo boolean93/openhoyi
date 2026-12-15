@@ -1186,6 +1186,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         private var scrubbing = false
         private var verticalScroll = false
         private var handlingTouchClick = false
+        private var activePointerId = MotionEvent.INVALID_POINTER_ID
 
         fun clearScrubBounds() {
             scrubOverlay.clearBounds()
@@ -1243,30 +1244,41 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             if (!isEnabled) return false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    activePointerId = event.getPointerId(0)
                     downX = event.x
                     downY = event.y
                     scrubbing = false
                     verticalScroll = false
-                    val recipeHit = productRenderer?.lastInteractiveRecipeRect?.let {
+                    hitTooltipOnDown = inspectedTime != null &&
+                        !scrubOverlay.lastTooltipRect.isEmpty && scrubOverlay.lastTooltipRect.contains(event.x, event.y)
+                    val recipeHit = !hitTooltipOnDown && productRenderer?.lastInteractiveRecipeRect?.let {
                         !it.isEmpty && it.contains(event.x, event.y)
                     } == true
                     pendingRecipeTap = recipeHit && onRecipeOverlayClick != null
-                    hitTooltipOnDown = !pendingRecipeTap && inspectedTime != null &&
-                        !scrubOverlay.lastTooltipRect.isEmpty && scrubOverlay.lastTooltipRect.contains(event.x, event.y)
-                    hitPlotOnDown = !pendingRecipeTap && !plotBounds.isEmpty && plotBounds.contains(event.x, event.y)
-                    return pendingRecipeTap || hitTooltipOnDown || (allowSampleInspection && points.isNotEmpty() && (hitPlotOnDown || inspectedTime != null))
+                    hitPlotOnDown = !plotBounds.isEmpty && plotBounds.contains(event.x, event.y)
+                    val canHandle = pendingRecipeTap || hitTooltipOnDown ||
+                        (allowSampleInspection && points.isNotEmpty() && (hitPlotOnDown || inspectedTime != null))
+                    if (canHandle && allowSampleInspection && points.isNotEmpty() && (hitPlotOnDown || hitTooltipOnDown)) {
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    return canHandle
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (verticalScroll) return false
-                    val dx = event.x - downX
-                    val dy = event.y - downY
+                    if (activePointerId == MotionEvent.INVALID_POINTER_ID) return true
+                    val pointerIndex = event.findPointerIndex(activePointerId)
+                    if (pointerIndex < 0) return false
+                    val x = event.getX(pointerIndex)
+                    val y = event.getY(pointerIndex)
+                    val dx = x - downX
+                    val dy = y - downY
                     if (!scrubbing && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                         pendingRecipeTap = false
                         if (allowSampleInspection && points.isNotEmpty() && (hitPlotOnDown || hitTooltipOnDown) &&
                             abs(dx) >= abs(dy) * 0.8f) {
                             scrubbing = true
                             parent?.requestDisallowInterceptTouchEvent(true)
-                            updateInspectedFromX(event.x)
+                            updateInspectedFromX(x)
                             return true
                         } else {
                             verticalScroll = true
@@ -1275,16 +1287,38 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                         }
                     }
                     if (scrubbing) {
-                        updateInspectedFromX(event.x)
+                        updateInspectedFromX(x)
                         return true
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    val liftedId = event.getPointerId(event.actionIndex)
+                    if (liftedId == activePointerId) {
+                        activePointerId = MotionEvent.INVALID_POINTER_ID
+                        pendingRecipeTap = false
+                        if (scrubbing) {
+                            scrubbing = false
+                            announceInspectedSample()
+                        }
                     }
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
+                    if (activePointerId == MotionEvent.INVALID_POINTER_ID) {
+                        scrubbing = false
+                        verticalScroll = false
+                        pendingRecipeTap = false
+                        return true
+                    }
+                    val pointerIndex = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
+                    val x = event.getX(pointerIndex)
+                    val y = event.getY(pointerIndex)
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
                     if (scrubbing) {
                         scrubbing = false
-                        updateInspectedFromX(event.x)
+                        updateInspectedFromX(x)
                         announceInspectedSample()
                         return true
                     }
@@ -1292,8 +1326,16 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                         verticalScroll = false
                         return false
                     }
+                    if (hitTooltipOnDown && !scrubOverlay.lastTooltipRect.isEmpty &&
+                        scrubOverlay.lastTooltipRect.contains(x, y)) {
+                        inspectedTime = null
+                        scrubOverlay.clearBounds()
+                        invalidate()
+                        notifyTouchClick()
+                        return true
+                    }
                     val recipeHit = productRenderer?.lastInteractiveRecipeRect?.let {
-                        !it.isEmpty && it.contains(event.x, event.y)
+                        !it.isEmpty && it.contains(x, y)
                     } == true
                     if (pendingRecipeTap && recipeHit && onRecipeOverlayClick != null) {
                         pendingRecipeTap = false
@@ -1302,16 +1344,8 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                         return true
                     }
                     pendingRecipeTap = false
-                    if (hitTooltipOnDown && !scrubOverlay.lastTooltipRect.isEmpty &&
-                        scrubOverlay.lastTooltipRect.contains(event.x, event.y)) {
-                        inspectedTime = null
-                        scrubOverlay.clearBounds()
-                        invalidate()
-                        notifyTouchClick()
-                        return true
-                    }
-                    if (allowSampleInspection && points.isNotEmpty() && !plotBounds.isEmpty && plotBounds.contains(event.x, event.y)) {
-                        updateInspectedFromX(event.x)
+                    if (allowSampleInspection && points.isNotEmpty() && !plotBounds.isEmpty && plotBounds.contains(x, y)) {
+                        updateInspectedFromX(x)
                         announceInspectedSample()
                         notifyTouchClick()
                         return true
@@ -1327,6 +1361,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
                     pendingRecipeTap = false
                     scrubbing = false
                     verticalScroll = false
@@ -1377,15 +1412,19 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                 val activeSnapshot = if (allowSampleInspection) inspectedTime?.let(::buildScrubSnapshot) else null
                 if (activeSnapshot != null) {
                     val railBottom = if (!it.lastStageRailRect.isEmpty) it.lastStageRailRect.bottom else plotBounds.top
+                    val recipeClearBottom = if (!it.lastStageRailRect.isEmpty && !it.lastInteractiveRecipeRect.isEmpty &&
+                        it.lastInteractiveRecipeRect.bottom < plotBounds.bottom - dp(96f)) {
+                        maxOf(railBottom, it.lastInteractiveRecipeRect.bottom)
+                    } else railBottom
                     scrubOverlay.drawSingleCup(
                         canvas = canvas,
                         plotBounds = plotBounds,
-                        topObstructionBottom = railBottom,
+                        topObstructionBottom = recipeClearBottom,
                         data = rendered,
                         snapshot = activeSnapshot,
                         metricName = ::metricName,
                         metricColor = ::metricColor,
-                        drawLine = liveChart,
+                        drawLine = false,
                     )
                 } else {
                     scrubOverlay.clearBounds()
