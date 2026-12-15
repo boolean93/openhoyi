@@ -44,7 +44,7 @@ class ProtocolTargetWeightTest {
             tare.sample(++sampleSerial, it.hundredthsGram, it.receivedAtMs.takeIf { strictSampleTime })
             controller.weight(it)
         })
-        private val scaleControl = ScaleSessionControl(session, tare) { sampleSerial }
+        val scaleControl = ScaleSessionControl(session, tare) { sampleSerial }
         val controller: ExtractionController = ExtractionController(coffee,
             DynamicScaleControl({ scaleControl }, { tare.unresolved }), {now}, {if(ordered) sampleSerial else null})
         val parameters = StartParameters(true,true,3,7,92,136,false,0,20,35,18,0,150,5,400,130,0)
@@ -193,7 +193,7 @@ class ProtocolTargetWeightTest {
             assertEquals(StopReason.TARE_UNCONFIRMED,f.controller.stopReason)
         }
     }
-    @Test fun timedOutDiFluidTareNeedsANewExplicitWeightStartAfterZero() {
+    @Test fun timedOutDiFluidTareAllowsExplicitWeightPreflightRetryEvenWithCupOnScale() {
         fun hex(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val f = Fixture(DiFluidTiScaleProtocolAdapter, ordered = true, strictSampleTime = true)
         f.begin()
@@ -208,15 +208,12 @@ class ProtocolTargetWeightTest {
         val writesBeforeNewStart = f.calls.size
         assertEquals(ExtractionState.IDLE, f.controller.state)
         assertEquals(StandaloneTare.State.UNKNOWN, f.tare.state)
+        // Before any fresh observation after UNKNOWN, retry is still blocked.
+        assertFalse(f.controller.canRetryTareForWeightStart())
+        assertFalse(f.controller.start(f.parameters, 1700, 0))
 
         f.now++
-        f.notify(recordedNegative)
-        assertFalse(f.controller.start(f.parameters, 1700, 0))
-        f.notify(hex("dfdf03020103c7"))
-        assertFalse(f.controller.canRetryTareForWeightStart())
-        f.now += 118
-        val recordedZero = hex("dfdf03000d000000000000000000006cb600f0")
-        f.notify(recordedZero)
+        f.notify(f.reading(3780)) // Cup sitting on scale (37.8 g)
         assertTrue(f.persistedTare)
         assertEquals(StandaloneTare.State.UNKNOWN, f.tare.state)
         assertEquals(ExtractionState.IDLE, f.controller.state)
@@ -229,10 +226,16 @@ class ProtocolTargetWeightTest {
         assertEquals(writesBeforeNewStart + 1, f.calls.size)
         val write = f.calls.last().third as GattOperation.Write
         assertArrayEquals(DiFluidCodec.tare().frame.toByteArray(), write.bytes)
+        val recordedZero = hex("dfdf03000d000000000000000000006cb600f0")
         f.now++
         f.notify(recordedZero) // Still before the second tare write result.
         f.complete()
         f.notify(recordedZero) // Same millisecond is still too early for the durable tare check.
+        assertTrue(f.persistedTare)
+        assertEquals(0, f.coffee.starts)
+        assertTrue(f.controller.preparingScale)
+        f.now++
+        f.notify(recordedNegative) // Non-zero after write still cannot start coffee.
         assertTrue(f.persistedTare)
         assertEquals(0, f.coffee.starts)
         assertTrue(f.controller.preparingScale)
@@ -242,10 +245,10 @@ class ProtocolTargetWeightTest {
         assertEquals(1, f.coffee.starts)
     }
 
-    @Test fun restoredUnknownCannotBypassFreshZeroOrDurableTareConfirmation() {
+    @Test fun restoredUnknownCannotBypassFreshReadingOrDurableTareConfirmation() {
         val f = Fixture(DiFluidTiScaleProtocolAdapter, ordered = true, pendingTare = true, strictSampleTime = true)
         f.boot()
-        f.notify(f.reading(0))
+        f.notify(f.reading(3780))
         assertTrue(f.controller.canRetryTareForWeightStart())
         val oldGeneration = f.session.generation
         f.session.disconnect()
@@ -255,15 +258,12 @@ class ProtocolTargetWeightTest {
         f.notify(f.reading(0, unit = 1))
         assertFalse(f.controller.start(f.parameters, 1700, 0))
         f.now++
-        f.notify(f.reading(60))
-        assertFalse(f.controller.start(f.parameters, 1700, 0))
-        f.now++
-        f.notify(f.reading(-50))
+        f.notify(f.reading(3780))
         f.now += 1501
         assertFalse(f.controller.start(f.parameters, 1700, 0))
 
         val writesBeforeNewStart = f.calls.size
-        f.notify(f.reading(-50))
+        f.notify(f.reading(3780))
         assertTrue(f.persistedTare)
         assertEquals(writesBeforeNewStart, f.calls.size)
         assertTrue(f.controller.start(f.parameters, 1700, 0))
@@ -276,6 +276,38 @@ class ProtocolTargetWeightTest {
         assertEquals(StandaloneTare.State.UNKNOWN, f.tare.state)
         assertEquals(0, f.coffee.starts)
         assertEquals(ExtractionState.IDLE, f.controller.state)
+    }
+
+    @Test fun passiveBestEffortTareTimeoutDoesNotPoisonSubsequentStarts() {
+        val f = Fixture(DiFluidTiScaleProtocolAdapter, ordered = true, strictSampleTime = true)
+        f.boot()
+        f.notify(f.reading(70))
+        var result: OperationResult? = null
+        f.scaleControl.tareBestEffort({ true }) { result = it }
+        assertEquals(StandaloneTare.State.WRITING, f.tare.state)
+        assertFalse(f.persistedTare)
+        f.complete()
+        assertTrue(result is OperationResult.Success)
+        assertEquals(StandaloneTare.State.WAITING_ZERO, f.tare.state)
+        // Splash weights during a 2s grouphead flush keep reading > 0.5 g through the 5s window.
+        for (weight in listOf(280, 920, 1360, 1060, 470)) {
+            f.now += 1000
+            f.notify(f.reading(weight))
+        }
+        f.tare.tick()
+        assertEquals(StandaloneTare.State.IDLE, f.tare.state)
+        assertFalse(f.persistedTare)
+        assertTrue(f.scaleControl.startAllowed)
+
+        // Cup placed on scale after flush: target-weight start succeeds in a single tap.
+        f.now += 500
+        f.notify(f.reading(3780))
+        assertTrue(f.controller.start(f.parameters, 3300, 0))
+        f.complete()
+        f.now++
+        f.notify(f.reading(0))
+        assertEquals(1, f.coffee.starts)
+        assertFalse(f.persistedTare)
     }
     @Test fun invalidUnitOrBadFrameRevokesReadyAndProtectsBeforeAndDuringShot() {
         for(adapter in adapters) for(active in listOf(false,true)) {

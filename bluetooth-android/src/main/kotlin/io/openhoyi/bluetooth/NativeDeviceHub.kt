@@ -346,6 +346,14 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         }
         scaleControl.tare({beforeDispatch() && DeviceConnectionGate.mayChangeScale(extraction.state)},done)
     }
+    /** Best-effort automatic tare for passive lever/flush shots: preserves single-flight exclusion without arming durable UNKNOWN. */
+    fun tareScalePassive(beforeDispatch:()->Boolean,done:(OperationResult)->Unit){
+        usable()
+        if(!DeviceConnectionGate.mayChangeScale(extraction.state)){
+            done(OperationResult.Failed("unsettled extraction: passive tare blocked"));return
+        }
+        scaleControl.tareBestEffort({beforeDispatch() && DeviceConnectionGate.mayChangeScale(extraction.state)},done)
+    }
     /** Urgent stop for a right-lever automatic recipe shot (`0x80` `slotOrPhase == 9`). */
     fun stopRightLeverAutoShot(expectedAddress:String?,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
         usable()

@@ -25,6 +25,7 @@ interface ScaleControl {
     // Missing evidence never grants tare, target control, or automatic tare.
     val capabilities:ScaleCapabilities get()=ScaleCapabilities(weight=false)
     fun tare(beforeDispatch:()->Boolean,done:(OperationResult)->Unit)
+    fun tareBestEffort(beforeDispatch:()->Boolean,done:(OperationResult)->Unit)=tare(beforeDispatch,done)
 }
 class CoffeeSessionControl(private val session:DeviceSession):CoffeeControl {
     init{require(session.role==DeviceRole.COFFEE)}
@@ -66,9 +67,13 @@ class ScaleSessionControl(private val session:DeviceSession,private val tareStat
     override fun canRetryUnknownTare(readingAtMs:Long)=tareState.canRetryUnknownTare(readingAtMs)
     init{require(session.role==DeviceRole.BOOKOO)}
     override val ready get()=session.state==DeviceState.READY && capabilities.weight
-    override fun tare(beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
+    override fun tare(beforeDispatch:()->Boolean,done:(OperationResult)->Unit) =
+        dispatchTare(bestEffort=false,beforeDispatch=beforeDispatch,done=done)
+    override fun tareBestEffort(beforeDispatch:()->Boolean,done:(OperationResult)->Unit) =
+        dispatchTare(bestEffort=true,beforeDispatch=beforeDispatch,done=done)
+    private fun dispatchTare(bestEffort:Boolean,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
         if(!ready || !capabilities.tare){done(OperationResult.Failed("scale not ready or tare unavailable"));return}
-        val token=tareState.begin()
+        val token=tareState.begin(bestEffort=bestEffort)
         if(token==null){done(OperationResult.Failed("tare already pending"));return}
         session.tare(beforeDispatch) { result->
             tareState.written(token,result,sampleSerial())
@@ -130,7 +135,6 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
     fun canRetryTareForWeightStart():Boolean {
         val sample=latest ?: return false
         return scale.canRetryUnknownTare(sample.receivedAtMs) && scale.ready && scale.capabilities.supportsTargetWeight && scale.capabilities.tare &&
-            ScaleReadingPolicy.isNearZero(sample.hundredthsGram) &&
             ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,clock())
     }
     fun start(parameters:StartParameters,targetHundredthsGram:Int,compensationHundredthsGram:Int):Boolean =
