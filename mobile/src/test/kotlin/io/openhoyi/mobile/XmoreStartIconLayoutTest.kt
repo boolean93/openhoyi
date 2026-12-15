@@ -74,4 +74,31 @@ class XmoreStartIconLayoutTest {
         assertEquals(0f, XmoreStartIconLayout.inlineShiftPx(80f, 120f, isRtl = false), 0.001f)
         assertEquals(0f, XmoreStartIconLayout.inlineShiftPx(80f, 120f, isRtl = true), 0.001f)
     }
+
+    @Test fun inlineShiftYAlignsIconCenterToRenderedGlyphBounds() {
+        // Extra top line-height leading shifts baseline downward; icon shifts down to match glyph center.
+        assertEquals(
+            3.1f,
+            XmoreStartIconLayout.inlineShiftYPx(
+                layoutHeightPx = 67f,
+                firstBaselinePx = 55.6f,
+                lastBaselinePx = 55.6f,
+                firstLineGlyphTopPx = -41f,
+                lastLineGlyphBottomPx = 3f,
+            ),
+            0.05f,
+        )
+        // Symmetrical glyphs centered inside layout require zero vertical adjustment.
+        assertEquals(
+            0f,
+            XmoreStartIconLayout.inlineShiftYPx(
+                layoutHeightPx = 40f,
+                firstBaselinePx = 30f,
+                lastBaselinePx = 30f,
+                firstLineGlyphTopPx = -20f,
+                lastLineGlyphBottomPx = 0f,
+            ),
+            0.001f,
+        )
+    }
 }

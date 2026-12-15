@@ -5,6 +5,7 @@ import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.widget.Button
@@ -12,8 +13,8 @@ import kotlin.math.roundToInt
 
 /** Pure sizing and centering math for the leading X-MORE mark inside the live start button. */
 internal object XmoreStartIconLayout {
-    const val VIEWBOX_WIDTH = 28f
-    const val VIEWBOX_HEIGHT = 20f
+    const val VIEWBOX_WIDTH = 24.5f
+    const val VIEWBOX_HEIGHT = 17.3f
     const val ASPECT_RATIO = VIEWBOX_WIDTH / VIEWBOX_HEIGHT
 
     data class Metrics(val widthPx: Int, val heightPx: Int, val gapPx: Int)
@@ -30,9 +31,9 @@ internal object XmoreStartIconLayout {
 
     fun metrics(textSizePx: Float): Metrics {
         val safeTextSize = textSizePx.coerceAtLeast(1f)
-        val heightPx = (safeTextSize * 0.94f).roundToInt().coerceAtLeast(1)
+        val heightPx = (safeTextSize * 0.88f).roundToInt().coerceAtLeast(1)
         val widthPx = (heightPx * ASPECT_RATIO).roundToInt().coerceAtLeast(1)
-        val gapPx = (safeTextSize * 0.36f).roundToInt().coerceAtLeast(1)
+        val gapPx = (safeTextSize * 0.28f).roundToInt().coerceAtLeast(1)
         return Metrics(widthPx = widthPx, heightPx = heightPx, gapPx = gapPx)
     }
 
@@ -46,6 +47,18 @@ internal object XmoreStartIconLayout {
         val shift = slack / 2f
         return if (isRtl) -shift else shift
     }
+
+    /**
+     * Aligns the icon's vertical center to the actual rendered glyph bounds rather than the raw
+     * line-height box, compensating for extra `setLineHeight` top leading and descender asymmetry.
+     */
+    fun inlineShiftYPx(
+        layoutHeightPx: Float,
+        firstBaselinePx: Float,
+        lastBaselinePx: Float,
+        firstLineGlyphTopPx: Float,
+        lastLineGlyphBottomPx: Float,
+    ): Float = (firstBaselinePx + lastBaselinePx + firstLineGlyphTopPx + lastLineGlyphBottomPx - layoutHeightPx) / 2f
 }
 
 /** Redrawn rounded-stroke X-MORE emblem tailored to sit inline before the live start label. */
@@ -62,17 +75,18 @@ internal class XmoreStartIconDrawable(
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val textBounds = Rect()
     private val leftWing = Path().apply {
-        moveTo(8.1f, 2.5f)
-        lineTo(2.9f, 7.3f)
-        lineTo(2.9f, 12.7f)
-        lineTo(8.1f, 17.5f)
+        moveTo(6.35f, 1.15f)
+        lineTo(1.15f, 5.95f)
+        lineTo(1.15f, 11.35f)
+        lineTo(6.35f, 16.15f)
     }
     private val rightWing = Path().apply {
-        moveTo(19.9f, 2.5f)
-        lineTo(25.1f, 7.3f)
-        lineTo(25.1f, 12.7f)
-        lineTo(19.9f, 17.5f)
+        moveTo(18.15f, 1.15f)
+        lineTo(23.35f, 5.95f)
+        lineTo(23.35f, 11.35f)
+        lineTo(18.15f, 16.15f)
     }
 
     init {
@@ -95,12 +109,13 @@ internal class XmoreStartIconDrawable(
         if (drawWidth <= 0 || drawHeight <= 0) return
 
         val shiftX = computeInlineShiftX()
+        val shiftY = computeInlineShiftY()
         val scale = minOf(
             drawWidth / XmoreStartIconLayout.VIEWBOX_WIDTH,
             drawHeight / XmoreStartIconLayout.VIEWBOX_HEIGHT,
         )
         val offsetX = bounds.left + shiftX + (drawWidth - XmoreStartIconLayout.VIEWBOX_WIDTH * scale) / 2f
-        val offsetY = bounds.top + (drawHeight - XmoreStartIconLayout.VIEWBOX_HEIGHT * scale) / 2f
+        val offsetY = bounds.top + shiftY + (drawHeight - XmoreStartIconLayout.VIEWBOX_HEIGHT * scale) / 2f
 
         paint.color = host.currentTextColor
         canvas.save()
@@ -108,9 +123,9 @@ internal class XmoreStartIconDrawable(
         canvas.scale(scale, scale)
         canvas.drawPath(leftWing, paint)
         canvas.drawPath(rightWing, paint)
-        canvas.drawLine(3.3f, 10f, 10.4f, 10f, paint)
-        canvas.drawLine(17.6f, 10f, 24.7f, 10f, paint)
-        canvas.drawCircle(14f, 10f, 3.55f, paint)
+        canvas.drawLine(1.55f, 8.65f, 8.65f, 8.65f, paint)
+        canvas.drawLine(15.85f, 8.65f, 22.95f, 8.65f, paint)
+        canvas.drawCircle(12.25f, 8.65f, 3.55f, paint)
         canvas.restore()
     }
 
@@ -127,6 +142,37 @@ internal class XmoreStartIconDrawable(
             .toFloat()
         val isRtl = host.layoutDirection == View.LAYOUT_DIRECTION_RTL
         return XmoreStartIconLayout.inlineShiftPx(textBoxWidth, maxLineWidth, isRtl)
+    }
+
+    private fun computeInlineShiftY(): Float {
+        val layout = host.layout ?: return 0f
+        val lineCount = layout.lineCount
+        val label = host.text?.toString().orEmpty()
+        if (lineCount <= 0 || label.isEmpty()) return 0f
+        val firstStart = layout.getLineStart(0).coerceIn(0, label.length)
+        val firstEnd = layout.getLineEnd(0).coerceIn(firstStart, label.length)
+        if (firstEnd <= firstStart) return 0f
+        host.paint.getTextBounds(label, firstStart, firstEnd, textBounds)
+        val firstTop = textBounds.top.toFloat()
+        val lastBottom = if (lineCount == 1) {
+            textBounds.bottom.toFloat()
+        } else {
+            val lastStart = layout.getLineStart(lineCount - 1).coerceIn(0, label.length)
+            val lastEnd = layout.getLineEnd(lineCount - 1).coerceIn(lastStart, label.length)
+            if (lastEnd > lastStart) {
+                host.paint.getTextBounds(label, lastStart, lastEnd, textBounds)
+                textBounds.bottom.toFloat()
+            } else {
+                textBounds.bottom.toFloat()
+            }
+        }
+        return XmoreStartIconLayout.inlineShiftYPx(
+            layoutHeightPx = layout.height.toFloat(),
+            firstBaselinePx = layout.getLineBaseline(0).toFloat(),
+            lastBaselinePx = layout.getLineBaseline(lineCount - 1).toFloat(),
+            firstLineGlyphTopPx = firstTop,
+            lastLineGlyphBottomPx = lastBottom,
+        )
     }
 
     override fun setAlpha(alpha: Int) {
