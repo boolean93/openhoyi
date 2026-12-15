@@ -96,13 +96,12 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         } else null
         if (savedInstanceState == null && aiDraftToken != null && aiDraft == null) {
             AiActionEditorDrafts.removeSequence(aiDraftToken)
-            Toast.makeText(this, R.string.ai_action_draft_expired, Toast.LENGTH_LONG).show()
-            finish()
+            showExpiredDraftDialog(finishOnDismiss = true)
             return
         }
         aiPrefilled = savedInstanceState?.getBoolean("aiPrefilled") ?: (aiDraft != null)
         if (savedInstanceState != null) {
-            restoreDraftState(savedInstanceState, store)
+            restoreDraftState(savedInstanceState)
         } else if (aiDraft != null) {
             val proposal = aiDraft.proposal
             sequenceId = proposal.after.id
@@ -116,8 +115,15 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             initializeFromSource(sourceId, app, store)
         }
         if (aiPrefilled) {
-            style.add(body, style.text(getString(R.string.ai_prefill_notice),
-                TaskProductVisualStyle.auxiliary, "product/sequence-editor/ai-prefill", true))
+            val expiredAfterRestore = aiDraftToken != null && AiActionEditorDrafts.getSequence(aiDraftToken)?.available() != true
+            style.add(body, style.text(
+                getString(if (expiredAfterRestore) R.string.ai_action_draft_expired else R.string.ai_prefill_notice),
+                TaskProductVisualStyle.auxiliary,
+                "product/sequence-editor/ai-prefill",
+                secondary = !expiredAfterRestore,
+            ).apply {
+                if (expiredAfterRestore) setTextColor(getColor(R.color.mobile_danger))
+            })
         }
 
         val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
@@ -636,28 +642,30 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         )
 
         val laterTempDisplay = c.laterTemperatureC?.let { "$it °C" } ?: getString(R.string.sequence_value_same)
+        val minTempC = CurveMetadataInput.temperatureRange.first
+        val maxTempC = CurveMetadataInput.temperatureRange.last
         addStepperPair(
             leftTitle = getString(R.string.sequence_field_start_temp),
             leftValue = "${c.startTemperatureC} °C",
             onLeftMinus = {
-                autoConfig = c.copy(startTemperatureC = (c.startTemperatureC - 1).coerceAtLeast(80))
+                autoConfig = c.copy(startTemperatureC = (c.startTemperatureC - 1).coerceAtLeast(minTempC))
                 renderAll()
             },
             onLeftPlus = {
-                autoConfig = c.copy(startTemperatureC = (c.startTemperatureC + 1).coerceAtMost(99))
+                autoConfig = c.copy(startTemperatureC = (c.startTemperatureC + 1).coerceAtMost(maxTempC))
                 renderAll()
             },
             rightTitle = getString(R.string.sequence_field_later_temp),
             rightValue = laterTempDisplay,
             onRightMinus = {
                 val current = c.laterTemperatureC ?: c.startTemperatureC
-                val next = (current - 1).coerceAtLeast(80)
+                val next = (current - 1).coerceAtLeast(minTempC)
                 autoConfig = c.copy(laterTemperatureC = if (next == c.startTemperatureC) null else next)
                 renderAll()
             },
             onRightPlus = {
                 val current = c.laterTemperatureC ?: c.startTemperatureC
-                val next = (current + 1).coerceAtMost(99)
+                val next = (current + 1).coerceAtMost(maxTempC)
                 autoConfig = c.copy(laterTemperatureC = if (next == c.startTemperatureC) null else next)
                 renderAll()
             },
@@ -1141,12 +1149,37 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             Toast.makeText(this, R.string.profiles_save_failed, Toast.LENGTH_LONG).show()
             return
         }
+        if (aiDraftToken != null) {
+            val draft = AiActionEditorDrafts.getSequence(aiDraftToken)
+            if (draft == null || !draft.available()) {
+                showExpiredDraftDialog(finishOnDismiss = false)
+                return
+            }
+            val savedResult = runCatching {
+                draft.saveFromEditor(doc, store) { id -> app.curveDeletionGuards.values.none { it(id) } }
+            }
+            val savedDoc = savedResult.getOrNull()
+            when {
+                savedResult.isSuccess && savedDoc != null -> {
+                    AiActionEditorDrafts.removeSequence(aiDraftToken)
+                    setResult(
+                        Activity.RESULT_OK,
+                        Intent()
+                            .putExtra(CurveEditorActivity.SAVED_CURVE_ID, savedDoc.id)
+                            .putExtra(USE_AFTER_SAVE, useAfterSave),
+                    )
+                    finish()
+                }
+                savedResult.isSuccess -> showExpiredDraftDialog(finishOnDismiss = false)
+                else -> Toast.makeText(this, R.string.profiles_save_failed, Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         val saved = runCatching {
             store.save(doc, expectedOriginal)
             doc
         }
         saved.onSuccess {
-            AiActionEditorDrafts.removeSequence(aiDraftToken)
             setResult(
                 Activity.RESULT_OK,
                 Intent()
@@ -1157,6 +1190,21 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         }.onFailure {
             Toast.makeText(this, R.string.profiles_save_failed, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private var expiredDialog: AlertDialog? = null
+
+    private fun showExpiredDraftDialog(finishOnDismiss: Boolean) {
+        expiredDialog?.dismiss()
+        val dialog = AlertDialog.Builder(this)
+            .setMessage(R.string.ai_action_draft_expired)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        dialog.setOnDismissListener {
+            if (expiredDialog === dialog) expiredDialog = null
+            if (finishOnDismiss && !isFinishing && !isChangingConfigurations) finish()
+        }
+        expiredDialog = AppDialog.show(dialog)
     }
 
     private fun hasUnsavedChanges(): Boolean {
@@ -1180,9 +1228,11 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         )
     }
 
-    private fun restoreDraftState(state: Bundle, store: CurveSequenceStore) {
+    private fun restoreDraftState(state: Bundle) {
         editingExistingUserId = state.getString("editingExistingUserId")
-        expectedOriginal = editingExistingUserId?.let(store::find)
+        expectedOriginal = state.getString("expectedOriginal")?.let { encoded ->
+            runCatching { CurveSequenceDocument.decode(encoded) }.getOrNull()
+        }
         sequenceId = state.getString("sequenceId") ?: CurveSequenceDocument.newId()
         state.getString("draftDocument")?.let { encoded ->
             runCatching { CurveSequenceDocument.decode(encoded) }.getOrNull()?.let { doc ->
@@ -1200,6 +1250,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         outState.putBoolean("confirmDiscard", discardDialog?.isShowing == true)
         outState.putString("initialDraftSnapshot", initialDraftSnapshot)
         outState.putString("editingExistingUserId", editingExistingUserId)
+        expectedOriginal?.encode()?.let { outState.putString("expectedOriginal", it) }
         outState.putString("sequenceId", sequenceId)
         outState.putString("savedMode", mode.name)
         if (::titleInput.isInitialized) {
@@ -1218,6 +1269,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
 
     override fun onDestroy() {
         if (isFinishing) AiActionEditorDrafts.removeSequence(aiDraftToken)
+        expiredDialog?.dismiss()
+        expiredDialog = null
         discardDialog?.dismiss()
         super.onDestroy()
     }

@@ -485,6 +485,8 @@ internal fun ThemedActivity.showBeanFlavorEditorDialog(
     initialDraft: String? = null,
     onEditorCreated: ((android.widget.EditText) -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
+    validateBeforeSave: (() -> Boolean)? = null,
+    validationErrorRes: Int = R.string.beans_flavor_save_failed,
     onSaved: () -> Unit,
 ): AlertDialog {
     val app = application as MobileApplication
@@ -531,6 +533,11 @@ internal fun ThemedActivity.showBeanFlavorEditorDialog(
             errorView.text = ""
             val normalized = runCatching { BeanMetadataStore.normalizeFlavor(editor.text.toString()) }.getOrElse {
                 errorView.setText(R.string.beans_flavor_too_long)
+                errorView.visibility = View.VISIBLE
+                return@setOnClickListener
+            }
+            if (validateBeforeSave != null && !validateBeforeSave()) {
+                errorView.setText(validationErrorRes)
                 errorView.visibility = View.VISIBLE
                 return@setOnClickListener
             }

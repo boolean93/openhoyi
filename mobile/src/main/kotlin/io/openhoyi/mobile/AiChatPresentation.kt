@@ -66,6 +66,7 @@ internal class AiChatPresentation(
     private val curveLibraryAvailable: (AiCurveCard) -> Boolean = { false },
     private val onReviewAction: ((AiActionCard) -> Unit)? = null,
     private val actionReviewable: (AiActionCard) -> Boolean = { false },
+    private val actionCommitted: (AiActionCard) -> Boolean = { false },
     private val resolveActionCurveName: (String) -> String = { it },
     private val onChooseAttachment: ((Boolean) -> Unit)? = null,
     private val onSwapDraft: (() -> Unit)? = null,
@@ -850,7 +851,7 @@ internal class AiChatPresentation(
         val ownerEpoch: String?,
         val previewSession: String?,
         val cardActions: List<CardActions>,
-        val actionCardReviewable: List<Boolean>,
+        val actionCardStates: List<Pair<Boolean, Boolean>>,
         val unfinished: AiUnfinishedTurn?,
     )
 
@@ -859,7 +860,7 @@ internal class AiChatPresentation(
     private fun renderContent(state: ContentRender) {
         val (lines, busy, draft, pendingAttachments, attachments, draftImagesEnabled, ownerEpoch, previewSession) = state
         val cardActions = state.cardActions.iterator()
-        val actionStates = state.actionCardReviewable.iterator()
+        val actionStates = state.actionCardStates.iterator()
         // Synthetic offline shells pass no owner, so they never open storage or create a loader.
         if (ownerEpoch != null && imagePreviews == null) imagePreviews = AiImagePreviews(context, root)
         val unfinished = state.unfinished
@@ -897,14 +898,15 @@ internal class AiChatPresentation(
                 style.add(transcript, cardHost, 8)
             }
             if (!line.user) line.actionCards.forEach { card ->
-                val reviewable = actionStates.next()
+                val (reviewable, committed) = actionStates.next()
                 val cardView = AiActionCardView(
                     context = context,
                     card = card,
                     style = style,
                     english = context.resources.configuration.locales[0].language != "zh",
                     resolveCurveName = resolveActionCurveName,
-                    onReview = if (reviewable) onReviewAction?.let { callback -> { callback(card) } } else null,
+                    onReview = if (reviewable && !committed) onReviewAction?.let { callback -> { callback(card) } } else null,
+                    committed = committed,
                 )
                 val cardHost = object : FrameLayout(context) {
                     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -941,7 +943,7 @@ internal class AiChatPresentation(
             line.curveCards.map { CardActions(curveAvailable(it), !busy && curveReviewable(it), curveLibraryAvailable(it)) }
         }
         val actionStates = lines.filterNot { it.user }.flatMap { line ->
-            line.actionCards.map { !busy && actionReviewable(it) }
+            line.actionCards.map { card -> (!busy && actionReviewable(card)) to actionCommitted(card) }
         }
         // A status refresh must not detach the view that owns an in-flight long press.
         // Snapshot the mutable host lists; actual content, ownership or card action changes still rebuild.
