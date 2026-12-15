@@ -308,8 +308,11 @@ class MobileApplication : Application() {
     internal fun beanDisplayNameFor(beanId: String?, fallback: String): String =
         beanMetadataResult.getOrNull()?.displayNameOf(beanId) ?: fallback
 
-    internal fun beanEffectiveOpenedOn(batch: io.openhoyi.bean.BeanBatch): java.time.LocalDate? =
-        beanMetadataResult.getOrNull()?.openedOnOf(batch.id) ?: batch.openedOn
+    internal fun beanEffectiveOpenedOn(batch: io.openhoyi.bean.BeanBatch): java.time.LocalDate? {
+        val meta = beanMetadataResult.getOrNull()
+        if (meta?.isOpenedOnCleared(batch.id) == true) return null
+        return meta?.openedOnOf(batch.id) ?: batch.openedOn
+    }
 
     internal fun isBatchArchived(batchId: String?): Boolean =
         beanMetadataResult.getOrNull()?.isArchived(batchId) == true
@@ -348,16 +351,26 @@ class MobileApplication : Application() {
     }
 
     internal fun deleteShot(shotId: String): Boolean {
-        if (runCatching { history.isActive(shotId) }.getOrDefault(false)) return false
+        val hist = runCatching { history }.getOrNull()
+        if (hist?.isActive(shotId) == true) return false
         val pendingDose = beanPreparationResult.getOrNull()?.current()
         if (pendingDose != null && pendingDose.shotId == shotId && !pendingDose.associated) return false
+
         var deleted = false
-        runCatching { if (history.delete(shotId)) deleted = true }
-        runCatching { if (journalResult.getOrNull()?.delete(shotId) == true) deleted = true }
-        if (deleted) {
+        if (hist != null && hist.contains(shotId)) {
+            val histDeleted = runCatching { hist.delete(shotId) }.getOrElse { return false }
+            if (histDeleted) deleted = true
+        }
+        val journal = journalResult.getOrNull()
+        if (journal != null && journal.find(shotId) != null) {
+            val journalDeleted = runCatching { journal.delete(shotId) }.getOrElse { return false }
+            if (journalDeleted) deleted = true
+        }
+        val stillReferenced = (hist?.contains(shotId) == true) || (journal?.find(shotId) != null)
+        if (deleted && !stillReferenced) {
             samples.delete(shotId)
         }
-        return deleted
+        return deleted && !stillReferenced
     }
     internal val beanPreparationResult by lazy {
         runCatching {

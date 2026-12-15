@@ -154,12 +154,28 @@ class MainActivity : ThemedActivity() {
         observer(service)
     }
     internal fun removeServiceObserver(observer: (MobileService?) -> Unit) { subscribers -= observer }
+    private var pendingColdPreheatCurveId: String? = null
     private fun publishService() {
         shortcutStart?.allows()
         subscribers.toList().forEach { it(service) }
         if (::shellStatus.isInitialized) shellStatus.present(service)
         coffeeWizard?.render(service)
         syncExtractionNavigationLock()
+        val coldCurveId = pendingColdPreheatCurveId
+        val owner = service
+        if (coldCurveId != null && owner != null) {
+            pendingColdPreheatCurveId = null
+            if (!extractionNavigationLocked && owner.machineControlSafetyMessage == null) {
+                val profile = (application as MobileApplication).curves.resolve(
+                    coldCurveId,
+                    owner.snapshot.scaleState == DeviceState.READY,
+                    extractionSlot,
+                )
+                if (profile != null) {
+                    owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let { PreheatToast.show(this, it) }
+                }
+            }
+        }
     }
 
     internal val extractionNavigationLocked: Boolean
@@ -638,12 +654,28 @@ class MainActivity : ThemedActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { navigateBack() }
         })
+        val coldOpenCurveId = if (savedInstanceState == null && extractionVisible) {
+            intent.getStringExtra(EXTRA_OPEN_CURVE_ID)?.takeIf {
+                it.isNotBlank() && !ShotHistory.isPassiveCurveId(it) &&
+                    runCatching { (application as MobileApplication).curves.find(it) }.getOrNull() != null
+            }
+        } else null
+        val coldRefShotId = if (savedInstanceState == null && extractionVisible) {
+            intent.getStringExtra(EXTRA_REFERENCE_SHOT_ID)?.takeIf { it.isNotBlank() }
+        } else null
+        if (coldOpenCurveId != null) {
+            getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", coldOpenCurveId).apply()
+            pendingColdPreheatCurveId = coldOpenCurveId
+        }
         if (savedInstanceState == null && extractionVisible) {
             val routed = routeShortcut(extractionSlot)
-            if (routed == null) { extractionVisible = false; destination = TaskDestination.BREW }
+            if (routed == null) { extractionVisible = false; destination = TaskDestination.BREW; pendingColdPreheatCurveId = null }
             else extractionSlot = routed
         }
         showCurrent()
+        if (coldRefShotId != null && extractionVisible) {
+            (supportFragmentManager.findFragmentByTag("extraction") as? ExtractionFragment)?.applyReferenceShot(coldRefShotId)
+        }
         if (savedInstanceState == null) {
             routeAiCurveLibrary(intent)
             routeHistorySource(intent)
@@ -1020,20 +1052,47 @@ class MainActivity : ThemedActivity() {
         fragment.tryShortcutStart(expected, permit)
     }
 
+    private fun extractionSwitchBlockedMessage(): String? {
+        if (extractionNavigationLocked) return getString(R.string.extraction_switch_blocked_active)
+        return service?.machineControlSafetyMessage?.takeIf { it.isNotBlank() }
+    }
+
+    private fun showExtractionSwitchBlockedDialog(message: String) {
+        if (isFinishing || isDestroyed) return
+        val dialog = AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        trackDialog(AppDialog.show(dialog))
+    }
+
     internal fun useCurve(profileId: String, slot: Int = 7) {
+        extractionSwitchBlockedMessage()?.let { reason ->
+            showExtractionSwitchBlockedDialog(reason)
+            return
+        }
+        if (slot == 7) {
+            getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", profileId).apply()
+        }
         showExtraction(slot, freshPreparation = true)
-        val owner = service ?: return
+        val owner = service ?: run {
+            pendingColdPreheatCurveId = profileId
+            return
+        }
         val profile = (application as MobileApplication).curves.resolve(profileId,
             owner.snapshot.scaleState == DeviceState.READY, extractionSlot) ?: return
         owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let { PreheatToast.show(this, it) }
     }
 
     internal fun openCurveWithReference(curveId: String?, referenceShotId: String) {
+        extractionSwitchBlockedMessage()?.let { reason ->
+            showExtractionSwitchBlockedDialog(reason)
+            return
+        }
         val targetCurveId = curveId?.takeIf {
             !ShotHistory.isPassiveCurveId(it) && runCatching { (application as MobileApplication).curves.find(it) }.getOrNull() != null
         }
         if (targetCurveId != null) {
-            getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", targetCurveId).apply()
             useCurve(targetCurveId, slot = 7)
         } else {
             showExtraction(7, freshPreparation = true)
@@ -1135,19 +1194,18 @@ class MainActivity : ThemedActivity() {
         pendingAiCurveReference = null
         aiCurveReturnToChat = false
         setIntent(intent)
+        if (extractionVisible && extractionNavigationLocked) return
         if (intent.getBooleanExtra(EXTRA_OPEN_EXTRACTION, false)) {
             val openCurveId = intent.getStringExtra(EXTRA_OPEN_CURVE_ID)?.takeIf { it.isNotBlank() }
             val refShotId = intent.getStringExtra(EXTRA_REFERENCE_SHOT_ID)?.takeIf { it.isNotBlank() }
             if (refShotId != null) {
                 openCurveWithReference(openCurveId, refShotId)
             } else if (openCurveId != null) {
-                getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", openCurveId).apply()
                 useCurve(openCurveId, slot = 7)
             } else {
                 showExtraction(intent.getIntExtra(PresetSlots.EXTRA_SLOT, 7))
             }
         }
-        else if (extractionVisible && extractionNavigationLocked) return
         else if(!intent.hasExtra("settingsSection")) intent.getStringExtra(EXTRA_INITIAL_DESTINATION)?.let { name ->
             runCatching { TaskDestination.valueOf(name) }.getOrNull()?.let(::select)
         }
