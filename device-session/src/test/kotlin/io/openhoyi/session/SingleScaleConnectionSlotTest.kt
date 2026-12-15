@@ -74,6 +74,26 @@ class SingleScaleConnectionSlotTest {
         assertTrue(result is OperationResult.Unknown)
     }
 
+    @Test fun dynamicTareBestEffortDelegatesAndGuardsOwner() {
+        var owner:ScaleControl?=null;var durableCalls=0;var bestEffortCalls=0
+        var guard:(()->Boolean)?=null;var completion:((OperationResult)->Unit)?=null
+        val proxy=DynamicScaleControl({owner},{false})
+        owner=object:ScaleControl {
+            override val ready=true
+            override val startAllowed=true
+            override fun tare(beforeDispatch:()->Boolean,done:(OperationResult)->Unit){durableCalls++}
+            override fun tareBestEffort(beforeDispatch:()->Boolean,done:(OperationResult)->Unit){
+                bestEffortCalls++;guard=beforeDispatch;completion=done
+            }
+        }
+        var result:OperationResult?=null
+        proxy.tareBestEffort({owner=null;true}){result=it}
+        assertEquals(0,durableCalls);assertEquals(1,bestEffortCalls)
+        assertFalse(guard!!())
+        completion!!(OperationResult.Success())
+        assertTrue(result is OperationResult.Unknown)
+    }
+
     @Test fun finalCloseDuringFactoryCannotPublishOrLeakNewOwner() {
         val slot=SingleScaleConnectionSlot<Owner>();var closes=0
         assertThrows(IllegalStateException::class.java) {
