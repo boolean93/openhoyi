@@ -20,6 +20,7 @@ import kotlin.math.roundToInt
  * and calls [keepOwnBackdropTreatment] so dark mode and photo wallpapers preserve absolute contrast.
  */
 internal class LabelPreviewView(context: Context) : View(context) {
+    private var currentMono: MonoBitmap? = null
     private var renderedBitmap: Bitmap? = null
     private var monoWidth: Int = 320
     private var monoHeight: Int = 240
@@ -48,6 +49,7 @@ internal class LabelPreviewView(context: Context) : View(context) {
     }
 
     fun present(mono: MonoBitmap?) {
+        currentMono = mono
         val old = renderedBitmap
         if (mono == null) {
             renderedBitmap = null
@@ -62,6 +64,23 @@ internal class LabelPreviewView(context: Context) : View(context) {
         old?.recycle()
         if (sizeChanged) requestLayout()
         invalidate()
+    }
+
+    private fun ensureBitmap(): Bitmap? {
+        val existing = renderedBitmap
+        if (existing != null && !existing.isRecycled) return existing
+        val mono = currentMono ?: return null
+        val rebuilt = LabelCanvasSupport.monoToPreviewBitmap(mono, scale = 1)
+        renderedBitmap = rebuilt
+        return rebuilt
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (currentMono != null && (renderedBitmap == null || renderedBitmap?.isRecycled == true)) {
+            ensureBitmap()
+            invalidate()
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -85,7 +104,7 @@ internal class LabelPreviewView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val bmp = renderedBitmap ?: return
+        val bmp = ensureBitmap() ?: return
         val cw = bmp.width.toFloat().coerceAtLeast(1f)
         val ch = bmp.height.toFloat().coerceAtLeast(1f)
         val pad = resources.displayMetrics.density * 4f

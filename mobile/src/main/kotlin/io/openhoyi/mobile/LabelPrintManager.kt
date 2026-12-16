@@ -107,7 +107,9 @@ internal class LabelPrintManager(private val app: MobileApplication) {
         return { listeners -= listener }
     }
 
-    fun missingPermissions(): List<String> = scanner.missingPermissions()
+    fun missingPermissions(): List<String> =
+        if (MockLabelPrinterSupport.mockDiscoveredPrinters().isNotEmpty()) emptyList()
+        else scanner.missingPermissions()
 
     fun isExtractionActive(): Boolean = app.activeExtractionUnsettledProvider()
 

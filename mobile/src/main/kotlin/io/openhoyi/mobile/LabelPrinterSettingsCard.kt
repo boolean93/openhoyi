@@ -23,8 +23,8 @@ internal object LabelPrinterSettingsCard {
         val manager = app.labelPrinters
 
         val card = style.column("settings/printer/card").apply {
-            markSettingsGroupMaterial(style, raiseOnWide = false)
-            setPadding(style.dp(14), style.dp(12), style.dp(14), style.dp(12))
+            markSettingsGroupMaterial(style)
+            setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(14))
         }
         style.add(parent, card)
 
