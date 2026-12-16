@@ -256,7 +256,11 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
                 tag = "settings/devices/change/${role.name}"
             }
             HoyiUi.button(host,buttons,host.getString(label)) {
-                if(connectedActionAllowed())owner?.disconnect(role) else error(host.getString(R.string.scale_active_guard))
+                if(connectedActionAllowed()) {
+                    if (owner?.disconnect(role) == true && role == DeviceRole.BOOKOO) {
+                        android.widget.Toast.makeText(host, R.string.scale_manual_disconnect_pause_toast, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                } else error(host.getString(R.string.scale_active_guard))
             }.apply {visual.action(this);asTaskTextAction();disconnectActions+=this;linked+=this;disconnectLabels[this] = text}
             while (buttons.childCount > 0) {
                 val button = buttons.getChildAt(0)
