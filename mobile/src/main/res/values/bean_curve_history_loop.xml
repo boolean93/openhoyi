@@ -74,4 +74,11 @@
     <string name="history_delete_confirm_action">删除</string>
     <string name="history_delete_blocked">正在进行的萃取或待关联记录暂时无法删除</string>
     <string name="history_delete_done">已删除该条记录</string>
+
+    <!-- Completion dialog bean summary, passive undo, and quick taste note -->
+    <string name="completion_card_taste_note">记风味</string>
+    <string name="completion_card_bean_passive_tag">拨杆自动关联</string>
+    <string name="completion_card_bean_undo">退回待萃</string>
+    <string name="completion_card_bean_undone">已退回待萃，下杯可继续使用</string>
+    <string name="completion_card_bean_undo_failed">退回失败，请在复盘页修改</string>
 </resources>

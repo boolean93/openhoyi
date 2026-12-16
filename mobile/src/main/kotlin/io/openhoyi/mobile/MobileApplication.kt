@@ -192,12 +192,23 @@ class MobileApplication : Application() {
                 val journal = journalStoreResult.getOrThrow()
                 journal.observe(entry.journalObservation())
             }
-            if (result.isSuccess && !ShotHistory.isPassiveCurveId(entry.curveId) && entry.slot != ShotHistory.RIGHT_LEVER_SLOT) {
+            if (result.isSuccess) {
                 runCatching {
                     val journal = journalStoreResult.getOrThrow()
                     val preparation = beanPreparationResult.getOrThrow()
-                    if (preparation.current()?.shotId == entry.id) {
-                        preparation.associatePending(journal, beanInventoryResult.getOrThrow())
+                    val current = preparation.current()
+                    if (current?.shotId == entry.id) {
+                        val passiveShortRinse = preparation.isPassiveClaimed(entry.id) && isShortManualRinse(
+                            entry.curveId,
+                            ended = entry.status == ShotHistory.Status.ENDED,
+                            seconds = entry.observedMachineElapsedSeconds,
+                            interrupted = entry.machineTimingInterrupted,
+                        )
+                        if (passiveShortRinse) {
+                            preparation.releasePassiveClaim(entry.id)
+                        } else {
+                            preparation.associatePending(journal, beanInventoryResult.getOrThrow())
+                        }
                     }
                 }.onFailure { error ->
                     runCatching { logs.record("bean.journal_association_pending", mapOf("type" to error.javaClass.simpleName)) }

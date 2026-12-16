@@ -192,4 +192,132 @@ class BeanPreparationTest {
         assertEquals("Sweet",journal.find("shot-1")!!.notes.taste)
         assertEquals(82_000,stock.batches().single().balanceMg)
     }
+    @Test fun passiveClaimRequiresConfirmedDoseWithinTwoHourWindow() {
+        var now = 1_000_000L
+        val memory = Memory(); val stock = inventory()
+        val prep = BeanPreparation(memory) { now }
+        prep.select("dose-1", "batch", "bean", "Coffee", 18_000)
+        // Unconfirmed dose is never claimed by passive lever extraction.
+        assertNull(prep.claimPassive("lever-0", now))
+        prep.confirm(stock)
+        assertEquals(now, prep.confirmedAtMs())
+        // Clock rollback is rejected conservatively.
+        assertNull(prep.claimPassive("lever-back", now - 1L))
+        // Past 2-hour window is rejected conservatively.
+        assertNull(prep.claimPassive("lever-expired", now + BeanPreparation.PASSIVE_CLAIM_WINDOW_MS + 1L))
+        assertNull(prep.current()!!.shotId)
+        // Exact boundary (2 hours) succeeds and survives persistence reload.
+        val claimed = prep.claimPassive("lever-1", now + BeanPreparation.PASSIVE_CLAIM_WINDOW_MS)
+        assertNotNull(claimed)
+        assertEquals("lever-1", claimed!!.shotId)
+        assertTrue(prep.isPassiveClaimed("lever-1"))
+        val reloaded = BeanPreparation(memory) { now }
+        assertEquals("lever-1", reloaded.current()!!.shotId)
+        assertTrue(reloaded.isPassiveClaimed("lever-1"))
+        assertEquals(now, reloaded.confirmedAtMs())
+        // Cannot be claimed by a second cup.
+        assertNull(reloaded.claimPassive("lever-2", now + 10_000L))
+    }
+    @Test fun passiveClaimWaitsDuringRunningAndReleasesOnShortManualRinse() {
+        var now = 5_000_000L
+        val memory = Memory(); val stock = inventory()
+        val prep = BeanPreparation(memory) { now }
+        prep.selectAndConfirm("dose-1", "batch", "bean", "Coffee", 18_000, stock)
+        assertNotNull(prep.claimPassive("rinse-1", now + 30_000L))
+        val journal = BrewJournal(object : BrewJournal.Storage {
+            var text: String? = null
+            override fun read() = text
+            override fun write(value: String) { text = value }
+        })
+        // While still RUNNING, passive association waits in case end timing proves a short rinse.
+        journal.observe(BrewJournal.Observation("rinse-1", ShotHistory.MANUAL_CURVE_ID, 100, null, null, "RUNNING", null, null))
+        prep.associatePending(journal, stock)
+        assertFalse(prep.current()!!.associated)
+        assertNull(journal.find("rinse-1")!!.notes.beanId)
+        // Corrected to an 8s manual rinse on end -> associatePending releases claim back to pending.
+        journal.observe(BrewJournal.Observation(
+            id = "rinse-1",
+            curveId = ShotHistory.MANUAL_CURVE_ID,
+            startedAtMs = 100,
+            endedAtMs = 8100,
+            elapsedMs = 8000,
+            status = "ENDED",
+            reason = "机器待机回报",
+            weightHundredthsGram = null,
+            observedMachineElapsedSeconds = 8,
+            machineTimingInterrupted = false,
+            timingEvidenceVersion = 1,
+        ))
+        prep.associatePending(journal, stock)
+        assertNull(prep.current()!!.shotId)
+        assertFalse(prep.current()!!.associated)
+        assertFalse(prep.isPassiveClaimed("rinse-1"))
+        assertNull(journal.find("rinse-1"))
+        // Next real cup can claim the same confirmed dose without another stock deduction.
+        assertNotNull(prep.claimPassive("real-cup", now + 60_000L))
+        journal.observe(BrewJournal.Observation("real-cup", ShotHistory.MANUAL_CURVE_ID, 200, 30200, 30000, "ENDED", "机器待机回报", 3600,
+            observedMachineElapsedSeconds = 30, machineTimingInterrupted = false, timingEvidenceVersion = 1))
+        prep.associatePending(journal, stock)
+        assertTrue(prep.current()!!.associated)
+        assertEquals("bean", journal.find("real-cup")!!.notes.beanId)
+        assertEquals(18_000L, journal.find("real-cup")!!.notes.doseMg)
+        assertEquals(82_000, stock.batches().single().balanceMg)
+    }
+    @Test fun undoPassiveAssociationClearsAutoBoundBeanAndRestoresPendingDose() {
+        val now = 8_000_000L
+        val memory = Memory(); val stock = inventory()
+        val prep = BeanPreparation(memory) { now }
+        prep.selectAndConfirm("dose-1", "batch", "bean", "Coffee", 18_500, stock)
+        assertNotNull(prep.claimPassive("flush-15s", now + 10_000L))
+        val journal = BrewJournal(object : BrewJournal.Storage {
+            var text: String? = null
+            override fun read() = text
+            override fun write(value: String) { text = value }
+        })
+        journal.observe(BrewJournal.Observation("flush-15s", ShotHistory.MANUAL_CURVE_ID, 100, 15100, 15000, "ENDED", "机器待机回报", null,
+            observedMachineElapsedSeconds = 15, machineTimingInterrupted = false, timingEvidenceVersion = 1))
+        journal.edit("flush-15s", BrewJournal.Notes(taste = "Keep note"))
+        prep.associatePending(journal, stock)
+        assertTrue(prep.current()!!.associated)
+        assertEquals("bean", journal.find("flush-15s")!!.notes.beanId)
+        assertEquals(18_500L, journal.find("flush-15s")!!.notes.doseMg)
+
+        assertTrue(prep.undoPassiveAssociation("flush-15s", journal, stock))
+        val restored = prep.current()!!
+        assertTrue(restored.confirmed)
+        assertNull(restored.shotId)
+        assertFalse(restored.associated)
+        assertFalse(prep.isPassiveClaimed("flush-15s"))
+        val updatedNotes = journal.find("flush-15s")!!.notes
+        assertNull(updatedNotes.beanId)
+        assertNull(updatedNotes.beanName)
+        assertNull(updatedNotes.doseMg)
+        assertEquals("Keep note", updatedNotes.taste)
+        // Stock ledger is untouched, and next shot can immediately claim it again.
+        assertEquals(81_500, stock.batches().single().balanceMg)
+        assertNotNull(prep.claimPassive("real-next", now + 20_000L))
+    }
+    @Test fun legacyPersistedDoseWithoutConfirmedTimestampIsNotSilentlyClaimedByPassiveLever() {
+        val memory = Memory(); val stock = inventory()
+        val prep = BeanPreparation(memory) { 10_000L }
+        prep.selectAndConfirm("dose-1", "batch", "bean", "Coffee", 18_000, stock)
+        // Simulate legacy v1 payload lacking confirmedAtMs / passiveClaimed.
+        val root = org.json.JSONObject(memory.value!!)
+        val payloadObj = org.json.JSONObject(root.getString("payload"))
+        payloadObj.remove("confirmedAtMs")
+        payloadObj.remove("passiveClaimed")
+        val legacyPayload = payloadObj.toString()
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(legacyPayload.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        memory.value = org.json.JSONObject().put("version", 1).put("payload", legacyPayload).put("sha256", digest).toString()
+
+        val legacy = BeanPreparation(memory) { 20_000L }
+        assertEquals(BeanPreparation.Dose("dose-1", "batch", "bean", "Coffee", 18_000, true, true, null, false),
+            legacy.verifyConfirmed(stock))
+        assertNull(legacy.confirmedAtMs())
+        assertNull(legacy.claimPassive("lever-legacy", 20_000L))
+        // Active App extraction still claims legacy confirmed doses normally.
+        assertNotNull(legacy.claim("app-shot-1"))
+        assertFalse(legacy.isPassiveClaimed("app-shot-1"))
+    }
 }
