@@ -323,7 +323,7 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
     fun refreshAutomaticIntent(scalePaused:Boolean,coffeePaused:Boolean){
         usable()
         cancelAutomaticConnections()
-        reconnect.setPaused(scalePaused)
+        reconnect.setPaused(scalePaused,SystemClock.elapsedRealtime())
         coffeeReconnect.setPaused(coffeePaused)
         if(!automaticAllowed(DeviceRole.BOOKOO)||!bluetoothReady())scanner.cancel(ScanCoordinator.Owner.AUTOMATIC)
     }

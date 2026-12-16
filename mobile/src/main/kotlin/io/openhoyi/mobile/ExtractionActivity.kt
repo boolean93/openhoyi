@@ -495,11 +495,44 @@ class ExtractionActivity : ThemedActivity() {
             .getString(PresetSlots.key(presetSlot), null), library)
         return id?.let(library::find)
     }
+    private fun confirmStartWithoutScale(expected: CurveProfile, warning: MissingScaleFallback.Warning) {
+        val owner = service ?: return
+        AppDialog.show(AlertDialog.Builder(this)
+            .setTitle(getString(R.string.extraction_missing_scale_dialog_title))
+            .setMessage(getString(
+                R.string.extraction_missing_scale_dialog_message,
+                number(warning.targetHundredthsGram),
+                warning.fallbackWaterMl,
+            ))
+            .setPositiveButton(getString(R.string.extraction_missing_scale_connect_action)) { _, _ ->
+                startActivity(Intent(this, ScaleActivity::class.java))
+                render()
+            }
+            .setNeutralButton(getString(R.string.extraction_missing_scale_continue_action)) { _, _ ->
+                if (service !== owner || !visible) {
+                    toast(getString(R.string.service_unavailable))
+                    return@setNeutralButton
+                }
+                val library = (application as MobileApplication).curves
+                val current = selected()?.let {
+                    library.resolve(it.id, owner.snapshot.scaleState == DeviceState.READY, presetSlot)
+                }
+                if (current != expected) {
+                    toast(getString(R.string.extraction_choose_startable))
+                } else {
+                    owner.startShot(expected.id, expected.scaleMode, presetSlot)?.let(::toast)
+                }
+                render()
+            }
+            .setNegativeButton(getString(R.string.machine_settings_cancel), null)
+            .create())
+    }
     private fun startSelectedCurve() {
         val owner = service ?: run { toast(getString(R.string.service_unavailable)); return }
         val library = (application as MobileApplication).curves
-        val profile = selected()?.let { library.resolve(it.id, owner.snapshot.scaleState == DeviceState.READY, presetSlot) }
-        val blocked = owner.extractionStartBlock(profile, selected() != null && profile == null)
+        val item = selected()
+        val profile = item?.let { library.resolve(it.id, owner.snapshot.scaleState == DeviceState.READY, presetSlot) }
+        val blocked = owner.extractionStartBlock(profile, item != null && profile == null)
         if (!ExtractionStartAction.permit(blocked, ::toast)) { render(); return }
         requireNotNull(profile)
         owner.studioStartBlock(profile)?.let { block ->
@@ -508,6 +541,12 @@ class ExtractionActivity : ThemedActivity() {
                     owner.currentCorrectedBrewTemperature(),profile.temperatureC))confirmPrepare(profile)
             else toast(block)
             render();return
+        }
+        val missingScale = MissingScaleFallback.warningFor(item, profile, owner.snapshot.scaleState)
+        if (missingScale != null) {
+            confirmStartWithoutScale(profile, missingScale)
+            render()
+            return
         }
         // The service resolves this exact selected identity/slot and rechecks scale mode and
         // dispatch safety. No request survives navigation, binding, resume or dialog dismissal.
@@ -751,8 +790,8 @@ class ExtractionActivity : ThemedActivity() {
             setColor(visual.warningSurface); setStroke(dp(1), visual.warningBorder); cornerRadius = dp(12).toFloat()
         } else null
         val coffeeMissing = snapshot.coffeeState != DeviceState.READY
-        val requiredScaleMissing = profile?.targetHundredthsGram?.let { it > 0 } == true &&
-            snapshot.scaleState != DeviceState.READY
+        val missingScaleWarning = MissingScaleFallback.warningFor(item, profile, snapshot.scaleState)
+        val requiredScaleMissing = missingScaleWarning != null
         connectDevices.visibility = if (!ShotGate.active(state) && owner?.manualShotActive != true &&
             (coffeeMissing || requiredScaleMissing))
             View.VISIBLE else View.GONE

@@ -5,36 +5,89 @@ import org.junit.Test
 
 class DeviceUseSessionTest {
     private fun stamp(t:Long,boot:Int=1,wall:Long=100_000+t)=DeviceUseSession.Stamp(t,wall,boot)
-    @Test fun shortRecreationKeepsPauseButLongAbsenceStartsNewSession() {
+    @Test fun shortRecreationKeepsPauseButExpiresAtFiveMinutes() {
+        assertEquals(5 * 60_000L, AutoConnectTiming.NEW_SESSION_MS)
+        assertEquals(5 * 60_000L, AutoConnectTiming.MANUAL_DISCONNECT_PAUSE_MS)
         val session=DeviceUseSession()
         assertTrue(session.visibility(true,stamp(0)))
-        session.pause(DeviceRole.BOOKOO,true)
-        session.visibility(false,stamp(100))
+        session.pause(DeviceRole.BOOKOO,true,stamp(100))
+        session.visibility(false,stamp(200))
         val restarted=DeviceUseSession(session.saved)
         assertFalse(restarted.visibility(true,stamp(1_000)))
         assertTrue(restarted.saved!!.scalePaused)
+        assertEquals(AutoConnectTiming.MANUAL_DISCONNECT_PAUSE_MS - 900,
+            restarted.remainingPauseMs(DeviceRole.BOOKOO, stamp(1_000)))
         restarted.visibility(false,stamp(2_000))
         assertTrue(restarted.visibility(true,stamp(2_000+AutoConnectTiming.NEW_SESSION_MS)))
         assertFalse(restarted.saved!!.scalePaused)
     }
-    @Test fun continuousUseDoesNotExpireAndRepeatedBackgroundDoesNotExtendAbsence() {
+    @Test fun manualDisconnectPauseCountsFromDisconnectEvenInContinuousForeground() {
         val session=DeviceUseSession()
-        session.visibility(true,stamp(0));session.pause(DeviceRole.COFFEE,true)
-        session.visibility(true,stamp(4_000_000))
-        assertTrue(session.saved!!.coffeePaused)
-        session.visibility(false,stamp(4_000_100))
-        session.visibility(false,stamp(5_000_000))
-        assertTrue(session.visibility(true,stamp(5_800_100)))
+        session.visibility(true,stamp(0))
+        session.pause(DeviceRole.BOOKOO,true,stamp(10_000))
+        // Still paused just before 5 minutes while staying continuously in foreground.
+        assertFalse(session.visibility(true,stamp(10_000 + AutoConnectTiming.MANUAL_DISCONNECT_PAUSE_MS - 1)))
+        assertTrue(session.saved!!.scalePaused)
+        assertFalse(session.expirePauses(stamp(10_000 + AutoConnectTiming.MANUAL_DISCONNECT_PAUSE_MS - 1)))
+        // Expires at exactly 5 minutes from disconnect without ever leaving foreground.
+        assertTrue(session.expirePauses(stamp(10_000 + AutoConnectTiming.MANUAL_DISCONNECT_PAUSE_MS)))
+        assertFalse(session.saved!!.scalePaused)
+        assertNull(session.remainingPauseMs(DeviceRole.BOOKOO, stamp(10_000 + AutoConnectTiming.MANUAL_DISCONNECT_PAUSE_MS)))
+    }
+    @Test fun repeatedBackgroundDoesNotExtendAbsenceForNewSession() {
+        val session=DeviceUseSession()
+        session.visibility(true,stamp(0));session.pause(DeviceRole.COFFEE,true,stamp(0))
+        session.visibility(false,stamp(100))
+        session.visibility(false,stamp(100 + AutoConnectTiming.NEW_SESSION_MS / 2))
+        assertTrue(session.visibility(true,stamp(100 + AutoConnectTiming.NEW_SESSION_MS)))
         assertFalse(session.saved!!.coffeePaused)
     }
     @Test fun rebootOrElapsedResetStartsFreshButWallClockRollbackDoesNotErasePause() {
         val session=DeviceUseSession()
-        session.visibility(true,stamp(5_000));session.pause(DeviceRole.BOOKOO,true)
+        session.visibility(true,stamp(5_000));session.pause(DeviceRole.BOOKOO,true,stamp(5_000))
         val restored=DeviceUseSession(session.saved)
         assertFalse(restored.visibility(true,stamp(6_000,wall=0)))
         assertTrue(restored.saved!!.scalePaused)
         assertTrue(DeviceUseSession(restored.saved).visibility(true,stamp(7_000,boot=2)))
         assertTrue(DeviceUseSession(restored.saved).visibility(true,stamp(1)))
+    }
+    @Test fun scaleResumesFastAttemptImmediatelyWhenPauseExpires() {
+        val policy=ReconnectPolicy();policy.foreground(0,true)
+        assertTrue(policy.shouldAttempt(0,false));policy.attemptFinished(5_000)
+        policy.manualDisconnect()
+        assertFalse(policy.shouldAttempt(100_000,false))
+        policy.setPaused(false,305_000)
+        assertTrue(policy.shouldAttempt(305_000,false))
+    }
+    @Test fun normalStudioPreheatDoesNotBlockScaleAutoReconnect() {
+        fun allowed(
+            role: DeviceRole = DeviceRole.BOOKOO,
+            recovery: MachineWriteRecoveryState.Kind? = null,
+            brewState: BrewPreparation.State = BrewPreparation.State.IDLE,
+            shot: ExtractionState = ExtractionState.IDLE,
+        ) = AutomaticConnectionGate.allows(
+            role = role,
+            enabled = true,
+            paused = false,
+            visible = true,
+            selecting = false,
+            manualShot = false,
+            shot = shot,
+            shotRecoveryPending = false,
+            machineWriteRecoveryKind = recovery,
+            cupOrScheduleBusy = false,
+            brewPreparationState = brewState,
+        )
+        for (state in listOf(BrewPreparation.State.WRITING, BrewPreparation.State.WAITING_TEMP, BrewPreparation.State.READY)) {
+            assertTrue("scale should reconnect during $state", allowed(DeviceRole.BOOKOO, MachineWriteRecoveryState.Kind.BREW_WAIT, state))
+            assertFalse("coffee must stay gated during $state", allowed(DeviceRole.COFFEE, MachineWriteRecoveryState.Kind.BREW_WAIT, state))
+        }
+        for (state in listOf(BrewPreparation.State.CANCELLING, BrewPreparation.State.CANCEL_WRITTEN, BrewPreparation.State.FAILED, BrewPreparation.State.UNKNOWN)) {
+            assertFalse("scale must stay gated during $state", allowed(DeviceRole.BOOKOO, MachineWriteRecoveryState.Kind.BREW_WAIT, state))
+        }
+        assertFalse(allowed(DeviceRole.BOOKOO, MachineWriteRecoveryState.Kind.BREW_WAIT, BrewPreparation.State.IDLE))
+        assertFalse(allowed(DeviceRole.BOOKOO, MachineWriteRecoveryState.Kind.SETTING, BrewPreparation.State.READY))
+        assertFalse(allowed(DeviceRole.BOOKOO, MachineWriteRecoveryState.Kind.BREW_WAIT, BrewPreparation.State.READY, ExtractionState.RUNNING))
     }
     @Test fun scaleWaitsPastTenMinutesAndRequestsCoalesceWithoutBreakingScanThrottle() {
         val policy=ReconnectPolicy();policy.foreground(0,true)

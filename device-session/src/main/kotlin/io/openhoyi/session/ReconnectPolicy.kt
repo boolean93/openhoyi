@@ -41,7 +41,13 @@ class ReconnectPolicy {
         until=now+RECOVERY_BUDGET_MS;next=now
     }
     fun background(){foreground=false;attempting=false;connecting=false;scanning=false}
-    fun setPaused(value:Boolean){suppressed=value}
+    fun setPaused(value:Boolean,now:Long?=null){
+        val resuming=suppressed && !value
+        suppressed=value
+        if(resuming && now!=null){
+            until=now+RECOVERY_BUDGET_MS;next=now;failures=0
+        }
+    }
     fun manualDisconnect(){suppressed=true;attempting=false;connecting=false;scanning=false;readyBeforeFailure=false}
     fun disable(){unsupported=true;attempting=false;connecting=false;scanning=false}
     fun explicitConnect(now:Long?=null){

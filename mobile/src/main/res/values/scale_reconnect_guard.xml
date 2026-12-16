@@ -1,0 +1,8 @@
+<resources>
+    <string name="scale_manual_disconnect_pause_toast">已断开电子秤，5 分钟内不会自动连接秤</string>
+    <string name="extraction_missing_scale_banner">配方目标 %1$s g，电子秤未连接；直接开始将按注水量 %2$d mL 结束且无秤读数</string>
+    <string name="extraction_missing_scale_dialog_title">电子秤未连接</string>
+    <string name="extraction_missing_scale_dialog_message">当前配方设定了 %1$s g 目标出液量，但电子秤未连接。\n\n继续开始将改为按咖啡机注水量（%2$d mL）自动结束，且本次不会记录秤读数。</string>
+    <string name="extraction_missing_scale_connect_action">先连电子秤</string>
+    <string name="extraction_missing_scale_continue_action">仍按注水量开始</string>
+</resources>

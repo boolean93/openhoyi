@@ -465,10 +465,12 @@ class MainActivity : ThemedActivity() {
         else startActivity(Intent(this, ScaleConnectionActivity::class.java))
     }
     private fun disconnectScale() {
-        service?.disconnect(DeviceRole.BOOKOO)
+        if (service?.disconnect(DeviceRole.BOOKOO) == true) {
+            Toast.makeText(this, R.string.scale_manual_disconnect_pause_toast, Toast.LENGTH_SHORT).show()
+        }
         shellStatus.present(service)
     }
-    private fun reconnectScale() {
+    internal fun reconnectScale() {
         if (service?.snapshot?.scaleState == DeviceState.UNSUPPORTED) {
             openScale()
             return

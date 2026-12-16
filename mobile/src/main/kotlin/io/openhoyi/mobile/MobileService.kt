@@ -742,7 +742,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private fun automaticAllowed(role:DeviceRole):Boolean = !BuildConfig.MANUAL_REAL_BLE_EXISTING_ID && holdsMachineWriter() && io.openhoyi.session.AutomaticConnectionGate.allows(
         role,autoConnect.enabled(role),autoConnect.paused(role),appVisibility.visible,
         selectingDevice || snapshot.scanning,manualShotActive,shotState,shotRecovery.pending,
-        machineWriteRecovery.kind!=null,cupResetBusy || scheduleBusy || brewPreparation.active)
+        machineWriteRecovery.kind,cupResetBusy || scheduleBusy,brewPreparation.state)
     private fun refreshAutomaticIntent(){
         hub?.refreshAutomaticIntent(autoConnect.paused(DeviceRole.BOOKOO),autoConnect.paused(DeviceRole.COFFEE))
         initialKnownCoffeeChecked=false
@@ -2084,7 +2084,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         scaleTrend.clear() // A selected scale starts a new display history, not a mixed-device line.
         event(ResourceMessage(R.string.service_scale_connect))
     }
-    fun disconnect(role: DeviceRole) {
+    fun disconnect(role: DeviceRole): Boolean {
         if (mock != null) {
             if (role == DeviceRole.COFFEE) {
                 mock.coffeeState = DeviceState.DISCONNECTED
@@ -2094,20 +2094,20 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             } else {
                 event(ResourceMessage(R.string.service_disconnect_mock), "mock.disconnect")
             }
-            return
+            return false
         }
-        if (manualShotActive) { event(ResourceMessage(R.string.service_connection_manual_block)); return }
-        if (ShotGate.active(shotState)) { event(ResourceMessage(R.string.service_disconnect_shot_block)); return }
+        if (manualShotActive) { event(ResourceMessage(R.string.service_connection_manual_block)); return false }
+        if (ShotGate.active(shotState)) { event(ResourceMessage(R.string.service_disconnect_shot_block)); return false }
         if (role == DeviceRole.COFFEE && cupResetBusy) {
-            event(ResourceMessage(R.string.service_disconnect_cups_busy)); return
+            event(ResourceMessage(R.string.service_disconnect_cups_busy)); return false
         }
         if (role == DeviceRole.COFFEE && (scheduleBusy || machineOperations?.splitOwned == true)) {
-            event(ResourceMessage(R.string.service_disconnect_schedule_busy)); return
+            event(ResourceMessage(R.string.service_disconnect_schedule_busy)); return false
         }
         if (role == DeviceRole.COFFEE && brewPreparation.active && snapshot.coffeeState == DeviceState.READY) {
             cancelBrewPreparation()
             event(ResourceMessage(R.string.service_disconnect_cancel_preheat), "brew_wait.disconnect_deferred")
-            return
+            return false
         }
         event(ResourceMessage(R.string.service_disconnect,
             getString(if (role == DeviceRole.COFFEE) R.string.home_coffee else R.string.home_scale)))
@@ -2118,6 +2118,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             hub?.disconnectScale()
             autoConnect.pause(DeviceRole.BOOKOO,true)
         }
+        return true
     }
     /** UI intent revocation only; it cannot authorize, cancel or replay a machine operation. */
     private fun interruptUpdateInstallation() {
