@@ -212,7 +212,7 @@ internal class HistoryBrowserAdapter(
         views.bean.tag = "$prefix/metadata/bean"
         views.bean.showText(beanDisplay)
         views.taste.tag = "$prefix/metadata/taste"
-        val taste = if (journal) notes?.taste?.takeIf { it.isNotBlank() } else null
+        val taste = historyRowTasteSummary(notes)
         views.taste.showText(taste?.let { activity.getString(R.string.journal_field_value, activity.getString(R.string.journal_taste), it) })
         views.morandiAccent?.background = style.shape(StudioMorandiPalette.forSeed(entry.curveId ?: entry.id), radius = 999)
         return row
@@ -269,7 +269,10 @@ internal class HistoryBrowserAdapter(
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         style.add(content, bean, 2)
-        val taste = style.text("", TaskProductVisualStyle.auxiliary, secondary = true)
+        val taste = style.text("", TaskProductVisualStyle.auxiliary, secondary = true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
         style.add(content, taste, 2)
         outer.tag = RowViews(title, time, metadata, timing, scale, slot, status, bean, taste, accentBar)
         return outer
@@ -293,6 +296,9 @@ internal class HistoryBrowserAdapter(
         val UNIT_SPACE = Regex(" (?=s$)")
     }
 }
+
+internal fun historyRowTasteSummary(notes: BrewJournal.Notes?): String? =
+    notes?.taste?.trim()?.takeIf { it.isNotEmpty() }
 
 internal fun HistoryPreview.hasSamePreviewExceptNotes(other: HistoryPreview): Boolean =
     permanent != null && other.permanent != null && permanent.observation == other.permanent.observation &&
