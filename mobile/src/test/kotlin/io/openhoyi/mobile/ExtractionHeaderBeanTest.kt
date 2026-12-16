@@ -128,4 +128,93 @@ class ExtractionHeaderBeanTest {
         assertEquals(165, alloc.identityWidth)
         assertEquals(135, alloc.beanWidth)
     }
+
+    @Test
+    fun evaluateRefillPrefersLastBatchWhenStockSufficient() {
+        val batches = listOf(
+            ExtractionHeaderBean.BatchStock("b-old", "bean-1", 18_000L, archived = false),
+            ExtractionHeaderBean.BatchStock("b-new", "bean-1", 200_000L, archived = false),
+        )
+        val outcome = ExtractionHeaderBean.evaluateRefill(
+            cupBeanId = "bean-1",
+            cupBeanName = "耶加雪菲",
+            cupDoseMg = 18_000L,
+            preferredBatchId = "b-old",
+            batches = batches,
+        )
+        assertEquals(
+            ExtractionHeaderBean.RefillOutcome.Ready("b-old", "bean-1", "耶加雪菲", 18_000L),
+            outcome,
+        )
+    }
+
+    @Test
+    fun evaluateRefillFallsBackToBestActiveBatchWhenPreferredShort() {
+        val batches = listOf(
+            ExtractionHeaderBean.BatchStock("b-old", "bean-1", 6_000L, archived = false),
+            ExtractionHeaderBean.BatchStock("b-arch", "bean-1", 250_000L, archived = true),
+            ExtractionHeaderBean.BatchStock("b-new", "bean-1", 120_000L, archived = false),
+        )
+        val outcome = ExtractionHeaderBean.evaluateRefill(
+            cupBeanId = "bean-1",
+            cupBeanName = "耶加雪菲",
+            cupDoseMg = 18_000L,
+            preferredBatchId = "b-old",
+            batches = batches,
+        )
+        assertEquals(
+            ExtractionHeaderBean.RefillOutcome.Ready("b-new", "bean-1", "耶加雪菲", 18_000L),
+            outcome,
+        )
+    }
+
+    @Test
+    fun evaluateRefillReportsInsufficientWhenSomeStockRemains() {
+        val batches = listOf(
+            ExtractionHeaderBean.BatchStock("b-1", "bean-1", 6_000L, archived = false),
+            ExtractionHeaderBean.BatchStock("b-2", "bean-1", 2_000L, archived = false),
+        )
+        val outcome = ExtractionHeaderBean.evaluateRefill(
+            cupBeanId = "bean-1",
+            cupBeanName = "耶加雪菲",
+            cupDoseMg = 18_000L,
+            preferredBatchId = "b-2",
+            batches = batches,
+        )
+        assertEquals(
+            ExtractionHeaderBean.RefillOutcome.Insufficient("b-1", "bean-1", "耶加雪菲", 6_000L, 18_000L),
+            outcome,
+        )
+    }
+
+    @Test
+    fun evaluateRefillReportsDepletedWhenActiveBatchesAreZero() {
+        val batches = listOf(
+            ExtractionHeaderBean.BatchStock("b-1", "bean-1", 0L, archived = false),
+        )
+        val outcome = ExtractionHeaderBean.evaluateRefill(
+            cupBeanId = "bean-1",
+            cupBeanName = "耶加雪菲",
+            cupDoseMg = 18_000L,
+            preferredBatchId = "b-1",
+            batches = batches,
+        )
+        assertEquals(ExtractionHeaderBean.RefillOutcome.Depleted("bean-1", "耶加雪菲"), outcome)
+    }
+
+    @Test
+    fun evaluateRefillReportsMissingWhenBeanArchivedOrAbsent() {
+        val archivedOnly = listOf(
+            ExtractionHeaderBean.BatchStock("b-1", "bean-1", 100_000L, archived = true),
+        )
+        assertEquals(
+            ExtractionHeaderBean.RefillOutcome.Missing("耶加雪菲"),
+            ExtractionHeaderBean.evaluateRefill("bean-1", "耶加雪菲", 18_000L, "b-1", archivedOnly),
+        )
+        assertEquals(
+            ExtractionHeaderBean.RefillOutcome.Missing("手写豆"),
+            ExtractionHeaderBean.evaluateRefill(null, "手写豆", 18_000L, null, archivedOnly),
+        )
+        assertNull(ExtractionHeaderBean.evaluateRefill("bean-1", "耶加雪菲", null, "b-1", archivedOnly))
+    }
 }

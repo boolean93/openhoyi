@@ -105,7 +105,9 @@ class ExtractionActivity : ThemedActivity() {
     private lateinit var compactIdentity: TextView
     private lateinit var compactBean: TextView
     private lateinit var compactBeanRipple: android.graphics.drawable.Drawable
-    private var compactBeanClickable: Boolean? = null
+    private lateinit var beanQuickAction: ExtractionBeanQuickActionView
+    private lateinit var compactBeanBinder: ExtractionHeaderBeanBinder
+    private var appliedStartSurface: Pair<Boolean, Boolean>? = null
     private lateinit var identityRow: ExtractionIdentityRow
     private lateinit var pendingRecipeLabel: PendingRecipeLabel
     private lateinit var headerWords: LinearLayout
@@ -384,9 +386,40 @@ class ExtractionActivity : ThemedActivity() {
         actionDock.addView(scaleReadout, LinearLayout.LayoutParams(-1, -2))
         pendingRecipeLabel = PendingRecipeLabel(style)
         actionDock.addView(pendingRecipeLabel, LinearLayout.LayoutParams(-1, -2))
-        start = HoyiUi.button(this, actionDock, getString(R.string.extraction_start), primary = true) { startSelectedCurve() }
+        beanQuickAction = ExtractionBeanQuickActionView(
+            context = this,
+            style = style,
+            visual = visual,
+            minHeightPx = dp(56),
+            cornerRadiusDp = if (style.studio) 14 else 12,
+            compact = true,
+        )
+        compactBeanBinder = ExtractionHeaderBeanBinder(
+            activity = this,
+            beanView = compactBean,
+            plainRipple = compactBeanRipple,
+            quickActionView = beanQuickAction,
+            style = style,
+            visual = visual,
+            isLocked = {
+                service?.let {
+                    ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight)
+                } == true
+            },
+            onRefresh = { if (!isFinishing && !isDestroyed) render() },
+        )
+        val primaryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        primaryRow.addView(beanQuickAction, LinearLayout.LayoutParams(-2, -1))
+        val primarySlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        primaryRow.addView(primarySlot, LinearLayout.LayoutParams(0, -2, 1f))
+        actionDock.addView(primaryRow, LinearLayout.LayoutParams(-1, -2))
+        start = HoyiUi.button(this, primarySlot, getString(R.string.extraction_start), primary = true) { startSelectedCurve() }
         (start.layoutParams as LinearLayout.LayoutParams).setMargins(0, 0, 0, 0)
-        stop = HoyiUi.button(this, actionDock, getString(R.string.extraction_stop), danger = true) {
+        stop = HoyiUi.button(this, primarySlot, getString(R.string.extraction_stop), danger = true) {
             service?.stopShot(); render()
         }.apply {
             setTextColor(getColor(android.R.color.white))
@@ -424,6 +457,7 @@ class ExtractionActivity : ThemedActivity() {
         toolsDialog?.dismiss(); toolsDialog = null; toolsPanel = null
         unbindAutomaticReview?.invoke(); unbindAutomaticReview = null; automaticReviewId = null
         if (::automaticReview.isInitialized) automaticReview.clearMenu()
+        if (::compactBeanBinder.isInitialized) compactBeanBinder.release()
         release(); super.onStop()
     }
     private fun showTools() {
@@ -653,23 +687,23 @@ class ExtractionActivity : ThemedActivity() {
         val claimedCupDose = if (observedCup) currentPreparation?.takeIf {
             it.shotId != null && it.shotId == owner?.chartTraceIdentity
         } else null
-        val preparedDose = if (!observedCup) currentPreparation?.takeIf { it.shotId == null } else null
+        val preparedDose = if (!active) currentPreparation?.takeIf { it.shotId == null } else null
         val confirmedPreparedDose = preparedDose?.takeIf { it.confirmed }
+        val cupBeanId = cupNotes?.beanId?.takeIf { it.isNotBlank() } ?: claimedCupDose?.beanId
         val cupBeanName = cupNotes?.let { n ->
             n.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(n.beanId, it) }
         } ?: claimedCupDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         val cupDoseMg = cupNotes?.doseMg ?: claimedCupDose?.amountMg
-        val preparedBeanName = preparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
-        val headerBean = ExtractionHeaderBean.resolve(
-            observedCup = observedCup,
-            cupBeanName = cupBeanName,
-            cupDoseMg = cupDoseMg,
-            preparedBeanName = preparedBeanName,
-            preparedDoseMg = preparedDose?.amountMg,
-            preparedConfirmed = preparedDose?.confirmed == true,
-        )
-        val shownBeanName = cupBeanName ?: confirmedPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
-        val shownDoseMg = cupDoseMg ?: confirmedPreparedDose?.amountMg
+        val shownBeanName = if (!active && confirmedPreparedDose != null) {
+            app.beanDisplayNameFor(confirmedPreparedDose.beanId, confirmedPreparedDose.beanName)
+        } else {
+            cupBeanName ?: confirmedPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        }
+        val shownDoseMg = if (!active && confirmedPreparedDose != null) {
+            confirmedPreparedDose.amountMg
+        } else {
+            cupDoseMg ?: confirmedPreparedDose?.amountMg
+        }
         recipeSummary.present(linkedMapOf(
             R.string.task_recipe_temperature to recipe?.temperatureC?.let { "$it °C" },
             R.string.task_recipe_target to recipe?.let {
@@ -728,46 +762,17 @@ class ExtractionActivity : ThemedActivity() {
             ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight)
         } == true
         val canOpenBeanPrep = !active && !navigationLocked
-        if (headerBean != null) {
-            compactBean.show(headerBean.label)
-            compactBean.setTextColor(if (headerBean.unconfirmed) visual.warningInk else style.muted)
-            compactBean.contentDescription = if (canOpenBeanPrep) {
-                "${getString(R.string.journal_bean)} ${headerBean.summary} · ${getString(R.string.dose_title)}"
-            } else {
-                "${getString(R.string.journal_bean)} ${headerBean.summary}"
-            }
-            if (compactBeanClickable != canOpenBeanPrep) {
-                compactBeanClickable = canOpenBeanPrep
-                if (canOpenBeanPrep) {
-                    compactBean.minWidth = dp(48)
-                    compactBean.minimumWidth = dp(48)
-                    compactBean.minHeight = dp(48)
-                    compactBean.minimumHeight = dp(48)
-                    compactBean.background = compactBeanRipple
-                    compactBean.isFocusable = true
-                    compactBean.setOnClickListener {
-                        val locked = service?.let {
-                            ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight)
-                        } == true
-                        if (!locked) startActivity(Intent(this, BeanPreparationActivity::class.java))
-                    }
-                } else {
-                    compactBean.minWidth = 0
-                    compactBean.minimumWidth = 0
-                    compactBean.minHeight = 0
-                    compactBean.minimumHeight = 0
-                    compactBean.background = null
-                    compactBean.setOnClickListener(null)
-                    compactBean.isClickable = false
-                    compactBean.isFocusable = false
-                }
-            }
-            compactBean.visibility = View.VISIBLE
-        } else {
-            compactBean.show("")
-            compactBean.contentDescription = ""
-            compactBean.visibility = View.GONE
-        }
+        compactBeanBinder.bind(
+            app = app,
+            active = active,
+            observedCup = observedCup,
+            canOpenBeanPrep = canOpenBeanPrep,
+            nextPreparedDose = preparedDose,
+            cupBeanId = cupBeanId,
+            cupBeanName = cupBeanName,
+            cupDoseMg = cupDoseMg,
+            preferredBatchId = claimedCupDose?.batchId,
+        )
         compactClock.show((if (inlineGuidance) "" else shownShotLabel + " · ") + elapsedText +
             if (BuildConfig.MOCK_MODE) " · Mock" else "")
         compactClock.contentDescription = compactClock.text.toString() +
@@ -921,8 +926,27 @@ class ExtractionActivity : ThemedActivity() {
         // Grey means protected, not unresponsive: tapping only explains the current reason.
         start.isEnabled = true
         val startProtected = blocked != null || studioBlocked != null || settingBusy || sleepBusy
-        start.backgroundTintList = android.content.res.ColorStateList.valueOf(
-            if (startProtected) style.disabled else visual.liveStart)
+        val splitAttached = beanQuickAction.visibility == View.VISIBLE
+        if (appliedStartSurface != (startProtected to splitAttached)) {
+            appliedStartSurface = startProtected to splitAttached
+            val r = dp(if (style.studio) 14 else 12).toFloat()
+            val surface = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (startProtected) style.disabled else visual.liveStart)
+                if (splitAttached) cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+                else cornerRadius = r
+            }
+            val mask = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.WHITE)
+                if (splitAttached) cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+                else cornerRadius = r
+            }
+            start.backgroundTintList = null
+            start.background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(if (startProtected) style.selected else 0x33FFFFFF),
+                surface,
+                mask,
+            )
+        }
         start.setTextColor(if (startProtected) style.onDisabled else if (style.studio) style.onPrimary else android.graphics.Color.WHITE)
         val showPreheatStatus = AutoPreheatPresentation.showStudioStatus(snapshot.settings?.flags,
             owner?.autoPreheatInitialTemperature != null && preparation != BrewPreparation.State.IDLE,

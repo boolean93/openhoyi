@@ -81,4 +81,13 @@
     <string name="completion_card_bean_undo">退回待萃</string>
     <string name="completion_card_bean_undone">已退回待萃，下杯可继续使用</string>
     <string name="completion_card_bean_undo_failed">退回失败，请在冲煮笔记修改</string>
+
+    <!-- Extraction split-start one-tap refill & explicit out-of-stock / missing cues -->
+    <string name="extraction_bean_quick_refill">同豆 %1$sg</string>
+    <string name="extraction_bean_quick_refill_desc">以 %1$s 再投 %2$s g，长按换豆或改粉重</string>
+    <string name="extraction_bean_quick_ready">%1$sg</string>
+    <string name="extraction_bean_quick_ready_desc">已备 %1$s %2$s g，点击换豆或改粉重</string>
+    <string name="extraction_bean_quick_insufficient">余 %1$sg 换豆</string>
+    <string name="extraction_bean_quick_depleted">用完 换豆</string>
+    <string name="extraction_bean_quick_missing">无此豆 换豆</string>
 </resources>
