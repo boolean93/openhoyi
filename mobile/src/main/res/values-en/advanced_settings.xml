@@ -6,7 +6,12 @@
     <string name="app_settings_dark">Dark theme</string>
     <string name="app_settings_theme_failed">Could not save the theme. The previous selection has been restored.</string>
     <string name="app_settings_export">Export diagnostic logs</string>
-    <string name="app_settings_export_hint">Export happens only after you choose a file location; logs are not sent automatically</string>
+    <string name="app_settings_export_hint">Generated only when you choose Export or Share; logs are not sent automatically</string>
+    <string name="export_trace_share_preparing">Preparing log archive…</string>
+    <string name="export_trace_share_opened">System share sheet opened</string>
+    <string name="export_trace_share_chooser_title">Share diagnostic logs</string>
+    <string name="export_trace_share_unavailable">No app available to share files</string>
+    <string name="export_trace_share_failed">Share failed: %1$s</string>
     <string name="app_settings_machine">Machine settings</string>
     <string name="settings_appearance_language">Appearance and language</string>
     <string name="settings_diagnostics_devices">Diagnostics and devices</string>

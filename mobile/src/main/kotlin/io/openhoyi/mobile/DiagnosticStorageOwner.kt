@@ -8,6 +8,7 @@ internal class DiagnosticStorageOwner(app: MobileApplication) {
     private val handler = Handler(Looper.getMainLooper())
     val controller = DiagnosticStorageController { clear, done ->
         val callback: (io.openhoyi.trace.TraceStore.StorageInfo?, Throwable?) -> Unit = { info, failure ->
+            if (clear && failure == null) DiagnosticLogShare.clearCache(app)
             handler.post {
                 done(if (failure != null) Result.failure(failure)
                     else if (info != null) Result.success(info.bytes)
