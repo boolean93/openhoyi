@@ -137,4 +137,12 @@ class BeanCurveHistoryLoopTest {
         assertFalse(reloaded.isOpenedOnCleared("batch-1"))
         assertEquals(date, reloaded.openedOnOf("batch-1"))
     }
+
+    @Test
+    fun historyRowTasteSummaryTrimsAndHandlesBlankNotes() {
+        assertNull(historyRowTasteSummary(null))
+        assertNull(historyRowTasteSummary(BrewJournal.Notes(taste = "")))
+        assertNull(historyRowTasteSummary(BrewJournal.Notes(taste = "   \n\t ")))
+        assertEquals("甜感高、花香", historyRowTasteSummary(BrewJournal.Notes(taste = "  甜感高、花香  ")))
+    }
 }
