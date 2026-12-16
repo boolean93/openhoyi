@@ -10,6 +10,7 @@ import android.widget.Toast
 import io.openhoyi.trace.TraceStore
 import io.openhoyi.trace.TraceAppInfo
 import java.io.File
+import java.io.FileOutputStream
 
 /** Process-owned writer, independent of Activity and service restarts. */
 class MobileApplication : Application() {
@@ -457,6 +458,43 @@ class MobileApplication : Application() {
             val displayMessage=getString(R.string.export_trace_not_started, error.javaClass.simpleName)
             if(onResult==null)Toast.makeText(this, displayMessage, Toast.LENGTH_LONG).show()
             else Handler(Looper.getMainLooper()).post {onResult(displayMessage,true)}
+        }
+    }
+    internal fun exportForShare(
+        fileName: String = DiagnosticLogShare.fileName(),
+        onResult: (Result<DiagnosticLogShare.Prepared>) -> Unit,
+    ) {
+        logs.record("ui.export_share")
+        val dir = DiagnosticLogShare.directory(this)
+        val tmpFile = File(dir, "$fileName.tmp")
+        val finalFile = File(dir, fileName)
+        try {
+            logs.export({
+                check(dir.mkdirs() || dir.isDirectory) { "Cannot create diagnostic share directory" }
+                FileOutputStream(tmpFile)
+            }) { error ->
+                val result = if (error != null) {
+                    runCatching { tmpFile.delete() }
+                    Result.failure(error)
+                } else {
+                    runCatching {
+                        val archived = DiagnosticLogShare.finalizeTarget(tmpFile, finalFile)
+                        DiagnosticLogShare.Prepared(
+                            file = archived,
+                            uri = DiagnosticLogShare.uriFor(this, archived),
+                            fileName = archived.name,
+                        )
+                    }.onFailure { runCatching { tmpFile.delete() } }
+                }
+                val message = result.fold(
+                    onSuccess = { "操作记录已准备分享" },
+                    onFailure = { "分享打包失败：${it.javaClass.simpleName}" },
+                )
+                logs.record("export.share_prepared", mapOf("message" to message))
+                Handler(Looper.getMainLooper()).post { onResult(result) }
+            }
+        } catch (error: RuntimeException) {
+            Handler(Looper.getMainLooper()).post { onResult(Result.failure(error)) }
         }
     }
     fun exportHistory(uri: Uri) {
