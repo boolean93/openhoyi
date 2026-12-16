@@ -590,6 +590,9 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             productStyle.action(if (portrait) metadata else actionRegion, getString(R.string.beans_batch_title), "product/inventory/batch-details", outline = true, top = 0) {
                 startActivity(Intent(host, BeanBatchActivity::class.java).putExtra(BeanBatchActivity.BATCH_ID, item.batch.id))
             }.also { HomeVisualIcon.buttonIcon(it, "chevron") }
+            productStyle.action(if (portrait) metadata else actionRegion, getString(R.string.label_print_bean_entry), "product/inventory/print-label", outline = true, top = 0) {
+                startActivity(LabelPrintActivity.intentForBean(host, item.batch.id))
+            }.also { HomeVisualIcon.buttonIcon(it, "print") }
             productStyle.action(if (portrait) metadata else actionRegion, getString(R.string.beans_batch_ledger), "product/inventory/batch-ledger", top = 0) {
                 startActivity(Intent(host, BeanLedgerActivity::class.java).putExtra(BeanBatchActivity.BATCH_ID, item.batch.id))
             }.also { HomeVisualIcon.buttonIcon(it, "history") }

@@ -44,6 +44,7 @@ class AppSettingsFragment : Fragment() {
     private var pendingSection: String? = null
     private var machineState: Bundle? = null
     private var deviceControls: SettingsDeviceControls? = null
+    private var unobserveLabelPrinter: (() -> Unit)? = null
     private var diagnosticState: TextView? = null
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result.isNotEmpty() && result.values.all { it }) {
@@ -150,6 +151,7 @@ class AppSettingsFragment : Fragment() {
             "machine" to root.section("machine", getString(R.string.settings_section_machine)),
             "schedule" to root.section("schedule", getString(R.string.settings_section_schedule)),
             "scale" to root.section("scale", getString(R.string.scale_title)),
+            "printer" to root.section("printer", getString(R.string.label_printer_settings_section)),
             "shortcuts" to root.section("shortcuts", getString(R.string.shortcut_start_settings_title)),
             "recipe-dock" to root.section("recipe-dock", getString(R.string.settings_category_extraction_dock)),
             "chart" to root.section("chart", getString(R.string.fixed_chart_section)),
@@ -173,6 +175,10 @@ class AppSettingsFragment : Fragment() {
         }
         deviceControls = connectionControls
         val scale = connectionControls.create(sections.getValue("devices"), scanSection, sections.getValue("scale"))
+        unobserveLabelPrinter?.invoke()
+        unobserveLabelPrinter = LabelPrinterSettingsCard.attach(activity, sections.getValue("printer"), style) {
+            permissions.launch(it)
+        }
         visual.divider(scale)
         scale.getChildAt(scale.childCount - 1).tag = "settings/devices/scale-separator"
         machineState = state?.getBundle("machineControls") ?: machineState
@@ -437,6 +443,7 @@ class AppSettingsFragment : Fragment() {
         documentState=Bundle().also { document?.save(it) }
         shortcutToggle = null; shortcutError = null; shortcutRetry = null
         document=null; deviceControls?.close(); deviceControls=null
+        unobserveLabelPrinter?.invoke(); unobserveLabelPrinter = null
         machineControls = null
         feedbackCard = null; languageCard = null; fontSizeCard = null; appearanceCard = null; navigationVisibilityCard = null; exportStatus = null
         updateCard?.close(); updateCard = null

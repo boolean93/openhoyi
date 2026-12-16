@@ -6,7 +6,7 @@ import org.junit.Test
 class SettingsCategoryTest {
     @Test fun everySectionHasOneCategoryWithoutAliases() {
         val expected = mapOf(
-            "devices" to SettingsCategory.DEVICE, "scale" to SettingsCategory.DEVICE,
+            "devices" to SettingsCategory.DEVICE, "scale" to SettingsCategory.DEVICE, "printer" to SettingsCategory.DEVICE,
             "machine" to SettingsCategory.MACHINE, "schedule" to SettingsCategory.MACHINE,
             "shortcuts" to SettingsCategory.BREWING, "recipe-dock" to SettingsCategory.BREWING,
             "chart" to SettingsCategory.BREWING, "stage-overlay" to SettingsCategory.BREWING,

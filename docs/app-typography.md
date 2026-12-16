@@ -34,6 +34,7 @@
 | 标准 `Toast.makeText`，尤其 Android 11+ 系统渲染 | 原生 Toast 改造此前暂缓；保留消息、时长和异步导入／导出的反馈可达性，不吞掉或强制迁移 | 关键反馈流程检查；数量不是永久 allowlist |
 | 应用自绘 `PreheatToast` | **不是豁免**，仍需使用应用 Context 与 SP | 字号／预热显示验证，不触发真实设备操作 |
 | `app` 实验模块、Mock 视觉采样和 updateFixture 专用界面 | 本规范的产品自动扫描聚焦 `mobile/src/main`，不是全仓库／最终 merged manifest 证明 | 增加产品入口时纳入主扫描；变体测试入口单独审查 |
+| 固定 203 DPI 物理热敏打印画布（`ShotReceiptRenderer`、`LabelRenderer`、`LabelTemplates`） | 输出目标是固定毫米物理纸面（`1 mm = 8 dots`），文字与曲线必须按物理点像素绘制，不能乘应用字号或屏幕密度；仅限离屏打印渲染，不影响任何 App 界面控件 | `AppFontSizeCoverageTest` 源码检查 + 真机/Mock 1-bit 预览清晰度核验 |
 
 新增例外需记录具体位置、理由、影响与验证方式。优先修复实现，不能为绿灯加整目录、整文件豁免。
 

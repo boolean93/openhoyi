@@ -386,6 +386,12 @@ class BeanBatchActivity : ThemedActivity() {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
             HomeVisualIcon.buttonIcon(this, "edit")
         }
+        style.action(actions, getString(R.string.label_print_bean_entry), "product/batch/print-label", outline = true, top = 0) {
+            startActivity(LabelPrintActivity.intentForBean(this, item.batch.id))
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
+            HomeVisualIcon.buttonIcon(this, "print")
+        }
         style.action(actions, getString(R.string.beans_adjust), "product/batch/adjust", primary = true, top = 0) {
             draftTarget = null; draftReason = ""; adjustment(inventory, item.batch.id)
         }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2); HomeVisualIcon.buttonIcon(this, "edit") }
