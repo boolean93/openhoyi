@@ -103,6 +103,10 @@ class ExtractionActivity : ThemedActivity() {
     private lateinit var compactClock: TextView
     private lateinit var compactGuidance: TextView
     private lateinit var compactIdentity: TextView
+    private lateinit var compactBean: TextView
+    private lateinit var compactBeanRipple: android.graphics.drawable.Drawable
+    private var compactBeanClickable: Boolean? = null
+    private lateinit var identityRow: ExtractionIdentityRow
     private lateinit var pendingRecipeLabel: PendingRecipeLabel
     private lateinit var headerWords: LinearLayout
     private lateinit var pageHeader: LinearLayout
@@ -155,6 +159,25 @@ class ExtractionActivity : ThemedActivity() {
         compactIdentity = style.text("", TaskProductVisualStyle.Type(14, 500, 20), "product/extraction/identity").apply {
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
+        compactBeanRipple = android.graphics.drawable.InsetDrawable(
+            android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(style.selected),
+                null,
+                android.graphics.drawable.GradientDrawable().apply {
+                    setColor(android.graphics.Color.WHITE)
+                    cornerRadius = dp(8).toFloat()
+                },
+            ),
+            0, dp(6), 0, dp(6),
+        )
+        compactBean = style.text("", TaskProductVisualStyle.Type(12, 400, 18), "product/extraction/bean", secondary = true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(4), 0)
+            visibility = View.GONE
+        }
+        identityRow = ExtractionIdentityRow(this, compactIdentity, compactBean, dp(6))
         compactClock = style.text("", TaskProductVisualStyle.auxiliary, "product/extraction/clock")
         compactGuidance = style.text("", TaskProductVisualStyle.auxiliary, "product/extraction/inline-guidance", true)
         headerWords = object : LinearLayout(this) {
@@ -165,7 +188,7 @@ class ExtractionActivity : ThemedActivity() {
                 val available = View.MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
                 val stacked = available < dp(112) + compactClock.measuredWidth + compactGuidance.measuredWidth + dp(16)
                 orientation = if (stacked) VERTICAL else HORIZONTAL
-                listOf(compactIdentity, compactClock, compactGuidance).forEachIndexed { index, child ->
+                listOf<View>(identityRow, compactClock, compactGuidance).forEachIndexed { index, child ->
                     val width = if (stacked) -1 else if (index == 0) 0 else -2
                     val weight = if (!stacked && index == 0) 1f else 0f
                     val gap = if (!stacked && index > 0) dp(8) else 0
@@ -176,7 +199,7 @@ class ExtractionActivity : ThemedActivity() {
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }
-        listOf(compactIdentity, compactClock, compactGuidance).forEach { headerWords.addView(it) }
+        listOf<View>(identityRow, compactClock, compactGuidance).forEach { headerWords.addView(it) }
         pageHeader.addView(headerWords, 0, LinearLayout.LayoutParams(0, -2, 1f))
         pageHeader.minimumHeight = dp(48)
         pageHeader.tag = "product/extraction/header"
@@ -583,16 +606,38 @@ class ExtractionActivity : ThemedActivity() {
         val elapsedText = elapsed?.let { String.format(Locale.ROOT, "%02d:%02d", it / 60, it % 60) } ?: "—"
         curveSummary.show(getString(R.string.extraction_curve_summary, displayCurveName,
             if (observedCup) "" else slotLabel))
+        val app = application as MobileApplication
         val cupNotes = if (observedCup) owner?.chartTraceIdentity?.let {
-            (application as MobileApplication).journalResult.getOrNull()?.find(it)?.notes
+            app.journalResult.getOrNull()?.find(it)?.notes
         } else null
+        val currentPreparation = app.beanPreparationResult.getOrNull()?.current()
+        val claimedCupDose = if (observedCup) currentPreparation?.takeIf {
+            it.shotId != null && it.shotId == owner?.chartTraceIdentity
+        } else null
+        val preparedDose = if (!observedCup) currentPreparation?.takeIf { it.shotId == null } else null
+        val confirmedPreparedDose = preparedDose?.takeIf { it.confirmed }
+        val cupBeanName = cupNotes?.let { n ->
+            n.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(n.beanId, it) }
+        } ?: claimedCupDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        val cupDoseMg = cupNotes?.doseMg ?: claimedCupDose?.amountMg
+        val preparedBeanName = preparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        val headerBean = ExtractionHeaderBean.resolve(
+            observedCup = observedCup,
+            cupBeanName = cupBeanName,
+            cupDoseMg = cupDoseMg,
+            preparedBeanName = preparedBeanName,
+            preparedDoseMg = preparedDose?.amountMg,
+            preparedConfirmed = preparedDose?.confirmed == true,
+        )
+        val shownBeanName = cupBeanName ?: confirmedPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        val shownDoseMg = cupDoseMg ?: confirmedPreparedDose?.amountMg
         recipeSummary.present(linkedMapOf(
             R.string.task_recipe_temperature to recipe?.temperatureC?.let { "$it °C" },
             R.string.task_recipe_target to recipe?.let {
                 if (it.targetHundredthsGram > 0) "${number(it.targetHundredthsGram)} g" else getString(R.string.extraction_no_weight_target)
             },
-            R.string.journal_bean to cupNotes?.beanName?.takeIf { it.isNotBlank() },
-            R.string.task_recipe_dose to cupNotes?.doseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
+            R.string.journal_bean to shownBeanName,
+            R.string.task_recipe_dose to shownDoseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
         ))
         deviceSummary.show(getString(R.string.extraction_device_summary, DeviceStatusText.label(this, snapshot.coffeeState), DeviceStatusText.scaleLabel(this, snapshot.scaleState, snapshot.scaleNonGramUnit)))
         val manualOutcome = owner?.manualTerminalOutcome
@@ -640,6 +685,50 @@ class ExtractionActivity : ThemedActivity() {
                 state == ExtractionState.IDLE && readinessBlock == null && studioReadinessBlock == null)
         compactIdentity.show(displayCurveName)
         compactIdentity.contentDescription = displayCurveName
+        val navigationLocked = service?.let {
+            ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight)
+        } == true
+        val canOpenBeanPrep = !active && !navigationLocked
+        if (headerBean != null) {
+            compactBean.show(headerBean.label)
+            compactBean.setTextColor(if (headerBean.unconfirmed) visual.warningInk else style.muted)
+            compactBean.contentDescription = if (canOpenBeanPrep) {
+                "${getString(R.string.journal_bean)} ${headerBean.summary} · ${getString(R.string.dose_title)}"
+            } else {
+                "${getString(R.string.journal_bean)} ${headerBean.summary}"
+            }
+            if (compactBeanClickable != canOpenBeanPrep) {
+                compactBeanClickable = canOpenBeanPrep
+                if (canOpenBeanPrep) {
+                    compactBean.minWidth = dp(48)
+                    compactBean.minimumWidth = dp(48)
+                    compactBean.minHeight = dp(48)
+                    compactBean.minimumHeight = dp(48)
+                    compactBean.background = compactBeanRipple
+                    compactBean.isFocusable = true
+                    compactBean.setOnClickListener {
+                        val locked = service?.let {
+                            ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight)
+                        } == true
+                        if (!locked) startActivity(Intent(this, BeanPreparationActivity::class.java))
+                    }
+                } else {
+                    compactBean.minWidth = 0
+                    compactBean.minimumWidth = 0
+                    compactBean.minHeight = 0
+                    compactBean.minimumHeight = 0
+                    compactBean.background = null
+                    compactBean.setOnClickListener(null)
+                    compactBean.isClickable = false
+                    compactBean.isFocusable = false
+                }
+            }
+            compactBean.visibility = View.VISIBLE
+        } else {
+            compactBean.show("")
+            compactBean.contentDescription = ""
+            compactBean.visibility = View.GONE
+        }
         compactClock.show((if (inlineGuidance) "" else shownShotLabel + " · ") + elapsedText +
             if (BuildConfig.MOCK_MODE) " · Mock" else "")
         compactClock.contentDescription = compactClock.text.toString() +

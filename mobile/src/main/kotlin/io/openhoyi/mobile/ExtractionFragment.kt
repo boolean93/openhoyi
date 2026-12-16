@@ -140,6 +140,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var compactMode: TextView
     private lateinit var compactGuidance: TextView
     private lateinit var compactIdentity: TextView
+    private lateinit var compactBean: TextView
+    private lateinit var compactBeanRipple: android.graphics.drawable.Drawable
+    private var compactBeanClickable: Boolean? = null
+    private lateinit var identityRow: ExtractionIdentityRow
     private lateinit var pendingRecipeLabel: PendingRecipeLabel
     private lateinit var headerWords: LinearLayout
     private lateinit var supportReadings: LinearLayout
@@ -186,9 +190,29 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         val metaType = if (compactLandscape) TaskProductVisualStyle.Type(14, 400, 20) else TaskProductVisualStyle.Type(15, 400, 22)
         val tempType = if (compactLandscape) TaskProductVisualStyle.Type(15, 500, 20) else TaskProductVisualStyle.Type(16, 500, 22)
+        val beanType = if (compactLandscape) TaskProductVisualStyle.Type(12, 400, 18) else TaskProductVisualStyle.Type(13, 400, 20)
         compactIdentity = style.text("", identityType, "product/extraction/identity").apply {
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
+        compactBeanRipple = android.graphics.drawable.InsetDrawable(
+            android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(style.selected),
+                null,
+                android.graphics.drawable.GradientDrawable().apply {
+                    setColor(android.graphics.Color.WHITE)
+                    cornerRadius = dp(8).toFloat()
+                },
+            ),
+            0, dp(6), 0, dp(6),
+        )
+        compactBean = style.text("", beanType, "product/extraction/bean", secondary = true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(4), 0)
+            visibility = View.GONE
+        }
+        identityRow = ExtractionIdentityRow(host, compactIdentity, compactBean, dp(if (compactLandscape) 4 else 6))
         compactClock = style.text("", metaType, "product/extraction/clock").apply {
             if (compactLandscape) { setSingleLine(true); ellipsize = android.text.TextUtils.TruncateAt.END }
         }
@@ -216,7 +240,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val portraitIdentityRow=if(portraitHeader) style.row().apply {gravity=android.view.Gravity.CENTER_VERTICAL} else null
         val portraitMetadataRow = if (portraitHeader) style.row().apply { gravity = android.view.Gravity.CENTER_VERTICAL } else null
         headerWords = if(portraitHeader) style.column().apply {
-            portraitIdentityRow!!.addView(compactIdentity,LinearLayout.LayoutParams(0,-2,1f))
+            portraitIdentityRow!!.addView(identityRow,LinearLayout.LayoutParams(0,-2,1f))
             addView(portraitIdentityRow,LinearLayout.LayoutParams(-1,-2))
             val metadataFields = listOf(compactClock, compactElapsed, compactTemperature, compactMode)
             val metadata = object : android.view.ViewGroup(host) {
@@ -299,22 +323,27 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             addView(portraitMetadataRow,LinearLayout.LayoutParams(-1,-2))
             addView(compactGuidance,LinearLayout.LayoutParams(-1,-2))
         } else object : LinearLayout(host) {
-            init { gravity = android.view.Gravity.CENTER_VERTICAL; isBaselineAligned = false }
+            init {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                setPaddingRelative(0, 0, dp(6), 0)
+            }
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val natural = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                val items = listOf(compactIdentity,compactClock,compactElapsed,compactTemperature,compactMode,compactGuidance)
+                val items = listOf<View>(identityRow,compactClock,compactElapsed,compactTemperature,compactMode,compactGuidance)
                 items.forEach { it.measure(natural,natural) }
                 val available = View.MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
                 val secondaryItems = listOf(compactClock,compactElapsed,compactTemperature,compactMode,compactGuidance)
                 val visibleSecondary = secondaryItems.filter { it.visibility != View.GONE }
-                val secondaryWidth = visibleSecondary.sumOf { it.measuredWidth } + visibleSecondary.size * dp(8)
+                val itemGap = dp(if (compactLandscape) 6 else 8)
+                val secondaryWidth = visibleSecondary.sumOf { it.measuredWidth } + visibleSecondary.size * itemGap
                 val stacked = !compactLandscape && available < dp(112) + secondaryWidth + dp(8)
-                val naturalFits = compactIdentity.measuredWidth + secondaryWidth + dp(8) <= available
+                val naturalFits = identityRow.measuredWidth + secondaryWidth + dp(8) <= available
                 orientation = if (stacked) VERTICAL else HORIZONTAL
                 items.forEachIndexed { index, child ->
                     val width = if (stacked) -1 else if (index == 0 && !naturalFits) 0 else -2
                     val weight = if (!stacked && index == 0 && !naturalFits) 1f else 0f
-                    val gap = if (!stacked && index > 0) dp(if (compactLandscape) 6 else 8) else 0
+                    val gap = if (!stacked && index > 0) itemGap else 0
                     val current = child.layoutParams as LayoutParams
                     if (current.width != width || current.weight != weight || current.marginStart != gap)
                         child.layoutParams = LayoutParams(width, -2, weight).apply { marginStart = gap }
@@ -322,7 +351,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }
-        if(!portraitHeader) listOf(compactIdentity, compactClock, compactElapsed, compactTemperature, compactMode, compactGuidance).forEach { headerWords.addView(it) }
+        if(!portraitHeader) listOf<View>(identityRow, compactClock, compactElapsed, compactTemperature, compactMode, compactGuidance).forEach { headerWords.addView(it) }
         pageHeader.addView(headerWords, 0, LinearLayout.LayoutParams(0, -2, 1f))
         pageHeader.minimumHeight = dp(if (compactLandscape) 44 else if (style.studio) 42 else 56)
         pageHeader.background = if (style.studio) {
@@ -1231,8 +1260,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val cupNotes = if (observedCup) cupOwner?.chartTraceIdentity?.let {
             app.journalResult.getOrNull()?.find(it)?.notes
         } else null
-        val preparedDose = if (!observedCup) app.beanPreparationResult.getOrNull()?.current()
-            ?.takeIf { it.shotId == null } else null
+        val currentPreparation = app.beanPreparationResult.getOrNull()?.current()
+        val claimedCupDose = if (observedCup) currentPreparation?.takeIf {
+            it.shotId != null && it.shotId == cupOwner?.chartTraceIdentity
+        } else null
+        val preparedDose = if (!observedCup) currentPreparation?.takeIf { it.shotId == null } else null
         val confirmedPreparedDose = preparedDose?.takeIf { it.confirmed }
         val unconfirmedPreparedDose = preparedDose?.takeIf { !it.confirmed }
         if (unconfirmedPreparedDose != null) {
@@ -1246,10 +1278,21 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         } else {
             unconfirmedDoseBanner.visibility = View.GONE
         }
-        val shownBeanName = cupNotes?.let { n ->
+        val cupBeanName = cupNotes?.let { n ->
             n.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(n.beanId, it) }
-        } ?: confirmedPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
-        val shownDoseMg = cupNotes?.doseMg ?: confirmedPreparedDose?.amountMg
+        } ?: claimedCupDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        val cupDoseMg = cupNotes?.doseMg ?: claimedCupDose?.amountMg
+        val preparedBeanName = preparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        val headerBean = ExtractionHeaderBean.resolve(
+            observedCup = observedCup,
+            cupBeanName = cupBeanName,
+            cupDoseMg = cupDoseMg,
+            preparedBeanName = preparedBeanName,
+            preparedDoseMg = preparedDose?.amountMg,
+            preparedConfirmed = preparedDose?.confirmed == true,
+        )
+        val shownBeanName = cupBeanName ?: confirmedPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        val shownDoseMg = cupDoseMg ?: confirmedPreparedDose?.amountMg
         val selectedSequence = (if (observedCup) displayCurve else item)?.sequenceDocument
         val seqLive = cupOwner?.activeSequenceStatus(now)
         val tempText = if (selectedSequence != null && selectedSequence.initialTemperatureC != selectedSequence.finalTemperatureC) {
@@ -1379,6 +1422,52 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 cupState == ExtractionState.IDLE && readinessBlock == null && studioReadinessBlock == null)
         compactIdentity.show(displayCurveName)
         compactIdentity.contentDescription = displayCurveName
+        val navigationLocked = service?.let {
+            ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight)
+        } == true
+        val canOpenBeanPrep = !active && !taskHost.observeOnly && !navigationLocked
+        if (headerBean != null) {
+            compactBean.show(headerBean.label)
+            compactBean.setTextColor(if (headerBean.unconfirmed) visual.warningInk else style.muted)
+            compactBean.contentDescription = if (canOpenBeanPrep) {
+                "${getString(R.string.journal_bean)} ${headerBean.summary} · ${getString(R.string.dose_title)}"
+            } else {
+                "${getString(R.string.journal_bean)} ${headerBean.summary}"
+            }
+            if (compactBeanClickable != canOpenBeanPrep) {
+                compactBeanClickable = canOpenBeanPrep
+                if (canOpenBeanPrep) {
+                    compactBean.minWidth = dp(48)
+                    compactBean.minimumWidth = dp(48)
+                    compactBean.minHeight = dp(48)
+                    compactBean.minimumHeight = dp(48)
+                    compactBean.background = compactBeanRipple
+                    compactBean.isFocusable = true
+                    compactBean.setOnClickListener {
+                        val locked = service?.let {
+                            ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight)
+                        } == true
+                        if (!taskHost.observeOnly && !locked) {
+                            startActivity(Intent(host, BeanPreparationActivity::class.java))
+                        }
+                    }
+                } else {
+                    compactBean.minWidth = 0
+                    compactBean.minimumWidth = 0
+                    compactBean.minHeight = 0
+                    compactBean.minimumHeight = 0
+                    compactBean.background = null
+                    compactBean.setOnClickListener(null)
+                    compactBean.isClickable = false
+                    compactBean.isFocusable = false
+                }
+            }
+            compactBean.visibility = View.VISIBLE
+        } else {
+            compactBean.show("")
+            compactBean.contentDescription = ""
+            compactBean.visibility = View.GONE
+        }
         compactClock.show(shownShotLabel)
         compactClock.setTextColor(when {
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN || displayState == ExtractionState.OUTCOME_UNKNOWN ->
@@ -1475,8 +1564,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val points = ExtractionReference.align(rawPoints).points
         val plottedItem = if (hasCupTrace) displayCurve else item
         val beanSummary = listOfNotNull(
-            cupNotes?.beanName?.takeIf { it.isNotBlank() },
-            cupNotes?.doseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
+            shownBeanName?.takeIf { it.isNotBlank() },
+            shownDoseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
         ).joinToString(" · ").takeIf { it.isNotBlank() }
         val targetForOverlay = if (observedCup) cupOwner?.activeShotTargetHundredthsGram
             else profile?.targetHundredthsGram
