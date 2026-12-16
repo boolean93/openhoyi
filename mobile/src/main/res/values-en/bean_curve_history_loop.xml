@@ -74,4 +74,11 @@
     <string name="history_delete_confirm_action">Delete</string>
     <string name="history_delete_blocked">Active or pending-association shots cannot be deleted</string>
     <string name="history_delete_done">Shot deleted</string>
+
+    <!-- Completion dialog bean summary, passive undo, and quick brew notes -->
+    <string name="completion_card_taste_note">Brew notes</string>
+    <string name="completion_card_bean_passive_tag">Linked by lever</string>
+    <string name="completion_card_bean_undo">Return to pending</string>
+    <string name="completion_card_bean_undone">Returned to pending for the next shot</string>
+    <string name="completion_card_bean_undo_failed">Could not return; edit in Brew notes</string>
 </resources>

@@ -139,6 +139,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private var feedbackAppShot = true
     internal var brewFeedbackResult: BrewFeedbackResult? = null
         private set
+    private var brewFeedbackHistoryId: String? = null
+    internal fun brewFeedbackHistoryIdFor(result: BrewFeedbackResult): String? =
+        brewFeedbackHistoryId?.takeIf { brewFeedbackResult?.shotId == result.shotId }
     private val passiveShot = PassiveShotDetector()
     private val passiveScaleTare = PassiveScaleTareController()
     private val rightLeverAuto = RightLeverAutoController()
@@ -1404,18 +1407,23 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         io.openhoyi.session.StopReason.MANUAL -> "手动停止"
                         else -> "机器待机回报"
                     }
-                    passiveHistoryId?.let {
+                    // A timer initially stuck at zero can start reporting before idle.
+                    // Evaluate rinse status before transitioning history so a passive bean claim is released first.
+                    val shortRinse = leverStopReason == null && isShortManualRinse(passiveCurveId, ended = true,
+                        seconds = timing?.seconds, interrupted = timing?.interrupted)
+                    val endedPassiveId = passiveHistoryId
+                    if (shortRinse && endedPassiveId != null) {
+                        releasePassiveBeanClaim(endedPassiveId)
+                    }
+                    endedPassiveId?.let {
                         val weight = ScaleBusinessReading.terminalWeight(snapshot.scaleObservation, snapshot.scaleState, observedAt)
                         runCatching { history?.transition(ExtractionState.ENDED_OBSERVED,
                             terminalReason, weight, timing = timing) }
                             .onFailure { event(ResourceMessage(R.string.service_event_manual_history_failed), "shot.history_error") }
                     }
                     resetRightLeverAutoState(clearSnapshot = false)
-                    // A timer initially stuck at zero can start reporting before idle.
-                    // Use the same final evidence for history and for the completion prompt.
-                    val shortRinse = leverStopReason == null && isShortManualRinse(passiveCurveId, ended = true,
-                        seconds = timing?.seconds, interrupted = timing?.interrupted)
                     if (passiveCommitted && !shortRinse) {
+                        associateStartedShot()
                         passiveCommitted = false
                         markManualTerminal(ManualShotPresentationGate.Outcome.ENDED)
                         manualPresentation.ended(terminalManualPoints())
@@ -1459,12 +1467,40 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (historyId != null) {
             passiveHistoryId = historyId
             series.rebind(historyId)
+            claimPassiveBeanDose(historyId)
             val isRightLever = passiveSlot == ShotHistory.RIGHT_LEVER_SLOT
             val runningReason = if (isRightLever) "右拨杆自动萃取" else "机器手动萃取"
             runCatching { history?.transition(ExtractionState.RUNNING, runningReason, null) }
                 .onFailure { event(ResourceMessage(R.string.service_event_manual_history_failed), "shot.history_error") }
             event(ResourceMessage(if (isRightLever) R.string.lever_auto_started_event else R.string.service_event_manual_started),
                 if (isRightLever) "shot.right_lever_started" else "shot.passive_started")
+        }
+    }
+
+    private fun claimPassiveBeanDose(shotId: String) {
+        runCatching {
+            val fixture = fixtureShotEffects
+            val app = if (fixture == null) application as? MobileApplication else null
+            val preparation = fixture?.beans ?: app?.beanPreparationResult?.getOrNull() ?: return@runCatching
+            val inventory = fixture?.inventory ?: app?.beanInventoryResult?.getOrNull() ?: return@runCatching
+            val pending = preparation.current() ?: return@runCatching
+            if (!pending.confirmed || pending.shotId != null) return@runCatching
+            preparation.verifyConfirmed(inventory)
+            val claimed = preparation.claimPassive(shotId)
+            if (claimed != null && fixture == null) {
+                logs.record("bean.passive_shot_claimed", mapOf("shotId" to shotId, "beanId" to claimed.beanId))
+            }
+        }
+    }
+
+    private fun releasePassiveBeanClaim(shotId: String) {
+        runCatching {
+            val fixture = fixtureShotEffects
+            val app = if (fixture == null) application as? MobileApplication else null
+            val preparation = fixture?.beans ?: app?.beanPreparationResult?.getOrNull() ?: return@runCatching
+            if (preparation.releasePassiveClaim(shotId) && fixture == null) {
+                logs.record("bean.passive_shot_released", mapOf("shotId" to shotId))
+            }
         }
     }
 
@@ -1627,6 +1663,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
      * Keep the last elapsed time on an observed end, not after a connection or service loss.
      */
     private fun discardPassiveSeries(requireDeviceMatch: Boolean, observedEnd: Boolean) {
+        passiveHistoryId?.let(::releasePassiveBeanClaim)
         passiveCommitted = false
         if (observedEnd) {
             markManualTerminal(ManualShotPresentationGate.Outcome.DISCARDED)
@@ -4798,12 +4835,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             feedbackShotId?.let { brewFeedback.observeEndCupCount(it, frame.cupCount, receivedAtMs, now) }
     }
 
-    private fun finishBrewFeedback(observedEnd: Boolean) {
+    private fun finishBrewFeedback(observedEnd: Boolean, historyId: String? = null) {
         val id = feedbackShotId
         feedbackShotId = null
         if (!observedEnd) {
             if (fixtureShotEffects == null) (application as? MobileApplication)?.completionShotReview?.invalidate()
             brewFeedbackResult = null
+            brewFeedbackHistoryId = null
             feedbackDelivery.clear()
         }
         if (id != null) {
@@ -4812,6 +4850,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             brewFeedbackResult = runCatching {
                 brewFeedback.finish(id, eligible, extractionScaleReadout.completionWeight(id))
             }.getOrNull()
+            brewFeedbackHistoryId = if (brewFeedbackResult != null) historyId else null
             runCatching { feedbackDelivery.publish(brewFeedbackResult,
                 fixtureShotEffects == null && (application as MobileApplication).feedbackPreferences.enabled) }
                 .onFailure { feedbackDelivery.clear() }
@@ -4819,15 +4858,19 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     internal fun claimBrewFeedback(): BrewFeedbackResult? = feedbackDelivery.claim(
         (application as MobileApplication).feedbackPreferences.enabled)
-    internal fun discardBrewFeedback() = feedbackDelivery.clear()
+    internal fun discardBrewFeedback() {
+        brewFeedbackHistoryId = null
+        feedbackDelivery.clear()
+    }
     private fun currentTimingEvidence() = series.timingEvidence(appElapsedOutcomeWasUnknown)
 
     private fun finishSeries(observedEnd: Boolean, countsAsCup: Boolean = true, passiveConfirmed: Boolean = false) {
         val completedCup = observedEnd && countsAsCup
         if (completedCup) observeScaleReadoutProof()
         extractionScaleReadout.finish(observedEnd)
-        finishBrewFeedback(completedCup)
-        val finished = series.finish(observedEnd, appOutcomeWasUnknown = appElapsedOutcomeWasUnknown) ?: return
+        val finished = series.finish(observedEnd, appOutcomeWasUnknown = appElapsedOutcomeWasUnknown)
+        finishBrewFeedback(completedCup, historyId = if (completedCup) finished?.first else null)
+        if (finished == null) return
         fixtureShotEffects?.let { if(completedCup)it.recordSamples(finished.first,finished.second.size);return }
         val app = application as MobileApplication
         val historyEntries = history?.entries

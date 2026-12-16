@@ -94,6 +94,9 @@ internal class BrewJournal(private val storage: Storage,
     fun find(id: String): Entry? = records[id]?.takeUnless(::hideRinse)
 
     @Synchronized
+    internal fun isHiddenRinse(id: String): Boolean = records[id]?.let(::hideRinse) == true
+
+    @Synchronized
     fun entries(): List<Entry> = records.values.filterNot(::hideRinse)
         .sortedWith(compareByDescending<Entry> { it.observation.startedAtMs }.thenBy { it.observation.id })
 
