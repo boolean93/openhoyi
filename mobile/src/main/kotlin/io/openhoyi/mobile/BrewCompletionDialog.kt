@@ -45,7 +45,7 @@ internal class BrewCompletionDialog(
     }
     private var tasteNoteButton: Button? = null
     private val body = style.column("completion-card/body").apply {
-        setPadding(style.dp(24), style.dp(4), style.dp(24), style.dp(5))
+        setPadding(style.dp(24), style.dp(4), style.dp(24), if (onTasteNote != null) 0 else style.dp(5))
         val weight = style.column("completion-card/weight-group").apply {
             val raw = completionWeight?.source == ExtractionScaleReadout.Source.RAW_SCALE
             val label = activity.getString(if (raw) R.string.history_end_scale else R.string.completion_card_weight)
@@ -90,22 +90,31 @@ internal class BrewCompletionDialog(
                     outline = style.studio,
                     radius = if (style.studio) 14 else 12,
                 )
-                setPadding(style.dp(12), style.dp(9), style.dp(12), style.dp(9))
-            }
-            val summaryParts = buildList {
-                add(beanSummary.beanName)
-                beanSummary.doseMg?.let { add("${BeanQuantity.formatGrams(it)} g") }
-                beanSummary.ratioText?.let { add(it) }
+                setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
             }
             val summaryText = style.text(
-                summaryParts.joinToString(" · "),
+                beanSummary.beanName,
                 TaskProductVisualStyle.body,
                 "completion-card/bean-summary",
             ).apply {
-                maxLines = 2
+                maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
             style.add(beanCard, summaryText)
+            val metricParts = buildList {
+                beanSummary.doseMg?.let { add("${BeanQuantity.formatGrams(it)} g") }
+                beanSummary.ratioText?.let { add(it) }
+            }
+            val metricLine = if (metricParts.isNotEmpty()) {
+                style.text(
+                    metricParts.joinToString(" · "),
+                    TaskProductVisualStyle.auxiliary,
+                    "completion-card/bean-metrics",
+                    secondary = true,
+                ).apply {
+                    fontFeatureSettings = "'tnum'"
+                }.also { style.add(beanCard, it, top = 3) }
+            } else null
             if (beanSummary.passiveClaimed && onUndoPassiveBean != null) {
                 val passiveTag = style.text(
                     activity.getString(R.string.completion_card_bean_passive_tag),
@@ -142,6 +151,7 @@ internal class BrewCompletionDialog(
                     if (undone) {
                         summaryText.text = activity.getString(R.string.completion_card_bean_undone)
                         summaryText.setTextColor(style.muted)
+                        metricLine?.visibility = View.GONE
                         passiveRow.visibility = View.GONE
                         feedbackLine.visibility = View.GONE
                     } else {
