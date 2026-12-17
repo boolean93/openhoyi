@@ -29,6 +29,9 @@ class MobileApplication : Application() {
         private set
     internal val appBackup by lazy { AppBackupOwner(this) }
     internal val diagnosticStorage by lazy { DiagnosticStorageOwner(this) }
+    internal val labelPrinters by lazy { LabelPrintManager(this) }
+    @Volatile internal var activeExtractionUnsettledProvider: () -> Boolean = { false }
+    @Volatile internal var activeScanCoordinatorProvider: () -> io.openhoyi.bluetooth.ScanCoordinator? = { null }
     internal val visibility = AppVisibility()
     internal val serviceAvailability = ServiceAvailability()
     internal val manualShotPresentation = ManualShotPresentationGate()

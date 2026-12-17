@@ -1717,6 +1717,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val app = application as MobileApplication
         app.releaseUpdates.serviceCreated(this)
         app.appBackup.serviceCreated(this)
+        app.activeExtractionUnsettledProvider = { ShotGate.active(shotState) || manualShotActive }
+        app.activeScanCoordinatorProvider = { hub?.scanner }
         app.curveDeletionGuards[ownerId] = { id ->
             CurveDeletionPolicy.inUse(id, dispatchingCurveId, series.curveId,
                 ShotGate.active(shotState) || scalePreflight,
@@ -5294,6 +5296,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         settleLeverWriteUnknown()
         (application as MobileApplication).releaseUpdates.serviceDestroyed(this)
         (application as MobileApplication).appBackup.serviceDestroyed(this)
+        (application as MobileApplication).activeExtractionUnsettledProvider = { false }
+        (application as MobileApplication).activeScanCoordinatorProvider = { null }
 
         (application as MobileApplication).curveDeletionGuards.remove(ownerId)
         running = false

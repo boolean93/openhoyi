@@ -256,6 +256,7 @@ dependencies {
     implementation("androidx.fragment:fragment:1.8.6")
     implementation(project(":bean-core"))
     implementation(project(":bluetooth-android"))
+    implementation(project(":label-printer-core"))
     implementation(project(":trace-core"))
     implementation("com.android.tools.build:apksig:8.10.0")
     implementation("io.nayuki:qrcodegen:1.8.0")

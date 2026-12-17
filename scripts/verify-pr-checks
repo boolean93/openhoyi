@@ -35,6 +35,7 @@ case "${1:-}" in
     python3 localization/android_resources.py --check
     ./gradlew --no-daemon --console=plain \
       :bean-core:test \
+      :label-printer-core:test \
       :protocol-core:check \
       :device-session:check \
       :trace-core:test \

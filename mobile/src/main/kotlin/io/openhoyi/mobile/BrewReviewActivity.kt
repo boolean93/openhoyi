@@ -604,6 +604,14 @@ class BrewReviewActivity : ThemedActivity() {
             }
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(if (style.visual.studio) 10 else 8) }
         }
+        val saveAndPrint = style.visual.action(actionRow, getString(R.string.label_print_review_save_and_print), "product/form/review/save-and-print", outline = true, top = 0) {}.apply {
+            if (style.visual.studio) {
+                val heightPx = style.dp(48)
+                minHeight = heightPx; minimumHeight = heightPx
+            }
+            HomeVisualIcon.buttonIcon(this, "print")
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(if (style.visual.studio) 10 else 8) }
+        }
         val save = style.visual.action(actionRow, getString(R.string.journal_save), "product/form/review/save", primary = true, top = 0) {}.apply {
             if (style.visual.studio) {
                 val heightPx = style.dp(48)
@@ -636,29 +644,30 @@ class BrewReviewActivity : ThemedActivity() {
                 applyChrome(photo)
             }
         }
-        save.setOnClickListener {
+        fun performSave(openLabelSticker: Boolean) {
             val available = app.journalResult.getOrNull()
-            if (available == null) { error.setText(R.string.journal_unavailable); save.isEnabled = false; return@setOnClickListener }
+            if (available == null) { error.setText(R.string.journal_unavailable); save.isEnabled = false; saveAndPrint.isEnabled = false; return }
             val doseMg = runCatching { dose.text.toString().trim().takeIf { it.isNotEmpty() }?.let {
                 BeanQuantity.parseGrams(it).also { mg -> require(mg > 0) }
-            } }.getOrElse { sections.jumpTo(0); error.setText(R.string.journal_bad_dose); return@setOnClickListener }
+            } }.getOrElse { sections.jumpTo(0); error.setText(R.string.journal_bad_dose); return }
             val bean = beans.find { it.id == selectedBeanId }
             val resolvedBeanName = bean?.let { app.beanDisplayNameFor(it.id, it.name) }
             val notes = BrewJournal.Notes(bean?.id, resolvedBeanName, doseMg, grind.text.toString().trim(),
                 expectation.text.toString().trim(), taste.text.toString().trim(), next.text.toString().trim())
             save.isEnabled = false
+            saveAndPrint.isEnabled = false
             val savedOk = if (aiDraftToken != null) {
                 val draft = AiActionEditorDrafts.getReview(aiDraftToken)
                 if (draft == null || !draft.available()) {
                     error.setText(R.string.ai_action_draft_expired)
                     showExpiredDraftDialog(finishOnDismiss = false)
-                    return@setOnClickListener
+                    return
                 }
                 val result = runCatching { draft.saveFromEditor(notes, available) }
                 if (result.isSuccess && result.getOrNull() == false) {
                     error.setText(R.string.ai_action_draft_expired)
                     showExpiredDraftDialog(finishOnDismiss = false)
-                    return@setOnClickListener
+                    return
                 }
                 result.isSuccess
             } else {
@@ -673,10 +682,15 @@ class BrewReviewActivity : ThemedActivity() {
                     }
                 }
                 AiActionEditorDrafts.removeReview(aiDraftToken)
+                if (openLabelSticker) {
+                    startActivity(LabelPrintActivity.intentForShot(this, entry.observation.id, LabelTemplateId.AI_CUP_STICKER))
+                }
                 finish()
             }
-            else { error.setText(R.string.journal_save_failed); save.isEnabled = true }
+            else { error.setText(R.string.journal_save_failed); save.isEnabled = true; saveAndPrint.isEnabled = true }
         }
+        save.setOnClickListener { performSave(openLabelSticker = false) }
+        saveAndPrint.setOnClickListener { performSave(openLabelSticker = true) }
     }
     private var expiredDialog: android.app.AlertDialog? = null
     private fun showExpiredDraftDialog(finishOnDismiss: Boolean) {

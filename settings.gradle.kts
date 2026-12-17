@@ -53,3 +53,4 @@ dependencyResolutionManagement {
 rootProject.name = "openhoyi"
 include(":protocol-core", ":device-session", ":bluetooth-android", ":trace-core", ":app", ":mobile")
 include(":bean-core")
+include(":label-printer-core")

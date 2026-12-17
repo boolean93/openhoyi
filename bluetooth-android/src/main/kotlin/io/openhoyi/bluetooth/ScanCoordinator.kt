@@ -21,13 +21,36 @@ class ScanCoordinator(context:Context,private val disabled:Boolean=false,private
     private val handler=Handler(Looper.getMainLooper())
     private var generation=0L
     private var running:ScanCallback?=null
-    enum class Owner { MANUAL, AUTOMATIC }
+    enum class Owner { MANUAL, AUTOMATIC, PRINTER }
     private var scanOwner:Owner?=null
+    private var externalLeaseActive=false
     private var completed:((String?)->Unit)?=null
     val automaticScanning:Boolean get()=scanOwner==Owner.AUTOMATIC
     val manualScanning:Boolean get()=scanOwner==Owner.MANUAL
+    val printerScanning:Boolean get()=scanOwner==Owner.PRINTER && externalLeaseActive
     private var stopTask:Runnable?=null
-    fun cancel(owner:Owner){if(scanOwner==owner){val done=completed;close();done?.invoke("scan cancelled")}}
+    fun cancel(owner:Owner){if(scanOwner==owner){if(externalLeaseActive){externalLeaseActive=false;scanOwner=null;return};val done=completed;close();done?.invoke("scan cancelled")}}
+    /**
+     * Reserves exclusive BLE scanner ownership for an on-demand peripheral (e.g. label printer).
+     * Cancels background AUTOMATIC scale scanning if running, refuses if a MANUAL scan is active,
+     * and blocks AUTOMATIC scans until [releaseExternalScanLease] is called.
+     */
+    fun acquireExternalScanLease(requestedOwner:Owner=Owner.PRINTER):Boolean {
+        owner()
+        if(disabled)return true
+        if(running!=null && scanOwner==Owner.AUTOMATIC)cancel(Owner.AUTOMATIC)
+        if(running!=null || externalLeaseActive)return false
+        scanOwner=requestedOwner
+        externalLeaseActive=true
+        return true
+    }
+    fun releaseExternalScanLease(requestedOwner:Owner=Owner.PRINTER) {
+        owner()
+        if(externalLeaseActive && scanOwner==requestedOwner) {
+            externalLeaseActive=false
+            scanOwner=null
+        }
+    }
     private fun owner()=check(Looper.myLooper()==Looper.getMainLooper())
     fun missingPermissions():List<String> {
         if(disabled)return emptyList()
@@ -39,7 +62,7 @@ class ScanCoordinator(context:Context,private val disabled:Boolean=false,private
         owner();require(durationMs in 1000..30_000)
         if(disabled){onFinished("scan unavailable in detached fixture");return}
         if(running!=null && requestedOwner==Owner.MANUAL && scanOwner==Owner.AUTOMATIC)cancel(Owner.AUTOMATIC)
-        if(running!=null){onFinished("scan already running");return}
+        if(running!=null || externalLeaseActive){onFinished("scan already running");return}
         if(missingPermissions().isNotEmpty()){onFinished("scan permissions required");return}
         if(Build.VERSION.SDK_INT<31){
             val location=context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -99,7 +122,7 @@ class ScanCoordinator(context:Context,private val disabled:Boolean=false,private
     }.getOrDefault(false)
     override fun close(){
         owner();generation++;stopTask?.let{handler.removeCallbacks(it)};stopTask=null
-        val callback=running;running=null;scanOwner=null;completed=null
+        val callback=running;running=null;if(!externalLeaseActive)scanOwner=null;completed=null
         if(callback!=null)try{(context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bluetoothLeScanner?.stopScan(callback)}catch(_:SecurityException){}catch(_:IllegalStateException){}
     }
 }

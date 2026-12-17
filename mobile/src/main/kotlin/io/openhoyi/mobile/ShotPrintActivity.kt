@@ -305,6 +305,20 @@ class ShotPrintActivity : ThemedActivity() {
         }
         outputCard.addView(secondaryActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
 
+        shotEntry?.let { entry ->
+            style.action(
+                outputCard,
+                getString(R.string.label_print_switch_to_label),
+                "product/shot-print/switch-label-printer",
+                outline = true,
+                top = 8,
+            ) {
+                startActivity(LabelPrintActivity.intentForShot(this, entry.id))
+            }.apply {
+                HomeVisualIcon.buttonIcon(this, "print")
+            }
+        }
+
         val statusLabel = style.text("", TaskProductVisualStyle.auxiliary, "product/shot-print/status", secondary = true).apply {
             visibility = View.GONE
         }

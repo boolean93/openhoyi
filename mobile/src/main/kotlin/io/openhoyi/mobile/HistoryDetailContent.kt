@@ -193,6 +193,9 @@ internal fun ThemedActivity.renderHistoryDetail(body: LinearLayout, shotId: Stri
     action(getString(R.string.shot_print_entry)) {
         startActivity(ShotPrintActivity.intent(this, entry.id))
     }
+    action(getString(R.string.label_print_shot_entry)) {
+        startActivity(LabelPrintActivity.intentForShot(this, entry.id))
+    }
     if (permanent != null) {
         action(getString(R.string.journal_review), primary = true) {
             startActivity(Intent(this, BrewReviewActivity::class.java).putExtra(BrewReviewActivity.SHOT_ID, entry.id))
@@ -482,6 +485,9 @@ private fun ThemedActivity.showHistoryMoreActions(
                 finish()
             }
         }
+    }
+    actions += getString(R.string.label_print_shot_entry) to {
+        startActivity(LabelPrintActivity.intentForShot(this, entry.id))
     }
     actions += (getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title)) to {
         showDetails(entry, curveTitle, points)
@@ -1429,6 +1435,9 @@ private fun ThemedActivity.showDetails(original: ShotHistory.Entry, curve: Strin
     }
     HoyiUi.button(this, content, getString(R.string.shot_print_title)) {
         startActivity(ShotPrintActivity.intent(this, entry.id))
+    }
+    HoyiUi.button(this, content, getString(R.string.label_print_shot_entry)) {
+        startActivity(LabelPrintActivity.intentForShot(this, entry.id))
     }
     HoyiUi.button(this, content, getString(R.string.task_history_flow_details)) {
         val rows = points.joinToString("\n") { point ->

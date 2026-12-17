@@ -128,6 +128,8 @@ internal class AppShotReview(private val context: Context) {
         }
     }
 
+    fun readCachedResult(shotId: String): ShotReviewResult? = ledger.read(shotId)
+
     fun bindDetails(label: TextView, shotId: String): () -> Unit = observe(label, shotId) { result ->
         label.text = if (result?.status == ShotReviewStatus.READY)
             label.context.getString(R.string.shot_review_ready, result.text.orEmpty())
