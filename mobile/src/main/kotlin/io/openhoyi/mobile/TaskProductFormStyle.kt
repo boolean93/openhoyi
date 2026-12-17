@@ -126,6 +126,26 @@ internal class TaskProductFormStyle(val activity: ThemedActivity) {
     fun footer(notice: TextView, actions: LinearLayout, page: String, topRule: Boolean = false) = object : LinearLayout(activity) {
         init {
             tag = "product/form/$page/footer"; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL
+            actions.gravity = Gravity.CENTER_VERTICAL
+            var maxButtonHeight = 0
+            val buttons = mutableListOf<android.widget.Button>()
+            for (i in 0 until actions.childCount) {
+                val child = actions.getChildAt(i)
+                if (child is android.widget.Button) {
+                    buttons += child
+                    maxButtonHeight = maxOf(maxButtonHeight, child.minHeight, child.minimumHeight)
+                }
+            }
+            if (maxButtonHeight > 0 && buttons.size > 1) {
+                buttons.forEach { button ->
+                    button.minHeight = maxButtonHeight
+                    button.minimumHeight = maxButtonHeight
+                    if (visual.studio) {
+                        val hPad = dp(18)
+                        button.setPadding(hPad, button.paddingTop, hPad, button.paddingBottom)
+                    }
+                }
+            }
             if (topRule) {
                 setPadding(0, dp(8), 0, 0)
                 foreground = object : android.graphics.drawable.Drawable() {

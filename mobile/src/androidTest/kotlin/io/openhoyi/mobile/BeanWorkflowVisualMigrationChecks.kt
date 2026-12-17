@@ -1294,8 +1294,13 @@ internal class BeanWorkflowVisualMigrationChecks(private val test: Instrumentati
         val longEvent=scope.inventory.events().single { it.eventId=="m4-long-reason-adjust" }
         val longKind=page.getString(R.string.beans_event_adjust)
         val longChange="+${BeanQuantity.formatGrams(longEvent.deltaMg)} g"
-        val longMessage=listOf(longKind,longChange,requireNotNull(longEvent.reason)).joinToString("\n")+"\n"+
-            page.getString(R.string.beans_event_balance,BeanQuantity.formatGrams(longEvent.balanceMg))
+        val longMessage=listOf(
+            longKind,
+            longChange,
+            requireNotNull(longEvent.reason),
+            BeanEventTimeFormat.detailLabel(page, longEvent.occurredAtEpochMs),
+            page.getString(R.string.beans_event_balance,BeanQuantity.formatGrams(longEvent.balanceMg)),
+        ).joinToString("\n")
         detailDisclosure(page,scope,directory,"batch-long-reason-details",longEvent.eventId,longMessage,
             requireNotNull(root(page).findViewWithTag<ScrollView>("product/batch/events-scroll")))
         dismissDetails(page); record("long-reason-original-detail-disclosure-no-data-truncation")
@@ -1352,6 +1357,7 @@ internal class BeanWorkflowVisualMigrationChecks(private val test: Instrumentati
         val batchLabel=page.getString(R.string.beans_batch_id,(page as BeanLedgerActivity).beanBatchNumber(scope.inventory,selected.batchId))
         val selectedMessage=page.getString(R.string.beans_event_title,selectedKind,BeanQuantity.formatGrams(selected.deltaMg))+"\n"+
             page.getString(R.string.beans_event_balance,BeanQuantity.formatGrams(selected.balanceMg))+"\n"+
+            BeanEventTimeFormat.detailLabel(page, selected.occurredAtEpochMs)+"\n"+
             "$bean · $batchLabel\n"+page.getString(R.string.beans_event_reason,selected.reason ?: "—")
         detailDisclosure(page,scope,directory,"ledger-selected-event-details",selectedEventId,selectedMessage,scroll())
         dismissDetails(page); stableWindow(page,directory,"ledger-after-detail-return")

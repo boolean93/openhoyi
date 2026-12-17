@@ -540,9 +540,12 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 }
             }
             productStyle.add(eventsHost, ledgerHeadings, 4)
-            listOf(R.string.ledger_type, R.string.ledger_change, R.string.beans_reason).forEachIndexed { index, label ->
+            val eventWeights = listOf(0.9f, 1.0f, 1.35f, 1.55f)
+            listOf(R.string.ledger_type, R.string.ledger_change, R.string.ledger_time, R.string.beans_reason).forEachIndexed { index, label ->
                 ledgerHeadings.addView(productStyle.text(getString(label), TaskProductVisualStyle.auxiliary, secondary = true),
-                    LinearLayout.LayoutParams(0, -2, if (index == 2) 2f else 1f).apply { marginEnd = productStyle.dp(8) })
+                    LinearLayout.LayoutParams(0, -2, eventWeights[index]).apply {
+                        if (index < eventWeights.lastIndex) marginEnd = productStyle.dp(8)
+                    })
             }
             val events = inventory.events().asReversed().filter { it.batchId == item.batch.id }.take(3)
             if (events.isEmpty()) HoyiUi.label(host, eventsHost, getString(R.string.beans_ledger_empty), TaskVisualTokens.BODY_SP, muted = true)
@@ -554,6 +557,8 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 })
                 val delta = (if (event.deltaMg > 0) "+" else "") + BeanQuantity.formatGrams(event.deltaMg) + " g"
                 val reason = event.reason ?: "—"
+                val timeCell = BeanEventTimeFormat.formatTableCell(event.occurredAtEpochMs)
+                val timeDetail = BeanEventTimeFormat.detailLabel(host, event.occurredAtEpochMs)
                 val line = LinearLayout(host).apply {
                     tag = "product/inventory/events/row-${event.eventId}"
                     orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false
@@ -563,19 +568,22 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     isFocusable = true
                     productStyle.clickable(this)
                     foreground = inventoryRules(bottom = true)
-                    contentDescription = listOf(kind, delta, reason).joinToString(" · ")
+                    contentDescription = listOf(kind, delta, timeCell, reason).joinToString(" · ")
                     setOnClickListener { host.beanDetails(getString(R.string.beans_ledger_title),
-                        listOf(kind, delta, reason, getString(R.string.beans_event_balance,
+                        listOf(kind, delta, timeDetail, reason, getString(R.string.beans_event_balance,
                             BeanQuantity.formatGrams(event.balanceMg))).joinToString("\n")) }
                 }
                 eventsHost.addView(line, LinearLayout.LayoutParams(-1, -2))
-                listOf(kind, delta, reason).forEachIndexed { index, value ->
+                val cellKeys = listOf("type", "change", "time", "reason")
+                listOf(kind, delta, timeCell, reason).forEachIndexed { index, value ->
                     productStyle.text(value, TaskProductVisualStyle.body,
-                        "product/inventory/events/${event.eventId}/${listOf("type", "change", "reason")[index]}").apply {
+                        "product/inventory/events/${event.eventId}/${cellKeys[index]}",
+                        secondary = index == 2 && event.occurredAtEpochMs == null).apply {
                         line.addView(this)
-                        layoutParams = LinearLayout.LayoutParams(0, -2, if (index == 2) 2f else 1f).apply {
-                            marginEnd = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
+                        layoutParams = LinearLayout.LayoutParams(0, -2, eventWeights[index]).apply {
+                            if (index < eventWeights.lastIndex) marginEnd = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
                         }
+                        if (index == 2) fontFeatureSettings = "tnum"
                         maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                     }
                 }
@@ -587,15 +595,25 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 boundCurveId?.let { prepIntent.putExtra(BeanPreparationActivity.EXTRA_CURVE_ID, it) }
                 brewFromBean.launch(prepIntent)
             }.also { HomeVisualIcon.buttonIcon(it, "coffee") }
+            val alignedActionHeight = productStyle.dp(56)
             productStyle.action(if (portrait) metadata else actionRegion, getString(R.string.beans_batch_title), "product/inventory/batch-details", outline = true, top = 0) {
                 startActivity(Intent(host, BeanBatchActivity::class.java).putExtra(BeanBatchActivity.BATCH_ID, item.batch.id))
-            }.also { HomeVisualIcon.buttonIcon(it, "chevron") }
+            }.also {
+                HomeVisualIcon.buttonIcon(it, "chevron")
+                if (!portrait) { it.minHeight = alignedActionHeight; it.minimumHeight = alignedActionHeight }
+            }
             productStyle.action(if (portrait) metadata else actionRegion, getString(R.string.label_print_bean_entry), "product/inventory/print-label", outline = true, top = 0) {
                 startActivity(LabelPrintActivity.intentForBean(host, item.batch.id))
-            }.also { HomeVisualIcon.buttonIcon(it, "print") }
+            }.also {
+                HomeVisualIcon.buttonIcon(it, "print")
+                if (!portrait) { it.minHeight = alignedActionHeight; it.minimumHeight = alignedActionHeight }
+            }
             productStyle.action(if (portrait) metadata else actionRegion, getString(R.string.beans_batch_ledger), "product/inventory/batch-ledger", top = 0) {
                 startActivity(Intent(host, BeanLedgerActivity::class.java).putExtra(BeanBatchActivity.BATCH_ID, item.batch.id))
-            }.also { HomeVisualIcon.buttonIcon(it, "history") }
+            }.also {
+                HomeVisualIcon.buttonIcon(it, "history")
+                if (!portrait) { it.minHeight = alignedActionHeight; it.minimumHeight = alignedActionHeight }
+            }
             if (item.balanceMg == 0L || isArchived) {
                 productStyle.action(metadata, getString(if (isArchived) R.string.beans_unarchive_batch else R.string.beans_archive_batch),
                     "product/inventory/archive-toggle", outline = true, top = 8) {

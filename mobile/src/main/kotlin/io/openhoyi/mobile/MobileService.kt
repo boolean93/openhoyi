@@ -139,6 +139,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private var feedbackAppShot = true
     internal var brewFeedbackResult: BrewFeedbackResult? = null
         private set
+    private var brewFeedbackHistoryId: String? = null
+    internal fun brewFeedbackHistoryIdFor(result: BrewFeedbackResult): String? =
+        brewFeedbackHistoryId?.takeIf { brewFeedbackResult?.shotId == result.shotId }
     private val passiveShot = PassiveShotDetector()
     private val passiveScaleTare = PassiveScaleTareController()
     private val rightLeverAuto = RightLeverAutoController()
@@ -739,7 +742,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private fun automaticAllowed(role:DeviceRole):Boolean = !BuildConfig.MANUAL_REAL_BLE_EXISTING_ID && holdsMachineWriter() && io.openhoyi.session.AutomaticConnectionGate.allows(
         role,autoConnect.enabled(role),autoConnect.paused(role),appVisibility.visible,
         selectingDevice || snapshot.scanning,manualShotActive,shotState,shotRecovery.pending,
-        machineWriteRecovery.kind!=null,cupResetBusy || scheduleBusy || brewPreparation.active)
+        machineWriteRecovery.kind,cupResetBusy || scheduleBusy,brewPreparation.state)
     private fun refreshAutomaticIntent(){
         hub?.refreshAutomaticIntent(autoConnect.paused(DeviceRole.BOOKOO),autoConnect.paused(DeviceRole.COFFEE))
         initialKnownCoffeeChecked=false
@@ -1404,18 +1407,23 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         io.openhoyi.session.StopReason.MANUAL -> "手动停止"
                         else -> "机器待机回报"
                     }
-                    passiveHistoryId?.let {
+                    // A timer initially stuck at zero can start reporting before idle.
+                    // Evaluate rinse status before transitioning history so a passive bean claim is released first.
+                    val shortRinse = leverStopReason == null && isShortManualRinse(passiveCurveId, ended = true,
+                        seconds = timing?.seconds, interrupted = timing?.interrupted)
+                    val endedPassiveId = passiveHistoryId
+                    if (shortRinse && endedPassiveId != null) {
+                        releasePassiveBeanClaim(endedPassiveId)
+                    }
+                    endedPassiveId?.let {
                         val weight = ScaleBusinessReading.terminalWeight(snapshot.scaleObservation, snapshot.scaleState, observedAt)
                         runCatching { history?.transition(ExtractionState.ENDED_OBSERVED,
                             terminalReason, weight, timing = timing) }
                             .onFailure { event(ResourceMessage(R.string.service_event_manual_history_failed), "shot.history_error") }
                     }
                     resetRightLeverAutoState(clearSnapshot = false)
-                    // A timer initially stuck at zero can start reporting before idle.
-                    // Use the same final evidence for history and for the completion prompt.
-                    val shortRinse = leverStopReason == null && isShortManualRinse(passiveCurveId, ended = true,
-                        seconds = timing?.seconds, interrupted = timing?.interrupted)
                     if (passiveCommitted && !shortRinse) {
+                        associateStartedShot()
                         passiveCommitted = false
                         markManualTerminal(ManualShotPresentationGate.Outcome.ENDED)
                         manualPresentation.ended(terminalManualPoints())
@@ -1459,12 +1467,40 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (historyId != null) {
             passiveHistoryId = historyId
             series.rebind(historyId)
+            claimPassiveBeanDose(historyId)
             val isRightLever = passiveSlot == ShotHistory.RIGHT_LEVER_SLOT
             val runningReason = if (isRightLever) "右拨杆自动萃取" else "机器手动萃取"
             runCatching { history?.transition(ExtractionState.RUNNING, runningReason, null) }
                 .onFailure { event(ResourceMessage(R.string.service_event_manual_history_failed), "shot.history_error") }
             event(ResourceMessage(if (isRightLever) R.string.lever_auto_started_event else R.string.service_event_manual_started),
                 if (isRightLever) "shot.right_lever_started" else "shot.passive_started")
+        }
+    }
+
+    private fun claimPassiveBeanDose(shotId: String) {
+        runCatching {
+            val fixture = fixtureShotEffects
+            val app = if (fixture == null) application as? MobileApplication else null
+            val preparation = fixture?.beans ?: app?.beanPreparationResult?.getOrNull() ?: return@runCatching
+            val inventory = fixture?.inventory ?: app?.beanInventoryResult?.getOrNull() ?: return@runCatching
+            val pending = preparation.current() ?: return@runCatching
+            if (!pending.confirmed || pending.shotId != null) return@runCatching
+            preparation.verifyConfirmed(inventory)
+            val claimed = preparation.claimPassive(shotId)
+            if (claimed != null && fixture == null) {
+                logs.record("bean.passive_shot_claimed", mapOf("shotId" to shotId, "beanId" to claimed.beanId))
+            }
+        }
+    }
+
+    private fun releasePassiveBeanClaim(shotId: String) {
+        runCatching {
+            val fixture = fixtureShotEffects
+            val app = if (fixture == null) application as? MobileApplication else null
+            val preparation = fixture?.beans ?: app?.beanPreparationResult?.getOrNull() ?: return@runCatching
+            if (preparation.releasePassiveClaim(shotId) && fixture == null) {
+                logs.record("bean.passive_shot_released", mapOf("shotId" to shotId))
+            }
         }
     }
 
@@ -1627,6 +1663,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
      * Keep the last elapsed time on an observed end, not after a connection or service loss.
      */
     private fun discardPassiveSeries(requireDeviceMatch: Boolean, observedEnd: Boolean) {
+        passiveHistoryId?.let(::releasePassiveBeanClaim)
         passiveCommitted = false
         if (observedEnd) {
             markManualTerminal(ManualShotPresentationGate.Outcome.DISCARDED)
@@ -2049,7 +2086,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         scaleTrend.clear() // A selected scale starts a new display history, not a mixed-device line.
         event(ResourceMessage(R.string.service_scale_connect))
     }
-    fun disconnect(role: DeviceRole) {
+    fun disconnect(role: DeviceRole): Boolean {
         if (mock != null) {
             if (role == DeviceRole.COFFEE) {
                 mock.coffeeState = DeviceState.DISCONNECTED
@@ -2059,20 +2096,20 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             } else {
                 event(ResourceMessage(R.string.service_disconnect_mock), "mock.disconnect")
             }
-            return
+            return false
         }
-        if (manualShotActive) { event(ResourceMessage(R.string.service_connection_manual_block)); return }
-        if (ShotGate.active(shotState)) { event(ResourceMessage(R.string.service_disconnect_shot_block)); return }
+        if (manualShotActive) { event(ResourceMessage(R.string.service_connection_manual_block)); return false }
+        if (ShotGate.active(shotState)) { event(ResourceMessage(R.string.service_disconnect_shot_block)); return false }
         if (role == DeviceRole.COFFEE && cupResetBusy) {
-            event(ResourceMessage(R.string.service_disconnect_cups_busy)); return
+            event(ResourceMessage(R.string.service_disconnect_cups_busy)); return false
         }
         if (role == DeviceRole.COFFEE && (scheduleBusy || machineOperations?.splitOwned == true)) {
-            event(ResourceMessage(R.string.service_disconnect_schedule_busy)); return
+            event(ResourceMessage(R.string.service_disconnect_schedule_busy)); return false
         }
         if (role == DeviceRole.COFFEE && brewPreparation.active && snapshot.coffeeState == DeviceState.READY) {
             cancelBrewPreparation()
             event(ResourceMessage(R.string.service_disconnect_cancel_preheat), "brew_wait.disconnect_deferred")
-            return
+            return false
         }
         event(ResourceMessage(R.string.service_disconnect,
             getString(if (role == DeviceRole.COFFEE) R.string.home_coffee else R.string.home_scale)))
@@ -2083,6 +2120,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             hub?.disconnectScale()
             autoConnect.pause(DeviceRole.BOOKOO,true)
         }
+        return true
     }
     /** UI intent revocation only; it cannot authorize, cancel or replay a machine operation. */
     private fun interruptUpdateInstallation() {
@@ -4800,12 +4838,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             feedbackShotId?.let { brewFeedback.observeEndCupCount(it, frame.cupCount, receivedAtMs, now) }
     }
 
-    private fun finishBrewFeedback(observedEnd: Boolean) {
+    private fun finishBrewFeedback(observedEnd: Boolean, historyId: String? = null) {
         val id = feedbackShotId
         feedbackShotId = null
         if (!observedEnd) {
             if (fixtureShotEffects == null) (application as? MobileApplication)?.completionShotReview?.invalidate()
             brewFeedbackResult = null
+            brewFeedbackHistoryId = null
             feedbackDelivery.clear()
         }
         if (id != null) {
@@ -4814,6 +4853,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             brewFeedbackResult = runCatching {
                 brewFeedback.finish(id, eligible, extractionScaleReadout.completionWeight(id))
             }.getOrNull()
+            brewFeedbackHistoryId = if (brewFeedbackResult != null) historyId else null
             runCatching { feedbackDelivery.publish(brewFeedbackResult,
                 fixtureShotEffects == null && (application as MobileApplication).feedbackPreferences.enabled) }
                 .onFailure { feedbackDelivery.clear() }
@@ -4821,15 +4861,19 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     internal fun claimBrewFeedback(): BrewFeedbackResult? = feedbackDelivery.claim(
         (application as MobileApplication).feedbackPreferences.enabled)
-    internal fun discardBrewFeedback() = feedbackDelivery.clear()
+    internal fun discardBrewFeedback() {
+        brewFeedbackHistoryId = null
+        feedbackDelivery.clear()
+    }
     private fun currentTimingEvidence() = series.timingEvidence(appElapsedOutcomeWasUnknown)
 
     private fun finishSeries(observedEnd: Boolean, countsAsCup: Boolean = true, passiveConfirmed: Boolean = false) {
         val completedCup = observedEnd && countsAsCup
         if (completedCup) observeScaleReadoutProof()
         extractionScaleReadout.finish(observedEnd)
-        finishBrewFeedback(completedCup)
-        val finished = series.finish(observedEnd, appOutcomeWasUnknown = appElapsedOutcomeWasUnknown) ?: return
+        val finished = series.finish(observedEnd, appOutcomeWasUnknown = appElapsedOutcomeWasUnknown)
+        finishBrewFeedback(completedCup, historyId = if (completedCup) finished?.first else null)
+        if (finished == null) return
         fixtureShotEffects?.let { if(completedCup)it.recordSamples(finished.first,finished.second.size);return }
         val app = application as MobileApplication
         val historyEntries = history?.entries

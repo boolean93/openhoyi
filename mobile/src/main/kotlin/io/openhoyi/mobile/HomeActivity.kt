@@ -293,7 +293,9 @@ class HomeActivity : ThemedActivity() {
         scaleWeight = text(deviceCard, "— g", 27, true)
         tareStatus = text(deviceCard, getString(R.string.home_tare_initial), 14)
         tareButton = button(deviceCard, getString(R.string.home_tare_button)) { service?.tareScale()?.let(::toast); render() }
-        scaleDisconnect = button(deviceCard, getString(R.string.home_scale_disconnect)) { service?.disconnect(DeviceRole.BOOKOO) }
+        scaleDisconnect = button(deviceCard, getString(R.string.home_scale_disconnect)) {
+            if (service?.disconnect(DeviceRole.BOOKOO) == true) toast(getString(R.string.scale_manual_disconnect_pause_toast))
+        }
         button(deviceCard, getString(R.string.home_shutdown)) {
             val owner = service
             owner?.shutdown()

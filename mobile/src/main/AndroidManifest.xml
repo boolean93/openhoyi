@@ -90,6 +90,10 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/ai_camera_paths" />
         </provider>
+        <provider android:name=".DiagnosticShareFileProvider" android:authorities="${applicationId}.diagnosticshare"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/diagnostic_share_paths" />
+        </provider>
         <service android:name=".MobileService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="false" />
     </application>
 </manifest>

@@ -78,7 +78,16 @@ class AppSettingsFragment : Fragment() {
     private var languageCard: AppLanguagePreferencesCard? = null
     private var navigationVisibilityCard: NavigationVisibilityPreferencesCard? = null
     private var exportStatus: TextView? = null
+    private var shareExportAction: Button? = null
+    private var shareExportBusy = false
     private var exportGeneration = 0L
+    private fun showExportStatus(message: String, failed: Boolean) {
+        exportStatus?.apply {
+            text = message
+            setTextColor(requireContext().getColor(if (failed) R.color.mobile_danger else R.color.mobile_text))
+            visibility = View.VISIBLE
+        }
+    }
     private var service: MobileService? = null
     private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val refreshCapabilities = object : Runnable {
@@ -116,13 +125,11 @@ class AppSettingsFragment : Fragment() {
     }) { uri ->
         if (uri != null) {
             val generation = ++exportGeneration
+            shareExportBusy = false
+            shareExportAction?.isEnabled = true
             (requireActivity().application as MobileApplication).export(uri) { message, failed ->
                 if (generation == exportGeneration && isAdded) {
-                    exportStatus?.apply {
-                        text = message
-                        setTextColor(requireContext().getColor(if (failed) R.color.mobile_danger else R.color.mobile_text))
-                        visibility = View.VISIBLE
-                    }
+                    showExportStatus(message, failed)
                 }
             }
         }
@@ -380,17 +387,61 @@ class AppSettingsFragment : Fragment() {
         style.add(maintenanceDetails, requireNotNull(diagnosticState), 4)
         style.add(maintenanceDetails, style.text(getString(R.string.app_settings_export_hint),
             TaskProductVisualStyle.auxiliary, secondary = true), 4)
+        val shareAction = visual.action(Button(activity).apply {
+            text = getString(R.string.settings_hig_share_zip)
+            tag = "product/settings/app/export/share"
+            setOnClickListener {
+                val generation = ++exportGeneration
+                shareExportBusy = true
+                isEnabled = false
+                showExportStatus(getString(R.string.export_trace_share_preparing), failed = false)
+                (requireActivity().application as MobileApplication).exportForShare { result ->
+                    if (generation != exportGeneration || !isAdded) return@exportForShare
+                    shareExportBusy = false
+                    shareExportAction?.isEnabled = true
+                    result.fold(
+                        onSuccess = { prepared ->
+                            val intent = DiagnosticLogShare.shareIntent(
+                                context = requireContext(),
+                                uri = prepared.uri,
+                                fileName = prepared.fileName,
+                                chooserTitle = getString(R.string.export_trace_share_chooser_title),
+                            )
+                            try {
+                                startActivity(intent)
+                                showExportStatus(getString(R.string.export_trace_share_opened), failed = false)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                showExportStatus(getString(R.string.export_trace_share_unavailable), failed = true)
+                            }
+                        },
+                        onFailure = { error ->
+                            showExportStatus(
+                                getString(R.string.export_trace_share_failed, error.javaClass.simpleName),
+                                failed = true,
+                            )
+                        },
+                    )
+                }
+            }
+        }, outline = true).also { shareExportAction = it }
         val exportAction = visual.action(Button(activity).apply {
             text = getString(R.string.settings_hig_export_zip)
             tag = "product/settings/app/export/action"
             setOnClickListener {
                 exportGeneration++
+                shareExportBusy = false
+                shareExportAction?.isEnabled = true
                 exportStatus?.visibility = View.GONE
-                export.launch("openhoyi-diagnostics-${System.currentTimeMillis()}.zip")
+                export.launch(DiagnosticLogShare.fileName())
             }
         }, outline = true)
+        val exportActions = SettingsWrappingActions(activity, style.dp(8)).apply {
+            tag = "settings/maintenance/export-actions"
+            addView(shareAction)
+            addView(exportAction)
+        }
         style.add(diagnosticsCard, visual.pair(style.text(getString(R.string.settings_category_diagnostics_label)),
-            exportAction, "settings/maintenance/export-row"))
+            exportActions, "settings/maintenance/export-row"))
         exportStatus = style.text("", TaskProductVisualStyle.auxiliary, "product/settings/app/export/result").apply {
             visibility = View.GONE; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }.also { style.add(diagnosticsCard, it, 6) }
@@ -431,6 +482,11 @@ class AppSettingsFragment : Fragment() {
         (requireActivity() as MainActivity).removeServiceObserver(serviceObserver)
         service = null
         exportGeneration++
+        if (shareExportBusy) {
+            shareExportBusy = false
+            shareExportAction?.isEnabled = true
+            exportStatus?.apply { text = ""; visibility = View.GONE }
+        }
         super.onPause()
     }
     override fun onStop() {
@@ -445,7 +501,7 @@ class AppSettingsFragment : Fragment() {
         document=null; deviceControls?.close(); deviceControls=null
         unobserveLabelPrinter?.invoke(); unobserveLabelPrinter = null
         machineControls = null
-        feedbackCard = null; languageCard = null; fontSizeCard = null; appearanceCard = null; navigationVisibilityCard = null; exportStatus = null
+        feedbackCard = null; languageCard = null; fontSizeCard = null; appearanceCard = null; navigationVisibilityCard = null; exportStatus = null; shareExportAction = null; shareExportBusy = false
         updateCard?.close(); updateCard = null
         communitySponsorCard?.close(); communitySponsorCard = null
         diagnosticStorageCard?.pause(); diagnosticStorageCard = null

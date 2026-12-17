@@ -1,0 +1,8 @@
+<resources>
+    <string name="scale_manual_disconnect_pause_toast">Scale disconnected. Auto-reconnect is paused for 5 minutes.</string>
+    <string name="extraction_missing_scale_banner">Target %1$s g requires a scale. Starting now will stop by water volume (%2$d mL) without scale readings.</string>
+    <string name="extraction_missing_scale_dialog_title">Scale not connected</string>
+    <string name="extraction_missing_scale_dialog_message">This recipe targets %1$s g yield, but the scale is not connected.\n\nContinuing will stop by machine water volume (%2$d mL) instead, and no scale readings will be recorded.</string>
+    <string name="extraction_missing_scale_connect_action">Connect scale</string>
+    <string name="extraction_missing_scale_continue_action">Start by water</string>
+</resources>
