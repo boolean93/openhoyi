@@ -128,7 +128,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var start: Button
     private lateinit var protectedStart: Button
     private var protectedStartReason: String? = null
-    private var appliedStartSurface: Pair<Button, StartButtonTone>? = null
+    private var appliedStartSurface: Triple<Button, StartButtonTone, Boolean>? = null
     private lateinit var stop: Button
     private lateinit var prepare: Button
     private lateinit var cancelPrepare: Button
@@ -144,7 +144,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var compactIdentity: TextView
     private lateinit var compactBean: TextView
     private lateinit var compactBeanRipple: android.graphics.drawable.Drawable
-    private var compactBeanClickable: Boolean? = null
+    private lateinit var beanQuickAction: ExtractionBeanQuickActionView
+    private lateinit var compactBeanBinder: ExtractionHeaderBeanBinder
     private lateinit var identityRow: ExtractionIdentityRow
     private lateinit var pendingRecipeLabel: PendingRecipeLabel
     private lateinit var headerWords: LinearLayout
@@ -823,11 +824,34 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             .apply { marginStart = if (portraitLive) 0 else dp(if (compactLandscape) 4 else 8) })
         if (studioTelemetry != null) scaleReadout.visibility = View.GONE
         if (compactLandscape) controls.addView(View(host), LinearLayout.LayoutParams(0, 0, 1f))
+        val actionButtonMinHeight = dp(if (compactLandscape) 48 else 54)
+        beanQuickAction = ExtractionBeanQuickActionView(
+            context = host,
+            style = style,
+            visual = visual,
+            minHeightPx = actionButtonMinHeight,
+            cornerRadiusDp = 12,
+            compact = compactLandscape || portraitLive,
+        )
+        compactBeanBinder = ExtractionHeaderBeanBinder(
+            activity = host,
+            beanView = compactBean,
+            plainRipple = compactBeanRipple,
+            quickActionView = beanQuickAction,
+            style = style,
+            visual = visual,
+            isLocked = {
+                taskHost.observeOnly || service?.let {
+                    ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight)
+                } == true
+            },
+            onRefresh = { if (isAdded) render() },
+        )
         val actionButtons = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }.also {
             actionButtonsContainer = it
         }
         controls.addView(actionButtons, if (compactPortrait) LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = if (studioTelemetry != null) 0 else dp(8) }
-            else LinearLayout.LayoutParams(if(portraitLive) -1 else dp(if (compactLandscape) 180 else 190), -2).apply { if(portraitLive) topMargin=if (studioTelemetry != null) 0 else dp(12) else marginStart=dp(12) })
+            else LinearLayout.LayoutParams(if (portraitLive) -1 else -2, -2).apply { if (portraitLive) topMargin = if (studioTelemetry != null) 0 else dp(12) else marginStart = dp(12) })
         workspace.setFooter(actionDock)
         recipeDock = ExtractionRecipeDock(this, host, style, application as MobileApplication, taskHost) { fullName ->
             AlertDialog.Builder(host).setTitle(R.string.home_preset_full_name).setMessage(fullName)
@@ -836,9 +860,21 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         workspace.setPresetDock(recipeDock.grid, chart::minimumLiveHeight)
         pendingRecipeLabel = PendingRecipeLabel(style)
         actionButtons.addView(pendingRecipeLabel, LinearLayout.LayoutParams(-1, -2))
+        val splitRow = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        splitRow.addView(beanQuickAction, LinearLayout.LayoutParams(-2, -1))
+        val primaryButtonParent = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
+        splitRow.addView(
+            primaryButtonParent,
+            if (portraitLive) LinearLayout.LayoutParams(0, -2, 1f)
+            else LinearLayout.LayoutParams(dp(if (compactLandscape) 180 else 190), -2),
+        )
+        actionButtons.addView(splitRow, LinearLayout.LayoutParams(if (portraitLive) -1 else -2, -2))
         val actionTextSize = if (compactLandscape) 17f else if (portraitLive) 18f else 21f
         val actionLineHeight = style.sp((actionTextSize + 9f).toInt()).toInt()
-        val actionButtonMinHeight = dp(if (compactLandscape) 48 else 54)
         fun applyActionTypography(button: Button) {
             button.textSize = actionTextSize
             if (android.os.Build.VERSION.SDK_INT >= 28) button.setLineHeight(actionLineHeight)
@@ -849,7 +885,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             )
         }
         fun startControl(semanticTag: String, action: () -> Unit) =
-            HoyiUi.button(host, actionButtons, getString(R.string.extraction_start), primary = true, action = action).apply {
+            HoyiUi.button(host, primaryButtonParent, getString(R.string.extraction_start), primary = true, action = action).apply {
                 style.button(this, primary = true)
                 tag = semanticTag
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
@@ -862,7 +898,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         protectedStart = startControl("product/extraction/start-protected") {
             protectedStartReason?.let(::toast)
         }.apply { visibility = View.GONE }
-        stop = HoyiUi.button(host, actionButtons, getString(R.string.extraction_stop), danger = true) {
+        stop = HoyiUi.button(host, primaryButtonParent, getString(R.string.extraction_stop), danger = true) {
             if (!taskHost.observeOnly || service?.rightLeverAutoActive == true) {
                 taskHost.revokeShortcutStart(); service?.stopShot(); render()
             }
@@ -1253,6 +1289,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         super.onSaveInstanceState(outState)
     }
     override fun onDestroyView() {
+        if (::compactBeanBinder.isInitialized) compactBeanBinder.release()
         automaticReviewDialog?.dismiss(); automaticReviewDialog = null
         unbindAutomaticReview?.invoke()
         unbindAutomaticReview = null
@@ -1358,7 +1395,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val claimedCupDose = if (observedCup) currentPreparation?.takeIf {
             it.shotId != null && it.shotId == cupOwner?.chartTraceIdentity
         } else null
-        val preparedDose = if (!observedCup) currentPreparation?.takeIf { it.shotId == null } else null
+        val preparedDose = if (!active) currentPreparation?.takeIf { it.shotId == null } else null
         val confirmedPreparedDose = preparedDose?.takeIf { it.confirmed }
         val unconfirmedPreparedDose = preparedDose?.takeIf { !it.confirmed }
         if (unconfirmedPreparedDose != null) {
@@ -1372,21 +1409,21 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         } else {
             unconfirmedDoseBanner.visibility = View.GONE
         }
+        val cupBeanId = cupNotes?.beanId?.takeIf { it.isNotBlank() } ?: claimedCupDose?.beanId
         val cupBeanName = cupNotes?.let { n ->
             n.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(n.beanId, it) }
         } ?: claimedCupDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         val cupDoseMg = cupNotes?.doseMg ?: claimedCupDose?.amountMg
-        val preparedBeanName = preparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
-        val headerBean = ExtractionHeaderBean.resolve(
-            observedCup = observedCup,
-            cupBeanName = cupBeanName,
-            cupDoseMg = cupDoseMg,
-            preparedBeanName = preparedBeanName,
-            preparedDoseMg = preparedDose?.amountMg,
-            preparedConfirmed = preparedDose?.confirmed == true,
-        )
-        val shownBeanName = cupBeanName ?: confirmedPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
-        val shownDoseMg = cupDoseMg ?: confirmedPreparedDose?.amountMg
+        val shownBeanName = if (!active && confirmedPreparedDose != null) {
+            app.beanDisplayNameFor(confirmedPreparedDose.beanId, confirmedPreparedDose.beanName)
+        } else {
+            cupBeanName ?: confirmedPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        }
+        val shownDoseMg = if (!active && confirmedPreparedDose != null) {
+            confirmedPreparedDose.amountMg
+        } else {
+            cupDoseMg ?: confirmedPreparedDose?.amountMg
+        }
         val selectedSequence = (if (observedCup) displayCurve else item)?.sequenceDocument
         val seqLive = cupOwner?.activeSequenceStatus(now)
         val tempText = if (selectedSequence != null && selectedSequence.initialTemperatureC != selectedSequence.finalTemperatureC) {
@@ -1520,48 +1557,17 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight)
         } == true
         val canOpenBeanPrep = !active && !taskHost.observeOnly && !navigationLocked
-        if (headerBean != null) {
-            compactBean.show(headerBean.label)
-            compactBean.setTextColor(if (headerBean.unconfirmed) visual.warningInk else style.muted)
-            compactBean.contentDescription = if (canOpenBeanPrep) {
-                "${getString(R.string.journal_bean)} ${headerBean.summary} · ${getString(R.string.dose_title)}"
-            } else {
-                "${getString(R.string.journal_bean)} ${headerBean.summary}"
-            }
-            if (compactBeanClickable != canOpenBeanPrep) {
-                compactBeanClickable = canOpenBeanPrep
-                if (canOpenBeanPrep) {
-                    compactBean.minWidth = dp(48)
-                    compactBean.minimumWidth = dp(48)
-                    compactBean.minHeight = dp(48)
-                    compactBean.minimumHeight = dp(48)
-                    compactBean.background = compactBeanRipple
-                    compactBean.isFocusable = true
-                    compactBean.setOnClickListener {
-                        val locked = service?.let {
-                            ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight)
-                        } == true
-                        if (!taskHost.observeOnly && !locked) {
-                            startActivity(Intent(host, BeanPreparationActivity::class.java))
-                        }
-                    }
-                } else {
-                    compactBean.minWidth = 0
-                    compactBean.minimumWidth = 0
-                    compactBean.minHeight = 0
-                    compactBean.minimumHeight = 0
-                    compactBean.background = null
-                    compactBean.setOnClickListener(null)
-                    compactBean.isClickable = false
-                    compactBean.isFocusable = false
-                }
-            }
-            compactBean.visibility = View.VISIBLE
-        } else {
-            compactBean.show("")
-            compactBean.contentDescription = ""
-            compactBean.visibility = View.GONE
-        }
+        compactBeanBinder.bind(
+            app = app,
+            active = active,
+            observedCup = observedCup,
+            canOpenBeanPrep = canOpenBeanPrep,
+            nextPreparedDose = preparedDose,
+            cupBeanId = cupBeanId,
+            cupBeanName = cupBeanName,
+            cupDoseMg = cupDoseMg,
+            preferredBatchId = claimedCupDose?.batchId,
+        )
         compactClock.show(shownShotLabel)
         compactClock.setTextColor(when {
             manualOutcome == ManualShotPresentationGate.Outcome.UNKNOWN || displayState == ExtractionState.OUTCOME_UNKNOWN ->
@@ -1835,11 +1841,14 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             startProtected || !startAction.isEnabled -> StartButtonTone.BLOCKED
             else -> StartButtonTone.READY
         }
-        if (appliedStartSurface != (startAction to startTone)) {
-            appliedStartSurface = startAction to startTone
+        val splitAttached = beanQuickAction.visibility == View.VISIBLE
+        if (appliedStartSurface != Triple(startAction, startTone, splitAttached)) {
+            appliedStartSurface = Triple(startAction, startTone, splitAttached)
             val strokePx = dp(1).coerceAtLeast(1)
+            val r = dp(12).toFloat()
             val startSurface = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
+                if (splitAttached) cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+                else cornerRadius = r
                 when (startTone) {
                     StartButtonTone.READY -> setColor(visual.liveStart)
                     StartButtonTone.PREHEATING -> {
@@ -1858,7 +1867,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }
             val startMask = android.graphics.drawable.GradientDrawable().apply {
                 setColor(android.graphics.Color.WHITE)
-                cornerRadius = dp(12).toFloat()
+                if (splitAttached) cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+                else cornerRadius = r
             }
             val rippleColor = when (startTone) {
                 StartButtonTone.READY -> 0x33FFFFFF

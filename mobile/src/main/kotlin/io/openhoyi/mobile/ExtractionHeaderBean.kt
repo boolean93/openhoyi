@@ -1,9 +1,27 @@
 package io.openhoyi.mobile
 
 import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.drawable.DrawableCompat
+import java.util.UUID
 
 /** Compact inline bean and dose presentation beside the curve title in the extraction header. */
 internal object ExtractionHeaderBean {
@@ -17,6 +35,39 @@ internal object ExtractionHeaderBean {
         val identityWidth: Int,
         val beanWidth: Int,
     )
+
+    data class BatchStock(
+        val batchId: String,
+        val beanId: String,
+        val balanceMg: Long,
+        val archived: Boolean,
+    )
+
+    sealed interface RefillOutcome {
+        data class Ready(
+            val batchId: String,
+            val beanId: String,
+            val beanName: String,
+            val doseMg: Long,
+        ) : RefillOutcome
+
+        data class Insufficient(
+            val batchId: String,
+            val beanId: String,
+            val beanName: String,
+            val remainingMg: Long,
+            val requestedDoseMg: Long,
+        ) : RefillOutcome
+
+        data class Depleted(
+            val beanId: String,
+            val beanName: String,
+        ) : RefillOutcome
+
+        data class Missing(
+            val beanName: String,
+        ) : RefillOutcome
+    }
 
     fun resolve(
         observedCup: Boolean,
@@ -38,6 +89,46 @@ internal object ExtractionHeaderBean {
             summary = summary,
             unconfirmed = !observedCup && !preparedConfirmed,
         )
+    }
+
+    /**
+     * Evaluates whether a completed cup's bean can be refilled in place for the next shot, or
+     * surfaces an explicit shortage / depleted / missing-from-inventory reason.
+     */
+    fun evaluateRefill(
+        cupBeanId: String?,
+        cupBeanName: String?,
+        cupDoseMg: Long?,
+        preferredBatchId: String?,
+        batches: List<BatchStock>,
+    ): RefillOutcome? {
+        val cleanName = cupBeanName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val doseMg = cupDoseMg?.takeIf { it > 0L } ?: return null
+        val beanId = cupBeanId?.trim()?.takeIf { it.isNotEmpty() } ?: return RefillOutcome.Missing(cleanName)
+        val activeBatches = batches.filter { it.beanId == beanId && !it.archived }
+        if (activeBatches.isEmpty()) return RefillOutcome.Missing(cleanName)
+
+        val preferred = preferredBatchId?.let { id -> activeBatches.firstOrNull { it.batchId == id } }
+        if (preferred != null && preferred.balanceMg >= doseMg) {
+            return RefillOutcome.Ready(preferred.batchId, beanId, cleanName, doseMg)
+        }
+        val bestFit = activeBatches
+            .filter { it.balanceMg >= doseMg }
+            .maxByOrNull { it.balanceMg }
+        if (bestFit != null) {
+            return RefillOutcome.Ready(bestFit.batchId, beanId, cleanName, doseMg)
+        }
+        val highestRemaining = activeBatches.maxByOrNull { it.balanceMg }
+        if (highestRemaining != null && highestRemaining.balanceMg > 0L) {
+            return RefillOutcome.Insufficient(
+                batchId = highestRemaining.batchId,
+                beanId = beanId,
+                beanName = cleanName,
+                remainingMg = highestRemaining.balanceMg,
+                requestedDoseMg = doseMg,
+            )
+        }
+        return RefillOutcome.Depleted(beanId, cleanName)
     }
 
     /**
@@ -70,6 +161,475 @@ internal object ExtractionHeaderBean {
         }
         val allocatedBean = minOf(safeBean, (usable - allocatedIdentity).coerceAtLeast(0))
         return WidthAllocation(identityWidth = allocatedIdentity, beanWidth = allocatedBean)
+    }
+}
+
+/**
+ * Single-line left segment fused onto the Start Extraction button (split primary button).
+ * Surfaces one-tap same-bean refill, settled ready state, or explicit low-stock / missing cues.
+ */
+internal class ExtractionBeanQuickActionView(
+    context: Context,
+    private val style: TaskProductVisualStyle,
+    private val visual: ExtractionHistoryVisualStyle,
+    minHeightPx: Int,
+    cornerRadiusDp: Int = 12,
+    compact: Boolean = false,
+) : LinearLayout(context) {
+    enum class Tone { NONE, REFILL, READY, WARNING }
+
+    private fun dp(value: Int) = style.dp(value)
+
+    private val brightPrimarySurface = style.studio && visual.isDark
+    private val leftRadii = dp(cornerRadiusDp).toFloat().let { r ->
+        floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+    }
+
+    private val refillFill: Int
+        get() = when {
+            brightPrimarySurface -> Color.parseColor("#DCDCD7")
+            style.studio -> Color.parseColor("#242428")
+            else -> ColorUtils.blendARGB(visual.liveStart, Color.BLACK, 0.16f)
+        }
+    private val refillInk: Int
+        get() = if (brightPrimarySurface) Color.parseColor("#222226") else Color.parseColor("#E8E8EC")
+    private val refillIconInk: Int
+        get() = if (brightPrimarySurface) Color.parseColor("#52525A") else Color.parseColor("#B8B8C0")
+
+    private val readyFill: Int
+        get() = if (brightPrimarySurface) Color.parseColor("#1F6B46") else Color.parseColor("#1C2B22")
+    private val readyInk: Int
+        get() = if (brightPrimarySurface) Color.WHITE else Color.parseColor("#9CE0B8")
+
+    private val warnFill: Int
+        get() = if (brightPrimarySurface) Color.parseColor("#7D4E16") else Color.parseColor("#302518")
+    private val warnInk: Int
+        get() = if (brightPrimarySurface) Color.parseColor("#FFF3DA") else Color.parseColor("#F0CF86")
+
+    private val refillBg: Drawable by lazy {
+        segmentDrawable(refillFill, if (brightPrimarySurface) 0x1F000000 else 0x33FFFFFF)
+    }
+    private val readyBg: Drawable by lazy { segmentDrawable(readyFill, 0x33FFFFFF) }
+    private val warnBg: Drawable by lazy { segmentDrawable(warnFill, 0x33FFFFFF) }
+
+    private val refillRingIcon: Drawable by lazy {
+        val sizePx = dp(15)
+        val density = context.resources.displayMetrics.density
+        object : Drawable() {
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.85f * density
+                color = refillIconInk
+            }
+            override fun draw(canvas: Canvas) {
+                val r = (minOf(bounds.width(), bounds.height()) - paint.strokeWidth) / 2f - 0.5f * density
+                canvas.drawCircle(bounds.exactCenterX(), bounds.exactCenterY(), r.coerceAtLeast(1f), paint)
+            }
+            override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+            override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter }
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+            override fun getIntrinsicWidth(): Int = sizePx
+            override fun getIntrinsicHeight(): Int = sizePx
+        }.apply { setBounds(0, 0, sizePx, sizePx) }
+    }
+
+    private val readyBeanIcon: Drawable? by lazy {
+        val sizePx = dp(16)
+        ContextCompat.getDrawable(context, R.drawable.nav_beans)?.mutate()?.let { raw ->
+            val wrapped = DrawableCompat.wrap(raw)
+            DrawableCompat.setTint(wrapped, readyInk)
+            wrapped.setBounds(0, 0, sizePx, sizePx)
+            wrapped
+        }
+    }
+
+    private val warnAlertIcon: Drawable by lazy {
+        val sizePx = dp(15)
+        val density = context.resources.displayMetrics.density
+        object : Drawable() {
+            private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.65f * density
+                strokeCap = Paint.Cap.ROUND
+                color = warnInk
+            }
+            private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = warnInk
+            }
+            override fun draw(canvas: Canvas) {
+                val cx = bounds.exactCenterX()
+                val cy = bounds.exactCenterY()
+                val s = minOf(bounds.width(), bounds.height()) / 24f
+                canvas.drawCircle(cx, cy, 9.2f * s, strokePaint)
+                canvas.drawLine(cx, cy - 4.2f * s, cx, cy + 0.6f * s, strokePaint)
+                canvas.drawCircle(cx, cy + 4.1f * s, 1.25f * s, dotPaint)
+            }
+            override fun setAlpha(alpha: Int) {
+                strokePaint.alpha = alpha
+                dotPaint.alpha = alpha
+            }
+            override fun setColorFilter(colorFilter: ColorFilter?) {
+                strokePaint.colorFilter = colorFilter
+                dotPaint.colorFilter = colorFilter
+            }
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+            override fun getIntrinsicWidth(): Int = sizePx
+            override fun getIntrinsicHeight(): Int = sizePx
+        }.apply { setBounds(0, 0, sizePx, sizePx) }
+    }
+
+    private fun segmentDrawable(fill: Int, ripple: Int): Drawable {
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadii = leftRadii
+            setColor(fill)
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadii = leftRadii
+            setColor(Color.WHITE)
+        }
+        return RippleDrawable(ColorStateList.valueOf(ripple), bg, mask)
+    }
+
+    private val label = TextView(context).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 13f else 14f)
+        typeface = TaskTypography.face(context, 500)
+        includeFontPadding = false
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER
+        setPadding(dp(if (compact) 11 else 14), 0, dp(if (compact) 11 else 14), 0)
+    }
+    private val seamDivider = View(context).apply {
+        setBackgroundColor(if (brightPrimarySurface) 0x24000000 else 0x24FFFFFF)
+    }
+
+    private var appliedTone = Tone.NONE
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        tag = "product/extraction/bean-quick-action"
+        minimumHeight = minHeightPx
+        minimumWidth = dp(if (compact) 64 else 72)
+        addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        addView(seamDivider, LayoutParams(dp(1).coerceAtLeast(1), LayoutParams.MATCH_PARENT))
+        keepOwnBackdropTreatment()
+        isClickable = true
+        isFocusable = true
+        visibility = View.GONE
+    }
+
+    fun render(tone: Tone, text: String, description: String) {
+        if (appliedTone != tone) {
+            appliedTone = tone
+            when (tone) {
+                Tone.REFILL -> {
+                    background = refillBg
+                    label.setTextColor(refillInk)
+                    label.setCompoundDrawablesRelative(refillRingIcon, null, null, null)
+                    label.compoundDrawablePadding = dp(6)
+                    seamDivider.setBackgroundColor(if (brightPrimarySurface) 0x24000000 else 0x24FFFFFF)
+                }
+                Tone.READY -> {
+                    background = readyBg
+                    label.setTextColor(readyInk)
+                    label.setCompoundDrawablesRelative(readyBeanIcon, null, null, null)
+                    label.compoundDrawablePadding = dp(6)
+                    seamDivider.setBackgroundColor(if (brightPrimarySurface) Color.TRANSPARENT else 0x24FFFFFF)
+                }
+                Tone.WARNING -> {
+                    background = warnBg
+                    label.setTextColor(warnInk)
+                    label.setCompoundDrawablesRelative(warnAlertIcon, null, null, null)
+                    label.compoundDrawablePadding = dp(6)
+                    seamDivider.setBackgroundColor(if (brightPrimarySurface) Color.TRANSPARENT else 0x24FFFFFF)
+                }
+                Tone.NONE -> Unit
+            }
+        }
+        if (label.text.toString() != text) label.text = text
+        if (contentDescription?.toString() != description) contentDescription = description
+        if (visibility != View.VISIBLE) visibility = View.VISIBLE
+    }
+
+    fun hide() {
+        appliedTone = Tone.NONE
+        setOnClickListener(null)
+        setOnLongClickListener(null)
+        isLongClickable = false
+        if (visibility != View.GONE) visibility = View.GONE
+    }
+}
+
+/** Shared extraction bean presentation (plain header text) + bottom-dock one-tap refill binder. */
+internal class ExtractionHeaderBeanBinder(
+    private val activity: ThemedActivity,
+    private val beanView: TextView,
+    private val plainRipple: Drawable,
+    private val quickActionView: ExtractionBeanQuickActionView,
+    private val style: TaskProductVisualStyle,
+    private val visual: ExtractionHistoryVisualStyle,
+    private val isLocked: () -> Boolean,
+    private val onRefresh: () -> Unit,
+) {
+    private var headerClickable: Boolean? = null
+
+    private fun dp(value: Int) = style.dp(value)
+
+    private fun setTextIfChanged(value: String) {
+        if (beanView.text.toString() != value) beanView.text = value
+    }
+
+    fun release() {
+        // Kept for lifecycle symmetry with callers.
+    }
+
+    fun bind(
+        app: MobileApplication,
+        active: Boolean,
+        observedCup: Boolean,
+        canOpenBeanPrep: Boolean,
+        nextPreparedDose: BeanPreparation.Dose?,
+        cupBeanId: String?,
+        cupBeanName: String?,
+        cupDoseMg: Long?,
+        preferredBatchId: String?,
+    ) {
+        bindHeaderText(
+            app = app,
+            active = active,
+            observedCup = observedCup,
+            canOpenBeanPrep = canOpenBeanPrep,
+            nextPreparedDose = nextPreparedDose,
+            cupBeanName = cupBeanName,
+            cupDoseMg = cupDoseMg,
+        )
+        bindQuickAction(
+            app = app,
+            active = active,
+            observedCup = observedCup,
+            canOpenBeanPrep = canOpenBeanPrep,
+            nextPreparedDose = nextPreparedDose,
+            cupBeanId = cupBeanId,
+            cupBeanName = cupBeanName,
+            cupDoseMg = cupDoseMg,
+            preferredBatchId = preferredBatchId,
+        )
+    }
+
+    private fun bindHeaderText(
+        app: MobileApplication,
+        active: Boolean,
+        observedCup: Boolean,
+        canOpenBeanPrep: Boolean,
+        nextPreparedDose: BeanPreparation.Dose?,
+        cupBeanName: String?,
+        cupDoseMg: Long?,
+    ) {
+        val showPrepared = !active && nextPreparedDose != null
+        val preparedName = nextPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        val display = ExtractionHeaderBean.resolve(
+            observedCup = !showPrepared && observedCup,
+            cupBeanName = cupBeanName,
+            cupDoseMg = cupDoseMg,
+            preparedBeanName = if (showPrepared) preparedName else null,
+            preparedDoseMg = if (showPrepared) nextPreparedDose?.amountMg else null,
+            preparedConfirmed = nextPreparedDose?.confirmed == true,
+        )
+        if (display == null) {
+            setTextIfChanged("")
+            beanView.contentDescription = ""
+            beanView.setOnClickListener(null)
+            beanView.isClickable = false
+            beanView.visibility = View.GONE
+            return
+        }
+        setTextIfChanged(display.label)
+        beanView.setTextColor(if (display.unconfirmed) visual.warningInk else style.muted)
+        beanView.contentDescription = if (canOpenBeanPrep) {
+            "${activity.getString(R.string.journal_bean)} ${display.summary} · ${activity.getString(R.string.dose_title)}"
+        } else {
+            "${activity.getString(R.string.journal_bean)} ${display.summary}"
+        }
+        if (headerClickable != canOpenBeanPrep) {
+            headerClickable = canOpenBeanPrep
+            if (canOpenBeanPrep) {
+                beanView.minWidth = dp(48)
+                beanView.minimumWidth = dp(48)
+                beanView.minHeight = dp(48)
+                beanView.minimumHeight = dp(48)
+                beanView.background = plainRipple
+                beanView.setPadding(dp(2), 0, dp(4), 0)
+                beanView.isFocusable = true
+                beanView.setOnClickListener { openBeanPrep(null) }
+            } else {
+                beanView.minWidth = 0
+                beanView.minimumWidth = 0
+                beanView.minHeight = 0
+                beanView.minimumHeight = 0
+                beanView.background = null
+                beanView.setPadding(0, 0, 0, 0)
+                beanView.setOnClickListener(null)
+                beanView.isClickable = false
+                beanView.isFocusable = false
+            }
+        } else if (canOpenBeanPrep) {
+            beanView.setOnClickListener { openBeanPrep(null) }
+        }
+        beanView.visibility = View.VISIBLE
+    }
+
+    private fun bindQuickAction(
+        app: MobileApplication,
+        active: Boolean,
+        observedCup: Boolean,
+        canOpenBeanPrep: Boolean,
+        nextPreparedDose: BeanPreparation.Dose?,
+        cupBeanId: String?,
+        cupBeanName: String?,
+        cupDoseMg: Long?,
+        preferredBatchId: String?,
+    ) {
+        if (active || !canOpenBeanPrep) {
+            quickActionView.hide()
+            return
+        }
+
+        // 1. Confirmed next-cup dose already prepared -> stay calmly visible on the split left edge until brewing begins.
+        if (nextPreparedDose != null) {
+            if (!nextPreparedDose.confirmed) {
+                quickActionView.hide()
+                return
+            }
+            val grams = BeanQuantity.formatGrams(nextPreparedDose.amountMg)
+            val resolvedName = app.beanDisplayNameFor(nextPreparedDose.beanId, nextPreparedDose.beanName)
+            quickActionView.render(
+                tone = ExtractionBeanQuickActionView.Tone.READY,
+                text = activity.getString(R.string.extraction_bean_quick_ready, grams),
+                description = activity.getString(R.string.extraction_bean_quick_ready_desc, resolvedName, grams),
+            )
+            quickActionView.setOnClickListener { openBeanPrep(null) }
+            quickActionView.setOnLongClickListener(null)
+            quickActionView.isLongClickable = false
+            return
+        }
+
+        // 2. Completed cup with bean on screen, idle, no next dose prepared -> offer one-tap refill or shortage cue.
+        if (!observedCup) {
+            quickActionView.hide()
+            return
+        }
+        val inv = app.beanInventoryResult.getOrNull() ?: run {
+            quickActionView.hide()
+            return
+        }
+        val batches = inv.batches().map { b ->
+            ExtractionHeaderBean.BatchStock(
+                batchId = b.batch.id,
+                beanId = b.batch.bean.id,
+                balanceMg = b.balanceMg,
+                archived = app.isBatchArchived(b.batch.id),
+            )
+        }
+        val refill = ExtractionHeaderBean.evaluateRefill(
+            cupBeanId = cupBeanId,
+            cupBeanName = cupBeanName,
+            cupDoseMg = cupDoseMg,
+            preferredBatchId = preferredBatchId,
+            batches = batches,
+        )
+        when (refill) {
+            is ExtractionHeaderBean.RefillOutcome.Ready -> {
+                val grams = BeanQuantity.formatGrams(refill.doseMg)
+                quickActionView.render(
+                    tone = ExtractionBeanQuickActionView.Tone.REFILL,
+                    text = activity.getString(R.string.extraction_bean_quick_refill, grams),
+                    description = activity.getString(R.string.extraction_bean_quick_refill_desc, refill.beanName, grams),
+                )
+                quickActionView.setOnClickListener { performQuickRefill(app, refill) }
+                quickActionView.setOnLongClickListener { openBeanPrep(refill.batchId); true }
+            }
+            is ExtractionHeaderBean.RefillOutcome.Insufficient -> {
+                val rem = BeanQuantity.formatGrams(refill.remainingMg)
+                val label = activity.getString(R.string.extraction_bean_quick_insufficient, rem)
+                quickActionView.render(
+                    tone = ExtractionBeanQuickActionView.Tone.WARNING,
+                    text = label,
+                    description = "${refill.beanName} · $label",
+                )
+                quickActionView.setOnClickListener { openBeanPrep(refill.batchId) }
+                quickActionView.setOnLongClickListener(null)
+                quickActionView.isLongClickable = false
+            }
+            is ExtractionHeaderBean.RefillOutcome.Depleted -> {
+                val label = activity.getString(R.string.extraction_bean_quick_depleted)
+                quickActionView.render(
+                    tone = ExtractionBeanQuickActionView.Tone.WARNING,
+                    text = label,
+                    description = "${refill.beanName} · $label",
+                )
+                quickActionView.setOnClickListener { openBeanPrep(null) }
+                quickActionView.setOnLongClickListener(null)
+                quickActionView.isLongClickable = false
+            }
+            is ExtractionHeaderBean.RefillOutcome.Missing -> {
+                val label = activity.getString(R.string.extraction_bean_quick_missing)
+                quickActionView.render(
+                    tone = ExtractionBeanQuickActionView.Tone.WARNING,
+                    text = label,
+                    description = "${refill.beanName} · $label",
+                )
+                quickActionView.setOnClickListener { openBeanPrep(null) }
+                quickActionView.setOnLongClickListener(null)
+                quickActionView.isLongClickable = false
+            }
+            null -> quickActionView.hide()
+        }
+    }
+
+    private fun performQuickRefill(app: MobileApplication, target: ExtractionHeaderBean.RefillOutcome.Ready) {
+        if (isLocked()) return
+        quickActionView.isEnabled = false
+        val eventId = UUID.randomUUID().toString()
+        val confirmed = runCatching {
+            val preparation = app.beanPreparationResult.getOrThrow()
+            val inventory = app.beanInventoryResult.getOrThrow()
+            synchronized(preparation) {
+                val activeDose = preparation.current()
+                check(activeDose == null || activeDose.shotId != null)
+                preparation.selectAndConfirm(
+                    eventId = eventId,
+                    batchId = target.batchId,
+                    beanId = target.beanId,
+                    beanName = target.beanName,
+                    amountMg = target.doseMg,
+                    inventory = inventory,
+                )
+            }
+        }
+        quickActionView.isEnabled = true
+        if (confirmed.isSuccess) {
+            runCatching {
+                app.beanMetadataResult.getOrThrow().setDefaultDoseMg(target.beanId, target.doseMg)
+            }
+            onRefresh()
+        } else {
+            openBeanPrep(target.batchId)
+        }
+    }
+
+    private fun openBeanPrep(batchId: String?) {
+        if (isLocked()) return
+        val intent = Intent(activity, BeanPreparationActivity::class.java)
+        if (!batchId.isNullOrBlank()) {
+            intent.putExtra(BeanPreparationActivity.EXTRA_BATCH_ID, batchId)
+        }
+        activity.startActivity(intent)
     }
 }
 
