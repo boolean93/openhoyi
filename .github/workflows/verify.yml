@@ -14,6 +14,8 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      GRADLE_OPTS: -Dorg.gradle.caching=true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,7 +45,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.scope.outputs.mode == 'full'
       - uses: android-actions/setup-android@v4
         if: steps.scope.outputs.mode == 'full'
         with:

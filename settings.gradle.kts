@@ -1,18 +1,53 @@
 pluginManagement {
-    repositories { mavenCentral(); google { content { includeGroupByRegex("com\\.android.*"); includeGroupByRegex("androidx.*"); includeGroupByRegex("com\\.google\\.testing.*") } }; gradlePluginPortal() }
+    val isGitHubActions = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
+    repositories {
+        if (isGitHubActions) {
+            exclusiveContent {
+                forRepository { google() }
+                filter {
+                    includeGroupByRegex("com\\.android.*")
+                    includeGroupByRegex("androidx.*")
+                    includeGroupByRegex("com\\.google\\.android\\..*")
+                    includeGroupByRegex("com\\.google\\.testing.*")
+                }
+            }
+            maven("https://maven-central.storage-download.googleapis.com/maven2")
+            mavenCentral()
+            gradlePluginPortal()
+        } else {
+            mavenCentral()
+            google { content { includeGroupByRegex("com\\.android.*"); includeGroupByRegex("androidx.*"); includeGroupByRegex("com\\.google\\.testing.*") } }
+            gradlePluginPortal()
+        }
+    }
     resolutionStrategy.eachPlugin {
         if (requested.id.id.startsWith("org.jetbrains.kotlin")) useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:${requested.version}")
         if (requested.id.id.startsWith("com.android.")) useModule("com.android.tools.build:gradle:${requested.version}")
     }
 }
 dependencyResolutionManagement {
+    val isGitHubActions = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
     repositories {
-        mavenCentral()
-        // Optional repository mirror for networks unable to reach dl.google.com.
-        if (providers.gradleProperty("googleMirror").orNull == "aliyun") {
-            maven("https://maven.aliyun.com/repository/google") { content { includeGroupByRegex("com\\.android.*"); includeGroupByRegex("androidx.*") } }
+        if (isGitHubActions) {
+            exclusiveContent {
+                forRepository { google() }
+                filter {
+                    includeGroupByRegex("com\\.android.*")
+                    includeGroupByRegex("androidx.*")
+                    includeGroupByRegex("com\\.google\\.android\\..*")
+                    includeGroupByRegex("com\\.google\\.testing.*")
+                }
+            }
+            maven("https://maven-central.storage-download.googleapis.com/maven2")
+            mavenCentral()
+        } else {
+            mavenCentral()
+            // Optional repository mirror for networks unable to reach dl.google.com.
+            if (providers.gradleProperty("googleMirror").orNull == "aliyun") {
+                maven("https://maven.aliyun.com/repository/google") { content { includeGroupByRegex("com\\.android.*"); includeGroupByRegex("androidx.*") } }
+            }
+            google()
         }
-        google()
     }
 }
 rootProject.name = "openhoyi"
