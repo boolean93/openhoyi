@@ -28,7 +28,7 @@ class AiConsentPolicyTest {
         assertTrue(activity.contains("getString(R.string.ai_consent_body, AiChatPolicy.SEARCH_CALLS)"))
         assertFalse(activity.contains("deepseek_v4_compact"))
         val ordinarySend = activity.substringAfter("private fun sendOrConfirm()").substringBefore("private fun withChatConsent")
-        assertFalse(ordinarySend.contains("confirmOcr("))
+        assertFalse(ordinarySend.contains("startOcr("))
         assertTrue(ordinarySend.contains("withChatConsent { sendAfterConsent(text) }"))
         val completionSend = activity.substringAfter("override fun onPostResume()").substringBefore("private fun abandonCompletionReview")
         assertTrue(completionSend.indexOf("withChatConsent(") in 0 until completionSend.indexOf("completionReviewAccess.consume("))
@@ -36,15 +36,26 @@ class AiConsentPolicyTest {
         assertTrue(gate.contains("if (consented()) { onAuthorized(); return }"))
         assertTrue(gate.contains("binding.start()\n                agreed = true\n                onAuthorized()"))
         val continuation = activity.substringAfter("private fun sendAfterConsent").substringBefore("private fun begin")
-        assertTrue(continuation.contains("confirmOcr(document)"))
-        assertTrue(continuation.contains("confirmAttachments(text)"))
+        assertTrue(continuation.contains("startOcr(document, epoch, memory.protocol.modelId, continueText = text)"))
+        assertTrue(continuation.contains("begin(text)"))
+        assertFalse(continuation.contains("confirmOcr("))
+        assertFalse(continuation.contains("confirmAttachments("))
     }
-    @Test fun completionRequiresConfirmationOnlyForAttachmentsInActiveHistory() {
+
+    @Test fun singleFirstUseConsentRemovesRepeatedAttachmentOcrAndModelDialogs() {
         val activity = File("src/main/kotlin/io/openhoyi/mobile/AiChatActivity.kt").readText()
+        assertFalse(activity.contains("confirmAttachments("))
+        assertFalse(activity.contains("confirmOcr("))
+        assertFalse(activity.contains("confirmModel("))
+        assertFalse(activity.contains("ai_attachment_send_title"))
+        assertFalse(activity.contains("ai_ocr_title"))
+        assertFalse(activity.contains("ai_model_switch_title"))
         val completion = activity.substringAfter("override fun onPostResume()").substringBefore("private fun abandonCompletionReview")
-        assertTrue(completion.indexOf("confirmAttachments(emptyList())") in 0 until completion.indexOf("begin(review.line("))
-        val confirmation = activity.substringAfter("private fun confirmAttachments(").substringBefore("private fun pickAttachment")
-        assertTrue(confirmation.contains("history.messages.any { AiAttachmentConversation.items(it).isNotEmpty() }"))
-        assertTrue(confirmation.contains("if (outgoing.isEmpty() && !active) { onConfirmed(); return }"))
+        assertTrue(completion.contains("begin(review.line("))
+        val models = activity.substringAfter("private fun showModels()").substringBefore("private fun switchModel(")
+        assertTrue(models.contains("switchModel(target)"))
+        val ocr = activity.substringAfter("private fun startOcr(").substringBefore("private fun showReasoning(")
+        assertTrue(ocr.contains("shouldContinue = status == AiOcrStatus.READY && continueText != null"))
+        assertTrue(ocr.contains("sendAfterConsent(currentText)"))
     }
 }

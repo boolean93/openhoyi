@@ -29,8 +29,11 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.AbsListView
+import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -300,10 +303,8 @@ class AiChatActivity : ThemedActivity() {
                 memory.notice = R.string.completion_card_unavailable
                 render()
             } else {
-                confirmAttachments(emptyList()) {
-                    val question = if (review.fromHistory) R.string.history_ai_review_request else R.string.completion_card_request
-                    begin(review.line(getString(question)), review.keyRevision, review.historyId.takeIf { review.fromHistory })
-                }
+                val question = if (review.fromHistory) R.string.history_ai_review_request else R.string.completion_card_request
+                begin(review.line(getString(question)), review.keyRevision, review.historyId.takeIf { review.fromHistory })
             }
         }
     }
@@ -489,19 +490,6 @@ class AiChatActivity : ThemedActivity() {
         AiOcrStatus.LIMIT -> R.string.ai_ocr_context_limit
         AiOcrStatus.IN_FLIGHT, AiOcrStatus.UNKNOWN, AiOcrStatus.FAILED -> R.string.ai_ocr_unknown
     }
-    private fun confirmOcr(document: AiAttachment) {
-        if (attachmentBusy || busy || attachmentDialog != null || memory.ocr.any { it.original.id == document.id }) return
-        val epoch = memory.credentialEpoch ?: return
-        val modelId = memory.protocol.modelId
-        val version = memory.attachmentGeneration
-        attachmentDialog = AlertDialog.Builder(this).setTitle(R.string.ai_ocr_title).setMessage(R.string.ai_ocr_consent)
-            .setNegativeButton(R.string.ai_cancel, null).setPositiveButton(R.string.ai_ocr_agree) { _, _ ->
-                if (!busy && !attachmentBusy && memory.credentialEpoch == epoch && memory.protocol.modelId == modelId && memory.attachmentGeneration == version) startOcr(document, epoch, modelId)
-            }.create().also { dialog ->
-                dialog.setOnDismissListener { if (attachmentDialog === dialog) attachmentDialog = null }
-                dialog.show(); visual.dialog(dialog)
-            }
-    }
     private fun cancelOcr(saveState: Boolean = true) {
         val job = ocrRequest ?: return
         memory.ocr.replaceAll { if (it.status == AiOcrStatus.IN_FLIGHT) AiOcrRecord(it.original, AiOcrStatus.UNKNOWN) else it }
@@ -509,7 +497,7 @@ class AiChatActivity : ThemedActivity() {
         job.cancel()
         if (saveState) { memory.notice = R.string.ai_ocr_unknown; persistSession() }
     }
-    private fun startOcr(document: AiAttachment, epoch: String, modelId: String) {
+    private fun startOcr(document: AiAttachment, epoch: String, modelId: String, continueText: String? = null) {
         if (memory.ocr.any { it.original.id == document.id }) return
         if (AiKeyStore(this).status() != AiKeyStatus.SAVED) { memory.notice = R.string.ai_key_unavailable; render(); return }
         val revision = AiKeyStore(this).revision()
@@ -526,6 +514,7 @@ class AiChatActivity : ThemedActivity() {
             val stopObserver = AiKeyStore(this@AiChatActivity).observeMutation(client::close)
             val created = java.util.concurrent.atomic.AtomicReference<AiAttachment?>()
             var referenced = false
+            var shouldContinue = false
             fun current() = ocrFence.current(operation) && memory.credentialEpoch == epoch && memory.protocol.modelId == modelId && memory.contextGeneration == contextToken && AiKeyStore(this@AiChatActivity).revision() == revision
             try {
                 val result = withContext(Dispatchers.IO) { vault.load(document).use { client.recognize(document, it.bytes) } }
@@ -540,6 +529,7 @@ class AiChatActivity : ThemedActivity() {
                 memory.ocr.add(AiOcrRecord(document, status, extracted, result.pages, result.referenceInput, result.referenceOutput))
                 referenced = true; memory.attachmentGeneration++; memory.contextGeneration++
                 memory.notice = ocrNotice(status); persistSession()
+                shouldContinue = status == AiOcrStatus.READY && continueText != null
             } catch (_: CancellationException) {
                 if (current()) {
                     memory.ocr.removeAll { it.original.id == document.id }; memory.ocr.add(AiOcrRecord(document, AiOcrStatus.UNKNOWN))
@@ -558,6 +548,14 @@ class AiChatActivity : ThemedActivity() {
                     attachmentBusy = false; ocrRequest = null
                     if (current()) persistSession()
                     if (!isDestroyed) render()
+                    if (shouldContinue && !isDestroyed && !isFinishing && !busy && !attachmentBusy &&
+                        memory.credentialEpoch == epoch && memory.protocol.modelId == modelId &&
+                        AiKeyStore(this@AiChatActivity).revision() == revision) {
+                        val currentText = input.text.toString().ifBlank { if (memory.attachments.isNotEmpty()) getString(R.string.ai_attachment_question) else "" }
+                        if (currentText == continueText && AiChatPolicy.accepts(memory.lines, currentText)) {
+                            sendAfterConsent(currentText)
+                        }
+                    }
                 }
             }
         }
@@ -577,69 +575,57 @@ class AiChatActivity : ThemedActivity() {
             }
     }
 
+    private fun modelOptionLabel(spec: AiModelSpec): String {
+        val label = getString(if (spec.id == AiModelPolicy.PRO) R.string.ai_model_option_pro else R.string.ai_model_option_flash)
+        return if (spec.id == memory.protocol.modelId) "$label ✓" else label
+    }
+
     private fun showModels() {
         if (busy || attachmentBusy || attachmentDialog != null) return
+        val labels = AiModelPolicy.models.map(::modelOptionLabel)
+        val rows = object : BaseAdapter() {
+            override fun getCount() = labels.size
+            override fun getItem(position: Int) = labels[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                (convertView as? TextView ?: TextView(this@AiChatActivity)).apply {
+                    visual.palette.apply(this, TaskProductVisualStyle.body)
+                    text = labels[position]
+                    setSingleLine(false); maxLines = Int.MAX_VALUE; ellipsize = null
+                    minHeight = maxOf(minHeight, visual.palette.dp(48))
+                    setPadding(visual.palette.dp(24), visual.palette.dp(12), visual.palette.dp(24), visual.palette.dp(12))
+                    layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+        }
         attachmentDialog = AlertDialog.Builder(this).setTitle(R.string.ai_model_choose_title)
-            .setItems(AiModelPolicy.models.map { it.label + if (it.id == memory.protocol.modelId) " ✓" else "" }.toTypedArray()) { _, at ->
+            .setAdapter(rows) { _, at ->
                 val target = AiModelPolicy.models[at]
-                if (target.id != memory.protocol.modelId) scope.launch { confirmModel(target) }
+                if (target.id != memory.protocol.modelId) switchModel(target)
             }.setNegativeButton(R.string.ai_cancel, null).create().also { dialog ->
                 dialog.setOnDismissListener { if (attachmentDialog === dialog) attachmentDialog = null }
                 dialog.show(); visual.dialog(dialog)
             }
     }
-    private fun confirmModel(target: AiModelSpec) {
+    private fun switchModel(target: AiModelSpec) {
         if (busy || attachmentBusy || isFinishing) return
         val source = memory.protocol.modelId
+        if (target.id == source) return
         val epoch = memory.credentialEpoch ?: return
-        AlertDialog.Builder(this).setTitle(getString(R.string.ai_model_switch_title, target.label))
-            .setMessage(R.string.ai_model_switch_body).setNegativeButton(R.string.ai_cancel, null)
-            .setPositiveButton(R.string.ai_model_switch) { _, _ ->
-                if (busy || attachmentBusy || memory.protocol.modelId != source || memory.credentialEpoch != epoch) return@setPositiveButton
-                rememberInput(); cancelCurveProposal()
-                val current = sessionRecord(epoch, sessionUsage)
-                val candidate = try { AiModelSessions.switch(current, target.id) } catch (_: Exception) { memory.notice = R.string.ai_session_unavailable; render(); return@setPositiveButton }
-                val saved = AiSessionTransactions.commit(sessionLock, candidate,
-                    save = { AiKeyStore(this).credentialEpoch() == epoch && sessionStore.save(it) },
-                    committed = { usageGeneration++; sessionBase = it; sessionUsage = it.usage })
-                if (!saved) { memory.notice = R.string.ai_session_unavailable; render(); return@setPositiveButton }
-                clearStreamPreview()
-                memory.clear(); memory.contextGeneration++
-                memory.protocol = candidate.protocol; memory.lines.addAll(candidate.lines)
-                restoreComposer(candidate)
-                memory.ocr.addAll(candidate.ocr); memory.inactive.addAll(candidate.inactive); memory.usage = AiUsageLedger(candidate.usage)
-                configureUsage(); render()
-                if (memory.lines.isNotEmpty() || memory.unfinished != null) scrollToLatestSoon()
-                else scroll?.scrollTo(0, 0)
-            }.create().also { dialog ->
-                attachmentDialog = dialog
-                dialog.setOnDismissListener { if (attachmentDialog === dialog) attachmentDialog = null }
-                dialog.show(); visual.dialog(dialog)
-            }
-    }
-    private fun confirmAttachments(text: String) {
-        confirmAttachments(memory.attachments) {
-            if (input.text.toString().ifBlank { getString(R.string.ai_attachment_question) } == text) begin(text)
-        }
-    }
-
-    private fun confirmAttachments(outgoing: List<AiAttachment>, onConfirmed: () -> Unit) {
-        if (attachmentDialog != null || busy || attachmentBusy) return
-        val history = memory.protocol
-        val active = history.messages.any { AiAttachmentConversation.items(it).isNotEmpty() }
-        if (outgoing.isEmpty() && !active) { onConfirmed(); return }
-        val epoch = memory.credentialEpoch
-        val version = memory.attachmentGeneration
-        attachmentDialog = AlertDialog.Builder(this).setTitle(R.string.ai_attachment_send_title)
-            .setMessage(R.string.ai_attachment_send_body)
-            .setNegativeButton(R.string.ai_cancel, null)
-            .setPositiveButton(R.string.ai_attachment_send) { _, _ ->
-                if (epoch == memory.credentialEpoch && version == memory.attachmentGeneration && history === memory.protocol)
-                    onConfirmed()
-            }.create().also { dialog ->
-                dialog.setOnDismissListener { if (attachmentDialog === dialog) attachmentDialog = null }
-                dialog.show(); visual.dialog(dialog)
-            }
+        rememberInput(); cancelCurveProposal()
+        val current = sessionRecord(epoch, sessionUsage)
+        val candidate = try { AiModelSessions.switch(current, target.id) } catch (_: Exception) { memory.notice = R.string.ai_session_unavailable; render(); return }
+        val saved = AiSessionTransactions.commit(sessionLock, candidate,
+            save = { AiKeyStore(this).credentialEpoch() == epoch && sessionStore.save(it) },
+            committed = { usageGeneration++; sessionBase = it; sessionUsage = it.usage })
+        if (!saved) { memory.notice = R.string.ai_session_unavailable; render(); return }
+        clearStreamPreview()
+        memory.clear(); memory.contextGeneration++
+        memory.protocol = candidate.protocol; memory.lines.addAll(candidate.lines)
+        restoreComposer(candidate)
+        memory.ocr.addAll(candidate.ocr); memory.inactive.addAll(candidate.inactive); memory.usage = AiUsageLedger(candidate.usage)
+        configureUsage(); render()
+        if (memory.lines.isNotEmpty() || memory.unfinished != null) scrollToLatestSoon()
+        else scroll?.scrollTo(0, 0)
     }
     private fun chooseAttachment(choice: AiAttachmentChoice) {
         when (choice) {
@@ -964,18 +950,25 @@ class AiChatActivity : ThemedActivity() {
                 }
             }
     }
-    // Both the chat request and separately confirmed OCR require the current disclosure.
+    // First-use consent covers chat, attachments and document OCR without repeated cost dialogs.
     private fun sendAfterConsent(text: String) {
+        if (busy || attachmentBusy) return
         val document = memory.attachments.firstOrNull { it.kind == AiAttachmentKind.DOCUMENT && memory.ocr.none { r -> r.original.id == it.id && r.status == AiOcrStatus.READY } }
         if (document != null) {
             val attempt = memory.ocr.firstOrNull { it.original.id == document.id }
-            if (attempt == null) confirmOcr(document) else { memory.notice = ocrNotice(attempt.status); render() }
+            if (attempt == null) {
+                val epoch = memory.credentialEpoch
+                if (epoch == null) { memory.notice = R.string.ai_session_unavailable; render(); return }
+                startOcr(document, epoch, memory.protocol.modelId, continueText = text)
+            } else {
+                memory.notice = ocrNotice(attempt.status); render()
+            }
             return
         }
         if (memory.attachments.any { it.kind == AiAttachmentKind.DOCUMENT } && AiContextPolicy.projected(AiProtocolHistory.empty(memory.protocol.modelId), text, AiAttachmentConversation.tokens(listOf(AiAttachmentConversation.message(text, sendAttachments())))) > AiContextPolicy.INPUT_TOKENS) {
             memory.notice = R.string.ai_ocr_context_limit; render(); return
         }
-        confirmAttachments(text)
+        begin(text)
     }
     private fun begin(text: String) = begin(AiChatLine(true, text, sendAttachments()))
 

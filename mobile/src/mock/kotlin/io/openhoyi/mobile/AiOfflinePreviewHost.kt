@@ -73,20 +73,37 @@ internal class AiOfflinePreviewHost(private val activity: Activity, private val 
             8 -> {check(!AiCurveDetail.validId("factory-001"));show(t("内置曲线只读","Factory curves are read-only"),t("生产AiCurveDetail.validId拒绝factory-001；这是纯ID边界检查，不是生产存储层或100条内置曲线实测。","Production AiCurveDetail.validId rejects factory-001. This is a pure ID-boundary check, not storage or all-100-curve acceptance."))}
         }
     }
-    private fun models() = choose(t("独立合成模型会话","Independent synthetic model sessions"),AiModelPolicy.models.map{it.label}) { at ->
-        val target=AiModelPolicy.models[at]
-        show(target.label,context.getString(R.string.ai_model_switch_body),t("模拟切换","Simulate switch")){state.switch(target.id);notice=t("仅合成会话切换；未验证账户权限。","Synthetic conversation switch only; account availability not checked.");sync()}
+    private fun models() = choose(context.getString(R.string.ai_model_choose_title), AiModelPolicy.models.map { spec ->
+        val label = context.getString(if (spec.id == AiModelPolicy.PRO) R.string.ai_model_option_pro else R.string.ai_model_option_flash)
+        if (spec.id == state.session.modelId) "$label ✓" else label
+    }) { at ->
+        val target = AiModelPolicy.models[at]
+        if (target.id != state.session.modelId) {
+            state.switch(target.id)
+            notice = t("仅合成会话切换；未验证账户权限。", "Synthetic conversation switch only; account availability not checked.")
+            sync()
+        }
     }
     private fun send() {
-        when(state.documentStage()) {
-            "needs-ocr" -> show(context.getString(R.string.ai_ocr_title),context.getString(R.string.ai_ocr_consent),t("模拟同意解析","Simulate extraction consent")) {
-                check(state.beginOcr());sync();choose(t("模拟OCR结果","Simulate OCR outcome"),listOf(t("完整结果","Complete"),t("length不完整","Incomplete length"),t("未知 / 已取消","Unknown / cancelled"))) { at ->
-                    state.finishOcr(unknown=at==2,incomplete=at==1);notice=t("不会自动聊天；完整结果请再次点发送。","Chat never starts automatically; tap Send again for complete results.");sync()
+        when (state.documentStage()) {
+            "needs-ocr" -> {
+                check(state.beginOcr()); sync()
+                choose(t("模拟OCR结果", "Simulate OCR outcome"), listOf(t("完整结果", "Complete"), t("length不完整", "Incomplete length"), t("未知 / 已取消", "Unknown / cancelled"))) { at ->
+                    state.finishOcr(unknown = at == 2, incomplete = at == 1)
+                    notice = if (at == 0) {
+                        if (state.sendSynthetic()) t("模拟提取文字后已直接发送合成回答。", "Simulated extraction completed and sent a fixed synthetic answer.") else t("预览样例已达边界，请新建预览。", "Preview fixture limit reached; start a new preview.")
+                    } else {
+                        t("未知/不完整状态阻止重复解析与聊天；没有自动重试。", "Unknown/incomplete state blocks repeated extraction and chat; no automatic retry.")
+                    }
+                    sync()
                 }
             }
-            AiOcrStatus.UNKNOWN.name,AiOcrStatus.INCOMPLETE.name,AiOcrStatus.IN_FLIGHT.name -> {notice=t("未知/不完整状态阻止重复解析与聊天；没有自动重试。","Unknown/incomplete state blocks repeated extraction and chat; no automatic retry.");sync(false)}
-            else -> show(context.getString(R.string.ai_attachment_send_title),context.getString(R.string.ai_attachment_send_body),t("模拟聊天确认","Simulate chat confirmation")) {
-                notice=if(state.sendSynthetic())t("只追加固定合成回答。输入框自由文字未发送、未保存。","Appended a fixed synthetic answer. Free-typed input was not sent or saved.") else t("预览样例已达边界，请新建预览。","Preview fixture limit reached; start a new preview.")
+            AiOcrStatus.UNKNOWN.name, AiOcrStatus.INCOMPLETE.name, AiOcrStatus.IN_FLIGHT.name -> {
+                notice = t("未知/不完整状态阻止重复解析与聊天；没有自动重试。", "Unknown/incomplete state blocks repeated extraction and chat; no automatic retry.")
+                sync(false)
+            }
+            else -> {
+                notice = if (state.sendSynthetic()) t("只追加固定合成回答。输入框自由文字未发送、未保存。", "Appended a fixed synthetic answer. Free-typed input was not sent or saved.") else t("预览样例已达边界，请新建预览。", "Preview fixture limit reached; start a new preview.")
                 sync()
             }
         }
