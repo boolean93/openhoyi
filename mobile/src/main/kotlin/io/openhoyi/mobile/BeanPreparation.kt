@@ -73,9 +73,10 @@ internal class BeanPreparation(
             dose=dose.copy(attempted=true)
             commit(state.copy(dose=dose)) // Persist stable ID before touching inventory.
         }
-        inventory.consume(dose.eventId,dose.batchId,dose.amountMg)
-        val confirmed=dose.copy(confirmed=true)
-        commit(state.copy(dose = confirmed, confirmedAtMs = clock(), passiveClaimed = false))
+        val now = clock()
+        val event = inventory.consume(dose.eventId, dose.batchId, dose.amountMg, occurredAtEpochMs = now)
+        val confirmed = dose.copy(confirmed = true)
+        commit(state.copy(dose = confirmed, confirmedAtMs = event.occurredAtEpochMs ?: now, passiveClaimed = false))
         return confirmed
     }
     @Synchronized fun verifyConfirmed(inventory:BeanInventory):Dose {

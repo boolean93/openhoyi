@@ -11,7 +11,7 @@
     <string name="dose_retry">用同一准备记录重试确认</string>
     <string name="dose_confirmed">库存已扣减 %1$s g。开始失败也不会自动回库；更正须在库存页记调整流水。</string>
     <string name="dose_attempted">投粉确认尚未完成，库存可能已扣减。重试会核对同一事件，不会重复扣减。请勿另建准备记录重扣。</string>
-    <string name="dose_summary">豆款：%1$s\n批次：%2$s\n实际投粉：%3$s g</string>
+    <string name="dose_summary">%1$s · 批次 %2$s\n实际投粉：%3$s g</string>
     <string name="dose_record">准备记录 %1$s</string>
     <string name="dose_next_cup">上一份投粉已关联一杯。下一杯请重新填写；不会自动复用。</string>
     <string name="dose_cancel_selection">取消选豆，重新选择</string>
