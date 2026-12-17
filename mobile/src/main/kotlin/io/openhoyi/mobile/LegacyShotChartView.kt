@@ -131,11 +131,14 @@ class LegacyShotChartView(context: Context) : View(context) {
 /** M7-only Paint. Legacy constructor/default draw remains byte-for-byte on its original path. */
 private class LegacyChartRenderer(private val context: Context, private val style: LegacyVisualStyle) {
     private val palette = style.palette
+    private val dark = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private val chartTokens = ChartThemeTokens.resolve(palette.studio, dark)
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = TaskTypography.face(context, 400); textSize = palette.sp(14)
         isFakeBoldText = false; color = palette.muted
     }
-    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.border; strokeWidth = dp(1f) }
+    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = chartTokens.auxGridMajor; strokeWidth = dp(1f) }
+    private val axis = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = chartTokens.auxAxisStroke; strokeWidth = dp(1f) }
     private val pressure = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.pressure; strokeWidth = dp(2f); this.style = Paint.Style.STROKE
     }
@@ -197,18 +200,18 @@ private class LegacyChartRenderer(private val context: Context, private val styl
         for (index in 0..divisions) {
             val fraction = index.toFloat() / divisions
             val y = box.bottom - box.height() * fraction
-            canvas.drawLine(left, y, right, y, grid)
+            canvas.drawLine(left, y, right, y, if (index == 0) axis else grid)
             val tickBaseline = y - (label.fontMetrics.ascent + label.fontMetrics.descent) / 2
             val tick = number(maxPressure * fraction)
             text(tick, left - dp(8f) - label.measureText(tick), tickBaseline, "pressure-tick", pressure.color)
             text(number(maxFlow * fraction), right + dp(8f), tickBaseline, "flow-tick", flow.color)
         }
-        canvas.drawLine(left, box.top, left, box.bottom, grid)
-        canvas.drawLine(right, box.top, right, box.bottom, grid)
+        canvas.drawLine(left, box.top, left, box.bottom, axis)
+        canvas.drawLine(right, box.top, right, box.bottom, axis)
         val count = (box.width() / (label.measureText(number(maxTime) + " s") + dp(16f))).toInt().coerceIn(1, 4)
         for (index in 0..count) {
             val x = left + box.width() * index / count
-            canvas.drawLine(x, box.top, x, box.bottom, grid)
+            if (index in 1 until count) canvas.drawLine(x, box.top, x, box.bottom, grid)
             val tick = number(maxTime * index / count) + " s"
             val tickX = (x - label.measureText(tick) / 2).coerceIn(0f, (width - label.measureText(tick)).coerceAtLeast(0f))
             text(tick, tickX, box.bottom + dp(8f) - label.fontMetrics.ascent, "time-tick")

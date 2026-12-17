@@ -5,6 +5,7 @@ internal object CupFlowProjection {
     private const val RESET_DROP_HUNDREDTHS = 100
     private const val TARE_PREVIOUS_MIN_HUNDREDTHS = 80
     private const val TARE_ZERO_MAX_HUNDREDTHS = 50
+    internal const val MIN_VALID_WEIGHT_HUNDREDTHS = -500
 
     private fun isWeightReset(previousWeight: Int, currentWeight: Int): Boolean =
         previousWeight - currentWeight >= RESET_DROP_HUNDREDTHS ||
@@ -17,11 +18,11 @@ internal object CupFlowProjection {
             val weight = point.weightHundredthsGram
             val last = previous
             previous = point
-            if (point.brewing == false || weight == null || weight < 0) {
+            if (point.brewing == false || weight == null || weight < MIN_VALID_WEIGHT_HUNDREDTHS) {
                 window.clear()
                 return@map null
             }
-            if (last == null || last.weightHundredthsGram == null || last.weightHundredthsGram < 0 ||
+            if (last == null || last.weightHundredthsGram == null || last.weightHundredthsGram < MIN_VALID_WEIGHT_HUNDREDTHS ||
                 point.elapsedMs <= last.elapsedMs || point.elapsedMs - last.elapsedMs > 1500 ||
                 isWeightReset(last.weightHundredthsGram, weight)) window.clear()
             // Retain only fresh history, then use the actual sample nearest one second ago.

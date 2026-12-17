@@ -14,6 +14,140 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
+/**
+ * Pure-ARGB chart stroke/grid tokens decoupled from outer plot frames so primary axes stay
+ * fully opaque and meet contrast floors across Studio/Classic and light/dark themes.
+ */
+internal data class ChartThemeTokens(
+    val livePlotCanvas: Int,
+    val livePlotFrame: Int,
+    val liveAxisStroke: Int,
+    val liveGridMajor: Int,
+    val liveGridMinor: Int,
+    val embeddedChartSurface: Int,
+    val embeddedAxisStroke: Int,
+    val embeddedGridMajor: Int,
+    val embeddedGridMinor: Int,
+    val auxSurface: Int,
+    val auxAxisStroke: Int,
+    val auxGridMajor: Int,
+    val auxGridMinor: Int,
+    val secondaryTickAlpha: Int,
+    val secondaryCaptionAlpha: Int,
+    val primaryTickAlpha: Int,
+) {
+    companion object {
+        private fun argb(value: Long): Int = value.toInt()
+
+        fun resolve(studio: Boolean, dark: Boolean): ChartThemeTokens = when {
+            studio && dark -> ChartThemeTokens(
+                livePlotCanvas = argb(0xFF000000),
+                livePlotFrame = 0, // Transparent: Studio keeps frameless outer plot aesthetic.
+                liveAxisStroke = argb(0xFF62626C),      // 3.48:1 on #000000
+                liveGridMajor = argb(0xFF2E2E34),       // 1.56:1 on #000000 (vertical time grid)
+                liveGridMinor = argb(0xFF26262B),       // 1.39:1 on #000000 (Studio horizontal major reference ticks)
+                embeddedChartSurface = argb(0xFF000000),
+                embeddedAxisStroke = argb(0xFF9A9AA0),  // 7.50:1 on #000000
+                embeddedGridMajor = argb(0xFF34343B),   // 1.70:1 on #000000, 1.46:1 on #161618
+                embeddedGridMinor = argb(0xFF2C2C32),   // 1.51:1 on #000000, 1.30:1 on #161618
+                auxSurface = argb(0xFF161618),
+                auxAxisStroke = argb(0xFF686872),       // 3.28:1 on #161618
+                auxGridMajor = argb(0xFF3A3A42),        // 1.60:1 on #161618
+                auxGridMinor = argb(0xFF303037),        // 1.38:1 on #161618
+                secondaryTickAlpha = 204,               // >= 4.51:1 on #000000 for all live metrics
+                secondaryCaptionAlpha = 220,
+                primaryTickAlpha = 240,
+            )
+            studio && !dark -> ChartThemeTokens(
+                livePlotCanvas = argb(0xFFF2F2EF),
+                livePlotFrame = 0,
+                liveAxisStroke = argb(0xFF8A8A8E),      // 3.07:1 on #F2F2EF
+                liveGridMajor = argb(0xFFD0D0CA),       // 1.38:1 on #F2F2EF
+                liveGridMinor = argb(0xFFD5D5CE),       // 1.31:1 on #F2F2EF
+                embeddedChartSurface = argb(0xFFF2F2EF),
+                embeddedAxisStroke = argb(0xFF66666B),  // 5.09:1 on #F2F2EF
+                embeddedGridMajor = argb(0xFFD0D0CA),   // 1.38:1 on #F2F2EF, 1.53:1 on #FFFFFF
+                embeddedGridMinor = argb(0xFFDADAD4),   // 1.26:1 on #F2F2EF, 1.40:1 on #FFFFFF
+                auxSurface = argb(0xFFFFFFFF),
+                auxAxisStroke = argb(0xFF8A8A8E),       // 3.44:1 on #FFFFFF
+                auxGridMajor = argb(0xFFD8D8D2),        // 1.43:1 on #FFFFFF
+                auxGridMinor = argb(0xFFE4E4E0),        // 1.27:1 on #FFFFFF
+                secondaryTickAlpha = 210,
+                secondaryCaptionAlpha = 225,
+                primaryTickAlpha = 240,
+            )
+            !studio && dark -> ChartThemeTokens(
+                livePlotCanvas = argb(0xFF141D1F),
+                livePlotFrame = argb(0xFF2F3F41),
+                liveAxisStroke = argb(0xFF5D7577),      // 3.49:1 on #141D1F
+                liveGridMajor = argb(0xFF2E3D3F),       // 1.51:1 on #141D1F
+                liveGridMinor = argb(0xFF222E30),       // 1.23:1 on #141D1F
+                embeddedChartSurface = argb(0xFF182223),
+                embeddedAxisStroke = argb(0xFFA9B9B8),  // 7.99:1 on #182223
+                embeddedGridMajor = argb(0xFF3B4B4C),   // 1.78:1 on #182223, 1.71:1 on #1B2526
+                embeddedGridMinor = argb(0xFF283537),   // 1.31:1 on #182223, 1.25:1 on #1B2526
+                auxSurface = argb(0xFF1B2526),
+                auxAxisStroke = argb(0xFF5D7577),       // 3.19:1 on #1B2526
+                auxGridMajor = argb(0xFF3B4B4C),        // 1.71:1 on #1B2526
+                auxGridMinor = argb(0xFF2D3B3C),        // 1.35:1 on #1B2526
+                secondaryTickAlpha = 185,
+                secondaryCaptionAlpha = 220,
+                primaryTickAlpha = 255,
+            )
+            else -> ChartThemeTokens(
+                livePlotCanvas = argb(0xFFFCFDFF),
+                livePlotFrame = argb(0xFFEAEEF4),
+                liveAxisStroke = argb(0xFF7F92A0),      // 3.16:1 on #FCFDFF
+                liveGridMajor = argb(0xFFD6DFE5),       // 1.33:1 on #FCFDFF
+                liveGridMinor = argb(0xFFE8EEF2),       // 1.15:1 on #FCFDFF
+                embeddedChartSurface = argb(0xFFFDFEFD),
+                embeddedAxisStroke = argb(0xFF657183),  // 4.90:1 on #FDFEFD
+                embeddedGridMajor = argb(0xFFD6DFE5),   // 1.32:1 on #FDFEFD, 1.35:1 on #FFFFFF
+                embeddedGridMinor = argb(0xFFE8EEF2),   // 1.15:1 on #FDFEFD, 1.16:1 on #FFFFFF
+                auxSurface = argb(0xFFFFFFFF),
+                auxAxisStroke = argb(0xFF7F92A0),       // 3.22:1 on #FFFFFF
+                auxGridMajor = argb(0xFFD6DFE5),        // 1.35:1 on #FFFFFF
+                auxGridMinor = argb(0xFFE5EBF0),        // 1.20:1 on #FFFFFF
+                secondaryTickAlpha = 185,
+                secondaryCaptionAlpha = 220,
+                primaryTickAlpha = 255,
+            )
+        }
+
+        fun liveMetricColor(metric: ChartMetric, studio: Boolean, dark: Boolean): Int = argb(
+            if (studio) {
+                if (dark) when (metric) {
+                    ChartMetric.PRESSURE -> 0xFF5B8FF9
+                    ChartMetric.WATER -> 0xFF9BA6BD
+                    ChartMetric.WEIGHT, ChartMetric.YIELD -> 0xFFD98A56
+                    ChartMetric.FLOW -> 0xFF8CC2A0
+                    ChartMetric.TEMPERATURE -> 0xFFE5B97B
+                } else when (metric) {
+                    ChartMetric.PRESSURE -> 0xFF2B62D6
+                    ChartMetric.WATER -> 0xFF3C4A63
+                    ChartMetric.WEIGHT, ChartMetric.YIELD -> 0xFFB8652F
+                    ChartMetric.FLOW -> 0xFF2F8057
+                    ChartMetric.TEMPERATURE -> 0xFFA66E1B
+                }
+            } else {
+                if (dark) when (metric) {
+                    ChartMetric.PRESSURE -> 0xFF6EA8FF
+                    ChartMetric.WATER -> 0xFFA89BFF
+                    ChartMetric.WEIGHT, ChartMetric.YIELD -> 0xFFF485B1
+                    ChartMetric.FLOW -> 0xFF4CD8A7
+                    ChartMetric.TEMPERATURE -> 0xFFF6B655
+                } else when (metric) {
+                    ChartMetric.PRESSURE -> 0xFF1F6FD6
+                    ChartMetric.WATER -> 0xFF6D5BD0
+                    ChartMetric.WEIGHT, ChartMetric.YIELD -> 0xFFB83B6E
+                    ChartMetric.FLOW -> 0xFF0D9468
+                    ChartMetric.TEMPERATURE -> 0xFFD97706
+                }
+            }
+        )
+    }
+}
+
 /** M5-only visual input. No state, sampling or projection is changed here. */
 internal class ExtractionHistoryVisualStyle(val context: Context) {
     val palette = TaskProductVisualStyle(context)
@@ -25,6 +159,7 @@ internal class ExtractionHistoryVisualStyle(val context: Context) {
     val focusUnit = TaskProductVisualStyle.Type(22, 400, 34)
     private val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     val isDark: Boolean get() = dark
+    val chartTokens = ChartThemeTokens.resolve(palette.studio, dark)
     private fun pick(light: String, night: String) = android.graphics.Color.parseColor(if (dark) night else light)
     val water = if (palette.studio) pick("#3C4A63", "#9BA6BD") else pick("#007E89", "#66CAD3")
     val weight = if (palette.studio) pick("#2F8057", "#8CC2A0") else pick("#00685F", "#83D6B9")
@@ -43,33 +178,14 @@ internal class ExtractionHistoryVisualStyle(val context: Context) {
         ChartMetric.TEMPERATURE -> temperature
     }
     /** Harmonious, hue-distinct live five-line palette; History keeps its established metric colors. */
-    fun liveMetric(metric: ChartMetric) = if (palette.studio) pick(when (metric) {
-        ChartMetric.PRESSURE -> "#2B62D6"
-        ChartMetric.WATER -> "#3C4A63"
-        ChartMetric.WEIGHT, ChartMetric.YIELD -> "#B8652F"
-        ChartMetric.FLOW -> "#2F8057"
-        ChartMetric.TEMPERATURE -> "#A66E1B"
-    }, when (metric) {
-        ChartMetric.PRESSURE -> "#5B8FF9"
-        ChartMetric.WATER -> "#9BA6BD"
-        ChartMetric.WEIGHT, ChartMetric.YIELD -> "#D98A56"
-        ChartMetric.FLOW -> "#8CC2A0"
-        ChartMetric.TEMPERATURE -> "#E5B97B"
-    }) else pick(when (metric) {
-        ChartMetric.PRESSURE -> "#1F6FD6"
-        ChartMetric.WATER -> "#6D5BD0"
-        ChartMetric.WEIGHT, ChartMetric.YIELD -> "#B83B6E"
-        ChartMetric.FLOW -> "#0D9468"
-        ChartMetric.TEMPERATURE -> "#D97706"
-    }, when (metric) {
-        ChartMetric.PRESSURE -> "#6EA8FF"
-        ChartMetric.WATER -> "#A89BFF"
-        ChartMetric.WEIGHT, ChartMetric.YIELD -> "#F485B1"
-        ChartMetric.FLOW -> "#4CD8A7"
-        ChartMetric.TEMPERATURE -> "#F6B655"
-    })
-    val livePlotCanvas = if (palette.studio) palette.page else pick("#FCFDFF", "#141D1F")
-    val livePlotFrame = if (palette.studio) android.graphics.Color.TRANSPARENT else pick("#EAEEF4", "#2F3F41")
+    fun liveMetric(metric: ChartMetric) = ChartThemeTokens.liveMetricColor(metric, palette.studio, dark)
+    val livePlotCanvas = chartTokens.livePlotCanvas
+    val livePlotFrame = chartTokens.livePlotFrame
+    val liveAxisStroke = chartTokens.liveAxisStroke
+    val liveGridMajor = chartTokens.liveGridMajor
+    val liveGridMinor = chartTokens.liveGridMinor
+    val embeddedGridMajor = chartTokens.embeddedGridMajor
+    val embeddedGridMinor = chartTokens.embeddedGridMinor
     val liveStageChipFill = if (palette.studio) palette.surface else pick("#F2F5F9", "#233033")
     val liveStageChipStroke = if (palette.studio) palette.border else pick("#DCE3EC", "#3A4B4E")
     val liveProtectedFill = if (palette.studio) palette.surface else pick("#EFF2F6", "#232F32")
@@ -123,19 +239,21 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
     }
     private fun Paint.letterSpacingCompat() { textScaleX = 1f; textSkewX = 0f }
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = this@ProductHistoryChartRenderer.style.palette.border
+        color = if (liveMode) this@ProductHistoryChartRenderer.style.liveGridMajor
+            else this@ProductHistoryChartRenderer.style.embeddedGridMajor
         strokeWidth = dp(if (liveMode) 0.75f else 1f)
         strokeCap = Paint.Cap.BUTT
-        if (liveMode) alpha = if (this@ProductHistoryChartRenderer.style.palette.studio) 42 else 95
-        else if (this@ProductHistoryChartRenderer.style.palette.studio) alpha = 52
     }
-    /** Half-step grid; lighter and thinner than a main tick, never labeled. */
+    /** Half-step grid in Classic; restrained major horizontal reference hairlines in Studio. */
     private val minorGrid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = this@ProductHistoryChartRenderer.style.palette.border
-        strokeWidth = dp(0.5f); strokeCap = Paint.Cap.BUTT; alpha = if (liveMode) 38 else 110
+        color = if (liveMode) this@ProductHistoryChartRenderer.style.liveGridMinor
+            else this@ProductHistoryChartRenderer.style.embeddedGridMinor
+        strokeWidth = dp(if (this@ProductHistoryChartRenderer.style.palette.studio) 0.75f else 0.5f)
+        strokeCap = Paint.Cap.BUTT
     }
     private val axis = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (liveMode) this@ProductHistoryChartRenderer.style.livePlotFrame else this@ProductHistoryChartRenderer.style.palette.muted
+        color = if (liveMode) this@ProductHistoryChartRenderer.style.liveAxisStroke
+            else this@ProductHistoryChartRenderer.style.palette.muted
         strokeWidth = dp(1f); strokeCap = Paint.Cap.BUTT
     }
     private val inspectionLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -450,14 +568,12 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             val isPrimary = stacked == null || item.metric == focused ||
                 (stacked.rightSide && focused !in setOf(ChartMetric.FLOW, ChartMetric.YIELD, ChartMetric.WATER) && item.metric == ChartMetric.FLOW)
             val captionAlpha = when {
-                stacked != null && !isPrimary && style.palette.studio -> if (style.isDark) 180 else 225
-                stacked != null && !isPrimary -> 220
+                stacked != null && !isPrimary -> style.chartTokens.secondaryCaptionAlpha
                 else -> 255
             }
             val tickAlpha = when {
-                stacked != null && !isPrimary && style.palette.studio -> if (style.isDark) 150 else 198
-                stacked != null && !isPrimary -> 185
-                stacked != null && style.palette.studio -> 240
+                stacked != null && !isPrimary -> style.chartTokens.secondaryTickAlpha
+                stacked != null -> style.chartTokens.primaryTickAlpha
                 else -> 255
             }
             val sparseTicks = stacked != null && stacked.rightSide && rightAxisCount >= 3 &&
@@ -576,46 +692,53 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             intervals.forEach { (start, end) ->
                 val coords = if (horizontal) listOf(start, b, end, d) else listOf(a, start, c, end)
                 canvas.drawLine(coords[0], coords[1], coords[2], coords[3], paint); visible.put(JSONArray(coords))
-                evidence.put(JSONObject().put("operation", "line").put("role", "grid").put("gridId", id).put("endpointsPx", JSONArray(coords)))
+                evidence.put(JSONObject().put("operation", "line").put("role", "grid").put("gridId", id)
+                    .put("endpointsPx", JSONArray(coords)).put("colorArgb", color(paint.color)).put("alpha", paint.alpha))
             }
             evidence.put(JSONObject().put("operation", "gridSegmentPlan").put("gridId", id).put("originalEndpointsPx", JSONArray(listOf(a,b,c,d)))
-                .put("visibleSegmentsPx", visible).put("strokeWidthPx", paint.strokeWidth).put("strokeCap", paint.strokeCap.name))
+                .put("visibleSegmentsPx", visible).put("strokeWidthPx", paint.strokeWidth).put("strokeCap", paint.strokeCap.name)
+                .put("colorArgb", color(paint.color)).put("alpha", paint.alpha))
         }
         if (liveMode) {
             canvas.drawRoundRect(box, dp(6f), dp(6f), plotFill)
         }
-        // Main grid follows the focused physical scale; half-step minor lines keep cells fine.
-        // Studio mode uses an ultra-minimal oscilloscope aesthetic: vertical time ticks only.
-        if (!style.palette.studio) {
-            val focusAxis = axisData.series.firstOrNull { it.metric == focused } ?: series.firstOrNull()
-            if (focusAxis != null) {
+        // Main grid follows the focused physical scale; Classic adds half-step minor cells while
+        // Studio keeps restrained major horizontal reference lines plus clear vertical time ticks.
+        val focusAxis = axisData.series.firstOrNull { it.metric == focused } ?: series.firstOrNull()
+        if (focusAxis != null) {
+            if (!style.palette.studio) {
                 ChartAxisScale.minorTicks(focusAxis.range, focusAxis.step).forEachIndexed { index, value ->
                     val y = box.bottom - box.height() * (value - focusAxis.range.low) / (focusAxis.range.high - focusAxis.range.low)
                     gridLine("hm$index", box.left, y, box.right, y, minorGrid)
                 }
-                ChartAxisScale.majorTicks(focusAxis.range, focusAxis.step).forEachIndexed { index, value ->
-                    val y = box.bottom - box.height() * (value - focusAxis.range.low) / (focusAxis.range.high - focusAxis.range.low)
-                    gridLine("h$index", box.left, y, box.right, y)
-                }
             }
-            if (!showIdleBlueprint) {
+            val horizontalPaint = if (style.palette.studio) minorGrid else grid
+            ChartAxisScale.majorTicks(focusAxis.range, focusAxis.step).forEachIndexed { index, value ->
+                val y = box.bottom - box.height() * (value - focusAxis.range.low) / (focusAxis.range.high - focusAxis.range.low)
+                gridLine("h$index", box.left, y, box.right, y, horizontalPaint)
+            }
+        }
+        if (!showIdleBlueprint) {
+            if (!style.palette.studio) {
                 timeAxis.minorTicks.forEachIndexed { index, tick ->
                     gridLine("vm$index", timePx(tick), box.top, timePx(tick), box.bottom, minorGrid)
                 }
             }
-        }
-        if (!showIdleBlueprint) {
             timeAxis.majorTicks.forEachIndexed { index, tick ->
-                gridLine("v$index", timePx(tick), box.top, timePx(tick), box.bottom)
+                gridLine("v$index", timePx(tick), box.top, timePx(tick), box.bottom, grid)
             }
         }
         if (liveMode && !style.palette.studio) {
             canvas.drawRoundRect(box, dp(6f), dp(6f), plotFrame)
         }
         canvas.drawLine(box.left, box.top, box.left, box.bottom, axis)
-        evidence.put(JSONObject().put("operation", "line").put("role", "axis").put("endpointsPx", JSONArray(listOf(box.left,box.top,box.left,box.bottom))))
+        evidence.put(JSONObject().put("operation", "line").put("role", "axis")
+            .put("endpointsPx", JSONArray(listOf(box.left, box.top, box.left, box.bottom)))
+            .put("colorArgb", color(axis.color)).put("alpha", axis.alpha).put("strokeWidthPx", axis.strokeWidth))
         canvas.drawLine(box.left, box.bottom, box.right, box.bottom, axis)
-        evidence.put(JSONObject().put("operation", "line").put("role", "axis").put("endpointsPx", JSONArray(listOf(box.left,box.bottom,box.right,box.bottom))))
+        evidence.put(JSONObject().put("operation", "line").put("role", "axis")
+            .put("endpointsPx", JSONArray(listOf(box.left, box.bottom, box.right, box.bottom)))
+            .put("colorArgb", color(axis.color)).put("alpha", axis.alpha).put("strokeWidthPx", axis.strokeWidth))
         fun px(ms: Long) = timePx(ms)
         fun py(value: Float, range: ChartRange) = box.bottom - box.height() * (value - range.low) / (range.high - range.low)
         if (railRect != null && activeStageOverlay != null) {
@@ -858,7 +981,9 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             axis.pathEffect = DashPathEffect(floatArrayOf(dp(3f), dp(3f)), 0f)
             canvas.drawLine(px(time), box.top, px(time), box.bottom, axis)
             evidence.put(JSONObject().put("operation", "line").put("role", "observed-through")
-                .put("endpointsPx", JSONArray(listOf(px(time),box.top,px(time),box.bottom))).put("dashIntervalsPx",JSONArray(listOf(dp(3f),dp(3f)))))
+                .put("endpointsPx", JSONArray(listOf(px(time), box.top, px(time), box.bottom)))
+                .put("dashIntervalsPx", JSONArray(listOf(dp(3f), dp(3f))))
+                .put("colorArgb", color(axis.color)).put("alpha", axis.alpha).put("strokeWidthPx", axis.strokeWidth))
             axis.pathEffect = null
         }
         inspectedTime?.let { time -> canvas.drawLine(px(time), box.top, px(time), box.bottom, inspectionLine)

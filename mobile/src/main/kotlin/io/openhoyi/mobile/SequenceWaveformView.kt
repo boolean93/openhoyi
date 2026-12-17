@@ -24,6 +24,7 @@ internal class SequenceWaveformView(
     private val style: TaskProductVisualStyle,
 ) : View(context) {
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val chartTokens = ChartThemeTokens.resolve(style.studio, dark)
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -151,13 +152,13 @@ internal class SequenceWaveformView(
             canvas.drawText(clipped, plotRight, topHeaderY, headerPaint)
         }
 
-        // Subtle horizontal gridlines (25%, 50%, 75%, baseline)
-        gridPaint.color = ColorUtils.setAlphaComponent(style.border, if (dark) 150 else 180)
+        // Subtle horizontal gridlines (25%, 50%, 75%) + clear opaque baseline axis
+        gridPaint.color = chartTokens.auxGridMajor
         for (fraction in listOf(0.25f, 0.5f, 0.75f)) {
             val gy = plotBottom - (plotBottom - plotTop) * fraction
             canvas.drawLine(plotLeft, gy, plotRight, gy, gridPaint)
         }
-        framePaint.color = style.border
+        framePaint.color = chartTokens.auxAxisStroke
         canvas.drawLine(plotLeft, plotBottom, plotRight, plotBottom, framePaint)
 
         fun xOf(sec: Float): Float = plotLeft + (plotRight - plotLeft) * (sec / totalSeconds).coerceIn(0f, 1f)

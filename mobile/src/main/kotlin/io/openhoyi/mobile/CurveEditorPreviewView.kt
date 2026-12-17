@@ -67,6 +67,8 @@ internal class CurveEditorPreviewView(context: Context, private val style: TaskP
     var onStageTargetDragged: ((index: Int, targetTenths: Int) -> Unit)? = null
     var onStageWaterPairDragged: ((leftIndex: Int, leftWaterTenths: Int, rightWaterTenths: Int) -> Unit)? = null
 
+    private val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private val chartTokens = ChartThemeTokens.resolve(style.studio, dark)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = TaskTypography.face(context, 400) }
     private val areaPath = Path()
     private val stepLinePath = Path()
@@ -264,7 +266,7 @@ internal class CurveEditorPreviewView(context: Context, private val style: TaskP
             val y = plotBottom - (plotBottom - plotTop) * tick / leftMax.toFloat()
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dp(1f)
-            paint.color = style.border
+            paint.color = if (tick == 0) chartTokens.auxAxisStroke else chartTokens.auxGridMajor
             paint.pathEffect = if (tick == 0) null else DashPathEffect(floatArrayOf(dp(4f), dp(4f)), 0f)
             canvas.drawLine(plotLeft, y, plotRight, y, paint)
             paint.pathEffect = null
@@ -405,7 +407,7 @@ internal class CurveEditorPreviewView(context: Context, private val style: TaskP
             if (index < geometries.lastIndex) {
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = dp(1f)
-                paint.color = style.border
+                paint.color = chartTokens.auxGridMajor
                 paint.pathEffect = DashPathEffect(floatArrayOf(dp(4f), dp(3f)), 0f)
                 canvas.drawLine(g.right, plotTop, g.right, plotBottom, paint)
                 paint.pathEffect = null
