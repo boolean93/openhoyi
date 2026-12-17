@@ -220,6 +220,11 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
                 canvas.drawRect(RectF(7f,14f,17f,21f),paint)
                 line(9f,18f,12f,16.5f); line(12f,16.5f,15f,18.5f)
             }
+            "bluetooth" -> {
+                line(12f,3f,12f,21f)
+                line(12f,3f,17.5f,8f); line(17.5f,8f,6.5f,16f)
+                line(12f,21f,17.5f,16f); line(17.5f,16f,6.5f,8f)
+            }
             "back" -> { line(12f,4f,4f,12f); line(4f,12f,12f,20f); line(4f,12f,22f,12f) }
             "play" -> {
                 paint.style = Paint.Style.FILL

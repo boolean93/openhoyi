@@ -31,12 +31,14 @@
     <string name="label_print_battery_low_warning">Printer battery is low. Please charge soon.</string>
 
     <string name="label_print_media_heading">Paper Size</string>
-    <string name="label_print_media_rfid_locked">RFID Detected: %1$s</string>
+    <string name="label_print_media_rfid_locked">RFID auto-detected: %1$s</string>
     <string name="label_print_media_no_chip_notice">No original RFID chip detected. Generic thermal paper mode active (using manual size).</string>
     <string name="label_print_media_custom">Custom</string>
     <string name="label_print_media_custom_title">Custom Label Size (mm)</string>
-    <string name="label_print_media_width_hint">Width (20–50 mm)</string>
-    <string name="label_print_media_height_hint">Height (15–150 mm)</string>
+    <string name="label_print_media_width_label">Label width (mm) (20–50 mm)</string>
+    <string name="label_print_media_height_label">Label height (mm)</string>
+    <string name="label_print_media_width_hint">e.g. 40</string>
+    <string name="label_print_media_height_hint">e.g. 60</string>
     <string name="label_print_media_continuous">Continuous</string>
     <string name="label_print_media_die_cut">Die-Cut Gap</string>
     <string name="label_print_media_wide_head_hint">50 mm labels are centered on the T50 Pro 48 mm printhead with 1 mm safety margin per side</string>
@@ -52,6 +54,7 @@
     <string name="label_print_copies_inc">Increase copies</string>
     <string name="label_print_toggle_flavor">Show Flavor Notes</string>
     <string name="label_print_toggle_qr">Show Recipe QR</string>
+    <string name="label_print_qr_requires_larger_paper">Requires 40×60mm or larger</string>
     <string name="label_print_toggle_ai">Show AI Review</string>
 
     <string name="label_print_progress_rendering">Rendering 1-bit bitmap and LZMA stream…</string>
@@ -91,13 +94,18 @@
     <string name="label_printer_settings_subtitle">Supvan T50 Pro · Connects on demand and auto-disconnects 45s after printing so coffee machine and scale links stay undisturbed</string>
     <string name="label_printer_settings_unbound">No label printer bound</string>
     <string name="label_printer_settings_bound_summary">%1$s (%2$s · %3$s)</string>
-    <string name="label_printer_settings_last_spec">Paper: %1$s · Density: %2$s</string>
+    <string name="label_printer_settings_last_spec">Default paper: %1$s</string>
 
     <string name="label_tpl_roast_prefix">ROAST</string>
     <string name="label_tpl_open_prefix">OPEN</string>
     <string name="label_tpl_dose_prefix">Dose</string>
     <string name="label_tpl_grind_prefix">Grind</string>
     <string name="label_tpl_balance_prefix">Left</string>
+    <string name="label_tpl_temp_actual">Actual %1$s</string>
+    <string name="label_tpl_temp_target">Target %1$d°C</string>
+    <string name="label_tpl_preinfusion">Pre-infuse %1$ds</string>
+    <string name="label_tpl_stages">%1$d stages</string>
+    <string name="label_tpl_curve_legend">— Pressure -·- Temp -- Yield</string>
     <string name="label_tpl_ai_review_tag">AI REVIEW</string>
     <string name="label_tpl_tasting_tag">NOTES</string>
     <string name="label_tpl_scan_curve">SCAN RECIPE</string>

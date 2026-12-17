@@ -28,6 +28,24 @@ internal object LabelPrinterSettingsCard {
         }
         style.add(parent, card)
 
+        val topRow = style.row("settings/printer/header-row").apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val boundSummary = style.text("", TaskProductVisualStyle.body, "settings/printer/bound-summary")
+        val unbindBtn = style.button(Button(activity), primary = false, outline = false).apply {
+            text = activity.getString(R.string.label_print_action_unbind)
+            tag = "settings/printer/unbind"
+            minHeight = style.dp(48)
+            minimumHeight = style.dp(48)
+            setTextColor(style.muted)
+            setOnClickListener {
+                manager.unbindPrinter()
+            }
+        }
+        topRow.addView(boundSummary, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+        topRow.addView(unbindBtn, LinearLayout.LayoutParams(-2, -2))
+        card.addView(topRow, LinearLayout.LayoutParams(-1, -2))
+
         style.add(
             card,
             style.text(
@@ -36,16 +54,14 @@ internal object LabelPrinterSettingsCard {
                 "settings/printer/subtitle",
                 secondary = true,
             ),
+            4,
         )
 
-        val boundSummary = style.text("", TaskProductVisualStyle.body, "settings/printer/bound-summary")
-        style.add(card, boundSummary, 10)
-
         val liveStatus = style.text("", TaskProductVisualStyle.auxiliary, "settings/printer/live-status", secondary = true)
-        style.add(card, liveStatus, 4)
+        style.add(card, liveStatus, 6)
 
         val specSummary = style.text("", TaskProductVisualStyle.auxiliary, "settings/printer/spec-summary", secondary = true)
-        style.add(card, specSummary, 4)
+        style.add(card, specSummary, 2)
 
         val densityRow = style.row("settings/printer/density-row").apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -66,7 +82,7 @@ internal object LabelPrinterSettingsCard {
             tag = "settings/printer/connect"
             minHeight = style.dp(48)
             minimumHeight = style.dp(48)
-            HomeVisualIcon.buttonIcon(this, "print")
+            HomeVisualIcon.buttonIcon(this, "bluetooth")
         }
         val selfTestBtn = style.button(Button(activity), outline = true).apply {
             text = activity.getString(R.string.label_print_action_self_test)
@@ -77,19 +93,9 @@ internal object LabelPrinterSettingsCard {
                 activity.startActivity(LabelPrintActivity.intentForSelfTest(activity))
             }
         }
-        val unbindBtn = style.button(Button(activity), outline = true).apply {
-            text = activity.getString(R.string.label_print_action_unbind)
-            tag = "settings/printer/unbind"
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            setOnClickListener {
-                manager.unbindPrinter()
-            }
-        }
         actionsRow.addView(connectBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
         actionsRow.addView(selfTestBtn, LinearLayout.LayoutParams(0, -2, 1f))
         card.addView(actionsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
-        card.addView(unbindBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(8) })
 
         lateinit var renderState: (LabelPrinterSnapshot) -> Unit
 
@@ -136,7 +142,6 @@ internal object LabelPrinterSettingsCard {
             specSummary.text = activity.getString(
                 R.string.label_printer_settings_last_spec,
                 activeSpec.displaySize,
-                LabelPrinterPresentation.densityLabel(activity, current.densityPreset),
             )
             renderDensitySelector(current)
             val err = snap.lastError

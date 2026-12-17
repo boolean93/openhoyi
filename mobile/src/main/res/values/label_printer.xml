@@ -31,12 +31,14 @@
     <string name="label_print_battery_low_warning">标签机电量偏低，建议及时充电</string>
 
     <string name="label_print_media_heading">纸张规格</string>
-    <string name="label_print_media_rfid_locked">RFID 已识别：%1$s</string>
+    <string name="label_print_media_rfid_locked">RFID 已自动识别：%1$s</string>
     <string name="label_print_media_no_chip_notice">未检测到原厂芯片，已启用通用热敏纸模式（按手动规格打印）</string>
     <string name="label_print_media_custom">自定义</string>
     <string name="label_print_media_custom_title">自定义标签尺寸（mm）</string>
-    <string name="label_print_media_width_hint">纸宽（20–50 mm）</string>
-    <string name="label_print_media_height_hint">纸高（15–150 mm）</string>
+    <string name="label_print_media_width_label">标签宽度 (mm)（20–50 mm）</string>
+    <string name="label_print_media_height_label">标签高度 (mm)</string>
+    <string name="label_print_media_width_hint">例如：40</string>
+    <string name="label_print_media_height_hint">例如：60</string>
     <string name="label_print_media_continuous">连续纸</string>
     <string name="label_print_media_die_cut">间隙纸</string>
     <string name="label_print_media_wide_head_hint">50 mm 标签在 T50 Pro 48 mm 打印头上将自动居中并保留左右 1 mm 安全边距</string>
@@ -52,6 +54,7 @@
     <string name="label_print_copies_inc">增加份数</string>
     <string name="label_print_toggle_flavor">显示风味描述</string>
     <string name="label_print_toggle_qr">显示配方二维码</string>
+    <string name="label_print_qr_requires_larger_paper">需 40×60mm 及以上纸张</string>
     <string name="label_print_toggle_ai">显示 AI 评语</string>
 
     <string name="label_print_progress_rendering">正在生成 1-bit 标签位图与 LZMA 压缩…</string>
@@ -91,13 +94,18 @@
     <string name="label_printer_settings_subtitle">硕方 T50 Pro · 按需直连，打印完成后 45 秒自动断开，不干扰咖啡机与电子秤</string>
     <string name="label_printer_settings_unbound">尚未绑定标签机</string>
     <string name="label_printer_settings_bound_summary">%1$s（%2$s · %3$s）</string>
-    <string name="label_printer_settings_last_spec">默认纸张：%1$s · 默认浓度：%2$s</string>
+    <string name="label_printer_settings_last_spec">默认纸张：%1$s</string>
 
     <string name="label_tpl_roast_prefix">烘焙</string>
     <string name="label_tpl_open_prefix">开封</string>
     <string name="label_tpl_dose_prefix">粉</string>
     <string name="label_tpl_grind_prefix">磨</string>
     <string name="label_tpl_balance_prefix">余</string>
+    <string name="label_tpl_temp_actual">实测 %1$s</string>
+    <string name="label_tpl_temp_target">目标 %1$d°C</string>
+    <string name="label_tpl_preinfusion">预浸泡 %1$ds</string>
+    <string name="label_tpl_stages">%1$d 段</string>
+    <string name="label_tpl_curve_legend">— 压力 -·- 温度 -- 液重</string>
     <string name="label_tpl_ai_review_tag">AI 评杯</string>
     <string name="label_tpl_tasting_tag">品鉴</string>
     <string name="label_tpl_scan_curve">扫码复刻</string>

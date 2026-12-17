@@ -104,6 +104,9 @@ class LabelPrintActivity : ThemedActivity() {
     private var shotRecipeHeadline: String? = null
     private var shotRecipeAdvice: String? = null
     private var shotRecipeShareUrl: String? = null
+    private var shotTargetTempC: Int? = null
+    private var shotPreinfusionSeconds: Int? = null
+    private var shotStageCount: Int? = null
     private var shotAiReviewText: String? = null
 
     private var currentMono: MonoBitmap? = null
@@ -125,9 +128,14 @@ class LabelPrintActivity : ThemedActivity() {
     private var progressLabel: TextView? = null
     private var templateChipContainer: LinearLayout? = null
     private var mediaModeNotice: TextView? = null
+    private var paperChipScroll: HorizontalScrollView? = null
     private var paperChipContainer: LinearLayout? = null
     private var densityChipContainer: LinearLayout? = null
     private var copiesValueText: TextView? = null
+    private var qrToggleLabel: TextView? = null
+    private var qrToggleSwitch: HoyiSwitch? = null
+    private var qrUnavailableHint: TextView? = null
+    private var updatingQrSwitchProgrammatically: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -172,7 +180,20 @@ class LabelPrintActivity : ThemedActivity() {
         val body = style.page(this, getString(R.string.label_print_title))
         val header = (body.tag as BeanPageRegions).header
         header.protectPhotoSection(style)
-        (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = style.dp(8)
+        (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = style.dp(6)
+        if (mode == MODE_SHOT && shotId != null) {
+            style.action(
+                header,
+                getString(R.string.label_print_switch_to_receipt),
+                "product/label-print/switch-receipt",
+                top = 0,
+            ) {
+                startActivity(ShotPrintActivity.intent(this, requireNotNull(shotId)))
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(12) }
+                HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true)
+            }
+        }
 
         loadDomainData()
         buildWorkspace(body)
@@ -265,12 +286,24 @@ class LabelPrintActivity : ThemedActivity() {
                 n.copy(beanName = app.beanDisplayNameFor(n.beanId, n.beanName))
             } else n
         }
-        shotBeanFlavor = app.beanFlavorFor(shotNotes?.beanId)
+        shotBeanFlavor = app.beanFlavorFor(shotNotes?.beanId) ?: shotNotes?.beanName?.let { name ->
+            app.beanInventoryResult.getOrNull()?.batches()
+                ?.firstOrNull { app.beanDisplayNameFor(it.batch.bean.id, it.batch.bean.name).equals(name, ignoreCase = true) }
+                ?.let { app.beanFlavorFor(it.batch.bean.id) }
+        }
         shotCurveTitle = historyShotTitle(this, app, entry)
         val libraryItem = if (ShotHistory.isPassiveCurveId(entry.curveId)) null
         else runCatching { app.curves.find(entry.curveId) }.getOrNull()
         if (libraryItem != null) {
-            shotRecipeHeadline = HomeRecipePresentation.from(libraryItem).compact(this)
+            val presentation = HomeRecipePresentation.from(libraryItem)
+            shotRecipeHeadline = presentation.compact(this)
+            shotTargetTempC = presentation.temperatureC
+            shotStageCount = presentation.stages
+            shotPreinfusionSeconds = (
+                libraryItem.customDocument?.configuration?.preinfusionSeconds
+                    ?: libraryItem.factoryCurve?.preinfusionSeconds
+                    ?: libraryItem.controlProfile?.parameters?.preinfusionSeconds
+                )?.takeIf { it > 0 }
             shotRecipeAdvice = runCatching { CurveRecipePlan.from(libraryItem).advice }.getOrNull()
             shotRecipeShareUrl = encodeCurveItemShareUrl(libraryItem)
         }
@@ -411,7 +444,7 @@ class LabelPrintActivity : ThemedActivity() {
         val actionCard = style.column("product/label-print/action-card").apply {
             background = style.shape(style.surface, outline = true, radius = 16)
             keepOwnBackdropTreatment()
-            setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(14))
+            setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
         }
         controls.addView(actionCard, LinearLayout.LayoutParams(-1, -2))
 
@@ -463,35 +496,22 @@ class LabelPrintActivity : ThemedActivity() {
                     tag = "product/label-print/action-connect"
                     minHeight = style.dp(48)
                     minimumHeight = style.dp(48)
-                    HomeVisualIcon.buttonIcon(this, "settings")
+                    HomeVisualIcon.buttonIcon(this, "bluetooth")
                     setOnClickListener { onConnectOrSwitchPrinter() }
                 },
                 LinearLayout.LayoutParams(0, -2, 1f),
             )
         }
-        actionCard.addView(secondaryRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
-
-        // Shot mode: seamless bridge back to 80/58mm ESC/POS ShotPrintActivity
-        if (mode == MODE_SHOT && shotId != null) {
-            style.action(
-                actionCard,
-                getString(R.string.label_print_switch_to_receipt),
-                "product/label-print/switch-receipt",
-                outline = true,
-                top = 8,
-            ) {
-                startActivity(ShotPrintActivity.intent(this, requireNotNull(shotId)))
-            }.apply { HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true) }
-        }
+        actionCard.addView(secondaryRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
 
         // Card 2: Template Switcher (when multiple templates apply)
         if (availableTemplates.size > 1) {
             val tplCard = style.column("product/label-print/template-card").apply {
                 background = style.shape(style.surface, outline = true, radius = 16)
                 keepOwnBackdropTreatment()
-                setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(12))
+                setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
             }
-            controls.addView(tplCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+            controls.addView(tplCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
             style.add(tplCard, style.text(getString(R.string.label_print_template_heading), TaskProductVisualStyle.action))
             val chipRow = style.row("product/label-print/template-chips")
             templateChipContainer = chipRow
@@ -500,7 +520,7 @@ class LabelPrintActivity : ThemedActivity() {
                     isHorizontalScrollBarEnabled = false
                     addView(chipRow, LinearLayout.LayoutParams(-2, -2))
                 },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) },
             )
             renderTemplateChips()
         }
@@ -509,9 +529,9 @@ class LabelPrintActivity : ThemedActivity() {
         val paramsCard = style.column("product/label-print/params-card").apply {
             background = style.shape(style.surface, outline = true, radius = 16)
             keepOwnBackdropTreatment()
-            setPadding(style.dp(16), style.dp(12), style.dp(16), style.dp(14))
+            setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(12))
         }
-        controls.addView(paramsCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        controls.addView(paramsCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
         style.add(paramsCard, style.text(getString(R.string.label_print_media_heading), TaskProductVisualStyle.action))
 
         val mediaNotice = style.text("", TaskProductVisualStyle.auxiliary, "product/label-print/media-notice", secondary = true).apply {
@@ -522,16 +542,19 @@ class LabelPrintActivity : ThemedActivity() {
 
         val paperRow = style.row("product/label-print/paper-chips")
         paperChipContainer = paperRow
+        val paperScroll = HorizontalScrollView(this).apply {
+            tag = "product/label-print/paper-chips-scroll"
+            isHorizontalScrollBarEnabled = false
+            addView(paperRow, LinearLayout.LayoutParams(-2, -2))
+        }
+        paperChipScroll = paperScroll
         paramsCard.addView(
-            HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(paperRow, LinearLayout.LayoutParams(-2, -2))
-            },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) },
+            paperScroll,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) },
         )
         renderPaperChips()
 
-        style.divider(paramsCard, top = 12, bottom = 10)
+        style.divider(paramsCard, top = 8, bottom = 6)
         style.add(paramsCard, style.text(getString(R.string.label_print_density_label), TaskProductVisualStyle.body))
         val densityRow = style.row("product/label-print/density-chips")
         densityChipContainer = densityRow
@@ -539,7 +562,7 @@ class LabelPrintActivity : ThemedActivity() {
         renderDensityChips()
 
         // Copies stepper row (48dp touch targets)
-        style.divider(paramsCard, top = 12, bottom = 8)
+        style.divider(paramsCard, top = 8, bottom = 6)
         val copiesRow = style.row("product/label-print/copies-row").apply {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = style.dp(48)
@@ -584,17 +607,30 @@ class LabelPrintActivity : ThemedActivity() {
 
         // Content toggle switches
         if (mode != MODE_SELF_TEST) {
-            style.divider(paramsCard, top = 8, bottom = 4)
+            style.divider(paramsCard, top = 6, bottom = 2)
             addOptionSwitch(paramsCard, getString(R.string.label_print_toggle_flavor), settings.includeFlavor) { checked ->
                 settings = settings.copy(includeFlavor = checked)
                 manager.preferences.save(settings)
                 rebuildPreview()
             }
-            addOptionSwitch(paramsCard, getString(R.string.label_print_toggle_qr), settings.includeQr) { checked ->
+            val (qrLbl, qrSw) = addOptionSwitch(paramsCard, getString(R.string.label_print_toggle_qr), settings.includeQr) { checked ->
+                if (updatingQrSwitchProgrammatically) return@addOptionSwitch
                 settings = settings.copy(includeQr = checked)
                 manager.preferences.save(settings)
                 rebuildPreview()
             }
+            qrToggleLabel = qrLbl
+            qrToggleSwitch = qrSw
+            val qrHint = style.text(
+                getString(R.string.label_print_qr_requires_larger_paper),
+                TaskProductVisualStyle.auxiliary,
+                "product/label-print/qr-hint",
+                secondary = true,
+            ).apply {
+                visibility = View.GONE
+            }
+            qrUnavailableHint = qrHint
+            style.add(paramsCard, qrHint, 0)
             if (mode == MODE_SHOT) {
                 addOptionSwitch(paramsCard, getString(R.string.label_print_toggle_ai), settings.includeAiReview) { checked ->
                     settings = settings.copy(includeAiReview = checked)
@@ -602,14 +638,21 @@ class LabelPrintActivity : ThemedActivity() {
                     rebuildPreview()
                 }
             }
+            updateQrToggleState()
         }
     }
 
-    private fun addOptionSwitch(parent: LinearLayout, label: String, initial: Boolean, onToggle: (Boolean) -> Unit) {
+    private fun addOptionSwitch(
+        parent: LinearLayout,
+        label: String,
+        initial: Boolean,
+        onToggle: (Boolean) -> Unit,
+    ): Pair<TextView, HoyiSwitch> {
         val row = style.row().apply {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = style.dp(48)
         }
+        val textView = style.text(label, TaskProductVisualStyle.body)
         val toggle = HoyiSwitch(this).apply {
             contentDescription = label
             isChecked = initial
@@ -617,9 +660,27 @@ class LabelPrintActivity : ThemedActivity() {
             minimumHeight = style.dp(48)
             setOnCheckedChangeListener { _, checked -> onToggle(checked) }
         }
-        row.addView(style.text(label, TaskProductVisualStyle.body), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+        row.addView(textView, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
         row.addView(toggle, LinearLayout.LayoutParams(-2, -2))
         style.add(parent, row, 2)
+        return textView to toggle
+    }
+
+    private fun updateQrToggleState() {
+        val sw = qrToggleSwitch ?: return
+        val lbl = qrToggleLabel ?: return
+        val hint = qrUnavailableHint ?: return
+        val supported = LabelCapabilities.supportsRecipeQr(activeSpec, activeTemplate)
+        updatingQrSwitchProgrammatically = true
+        try {
+            sw.isEnabled = supported
+            sw.alpha = if (supported) 1f else 0.45f
+            sw.isChecked = if (supported) settings.includeQr else false
+        } finally {
+            updatingQrSwitchProgrammatically = false
+        }
+        lbl.setTextColor(if (supported) style.ink else style.muted)
+        hint.visibility = if (supported) View.GONE else View.VISIBLE
     }
 
     private fun renderTemplateChips() {
@@ -730,6 +791,7 @@ class LabelPrintActivity : ThemedActivity() {
             setPadding(style.dp(24), style.dp(12), style.dp(24), style.dp(4))
         }
         val widthInput = EditText(this).apply {
+            id = View.generateViewId()
             style.apply(this, TaskProductVisualStyle.body)
             inputType = InputType.TYPE_CLASS_NUMBER
             hint = getString(R.string.label_print_media_width_hint)
@@ -738,7 +800,16 @@ class LabelPrintActivity : ThemedActivity() {
             setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
             minimumHeight = style.dp(48)
         }
+        val widthLabel = style.text(
+            getString(R.string.label_print_media_width_label),
+            TaskProductVisualStyle.auxiliary,
+            "product/label-print/custom-width-label",
+            secondary = true,
+        ).apply {
+            labelFor = widthInput.id
+        }
         val heightInput = EditText(this).apply {
+            id = View.generateViewId()
             style.apply(this, TaskProductVisualStyle.body)
             inputType = InputType.TYPE_CLASS_NUMBER
             hint = getString(R.string.label_print_media_height_hint)
@@ -746,6 +817,14 @@ class LabelPrintActivity : ThemedActivity() {
             background = style.shape(style.page, outline = true, radius = 10)
             setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
             minimumHeight = style.dp(48)
+        }
+        val heightLabel = style.text(
+            getString(R.string.label_print_media_height_label),
+            TaskProductVisualStyle.auxiliary,
+            "product/label-print/custom-height-label",
+            secondary = true,
+        ).apply {
+            labelFor = heightInput.id
         }
         var continuous = activeSpec.type == LabelPaperType.CONTINUOUS
         val contSwitch = HoyiSwitch(this).apply {
@@ -755,9 +834,11 @@ class LabelPrintActivity : ThemedActivity() {
             minimumHeight = style.dp(48)
             setOnCheckedChangeListener { _, checked -> continuous = checked }
         }
-        container.addView(widthInput, LinearLayout.LayoutParams(-1, -2))
-        container.addView(heightInput, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
-        container.addView(contSwitch, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        container.addView(widthLabel, LinearLayout.LayoutParams(-1, -2))
+        container.addView(widthInput, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
+        container.addView(heightLabel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+        container.addView(heightInput, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
+        container.addView(contSwitch, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
 
         val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.label_print_media_custom_title)
@@ -789,6 +870,7 @@ class LabelPrintActivity : ThemedActivity() {
     }
 
     private fun rebuildPreview() {
+        updateQrToggleState()
         // Slightly adjust hard binarization threshold with density preset for faithful WYSIWYG feel
         val threshold = when (settings.densityPreset) {
             1 -> 155
@@ -796,9 +878,10 @@ class LabelPrintActivity : ThemedActivity() {
             3 -> 200
             else -> 215
         }
+        val qrEnabledForSpec = settings.includeQr && LabelCapabilities.supportsRecipeQr(activeSpec, activeTemplate)
         val renderOpts = LabelRenderOptions(
             includeFlavor = settings.includeFlavor,
-            includeQr = settings.includeQr,
+            includeQr = qrEnabledForSpec,
             includeAiReview = settings.includeAiReview,
             shopSignature = shopSignature,
             hardThreshold = threshold,
@@ -813,7 +896,13 @@ class LabelPrintActivity : ThemedActivity() {
                 if (model != null) {
                     ShotMiniReceiptRenderer.renderToMono(
                         this,
-                        ShotMiniReceiptModel(model, shotRecipeShareUrl),
+                        ShotMiniReceiptModel(
+                            shot = model,
+                            recipeShareUrl = shotRecipeShareUrl,
+                            targetTempC = shotTargetTempC,
+                            preinfusionSeconds = shotPreinfusionSeconds,
+                            stageCount = shotStageCount,
+                        ),
                         activeSpec,
                         renderOpts,
                     )
@@ -858,19 +947,12 @@ class LabelPrintActivity : ThemedActivity() {
 
     private fun buildAiCupStickerModel(): AiCupStickerModel? {
         val entry = shotEntry ?: return null
-        val doseStr = shotNotes?.doseMg?.takeIf { it > 0L }?.let { BeanQuantity.formatGrams(it) + "g" }
-        val yieldStr = entry.weightHundredthsGram?.let { "%.1fg".format(Locale.ROOT, it / 100.0) }
-        val durStr = entry.timingValue?.let { "${it}s" }
-        val arrow = when {
-            doseStr != null && yieldStr != null -> "$doseStr → $yieldStr"
-            yieldStr != null -> yieldStr
-            else -> null
-        }
-        val brewLine = listOfNotNull(
-            getString(R.string.label_tpl_brewed_by),
-            arrow,
-            durStr,
-        ).joinToString(" · ")
+        val brewLine = LabelCapabilities.formatCupStickerBrewSpec(
+            doseMg = shotNotes?.doseMg,
+            yieldHundredthsGram = entry.weightHundredthsGram,
+            durationSeconds = entry.timingValue,
+            doseFormatter = BeanQuantity::formatGrams,
+        ).ifBlank { shotCurveTitle }
         val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(entry.startedAtMs))
         val title = shotNotes?.beanName?.takeIf(String::isNotBlank) ?: shotCurveTitle
         return AiCupStickerModel(
@@ -886,8 +968,10 @@ class LabelPrintActivity : ThemedActivity() {
 
     private fun applyPrinterSnapshot(snap: LabelPrinterSnapshot) {
         settings = manager.preferences.current()
-        // Auto-adopt RFID detected dimensions when connected to a genuine Supvan roll
+        // Auto-adopt RFID detected dimensions when connected to a genuine Supvan roll and hide manual chips
         val detectedMedia = snap.detectedMedia
+        paperChipScroll?.visibility =
+            if (LabelCapabilities.shouldShowManualPaperPicker(detectedMedia)) View.VISIBLE else View.GONE
         if (detectedMedia is DetectedMedia.RfidDetected) {
             val rfidSpec = detectedMedia.spec
             if (rfidSpec.widthMm != activeSpec.widthMm || rfidSpec.heightMm != activeSpec.heightMm || rfidSpec.type != activeSpec.type) {

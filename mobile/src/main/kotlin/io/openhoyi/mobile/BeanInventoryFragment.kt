@@ -292,6 +292,21 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     host.showBeanRenameDialog(item.batch.bean.id, resolvedName) { render() }
                 }
             }
+            val printLabelBtn = android.widget.ImageButton(host).apply {
+                tag = "product/inventory/print-label"
+                contentDescription = getString(R.string.label_print_bean_entry)
+                setImageDrawable(HomeVisualIcon.drawable(host, "print", productStyle.muted))
+                setPadding(productStyle.dp(12), productStyle.dp(12), productStyle.dp(12), productStyle.dp(12))
+                minimumWidth = productStyle.dp(48)
+                minimumHeight = productStyle.dp(48)
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(productStyle.selected),
+                    null, productStyle.shape(android.graphics.Color.WHITE, radius = 999),
+                )
+                setOnClickListener {
+                    startActivity(LabelPrintActivity.intentForBean(host, item.batch.id))
+                }
+            }
             val name = object : LinearLayout(host) {
                 init {
                     orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
@@ -299,13 +314,14 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     addView(beanName, LayoutParams(-2, -2))
                     addView(badge, LayoutParams(-2, -2).apply { marginStart = productStyle.dp(12) })
                     addView(renameBtn, LayoutParams(productStyle.dp(44), productStyle.dp(44)).apply { marginStart = productStyle.dp(4) })
+                    addView(printLabelBtn, LayoutParams(productStyle.dp(48), productStyle.dp(48)).apply { marginStart = productStyle.dp(2) })
                 }
                 override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                     val natural = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                    beanName.measure(natural, natural); badge.measure(natural, natural); renameBtn.measure(natural, natural)
+                    beanName.measure(natural, natural); badge.measure(natural, natural); renameBtn.measure(natural, natural); printLabelBtn.measure(natural, natural)
                     val available = (View.MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
                     val fits = View.MeasureSpec.getMode(widthMeasureSpec) == View.MeasureSpec.UNSPECIFIED ||
-                        beanName.measuredWidth + productStyle.dp(16) + badge.measuredWidth + renameBtn.measuredWidth <= available
+                        beanName.measuredWidth + productStyle.dp(18) + badge.measuredWidth + renameBtn.measuredWidth + printLabelBtn.measuredWidth <= available
                     (beanName.layoutParams as LayoutParams).apply { width = if (fits) -2 else 0; weight = if (fits) 0f else 1f }
                     super.onMeasure(widthMeasureSpec, heightMeasureSpec)
                 }
@@ -600,12 +616,6 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 startActivity(Intent(host, BeanBatchActivity::class.java).putExtra(BeanBatchActivity.BATCH_ID, item.batch.id))
             }.also {
                 HomeVisualIcon.buttonIcon(it, "chevron")
-                if (!portrait) { it.minHeight = alignedActionHeight; it.minimumHeight = alignedActionHeight }
-            }
-            productStyle.action(if (portrait) metadata else actionRegion, getString(R.string.label_print_bean_entry), "product/inventory/print-label", outline = true, top = 0) {
-                startActivity(LabelPrintActivity.intentForBean(host, item.batch.id))
-            }.also {
-                HomeVisualIcon.buttonIcon(it, "print")
                 if (!portrait) { it.minHeight = alignedActionHeight; it.minimumHeight = alignedActionHeight }
             }
             productStyle.action(if (portrait) metadata else actionRegion, getString(R.string.beans_batch_ledger), "product/inventory/batch-ledger", top = 0) {

@@ -1,5 +1,6 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.printer.DetectedMedia
 import io.openhoyi.printer.LabelPaperType
 import io.openhoyi.printer.PrintJobConfig
 import io.openhoyi.printer.TransportKind
@@ -81,5 +82,124 @@ class LabelPrinterPreferencesTest {
             val hw = PrintJobConfig.hardwareDensityForPreset(preset)
             assertEquals(preset, PrintJobConfig.presetForHardwareDensity(hw))
         }
+    }
+
+    @Test
+    fun shotSummaryFormatsActualAndTargetTempAndOmitsUnusedPreinfusion() {
+        val zhNoPreinfusion = LabelCapabilities.formatShotSummary(
+            grindText = null,
+            actualTempRaw = "92.9 °C",
+            targetTempC = 93,
+            preinfusionSeconds = 0,
+            stageCount = 3,
+            flavorNotes = null,
+            includeFlavor = true,
+            actualTempFormatter = { "实测 $it" },
+            targetTempFormatter = { "目标 ${it}°C" },
+            preinfusionFormatter = { "预浸泡 ${it}s" },
+            stagesFormatter = { "${it} 段" },
+            fallback = "OpenHOYI",
+        )
+        assertEquals("实测 92.9°C · 目标 93°C · 3 段", zhNoPreinfusion)
+        assertFalse(zhNoPreinfusion.contains("不使用"))
+
+        val enWithPreinfusion = LabelCapabilities.formatShotSummary(
+            grindText = "Grind 1.8",
+            actualTempRaw = "92.9 °C",
+            targetTempC = 93,
+            preinfusionSeconds = 8,
+            stageCount = 3,
+            flavorNotes = "Jasmine, Peach",
+            includeFlavor = true,
+            actualTempFormatter = { "Actual $it" },
+            targetTempFormatter = { "Target ${it}°C" },
+            preinfusionFormatter = { "Pre-infuse ${it}s" },
+            stagesFormatter = { "$it stages" },
+            fallback = "OpenHOYI",
+        )
+        assertEquals("Grind 1.8 · Actual 92.9°C · Target 93°C · Pre-infuse 8s · 3 stages · Jasmine, Peach", enWithPreinfusion)
+    }
+
+    @Test
+    fun rfidHidesManualPaperPickerWhileNoChipAndDisconnectedShowIt() {
+        assertFalse(
+            LabelCapabilities.shouldShowManualPaperPicker(
+                DetectedMedia.RfidDetected(
+                    spec = SupvanMediaCatalog.SPEC_40x30,
+                    remainingCount = 120,
+                    uuidHex = "01020304",
+                    codeHex = "5001",
+                    serialNumber = 1,
+                ),
+            ),
+        )
+        assertTrue(
+            LabelCapabilities.shouldShowManualPaperPicker(
+                DetectedMedia.NoChipFallback(SupvanMediaCatalog.SPEC_40x60),
+            ),
+        )
+        assertTrue(LabelCapabilities.shouldShowManualPaperPicker(null))
+    }
+
+    @Test
+    fun recipeQrSwitchRequiresAtLeast40x60mm() {
+        assertFalse(LabelCapabilities.supportsRecipeQr(SupvanMediaCatalog.SPEC_40x30, LabelTemplateId.BEAN_JAR))
+        assertFalse(LabelCapabilities.supportsRecipeQr(SupvanMediaCatalog.SPEC_50x30, LabelTemplateId.SHOT_MINI_RECEIPT))
+        assertFalse(LabelCapabilities.supportsRecipeQr(SupvanMediaCatalog.SPEC_40x60, LabelTemplateId.SELF_TEST))
+        assertTrue(LabelCapabilities.supportsRecipeQr(SupvanMediaCatalog.SPEC_40x60, LabelTemplateId.BEAN_JAR))
+        assertTrue(LabelCapabilities.supportsRecipeQr(SupvanMediaCatalog.SPEC_40x60, LabelTemplateId.SHOT_MINI_RECEIPT))
+        assertTrue(LabelCapabilities.supportsRecipeQr(SupvanMediaCatalog.SPEC_50x80, LabelTemplateId.AI_CUP_STICKER))
+    }
+
+    @Test
+    fun cupStickerBrewSpecAndFlavorFallbackWorkCleanly() {
+        val specLine = LabelCapabilities.formatCupStickerBrewSpec(
+            doseMg = 18_000L,
+            yieldHundredthsGram = 573,
+            durationSeconds = "15",
+            doseFormatter = { "18" },
+        )
+        assertEquals("18g → 5.7g · 1:0.3 · 15s", specLine)
+        assertFalse(specLine.contains("BREWED BY"))
+
+        val aiCopy = LabelCapabilities.resolveCupStickerCopy(
+            aiReviewText = "甜感突出\n酸质明亮",
+            includeAiReview = true,
+            tastingNoteFallback = "白桃",
+            flavorNotesFallback = "茉莉花",
+            includeFlavor = true,
+            fallbackQuote = "一杯认真萃取的好咖啡",
+        )
+        assertEquals("甜感突出 · 酸质明亮", aiCopy.text)
+        assertTrue(aiCopy.isAiReview)
+        assertFalse(aiCopy.isFallback)
+
+        val flavorFallback = LabelCapabilities.resolveCupStickerCopy(
+            aiReviewText = null,
+            includeAiReview = true,
+            tastingNoteFallback = null,
+            flavorNotesFallback = "茉莉花、白桃、柑橘酸质",
+            includeFlavor = true,
+            fallbackQuote = "一杯认真萃取的好咖啡",
+        )
+        assertEquals("茉莉花、白桃、柑橘酸质", flavorFallback.text)
+        assertFalse(flavorFallback.isAiReview)
+        assertFalse(flavorFallback.isFallback)
+
+        val defaultFallback = LabelCapabilities.resolveCupStickerCopy(
+            aiReviewText = null,
+            includeAiReview = true,
+            tastingNoteFallback = null,
+            flavorNotesFallback = null,
+            includeFlavor = true,
+            fallbackQuote = "一杯认真萃取的好咖啡",
+        )
+        assertEquals("一杯认真萃取的好咖啡", defaultFallback.text)
+        assertTrue(defaultFallback.isFallback)
+    }
+
+    @Test
+    fun beanJarFooterUsesPureWhiteBackgroundWithoutDitherShading() {
+        assertFalse(BeanJarLabelRenderer.USES_FOOTER_DITHER_SHADING)
     }
 }
