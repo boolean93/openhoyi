@@ -14,6 +14,7 @@ internal class DoseBalanceView(private val activity: ThemedActivity, private val
     private val before: TextView
     private val after: TextView
     private val summary: TextView
+    private val occurredTime: TextView
     init {
         if (style == null) {
         orientation = VERTICAL
@@ -42,6 +43,11 @@ internal class DoseBalanceView(private val activity: ThemedActivity, private val
         summary = HoyiUi.label(activity, this, "", 14, muted = true).apply {
             tag = if (receipt) "dose-balance-receipt" else "dose-balance-preview"
             setPadding(0, dp(8), 0, 0)
+        }
+        occurredTime = HoyiUi.label(activity, this, "", 13, muted = true).apply {
+            tag = "dose-balance-receipt-time"
+            setPadding(0, dp(2), 0, 0)
+            visibility = View.GONE
         }
         } else {
             orientation = VERTICAL; visibility = View.GONE
@@ -72,12 +78,24 @@ internal class DoseBalanceView(private val activity: ThemedActivity, private val
             val notice = style.row().apply { setPadding(dp(12), dp(10), dp(12), dp(10)); background = style.shape(style.selected) }
             addView(notice, LayoutParams(-1, -2).apply { topMargin = dp(10) })
             notice.addView(HomeVisualIcon(activity, "info", style.accent), LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(8) })
+            val noticeWords = style.column()
+            notice.addView(noticeWords, LayoutParams(0, -2, 1f))
             summary = style.text("", TaskProductVisualStyle.auxiliary, if (receipt) "dose-balance-receipt" else "dose-balance-preview")
-            notice.addView(summary, LayoutParams(0, -2, 1f))
+            noticeWords.addView(summary, LayoutParams(-1, -2))
+            occurredTime = style.text("", TaskProductVisualStyle.auxiliary, "dose-balance-receipt-time", secondary = true).apply {
+                visibility = View.GONE
+            }
+            noticeWords.addView(occurredTime, LayoutParams(-1, -2).apply { topMargin = dp(2) })
         }
     }
-    fun update(beforeMg: Long?, afterMg: Long?) {
-        if (beforeMg == null || afterMg == null) { visibility = View.GONE; summary.text = ""; return }
+    fun update(beforeMg: Long?, afterMg: Long?, occurredAtEpochMs: Long? = null) {
+        if (beforeMg == null || afterMg == null) {
+            visibility = View.GONE
+            summary.text = ""
+            occurredTime.text = ""
+            occurredTime.visibility = View.GONE
+            return
+        }
         fun quantity(mg: Long) = SpannableString(BeanQuantity.formatGrams(mg) + " g").apply {
             setSpan(RelativeSizeSpan(.55f), length - 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
@@ -85,6 +103,9 @@ internal class DoseBalanceView(private val activity: ThemedActivity, private val
         else { before.text = BeanQuantity.formatGrams(beforeMg); after.text = BeanQuantity.formatGrams(afterMg) }
         summary.text = activity.getString(if (receipt) R.string.dose_balance_receipt else R.string.dose_balance_preview,
             BeanQuantity.formatGrams(beforeMg), BeanQuantity.formatGrams(afterMg))
+        val timeText = if (receipt) BeanEventTimeFormat.deductedLabel(activity, occurredAtEpochMs) else null
+        occurredTime.text = timeText.orEmpty()
+        occurredTime.visibility = if (timeText != null) View.VISIBLE else View.GONE
         visibility = View.VISIBLE
     }
     private fun dp(value: Int) = HoyiUi.dp(activity, value)

@@ -100,18 +100,19 @@ class BeanLedgerActivity : ThemedActivity() {
             val bean = batches[event.batchId]?.batch?.bean?.name ?: getString(R.string.beans_missing)
             val batch = getString(R.string.beans_batch_id, beanBatchNumber(inventory, event.batchId))
             val reason = event.reason ?: "—"
+            val timeRow = BeanEventTimeFormat.rowLabel(this, event.occurredAtEpochMs)
+            val timeDetail = BeanEventTimeFormat.detailLabel(this, event.occurredAtEpochMs)
             val values = listOf(kind, change, balance, "$bean · $batch", reason)
-            ledgerRow(list, values, false).apply {
+            ledgerRow(list, values, false, timeRow, "product/ledger/time/${event.eventId}").apply {
                 tag = "product/ledger/row/${event.eventId}"
                 if (event.kind == InventoryEventKind.ADD) listOf(0, 1).forEach { index ->
-                    val cell = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT)
-                        (getChildAt(0) as LinearLayout).getChildAt(index) else getChildAt(index)
+                    val cell = (getChildAt(0) as LinearLayout).getChildAt(index)
                     (cell as android.widget.TextView).setTextColor(style.accent)
                 }
                 isClickable = true
                 isFocusable = true
                 minimumHeight = HoyiUi.dp(this@BeanLedgerActivity, 48)
-                contentDescription = values.joinToString(" · ")
+                contentDescription = (values + timeRow).joinToString(" · ")
                 val states = android.graphics.drawable.StateListDrawable().apply {
                     addState(intArrayOf(android.R.attr.state_focused), style.shape(style.surface, true, 0))
                     addState(intArrayOf(), style.shape(style.surface, radius = 0))
@@ -121,11 +122,18 @@ class BeanLedgerActivity : ThemedActivity() {
                 setOnClickListener { beanDetails(getString(R.string.beans_ledger_title),
                     getString(R.string.beans_event_title, kind, amount) + "\n" +
                         getString(R.string.beans_event_balance, BeanQuantity.formatGrams(event.balanceMg)) + "\n" +
+                        timeDetail + "\n" +
                         "$bean · $batch\n" + getString(R.string.beans_event_reason, reason)) }
             }
         }
     }
-    private fun ledgerRow(parent: LinearLayout, values: List<String>, heading: Boolean): LinearLayout {
+    private fun ledgerRow(
+        parent: LinearLayout,
+        values: List<String>,
+        heading: Boolean,
+        timeText: String? = null,
+        timeTag: String? = null,
+    ): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             isBaselineAligned = false
@@ -160,22 +168,47 @@ class BeanLedgerActivity : ThemedActivity() {
                 row.addView(style.text(values[3], TaskProductVisualStyle.body).apply {
                     setPadding(style.dp(8), 0, style.dp(8), 0)
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+                if (timeText != null) {
+                    row.addView(style.text(timeText, TaskProductVisualStyle.auxiliary, timeTag, secondary = true).apply {
+                        setPadding(style.dp(8), 0, style.dp(8), 0)
+                    }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+                }
                 row.addView(style.text(getString(R.string.beans_reason) + ": " + values[4], TaskProductVisualStyle.body).apply {
                     setPadding(style.dp(8), 0, style.dp(8), 0)
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
             }
             return row
         }
-        values.forEachIndexed { index, value ->
-            style.text(value, if (heading) TaskProductVisualStyle.auxiliary.copy(weight = 500) else TaskProductVisualStyle.body, secondary = heading).apply {
-                row.addView(this)
-                layoutParams = LinearLayout.LayoutParams(0, -2, if (index < 3) 1f else 1.6f)
-                setPadding(HoyiUi.dp(this@BeanLedgerActivity, 8), 0, HoyiUi.dp(this@BeanLedgerActivity, 8), 0)
-                if (!heading) {
-                    maxLines = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT) Int.MAX_VALUE else 2
-                    ellipsize = if (maxLines == 2) android.text.TextUtils.TruncateAt.END else null; tag = "full-text-details"
+        if (heading) {
+            values.forEachIndexed { index, value ->
+                style.text(value, TaskProductVisualStyle.auxiliary.copy(weight = 500), secondary = true).apply {
+                    row.addView(this)
+                    layoutParams = LinearLayout.LayoutParams(0, -2, if (index < 3) 1f else 1.6f)
+                    setPadding(HoyiUi.dp(this@BeanLedgerActivity, 8), 0, HoyiUi.dp(this@BeanLedgerActivity, 8), 0)
                 }
             }
+            return row
+        }
+        row.orientation = LinearLayout.VERTICAL
+        val columns = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false
+        }
+        row.addView(columns, LinearLayout.LayoutParams(-1, -2))
+        values.forEachIndexed { index, value ->
+            style.text(value, TaskProductVisualStyle.body, secondary = false).apply {
+                columns.addView(this)
+                layoutParams = LinearLayout.LayoutParams(0, -2, if (index < 3) 1f else 1.6f)
+                setPadding(HoyiUi.dp(this@BeanLedgerActivity, 8), 0, HoyiUi.dp(this@BeanLedgerActivity, 8), 0)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                tag = "full-text-details"
+            }
+        }
+        if (timeText != null) {
+            row.addView(style.text(timeText, TaskProductVisualStyle.auxiliary, timeTag, secondary = true).apply {
+                setPadding(HoyiUi.dp(this@BeanLedgerActivity, 8), 0, HoyiUi.dp(this@BeanLedgerActivity, 8), 0)
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
         }
         return row
     }

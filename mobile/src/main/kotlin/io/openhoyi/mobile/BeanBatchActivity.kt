@@ -263,26 +263,40 @@ class BeanBatchActivity : ThemedActivity() {
         }
         val recentHeading = pair(style.text(getString(R.string.batch_recent_events), TaskProductVisualStyle.section), ledgerButton, "recent-heading", true)
             .apply { protectPhotoSection(style) }
-        fun eventRow(values: List<String>, heading: Boolean, key: String): LinearLayout = style.row(key).apply {
-            val hPad = if (style.studio) style.dp(12) else 0
-            setPadding(hPad, style.dp(10), hPad, style.dp(10)); foreground = rules()
-            if (heading) {
-                if (style.studio) {
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(style.surface)
-                        val r = style.dp(14).toFloat()
-                        cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                        setStroke(style.dp(1).coerceAtLeast(1), style.border)
+        fun eventRow(values: List<String>, heading: Boolean, key: String, timeLabel: String? = null, timeTag: String? = null): LinearLayout =
+            (if (heading) style.row(key) else style.column(key)).apply {
+                val hPad = if (style.studio) style.dp(12) else 0
+                setPadding(hPad, style.dp(10), hPad, style.dp(10)); foreground = rules()
+                if (heading) {
+                    if (style.studio) {
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            setColor(style.surface)
+                            val r = style.dp(14).toFloat()
+                            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                            setStroke(style.dp(1).coerceAtLeast(1), style.border)
+                        }
+                        keepOwnBackdropTreatment()
+                    } else setBackgroundColor(style.disabled)
+                    values.forEachIndexed { index, value -> addView(style.text(value,
+                        TaskProductVisualStyle.auxiliary.copy(weight = 500), secondary = true).apply {
+                        setPaddingRelative(style.dp(8), 0, style.dp(8), 0)
+                    }, LinearLayout.LayoutParams(0, -2, if (index == 2) 2f else 1f)) }
+                } else {
+                    minimumHeight = style.dp(48)
+                    val columns = style.row()
+                    addView(columns, LinearLayout.LayoutParams(-1, -2))
+                    values.forEachIndexed { index, value -> columns.addView(style.text(value,
+                        TaskProductVisualStyle.body, secondary = false).apply {
+                        setPaddingRelative(style.dp(8), 0, style.dp(8), 0)
+                        maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; tag = "full-text-details"
+                    }, LinearLayout.LayoutParams(0, -2, if (index == 2) 2f else 1f)) }
+                    if (timeLabel != null) {
+                        addView(style.text(timeLabel, TaskProductVisualStyle.auxiliary, timeTag, secondary = true).apply {
+                            setPaddingRelative(style.dp(8), 0, style.dp(8), 0)
+                        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
                     }
-                    keepOwnBackdropTreatment()
-                } else setBackgroundColor(style.disabled)
-            } else minimumHeight = style.dp(48)
-            values.forEachIndexed { index, value -> addView(style.text(value,
-                if (heading) TaskProductVisualStyle.auxiliary.copy(weight = 500) else TaskProductVisualStyle.body, secondary = heading).apply {
-                setPaddingRelative(style.dp(8), 0, style.dp(8), 0)
-                if (!heading) { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; tag = "full-text-details" }
-            }, LinearLayout.LayoutParams(0, -2, if (index == 2) 2f else 1f)) }
-        }
+                }
+            }
         val tableHeading = eventRow(listOf(getString(R.string.ledger_type), getString(R.string.ledger_change), getString(R.string.beans_reason)), true, "product/batch/events/header")
         val recent = style.column("product/batch/events")
         val recentScroll = ScrollView(this).apply { tag = "product/batch/events-scroll"; addView(recent) }
@@ -295,17 +309,19 @@ class BeanBatchActivity : ThemedActivity() {
                 io.openhoyi.bean.InventoryEventKind.ADJUST -> R.string.beans_event_adjust
             })
             val change = (if (event.deltaMg > 0) "+" else "") + BeanQuantity.formatGrams(event.deltaMg) + " g"
+            val timeRow = BeanEventTimeFormat.rowLabel(this, event.occurredAtEpochMs)
+            val timeDetail = BeanEventTimeFormat.detailLabel(this, event.occurredAtEpochMs)
             val values = listOf(kind, change, event.reason ?: "—")
-            recent.addView(eventRow(values, false, "product/batch/events/row/${event.eventId}").apply {
+            recent.addView(eventRow(values, false, "product/batch/events/row/${event.eventId}", timeRow, "product/batch/events/${event.eventId}/time").apply {
                 isFocusable = true; minimumHeight = style.dp(48)
                 background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected),
                     android.graphics.drawable.StateListDrawable().apply {
                         addState(intArrayOf(android.R.attr.state_focused), style.shape(style.surface, true, 0))
                         addState(intArrayOf(), style.shape(style.surface, radius = 0))
                     }, null)
-                contentDescription = values.joinToString(" · ")
-                setOnClickListener { beanDetails(getString(R.string.beans_ledger_title), values.joinToString("\n") + "\n" +
-                    getString(R.string.beans_event_balance, BeanQuantity.formatGrams(event.balanceMg))) }
+                contentDescription = (values + timeRow).joinToString(" · ")
+                setOnClickListener { beanDetails(getString(R.string.beans_ledger_title),
+                    (values + listOf(timeDetail, getString(R.string.beans_event_balance, BeanQuantity.formatGrams(event.balanceMg)))).joinToString("\n")) }
             }, LinearLayout.LayoutParams(-1, -2))
         }
         var contentViewport = 0

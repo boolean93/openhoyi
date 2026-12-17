@@ -303,31 +303,47 @@ class BeanInventoryActivity : ThemedActivity() {
                 })
                 val delta = (if (event.deltaMg > 0) "+" else "") + BeanQuantity.formatGrams(event.deltaMg) + " g"
                 val reason = event.reason ?: "—"
+                val timeRow = BeanEventTimeFormat.rowLabel(this, event.occurredAtEpochMs)
+                val timeDetail = BeanEventTimeFormat.detailLabel(this, event.occurredAtEpochMs)
                 val line = LinearLayout(this).apply {
                     tag = "product/inventory/events/row-${event.eventId}"
-                    orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false
+                    orientation = LinearLayout.VERTICAL; isBaselineAligned = false
                     minimumHeight = HoyiUi.dp(this@BeanInventoryActivity, TaskVisualTokens.TOUCH_TARGET_DP)
                     gravity = Gravity.CENTER_VERTICAL
-                    setPaddingRelative(productStyle.dp(8), 0, productStyle.dp(8), 0)
+                    setPaddingRelative(productStyle.dp(8), productStyle.dp(8), productStyle.dp(8), productStyle.dp(8))
                     isFocusable = true
                     productStyle.clickable(this)
                     foreground = inventoryRules(bottom = true)
-                    contentDescription = listOf(kind, delta, reason).joinToString(" · ")
+                    contentDescription = listOf(kind, delta, timeRow, reason).joinToString(" · ")
                     setOnClickListener { beanDetails(getString(R.string.beans_ledger_title),
-                        listOf(kind, delta, reason, getString(R.string.beans_event_balance,
+                        listOf(kind, delta, timeDetail, reason, getString(R.string.beans_event_balance,
                             BeanQuantity.formatGrams(event.balanceMg))).joinToString("\n")) }
                 }
                 metadata.addView(line, LinearLayout.LayoutParams(-1, -2))
+                val mainRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                line.addView(mainRow, LinearLayout.LayoutParams(-1, -2))
                 listOf(kind, delta, reason).forEachIndexed { index, value ->
                     productStyle.text(value, TaskProductVisualStyle.body,
                         "product/inventory/events/${event.eventId}/${listOf("type", "change", "reason")[index]}").apply {
-                        line.addView(this)
+                        mainRow.addView(this)
                         layoutParams = LinearLayout.LayoutParams(0, -2, if (index == 2) 2f else 1f).apply {
                             marginEnd = HoyiUi.dp(this@BeanInventoryActivity, TaskVisualTokens.RELATED_GAP_DP)
                         }
                         maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                     }
                 }
+                line.addView(
+                    productStyle.text(
+                        timeRow,
+                        TaskProductVisualStyle.auxiliary,
+                        "product/inventory/events/${event.eventId}/time",
+                        secondary = true,
+                    ),
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = productStyle.dp(4) },
+                )
             }
             productStyle.action(actionRegion, getString(R.string.dose_title), "product/inventory/use", primary = true, top = 0) {
                 startActivity(Intent(this, BeanPreparationActivity::class.java).putExtra(BeanPreparationActivity.EXTRA_BATCH_ID, item.batch.id))

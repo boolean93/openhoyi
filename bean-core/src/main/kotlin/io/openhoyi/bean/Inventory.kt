@@ -31,11 +31,15 @@ data class InventoryEvent(
     val balanceMg: Long,
     val kind: InventoryEventKind,
     val reason: String? = null,
+    val occurredAtEpochMs: Long? = null,
 )
 class InventoryCorruptionException(cause: Exception) : IllegalStateException("Inventory data is damaged or unsupported", cause)
 
 /** Persistence succeeds before any in-memory change. All public operations share this instance's lock. */
-class BeanInventory(private val storage: InventoryStorage) {
+class BeanInventory(
+    private val storage: InventoryStorage,
+    private val clock: () -> Long = { System.currentTimeMillis() },
+) {
     private data class Command(
         val eventId: String,
         val batchId: String,
@@ -53,7 +57,7 @@ class BeanInventory(private val storage: InventoryStorage) {
             try {
                 decode(bytes).forEach { entry ->
                     require(!entries.containsKey(entry.command.eventId)) { "Duplicate stored event" }
-                    val next = apply(entry.command, balances)
+                    val next = apply(entry.command, balances, entry.result.occurredAtEpochMs)
                     require(next.second == entry.result) { "Inconsistent stored balance" }
                     balances = next.first
                     entries[entry.command.eventId] = entry
@@ -65,19 +69,27 @@ class BeanInventory(private val storage: InventoryStorage) {
     }
 
     @Synchronized
-    fun addBatch(eventId: String, batch: BeanBatch): InventoryEvent = commit(
+    fun addBatch(eventId: String, batch: BeanBatch, occurredAtEpochMs: Long? = clock()): InventoryEvent = commit(
         Command(eventId, batch.id, InventoryEventKind.ADD, batch.initialMg, batch = batch),
+        occurredAtEpochMs,
     )
 
     @Synchronized
-    fun consume(eventId: String, batchId: String, amountMg: Long): InventoryEvent {
+    fun consume(eventId: String, batchId: String, amountMg: Long, occurredAtEpochMs: Long? = clock()): InventoryEvent {
         require(amountMg > 0) { "Consumption must be positive mg" }
-        return commit(Command(eventId, batchId, InventoryEventKind.CONSUME, -amountMg))
+        return commit(Command(eventId, batchId, InventoryEventKind.CONSUME, -amountMg), occurredAtEpochMs)
     }
 
     @Synchronized
-    fun adjust(eventId: String, batchId: String, deltaMg: Long, reason: String): InventoryEvent = commit(
+    fun adjust(
+        eventId: String,
+        batchId: String,
+        deltaMg: Long,
+        reason: String,
+        occurredAtEpochMs: Long? = clock(),
+    ): InventoryEvent = commit(
         Command(eventId, batchId, InventoryEventKind.ADJUST, deltaMg, reason = reason),
+        occurredAtEpochMs,
     )
 
     @Synchronized
@@ -86,12 +98,12 @@ class BeanInventory(private val storage: InventoryStorage) {
     @Synchronized
     fun events(): List<InventoryEvent> = entries.values.map { it.result }
 
-    private fun commit(command: Command): InventoryEvent {
+    private fun commit(command: Command, occurredAtEpochMs: Long?): InventoryEvent {
         entries[command.eventId]?.let {
             require(it.command == command) { "Event ID has different parameters" }
             return it.result
         }
-        val (nextBalances, result) = apply(command, balances)
+        val (nextBalances, result) = apply(command, balances, occurredAtEpochMs)
         val nextEntries = LinkedHashMap(entries).apply { put(command.eventId, Entry(command, result)) }
         storage.write(encode(nextEntries.values.toList()))
         balances = nextBalances
@@ -99,9 +111,14 @@ class BeanInventory(private val storage: InventoryStorage) {
         return result
     }
 
-    private fun apply(command: Command, current: Map<String, BatchBalance>): Pair<LinkedHashMap<String, BatchBalance>, InventoryEvent> {
+    private fun apply(
+        command: Command,
+        current: Map<String, BatchBalance>,
+        occurredAtEpochMs: Long?,
+    ): Pair<LinkedHashMap<String, BatchBalance>, InventoryEvent> {
         text(command.eventId, 256, "Event ID")
         text(command.batchId, 256, "Batch ID")
+        require(occurredAtEpochMs == null || occurredAtEpochMs >= 0L) { "Event timestamp must be non-negative" }
         val batch: BeanBatch
         val balance: Long
         when (command.kind) {
@@ -131,7 +148,15 @@ class BeanInventory(private val storage: InventoryStorage) {
             }
         }
         val next = LinkedHashMap(current).apply { put(batch.id, BatchBalance(batch, balance)) }
-        return next to InventoryEvent(command.eventId, batch.id, command.deltaMg, balance, command.kind, command.reason)
+        return next to InventoryEvent(
+            command.eventId,
+            batch.id,
+            command.deltaMg,
+            balance,
+            command.kind,
+            command.reason,
+            occurredAtEpochMs,
+        )
     }
 
     private fun text(value: String, maxLength: Int, label: String) {
@@ -163,6 +188,7 @@ class BeanInventory(private val storage: InventoryStorage) {
                         InventoryEventKind.ADJUST -> out.writeUTF(requireNotNull(command.reason))
                         InventoryEventKind.CONSUME -> Unit
                     }
+                    out.timestamp(entry.result.occurredAtEpochMs)
                 }
             }
         }.toByteArray()
@@ -174,7 +200,9 @@ class BeanInventory(private val storage: InventoryStorage) {
         val payload = bytes.copyOfRange(0, bytes.size - 32)
         require(MessageDigest.isEqual(hash(payload), bytes.copyOfRange(bytes.size - 32, bytes.size))) { "Inventory checksum mismatch" }
         DataInputStream(ByteArrayInputStream(payload)).use { input ->
-            require(input.readInt() == MAGIC && input.readInt() == VERSION) { "Unknown inventory format" }
+            require(input.readInt() == MAGIC) { "Unknown inventory format" }
+            val version = input.readInt()
+            require(version == VERSION_V1 || version == VERSION) { "Unknown inventory format" }
             val count = input.readInt()
             require(count >= 0 && count <= payload.size / 23) { "Invalid event count" }
             val result = ArrayList<Entry>()
@@ -189,7 +217,11 @@ class BeanInventory(private val storage: InventoryStorage) {
                     input.date(), input.date(), input.date(),
                 ) else null
                 val reason = if (kind == InventoryEventKind.ADJUST) input.readUTF() else null
-                result += Entry(Command(eventId, batchId, kind, delta, batch, reason), InventoryEvent(eventId, batchId, delta, balance, kind, reason))
+                val occurredAtEpochMs = if (version >= VERSION) input.timestamp() else null
+                result += Entry(
+                    Command(eventId, batchId, kind, delta, batch, reason),
+                    InventoryEvent(eventId, batchId, delta, balance, kind, reason, occurredAtEpochMs),
+                )
             }
             require(input.available() == 0) { "Trailing inventory data" }
             return result
@@ -205,10 +237,20 @@ class BeanInventory(private val storage: InventoryStorage) {
         1 -> LocalDate.ofEpochDay(readLong())
         else -> error("Invalid date marker")
     }
+    private fun DataOutputStream.timestamp(value: Long?) {
+        writeByte(if (value == null) 0 else 1)
+        value?.let { writeLong(it) }
+    }
+    private fun DataInputStream.timestamp(): Long? = when (readUnsignedByte()) {
+        0 -> null
+        1 -> readLong().also { require(it >= 0L) { "Invalid timestamp" } }
+        else -> error("Invalid timestamp marker")
+    }
     private fun hash(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
 
     private companion object {
         const val MAGIC = 0x484F5949
-        const val VERSION = 1
+        const val VERSION_V1 = 1
+        const val VERSION = 2
     }
 }

@@ -689,3 +689,56 @@ internal fun ThemedActivity.showBeanCurvePickerDialog(
     }
     if (this is MainActivity) trackDialog(dialog)
 }
+
+internal object BeanEventTimeFormat {
+    fun formatList(
+        epochMs: Long?,
+        unknownLabel: String,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): String {
+        if (epochMs == null) return unknownLabel
+        return java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT).apply {
+            this.timeZone = timeZone
+        }.format(java.util.Date(epochMs))
+    }
+
+    fun formatDetail(
+        epochMs: Long?,
+        unknownLabel: String,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): String {
+        if (epochMs == null) return unknownLabel
+        return java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).apply {
+            this.timeZone = timeZone
+        }.format(java.util.Date(epochMs))
+    }
+
+    fun rowLabel(
+        context: android.content.Context,
+        epochMs: Long?,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): String = context.getString(
+        R.string.beans_event_time,
+        formatList(epochMs, context.getString(R.string.beans_event_time_unknown), timeZone),
+    )
+
+    fun detailLabel(
+        context: android.content.Context,
+        epochMs: Long?,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): String = context.getString(
+        R.string.beans_event_time,
+        formatDetail(epochMs, context.getString(R.string.beans_event_time_unknown), timeZone),
+    )
+
+    fun deductedLabel(
+        context: android.content.Context,
+        epochMs: Long?,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): String? = epochMs?.let {
+        context.getString(
+            R.string.beans_event_deducted_time,
+            formatList(it, context.getString(R.string.beans_event_time_unknown), timeZone),
+        )
+    }
+}

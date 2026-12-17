@@ -216,7 +216,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             val event = inventory.events().find { it.eventId == selected.eventId && it.batchId == selected.batchId &&
                 it.kind == InventoryEventKind.CONSUME && it.deltaMg == -selected.amountMg } ?: return
             val before = runCatching { Math.subtractExact(event.balanceMg, event.deltaMg) }.getOrNull() ?: return
-            support.addView(DoseBalanceView(this, receipt = true, style = style).apply { update(before, event.balanceMg) },
+            support.addView(DoseBalanceView(this, receipt = true, style = style).apply { update(before, event.balanceMg, event.occurredAtEpochMs) },
                 LinearLayout.LayoutParams(-1, -2))
         }
         if (current != null && current.shotId != null && !current.associated) {
