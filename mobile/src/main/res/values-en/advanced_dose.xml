@@ -11,7 +11,7 @@
     <string name="dose_retry">Retry confirmation with the same preparation record</string>
     <string name="dose_confirmed">%1$s g deducted from stock. A failed start will not return it automatically; corrections require an adjustment entry on the inventory page.</string>
     <string name="dose_attempted">Dose confirmation is incomplete; stock may already have been deducted. Retrying checks the same event without deducting again. Do not create another preparation record to deduct it again.</string>
-    <string name="dose_summary">Beans: %1$s\nBatch: %2$s\nActual dose: %3$s g</string>
+    <string name="dose_summary">%1$s · Batch %2$s\nActual dose: %3$s g</string>
     <string name="dose_record">Preparation record %1$s</string>
     <string name="dose_next_cup">The previous dose is linked to a shot. Enter a new dose for the next shot; it will not be reused automatically.</string>
     <string name="dose_cancel_selection">Cancel bean selection and choose again</string>

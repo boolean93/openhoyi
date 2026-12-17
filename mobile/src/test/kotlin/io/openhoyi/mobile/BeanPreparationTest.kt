@@ -320,4 +320,39 @@ class BeanPreparationTest {
         assertNotNull(legacy.claim("app-shot-1"))
         assertFalse(legacy.isPassiveClaimed("app-shot-1"))
     }
+    @Test fun confirmingBeanDoseRecordsMatchingDeductionTimestampInInventory() {
+        val memory = Memory()
+        var now = 1_765_950_612_000L
+        val stock = inventory()
+        val prep = BeanPreparation(memory) { now }
+        prep.select("dose-ts", "batch", "bean", "Coffee", 18_000)
+        // Simulate inventory write succeeding while preparation commit fails on the first attempt.
+        memory.failOn = 3
+        assertThrows(IllegalStateException::class.java) { prep.confirm(stock) }
+        val recorded = stock.events().single { it.eventId == "dose-ts" }
+        assertEquals(now, recorded.occurredAtEpochMs)
+
+        // Retry later: inventory keeps the original deduction timestamp and preparation aligns confirmedAtMs to it.
+        memory.failOn = Int.MAX_VALUE
+        val originalDeductedAt = now
+        now += 90_000L
+        val confirmed = prep.confirm(stock)
+        assertTrue(confirmed.confirmed)
+        assertEquals(originalDeductedAt, stock.events().single { it.eventId == "dose-ts" }.occurredAtEpochMs)
+        assertEquals(originalDeductedAt, prep.confirmedAtMs())
+    }
+
+    @Test fun beanEventTimeFormatRendersListDetailAndLegacyFallback() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val epochMs = 1_765_960_215_000L // 2025-12-17 08:30:15 UTC
+        val sameYearNow = 1_765_963_815_000L // 2025-12-17 09:30:15 UTC
+        val nextYearNow = 1_797_496_215_000L // 2026-12-17 08:30:15 UTC
+        assertEquals("12-17 08:30", BeanEventTimeFormat.formatTableCell(epochMs, sameYearNow, utc))
+        assertEquals("2025-12-17 08:30", BeanEventTimeFormat.formatTableCell(epochMs, nextYearNow, utc))
+        assertEquals("—", BeanEventTimeFormat.formatTableCell(null, sameYearNow, utc))
+        assertEquals("2025-12-17 08:30", BeanEventTimeFormat.formatList(epochMs, "Not recorded", utc))
+        assertEquals("2025-12-17 08:30:15", BeanEventTimeFormat.formatDetail(epochMs, "Not recorded", utc))
+        assertEquals("Not recorded", BeanEventTimeFormat.formatList(null, "Not recorded", utc))
+        assertEquals("Not recorded", BeanEventTimeFormat.formatDetail(null, "Not recorded", utc))
+    }
 }
