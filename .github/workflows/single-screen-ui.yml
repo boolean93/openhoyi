@@ -23,6 +23,8 @@ jobs:
   build-mock:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      GRADLE_OPTS: -Dorg.gradle.caching=true
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       resolved-sha: ${{ steps.manifest.outputs.resolved-sha }}
@@ -36,7 +38,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+      - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
@@ -87,7 +89,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+      - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
