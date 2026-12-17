@@ -70,6 +70,7 @@ jobs:
       PAGE_BACKGROUND_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.page_background_checks == true && 'true' || 'false' }}
       CI_BACKGROUND_AVD: openhoyi-background-${{ github.run_id }}-${{ github.run_attempt }}
       CI_THEME_AVD: openhoyi-theme-${{ github.run_id }}-${{ github.run_attempt }}
+      GRADLE_OPTS: -Dorg.gradle.caching=true
       UPDATE_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.update_checks == true && 'true' || 'false' }}
     steps:
       - name: Reject mixed isolated acceptance requests
@@ -101,7 +102,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.scope.outputs.run_mock == 'true'
       - uses: android-actions/setup-android@v4
         if: steps.scope.outputs.run_mock == 'true'
         with:
