@@ -78,7 +78,50 @@ internal class DarkThemeWindowChecks(private val test: Instrumentation) {
             }
             // Let the existing chart animation complete; this does not alter its timing or acceptance threshold.
             SystemClock.sleep(650)
-            main { check(chart?.points == fixturePoints) { "View fixture was replaced before capture" }; SingleScreenPageChecks.verify(activity) }
+            main {
+                val actual = checkNotNull(chart) { "Chart view missing before capture" }
+                check(actual.points == fixturePoints) { "View fixture was replaced before capture" }
+                val visual = ExtractionHistoryVisualStyle(activity)
+                val evidence = actual.visualEvidence
+                val ops = (0 until evidence.length()).map(evidence::getJSONObject)
+                val axes = ops.filter { it.optString("operation") == "line" && it.optString("role") == "axis" }
+                check(axes.size == 2) { "Expected 2 chart axis lines, got ${axes.size}" }
+                axes.forEach { axisOp ->
+                    val axisColor = android.graphics.Color.parseColor(axisOp.getString("colorArgb"))
+                    check(axisOp.getInt("alpha") == 255 && android.graphics.Color.alpha(axisColor) == 255) {
+                        "Axis stroke must be opaque: $axisOp"
+                    }
+                    check(axisOp.getDouble("strokeWidthPx") > 0.0) { "Axis strokeWidthPx must be positive: $axisOp" }
+                    val axisContrast = androidx.core.graphics.ColorUtils.calculateContrast(axisColor, visual.livePlotCanvas)
+                    check(axisContrast >= 3.0) { "Axis contrast too low ($axisContrast): $axisOp" }
+                }
+                val observed = ops.single { it.optString("operation") == "line" && it.optString("role") == "observed-through" }
+                val observedColor = android.graphics.Color.parseColor(observed.getString("colorArgb"))
+                check(observed.getInt("alpha") == 255 && android.graphics.Color.alpha(observedColor) == 255) {
+                    "Observed-through stroke must be opaque: $observed"
+                }
+                check(androidx.core.graphics.ColorUtils.calculateContrast(observedColor, visual.livePlotCanvas) >= 3.0) {
+                    "Observed-through contrast too low: $observed"
+                }
+                val majorGrids = ops.filter { op ->
+                    op.optString("operation") == "line" && op.optString("role") == "grid" &&
+                        op.optString("gridId").let { id ->
+                            (id.startsWith("h") && !id.startsWith("hm")) || (id.startsWith("v") && !id.startsWith("vm"))
+                        }
+                }
+                check(majorGrids.any { it.optString("gridId").startsWith("h") }) { "Expected major horizontal reference grid lines" }
+                check(majorGrids.any { it.optString("gridId").startsWith("v") }) { "Expected major vertical time grid lines" }
+                majorGrids.forEach { gridOp ->
+                    val gridColor = android.graphics.Color.parseColor(gridOp.getString("colorArgb"))
+                    check(gridOp.getInt("alpha") == 255 && android.graphics.Color.alpha(gridColor) == 255) {
+                        "Major grid stroke must be opaque: $gridOp"
+                    }
+                    check(androidx.core.graphics.ColorUtils.calculateContrast(gridColor, visual.livePlotCanvas) >= 1.3) {
+                        "Major grid contrast too low: $gridOp"
+                    }
+                }
+                SingleScreenPageChecks.verify(activity)
+            }
             capture("extraction-view-fixture")
             File(directory, "$name-scope.txt").writeText("Actual MainActivity windows; chart samples injected only into attached view; no start/stop/device command. Theme assertions passed.\n")
         } finally {

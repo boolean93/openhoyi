@@ -83,8 +83,9 @@ private class ScaleTrendProductRenderer(private val context:Context,private val 
         isFakeBoldText=false;textScaleX=1f;textSkewX=0f
     }
     private val dark = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private val chartTokens = ChartThemeTokens.resolve(style.studio, dark)
     private val traceColor = if (style.studio) (if (dark) 0xFF8CC2A0.toInt() else 0xFF2F8057.toInt()) else style.scaleMetric
-    private val grid=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=this@ScaleTrendProductRenderer.style.border;strokeWidth=dp(1f);strokeCap=Paint.Cap.BUTT}
+    private val grid=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=chartTokens.auxGridMajor;strokeWidth=dp(1f);strokeCap=Paint.Cap.BUTT}
     private val data=Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color=traceColor
         strokeWidth=dp(if (this@ScaleTrendProductRenderer.style.studio) 2.2f else 2f)
@@ -143,10 +144,10 @@ private class ScaleTrendProductRenderer(private val context:Context,private val 
         }
         (0..2).forEach {i->
             val y=box.bottom-box.height()*i/2
-            val hColor=if (style.studio) (if (i == 0) style.border else wallpaperTint(style.border, 152)) else style.border
+            val hColor=if (i == 0) chartTokens.auxAxisStroke else chartTokens.auxGridMajor
             gridLine("h$i",box.left,y,box.right,y,hColor)
             val x=box.left+box.width()*i/2
-            val vColor=if (style.studio) wallpaperTint(style.border, 108) else style.border
+            val vColor=chartTokens.auxGridMinor
             gridLine("v$i",x,box.top,x,box.bottom,vColor)
         }
         labels.color=style.muted
