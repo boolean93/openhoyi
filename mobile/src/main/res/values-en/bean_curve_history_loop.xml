@@ -81,4 +81,13 @@
     <string name="completion_card_bean_undo">Return to pending</string>
     <string name="completion_card_bean_undone">Returned to pending for the next shot</string>
     <string name="completion_card_bean_undo_failed">Could not return; edit in Brew notes</string>
+
+    <!-- Extraction split-start one-tap refill & explicit out-of-stock / missing cues -->
+    <string name="extraction_bean_quick_refill">Same %1$sg</string>
+    <string name="extraction_bean_quick_refill_desc">Add %2$s g of %1$s for next shot, long press to change</string>
+    <string name="extraction_bean_quick_ready">%1$sg</string>
+    <string name="extraction_bean_quick_ready_desc">%1$s %2$s g ready, tap to change</string>
+    <string name="extraction_bean_quick_insufficient">%1$sg Change</string>
+    <string name="extraction_bean_quick_depleted">Empty Change</string>
+    <string name="extraction_bean_quick_missing">Missing Change</string>
 </resources>
