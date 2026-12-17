@@ -138,10 +138,17 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         fun action(value: String, primary: Boolean = false, onClick: () -> Unit): Button =
             HoyiUi.button(this, actions, value, primary = primary, action = onClick).apply {
                 style.button(this, primary, outline = !primary)
+                if (style.studio) {
+                    minHeight = style.dp(56)
+                    minimumHeight = style.dp(56)
+                    val hPad = style.dp(18)
+                    setPadding(hPad, paddingTop, hPad, paddingBottom)
+                }
                 val icon = when (value) {
                     getString(R.string.dose_save_selection), getString(R.string.dose_confirm),
                     getString(R.string.dose_confirm_one_step) -> "check"
-                    getString(R.string.dose_confirm_and_brew) -> "coffee"
+                    getString(R.string.dose_confirm_and_brew),
+                    getString(R.string.beans_brew_with_bean) -> "coffee"
                     getString(R.string.dose_return) -> "back"
                     getString(R.string.dose_add_beans) -> "bean"
                     else -> null
@@ -149,8 +156,19 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 icon?.let { HomeVisualIcon.buttonIcon(this, it) }
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { if (actions.childCount > 1) topMargin = style.dp(8) }
             }
-        fun message(parent: LinearLayout, value: String, strong: Boolean = false) = style.text(value,
-            if (strong) TaskProductVisualStyle.section else TaskProductVisualStyle.body).also { style.add(parent, it, 8) }
+        fun message(parent: LinearLayout, value: String, strong: Boolean = false) {
+            if (strong && style.studio) {
+                val box = style.column().apply {
+                    background = style.shape(style.page, outline = true, radius = 14)
+                    setPadding(style.dp(14), style.dp(12), style.dp(14), style.dp(12))
+                }
+                box.addView(style.text(value, TaskProductVisualStyle.body), LinearLayout.LayoutParams(-1, -2))
+                parent.addView(box, LinearLayout.LayoutParams(-1, -2))
+            } else {
+                val role = if (strong) TaskProductVisualStyle.section else if (style.studio) TaskProductVisualStyle.auxiliary else TaskProductVisualStyle.body
+                style.add(parent, style.text(value, role, secondary = !strong && style.studio), if (style.studio) 10 else 8)
+            }
+        }
         fun heading() {
             content.addView(style.text(getString(R.string.dose_batch), TaskProductVisualStyle.section),
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(16) })
@@ -169,9 +187,47 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             }, LinearLayout.LayoutParams(style.dp(24), style.dp(24)).apply { marginEnd = style.dp(12) })
             val identity = style.column()
             row.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
-            style.add(identity, style.text(name, TaskProductVisualStyle.body, "product/preparation/choice/$id/name"))
-            style.add(identity, style.text(getString(R.string.beans_batch_id, beanBatchNumber(inventory, id)), TaskProductVisualStyle.auxiliary,
-                "product/preparation/choice/$id/batch", true))
+            val nameView = style.text(name, TaskProductVisualStyle.body, "product/preparation/choice/$id/name")
+            val batchView = style.text(
+                getString(R.string.beans_batch_id, beanBatchNumber(inventory, id)),
+                TaskProductVisualStyle.auxiliary,
+                "product/preparation/choice/$id/batch",
+                true,
+            ).apply {
+                if (style.studio) {
+                    background = style.shape(style.surface, outline = true, radius = 999)
+                    setPadding(style.dp(8), style.dp(1), style.dp(8), style.dp(1))
+                }
+            }
+            val titleLine = object : LinearLayout(this@BeanPreparationActivity) {
+                init {
+                    orientation = HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    isBaselineAligned = false
+                    addView(nameView, LayoutParams(-2, -2))
+                    addView(batchView, LayoutParams(-2, -2))
+                }
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                    nameView.measure(free, free)
+                    batchView.measure(free, free)
+                    val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                    val inline = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED ||
+                        nameView.measuredWidth + style.dp(8) + batchView.measuredWidth <= available
+                    orientation = if (inline) HORIZONTAL else VERTICAL
+                    gravity = if (inline) android.view.Gravity.CENTER_VERTICAL else android.view.Gravity.NO_GRAVITY
+                    (nameView.layoutParams as LayoutParams).apply {
+                        width = if (inline) -2 else -1
+                        marginEnd = if (inline) style.dp(8) else 0
+                    }
+                    (batchView.layoutParams as LayoutParams).apply {
+                        width = -2
+                        topMargin = if (inline) 0 else style.dp(4)
+                    }
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }
+            identity.addView(titleLine, LinearLayout.LayoutParams(-1, -2))
             if (!flavor.isNullOrBlank()) {
                 style.add(identity, style.text(flavor, TaskProductVisualStyle.auxiliary,
                     "product/preparation/choice/$id/flavor", true).apply {
@@ -217,7 +273,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 it.kind == InventoryEventKind.CONSUME && it.deltaMg == -selected.amountMg } ?: return
             val before = runCatching { Math.subtractExact(event.balanceMg, event.deltaMg) }.getOrNull() ?: return
             support.addView(DoseBalanceView(this, receipt = true, style = style).apply { update(before, event.balanceMg, event.occurredAtEpochMs) },
-                LinearLayout.LayoutParams(-1, -2))
+                LinearLayout.LayoutParams(-1, -2).apply { if (style.studio) topMargin = style.dp(12) })
         }
         if (current != null && current.shotId != null && !current.associated) {
             showCurrentContext()

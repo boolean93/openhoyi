@@ -691,6 +691,24 @@ internal fun ThemedActivity.showBeanCurvePickerDialog(
 }
 
 internal object BeanEventTimeFormat {
+    fun formatTableCell(
+        epochMs: Long?,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): String {
+        if (epochMs == null) return "—"
+        val eventCal = java.util.Calendar.getInstance(timeZone).apply { timeInMillis = epochMs }
+        val nowCal = java.util.Calendar.getInstance(timeZone).apply { timeInMillis = nowEpochMs }
+        val pattern = if (eventCal.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR)) {
+            "MM-dd HH:mm"
+        } else {
+            "yyyy-MM-dd HH:mm"
+        }
+        return java.text.SimpleDateFormat(pattern, java.util.Locale.ROOT).apply {
+            this.timeZone = timeZone
+        }.format(java.util.Date(epochMs))
+    }
+
     fun formatList(
         epochMs: Long?,
         unknownLabel: String,
@@ -738,7 +756,7 @@ internal object BeanEventTimeFormat {
     ): String? = epochMs?.let {
         context.getString(
             R.string.beans_event_deducted_time,
-            formatList(it, context.getString(R.string.beans_event_time_unknown), timeZone),
+            formatTableCell(it, timeZone = timeZone),
         )
     }
 }

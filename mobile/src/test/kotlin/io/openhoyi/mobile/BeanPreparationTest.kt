@@ -345,6 +345,11 @@ class BeanPreparationTest {
     @Test fun beanEventTimeFormatRendersListDetailAndLegacyFallback() {
         val utc = java.util.TimeZone.getTimeZone("UTC")
         val epochMs = 1_765_960_215_000L // 2025-12-17 08:30:15 UTC
+        val sameYearNow = 1_765_963_815_000L // 2025-12-17 09:30:15 UTC
+        val nextYearNow = 1_797_496_215_000L // 2026-12-17 08:30:15 UTC
+        assertEquals("12-17 08:30", BeanEventTimeFormat.formatTableCell(epochMs, sameYearNow, utc))
+        assertEquals("2025-12-17 08:30", BeanEventTimeFormat.formatTableCell(epochMs, nextYearNow, utc))
+        assertEquals("—", BeanEventTimeFormat.formatTableCell(null, sameYearNow, utc))
         assertEquals("2025-12-17 08:30", BeanEventTimeFormat.formatList(epochMs, "Not recorded", utc))
         assertEquals("2025-12-17 08:30:15", BeanEventTimeFormat.formatDetail(epochMs, "Not recorded", utc))
         assertEquals("Not recorded", BeanEventTimeFormat.formatList(null, "Not recorded", utc))
