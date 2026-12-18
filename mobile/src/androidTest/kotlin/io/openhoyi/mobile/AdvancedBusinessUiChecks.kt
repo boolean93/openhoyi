@@ -1422,7 +1422,7 @@ internal class AdvancedBusinessUiChecks(private val test: Instrumentation) {
             }
             test.waitForIdleSync()
             fill(prep, R.string.dose_amount, "18.0001")
-            click(prep, R.string.dose_save_selection)
+            click(prep, R.string.dose_confirm_one_step)
             check(preparation.current() == null && balance() == 90000L && ownEvents().size == 2)
             record("dose-invalid-no-write")
             fun assertDoseError(visible: Boolean) = onMain {
@@ -1441,40 +1441,25 @@ internal class AdvancedBusinessUiChecks(private val test: Instrumentation) {
                 check(preview.text.toString() == prep.getString(R.string.dose_balance_preview, "90", "72"))
             }
             check(balance() == 90000L && ownEvents().size == 2)
-            captureState(prep, "dose-selected-draft", listOf(R.string.dose_save_selection))
-            click(prep, R.string.dose_save_selection)
+            captureState(prep, "dose-selected-draft", listOf(R.string.dose_confirm_one_step))
+            click(prep, R.string.dose_confirm_one_step)
             val selected = requireNotNull(preparation.current())
-            check(selected.batchId == batchId && selected.amountMg == 18000L && !selected.confirmed && balance() == 90000L && ownEvents().size == 2)
+            check(selected.batchId == batchId && selected.amountMg == 18000L && selected.deductOnBrew &&
+                !selected.confirmed && !selected.stockDeducted && balance() == 90000L && ownEvents().size == 2)
+            prep = start(BeanPreparationActivity::class.java) { it.putExtra(BeanPreparationActivity.EXTRA_BATCH_ID, batchId) }
             onMain {
                 val preview = root(prep).findViewWithTag<TextView>("dose-balance-preview")
                 check(preview.text.toString() == prep.getString(R.string.dose_balance_preview, "90", "72"))
                 check(root(prep).findViewWithTag<TextView>("dose-balance-receipt") == null)
             }
-            captureState(prep, "dose-pending-confirmation", listOf(R.string.dose_confirm))
+            captureState(prep, "dose-deferred-ready", listOf(R.string.dose_change_selection, R.string.dose_cancel_selection))
             onMain { checkNativePrimaryStyles(prep) }
             assertLockedBatchContext(prep, "90")
-            captureHomeDose(prep, "home-dose-selected", R.string.task_brew_dose_selected)
-            record("dose-select-no-deduction")
-            // Hold the real button before it is detached by rendering; repeated dispatch must remain idempotent.
-            var confirm: TextView? = null
-            onMain { confirm = views(root(prep)).filterIsInstance<TextView>().single { it.isClickable && it.text.toString() == prep.getString(R.string.dose_confirm) } }
-            click(prep, R.string.dose_confirm)
-            onMain { confirm!!.performClick() }
-            prep = recreate(prep)
-            check(preparation.current()?.eventId == selected.eventId && preparation.current()?.confirmed == true)
-            check(balance() == 72000L && ownEvents().count { it.eventId == selected.eventId && it.kind == InventoryEventKind.CONSUME } == 1 && ownEvents().size == 3)
-            onMain {
-                val receipt = root(prep).findViewWithTag<TextView>("dose-balance-receipt")
-                check(receipt.text.toString() == prep.getString(R.string.dose_balance_receipt, "90", "72"))
-            }
-            captureState(prep, "dose-confirmed-receipt", listOf(R.string.dose_discard))
-            assertLockedBatchContext(prep, "72")
-            captureHomeDose(prep, "home-dose-confirmed", R.string.task_brew_dose_confirmed)
-            record("dose-confirm-repeat-recreate")
-            click(prep, R.string.dose_discard)
-            dialogClick(dialog(prep), AlertDialog.BUTTON_POSITIVE, prep.getString(R.string.dose_discard_confirm))
-            check(preparation.current() == null && balance() == 72000L && ownEvents().size == 3)
-            record("dose-discard-no-refund"); close(prep)
+            captureHomeDose(prep, "home-dose-prepared", R.string.task_brew_dose_prepared)
+            record("dose-prepare-no-upfront-deduction")
+            click(prep, R.string.dose_cancel_selection)
+            check(preparation.current() == null && balance() == 90000L && ownEvents().size == 2)
+            record("dose-cancel-lossless-no-deduction"); close(prep)
             var review = start(BrewReviewActivity::class.java) { it.putExtra(BrewReviewActivity.SHOT_ID, shotId) }
             onMain {
                 val selector = views(root(review)).filterIsInstance<Spinner>().single { it.contentDescription == review.getString(R.string.journal_bean) }

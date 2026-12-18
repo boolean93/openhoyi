@@ -31,6 +31,7 @@ class MobileApplication : Application() {
     internal val diagnosticStorage by lazy { DiagnosticStorageOwner(this) }
     internal val labelPrinters by lazy { LabelPrintManager(this) }
     @Volatile internal var activeExtractionUnsettledProvider: () -> Boolean = { false }
+    @Volatile internal var activeSeriesShotIdProvider: () -> String? = { null }
     @Volatile internal var activeScanCoordinatorProvider: () -> io.openhoyi.bluetooth.ScanCoordinator? = { null }
     internal val visibility = AppVisibility()
     internal val serviceAvailability = ServiceAvailability()
@@ -202,16 +203,26 @@ class MobileApplication : Application() {
                     val preparation = beanPreparationResult.getOrThrow()
                     val current = preparation.current()
                     if (current?.shotId == entry.id) {
-                        val passiveShortRinse = preparation.isPassiveClaimed(entry.id) && isShortManualRinse(
-                            entry.curveId,
-                            ended = entry.status == ShotHistory.Status.ENDED,
-                            seconds = entry.observedMachineElapsedSeconds,
-                            interrupted = entry.machineTimingInterrupted,
-                        )
-                        if (passiveShortRinse) {
-                            preparation.releasePassiveClaim(entry.id)
-                        } else {
-                            preparation.associatePending(journal, beanInventoryResult.getOrThrow())
+                        if (!current.deductOnBrew) {
+                            val passiveShortRinse = preparation.isPassiveClaimed(entry.id) && isShortManualRinse(
+                                entry.curveId,
+                                ended = entry.status == ShotHistory.Status.ENDED,
+                                seconds = entry.observedMachineElapsedSeconds,
+                                interrupted = entry.machineTimingInterrupted,
+                            )
+                            if (passiveShortRinse) {
+                                preparation.releasePassiveClaim(entry.id)
+                            } else {
+                                preparation.associatePending(journal, beanInventoryResult.getOrThrow())
+                            }
+                        } else if (entry.status == ShotHistory.Status.NOT_STARTED || entry.status == ShotHistory.Status.UNKNOWN) {
+                            preparation.releaseClaim(entry.id)
+                        } else if (entry.status == ShotHistory.Status.ENDED && activeSeriesShotIdProvider() != entry.id) {
+                            settlePendingBeans(
+                                journal = journal,
+                                liveEntry = entry,
+                                livePoints = runCatching { samples.load(entry.id) }.getOrDefault(emptyList()),
+                            )
                         }
                     }
                 }.onFailure { error ->
@@ -230,7 +241,7 @@ class MobileApplication : Application() {
             runCatching { recent.reconcileJournal(journalStoreResult.getOrThrow()) }
                 .onSuccess {
                     journalObservationFailure = null
-                    recoverBeanAssociation(journalStoreResult.getOrThrow())
+                    recoverBeanAssociation(journalStoreResult.getOrThrow(), recent)
                 }
                 .onFailure { error ->
                     journalObservationFailure = error
@@ -408,16 +419,59 @@ class MobileApplication : Application() {
     }
     internal val journalResult: Result<BrewJournal>
         get() = journalObservationFailure?.let { Result.failure(it) } ?: journalStoreResult
-    internal fun reconcileJournal(): Result<BrewJournal> = runCatching {
+    internal fun reconcileJournal(recoverBeans: Boolean = true): Result<BrewJournal> = runCatching {
         val journal = journalStoreResult.getOrThrow()
         history.reconcileJournal(journal)
         journalObservationFailure = null
-        recoverBeanAssociation(journal)
+        if (recoverBeans) recoverBeanAssociation(journal, history)
         journal
     }.onFailure { journalObservationFailure = it }
-    private fun recoverBeanAssociation(journal: BrewJournal) {
+
+    internal fun buildShotEvidence(
+        entry: ShotHistory.Entry,
+        points: List<ShotPoint>,
+        completionWeight: ExtractionScaleReadout.CompletionWeight? = null,
+    ): BeanPreparation.ShotEvidence = BeanPreparation.ShotEvidence(
+        status = entry.status,
+        curveId = entry.curveId,
+        slot = entry.slot,
+        observedRunning = entry.observedRunning,
+        observedMachineElapsedSeconds = entry.observedMachineElapsedSeconds,
+        observedSampleCoverageMs = entry.observedSampleCoverageMs,
+        machineTimingInterrupted = entry.machineTimingInterrupted,
+        stopReason = entry.reason,
+        endedAtMs = entry.endedAtMs,
+        points = points,
+        completionWeight = completionWeight,
+    )
+
+    internal fun settlePendingBeans(
+        journal: BrewJournal,
+        liveEntry: ShotHistory.Entry? = null,
+        livePoints: List<ShotPoint>? = null,
+        completionWeight: ExtractionScaleReadout.CompletionWeight? = null,
+        recentHistory: ShotHistory? = null,
+    ): BeanPreparation.SettlementReport {
+        val preparation = beanPreparationResult.getOrThrow()
+        val inventory = beanInventoryResult.getOrThrow()
+        return preparation.settlePending(journal, inventory) { shotId ->
+            if (liveEntry != null && liveEntry.id == shotId) {
+                buildShotEvidence(liveEntry, livePoints.orEmpty(), completionWeight)
+            } else {
+                val entry = recentHistory?.entries?.firstOrNull { it.id == shotId }
+                val pts = runCatching { samples.load(shotId) }.getOrDefault(emptyList())
+                entry?.let { buildShotEvidence(it, pts, completionWeight = null) }
+            }
+        }
+    }
+
+    private fun recoverBeanAssociation(journal: BrewJournal, recentHistory: ShotHistory? = null) {
         runCatching {
-            beanPreparationResult.getOrThrow().associatePending(journal, beanInventoryResult.getOrThrow())
+            val preparation = beanPreparationResult.getOrThrow()
+            val current = preparation.current() ?: return@runCatching
+            if (current.shotId == null || current.associated) return@runCatching
+            if (current.deductOnBrew && activeSeriesShotIdProvider() == current.shotId) return@runCatching
+            settlePendingBeans(journal, recentHistory = recentHistory)
         }.onFailure { error ->
             runCatching { logs.record("bean.journal_association_pending", mapOf("type" to error.javaClass.simpleName)) }
         }

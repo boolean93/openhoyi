@@ -222,7 +222,8 @@ class BeanPreparationTest {
         var now = 5_000_000L
         val memory = Memory(); val stock = inventory()
         val prep = BeanPreparation(memory) { now }
-        prep.selectAndConfirm("dose-1", "batch", "bean", "Coffee", 18_000, stock)
+        prep.select("dose-1", "batch", "bean", "Coffee", 18_000)
+        prep.confirm(stock)
         assertNotNull(prep.claimPassive("rinse-1", now + 30_000L))
         val journal = BrewJournal(object : BrewJournal.Storage {
             var text: String? = null
@@ -267,7 +268,8 @@ class BeanPreparationTest {
         val now = 8_000_000L
         val memory = Memory(); val stock = inventory()
         val prep = BeanPreparation(memory) { now }
-        prep.selectAndConfirm("dose-1", "batch", "bean", "Coffee", 18_500, stock)
+        prep.select("dose-1", "batch", "bean", "Coffee", 18_500)
+        prep.confirm(stock)
         assertNotNull(prep.claimPassive("flush-15s", now + 10_000L))
         val journal = BrewJournal(object : BrewJournal.Storage {
             var text: String? = null
@@ -300,7 +302,8 @@ class BeanPreparationTest {
     @Test fun legacyPersistedDoseWithoutConfirmedTimestampIsNotSilentlyClaimedByPassiveLever() {
         val memory = Memory(); val stock = inventory()
         val prep = BeanPreparation(memory) { 10_000L }
-        prep.selectAndConfirm("dose-1", "batch", "bean", "Coffee", 18_000, stock)
+        prep.select("dose-1", "batch", "bean", "Coffee", 18_000)
+        prep.confirm(stock)
         // Simulate legacy v1 payload lacking confirmedAtMs / passiveClaimed.
         val root = org.json.JSONObject(memory.value!!)
         val payloadObj = org.json.JSONObject(root.getString("payload"))
@@ -354,5 +357,281 @@ class BeanPreparationTest {
         assertEquals("2025-12-17 08:30:15", BeanEventTimeFormat.formatDetail(epochMs, "Not recorded", utc))
         assertEquals("Not recorded", BeanEventTimeFormat.formatList(null, "Not recorded", utc))
         assertEquals("Not recorded", BeanEventTimeFormat.formatDetail(null, "Not recorded", utc))
+    }
+
+    @Test fun deferredPrepareDoesNotDeductUpfrontAndAllowsLosslessSwitchAndCancel() {
+        var now = 20_000_000L
+        val memory = Memory()
+        val stock = inventory().also {
+            it.addBatch("purchase-2", BeanBatch("batch-2", Bean("bean-2", "Geisha"), 200_000))
+        }
+        val prep = BeanPreparation(memory) { now }
+
+        // Preparing declares deferred intent without touching inventory.
+        val first = prep.prepare("prep-1", "batch", "bean", "Coffee", 18_000, stock)
+        assertTrue(first.deductOnBrew)
+        assertTrue(first.isReadyForBrew)
+        assertFalse(first.confirmed)
+        assertFalse(first.stockDeducted)
+        assertEquals(now, prep.readyAtMs())
+        assertEquals(100_000L, stock.batches().first { it.batch.id == "batch" }.balanceMg)
+        assertEquals(0, stock.events().count { it.kind == InventoryEventKind.CONSUME })
+
+        // Switching bean or dose before extraction replaces the deferred intent with zero stock change.
+        now += 5_000L
+        val switched = prep.prepare("prep-2", "batch-2", "bean-2", "Geisha", 19_500, stock)
+        assertEquals("batch-2", switched.batchId)
+        assertEquals(19_500L, switched.amountMg)
+        assertEquals(100_000L, stock.batches().first { it.batch.id == "batch" }.balanceMg)
+        assertEquals(200_000L, stock.batches().first { it.batch.id == "batch-2" }.balanceMg)
+
+        // Survives reload and cancels cleanly with zero stock change.
+        val reloaded = BeanPreparation(memory) { now }
+        assertTrue(reloaded.current()!!.deductOnBrew)
+        assertEquals("prep-2", reloaded.current()!!.eventId)
+        reloaded.cancel()
+        assertNull(reloaded.current())
+        assertEquals(0, stock.events().count { it.kind == InventoryEventKind.CONSUME })
+    }
+
+    @Test fun deferredSettlementDeductsIdempotentlyByShotIdAtEndedAndReleasesNonExtractions() {
+        var now = 30_000_000L
+        val memory = Memory()
+        val stock = inventory()
+        val prep = BeanPreparation(memory) { now }
+        val journal = BrewJournal(object : BrewJournal.Storage {
+            var text: String? = null
+            override fun read() = text
+            override fun write(value: String) { text = value }
+        })
+
+        prep.prepare("prep-1", "batch", "bean", "Coffee", 18_000, stock)
+
+        // 1. Short 3s accidental App stop -> released without deduction or journal annotation.
+        assertNotNull(prep.claim("short-stop"))
+        journal.observe(BrewJournal.Observation("short-stop", "factory-v3-001", now, now + 3_000, 3_000, "ENDED", null, null,
+            observedMachineElapsedSeconds = 3, machineTimingInterrupted = false, timingEvidenceVersion = 1))
+        val shortReport = prep.settlePending(journal, stock) {
+            BeanPreparation.ShotEvidence(
+                status = ShotHistory.Status.ENDED,
+                curveId = "factory-v3-001",
+                slot = 7,
+                observedRunning = true,
+                observedMachineElapsedSeconds = 3,
+                endedAtMs = now + 3_000,
+                points = (0..3).map { s -> ShotPoint(s * 1000L, 40, 20, s * 20, 9300, null, brewing = true) },
+            )
+        }
+        assertEquals(BeanPreparation.SettlementOutcome.RELEASED_NON_EXTRACTION, shortReport.outcome)
+        assertNull(prep.current()!!.shotId)
+        assertNull(journal.find("short-stop")!!.notes.beanId)
+        assertEquals(100_000L, stock.batches().single().balanceMg)
+
+        // 2. OUTCOME_UNKNOWN -> released without deduction.
+        assertNotNull(prep.claim("unknown-shot"))
+        journal.observe(BrewJournal.Observation("unknown-shot", "factory-v3-001", now + 10_000, null, null, "UNKNOWN", "断连", null))
+        val unknownReport = prep.settlePending(journal, stock)
+        assertEquals(BeanPreparation.SettlementOutcome.RELEASED_NON_EXTRACTION, unknownReport.outcome)
+        assertNull(prep.current()!!.shotId)
+        assertEquals(100_000L, stock.batches().single().balanceMg)
+
+        // 3. Real 28s extraction -> deducts ONCE using eventId "shot-dose:real-shot-1" and writes journal.
+        val endedAt = now + 50_000L
+        assertNotNull(prep.claim("real-shot-1"))
+        journal.observe(BrewJournal.Observation("real-shot-1", "factory-v3-001", now + 22_000, endedAt, 28_000, "ENDED", null, 3600,
+            observedMachineElapsedSeconds = 28, machineTimingInterrupted = false, timingEvidenceVersion = 1))
+        val realEvidence = BeanPreparation.ShotEvidence(
+            status = ShotHistory.Status.ENDED,
+            curveId = "factory-v3-001",
+            slot = 7,
+            observedRunning = true,
+            observedMachineElapsedSeconds = 28,
+            endedAtMs = endedAt,
+            points = (0..28).map { s ->
+                ShotPoint(s * 1000L, 90, 20, s * 25, 9300, s * 130, brewing = true,
+                    beverageHundredthsGram = s * 130, beverageSource = BeverageWeightSource.CONFIRMED)
+            },
+            completionWeight = ExtractionScaleReadout.CompletionWeight(3600, ExtractionScaleReadout.Source.BEVERAGE),
+        )
+        // Simulate crash AFTER inventory.consume succeeded before preparation commit completed:
+        // Pre-write the deterministic consume event, then run settlePending to prove idempotent recovery!
+        stock.consume(BeanPreparation.consumeEventId("real-shot-1"), "batch", 18_000, occurredAtEpochMs = endedAt)
+        val settledReport = prep.settlePending(journal, stock) { realEvidence }
+        assertEquals(BeanPreparation.SettlementOutcome.SETTLED_DEDUCTED, settledReport.outcome)
+        assertEquals(82_000L, stock.batches().single().balanceMg)
+        assertEquals(1, stock.events().count { it.eventId == "shot-dose:real-shot-1" })
+        assertEquals("bean", journal.find("real-shot-1")!!.notes.beanId)
+        assertEquals(18_000L, journal.find("real-shot-1")!!.notes.doseMg)
+        assertTrue(prep.current()!!.associated)
+        assertTrue(prep.current()!!.stockDeducted)
+
+        // Replaying settlePending after completion is a no-op with zero extra deduction.
+        assertEquals(BeanPreparation.SettlementOutcome.NONE, prep.settlePending(journal, stock) { realEvidence }.outcome)
+        assertEquals(82_000L, stock.batches().single().balanceMg)
+    }
+
+    @Test fun deferredSettlementDegradesGracefullyWhenStockWasManuallyReducedBeforeBrew() {
+        val now = 40_000_000L
+        val memory = Memory()
+        val stock = inventory()
+        val prep = BeanPreparation(memory) { now }
+        val journal = BrewJournal(object : BrewJournal.Storage {
+            var text: String? = null
+            override fun read() = text
+            override fun write(value: String) { text = value }
+        })
+
+        prep.prepare("prep-low", "batch", "bean", "Coffee", 18_000, stock)
+        // User manually adjusted stock down to 5 g before brewing.
+        stock.adjust("manual-adj", "batch", -95_000, "Manual correction", occurredAtEpochMs = now + 1000)
+        assertEquals(5_000L, stock.batches().single().balanceMg)
+
+        assertNotNull(prep.claim("shot-low-stock"))
+        journal.observe(BrewJournal.Observation("shot-low-stock", "factory-v3-001", now + 2000, now + 30_000, 28_000, "ENDED", null, null,
+            observedMachineElapsedSeconds = 28, machineTimingInterrupted = false, timingEvidenceVersion = 1))
+        val report = prep.settlePending(journal, stock) {
+            BeanPreparation.ShotEvidence(
+                status = ShotHistory.Status.ENDED,
+                curveId = "factory-v3-001",
+                slot = 7,
+                observedRunning = true,
+                observedMachineElapsedSeconds = 28,
+                endedAtMs = now + 30_000,
+                points = (0..28).map { s -> ShotPoint(s * 1000L, 90, 20, s * 25, 9300, null, brewing = true) },
+            )
+        }
+        assertEquals(BeanPreparation.SettlementOutcome.SETTLED_INSUFFICIENT_STOCK, report.outcome)
+        assertEquals(5_000L, stock.batches().single().balanceMg)
+        assertEquals("bean", journal.find("shot-low-stock")!!.notes.beanId)
+        assertEquals(18_000L, journal.find("shot-low-stock")!!.notes.doseMg)
+        assertTrue(prep.current()!!.associated)
+        assertFalse(prep.current()!!.stockDeducted)
+    }
+
+    @Test fun legacyPreDeductedJsonFileNeverDoubleDeductsAfterUpgrade() {
+        val memory = Memory()
+        val stock = inventory()
+        // Pre-upgrade stock already consumed using legacy eventId.
+        stock.consume("legacy-ev-1", "batch", 18_000, occurredAtEpochMs = 100_000L)
+        assertEquals(82_000L, stock.batches().single().balanceMg)
+
+        // Construct raw v1 legacy JSON without deductOnBrew / preparedAtMs / stockDeducted keys.
+        val legacyPayload = """{"usedIds":["legacy-ev-1"],"dose":{"eventId":"legacy-ev-1","batchId":"batch","beanId":"bean","beanName":"Coffee","amountMg":18000,"attempted":true,"confirmed":true,"shotId":null,"associated":false},"confirmedAtMs":100000}"""
+        val sha = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(legacyPayload.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        memory.value = org.json.JSONObject().put("version", 1).put("payload", legacyPayload).put("sha256", sha).toString()
+
+        val upgraded = BeanPreparation(memory) { 120_000L }
+        val loaded = upgraded.current()!!
+        assertTrue(loaded.isLegacyPreDeducted)
+        assertTrue(loaded.isReadyForBrew)
+        assertFalse(loaded.deductOnBrew)
+        assertTrue(loaded.stockDeducted)
+
+        assertNotNull(upgraded.claim("upgrade-shot-1"))
+        val journal = BrewJournal(object : BrewJournal.Storage {
+            var text: String? = null
+            override fun read() = text
+            override fun write(value: String) { text = value }
+        })
+        journal.observe(BrewJournal.Observation("upgrade-shot-1", "factory-v3-001", 120_000L, 148_000L, 28_000L, "ENDED", null, 3600,
+            observedMachineElapsedSeconds = 28, machineTimingInterrupted = false, timingEvidenceVersion = 1))
+
+        val report = upgraded.settlePending(journal, stock)
+        assertEquals(BeanPreparation.SettlementOutcome.SETTLED_LEGACY_PRE_DEDUCTED, report.outcome)
+        // Crucial: balance remains 82_000L (NO second deduction!).
+        assertEquals(82_000L, stock.batches().single().balanceMg)
+        assertEquals(1, stock.events().count { it.kind == InventoryEventKind.CONSUME })
+        assertEquals("bean", journal.find("upgrade-shot-1")!!.notes.beanId)
+        assertEquals(18_000L, journal.find("upgrade-shot-1")!!.notes.doseMg)
+    }
+
+    @Test fun revertSettledShotRefundsIdempotentlyClearsJournalAndProtectsNewerPreparation() {
+        var now = 50_000_000L
+        val memory = Memory()
+        val stock = inventory().also {
+            it.addBatch("purchase-2", BeanBatch("batch-2", Bean("bean-2", "Geisha"), 150_000))
+        }
+        val prep = BeanPreparation(memory) { now }
+        val journal = BrewJournal(object : BrewJournal.Storage {
+            var text: String? = null
+            override fun read() = text
+            override fun write(value: String) { text = value }
+        })
+
+        // 1. Settle shot-1
+        prep.prepare("prep-1", "batch", "bean", "Coffee", 18_000, stock)
+        assertNotNull(prep.claim("shot-1"))
+        journal.observe(BrewJournal.Observation("shot-1", "factory-v3-001", now, now + 25_000, 25_000, "ENDED", null, 3600,
+            observedMachineElapsedSeconds = 25, machineTimingInterrupted = false, timingEvidenceVersion = 1))
+        journal.edit("shot-1", BrewJournal.Notes(taste = "Keep tasting note"))
+        val settled = prep.settlePending(journal, stock) {
+            BeanPreparation.ShotEvidence(
+                status = ShotHistory.Status.ENDED,
+                curveId = "factory-v3-001",
+                slot = 7,
+                observedRunning = true,
+                observedMachineElapsedSeconds = 25,
+                endedAtMs = now + 25_000,
+                points = (0..25).map { s -> ShotPoint(s * 1000L, 90, 20, s * 25, 9300, null, brewing = true) },
+            )
+        }
+        assertEquals(BeanPreparation.SettlementOutcome.SETTLED_DEDUCTED, settled.outcome)
+        assertEquals(82_000L, stock.batches().first { it.batch.id == "batch" }.balanceMg)
+        assertTrue(prep.canRevertShot("shot-1", stock))
+
+        // 2. Revert shot-1 -> writes shot-revert:shot-1 ADJUST +18_000, clears journal bean/dose, restores pending intent.
+        val firstRevert = prep.revertSettledShot("shot-1", stock, journal, "撤销误关联萃取")
+        assertEquals(BeanPreparation.RevertOutcome.REVERTED, firstRevert)
+        assertEquals(100_000L, stock.batches().first { it.batch.id == "batch" }.balanceMg)
+        val adjustEvent = stock.events().single { it.eventId == "shot-revert:shot-1" }
+        assertEquals(InventoryEventKind.ADJUST, adjustEvent.kind)
+        assertEquals(18_000L, adjustEvent.deltaMg)
+        val notesAfter = journal.find("shot-1")!!.notes
+        assertNull(notesAfter.beanId)
+        assertNull(notesAfter.beanName)
+        assertNull(notesAfter.doseMg)
+        assertEquals("Keep tasting note", notesAfter.taste)
+        // Pending deferred intent is restored and ready for next cup!
+        val restored = prep.current()!!
+        assertTrue(restored.deductOnBrew)
+        assertTrue(restored.isReadyForBrew)
+        assertNull(restored.shotId)
+        assertEquals(18_000L, restored.amountMg)
+
+        // 3. Repeated revert click is strictly idempotent -> never double-refunds!
+        assertFalse(prep.canRevertShot("shot-1", stock))
+        assertEquals(
+            BeanPreparation.RevertOutcome.ALREADY_REVERTED,
+            prep.revertSettledShot("shot-1", stock, journal, "撤销误关联萃取"),
+        )
+        assertEquals(100_000L, stock.batches().first { it.batch.id == "batch" }.balanceMg)
+
+        // 4. Reverting an earlier shot while a NEWER pending preparation exists must NOT overwrite the newer preparation!
+        now += 60_000L
+        assertNotNull(prep.claim("shot-2"))
+        journal.observe(BrewJournal.Observation("shot-2", "factory-v3-001", now, now + 25_000, 25_000, "ENDED", null, 3600,
+            observedMachineElapsedSeconds = 25, machineTimingInterrupted = false, timingEvidenceVersion = 1))
+        prep.settlePending(journal, stock) {
+            BeanPreparation.ShotEvidence(
+                status = ShotHistory.Status.ENDED,
+                curveId = "factory-v3-001",
+                slot = 7,
+                observedRunning = true,
+                observedMachineElapsedSeconds = 25,
+                endedAtMs = now + 25_000,
+                points = (0..25).map { s -> ShotPoint(s * 1000L, 90, 20, s * 25, 9300, null, brewing = true) },
+            )
+        }
+        // User prepares a brand-new bean (Geisha) before noticing shot-2 was not a real extraction.
+        prep.prepare("prep-newer", "batch-2", "bean-2", "Geisha", 16_000, stock)
+        assertEquals(BeanPreparation.RevertOutcome.REVERTED, prep.revertSettledShot("shot-2", stock, journal, "撤销误关联萃取"))
+        assertEquals(100_000L, stock.batches().first { it.batch.id == "batch" }.balanceMg)
+        assertNull(journal.find("shot-2")!!.notes.beanId)
+        // Newer Geisha preparation MUST remain intact!
+        val currentAfter = prep.current()!!
+        assertEquals("prep-newer", currentAfter.eventId)
+        assertEquals("batch-2", currentAfter.batchId)
+        assertEquals(16_000L, currentAfter.amountMg)
     }
 }

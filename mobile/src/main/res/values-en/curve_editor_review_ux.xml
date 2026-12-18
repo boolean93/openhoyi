@@ -43,6 +43,6 @@
     <!-- Group B safety & preparation notices -->
     <string name="extraction_switch_blocked_active">Cannot switch curves while extraction or recovery confirmation is active.</string>
     <string name="dose_existing_other_bean_notice">An unused prepared dose for %1$s already exists. Brew or discard it before switching beans.</string>
-    <string name="dose_confirm_deducts_hint">Confirming deducts batch inventory immediately; discarding will not refund stock.</string>
+    <string name="dose_confirm_deducts_hint">Stock is deducted automatically after a real extraction completes; unused preps, switching beans, flushes, or backflushes will not deduct beans.</string>
     <string name="dose_scale_mock_disabled">Live Bluetooth scale capture is disabled in Mock mode; enter grams manually.</string>
 </resources>

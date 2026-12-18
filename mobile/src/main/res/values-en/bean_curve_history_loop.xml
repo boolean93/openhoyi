@@ -39,8 +39,8 @@
     <string name="dose_curve_label">Curve to brew</string>
     <string name="dose_curve_change">Change</string>
     <string name="dose_curve_unselected">Not selected</string>
-    <string name="dose_confirm_and_brew">Confirm dose &amp; brew</string>
-    <string name="dose_confirm_one_step">Confirm dose (deduct stock)</string>
+    <string name="dose_confirm_and_brew">Use bean &amp; brew</string>
+    <string name="dose_confirm_one_step">Set bean for next cup</string>
     <string name="dose_insufficient_stock">Not enough stock remaining in this batch</string>
     <string name="dose_hidden_batches_show">Hidden %1$d empty/archived batches (tap to show)</string>
     <string name="dose_hidden_batches_hide">Hide empty/archived batches</string>
@@ -78,9 +78,19 @@
     <!-- Completion dialog bean summary, passive undo, and quick brew notes -->
     <string name="completion_card_taste_note">Brew notes</string>
     <string name="completion_card_bean_passive_tag">Linked by lever</string>
+    <string name="completion_card_bean_deducted_tag">Deducted %1$s g</string>
+    <string name="completion_card_bean_deducted_passive_tag">Linked by lever · Deducted %1$s g</string>
     <string name="completion_card_bean_undo">Return to pending</string>
+    <string name="completion_card_bean_revert">Not a brew (return beans)</string>
     <string name="completion_card_bean_undone">Returned to pending for the next shot</string>
+    <string name="completion_card_bean_reverted">Beans returned to stock and cup link cleared</string>
     <string name="completion_card_bean_undo_failed">Could not return; edit in Brew notes</string>
+    <string name="history_revert_bean_title">Not an extraction? Return beans</string>
+    <string name="history_revert_bean_message">Adds a positive stock adjustment for this cup’s deducted dose and clears its bean link in brew notes. Safe against duplicate refunds.</string>
+    <string name="history_revert_bean_confirm">Return beans</string>
+    <string name="history_revert_bean_done">Beans returned to stock</string>
+    <string name="history_revert_bean_already">Beans were already returned for this cup</string>
+    <string name="history_revert_bean_failed">Could not return beans; please try again</string>
 
     <!-- Extraction split-start one-tap refill & explicit out-of-stock / missing cues -->
     <string name="extraction_bean_quick_refill">Same %1$sg</string>

@@ -708,7 +708,7 @@ internal class BeanWorkflowVisualMigrationChecks(private val test: Instrumentati
         main {
             original.copyFrom(page.window.attributes)
             input=field(page,"amount") as EditText
-            save=action(page,R.string.dose_save_selection); back=action(page,R.string.dose_return)
+            save=action(page,R.string.dose_confirm_one_step); back=action(page,R.string.dose_return)
             workspace=requireNotNull(root(page).findViewWithTag("task-workspace"))
             secondary=requireNotNull(root(page).findViewWithTag("product/preparation/support-pane"))
             actions=requireNotNull(root(page).findViewWithTag("product/preparation/actions"))
@@ -842,7 +842,7 @@ internal class BeanWorkflowVisualMigrationChecks(private val test: Instrumentati
                         observation(secondary).getJSONArray("rectPx").toString()==
                             report.getJSONObject("originalSecondary").getJSONArray("rectPx").toString() &&
                         scroll.scrollX==originalScrollX && scroll.scrollY==originalScrollY &&
-                        input===field(page,"amount") && save===action(page,R.string.dose_save_selection) &&
+                        input===field(page,"amount") && save===action(page,R.string.dose_confirm_one_step) &&
                         back===action(page,R.string.dose_return) && input.isFocused &&
                         input.selectionStart==originalSelectionStart && input.selectionEnd==originalSelectionEnd &&
                         input.text.toString()==report.getString("originalText") &&
@@ -910,8 +910,8 @@ internal class BeanWorkflowVisualMigrationChecks(private val test: Instrumentati
                 budget.getInt("actionsFinalHeightPx")==actions.height &&
                 budget.getJSONArray("actionsFinalRectPx").length()==4)
             check(whole(observation(field(page,"amount") as EditText))) { "M4 actual amount not completely reachable with IME" }
-            listOf(R.string.dose_save_selection,R.string.dose_return).forEach { id ->
-                val button=action(page,id); check(whole(observation(button)) && button.height>=HoyiUi.dp(page,if(id==R.string.dose_save_selection) 56 else 48)) }
+            listOf(R.string.dose_confirm_one_step,R.string.dose_return).forEach { id ->
+                val button=action(page,id); check(whole(observation(button)) && button.height>=HoyiUi.dp(page,if(id==R.string.dose_confirm_one_step) 56 else 48)) }
         }
         if(lightOne) preparation424(page as BeanPreparationActivity,scope,directory)
         unfocus(page); frames.committedFrame(root(page))
@@ -928,37 +928,33 @@ internal class BeanWorkflowVisualMigrationChecks(private val test: Instrumentati
         }
         record("actual-amount-IME-local-reveal-and-fixed-actions")
         for(invalid in listOf("18.0001","0","bad")) {
-            amount(invalid); click(page,R.string.dose_save_selection); error(R.string.dose_bad_amount)
+            amount(invalid); click(page,R.string.dose_confirm_one_step); error(R.string.dose_bad_amount)
             check(scope.preparation.current()==null && scope.inventory.events()==initialEvents); record("invalid-$invalid-no-intent-or-stock-write")
         }
         amount("18"); scope.rejectPreparationWrites=true
-        try { click(page,R.string.dose_save_selection); error(R.string.dose_save_failed)
-            main { check(action(page,R.string.dose_save_selection).isEnabled) }
+        try { click(page,R.string.dose_confirm_one_step); error(R.string.dose_save_failed)
+            main { check(action(page,R.string.dose_confirm_one_step).isEnabled) }
             check(scope.preparation.current()==null && scope.inventory.events()==initialEvents)
             captureState(page,directory,"selection-write-failed"); record("selection-write-failed-reenabled-no-stock-write")
         } finally { scope.rejectPreparationWrites=false }
-        click(page,R.string.dose_save_selection)
+        click(page,R.string.dose_confirm_one_step)
         val selected=requireNotNull(scope.preparation.current())
-        check(!selected.attempted && !selected.confirmed && selected.amountMg==18000L && selected.batchId==scope.batchId)
+        check(selected.deductOnBrew && !selected.attempted && !selected.confirmed && !selected.stockDeducted &&
+            selected.amountMg==18000L && selected.batchId==scope.batchId)
         check(scope.inventory.events()==initialEvents && balance(scope)==initialBalance)
-        captureState(page,directory,"selection-saved-no-deduction"); record("selection-saves-intent-not-deduction")
+        page=start(BeanPreparationActivity::class.java,scope.batchId)
+        captureState(page,directory,"deferred-ready-no-deduction"); record("prepare-saves-deferred-intent-not-deduction")
+        preparationDescriptionReach(page,scope,directory,"deferred-ready-no-deduction",
+            page.getString(R.string.dose_deferred_ready,BeanQuantity.formatGrams(selected.amountMg)))
         click(page,R.string.dose_cancel_selection)
-        check(scope.preparation.current()==null && scope.inventory.events()==initialEvents); record("cancel-unattempted-selection-no-deduction")
-        amount("18"); click(page,R.string.dose_save_selection)
-        val pending=requireNotNull(scope.preparation.current()); check(pending.eventId!=selected.eventId)
-        scope.rejectInventoryWrites=true
-        try { click(page,R.string.dose_confirm); error(R.string.dose_confirm_failed)
-            val current=requireNotNull(scope.preparation.current())
-            check(current.eventId==pending.eventId && current.attempted && !current.confirmed && scope.inventory.events()==initialEvents)
-            captureState(page,directory,"attempted-stock-write-failed"); record("attempted-persisted-before-stock-write-failure")
-        } finally { scope.rejectInventoryWrites=false }
-        page=recreate(page); check(scope.preparation.current()?.eventId==pending.eventId && scope.preparation.current()?.attempted==true)
-        lateinit var staleRetry: TextView
-        main { staleRetry=action(page,R.string.dose_retry) }
-        click(page,R.string.dose_retry); main { staleRetry.performClick() }
+        check(scope.preparation.current()==null && scope.inventory.events()==initialEvents && balance(scope)==initialBalance)
+        record("cancel-deferred-selection-no-deduction")
+        // Verify legacy pre-deducted recovery UI path remains intact for upgraded records.
+        scope.preparation.select("legacy-m4-dose",scope.batchId,"m4-main-bean","M4 Main",18000L)
+        scope.preparation.confirm(scope.inventory)
         page=recreate(page)
-        val confirmed=requireNotNull(scope.preparation.current()); val receipt=events().single { it.eventId==pending.eventId }
-        check(confirmed.confirmed && confirmed.eventId==pending.eventId && balance(scope)==initialBalance-18000L &&
+        val confirmed=requireNotNull(scope.preparation.current()); val receipt=events().single { it.eventId=="legacy-m4-dose" }
+        check(confirmed.confirmed && confirmed.isLegacyPreDeducted && balance(scope)==initialBalance-18000L &&
             receipt.kind==io.openhoyi.bean.InventoryEventKind.CONSUME && receipt.deltaMg == -18000L && receipt.balanceMg==initialBalance-18000L)
         main {
             check(field(page,"amount")==null) { "M4 confirmed state must not retain editable amount" }
@@ -968,26 +964,14 @@ internal class BeanWorkflowVisualMigrationChecks(private val test: Instrumentati
         captureState(page,directory,"confirmed-ledger-matched-receipt")
         preparationDescriptionReach(page,scope,directory,"confirmed-ledger-matched-receipt",
             page.getString(R.string.dose_confirmed,BeanQuantity.formatGrams(confirmed.amountMg)))
-        record("explicit-retry-repeat-recreate-consume-exactly-once")
+        record("legacy-confirmed-receipt-preserved")
         click(page,R.string.dose_discard); dialogClick(page,AlertDialog.BUTTON_NEGATIVE,R.string.dose_cancel_dialog)
-        check(scope.preparation.current()==confirmed && events().count { it.eventId==pending.eventId }==1)
+        check(scope.preparation.current()==confirmed && events().count { it.eventId=="legacy-m4-dose" }==1)
         click(page,R.string.dose_discard); dialogClick(page,AlertDialog.BUTTON_POSITIVE,R.string.dose_discard_confirm)
         check(scope.preparation.current()==null && balance(scope)==receipt.balanceMg); record("explicit-discard-no-refund")
-        // A post-consume preparation persistence failure leaves a real unresolved durable intent and matching ledger event.
-        amount("18"); click(page,R.string.dose_save_selection)
-        val uncertainId=requireNotNull(scope.preparation.current()).eventId
-        scope.preparationWritesBeforeFailure=1
-        try { click(page,R.string.dose_confirm); error(R.string.dose_confirm_failed)
-            check(scope.preparation.current()?.let { it.eventId==uncertainId && it.attempted && !it.confirmed }==true)
-            check(events().count { it.eventId==uncertainId }==1)
-            captureState(page,directory,"post-consume-intent-write-failed")
-            preparationDescriptionReach(page,scope,directory,"post-consume-intent-write-failed",page.getString(R.string.dose_attempted))
-            record("unresolved-intent-matching-authoritative-ledger-not-replaced")
-        } finally { scope.preparationWritesBeforeFailure=null }
-        val beforeRetry=events(); click(page,R.string.dose_retry)
-        check(scope.preparation.current()?.confirmed==true && events()==beforeRetry); record("explicit-reconcile-same-event-no-second-consume")
-        check(otherModels(scope)==frozen) { "M4 non-shot preparation actions changed unrelated models" }
         // Only legal domain observations, not a fake machine command or fabricated live telemetry.
+        scope.preparation.select("legacy-m4-assoc",scope.batchId,"m4-main-bean","M4 Main",18000L)
+        scope.preparation.confirm(scope.inventory)
         val at=1792026700000L
         scope.history.begin(scope.curves.items.first().id,at)
         scope.history.transition(ExtractionState.RUNNING,null,null,at+1000); scope.history.observeRunning()
@@ -999,13 +983,10 @@ internal class BeanWorkflowVisualMigrationChecks(private val test: Instrumentati
         check(scope.journal.find(shot.id)?.notes?.let { it.beanId=="m4-main-bean" && it.doseMg==18000L }==true)
         captureState(page,directory,"association-recovered-original-reconcile-path"); record("association-retry-scoped-history-journal-preparation-inventory-no-consume")
         val beforeInsufficient=events(); val balanceBeforeInsufficient=balance(scope)
-        amount("500"); click(page,R.string.dose_save_selection); click(page,R.string.dose_confirm); error(R.string.dose_confirm_failed)
-        check(scope.preparation.current()?.let { it.attempted && !it.confirmed && it.amountMg==500000L }==true &&
+        amount("500"); click(page,R.string.dose_confirm_one_step); error(R.string.dose_insufficient_stock)
+        check(scope.preparation.current()?.shotId==shot.id &&
             events()==beforeInsufficient && balance(scope)==balanceBeforeInsufficient)
-        captureState(page,directory,"insufficient-stock-unresolved-intent"); record("insufficient-stock-not-replaced-or-auto-retried")
-        click(page,R.string.dose_discard); dialogClick(page,AlertDialog.BUTTON_POSITIVE,R.string.dose_discard_confirm)
-        check(scope.preparation.current()==null && events()==beforeInsufficient && balance(scope)==balanceBeforeInsufficient)
-        record("insufficient-explicit-discard-authoritative-no-refund")
+        captureState(page,directory,"insufficient-stock-rejected-without-write"); record("insufficient-stock-rejected-no-deduction")
         check(scope.custom.list().isEmpty() && services().isEmpty())
         // The earlier non-shot operations must not have changed history/journal/usage; record before deliberate observation separately.
         File(directory,"bean-workflow-business.json").writeText(JSONObject().put("cases",cases).put("completed",true)

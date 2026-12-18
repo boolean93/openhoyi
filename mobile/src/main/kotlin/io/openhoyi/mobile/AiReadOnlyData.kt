@@ -515,6 +515,8 @@ internal object AiReadOnlyQuery {
                 .put("doseGrams", dose.amountMg / 1000.0)
                 .put("confirmed", dose.confirmed)
                 .put("attempted", dose.attempted)
+                .put("deductOnBrew", dose.deductOnBrew)
+                .put("stockDeducted", dose.stockDeducted)
                 .put("shotId", dose.shotId?.take(64) ?: JSONObject.NULL)
                 .put("associated", dose.associated)
         } ?: JSONObject.NULL

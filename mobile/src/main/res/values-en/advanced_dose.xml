@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="dose_title">Bean selection and dose confirmation</string>
-    <string name="dose_subtitle">Saving a bean selection does not deduct stock; explicit dose confirmation deducts it only once</string>
+    <string name="dose_subtitle">Preparing beans does not deduct stock upfront; inventory is deducted once after a real extraction completes</string>
     <string name="dose_batch">Choose stock batch</string>
     <string name="dose_batch_choice">%1$s · %2$s g remaining · %3$s</string>
     <string name="dose_amount">Actual dose (g, up to 3 decimal places)</string>
@@ -14,7 +14,7 @@
     <string name="dose_summary">%1$s · Batch %2$s\nActual dose: %3$s g</string>
     <string name="dose_record">Preparation record %1$s</string>
     <string name="dose_next_cup">The previous dose is linked to a shot. Enter a new dose for the next shot; it will not be reused automatically.</string>
-    <string name="dose_cancel_selection">Cancel bean selection and choose again</string>
+    <string name="dose_cancel_selection">Cancel preparation (no stock deducted)</string>
     <string name="dose_discard">Explicitly abandon this preparation (no stock return)</string>
     <string name="dose_discard_title">Abandon current dose preparation</string>
     <string name="dose_discard_message">Stock transactions will be checked before this preparation record is abandoned. Any stock already deducted will not be returned; add an adjustment entry if a correction is needed.</string>
@@ -43,4 +43,10 @@
     <string name="dose_balance_receipt">This deduction: %1$s g → %2$s g</string>
     <string name="dose_balance_before">Before deduction</string>
     <string name="dose_balance_after">After deduction</string>
+    <string name="dose_deferred_ready">%1$s g prepared. Stock will be deducted automatically after a real extraction completes; unused preparations, flushes, or backflushes will not deduct beans.</string>
+    <string name="dose_change_selection">Change bean or dose</string>
+    <string name="dose_association_deferred_pending">This cup’s bean settlement is pending. Retry below to finish linking and verify stock without double-deducting.</string>
+    <string name="dose_non_extraction_not_deducted_event">Detected flush or non-extraction; bean stock was not deducted</string>
+    <string name="dose_settled_insufficient_event">%1$s batch balance was too low; cup was linked without deducting stock</string>
+    <string name="dose_revert_ledger_reason">Revert non-extraction bean deduction</string>
 </resources>
