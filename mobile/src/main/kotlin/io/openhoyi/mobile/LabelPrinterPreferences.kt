@@ -96,7 +96,7 @@ internal class LabelPrinterPreferences(private val storage: Storage) {
         )
 
     companion object {
-        private const val PREFS_NAME = "label_printer_preferences"
+        const val PREFS_NAME = "label_printer_preferences"
         private const val KEY_ADDRESS = "bound_address"
         private const val KEY_NAME = "bound_name"
         private const val KEY_MODEL = "bound_model"

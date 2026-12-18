@@ -4,6 +4,9 @@ import io.openhoyi.bean.Bean
 import io.openhoyi.bean.BeanBatch
 import io.openhoyi.bean.BeanInventory
 import io.openhoyi.bean.InventoryStorage
+import io.openhoyi.printer.LabelPaperType
+import io.openhoyi.printer.TransportKind
+import io.openhoyi.printer.supvan.SupvanMediaCatalog
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +26,8 @@ class AppBackupEngineTest {
         val prefs = linkedMapOf<String, MutableMap<String, Any>>()
         val untouchedSensitivePrefs = linkedMapOf(
             "coffee_credentials" to mutableMapOf<String, Any>("token" to "keep-secret"),
+            "ai_credentials_v1" to mutableMapOf<String, Any>("sealed" to "ciphertext-api-key", "epoch" to "11111111-2222-3333-4444-555555555555"),
+            "ai_automatic_shot_review_setting_v1" to mutableMapOf<String, Any>("authorized_deepseek_epoch" to "11111111-2222-3333-4444-555555555555"),
             "devices" to mutableMapOf<String, Any>("coffee" to "AA:BB:CC:DD:EE:FF"),
             "machine_write_safety" to mutableMapOf<String, Any>("pending" to "preserve-unknown"),
         )
@@ -165,5 +170,124 @@ class AppBackupEngineTest {
         // Core file written before failure must be rolled back to original content.
         assertEquals("""{"state":"before"}""", store.coreFiles["bean_metadata_v1.json"]?.toString(Charsets.UTF_8))
         assertFalse(store.prefs["appearance"]?.get("dark") as Boolean)
+    }
+
+    @Test
+    fun backupAndRestorePreservesLabelPrinterStageOverlayAiReasoningAndReviewCacheWhileIsolatingSecrets() {
+        val store = FakeBackupStoreAccess()
+
+        // 1. Label printer preferences (Supvan T50 Pro bound device, density, manual paper spec, content toggles)
+        val labelPrefBacking = linkedMapOf<String, Any>()
+        val labelPrefs = LabelPrinterPreferences(object : LabelPrinterPreferences.Storage {
+            override fun read(key: String): String? = labelPrefBacking[key] as? String
+            override fun write(values: Map<String, String?>): Boolean {
+                values.forEach { (k, v) -> if (v == null) labelPrefBacking.remove(k) else labelPrefBacking[k] = v }
+                return true
+            }
+        })
+        assertTrue(
+            labelPrefs.save(
+                LabelPrinterSettings(
+                    boundAddress = "A4:93:40:11:22:33",
+                    boundName = "T50Pro-8812",
+                    boundModelHint = "T50 Pro",
+                    preferredTransport = TransportKind.BLE_GATT,
+                    densityPreset = 3,
+                    lastManualSpec = SupvanMediaCatalog.customSpec(40, 60, LabelPaperType.DIE_CUT),
+                    includeFlavor = true,
+                    includeQr = true,
+                    includeAiReview = false,
+                ),
+            ),
+        )
+        store.prefs[LabelPrinterPreferences.PREFS_NAME] = labelPrefBacking
+
+        // 2. Live stage recipe overlay preference (stored inside chart_display alongside fixed axes)
+        store.prefs[LiveStageRecipePreference.PREFERENCES] = mutableMapOf(
+            FixedChartAxes.KEY to true,
+            LiveStageRecipePreference.KEY to true,
+        )
+
+        // 3. HOYI.AI reasoning effort preference (stored in SharedPreferences "ai_reasoning", key "effort")
+        store.prefs[AiReasoningPreference.FILE] = mutableMapOf(
+            AiReasoningPreference.KEY to AiReasoningEffort.MAX.apiValue,
+        )
+
+        // 4. Automatic AI shot review cache ledger (used to reprint AI cup stickers after restore)
+        var reviewBytes: ByteArray? = null
+        val ledger = BoundedShotReviewLedger(
+            readBytes = { reviewBytes },
+            writeBytes = { bytes -> reviewBytes = bytes.copyOf() },
+        )
+        ledger.publishRetained(setOf("shot-42"))
+        assertTrue(ledger.reserve("shot-42"))
+        ledger.finish("shot-42", ShotReviewResult(ShotReviewStatus.READY, "甜感饱满，尾段干净。"))
+        store.coreFiles[AppShotReview.ATTEMPTS_FILE] = requireNotNull(reviewBytes)
+
+        // Seed sensitive credentials in prefs map too to verify backup engine never reads/exports them.
+        store.prefs["ai_credentials_v1"] = mutableMapOf("sealed" to "DO-NOT-EXPORT")
+        store.prefs["ai_automatic_shot_review_setting_v1"] = mutableMapOf("authorized_deepseek_epoch" to "DO-NOT-EXPORT")
+        store.prefs["coffee_credentials"] = mutableMapOf("token" to "DO-NOT-EXPORT")
+
+        val engine = AppBackupEngine(store, now = { 1_733_900_000_000L })
+        val archiveBytes = ByteArrayOutputStream()
+        val manifest = engine.createBackup(archiveBytes, AppBackupKind.MANUAL)
+        val entryPaths = manifest.entries.map { it.path }.toSet()
+
+        assertTrue("files/${AppShotReview.ATTEMPTS_FILE}" in entryPaths)
+        assertTrue("prefs/${LabelPrinterPreferences.PREFS_NAME}.json" in entryPaths)
+        assertTrue("prefs/${LiveStageRecipePreference.PREFERENCES}.json" in entryPaths)
+        assertTrue("prefs/${AiReasoningPreference.FILE}.json" in entryPaths)
+        assertFalse(entryPaths.any { it.contains("ai_credentials") })
+        assertFalse(entryPaths.any { it.contains("ai_automatic_shot_review_setting") })
+        assertFalse(entryPaths.any { it.contains("coffee_credentials") })
+        assertFalse(entryPaths.any { it.contains("devices") })
+
+        // Simulate restoring onto a clean device with its own sensitive credentials.
+        val targetStore = FakeBackupStoreAccess()
+        val verified = engine.inspectBackup(ByteArrayInputStream(archiveBytes.toByteArray()))
+        AppBackupEngine(targetStore, now = { 1_733_900_050_000L }).restoreBackup(verified)
+
+        // Verify 1: Label printer settings restored completely
+        val restoredLabelPrefs = LabelPrinterPreferences(object : LabelPrinterPreferences.Storage {
+            override fun read(key: String): String? = targetStore.prefs[LabelPrinterPreferences.PREFS_NAME]?.get(key) as? String
+            override fun write(values: Map<String, String?>): Boolean = false
+        }).current()
+        assertEquals("A4:93:40:11:22:33", restoredLabelPrefs.boundAddress)
+        assertEquals("T50Pro-8812", restoredLabelPrefs.boundName)
+        assertEquals("T50 Pro", restoredLabelPrefs.boundModelHint)
+        assertEquals(TransportKind.BLE_GATT, restoredLabelPrefs.preferredTransport)
+        assertEquals(3, restoredLabelPrefs.densityPreset)
+        assertEquals(40, restoredLabelPrefs.lastManualSpec.widthMm)
+        assertEquals(60, restoredLabelPrefs.lastManualSpec.heightMm)
+        assertEquals(LabelPaperType.DIE_CUT, restoredLabelPrefs.lastManualSpec.type)
+        assertTrue(restoredLabelPrefs.includeFlavor)
+        assertTrue(restoredLabelPrefs.includeQr)
+        assertFalse(restoredLabelPrefs.includeAiReview)
+
+        // Verify 2: Live stage recipe overlay preference restored
+        assertEquals(true, targetStore.prefs[LiveStageRecipePreference.PREFERENCES]?.get(LiveStageRecipePreference.KEY))
+        assertEquals(true, targetStore.prefs[FixedChartAxes.PREFERENCES]?.get(FixedChartAxes.KEY))
+
+        // Verify 3: AI reasoning effort preference restored
+        assertEquals(
+            AiReasoningEffort.MAX,
+            AiReasoningEffort.fromStored(targetStore.prefs[AiReasoningPreference.FILE]?.get(AiReasoningPreference.KEY) as? String),
+        )
+
+        // Verify 4: Automatic AI shot review cache restored and readable by BoundedShotReviewLedger
+        val restoredLedger = BoundedShotReviewLedger(
+            readBytes = { targetStore.coreFiles[AppShotReview.ATTEMPTS_FILE] },
+            writeBytes = {},
+        )
+        val restoredReview = restoredLedger.read("shot-42")
+        assertEquals(ShotReviewStatus.READY, restoredReview?.status)
+        assertEquals("甜感饱满，尾段干净。", restoredReview?.text)
+
+        // Verify sensitive stores on target device were never overwritten or exported
+        assertNull(targetStore.prefs["ai_credentials_v1"])
+        assertNull(targetStore.prefs["ai_automatic_shot_review_setting_v1"])
+        assertNull(targetStore.prefs["coffee_credentials"])
+        assertEquals("ciphertext-api-key", targetStore.untouchedSensitivePrefs["ai_credentials_v1"]?.get("sealed"))
     }
 }

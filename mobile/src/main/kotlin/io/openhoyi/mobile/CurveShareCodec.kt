@@ -164,6 +164,20 @@ internal object CurveShareCodec {
 
     fun encodeShareUrl(sequence: CurveSequenceDocument): String = PAGES_BASE_URL + encodePayload(sequence)
 
+    /**
+     * Encodes any [CurveLibraryItem] (multi-curve sequence, custom draft, built-in factory curve,
+     * or captured control profile) into its canonical OpenHOYI share URL.
+     */
+    fun encodeShareUrl(item: CurveLibraryItem): String? {
+        item.sequenceDocument?.let { seq ->
+            return runCatching { encodeShareUrl(seq) }.getOrNull()
+        }
+        val doc = item.customDocument
+            ?: runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull()
+            ?: return null
+        return runCatching { encodeShareUrl(doc) }.getOrNull()
+    }
+
     fun encodeDeepLink(document: CustomCurveDocument): String = DEEP_LINK_PREFIX + encodePayload(document)
 
     fun encodeDeepLink(sequence: CurveSequenceDocument): String = DEEP_LINK_PREFIX + encodePayload(sequence)

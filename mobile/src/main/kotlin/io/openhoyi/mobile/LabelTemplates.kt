@@ -15,6 +15,7 @@ import io.openhoyi.printer.MonoBitmap
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.floor
 import kotlin.math.min
 
 /**
@@ -24,6 +25,68 @@ import kotlin.math.min
 internal object LabelCapabilities {
     const val QR_MIN_WIDTH_MM = 40
     const val QR_MIN_HEIGHT_MM = 60
+    const val QR_QUIET_MODULES = 2
+    const val QR_MIN_MODULE_DOTS = 2
+
+    const val BEAN_JAR_QR_MAX_DOTS = 132f
+    const val SHOT_MINI_RECEIPT_QR_MAX_DOTS = 108f
+    const val AI_CUP_STICKER_QR_MAX_DOTS = 128f
+
+    data class CrispQrPlan(
+        val qr: CurveQrMatrix,
+        val quietModules: Int,
+        val modulePx: Int,
+        val totalPx: Int,
+    ) {
+        fun toMonoBitmap(): MonoBitmap {
+            val pixels = BooleanArray(totalPx * totalPx)
+            val start = quietModules * modulePx
+            for (my in 0 until qr.size) {
+                val y0 = start + my * modulePx
+                for (mx in 0 until qr.size) {
+                    if (qr.get(mx, my)) {
+                        val x0 = start + mx * modulePx
+                        for (dy in 0 until modulePx) {
+                            val row = (y0 + dy) * totalPx
+                            for (dx in 0 until modulePx) {
+                                pixels[row + x0 + dx] = true
+                            }
+                        }
+                    }
+                }
+            }
+            return MonoBitmap(totalPx, totalPx, pixels)
+        }
+    }
+
+    /**
+     * Plans integer-module crisp QR placement inside a target box, returning `null` when
+     * the payload cannot encode or would fall below [QR_MIN_MODULE_DOTS] dots per module.
+     */
+    fun planCrispQr(payload: String, boxWidthDots: Float, boxHeightDots: Float): CrispQrPlan? {
+        val qr = runCatching { CurveQrMatrix.encode(payload) }.getOrNull() ?: return null
+        val totalModules = qr.size + QR_QUIET_MODULES * 2
+        val availSide = min(boxWidthDots, boxHeightDots)
+        val modulePx = floor(availSide / totalModules.toFloat()).toInt()
+        if (modulePx < QR_MIN_MODULE_DOTS) return null
+        return CrispQrPlan(
+            qr = qr,
+            quietModules = QR_QUIET_MODULES,
+            modulePx = modulePx,
+            totalPx = totalModules * modulePx,
+        )
+    }
+
+    /** Maximum QR bounding box side in 203 DPI dots for each recipe-bearing template on `>= 40×60mm`. */
+    fun maxQrBoxDots(spec: LabelPaperSpec, template: LabelTemplateId): Float? {
+        if (!supportsRecipeQr(spec, template)) return null
+        return when (template) {
+            LabelTemplateId.BEAN_JAR -> BEAN_JAR_QR_MAX_DOTS
+            LabelTemplateId.SHOT_MINI_RECEIPT -> SHOT_MINI_RECEIPT_QR_MAX_DOTS
+            LabelTemplateId.AI_CUP_STICKER -> AI_CUP_STICKER_QR_MAX_DOTS
+            LabelTemplateId.SELF_TEST -> null
+        }
+    }
 
     /**
      * Manual paper size chips are shown only when no genuine RFID chip locks the roll geometry
@@ -277,7 +340,7 @@ internal object BeanJarLabelRenderer : LabelRenderer<BeanJarLabelModel> {
                 !model.recipeShareUrl.isNullOrBlank()
             var contentRight = inner.right
             if (showQr) {
-                val qrSize = min(midHeight, if (tall) 132f else 94f)
+                val qrSize = min(midHeight, if (tall) LabelCapabilities.BEAN_JAR_QR_MAX_DOTS else 94f)
                 val qrBox = RectF(
                     inner.right - qrSize,
                     midTopY + (midHeight - qrSize) / 2f,
@@ -474,7 +537,7 @@ internal object ShotMiniReceiptRenderer : LabelRenderer<ShotMiniReceiptModel> {
                 !model.recipeShareUrl.isNullOrBlank()
             val legendHeight = if (tall) 18f else 0f
             val footerH = when {
-                showQr -> 108f
+                showQr -> LabelCapabilities.SHOT_MINI_RECEIPT_QR_MAX_DOTS
                 tall -> 72f
                 else -> 22f
             }
@@ -556,7 +619,7 @@ internal object ShotMiniReceiptRenderer : LabelRenderer<ShotMiniReceiptModel> {
             canvas.drawLine(inner.left, footerTop - 3f, inner.right, footerTop - 3f, rulePaint)
             var textRight = inner.right
             if (showQr) {
-                val qrSide = min(inner.bottom - footerTop, 108f)
+                val qrSide = min(inner.bottom - footerTop, LabelCapabilities.SHOT_MINI_RECEIPT_QR_MAX_DOTS)
                 val qrBox = RectF(inner.right - qrSide, footerTop + 2f, inner.right, footerTop + 2f + qrSide)
                 LabelCanvasSupport.drawCrispQr(canvas, requireNotNull(model.recipeShareUrl), qrBox)?.let {
                     protectRect(it)
@@ -708,7 +771,7 @@ internal object AiCupStickerRenderer : LabelRenderer<AiCupStickerModel> {
             var contentRight = inner.right
             var qrDrawn = false
             if (showQr) {
-                val qrSide = min(midH, if (tall) 128f else 88f)
+                val qrSide = min(midH, if (tall) LabelCapabilities.AI_CUP_STICKER_QR_MAX_DOTS else 88f)
                 val qrBox = RectF(
                     inner.right - qrSide,
                     y + (midH - qrSide) / 2f,
