@@ -12,7 +12,8 @@
     <string name="task_brew_dose_previous">上次用豆</string>
     <string name="task_brew_dose_pending">扣减结果待核对</string>
     <string name="task_brew_dose_conflict">库存记录待核对</string>
-    <string name="task_brew_dose_confirmed">已确认用豆</string>
+    <string name="task_brew_dose_confirmed">已扣减用豆（旧记录）</string>
+    <string name="task_brew_dose_prepared">已备豆（萃取后自动扣减）</string>
     <string name="task_brew_dose_selected">待确认用豆</string>
     <string name="task_brew_dose_entry">查看或修改用豆</string>
     <string name="task_brew_usage_unavailable">使用记录暂不可用</string>

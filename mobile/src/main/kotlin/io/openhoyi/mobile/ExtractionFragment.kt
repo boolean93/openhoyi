@@ -1396,8 +1396,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             it.shotId != null && it.shotId == cupOwner?.chartTraceIdentity
         } else null
         val preparedDose = if (!active) currentPreparation?.takeIf { it.shotId == null } else null
-        val confirmedPreparedDose = preparedDose?.takeIf { it.confirmed }
-        val unconfirmedPreparedDose = preparedDose?.takeIf { !it.confirmed }
+        val readyPreparedDose = preparedDose?.takeIf { it.isReadyForBrew }
+        val unconfirmedPreparedDose = preparedDose?.takeIf { !it.isReadyForBrew }
         if (unconfirmedPreparedDose != null) {
             val unconfirmedBeanName = app.beanDisplayNameFor(unconfirmedPreparedDose.beanId, unconfirmedPreparedDose.beanName)
             unconfirmedDoseBanner.text = getString(
@@ -1414,15 +1414,15 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             n.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(n.beanId, it) }
         } ?: claimedCupDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         val cupDoseMg = cupNotes?.doseMg ?: claimedCupDose?.amountMg
-        val shownBeanName = if (!active && confirmedPreparedDose != null) {
-            app.beanDisplayNameFor(confirmedPreparedDose.beanId, confirmedPreparedDose.beanName)
+        val shownBeanName = if (!active && readyPreparedDose != null) {
+            app.beanDisplayNameFor(readyPreparedDose.beanId, readyPreparedDose.beanName)
         } else {
-            cupBeanName ?: confirmedPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+            cupBeanName ?: readyPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         }
-        val shownDoseMg = if (!active && confirmedPreparedDose != null) {
-            confirmedPreparedDose.amountMg
+        val shownDoseMg = if (!active && readyPreparedDose != null) {
+            readyPreparedDose.amountMg
         } else {
-            cupDoseMg ?: confirmedPreparedDose?.amountMg
+            cupDoseMg ?: readyPreparedDose?.amountMg
         }
         val selectedSequence = (if (observedCup) displayCurve else item)?.sequenceDocument
         val seqLive = cupOwner?.activeSequenceStatus(now)

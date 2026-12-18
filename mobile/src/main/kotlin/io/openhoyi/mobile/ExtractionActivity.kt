@@ -688,21 +688,21 @@ class ExtractionActivity : ThemedActivity() {
             it.shotId != null && it.shotId == owner?.chartTraceIdentity
         } else null
         val preparedDose = if (!active) currentPreparation?.takeIf { it.shotId == null } else null
-        val confirmedPreparedDose = preparedDose?.takeIf { it.confirmed }
+        val readyPreparedDose = preparedDose?.takeIf { it.isReadyForBrew }
         val cupBeanId = cupNotes?.beanId?.takeIf { it.isNotBlank() } ?: claimedCupDose?.beanId
         val cupBeanName = cupNotes?.let { n ->
             n.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(n.beanId, it) }
         } ?: claimedCupDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         val cupDoseMg = cupNotes?.doseMg ?: claimedCupDose?.amountMg
-        val shownBeanName = if (!active && confirmedPreparedDose != null) {
-            app.beanDisplayNameFor(confirmedPreparedDose.beanId, confirmedPreparedDose.beanName)
+        val shownBeanName = if (!active && readyPreparedDose != null) {
+            app.beanDisplayNameFor(readyPreparedDose.beanId, readyPreparedDose.beanName)
         } else {
-            cupBeanName ?: confirmedPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+            cupBeanName ?: readyPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         }
-        val shownDoseMg = if (!active && confirmedPreparedDose != null) {
-            confirmedPreparedDose.amountMg
+        val shownDoseMg = if (!active && readyPreparedDose != null) {
+            readyPreparedDose.amountMg
         } else {
-            cupDoseMg ?: confirmedPreparedDose?.amountMg
+            cupDoseMg ?: readyPreparedDose?.amountMg
         }
         recipeSummary.present(linkedMapOf(
             R.string.task_recipe_temperature to recipe?.temperatureC?.let { "$it °C" },

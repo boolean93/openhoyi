@@ -1180,6 +1180,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             dose == null -> R.string.task_brew_dose_missing
             dose.shotId != null && !dose.associated -> R.string.task_brew_dose_association
             dose.shotId != null -> R.string.task_brew_dose_previous
+            dose.deductOnBrew -> R.string.task_brew_dose_prepared
             dose.attempted && !dose.confirmed -> R.string.task_brew_dose_pending
             dose.confirmed && matches != true -> R.string.task_brew_dose_conflict
             dose.confirmed -> R.string.task_brew_dose_confirmed

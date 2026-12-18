@@ -217,4 +217,32 @@ class ExtractionHeaderBeanTest {
         )
         assertNull(ExtractionHeaderBean.evaluateRefill("bean-1", "耶加雪菲", null, "b-1", archivedOnly))
     }
+
+    @Test
+    fun deferredPreparedDoseIsTreatedAsReadyNotUnconfirmedWarning() {
+        val deferred = BeanPreparation.Dose(
+            eventId = "prep-deferred",
+            batchId = "b-1",
+            beanId = "bean-1",
+            beanName = "耶加雪菲",
+            amountMg = 18_000L,
+            attempted = false,
+            confirmed = false,
+            shotId = null,
+            associated = false,
+            deductOnBrew = true,
+            stockDeducted = false,
+        )
+        assertTrue(deferred.isReadyForBrew)
+        val display = ExtractionHeaderBean.resolve(
+            observedCup = false,
+            cupBeanName = null,
+            cupDoseMg = null,
+            preparedBeanName = deferred.beanName,
+            preparedDoseMg = deferred.amountMg,
+            preparedConfirmed = deferred.isReadyForBrew,
+        )
+        assertEquals("· 耶加雪菲 18g", display?.label)
+        assertFalse(display!!.unconfirmed)
+    }
 }

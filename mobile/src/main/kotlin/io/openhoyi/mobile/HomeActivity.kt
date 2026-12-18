@@ -840,12 +840,13 @@ class HomeActivity : ThemedActivity() {
             dose == null -> R.string.task_brew_dose_missing
             dose.shotId != null && !dose.associated -> R.string.task_brew_dose_association
             dose.shotId != null -> R.string.task_brew_dose_previous
+            dose.deductOnBrew -> R.string.task_brew_dose_prepared
             dose.attempted && !dose.confirmed -> R.string.task_brew_dose_pending
             dose.confirmed && matches != true -> R.string.task_brew_dose_conflict
             dose.confirmed -> R.string.task_brew_dose_confirmed
             else -> R.string.task_brew_dose_selected
         }
-        beanSummary.show(dose?.beanName ?: getString(R.string.task_brew_dose_entry))
+        beanSummary.show(dose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) } ?: getString(R.string.task_brew_dose_entry))
         doseStateSummary.show(getString(doseState))
         doseQuantity.visibility = if (dose == null) View.GONE else View.VISIBLE
         doseUnit.visibility = doseQuantity.visibility

@@ -321,7 +321,7 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
         )
         setOnClickListener {
             showHistoryMoreActions(entry, curve, permanent?.notes, chart.points,
-                onShotDeleted = { finish() }, onLaunchBeanPrep = null)
+                onShotDeleted = { finish() }, onBeanReverted = { recreate() }, onLaunchBeanPrep = null)
         }
     }
     footer.addView(style.row().apply {
@@ -423,6 +423,7 @@ private fun ThemedActivity.showHistoryMoreActions(
     notes: BrewJournal.Notes?,
     points: List<ShotPoint>,
     onShotDeleted: () -> Unit,
+    onBeanReverted: () -> Unit = onShotDeleted,
     onLaunchBeanPrep: ((Intent) -> Unit)?,
 ) {
     val app = application as MobileApplication
@@ -491,6 +492,42 @@ private fun ThemedActivity.showHistoryMoreActions(
     }
     actions += (getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title)) to {
         showDetails(entry, curveTitle, points)
+    }
+    val prepForRevert = app.beanPreparationResult.getOrNull()
+    val invForRevert = app.beanInventoryResult.getOrNull()
+    if (invForRevert != null && prepForRevert?.canRevertShot(entry.id, invForRevert) == true) {
+        actions += getString(R.string.completion_card_bean_revert) to {
+            val confirm = android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.history_revert_bean_title)
+                .setMessage(R.string.history_revert_bean_message)
+                .setNegativeButton(R.string.beans_cancel, null)
+                .setPositiveButton(R.string.history_revert_bean_confirm) { _, _ ->
+                    val outcome = runCatching {
+                        val journal = app.journalResult.getOrThrow()
+                        prepForRevert.revertSettledShot(
+                            shotId = entry.id,
+                            inventory = invForRevert,
+                            journal = journal,
+                            reason = getString(R.string.dose_revert_ledger_reason),
+                        )
+                    }.getOrNull()
+                    when (outcome) {
+                        BeanPreparation.RevertOutcome.REVERTED -> {
+                            android.widget.Toast.makeText(this, R.string.history_revert_bean_done, android.widget.Toast.LENGTH_SHORT).show()
+                            onBeanReverted()
+                        }
+                        BeanPreparation.RevertOutcome.ALREADY_REVERTED -> {
+                            android.widget.Toast.makeText(this, R.string.history_revert_bean_already, android.widget.Toast.LENGTH_SHORT).show()
+                            onBeanReverted()
+                        }
+                        else -> {
+                            android.widget.Toast.makeText(this, R.string.history_revert_bean_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                .create()
+            beanShowDialog(confirm)
+        }
     }
     actions += getString(R.string.history_action_delete_shot) to {
         val confirm = android.app.AlertDialog.Builder(this)
@@ -748,7 +785,7 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
         background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected), null, style.shape(android.graphics.Color.WHITE))
         setOnClickListener {
             this@renderEmbeddedHistoryPreview.showHistoryMoreActions(
-                entry, curve, permanent?.notes, chart.points, onShotDeleted, onLaunchBeanPrep,
+                entry, curve, permanent?.notes, chart.points, onShotDeleted, onBeanReverted = onShotDeleted, onLaunchBeanPrep = onLaunchBeanPrep,
             )
         }
     }

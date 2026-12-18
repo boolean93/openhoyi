@@ -72,12 +72,40 @@ internal class BrewFeedbackTracker {
             current.endCupCount = cupCount
     }
 
-    fun finish(shotId: String, observedEnd: Boolean, completionWeight: ExtractionScaleReadout.CompletionWeight? = null): BrewFeedbackResult? {
+    fun finish(
+        shotId: String,
+        observedEnd: Boolean,
+        completionWeight: ExtractionScaleReadout.CompletionWeight? = null,
+        allowShortBeanSettled: Boolean = false,
+    ): BrewFeedbackResult? {
         val current = cup?.takeIf { it.id == shotId } ?: return null
         cup = null
-        val early = current.earlyWater ?: return null
-        if (!observedEnd || !current.valid || current.maxActiveSeconds <= 14 || current.lastWater < early)
+        if (!observedEnd || !current.valid) return null
+        val early = current.earlyWater
+        if (early == null) {
+            if (!allowShortBeanSettled || current.maxActiveSeconds <= 0) return null
+            val fallbackRate = (current.lastWater / 10.0) / maxOf(1, current.maxActiveSeconds)
+            if (!fallbackRate.isFinite()) return null
+            val fallbackLevel = when {
+                fallbackRate > 2.2 -> BrewFeedbackClips.Level.HIGH_FLOW
+                fallbackRate <= 1.5 -> BrewFeedbackClips.Level.LOW_FLOW
+                else -> BrewFeedbackClips.Level.BRAVO
+            }
+            return BrewFeedbackResult(
+                current.id,
+                current.maxActiveSeconds,
+                current.preinfusionSeconds,
+                0,
+                current.lastWater,
+                fallbackRate,
+                fallbackLevel,
+                completionWeight = completionWeight,
+                endCupCount = current.endCupCount,
+            )
+        }
+        if ((!allowShortBeanSettled && current.maxActiveSeconds <= 14) || current.lastWater < early) {
             return null
+        }
         val denominator = maxOf(1, current.maxActiveSeconds - current.preinfusionSeconds - 10)
         // Separate /10 conversions and subtraction match the original JS floating-point order.
         val rate = (current.lastWater / 10.0 - early / 10.0) / denominator

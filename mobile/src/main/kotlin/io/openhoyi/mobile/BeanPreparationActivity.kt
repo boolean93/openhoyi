@@ -31,6 +31,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
     private var draftCurveId: String? = null
     private var launchExtraction = false
     private var showHiddenBatches = false
+    private var editingDeferred = false
     private var amountAutoFilledForBatch: String? = null
     private var amount: EditText? = null
     private var capture: Button? = null
@@ -50,6 +51,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             ?: intent.getBooleanExtra(EXTRA_LAUNCH_EXTRACTION, false)
         draftCurveId = savedInstanceState?.getString("draftCurveId") ?: intent.getStringExtra(EXTRA_CURVE_ID)
         showHiddenBatches = savedInstanceState?.getBoolean("showHiddenBatches") ?: false
+        editingDeferred = savedInstanceState?.getBoolean("editingDeferred") ?: false
         amountAutoFilledForBatch = savedInstanceState?.getString("amountAutoFilledForBatch")
         errorResource = savedInstanceState?.getInt("errorResource", 0)?.takeIf { it != 0 }
         renderPreparation()
@@ -277,31 +279,96 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         }
         if (current != null && current.shotId != null && !current.associated) {
             showCurrentContext()
-            val consumed = inventory.events().any { it.eventId == current.eventId && it.kind == InventoryEventKind.CONSUME &&
-                it.batchId == current.batchId && it.deltaMg == -current.amountMg }
-            showReceipt()
-            message(support, getString(if (consumed) R.string.dose_association_pending else R.string.dose_ledger_conflict))
-            val retry = action(getString(R.string.dose_association_retry), primary = true) {}
-            retry.setOnClickListener {
-                retry.isEnabled = false
-                val result = runCatching {
-                    val journal = app.reconcileJournal().getOrThrow()
-                    // Same durable recovery path as process restart. Never consumes again.
-                    preparation.associatePending(journal, inventory)
+            if (current.deductOnBrew) {
+                message(support, getString(R.string.dose_association_deferred_pending))
+                val retry = action(getString(R.string.dose_association_retry), primary = true) {}
+                retry.setOnClickListener {
+                    retry.isEnabled = false
+                    val result = runCatching {
+                        val journal = app.reconcileJournal(recoverBeans = false).getOrThrow()
+                        app.settlePendingBeans(journal, recentHistory = app.history)
+                    }
+                    errorResource = if (result.isSuccess) null else R.string.dose_association_failed
+                    renderPreparation()
                 }
-                errorResource = if (result.isSuccess) null else R.string.dose_association_failed
-                renderPreparation()
+            } else {
+                val consumed = inventory.events().any { it.eventId == current.eventId && it.kind == InventoryEventKind.CONSUME &&
+                    it.batchId == current.batchId && it.deltaMg == -current.amountMg }
+                showReceipt()
+                message(support, getString(if (consumed) R.string.dose_association_pending else R.string.dose_ledger_conflict))
+                val retry = action(getString(R.string.dose_association_retry), primary = true) {}
+                retry.setOnClickListener {
+                    retry.isEnabled = false
+                    val result = runCatching {
+                        val journal = app.reconcileJournal().getOrThrow()
+                        // Same durable recovery path as process restart. Never consumes again.
+                        preparation.associatePending(journal, inventory)
+                    }
+                    errorResource = if (result.isSuccess) null else R.string.dose_association_failed
+                    renderPreparation()
+                }
+                retry.isEnabled = consumed
             }
-            retry.isEnabled = consumed
             action(getString(R.string.dose_return)) { finish() }
             return
         }
-        if (current != null && current.shotId == null) {
+        val requestedBatch = intent.getStringExtra(EXTRA_BATCH_ID)?.let { reqId ->
+            inventory.batches().find { it.batch.id == reqId }
+        }
+        val differentBeanRequested = current != null && requestedBatch != null && requestedBatch.batch.bean.id != current.beanId
+        val editDeferredInPlace = current != null && current.shotId == null && current.deductOnBrew &&
+            (editingDeferred || (differentBeanRequested && launchExtraction))
+        if (current != null && current.shotId == null && !editDeferredInPlace) {
             showCurrentContext()
-            val requestedBatch = intent.getStringExtra(EXTRA_BATCH_ID)?.let { reqId ->
-                inventory.batches().find { it.batch.id == reqId }
+            if (current.deductOnBrew) {
+                inventory.batches().find { it.batch.id == current.batchId }?.let { batch ->
+                    if (current.amountMg <= batch.balanceMg) support.addView(DoseBalanceView(this, style = style).apply {
+                        update(batch.balanceMg, batch.balanceMg - current.amountMg)
+                    }, LinearLayout.LayoutParams(-1, -2))
+                }
+                message(support, getString(R.string.dose_deferred_ready, BeanQuantity.formatGrams(current.amountMg)))
+                var primaryAssigned = false
+                if (launchExtraction) {
+                    val targetCurveId = (if (differentBeanRequested) null else draftCurveId)
+                        ?: app.resolvedDefaultCurveIdForBean(current.beanId)
+                        ?: getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
+                    if (!targetCurveId.isNullOrBlank()) {
+                        primaryAssigned = true
+                        action(getString(R.string.beans_brew_with_bean), primary = true) {
+                            setResult(RESULT_OK, Intent().putExtra(RESULT_START_CURVE_ID, targetCurveId))
+                            finish()
+                        }
+                    }
+                }
+                action(getString(R.string.dose_change_selection), primary = !primaryAssigned) {
+                    editingDeferred = true
+                    draftBatchId = current.batchId
+                    draftAmount = BeanQuantity.formatGrams(current.amountMg)
+                    amountAutoFilledForBatch = current.batchId
+                    nextEventId = UUID.randomUUID().toString()
+                    errorResource = null
+                    renderPreparation()
+                }
+                action(getString(R.string.dose_cancel_selection)) {
+                    val result = runCatching {
+                        synchronized(preparation) {
+                            check(preparation.current() == current && current.deductOnBrew)
+                            preparation.cancel()
+                        }
+                    }
+                    if (result.isSuccess) {
+                        nextEventId = UUID.randomUUID().toString()
+                        draftAmount = ""
+                        editingDeferred = false
+                        errorResource = null
+                    } else {
+                        errorResource = R.string.dose_save_failed
+                    }
+                    renderPreparation()
+                }
+                action(getString(R.string.dose_return)) { finish() }
+                return
             }
-            val differentBeanRequested = requestedBatch != null && requestedBatch.batch.bean.id != current.beanId
             if (differentBeanRequested) {
                 val currentDisplay = app.beanDisplayNameFor(current.beanId, current.beanName)
                 message(support, getString(R.string.dose_existing_other_bean_notice, currentDisplay))
@@ -373,9 +440,12 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             return
         }
         newSelection = true
+        if (current != null && nextEventId == current.eventId) {
+            nextEventId = UUID.randomUUID().toString()
+            if (current.shotId != null) draftAmount = ""
+        }
         if (current?.shotId != null) {
             style.add(content, style.text(getString(R.string.dose_next_cup), TaskProductVisualStyle.auxiliary, secondary = true), 8)
-            if (nextEventId == current.eventId) { nextEventId = UUID.randomUUID().toString(); draftAmount = "" }
         }
         val allBatches = inventory.batches()
         if (allBatches.isEmpty()) {
@@ -596,7 +666,9 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         primaryActionBtn = select
         updateChoice()
         select.setOnClickListener {
-            if (preparation.current()?.shotId == null && preparation.current() != null) { renderPreparation(); return@setOnClickListener }
+            if (preparation.current()?.let { it.shotId == null && !it.deductOnBrew } == true) {
+                renderPreparation(); return@setOnClickListener
+            }
             val mg = runCatching { BeanQuantity.parseGrams(amount?.text?.toString().orEmpty()).also { require(it > 0) } }.getOrElse {
                 errorResource = R.string.dose_bad_amount; error?.setText(R.string.dose_bad_amount); return@setOnClickListener
             }
@@ -610,10 +682,11 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             select.isEnabled = false
             val result = runCatching { synchronized(preparation) {
                 val active = preparation.current()
-                check(active == null || active.shotId != null)
-                preparation.selectAndConfirm(nextEventId, batch.id, batch.bean.id, resolvedName, mg, inventory)
+                check(active == null || active.shotId != null || active.deductOnBrew)
+                preparation.prepare(nextEventId, batch.id, batch.bean.id, resolvedName, mg, inventory)
             } }
             if (result.isSuccess) {
+                editingDeferred = false
                 errorResource = null
                 runCatching {
                     val meta = app.beanMetadataResult.getOrThrow()
@@ -629,7 +702,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 setResult(RESULT_OK, resultIntent)
                 finish()
             } else {
-                errorResource = R.string.dose_confirm_failed
+                errorResource = R.string.dose_save_failed
                 renderPreparation()
             }
         }
@@ -669,6 +742,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         outState.putBoolean("launchExtraction", launchExtraction)
         outState.putString("draftCurveId", draftCurveId)
         outState.putBoolean("showHiddenBatches", showHiddenBatches)
+        outState.putBoolean("editingDeferred", editingDeferred)
         outState.putString("amountAutoFilledForBatch", amountAutoFilledForBatch)
     }
 }

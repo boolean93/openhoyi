@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="dose_title">选豆与投粉确认</string>
-    <string name="dose_subtitle">保存选豆不扣库存；明确确认投粉后只扣一次</string>
+    <string name="dose_subtitle">选豆备粉不提前扣库；完成有效萃取后自动扣减一次</string>
     <string name="dose_batch">选择库存批次</string>
     <string name="dose_batch_choice">%1$s · 剩余 %2$s g · %3$s</string>
     <string name="dose_amount">实际投粉量（g，最多 3 位小数）</string>
@@ -14,7 +14,7 @@
     <string name="dose_summary">%1$s · 批次 %2$s\n实际投粉：%3$s g</string>
     <string name="dose_record">准备记录 %1$s</string>
     <string name="dose_next_cup">上一份投粉已关联一杯。下一杯请重新填写；不会自动复用。</string>
-    <string name="dose_cancel_selection">取消选豆，重新选择</string>
+    <string name="dose_cancel_selection">取消备豆（未扣库存）</string>
     <string name="dose_discard">明确放弃此准备（不回库）</string>
     <string name="dose_discard_title">放弃当前投粉准备</string>
     <string name="dose_discard_message">将先核对库存流水，再放弃这份准备记录。已发生的扣减不会退回库存；需要更正时请新增调整流水。</string>
@@ -43,4 +43,10 @@
     <string name="dose_balance_receipt">本次扣减流水：%1$s g → %2$s g</string>
     <string name="dose_balance_before">扣减前库存</string>
     <string name="dose_balance_after">扣减后库存</string>
+    <string name="dose_deferred_ready">已备豆 %1$s g。将在完成有效萃取后自动扣减库存；未开萃、洗冲煮头或反冲洗不会扣豆。</string>
+    <string name="dose_change_selection">更换豆子或粉量</string>
+    <string name="dose_association_deferred_pending">待萃记录尚未完成结算，请点下方重试恢复关联与库存核对（同一杯不会重复扣库）。</string>
+    <string name="dose_non_extraction_not_deducted_event">已识别为冲洗或未达有效萃取，本次未扣减豆子库存</string>
+    <string name="dose_settled_insufficient_event">%1$s 批次余量不足，已关联本杯记录但未自动扣减库存</string>
+    <string name="dose_revert_ledger_reason">撤销误关联萃取</string>
 </resources>

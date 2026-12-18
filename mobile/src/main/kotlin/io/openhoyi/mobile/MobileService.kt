@@ -140,6 +140,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal var brewFeedbackResult: BrewFeedbackResult? = null
         private set
     private var brewFeedbackHistoryId: String? = null
+    internal var lastBeanSettlementReport: BeanPreparation.SettlementReport? = null
+        private set
     internal fun brewFeedbackHistoryIdFor(result: BrewFeedbackResult): String? =
         brewFeedbackHistoryId?.takeIf { brewFeedbackResult?.shotId == result.shotId }
     private val passiveShot = PassiveShotDetector()
@@ -1484,8 +1486,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val preparation = fixture?.beans ?: app?.beanPreparationResult?.getOrNull() ?: return@runCatching
             val inventory = fixture?.inventory ?: app?.beanInventoryResult?.getOrNull() ?: return@runCatching
             val pending = preparation.current() ?: return@runCatching
-            if (!pending.confirmed || pending.shotId != null) return@runCatching
-            preparation.verifyConfirmed(inventory)
+            if (!pending.isReadyForBrew || pending.shotId != null) return@runCatching
+            if (pending.isLegacyPreDeducted) preparation.verifyConfirmed(inventory)
             val claimed = preparation.claimPassive(shotId)
             if (claimed != null && fixture == null) {
                 logs.record("bean.passive_shot_claimed", mapOf("shotId" to shotId, "beanId" to claimed.beanId))
@@ -1718,6 +1720,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         app.releaseUpdates.serviceCreated(this)
         app.appBackup.serviceCreated(this)
         app.activeExtractionUnsettledProvider = { ShotGate.active(shotState) || manualShotActive }
+        app.activeSeriesShotIdProvider = { series.activeShotId }
         app.activeScanCoordinatorProvider = { hub?.scanner }
         app.curveDeletionGuards[ownerId] = { id ->
             CurveDeletionPolicy.inUse(id, dispatchingCurveId, series.curveId,
@@ -4284,8 +4287,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (preparation.current()?.let { it.shotId != null && !it.associated } == true)
             return getString(R.string.dose_start_unavailable)
         preparation.current()?.takeIf { it.shotId == null }?.let { dose ->
-            if (!dose.confirmed) return getString(R.string.dose_start_unconfirmed)
-            if (runCatching {
+            if (!dose.deductOnBrew && dose.attempted && !dose.confirmed) return getString(R.string.dose_start_unavailable)
+            if (dose.isLegacyPreDeducted && runCatching {
                     preparation.verifyConfirmed(fixtureShotEffects?.inventory ?: requireNotNull(app).beanInventoryResult.getOrThrow())
                 }.isFailure)
                 return getString(R.string.dose_start_unavailable)
@@ -4838,7 +4841,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             feedbackShotId?.let { brewFeedback.observeEndCupCount(it, frame.cupCount, receivedAtMs, now) }
     }
 
-    private fun finishBrewFeedback(observedEnd: Boolean, historyId: String? = null) {
+    private fun finishBrewFeedback(
+        observedEnd: Boolean,
+        historyId: String? = null,
+        beanSettled: Boolean = false,
+        finishedPoints: List<ShotPoint> = emptyList(),
+        entry: ShotHistory.Entry? = null,
+    ) {
         val id = feedbackShotId
         feedbackShotId = null
         if (!observedEnd) {
@@ -4847,16 +4856,50 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             brewFeedbackHistoryId = null
             feedbackDelivery.clear()
         }
+        val eligible = BrewFeedbackCompletion.allowed(
+            observedEnd,
+            snapshot.coffeeState,
+            snapshot.alarmBits,
+            if (feedbackAppShot) hub?.extraction?.stopReason else null,
+        )
         if (id != null) {
-            val eligible = BrewFeedbackCompletion.allowed(observedEnd, snapshot.coffeeState,
-                snapshot.alarmBits, if (feedbackAppShot) hub?.extraction?.stopReason else null)
+            val weight = extractionScaleReadout.completionWeight(id)
             brewFeedbackResult = runCatching {
-                brewFeedback.finish(id, eligible, extractionScaleReadout.completionWeight(id))
+                brewFeedback.finish(id, eligible, weight, allowShortBeanSettled = beanSettled)
             }.getOrNull()
+        }
+        if (brewFeedbackResult == null && observedEnd && beanSettled && eligible && historyId != null) {
+            val weight = extractionScaleReadout.completionWeight(historyId)
+            val machineSeconds = entry?.observedMachineElapsedSeconds
+                ?: ((entry?.observedSampleCoverageMs ?: 0L) / 1000L).toInt().coerceAtLeast(1)
+            val finalWater = finishedPoints.lastOrNull()?.waterTenthsMl ?: 0
+            val rate = (finalWater / 10.0) / maxOf(1, machineSeconds)
+            val level = when {
+                rate > 2.2 -> BrewFeedbackClips.Level.HIGH_FLOW
+                rate <= 1.5 -> BrewFeedbackClips.Level.LOW_FLOW
+                else -> BrewFeedbackClips.Level.BRAVO
+            }
+            val endCups = (snapshot.coffee as? IdleTelemetry)?.cupCount
+            brewFeedbackResult = BrewFeedbackResult(
+                shotId = historyId,
+                machineSeconds = machineSeconds,
+                preinfusionSeconds = 0,
+                earlyWaterTenthsMl = 0,
+                finalWaterTenthsMl = finalWater,
+                flowHeuristic = if (rate.isFinite()) rate else 1.8,
+                level = level,
+                completionWeight = weight,
+                endCupCount = endCups,
+            )
+        }
+        if (id != null || (observedEnd && beanSettled && brewFeedbackResult != null)) {
             brewFeedbackHistoryId = if (brewFeedbackResult != null) historyId else null
-            runCatching { feedbackDelivery.publish(brewFeedbackResult,
-                fixtureShotEffects == null && (application as MobileApplication).feedbackPreferences.enabled) }
-                .onFailure { feedbackDelivery.clear() }
+            runCatching {
+                feedbackDelivery.publish(
+                    brewFeedbackResult,
+                    fixtureShotEffects == null && (application as MobileApplication).feedbackPreferences.enabled,
+                )
+            }.onFailure { feedbackDelivery.clear() }
         }
     }
     internal fun claimBrewFeedback(): BrewFeedbackResult? = feedbackDelivery.claim(
@@ -4867,19 +4910,96 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     private fun currentTimingEvidence() = series.timingEvidence(appElapsedOutcomeWasUnknown)
 
+    private fun settleFinishedShotBeans(
+        app: MobileApplication,
+        shotId: String,
+        completedCup: Boolean,
+        entry: ShotHistory.Entry?,
+        points: List<ShotPoint>,
+        completionWeight: ExtractionScaleReadout.CompletionWeight?,
+    ): BeanPreparation.SettlementReport? = runCatching {
+        val preparation = app.beanPreparationResult.getOrNull() ?: return@runCatching null
+        val current = preparation.current() ?: return@runCatching null
+        if (current.shotId != shotId || current.associated) return@runCatching null
+        if (!completedCup && current.deductOnBrew) {
+            preparation.releaseClaim(shotId)
+            return@runCatching BeanPreparation.SettlementReport(
+                outcome = BeanPreparation.SettlementOutcome.RELEASED_NON_EXTRACTION,
+                shotId = shotId,
+                beanName = current.beanName,
+                amountMg = current.amountMg,
+                classifierReason = RealExtractionClassifier.Reason.NOT_ENDED,
+            )
+        }
+        val journal = app.reconcileJournal(recoverBeans = false).getOrNull() ?: return@runCatching null
+        val report = app.settlePendingBeans(
+            journal = journal,
+            liveEntry = entry,
+            livePoints = points,
+            completionWeight = completionWeight,
+            recentHistory = history,
+        )
+        when (report.outcome) {
+            BeanPreparation.SettlementOutcome.SETTLED_DEDUCTED -> {
+                logs.record(
+                    "bean.shot_deducted",
+                    mapOf("shotId" to shotId, "amountMg" to (report.amountMg?.toString() ?: "")),
+                )
+            }
+            BeanPreparation.SettlementOutcome.SETTLED_INSUFFICIENT_STOCK -> {
+                logs.record(
+                    "bean.shot_deduct_insufficient",
+                    mapOf("shotId" to shotId, "amountMg" to (report.amountMg?.toString() ?: "")),
+                )
+                val name = report.beanName ?: current.beanName
+                event(ResourceMessage(R.string.dose_settled_insufficient_event, name), "bean.shot_deduct_insufficient")
+            }
+            BeanPreparation.SettlementOutcome.RELEASED_NON_EXTRACTION -> {
+                logs.record(
+                    "bean.shot_not_deducted",
+                    mapOf("shotId" to shotId, "reason" to (report.classifierReason?.name ?: "UNKNOWN")),
+                )
+                if (completedCup && report.classifierReason in setOf(
+                        RealExtractionClassifier.Reason.TOO_SHORT,
+                        RealExtractionClassifier.Reason.LOW_BEVERAGE_WEIGHT,
+                        RealExtractionClassifier.Reason.LOW_PRESSURE_RINSE,
+                        RealExtractionClassifier.Reason.SUSPECTED_BACKFLUSH,
+                        RealExtractionClassifier.Reason.SHORT_MANUAL_RINSE,
+                    )
+                ) {
+                    event(ResourceMessage(R.string.dose_non_extraction_not_deducted_event), "bean.shot_not_deducted")
+                }
+            }
+            else -> Unit
+        }
+        report
+    }.getOrNull()
+
     private fun finishSeries(observedEnd: Boolean, countsAsCup: Boolean = true, passiveConfirmed: Boolean = false) {
         val completedCup = observedEnd && countsAsCup
         if (completedCup) observeScaleReadoutProof()
         extractionScaleReadout.finish(observedEnd)
         val finished = series.finish(observedEnd, appOutcomeWasUnknown = appElapsedOutcomeWasUnknown)
-        finishBrewFeedback(completedCup, historyId = if (completedCup) finished?.first else null)
+        val app = if (fixtureShotEffects == null) application as MobileApplication else null
+        val historyEntries = history?.entries
+        val entry = finished?.first?.let { id -> historyEntries?.firstOrNull { it.id == id } }
+        val completionWeight = finished?.first?.let { extractionScaleReadout.completionWeight(it) }
+        val settlement = if (app != null && finished != null) {
+            settleFinishedShotBeans(app, finished.first, completedCup, entry, finished.second, completionWeight)
+        } else null
+        if (settlement != null) lastBeanSettlementReport = settlement
+        finishBrewFeedback(
+            observedEnd = completedCup,
+            historyId = if (completedCup) finished?.first else null,
+            beanSettled = settlement?.settled == true,
+            finishedPoints = finished?.second.orEmpty(),
+            entry = entry,
+        )
         if (finished == null) return
         fixtureShotEffects?.let { if(completedCup)it.recordSamples(finished.first,finished.second.size);return }
-        val app = application as MobileApplication
-        val historyEntries = history?.entries
+        requireNotNull(app)
         val retainedIds = historyEntries?.map(ShotHistory.Entry::id)?.toSet()
         retainedIds?.let(app::updateShotReviewRetention)
-        val entry = historyEntries?.firstOrNull { it.id == finished.first }
         if (completedCup && finished.second.isNotEmpty() && entry != null) {
             val eligible = ShotReviewWire.eligible(entry, passiveConfirmed, appElapsedOutcomeWasUnknown)
             val reviewConfig = if (eligible) app.shotReviewConfig() else null
@@ -5297,6 +5417,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         (application as MobileApplication).releaseUpdates.serviceDestroyed(this)
         (application as MobileApplication).appBackup.serviceDestroyed(this)
         (application as MobileApplication).activeExtractionUnsettledProvider = { false }
+        (application as MobileApplication).activeSeriesShotIdProvider = { null }
         (application as MobileApplication).activeScanCoordinatorProvider = { null }
 
         (application as MobileApplication).curveDeletionGuards.remove(ownerId)
