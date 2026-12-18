@@ -97,24 +97,37 @@ internal class BrewFeedbackDialog(private val activity: Activity, saved: Bundle?
             val ratio = (weightHundredths / 100.0) / (doseMg / 1000.0)
             String.format(Locale.ROOT, "1:%.1f", ratio)
         } else null
-        val passiveClaimed = app.beanPreparationResult.getOrNull()?.isPassiveClaimed(historyId) == true
+        val prep = app.beanPreparationResult.getOrNull()
+        val inv = app.beanInventoryResult.getOrNull()
+        val passiveClaimed = prep?.isPassiveClaimed(historyId) == true
+        val stockDeducted = inv != null && prep?.hasDeductedShot(historyId, inv) == true
+        val canRevert = inv != null && prep?.canRevertShot(historyId, inv) == true
         return BrewCompletionDialog.BeanSummary(
             beanName = displayName,
             doseMg = doseMg,
             ratioText = ratioText,
             passiveClaimed = passiveClaimed,
+            stockDeducted = stockDeducted,
+            canRevert = canRevert,
         )
     }
     private fun show(result: BrewFeedbackResult, historyId: String?, voice: Int, autoplay: Boolean) {
         variant = voice
         val beanSummary = resolveBeanSummary(historyId, result)
-        val onUndoPassive: (() -> Boolean)? = if (historyId != null && beanSummary?.passiveClaimed == true) {
+        val onUndoPassive: (() -> Boolean)? = if (historyId != null && beanSummary?.canRevert == true) {
             {
                 runCatching {
                     val preparation = app.beanPreparationResult.getOrThrow()
                     val journal = app.journalResult.getOrThrow()
                     val inventory = app.beanInventoryResult.getOrThrow()
-                    preparation.undoPassiveAssociation(historyId, journal, inventory)
+                    val outcome = preparation.revertSettledShot(
+                        shotId = historyId,
+                        inventory = inventory,
+                        journal = journal,
+                        reason = activity.getString(R.string.dose_revert_ledger_reason),
+                    )
+                    outcome == BeanPreparation.RevertOutcome.REVERTED ||
+                        outcome == BeanPreparation.RevertOutcome.ALREADY_REVERTED
                 }.getOrDefault(false)
             }
         } else null

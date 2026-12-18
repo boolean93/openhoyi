@@ -39,8 +39,8 @@
     <string name="dose_curve_label">将使用曲线</string>
     <string name="dose_curve_change">更换</string>
     <string name="dose_curve_unselected">暂不指定曲线</string>
-    <string name="dose_confirm_and_brew">确认投粉并去萃取</string>
-    <string name="dose_confirm_one_step">确认投粉（扣减库存）</string>
+    <string name="dose_confirm_and_brew">选好此豆去萃取</string>
+    <string name="dose_confirm_one_step">保存待萃用豆</string>
     <string name="dose_insufficient_stock">剩余库存不足，请调小粉量或更换批次</string>
     <string name="dose_hidden_batches_show">已隐藏 %1$d 个用完/归档批次（点击展开）</string>
     <string name="dose_hidden_batches_hide">收起已用完/归档批次</string>
@@ -78,9 +78,19 @@
     <!-- Completion dialog bean summary, passive undo, and quick brew notes -->
     <string name="completion_card_taste_note">冲煮笔记</string>
     <string name="completion_card_bean_passive_tag">拨杆自动关联</string>
+    <string name="completion_card_bean_deducted_tag">已自动扣减 %1$s g</string>
+    <string name="completion_card_bean_deducted_passive_tag">拨杆自动关联 · 已扣减 %1$s g</string>
     <string name="completion_card_bean_undo">退回待萃</string>
+    <string name="completion_card_bean_revert">这不是萃取（退回豆子）</string>
     <string name="completion_card_bean_undone">已退回待萃，下杯可继续使用</string>
+    <string name="completion_card_bean_reverted">已退回豆子库存并清理本杯关联</string>
     <string name="completion_card_bean_undo_failed">退回失败，请在冲煮笔记修改</string>
+    <string name="history_revert_bean_title">这不是萃取？退回豆子库存</string>
+    <string name="history_revert_bean_message">将通过库存调整流水退回本杯已扣减的豆子，并清除本杯冲煮笔记中的豆/粉关联；不会重复退回。</string>
+    <string name="history_revert_bean_confirm">确认退回豆子</string>
+    <string name="history_revert_bean_done">已退回豆子库存</string>
+    <string name="history_revert_bean_already">该杯已退回过豆子，未重复入库</string>
+    <string name="history_revert_bean_failed">退回失败，请稍后重试</string>
 
     <!-- Extraction split-start one-tap refill & explicit out-of-stock / missing cues -->
     <string name="extraction_bean_quick_refill">同豆 %1$sg</string>

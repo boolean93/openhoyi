@@ -192,4 +192,16 @@ class BrewFeedbackTrackerTest {
         }
     }
 
+    @Test fun twelveToFourteenSecondBeanSettledShotProducesFeedbackInsteadOfSilentBlindSpot() {
+        for (seconds in listOf(12, 13, 14)) {
+            val tracker = BrewFeedbackTracker()
+            start(tracker, slot = 6, wait = 0)
+            observe(tracker, 5, 60, 1000, slot = 6, pressure = 85, flow = 18)
+            observe(tracker, seconds, 240, 2000, slot = 6, pressure = 85, flow = 18)
+            val result = tracker.finish("cup", observedEnd = true, allowShortBeanSettled = true)
+            assertNotNull("Expected completion feedback for ${seconds}s bean-settled shot", result)
+            assertEquals(seconds, result!!.machineSeconds)
+        }
+    }
+
 }

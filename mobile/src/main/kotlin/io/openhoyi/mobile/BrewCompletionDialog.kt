@@ -31,6 +31,8 @@ internal class BrewCompletionDialog(
         val doseMg: Long?,
         val ratioText: String? = null,
         val passiveClaimed: Boolean = false,
+        val stockDeducted: Boolean = false,
+        val canRevert: Boolean = passiveClaimed,
     )
 
     private val style = TaskProductVisualStyle(activity)
@@ -115,22 +117,34 @@ internal class BrewCompletionDialog(
                     fontFeatureSettings = "'tnum'"
                 }.also { style.add(beanCard, it, top = 3) }
             } else null
-            if (beanSummary.passiveClaimed && onUndoPassiveBean != null) {
-                val passiveTag = style.text(
-                    activity.getString(R.string.completion_card_bean_passive_tag),
+            val statusLabel = when {
+                beanSummary.stockDeducted && beanSummary.passiveClaimed && beanSummary.doseMg != null ->
+                    activity.getString(R.string.completion_card_bean_deducted_passive_tag, BeanQuantity.formatGrams(beanSummary.doseMg))
+                beanSummary.stockDeducted && beanSummary.doseMg != null ->
+                    activity.getString(R.string.completion_card_bean_deducted_tag, BeanQuantity.formatGrams(beanSummary.doseMg))
+                beanSummary.passiveClaimed ->
+                    activity.getString(R.string.completion_card_bean_passive_tag)
+                else -> null
+            }
+            if (beanSummary.canRevert && onUndoPassiveBean != null) {
+                val statusTag = style.text(
+                    statusLabel.orEmpty(),
                     TaskProductVisualStyle.auxiliary,
                     "completion-card/bean-passive-tag",
                     secondary = true,
                 )
                 val undoButton = style.text(
-                    activity.getString(R.string.completion_card_bean_undo),
+                    activity.getString(
+                        if (beanSummary.stockDeducted) R.string.completion_card_bean_revert
+                        else R.string.completion_card_bean_undo,
+                    ),
                     TaskProductVisualStyle.auxiliary,
                     "completion-card/bean-undo",
                 ).apply {
                     setTextColor(style.accent)
-                    minHeight = style.dp(40)
+                    minHeight = style.dp(48)
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
+                    setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
                     background = style.shape(style.surface, outline = true, radius = 999)
                     isClickable = true
                     isFocusable = true
@@ -144,15 +158,18 @@ internal class BrewCompletionDialog(
                     visibility = View.GONE
                     accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
                 }
-                val passiveRow = CompletionReadingsRow(activity, style.dp(8), passiveTag, undoButton, alignEnd = true)
+                val actionRow = CompletionReadingsRow(activity, style.dp(8), statusTag, undoButton, alignEnd = true)
                 undoButton.setOnClickListener {
                     undoButton.isEnabled = false
                     val undone = runCatching { onUndoPassiveBean.invoke() }.getOrDefault(false)
                     if (undone) {
-                        summaryText.text = activity.getString(R.string.completion_card_bean_undone)
+                        summaryText.text = activity.getString(
+                            if (beanSummary.stockDeducted) R.string.completion_card_bean_reverted
+                            else R.string.completion_card_bean_undone,
+                        )
                         summaryText.setTextColor(style.muted)
                         metricLine?.visibility = View.GONE
-                        passiveRow.visibility = View.GONE
+                        actionRow.visibility = View.GONE
                         feedbackLine.visibility = View.GONE
                     } else {
                         undoButton.isEnabled = true
@@ -160,8 +177,19 @@ internal class BrewCompletionDialog(
                         feedbackLine.visibility = View.VISIBLE
                     }
                 }
-                style.add(beanCard, passiveRow, top = 6)
+                style.add(beanCard, actionRow, top = 6)
                 style.add(beanCard, feedbackLine, top = 4)
+            } else if (statusLabel != null) {
+                style.add(
+                    beanCard,
+                    style.text(
+                        statusLabel,
+                        TaskProductVisualStyle.auxiliary,
+                        "completion-card/bean-passive-tag",
+                        secondary = true,
+                    ),
+                    top = 4,
+                )
             }
             style.add(this, beanCard, top = 10)
         }

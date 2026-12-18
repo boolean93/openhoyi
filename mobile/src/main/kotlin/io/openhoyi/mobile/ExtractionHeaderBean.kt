@@ -439,7 +439,7 @@ internal class ExtractionHeaderBeanBinder(
             cupDoseMg = cupDoseMg,
             preparedBeanName = if (showPrepared) preparedName else null,
             preparedDoseMg = if (showPrepared) nextPreparedDose?.amountMg else null,
-            preparedConfirmed = nextPreparedDose?.confirmed == true,
+            preparedConfirmed = nextPreparedDose?.isReadyForBrew == true,
         )
         if (display == null) {
             setTextIfChanged("")
@@ -500,9 +500,9 @@ internal class ExtractionHeaderBeanBinder(
             return
         }
 
-        // 1. Confirmed next-cup dose already prepared -> stay calmly visible on the split left edge until brewing begins.
+        // 1. Ready next-cup dose already prepared (deferred intent or legacy pre-deducted) -> stay calmly visible on the split left edge until brewing begins.
         if (nextPreparedDose != null) {
-            if (!nextPreparedDose.confirmed) {
+            if (!nextPreparedDose.isReadyForBrew) {
                 quickActionView.hide()
                 return
             }
@@ -601,8 +601,8 @@ internal class ExtractionHeaderBeanBinder(
             val inventory = app.beanInventoryResult.getOrThrow()
             synchronized(preparation) {
                 val activeDose = preparation.current()
-                check(activeDose == null || activeDose.shotId != null)
-                preparation.selectAndConfirm(
+                check(activeDose == null || activeDose.shotId != null || activeDose.deductOnBrew)
+                preparation.prepare(
                     eventId = eventId,
                     batchId = target.batchId,
                     beanId = target.beanId,

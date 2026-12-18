@@ -42,7 +42,7 @@ class BeanCurveHistoryLoopTest {
     }
 
     @Test
-    fun selectAndConfirmDeductsStockAtomicallyAndRejectsInsufficientBalanceWithoutDanglingState() {
+    fun selectAndConfirmValidatesBalanceWithoutUpfrontDeductionAndDeductsOnlyOnEndedExtraction() {
         val inventory = BeanInventory(MemInventoryStorage())
         val bean = Bean("bean-1", "Geisha")
         inventory.addBatch("add-1", BeanBatch("batch-1", bean, 20_000L, null, null, null))
@@ -56,9 +56,45 @@ class BeanCurveHistoryLoopTest {
         assertNull(prep.current())
         assertEquals(20_000L, inventory.batches().single().balanceMg)
 
-        val confirmed = prep.selectAndConfirm("ev-ok", "batch-1", "bean-1", "Geisha", 18_000L, inventory)
-        assertTrue(confirmed.confirmed)
-        assertEquals(18_000L, confirmed.amountMg)
+        val prepared = prep.selectAndConfirm("ev-ok", "batch-1", "bean-1", "Geisha", 18_000L, inventory)
+        assertTrue(prepared.deductOnBrew)
+        assertTrue(prepared.isReadyForBrew)
+        assertFalse(prepared.confirmed)
+        assertFalse(prepared.stockDeducted)
+        assertEquals(18_000L, prepared.amountMg)
+        // Preparing does not deduct inventory upfront.
+        assertEquals(20_000L, inventory.batches().single().balanceMg)
+
+        // Stock is deducted only once a real extraction reaches ENDED.
+        val journal = BrewJournal(MemJournalStorage())
+        prep.claim("shot-loop-1")
+        journal.observe(
+            BrewJournal.Observation(
+                id = "shot-loop-1",
+                curveId = "factory-v3-001",
+                startedAtMs = 1_700_000_000_000L,
+                endedAtMs = 1_700_000_028_000L,
+                elapsedMs = 28_000L,
+                status = "ENDED",
+                reason = null,
+                weightHundredthsGram = 3600,
+                observedMachineElapsedSeconds = 28,
+                timingEvidenceVersion = 1,
+                machineTimingInterrupted = false,
+            ),
+        )
+        val report = prep.settlePending(journal, inventory) {
+            BeanPreparation.ShotEvidence(
+                status = ShotHistory.Status.ENDED,
+                curveId = "factory-v3-001",
+                slot = 7,
+                observedRunning = true,
+                observedMachineElapsedSeconds = 28,
+                endedAtMs = 1_700_000_028_000L,
+                points = (0..28).map { sec -> ShotPoint(sec * 1000L, 90, 20, sec * 25, 9300, null, brewing = true) },
+            )
+        }
+        assertEquals(BeanPreparation.SettlementOutcome.SETTLED_DEDUCTED, report.outcome)
         assertEquals(2_000L, inventory.batches().single().balanceMg)
     }
 

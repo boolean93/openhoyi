@@ -67,6 +67,7 @@ class ShotSeries {
     private var lastBrewingElapsedMs: Long? = null
     val observedSampleCoverageMs: Long? get() = sampleCoverage(firstBrewingElapsedMs, lastBrewingElapsedMs)
     private var id: String? = null
+    internal val activeShotId: String? get() = id
     private var startedAtMs = 0L
     private var minimumGapMs = 0L
     private var lastCheckpointAtMs: Long? = null
