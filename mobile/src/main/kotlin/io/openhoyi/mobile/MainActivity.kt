@@ -116,6 +116,10 @@ class MainActivity : ThemedActivity() {
         if (prefs === shortcutPreferenceFiles[0] && (key == null || key in livePresetKeys)) livePresetRevision++
         revokeShortcutStart()
     }
+    internal fun refreshShellStatusNow() {
+        if (::shellStatus.isInitialized) shellStatus.present(service)
+    }
+
     internal fun revokeShortcutStart() { shortcutStart?.revoke(); shortcutStart = null }
     private val subscribers = mutableSetOf<(MobileService?) -> Unit>()
     private val transientDialogs = mutableListOf<AlertDialog>()
@@ -126,6 +130,7 @@ class MainActivity : ThemedActivity() {
             if (!bound) return // Ignore a delivery after the visible binding lease was released.
             service = (binder as MobileService.LocalBinder).service
             service?.ensureKnownDevices()
+            MockScaleBatteryQa.applyPending(service)
             if(BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)drainManualBleAction()
             else {
                 if(reconnectCoffeeAfterBind && service?.running==true){reconnectCoffeeAfterBind=false;reconnectCoffee()}
@@ -679,6 +684,7 @@ class MainActivity : ThemedActivity() {
             (supportFragmentManager.findFragmentByTag("extraction") as? ExtractionFragment)?.applyReferenceShot(coldRefShotId)
         }
         if (savedInstanceState == null) {
+            MockScaleBatteryQa.captureLaunchIntent(intent, service)
             routeAiCurveLibrary(intent)
             routeHistorySource(intent)
             intent.getStringExtra("settingsSection")?.let(::openSettingsSection)
@@ -1196,6 +1202,8 @@ class MainActivity : ThemedActivity() {
         pendingAiCurveReference = null
         aiCurveReturnToChat = false
         setIntent(intent)
+        MockScaleBatteryQa.captureLaunchIntent(intent, service)
+        refreshShellStatusNow()
         if (extractionVisible && extractionNavigationLocked) return
         if (intent.getBooleanExtra(EXTRA_OPEN_EXTRACTION, false)) {
             val openCurveId = intent.getStringExtra(EXTRA_OPEN_CURVE_ID)?.takeIf { it.isNotBlank() }

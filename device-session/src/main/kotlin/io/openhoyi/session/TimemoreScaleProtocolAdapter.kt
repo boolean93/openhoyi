@@ -41,7 +41,7 @@ abstract class TimemoreDocumentedScaleProtocolAdapter(final override val id:Stri
                             onEvent(ScaleProtocolEvent.ReadingInvalidated)
                         }
                     }
-                    is TimemoreBattery -> battery=message.percent
+                    is TimemoreBattery -> battery=message.percent.takeIf { it in 0..100 }
                     is TimemoreWeight -> result=when {
                         !gramsConfirmed->DecodeResult.Unknown(message.raw)
                         message.overloaded->{
@@ -71,8 +71,9 @@ abstract class TimemoreDocumentedScaleProtocolAdapter(final override val id:Stri
                 is DecodeResult.Invalid -> {
                     // A malformed/unknown unit must revoke trust too; corrupt weight is never fresh.
                     val raw=decoded.raw.toByteArray()
-                    if(decoded.reason=="Ambiguous scale notification boundary" ||
-                        (raw.size>=4 && raw[3].toInt() and 255==0x06))gramsConfirmed=false
+                    val ambiguous=decoded.reason=="Ambiguous scale notification boundary"
+                    if(ambiguous || (raw.size>=4 && raw[3].toInt() and 255==0x06))gramsConfirmed=false
+                    if(ambiguous || (raw.size>=4 && raw[3].toInt() and 255==0x05))battery=null
                     onEvent(ScaleProtocolEvent.ReadingInvalidated)
                     result=decoded
                 }

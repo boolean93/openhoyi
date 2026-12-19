@@ -4,14 +4,23 @@ import io.openhoyi.protocol.ByteFrame
 import io.openhoyi.protocol.ScaleEvidence
 import io.openhoyi.protocol.ScaleObservation
 import io.openhoyi.protocol.ScaleObservationDecoder
+import io.openhoyi.session.AcaiaLegacyScaleProtocolAdapter
+import io.openhoyi.session.AcaiaPearlScaleProtocolAdapter
 import io.openhoyi.session.BookooScaleProtocolAdapter
 import io.openhoyi.session.BookooUltraLegacyScaleProtocolAdapter
 import io.openhoyi.session.DeviceState
+import io.openhoyi.session.DiFluidScaleProtocolAdapter
+import io.openhoyi.session.DiFluidTiScaleProtocolAdapter
+import io.openhoyi.session.FelicitaReadOnlyScaleProtocolAdapter
+import io.openhoyi.session.FelicitaScaleProtocolAdapter
+import io.openhoyi.session.TimemoreBasicLinkScaleProtocolAdapter
 import io.openhoyi.session.TimemoreDotScaleProtocolAdapter
 import io.openhoyi.session.TimemoreEspScaleProtocolAdapter
-import io.openhoyi.session.FelicitaScaleProtocolAdapter
+import io.openhoyi.session.TimemoreLegacyReadOnlyScaleProtocolAdapter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsBookooBatteryTest {
@@ -30,16 +39,62 @@ class SettingsBookooBatteryTest {
         assertNull(LiveTelemetry.scaleBattery(mini, null, ready, 1001)) // New connection awaits data.
         assertEquals(62, LiveTelemetry.scaleBattery(TimemoreDotScaleProtocolAdapter.id,
             sample.copy(evidence = ScaleEvidence.DOCUMENTED_TRANSPORT), ready, 1001))
+        assertEquals(62, LiveTelemetry.scaleBattery(TimemoreBasicLinkScaleProtocolAdapter.id,
+            sample.copy(evidence = ScaleEvidence.DOCUMENTED_TRANSPORT), ready, 1001))
         assertEquals(62, LiveTelemetry.scaleBattery(TimemoreEspScaleProtocolAdapter.id,
             sample.copy(evidence = ScaleEvidence.DOCUMENTED_TRANSPORT), ready, 1001))
         assertNull(LiveTelemetry.scaleBattery(ultra, sample, ready, 1001)) // Replaced with different profile.
         for (state in DeviceState.entries.filter { it != ready })
             assertNull(LiveTelemetry.scaleBattery(mini, sample, state, 1001))
         for (time in listOf(999L, 2501L)) assertNull(LiveTelemetry.scaleBattery(mini, sample, ready, time))
-        for (id in listOf(null, "unrecognized", FelicitaScaleProtocolAdapter.id)) assertNull(LiveTelemetry.scaleBattery(id, sample, ready, 1001))
-        for (percent in listOf(null, 101, 255))
+        for (id in listOf(
+            null,
+            "unrecognized",
+            FelicitaScaleProtocolAdapter.id,
+            FelicitaReadOnlyScaleProtocolAdapter.id,
+            AcaiaLegacyScaleProtocolAdapter.id,
+            AcaiaPearlScaleProtocolAdapter.id,
+            DiFluidScaleProtocolAdapter.id,
+            DiFluidTiScaleProtocolAdapter.id,
+            TimemoreLegacyReadOnlyScaleProtocolAdapter.id,
+        )) {
+            assertNull(id, LiveTelemetry.scaleBattery(id, sample.copy(evidence = ScaleEvidence.DOCUMENTED_TRANSPORT), ready, 1001))
+            assertNull(id, LiveTelemetry.scaleBattery(id, sample.copy(evidence = ScaleEvidence.LIVE_READ_ONLY), ready, 1001))
+        }
+        for (percent in listOf(null, Int.MIN_VALUE, -1, 101, 255, Int.MAX_VALUE))
             assertNull(LiveTelemetry.scaleBattery(mini, sample.copy(batteryPercent = percent), ready, 1001))
         assertNull(LiveTelemetry.scaleBattery(mini,
             sample.copy(capabilities = sample.capabilities.copy(battery = false)), ready, 1001))
+    }
+
+    @Test fun mockRuntimeBatteryDefaultsNullSanitizesBoundsAndClearsOnDisconnect() {
+        val runtime = MockDeviceRuntime { "" }
+        val initial = runtime.sample(1000L)
+        assertNull(initial.scaleObservation?.batteryPercent)
+        assertFalse(initial.scaleCapabilities!!.battery)
+        assertNull(LiveTelemetry.observedBattery(initial.scaleObservation, initial.scaleState, 1000L, ScaleEvidence.OFFLINE_CANDIDATE))
+
+        for (pct in listOf(0, 1, 15, 20, 21, 82, 100)) {
+            runtime.scaleBatteryPercent = pct
+            val snap = runtime.sample(1200L)
+            assertTrue(snap.scaleCapabilities!!.battery)
+            assertEquals(pct, snap.scaleObservation?.batteryPercent)
+            assertEquals(pct, LiveTelemetry.observedBattery(snap.scaleObservation, snap.scaleState, 1200L, ScaleEvidence.OFFLINE_CANDIDATE))
+        }
+
+        for (invalid in listOf(-1, 101, 255, null)) {
+            runtime.scaleBatteryPercent = invalid
+            val snap = runtime.sample(1300L)
+            assertFalse(snap.scaleCapabilities!!.battery)
+            assertNull(snap.scaleObservation?.batteryPercent)
+            assertNull(LiveTelemetry.observedBattery(snap.scaleObservation, snap.scaleState, 1300L, ScaleEvidence.OFFLINE_CANDIDATE))
+        }
+
+        runtime.scaleBatteryPercent = 82
+        runtime.scaleConnected = false
+        val disconnected = runtime.sample(1400L)
+        assertEquals(DeviceState.DISCONNECTED, disconnected.scaleState)
+        assertNull(disconnected.scaleObservation)
+        assertNull(LiveTelemetry.observedBattery(disconnected.scaleObservation, disconnected.scaleState, 1400L, ScaleEvidence.OFFLINE_CANDIDATE))
     }
 }

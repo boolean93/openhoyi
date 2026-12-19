@@ -1,4 +1,7 @@
 <resources>
     <string name="settings_scale_battery_percent">%1$d%%</string>
     <string name="settings_scale_battery_status">%1$s, battery %2$s</string>
+    <string name="task_shell_scale_battery_low">Low</string>
+    <string name="task_shell_scale_connected_battery_desc">Connected, battery %1$d%%</string>
+    <string name="task_shell_scale_low_battery_desc">Low battery, %1$d%%</string>
 </resources>

@@ -1,4 +1,7 @@
 <resources>
     <string name="settings_scale_battery_percent">%1$d%%</string>
     <string name="settings_scale_battery_status">%1$s，电量 %2$s</string>
+    <string name="task_shell_scale_battery_low">电量低</string>
+    <string name="task_shell_scale_connected_battery_desc">已连接，电量 %1$d%%</string>
+    <string name="task_shell_scale_low_battery_desc">电量低，%1$d%%</string>
 </resources>
