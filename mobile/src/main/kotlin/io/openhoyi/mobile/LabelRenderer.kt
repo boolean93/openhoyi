@@ -20,7 +20,6 @@ import io.openhoyi.printer.DitherEngine
 import io.openhoyi.printer.LabelPaperSpec
 import io.openhoyi.printer.MonoBitmap
 import kotlin.math.floor
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal enum class LabelTemplateId(val key: String) {
@@ -141,14 +140,11 @@ internal object LabelCanvasSupport {
         payload: String,
         targetBox: RectF,
     ): RectF? {
-        val qr = runCatching { CurveQrMatrix.encode(payload) }.getOrNull() ?: return null
-        val quietModules = 2
-        val totalModules = qr.size + quietModules * 2
-        val availSide = min(targetBox.width(), targetBox.height())
-        val modulePx = floor(availSide / totalModules.toFloat()).toInt()
-        if (modulePx < 2) return null
-
-        val qrTotalPx = totalModules * modulePx
+        val plan = LabelCapabilities.planCrispQr(payload, targetBox.width(), targetBox.height()) ?: return null
+        val qr = plan.qr
+        val quietModules = plan.quietModules
+        val modulePx = plan.modulePx
+        val qrTotalPx = plan.totalPx
         val originX = floor(targetBox.left + (targetBox.width() - qrTotalPx) / 2f).toInt()
         val originY = floor(targetBox.top + (targetBox.height() - qrTotalPx) / 2f).toInt()
         val outerRect = RectF(

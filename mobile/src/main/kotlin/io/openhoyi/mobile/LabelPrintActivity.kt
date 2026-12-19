@@ -324,15 +324,8 @@ class LabelPrintActivity : ThemedActivity() {
         }, "label-print-shot-loader").start()
     }
 
-    private fun encodeCurveItemShareUrl(item: CurveLibraryItem): String? {
-        item.sequenceDocument?.let { seq ->
-            return runCatching { CurveShareCodec.encodeShareUrl(seq) }.getOrNull()
-        }
-        item.customDocument?.let { doc ->
-            return runCatching { CurveShareCodec.encodeShareUrl(doc) }.getOrNull()
-        }
-        return null
-    }
+    private fun encodeCurveItemShareUrl(item: CurveLibraryItem): String? =
+        CurveShareCodec.encodeShareUrl(item)
 
     private fun buildWorkspace(body: LinearLayout) {
         val workspace = TaskWorkspaceLayout(

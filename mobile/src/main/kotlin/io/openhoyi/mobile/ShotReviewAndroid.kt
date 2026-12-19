@@ -25,7 +25,7 @@ internal class AppShotReview(private val context: Context) {
     private val transports = ConcurrentHashMap<AiSafeTransport, ShotReviewConfig>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val ledger by lazy {
-        val file = java.io.File(context.filesDir, "ai_automatic_shot_review_attempts_v1.json")
+        val file = java.io.File(context.filesDir, ATTEMPTS_FILE)
         val document = AtomicDocumentStorage(file.toPath())
         BoundedShotReviewLedger(readBytes = {
             require(!file.exists() || file.length() <= BoundedShotReviewLedger.MAX_BYTES)
@@ -137,6 +137,9 @@ internal class AppShotReview(private val context: Context) {
         label.visibility = if (result == null) View.GONE else View.VISIBLE
     }
 
+    companion object {
+        const val ATTEMPTS_FILE = "ai_automatic_shot_review_attempts_v1.json"
+    }
 }
 
 /** A separate durable gate: an inaccessible/missing alias is denial, never implicit consent. */

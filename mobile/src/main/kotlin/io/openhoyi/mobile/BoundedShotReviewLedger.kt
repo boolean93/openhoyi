@@ -72,7 +72,7 @@ internal class BoundedShotReviewLedger(
     }
 
     companion object {
-        // Full cap even for escape-heavy text. App-private file, never a backup/export input.
+        // Full cap even for escape-heavy text. Non-sensitive review cache (no credentials or encrypted sessions).
         const val MAX_BYTES = 2 * 1024 * 1024
     }
 }

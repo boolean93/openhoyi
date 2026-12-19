@@ -77,6 +77,7 @@ internal object AppBackupSpec {
         "brew_journal_v1.json",
         "legacy_history.json",
         "legacy_curves.json",
+        AppShotReview.ATTEMPTS_FILE,
     )
 
     val CORE_PREFERENCES: List<String> = listOf(
@@ -94,6 +95,7 @@ internal object AppBackupSpec {
         "page_background",
         ShortcutStartPolicy.PREFERENCES,
         "extraction_dock",
+        // Also stores LiveStageRecipePreference.KEY ("stage_recipe_overlay").
         FixedChartAxes.PREFERENCES,
         "chart_series",
         "brew_feedback",
@@ -101,6 +103,8 @@ internal object AppBackupSpec {
         "shot_print_preferences",
         "shot_share_workbench",
         "curve_share_workbench",
+        LabelPrinterPreferences.PREFS_NAME,
+        AiReasoningPreference.FILE,
     )
 
     val ALL_PREFERENCES: List<String> = CORE_PREFERENCES + APP_PREFERENCES

@@ -11,8 +11,8 @@ internal enum class AiReasoningEffort(val apiValue: String, val label: Int) {
 }
 
 internal object AiReasoningPreference {
-    private const val FILE = "ai_reasoning"
-    private const val KEY = "effort"
+    const val FILE = "ai_reasoning"
+    const val KEY = "effort"
     fun read(context: android.content.Context) = AiReasoningEffort.fromStored(
         context.getSharedPreferences(FILE, android.content.Context.MODE_PRIVATE).getString(KEY, null))
     fun save(context: android.content.Context, effort: AiReasoningEffort): Boolean {
