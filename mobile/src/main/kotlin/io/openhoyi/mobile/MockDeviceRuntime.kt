@@ -24,6 +24,13 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
     var coffeeFailure: CoffeeSessionFailure? = null
     var hasPairedCoffeeOnce: Boolean = false
     var scaleConnected = true
+    /** Optional Mock-only battery percentage (0..100); defaults to null so startup and existing Mock tests stay unchanged. */
+    var scaleBatteryPercent: Int? = null
+        set(value) {
+            field = value?.takeIf { it in 0..100 }
+        }
+    private fun mockScaleCapabilities(): ScaleCapabilities =
+        ScaleCapabilities(weight = true, deviceFlow = true, battery = scaleBatteryPercent != null)
     private val emptyFrame = ByteFrame(byteArrayOf())
     private var schedule = WeeklySleepSchedule(List(7) { index ->
         WeeklySleepDay(index in 1..5, SleepDay(23, 0, 7, 0))
@@ -289,10 +296,11 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
             sequenceDrippedHundredths = (sequenceDrippedHundredths + dripDelta).coerceAtMost(equilibriumYieldHundredths)
             idleWeightHundredths = sequenceDrippedHundredths
             val instantFlowHundredths = if (dtMs > 0L) (dripDelta * 1000L / dtMs).toInt() else 0
+            val scaleCaps = if (scaleConnected) mockScaleCapabilities() else null
             return MobileSnapshot(
                 coffeeState = DeviceState.READY,
                 scaleState = if (scaleConnected) DeviceState.READY else DeviceState.DISCONNECTED,
-                scaleCapabilities = if (scaleConnected) ScaleCapabilities(weight = true, deviceFlow = true) else null,
+                scaleCapabilities = scaleCaps,
                 coffee = coffee, coffeeAt = now, alarmBits = 0, alarmAt = now,
                 settings = settings, settingsAt = now, sleepFirstAt = now, sleepSecondAt = now,
                 sleepFirst = SleepPart(0, schedule.days.foldIndexed(0) { index, bits, day ->
@@ -300,8 +308,9 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
                 }, schedule.days.take(4).map(WeeklySleepDay::time), emptyFrame),
                 sleepSecond = SleepPart(4, null, schedule.days.drop(4).map(WeeklySleepDay::time), emptyFrame),
                 scaleObservation = if (scaleConnected) ScaleObservation(
-                    sequenceDrippedHundredths, now, ScaleCapabilities(weight = true, deviceFlow = true),
-                    ScaleEvidence.OFFLINE_CANDIDATE, instantFlowHundredths, raw = emptyFrame) else null,
+                    sequenceDrippedHundredths, now, requireNotNull(scaleCaps),
+                    ScaleEvidence.OFFLINE_CANDIDATE, instantFlowHundredths,
+                    batteryPercent = scaleBatteryPercent, raw = emptyFrame) else null,
                 message = SnapshotMessage.resource(ResourceMessage(R.string.mock_runtime_sample_notice)) { id, _ -> text(id) },
             )
         }
@@ -329,9 +338,10 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
             alarmBits = 0, cupCount = settings.cupCount, extraSensorRaw = 0, raw = emptyFrame,
         )
         val coffeeReady = coffeeState == DeviceState.READY
+        val scaleCaps = if (scaleConnected) mockScaleCapabilities() else null
         return MobileSnapshot(
             coffeeState = coffeeState, scaleState = if (scaleConnected) DeviceState.READY else DeviceState.DISCONNECTED,
-            scaleCapabilities = if (scaleConnected) ScaleCapabilities(weight = true, deviceFlow = true) else null,
+            scaleCapabilities = scaleCaps,
             coffee = if (coffeeReady) coffee else null, coffeeAt = if (coffeeReady) now else null,
             alarmBits = if (coffeeReady) 0 else null, alarmAt = if (coffeeReady) now else null,
             settings = if (coffeeReady) settings else null, settingsAt = if (coffeeReady) now else null,
@@ -342,8 +352,9 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
             sleepSecond = if (coffeeReady) SleepPart(4, null, schedule.days.drop(4).map(WeeklySleepDay::time), emptyFrame) else null,
             scaleObservation = if (scaleConnected) ScaleObservation(
                 if (extracting) (elapsedMs * 70 / 1000).toInt() else idleWeightHundredths,
-                now, ScaleCapabilities(weight = true, deviceFlow = true),
-                ScaleEvidence.OFFLINE_CANDIDATE, if (extracting) 70 else 0, raw = emptyFrame) else null,
+                now, requireNotNull(scaleCaps),
+                ScaleEvidence.OFFLINE_CANDIDATE, if (extracting) 70 else 0,
+                batteryPercent = scaleBatteryPercent, raw = emptyFrame) else null,
             message = SnapshotMessage.resource(ResourceMessage(R.string.mock_runtime_sample_notice)) { id, _ -> text(id) },
             coffeeFailure = coffeeFailure,
         )
@@ -456,10 +467,11 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
             raw = emptyFrame,
         )
         val coffeeReady = coffeeState == DeviceState.READY
+        val scaleCaps = if (scaleConnected) mockScaleCapabilities() else null
         return MobileSnapshot(
             coffeeState = coffeeState,
             scaleState = if (scaleConnected) DeviceState.READY else DeviceState.DISCONNECTED,
-            scaleCapabilities = if (scaleConnected) ScaleCapabilities(weight = true, deviceFlow = true) else null,
+            scaleCapabilities = scaleCaps,
             coffee = if (coffeeReady) coffee else null,
             coffeeAt = if (coffeeReady) now else null,
             alarmBits = if (coffeeReady) 0 else null,
@@ -474,8 +486,9 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
             sleepSecond = if (coffeeReady) SleepPart(4, null, schedule.days.drop(4).map(WeeklySleepDay::time), emptyFrame) else null,
             scaleObservation = if (scaleConnected) ScaleObservation(
                 if (extracting) singleWeightHundredths.toInt() else idleWeightHundredths,
-                now, ScaleCapabilities(weight = true, deviceFlow = true),
-                ScaleEvidence.OFFLINE_CANDIDATE, instantScaleFlowHg, raw = emptyFrame,
+                now, requireNotNull(scaleCaps),
+                ScaleEvidence.OFFLINE_CANDIDATE, instantScaleFlowHg,
+                batteryPercent = scaleBatteryPercent, raw = emptyFrame,
             ) else null,
             message = SnapshotMessage.resource(ResourceMessage(R.string.mock_runtime_sample_notice)) { id, _ -> text(id) },
             coffeeFailure = coffeeFailure,

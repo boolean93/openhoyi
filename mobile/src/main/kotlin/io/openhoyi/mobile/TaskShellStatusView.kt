@@ -58,14 +58,13 @@ internal class TaskShellStatusView(
         }
     }
     private val divider = View(host).apply { tag = "task-shell-divider"; setBackgroundColor(style.border) }
+    private var wallpaperPhotoActive = false
+    private fun secondaryStatusColor(): Int =
+        if (wallpaperPhotoActive && !HoyiUi.dark(host)) 0xff455451.toInt() else chrome.muted
     private fun statusText(id: String, ink: Boolean = false) = TextView(host).apply {
         tag = id
         style.apply(this, TaskProductVisualStyle.Type(14, if (ink) 500 else 400, 20), !ink)
-        setTextColor(if (ink) chrome.ink else chrome.muted)
-        if (!ink) observeActiveWallpaper((host.application as MobileApplication).pageBackgrounds) { photo ->
-            // Only secondary status text needs a stronger ink over the darkest allowed light photo.
-            setTextColor(if (photo && !HoyiUi.dark(host)) 0xff455451.toInt() else chrome.muted)
-        }
+        setTextColor(if (ink) chrome.ink else secondaryStatusColor())
         gravity = Gravity.CENTER; setSingleLine(false); maxLines = Int.MAX_VALUE; ellipsize = null
     }
     private fun group(id: String) = LinearLayout(host).apply {
@@ -124,12 +123,32 @@ internal class TaskShellStatusView(
     private var sleepIcon = ""
     private var reconnectIcon = ""
     private var disconnectIcon = ""
+    private data class ScaleStatusRender(
+        val label: String,
+        val batteryState: TaskShellScaleBattery.State,
+    )
+    private data class ScaleStatusRenderKey(
+        val label: String,
+        val batteryState: TaskShellScaleBattery.State,
+        val compactIcon: Boolean,
+        val textColor: Int,
+        val iconColor: Int,
+    )
+    private var lastScaleStatusRender: ScaleStatusRender? = null
+    private var renderedScaleStatusKey: ScaleStatusRenderKey? = null
 
     init {
         tag = "task-shell-status"
         setBackgroundColor(chrome.surface)
         // Same crop and surface strength as the navigation rail and bottom navigation.
         host.installPageBackdrop(this, chrome.surface, navigation = true)
+        observeActiveWallpaper((host.application as MobileApplication).pageBackgrounds) { photo ->
+            wallpaperPhotoActive = photo
+            val secondary = secondaryStatusColor()
+            coffeeStatus.setTextColor(secondary)
+            coffeeHint.setTextColor(secondary)
+            lastScaleStatusRender?.let(::applyScaleStatus) ?: scaleStatus.setTextColor(secondary)
+        }
         coffeeGroup.addView(coffeeFacts, LayoutParams(-1, -2))
         coffeeFacts.addView(coffeeHint,LayoutParams(-1,-2))
         coffeeGroup.addView(coffeeRetry,actionParams())
@@ -143,6 +162,123 @@ internal class TaskShellStatusView(
 
     private fun actionParams() = LayoutParams(-1, -2).apply {
         marginStart = style.dp(4); marginEnd = style.dp(4); topMargin = style.dp(4)
+    }
+
+    /** Crisp horizontal rounded micro-battery replacing the connected green dot with +0dp extra height. */
+    private inner class ScaleBatterySpan(
+        private val view: TextView,
+        percent: Int,
+        compact: Boolean,
+        color: Int,
+    ) : ReplacementSpan() {
+        private val density = host.resources.displayMetrics.density
+        private val geometry = TaskShellScaleBattery.geometry(percent, compact)
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = geometry.strokeWidthDp * density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.FILL
+        }
+        private val capPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = geometry.capStrokeWidthDp * density
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val rect = android.graphics.RectF()
+
+        override fun getSize(
+            paint: Paint,
+            text: CharSequence,
+            start: Int,
+            end: Int,
+            fm: Paint.FontMetricsInt?,
+        ): Int = kotlin.math.ceil((geometry.totalWidthDp + geometry.gapAfterDp) * density).toInt()
+
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint,
+        ) {
+            val metrics = paint.fontMetricsInt
+            val centerY = y + (metrics.ascent + metrics.descent) / 2f
+            val totalH = geometry.totalHeightDp * density
+            val originX = x + if (view.layoutDirection == View.LAYOUT_DIRECTION_RTL) geometry.gapAfterDp * density else 0f
+            val originY = centerY - totalH / 2f
+
+            val halfStroke = strokePaint.strokeWidth / 2f
+            val bodyW = geometry.bodyWidthDp * density
+            val bodyR = geometry.bodyCornerRadiusDp * density
+            rect.set(
+                originX + halfStroke,
+                originY + halfStroke,
+                originX + bodyW - halfStroke,
+                originY + totalH - halfStroke,
+            )
+            canvas.drawRoundRect(rect, bodyR, bodyR, strokePaint)
+
+            if (geometry.fillWidthDp > 0f) {
+                val fillLeft = originX + geometry.innerLeftDp * density
+                val fillTop = originY + geometry.innerTopDp * density
+                val fillW = geometry.fillWidthDp * density
+                val fillBottom = originY + geometry.innerBottomDp * density
+                val fillH = (fillBottom - fillTop).coerceAtLeast(0f)
+                if (fillW > 0f && fillH > 0f) {
+                    val fillR = minOf(geometry.innerCornerRadiusDp * density, fillW / 2f, fillH / 2f)
+                    rect.set(fillLeft, fillTop, fillLeft + fillW, fillBottom)
+                    canvas.drawRoundRect(rect, fillR, fillR, fillPaint)
+                }
+            }
+
+            val capX = originX + geometry.capCenterXDp * density
+            canvas.drawLine(
+                capX,
+                originY + geometry.capTopDp * density,
+                capX,
+                originY + geometry.capBottomDp * density,
+                capPaint,
+            )
+        }
+    }
+
+    private fun applyScaleStatus(render: ScaleStatusRender) {
+        lastScaleStatusRender = render
+        val compactIcon = mode != TaskNavigationMode.RAIL || host.isStudioCompactLandscape()
+        val batteryState = render.batteryState
+        val iconColor = when (batteryState.indicator) {
+            TaskShellScaleBattery.Indicator.DOT_MUTED -> style.muted
+            TaskShellScaleBattery.Indicator.DOT_CONNECTED,
+            TaskShellScaleBattery.Indicator.BATTERY_NORMAL -> host.getColor(R.color.mobile_success)
+            TaskShellScaleBattery.Indicator.BATTERY_LOW -> host.getColor(R.color.mobile_danger)
+        }
+        val textColor = if (batteryState.lowBattery) host.getColor(R.color.mobile_danger) else secondaryStatusColor()
+        val key = ScaleStatusRenderKey(render.label, batteryState, compactIcon, textColor, iconColor)
+        if (renderedScaleStatusKey == key) return
+        renderedScaleStatusKey = key
+        val targetTypeface = TaskTypography.face(host, if (batteryState.lowBattery) 500 else 400)
+        if (scaleStatus.typeface != targetTypeface) scaleStatus.typeface = targetTypeface
+        if (scaleStatus.currentTextColor != textColor) scaleStatus.setTextColor(textColor)
+        scaleStatus.text = if (batteryState.showsBattery) {
+            val pct = requireNotNull(batteryState.batteryPercent)
+            SpannableString("\uFFFC${render.label}").apply {
+                setSpan(ScaleBatterySpan(scaleStatus, pct, compactIcon, iconColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        } else {
+            SpannableString("● ${render.label}").apply {
+                setSpan(ForegroundColorSpan(iconColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
     }
 
     /** Inline icon follows the same centered line layout as its label, including RTL/wrapping. */
@@ -262,6 +398,7 @@ internal class TaskShellStatusView(
     fun renderMode(next: TaskNavigationMode) {
         if (mode == next) return
         mode = next; typography(next == TaskNavigationMode.RAIL); removeAllViews()
+        lastScaleStatusRender?.let(::applyScaleStatus)
         arrangeGroup(coffeeGroup, coffeeFacts, sleep, coffeeRetry)
         arrangeGroup(scaleGroup, scaleFacts, reconnect, disconnect)
         orientation = if (next == TaskNavigationMode.RAIL) VERTICAL else HORIZONTAL
@@ -410,16 +547,29 @@ internal class TaskShellStatusView(
         val nonGramNotice = snapshot.scaleNonGramUnit != null && state in setOf(DeviceState.SYNCHRONIZING, DeviceState.FAILED)
         val scaleLabel = host.getString(if (!nonGramNotice && state != DeviceState.READY && owner?.automaticScaleWaiting == true)
             R.string.device_state_connecting else TaskShellDeviceStatus.scale(state, suppressed, snapshot.scaleNonGramUnit))
-        val scaleLine = "● $scaleLabel"
-        if (scaleStatus.text.toString() != scaleLine) {
-            val colored = SpannableString(scaleLine)
-            colored.setSpan(ForegroundColorSpan(if (state == DeviceState.READY)
-                host.getColor(R.color.mobile_success) else style.muted), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            scaleStatus.text = colored
+        val scaleBattery = if (state == DeviceState.READY)
+            owner?.scaleBatteryAt(MobileMonotonicClock.elapsedRealtime()) else null
+        val batteryState = TaskShellScaleBattery.resolve(state, scaleBattery, chrome.studio)
+        val visibleScaleLabel = if (batteryState.lowBattery)
+            host.getString(R.string.task_shell_scale_battery_low) else scaleLabel
+        applyScaleStatus(ScaleStatusRender(visibleScaleLabel, batteryState))
+        val scaleStatusDescription = when (batteryState.indicator) {
+            TaskShellScaleBattery.Indicator.BATTERY_NORMAL ->
+                host.getString(R.string.task_shell_scale_connected_battery_desc, requireNotNull(batteryState.batteryPercent))
+            TaskShellScaleBattery.Indicator.BATTERY_LOW ->
+                host.getString(R.string.task_shell_scale_low_battery_desc, requireNotNull(batteryState.batteryPercent))
+            TaskShellScaleBattery.Indicator.DOT_CONNECTED,
+            TaskShellScaleBattery.Indicator.DOT_MUTED -> scaleLabel
         }
         coffeeFacts.contentDescription = "${coffeeName.text} · $status" +
             (fullHint?.let {" · "+host.getString(it)} ?: "") + " · ${host.getString(R.string.home_device_connection)}"
-        scaleFacts.contentDescription = "${scaleName.text} · $scaleLabel · ${host.getString(R.string.home_device_connection)}"
+        val nextScaleFactsDesc = "${scaleName.text} · $scaleStatusDescription · ${host.getString(R.string.home_device_connection)}"
+        if (scaleFacts.contentDescription?.toString() != nextScaleFactsDesc) {
+            scaleFacts.contentDescription = nextScaleFactsDesc
+        }
+        if (scaleStatus.contentDescription?.toString() != scaleStatusDescription) {
+            scaleStatus.contentDescription = scaleStatusDescription
+        }
         val connected = state == DeviceState.READY
         reconnect.visibility = if (connected) View.GONE else View.VISIBLE
         disconnect.visibility = if (connected) View.VISIBLE else View.GONE
@@ -437,10 +587,10 @@ internal class TaskShellStatusView(
             else -> "retry"
         })
         reconnect.isEnabled = TaskShellDeviceStatus.canReconnect(state, active)
-        reconnect.describe(scaleName.text.toString() + " · " + scaleLabel + " · " + action)
+        reconnect.describe(scaleName.text.toString() + " · " + scaleStatusDescription + " · " + action)
         val disconnectLabel = host.getString(R.string.task_shell_action_disconnect)
         disconnect.label(disconnectLabel); icon(disconnect, "disconnect")
         disconnect.isEnabled = !active && owner != null
-        disconnect.describe(scaleName.text.toString() + " · " + scaleLabel + " · " + disconnectLabel)
+        disconnect.describe(scaleName.text.toString() + " · " + scaleStatusDescription + " · " + disconnectLabel)
     }
 }

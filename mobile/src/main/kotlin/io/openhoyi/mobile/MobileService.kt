@@ -1007,10 +1007,22 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return if (BuildConfig.MOCK_MODE && mockScaleVisualInput.isInstalled) {
             // The opt-in visual fixture strips live transport/control claims before injecting.
             LiveTelemetry.observedBattery(sample, state, now, io.openhoyi.protocol.ScaleEvidence.LIVE_READ_ONLY)
+        } else if (BuildConfig.MOCK_MODE && !isFirmwareVmActive && mock != null) {
+            LiveTelemetry.observedBattery(sample, state, now, io.openhoyi.protocol.ScaleEvidence.OFFLINE_CANDIDATE)
         } else {
             LiveTelemetry.scaleBattery(hub?.scaleProtocolId, sample, state, now)
         }
     }
+    internal fun scaleBatteryAt(now: Long): Int? = settingsScaleBatteryAt(now)
+    internal fun setMockScaleBatteryState(connected: Boolean, batteryPercent: Int?) {
+        if (!BuildConfig.MOCK_MODE) return
+        val runtime = mock ?: return
+        runtime.scaleConnected = connected
+        runtime.scaleBatteryPercent = if (connected) batteryPercent?.takeIf { it in 0..100 } else null
+        refreshMock(runtime)
+    }
+    internal fun mockScaleBatteryPercent(): Int? = if (BuildConfig.MOCK_MODE) mock?.scaleBatteryPercent else null
+    internal fun isMockScaleConnected(): Boolean = if (BuildConfig.MOCK_MODE) mock?.scaleConnected == true else false
     internal fun scaleTrendAt(now: Long): List<ScaleTrendWindow.Point> = scaleTrend.points(now)
     private var scaleConnectionEpoch = 0L
     private var scaleObservationSerial = 0L

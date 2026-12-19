@@ -273,4 +273,36 @@ class TimemoreSessionTest {
         assertEquals(1,coffee.stops)
         assertEquals(ExtractionState.STOP_REQUESTED,controller.state)
     }
+    @Test fun batteryBoundariesInvalidFramesAndReconnectClearStaleReading() {
+        for (adapter in listOf(TimemoreDotScaleProtocolAdapter, TimemoreBasicLinkScaleProtocolAdapter, TimemoreEspScaleProtocolAdapter)) {
+            val f = Fixture(adapter)
+            f.start()
+            val readyPrefix = if (adapter === TimemoreEspScaleProtocolAdapter) byteArrayOf() else unit()
+            f.receive(readyPrefix + weight(100))
+            assertEquals(DeviceState.READY, f.session.state)
+            assertNull(f.samples.last().batteryPercent)
+
+            for (pct in listOf(0, 1, 20, 21, 82, 100)) {
+                f.receive(notify(5, 0, pct))
+                f.receive(weight(100))
+                assertEquals(pct, f.samples.last().batteryPercent)
+            }
+
+            // Out-of-range battery (>100) must clear stale cached battery instead of retaining 100%.
+            f.receive(notify(5, 0, 101))
+            f.receive(readyPrefix + weight(120))
+            assertEquals(DeviceState.READY, f.session.state)
+            assertNull(f.samples.last().batteryPercent)
+
+            // Re-establish valid battery, then disconnect/reconnect and verify stale battery does not leak.
+            f.receive(notify(5, 0, 82))
+            f.receive(weight(130))
+            assertEquals(82, f.samples.last().batteryPercent)
+            f.session.disconnect()
+            f.start()
+            f.receive(readyPrefix + weight(140))
+            assertEquals(DeviceState.READY, f.session.state)
+            assertNull(f.samples.last().batteryPercent)
+        }
+    }
 }
