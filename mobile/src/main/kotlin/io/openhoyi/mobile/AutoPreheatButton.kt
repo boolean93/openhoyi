@@ -17,6 +17,9 @@ import kotlin.math.roundToInt
 
 /** Draws within the existing action bounds, leaving the chart its original space. */
 internal object AutoPreheatButton {
+    internal fun formatTemperatureLine(currentHundredthsC: Int, targetC: Int): String =
+        String.format(Locale.ROOT, "%.1f / %d °C", currentHundredthsC / 100.0, targetC)
+
     fun bind(button: Button, model: AutoPreheatPresentation.Model, current: Int?, targetC: Int?, message: String?, progressColor: Int? = null) {
         val context = button.context
         val density = button.resources.displayMetrics.density
@@ -39,7 +42,7 @@ internal object AutoPreheatButton {
         val compact = model.phase in setOf(AutoPreheatPresentation.Phase.WAITING, AutoPreheatPresentation.Phase.COOLING)
         val percentage = if (compact) "" else model.progress?.let { " · ${(it * 100).toInt()}%" }.orEmpty()
         val temperature = if(message.isNullOrBlank() && resource != null && current != null && targetC != null)
-            String.format(Locale.getDefault(), "%.1f / %d °C", current / 100.0, targetC) else ""
+            formatTemperatureLine(current, targetC) else ""
         val hasTwoLines = temperature.isNotEmpty()
         val hasProgress = model.progress != null && message.isNullOrBlank()
         val showStartIcon = XmoreStartIconLayout.showIcon(model.phase, message, hasTwoLines, hasProgress)

@@ -753,15 +753,16 @@ class HomeActivity : ThemedActivity() {
             DeviceState.FAILED, DeviceState.UNSUPPORTED -> R.color.mobile_danger
             else -> R.color.mobile_muted
         })
+        val liveCompensation = owner?.trustedBrewCompensationTenthsC
         when (val frame = displayMachine) {
             is IdleTelemetry -> {
-                brewTemperature.show("${number(frame.brewTemperatureHundredthsC)} °C")
+                brewTemperature.show(BrewTemperatureDisplay.correctedOrNull(frame, liveCompensation)?.let { "${number(it)} °C" } ?: "—")
                 brewPressure.show("${frame.brewPressureTenthsBar / 10.0} bar")
                 steamTemperature.show("${number(frame.steamTemperatureHundredthsC)} °C")
                 steamPressure.show("${frame.steamPressureTenthsBar / 10.0} bar")
             }
             is ExtractionTelemetry -> {
-                brewTemperature.show("${number(frame.brewTemperatureHundredthsC)} °C")
+                brewTemperature.show(BrewTemperatureDisplay.correctedOrNull(frame, liveCompensation)?.let { "${number(it)} °C" } ?: "—")
                 brewPressure.show("${frame.pressureTenthsBar / 10.0} bar")
                 steamTemperature.show("—")
                 steamPressure.show("—")

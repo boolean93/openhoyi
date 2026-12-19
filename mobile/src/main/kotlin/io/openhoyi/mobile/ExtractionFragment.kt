@@ -1586,7 +1586,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         })
         compactElapsed.show(elapsedText)
         compactElapsed.contentDescription=elapsedText + if(BuildConfig.MOCK_MODE) " · Mock · " + getString(R.string.extraction_mock_subtitle) else ""
-        val headerTemp = ExtractionHeaderTemperature.format(frame)
+        val liveCompensation = owner?.trustedBrewCompensationTenthsC
+        val headerTemp = ExtractionHeaderTemperature.format(frame, liveCompensation)
         compactTemperature.show(headerTemp.text)
         compactTemperature.setTextColor(if (headerTemp.available) style.ink else style.muted)
         compactTemperature.contentDescription = "${getString(R.string.task_chart_temperature)} ${headerTemp.text}"
@@ -1735,13 +1736,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             CupFlowProjection.values(rawPoints).lastOrNull() else null
         flowValue.show(getString(R.string.task_extraction_flow,
             cupFlow?.let { String.format(Locale.ROOT, "%.1f", it) } ?: "—"))
-        val rawTemperature = when (frame) {
-            is ExtractionTelemetry -> number(frame.brewTemperatureHundredthsC)
-            is IdleTelemetry -> number(frame.brewTemperatureHundredthsC)
-            else -> "—"
-        }
-        temperatureValue.show(getString(R.string.task_extraction_temperature, rawTemperature))
-        live.show(getString(R.string.extraction_live_temperature, rawTemperature))
+        val displayTemperature = BrewTemperatureDisplay.correctedOrNull(frame, liveCompensation)?.let(::number) ?: "—"
+        temperatureValue.show(getString(R.string.task_extraction_temperature, displayTemperature))
+        live.show(getString(R.string.extraction_live_temperature, displayTemperature))
         val target = if (observedCup) cupOwner?.activeShotTargetHundredthsGram
             else profile?.targetHundredthsGram
         // Keep detailed target/stop guidance available in Overview, not below the action.

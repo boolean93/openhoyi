@@ -8,6 +8,7 @@ import io.openhoyi.protocol.ExtractionTelemetry
 import io.openhoyi.protocol.IdleTelemetry
 import io.openhoyi.protocol.Settings
 import io.openhoyi.protocol.WeeklySleepSchedule
+import io.openhoyi.session.BrewSettingsEvidence
 import io.openhoyi.session.DeviceState
 import io.openhoyi.session.SettingsFreshness
 import io.openhoyi.session.SleepScheduleFreshness
@@ -51,32 +52,7 @@ internal class LocalAiReadOnlyData(
     override fun currentStatus(): String = safe {
         val state = snapshot() ?: return@safe unavailable()
         val now = MobileMonotonicClock.elapsedRealtime()
-        val machine = LiveTelemetry.machine(state.coffee, state.coffeeState, state.coffeeAt, now)
-        val scale = LiveTelemetry.scale(state.scaleObservation, state.scaleState, now)
-        val machineJson = JSONObject().put("connectionState", state.coffeeState.name)
-            .put("ageMs", age(state.coffeeAt, now)).put("fresh", machine != null)
-            .put("observedMode", when (machine) {
-                is IdleTelemetry -> "idle"
-                is ExtractionTelemetry -> "extraction"
-                else -> "unknown"
-            })
-        when (machine) {
-            is IdleTelemetry -> machineJson
-                .put("brewTemperatureC", machine.brewTemperatureHundredthsC / 100.0)
-                .put("brewPressureBar", machine.brewPressureTenthsBar / 10.0)
-                .put("steamTemperatureC", machine.steamTemperatureHundredthsC / 100.0)
-                .put("steamPressureBar", machine.steamPressureTenthsBar / 10.0)
-            is ExtractionTelemetry -> machineJson
-                .put("brewTemperatureC", machine.brewTemperatureHundredthsC / 100.0)
-                .put("brewPressureBar", machine.pressureTenthsBar / 10.0)
-            else -> Unit
-        }
-        JSONObject().put("status", "available").put("capturedAtEpochMs", System.currentTimeMillis())
-            .put("machine", machineJson)
-            .put("scale", JSONObject().put("connectionState", state.scaleState.name)
-                .put("ageMs", age(state.scaleObservation?.receivedAtMs, now))
-                .put("fresh", scale != null)
-                .put("weightGrams", scale?.hundredthsGram?.div(100.0) ?: JSONObject.NULL))
+        AiReadOnlyQuery.currentStatus(state, now, System.currentTimeMillis())
     }
 
     override fun curves(query: String, offset: Int, limit: Int): String {
@@ -288,9 +264,6 @@ internal class LocalAiReadOnlyData(
 
     private fun historyObservations(): List<BrewJournal.Observation> =
         historyEntries().map { it.observation }
-
-    private fun age(at: Long?, now: Long): Any =
-        if (at != null && at >= 0 && now >= at) now - at else JSONObject.NULL
 
     /** Read from one open descriptor and bound bytes even if an atomic replacement races this read. */
     private fun readBounded(file: File): String? = readBoundedBytes(file)?.toString(Charsets.UTF_8)
@@ -645,6 +618,48 @@ internal object AiReadOnlyQuery {
                 .put("hasHighPressureChannelingRisk", doc.hasHighPressureChannelingRisk)
                 .put("dataOnly", true)
         }
+    }
+
+    fun currentStatus(
+        state: MobileSnapshot,
+        now: Long,
+        capturedAtEpochMs: Long,
+    ): JSONObject {
+        fun age(at: Long?): Any = if (at != null && at >= 0 && now >= at) now - at else JSONObject.NULL
+        val machine = LiveTelemetry.machine(state.coffee, state.coffeeState, state.coffeeAt, now)
+        val scale = LiveTelemetry.scale(state.scaleObservation, state.scaleState, now)
+        val settingsAvailable = BrewSettingsEvidence.isAvailable(
+            state.coffeeState == DeviceState.READY,
+            state.settings != null,
+            state.settingsAt,
+            now,
+        )
+        val compensationTenthsC = state.settings?.takeIf { settingsAvailable }?.brewCompensationTenthsC
+        val correctedBrewC = BrewTemperatureDisplay.correctedOrNull(machine, compensationTenthsC)?.div(100.0)
+        val machineJson = JSONObject().put("connectionState", state.coffeeState.name)
+            .put("ageMs", age(state.coffeeAt)).put("fresh", machine != null)
+            .put("observedMode", when (machine) {
+                is IdleTelemetry -> "idle"
+                is ExtractionTelemetry -> "extraction"
+                else -> "unknown"
+            })
+        when (machine) {
+            is IdleTelemetry -> machineJson
+                .put("brewTemperatureC", correctedBrewC ?: JSONObject.NULL)
+                .put("brewPressureBar", machine.brewPressureTenthsBar / 10.0)
+                .put("steamTemperatureC", machine.steamTemperatureHundredthsC / 100.0)
+                .put("steamPressureBar", machine.steamPressureTenthsBar / 10.0)
+            is ExtractionTelemetry -> machineJson
+                .put("brewTemperatureC", correctedBrewC ?: JSONObject.NULL)
+                .put("brewPressureBar", machine.pressureTenthsBar / 10.0)
+            else -> Unit
+        }
+        return JSONObject().put("status", "available").put("capturedAtEpochMs", capturedAtEpochMs)
+            .put("machine", machineJson)
+            .put("scale", JSONObject().put("connectionState", state.scaleState.name)
+                .put("ageMs", age(state.scaleObservation?.receivedAtMs))
+                .put("fresh", scale != null)
+                .put("weightGrams", scale?.hundredthsGram?.div(100.0) ?: JSONObject.NULL))
     }
 
     fun machineContext(

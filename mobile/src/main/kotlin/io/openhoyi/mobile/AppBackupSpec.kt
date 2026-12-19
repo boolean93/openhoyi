@@ -113,11 +113,14 @@ internal object AppBackupSpec {
     private val preferenceSet = ALL_PREFERENCES.toSet()
     private val rawSampleFileRegex = Regex("samples-[A-Za-z0-9_-]{1,80}\\.tsv")
     private val beverageSampleFileRegex = Regex("beverage-samples-[A-Za-z0-9_-]{1,80}\\.tsv")
+    private val compensationSampleFileRegex = Regex("compensation-samples-[A-Za-z0-9_-]{1,80}\\.tsv")
     private val wallpaperFileRegex = Regex("image-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.jpg")
     private val fileNameFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
 
     fun isAllowedShotSampleFileName(name: String): Boolean =
-        rawSampleFileRegex.matches(name) || beverageSampleFileRegex.matches(name)
+        rawSampleFileRegex.matches(name) ||
+            beverageSampleFileRegex.matches(name) ||
+            compensationSampleFileRegex.matches(name)
 
     fun extractWallpaperId(fileName: String): String? =
         wallpaperFileRegex.matchEntire(fileName)?.groupValues?.getOrNull(1)?.takeIf(AppBackground::validId)

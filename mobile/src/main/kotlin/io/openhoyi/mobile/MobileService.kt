@@ -1364,7 +1364,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     } else {
                         activeShotTargetHundredthsGram = null
                     }
-                    series.begin(provisionalId, passiveEvent.first.atMs, passiveCurveId, passive = true, slot = passiveSlot)
+                    series.begin(provisionalId, passiveEvent.first.atMs, passiveCurveId, passive = true, slot = passiveSlot,
+                        brewCompensationTenthsC = trustedBrewCompensationTenthsC)
                     extractionScaleReadout.begin(
                         provisionalId,
                         activeShotTargetHundredthsGram,
@@ -3898,23 +3899,23 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             (application as MobileApplication).curves.resolve(it, snapshot.scaleState == DeviceState.READY, slot)
         }
     }
+    /** Trusted 0x83 brew temperature compensation (tenths of °C) for the active connection, or null when unavailable. */
+    internal val trustedBrewCompensationTenthsC: Int?
+        get() = snapshot.settings?.takeIf { machineBrewSettingsAvailable }?.brewCompensationTenthsC
+
     fun currentCorrectedBrewTemperature(): Int? {
         val frame = snapshot.coffee as? IdleTelemetry ?: return null
-        val settings = snapshot.settings ?: return null
+        val comp = trustedBrewCompensationTenthsC ?: return null
         val now = elapsedNow()
-        if (snapshot.coffeeState != DeviceState.READY || !machineBrewSettingsAvailable ||
-            !TelemetryFreshness.isFresh(snapshot.coffeeAt, now)) return null
-        return BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC,
-            settings.brewCompensationTenthsC)
+        if (snapshot.coffeeState != DeviceState.READY || !TelemetryFreshness.isFresh(snapshot.coffeeAt, now)) return null
+        return BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC, comp)
     }
     /** Display-only corrected brew temperature using the 10s Home/Extraction display staleness window. */
     internal fun displayCorrectedBrewTemperature(now: Long = elapsedNow()): Int? {
         val frame = LiveTelemetry.machineDisplay(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt, now)
             as? IdleTelemetry ?: return null
-        val settings = snapshot.settings ?: return null
-        if (!machineBrewSettingsAvailable) return null
-        return BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC,
-            settings.brewCompensationTenthsC)
+        val comp = trustedBrewCompensationTenthsC ?: return null
+        return BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC, comp)
     }
     /** One read-only reason for the grey start action in both extraction screens. No writes. */
     private fun customCurveFirmwareBlock(profile: CurveProfile?): String? {
@@ -4353,7 +4354,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             associateStartedShot()
             clearAutoPreheatOnShotStart()
             activeShotTargetHundredthsGram = profile.targetHundredthsGram
-            series.begin(shotId, elapsedNow(), profile.id)
+            series.begin(shotId, elapsedNow(), profile.id, brewCompensationTenthsC = trustedBrewCompensationTenthsC)
             extractionScaleReadout.begin(shotId, activeShotTargetHundredthsGram)
             val libraryItem = controlledCurveLibrary().find(profile.id)
             activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
@@ -4478,7 +4479,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 startedAtMs = elapsedNow(),
             )
         }
-        series.begin(shotId, elapsedNow(), profile.id)
+        series.begin(shotId, elapsedNow(), profile.id, brewCompensationTenthsC = trustedBrewCompensationTenthsC)
         extractionScaleReadout.begin(shotId, activeShotTargetHundredthsGram, scaleReadoutOwner(current))
         activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
             libraryItem?.customDocument, sequence)
@@ -5031,8 +5032,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         series.observeAppTimingUncertainty(appElapsedOutcomeWasUnknown)
         val seq = sequenceController?.takeIf { it.active }
         if (seq != null) {
-            val compTenths = snapshot.settings?.brewCompensationTenthsC ?: 0
-            val correctedHundredths = BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC, compTenths)
+            val compTenths = trustedBrewCompensationTenthsC ?: series.brewCompensationTenthsC
+            val correctedHundredths = compTenths?.let { BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC, it) }
             val isBrewing = (seq.phase == SequenceExecutionController.Phase.POURING ||
                 seq.phase == SequenceExecutionController.Phase.STOPPING) && frame.valveOpen && !frame.brewWait
             seq.observeTelemetry(

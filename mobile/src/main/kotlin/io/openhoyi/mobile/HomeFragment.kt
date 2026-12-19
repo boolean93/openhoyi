@@ -987,16 +987,14 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             brew, pending, writeState, ownsPending, recoveryRunning = boilerRecoveryActive)
         val boilerIdentity = owner?.boilerDialDisplayIdentity
         val dial = boilerDisplay.resolve(boilerIdentity, displayMachine, s.coffeeAt,
-            s.settings.takeIf { boilerIdentity != null },
+            s.settings.takeIf { boilerIdentity != null && owner?.machineBrewSettingsAvailable == true },
             canHold = !shotActive && owner?.manualShotActive != true && preparationIdle &&
                 (displayIdle == null || io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(displayIdle.alarmBits)),
             active = inFlight(true) || inFlight(false), targetActive = owner?.boilerTargetDisplayWriteActive == true)
-        val readings = MachineHomeReadings.from(dial.frame)
-        val brewCurrent = when (val frame = dial.frame) {
-            is IdleTelemetry -> frame.brewTemperatureHundredthsC / 100f
-            is ExtractionTelemetry -> frame.brewTemperatureHundredthsC / 100f
-            else -> null
-        }
+        val dialCompensation = dial.settings?.brewCompensationTenthsC
+        val liveCompensation = owner?.trustedBrewCompensationTenthsC
+        val readings = MachineHomeReadings.from(dial.frame, dialCompensation)
+        val brewCurrent = BrewTemperatureDisplay.correctedOrNull(dial.frame, dialCompensation)?.div(100f)
         val warmingSession = owner?.boilerPresentationSession?.takeIf {
             !shotActive && !boilerRecoveryActive && !inFlight(true) && !inFlight(false) &&
                 displayIdle != null && dial.frame === displayIdle && displayIdle.sleepStateRaw == 0 &&
@@ -1007,7 +1005,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             dial.steamTarget?.toFloat(), warmingSession)
         // Display readings tolerate brief 0x40 gaps up to 10s; control gates still require
         // independently freshness-checked live telemetry (1500ms).
-        val liveReadings = if (dial.frame === displayMachine) readings else MachineHomeReadings.from(displayMachine)
+        val liveReadings = if (dial.frame === displayMachine && dialCompensation == liveCompensation) readings
+            else MachineHomeReadings.from(displayMachine, liveCompensation)
         brewTemperature.show(liveReadings.brewTemperature)
         if (boilerDials.isEmpty()) brewBoilerTemperature.showMetric(readings.brewTemperature.compactTemperature())
         brewPressure.show(liveReadings.brewPressure)

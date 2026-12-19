@@ -130,6 +130,7 @@ class AppBackupArchiveTest {
         assertEquals(AppBackupSpec.ALL_PREFERENCES.size, AppBackupSpec.ALL_PREFERENCES.toSet().size)
         assertTrue(AppBackupSpec.isAllowedArchivePath("files/shot_samples/samples-abc_123.tsv"))
         assertTrue(AppBackupSpec.isAllowedArchivePath("files/shot_samples/beverage-samples-abc_123.tsv"))
+        assertTrue(AppBackupSpec.isAllowedArchivePath("files/shot_samples/compensation-samples-abc_123.tsv"))
 
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
