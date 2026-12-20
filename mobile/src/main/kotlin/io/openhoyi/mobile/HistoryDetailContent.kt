@@ -1504,13 +1504,7 @@ private fun ThemedActivity.status(value: ShotHistory.Status) = when (value) {
     ShotHistory.Status.UNKNOWN -> getString(R.string.extraction_state_unknown)
     ShotHistory.Status.NOT_STARTED -> getString(R.string.history_status_not_started)
 }
-private fun ThemedActivity.reasonLabel(value: String) = when (value) {
-    StopReason.TARGET_WEIGHT.name -> getString(R.string.extraction_stop_target)
-    StopReason.SCALE_UNAVAILABLE.name -> getString(R.string.extraction_stop_scale)
-    StopReason.TARE_UNCONFIRMED.name -> getString(R.string.extraction_stop_tare)
-    StopReason.START_CONDITIONS_CHANGED.name -> getString(R.string.extraction_stop_changed)
-    StopReason.MANUAL.name -> getString(R.string.extraction_stop_manual)
-    else -> value
-}
+private fun ThemedActivity.reasonLabel(value: String) =
+    ExtractionStopReasonPresentation.labelResOrNull(value)?.let(::getString) ?: value
 private fun ThemedActivity.date(epochMs: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date(epochMs))
 private fun ThemedActivity.dp(value: Int) = HoyiUi.dp(this, value)
