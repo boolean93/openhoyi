@@ -80,6 +80,11 @@ class BrewPreparationTest {
 
     @Test fun correctedTemperatureUsesSameOneDegreeRuleAsLegacy() {
         assertEquals(9150, BrewPreparation.correctedTemperature(9200, 5))
+        assertEquals(9500, BrewTemperaturePolicy.correctedTemperatureOrRaw(9600, 10))
+        assertEquals(9100, BrewTemperaturePolicy.correctedTemperatureOrRaw(9600, 50))
+        assertEquals(9700, BrewTemperaturePolicy.correctedTemperatureOrRaw(9600, -10))
+        assertEquals(9600, BrewTemperaturePolicy.correctedTemperatureOrRaw(9600, 0))
+        assertEquals(9600, BrewTemperaturePolicy.correctedTemperatureOrRaw(9600, null))
         assertTrue(BrewPreparation.isAtTarget(9100, 92))
         assertTrue(BrewPreparation.isAtTarget(9300, 92))
         assertFalse(BrewPreparation.isAtTarget(9099, 92))

@@ -37,7 +37,7 @@ internal object ComparisonDifferences {
             temperature = pressure
         } else {
             pressure = Reading.Value(brewing.maxOf { it.pressureTenthsBar }.toLong())
-            val temperatures = brewing.map { it.temperatureHundredthsC }.sorted()
+            val temperatures = brewing.map { it.displayTemperatureHundredthsC }.sorted()
             val middle = temperatures.size / 2
             val median = if (temperatures.size % 2 == 0)
                 (temperatures[middle - 1].toLong() + temperatures[middle]) / 2.0 else temperatures[middle].toDouble()

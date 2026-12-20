@@ -22,6 +22,12 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
                     it.beverageSegmentId!! >= 0 && it.weightHundredthsGram != null))
         })
         require(points.zipWithNext().all { (a, b) -> a.elapsedMs < b.elapsedMs })
+        val compensations = points.map { it.brewCompensationTenthsC }.distinct()
+        require(compensations.size <= 1) { "Shot temperature compensation must be uniform across a shot" }
+        val compensation = compensations.singleOrNull()
+        require(compensation == null || compensation in MIN_COMPENSATION_TENTHS_C..MAX_COMPENSATION_TENTHS_C) {
+            "Shot temperature compensation out of range"
+        }
         if (!directory.isDirectory && !directory.mkdirs()) error("Cannot create sample directory")
         val temporary = File.createTempFile("samples-", ".tmp", directory)
         try {
@@ -37,17 +43,23 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
                 }
             }
             val digest = sha256(temporary.readBytes())
-            // A same-raw overwrite may revoke net values. Invalidate before changing raw, so a
-            // crash cannot resurrect an old sidecar whose raw hash happens to be unchanged.
+            // A same-raw overwrite may revoke net values or temperature compensation. Invalidate before
+            // changing raw, so a crash cannot resurrect an old sidecar whose raw hash happens to be unchanged.
             val sidecar = beverageFile(id)
             val canWriteBeverage = !sidecar.exists() || isOwnedBeverageFile(sidecar)
             if (sidecar.exists() && canWriteBeverage)
                 check(sidecar.delete()) { "Cannot invalidate beverage samples" }
+            val compSidecar = compensationFile(id)
+            val canWriteCompensation = !compSidecar.exists() || isOwnedCompensationFile(compSidecar)
+            if (compSidecar.exists() && canWriteCompensation)
+                check(compSidecar.delete()) { "Cannot invalidate temperature compensation samples" }
             // Optional unknown/corrupt evidence must not block saving authoritative raw data.
             // Preserve it for recovery/future readers, and do not replace it with a new sidecar.
             replace(temporary, target)
             if (canWriteBeverage && points.any { it.beverageHundredthsGram != null })
                 saveBeverage(sidecar, digest, points)
+            if (canWriteCompensation && compensation != null)
+                saveCompensation(compSidecar, digest, compensation)
         } finally { temporary.delete() }
     }
 
@@ -93,7 +105,41 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
         if (points.any { it.elapsedMs < 0 } ||
             points.zipWithNext().any { (a, b) -> a.elapsedMs >= b.elapsedMs })
             throw IOException("Invalid shot sample times")
-        return withBeverage(id, rawBytes, points)
+        return withCompensation(id, rawBytes, withBeverage(id, rawBytes, points))
+    }
+
+    private fun saveCompensation(target: File, digest: String, compensationTenthsC: Int) {
+        val temporary = File.createTempFile("compensation-", ".tmp", directory)
+        try {
+            temporary.bufferedWriter(Charsets.UTF_8).use { writer ->
+                writer.appendLine(COMPENSATION_HEADER)
+                writer.appendLine(COMPENSATION_SOURCE)
+                writer.appendLine("# raw-sha256=$digest")
+                writer.appendLine("$COMPENSATION_FIELD_PREFIX$compensationTenthsC")
+            }
+            replace(temporary, target)
+        } finally { temporary.delete() }
+    }
+
+    /** Optional compensation evidence must never prevent reading authoritative raw observations. */
+    private fun withCompensation(id: String, raw: ByteArray, points: List<ShotPoint>): List<ShotPoint> {
+        if (points.isEmpty()) return points
+        val sidecar = compensationFile(id)
+        if (!sidecar.isFile || sidecar.length() > MAX_FILE_BYTES) return points
+        return try {
+            val bytes = readBounded(sidecar)
+            val lines = bytes.inputStream().bufferedReader(Charsets.UTF_8).use { it.readLines() }
+            if (lines.size != 4 ||
+                lines[0] != COMPENSATION_HEADER || lines[1] != COMPENSATION_SOURCE ||
+                lines[2] != "# raw-sha256=${sha256(raw)}") return points
+            val valueLine = lines[3]
+            if (!valueLine.startsWith(COMPENSATION_FIELD_PREFIX)) return points
+            val value = valueLine.removePrefix(COMPENSATION_FIELD_PREFIX).toIntOrNull()
+                ?.takeIf { it in MIN_COMPENSATION_TENTHS_C..MAX_COMPENSATION_TENTHS_C }
+                ?: return points
+            points.map { it.copy(brewCompensationTenthsC = value) }
+        } catch (_: IOException) { points }
+        catch (_: SecurityException) { points }
     }
 
     private fun saveBeverage(target: File, digest: String, points: List<ShotPoint>) {
@@ -172,12 +218,22 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
     } catch (_: IOException) { false }
     catch (_: SecurityException) { false }
 
+    private fun isOwnedCompensationFile(file: File): Boolean = try {
+        file.isFile && file.length() <= MAX_FILE_BYTES &&
+            readBounded(file).inputStream().bufferedReader(Charsets.UTF_8).use {
+                it.readLine() == COMPENSATION_HEADER && it.readLine() == COMPENSATION_SOURCE
+            }
+    } catch (_: IOException) { false }
+    catch (_: SecurityException) { false }
+
     fun delete(id: String) {
         if (!directory.isDirectory) return
         val raw = runCatching { file(id) }.getOrNull() ?: return
         if (raw.exists()) raw.delete()
-        val sidecar = runCatching { beverageFile(id) }.getOrNull() ?: return
-        if (sidecar.exists() && isOwnedBeverageFile(sidecar)) sidecar.delete()
+        val sidecar = runCatching { beverageFile(id) }.getOrNull()
+        if (sidecar != null && sidecar.exists() && isOwnedBeverageFile(sidecar)) sidecar.delete()
+        val compSidecar = runCatching { compensationFile(id) }.getOrNull()
+        if (compSidecar != null && compSidecar.exists() && isOwnedCompensationFile(compSidecar)) compSidecar.delete()
     }
 
     fun prune(retainedIds: Set<String>) {
@@ -191,6 +247,8 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
                 check(file.delete()) { "Cannot prune samples" }
                 val sidecar = beverageFile(id)
                 if (isOwnedBeverageFile(sidecar)) check(sidecar.delete()) { "Cannot prune beverage samples" }
+                val compSidecar = compensationFile(id)
+                if (isOwnedCompensationFile(compSidecar)) check(compSidecar.delete()) { "Cannot prune temperature compensation samples" }
             }
         }
         // Only old, orphaned files from our exact namespace/schema may be removed. Preserve
@@ -201,8 +259,16 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
             if (id !in retainedIds && !file(id).exists() && modifiedAt > 0 && modifiedAt <= cutoff &&
                 isOwnedBeverageFile(sidecar)) check(sidecar.delete()) { "Cannot prune orphaned beverage samples" }
         }
-        directory.listFiles()?.filter { it.isFile && it.name.startsWith("samples-") && it.name.endsWith(".tmp") }
-            ?.forEach { check(it.delete()) { "Cannot prune temporary sample file" } }
+        directory.listFiles()?.filter { it.isFile && it.name.matches(COMPENSATION_PATTERN) }?.forEach { sidecar ->
+            val id = sidecar.name.removePrefix("compensation-samples-").removeSuffix(".tsv")
+            val modifiedAt = sidecar.lastModified()
+            if (id !in retainedIds && !file(id).exists() && modifiedAt > 0 && modifiedAt <= cutoff &&
+                isOwnedCompensationFile(sidecar)) check(sidecar.delete()) { "Cannot prune orphaned temperature compensation samples" }
+        }
+        directory.listFiles()?.filter {
+            it.isFile && it.name.endsWith(".tmp") && (it.name.startsWith("samples-") ||
+                it.name.startsWith("beverage-") || it.name.startsWith("compensation-"))
+        }?.forEach { check(it.delete()) { "Cannot prune temporary sample file" } }
     }
 
     private fun file(id: String): File {
@@ -213,11 +279,21 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
         require(id.matches(ID_PATTERN)) { "Invalid shot ID" }
         return File(directory, "beverage-samples-$id.tsv")
     }
+    private fun compensationFile(id: String): File {
+        require(id.matches(ID_PATTERN)) { "Invalid shot ID" }
+        return File(directory, "compensation-samples-$id.tsv")
+    }
     companion object {
         private const val MAX_FILE_BYTES = 512 * 1024
         private const val BEVERAGE_HEADER = "# openhoyi-shot-beverage-v1"
         private const val BEVERAGE_SOURCE = "# source=app-shot-baseline-v1"
         private val BEVERAGE_PATTERN = Regex("beverage-samples-[A-Za-z0-9-]{1,64}\\.tsv")
+        private const val COMPENSATION_HEADER = "# openhoyi-shot-temp-compensation-v1"
+        private const val COMPENSATION_SOURCE = "# source=app-shot-settings-v1"
+        private const val COMPENSATION_FIELD_PREFIX = "brewCompensationTenthsC="
+        private val COMPENSATION_PATTERN = Regex("compensation-samples-[A-Za-z0-9-]{1,64}\\.tsv")
+        private const val MIN_COMPENSATION_TENTHS_C = -500
+        private const val MAX_COMPENSATION_TENTHS_C = 500
         private const val HEADER_V1 = "# openhoyi-shot-points-v1"
         private const val HEADER_V2 = "# openhoyi-shot-points-v2"
         private const val HEADER_V3 = "# openhoyi-shot-points-v3"

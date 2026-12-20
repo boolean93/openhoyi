@@ -14,17 +14,21 @@ internal data class MachineHomeReadings(
 ) {
     companion object {
         private fun temperature(hundredths: Int) =
-            String.format(Locale.ROOT, "%.2f °C", hundredths / 100.0)
+            "${BrewTemperatureDisplay.formatTwoDecimals(hundredths)} °C"
         private fun pressure(tenths: Int) =
             String.format(Locale.ROOT, "%.1f bar", tenths / 10.0)
 
-        fun from(frame: HoyiMessage?): MachineHomeReadings = when (frame) {
-            is IdleTelemetry -> MachineHomeReadings(temperature(frame.brewTemperatureHundredthsC),
-                pressure(frame.brewPressureTenthsBar), temperature(frame.steamTemperatureHundredthsC),
-                pressure(frame.steamPressureTenthsBar))
-            is ExtractionTelemetry -> MachineHomeReadings(temperature(frame.brewTemperatureHundredthsC),
-                pressure(frame.pressureTenthsBar), "—", "—")
-            else -> MachineHomeReadings("—", "—", "—", "—")
+        fun from(frame: HoyiMessage?, brewCompensationTenthsC: Int? = null): MachineHomeReadings {
+            val correctedBrew = BrewTemperatureDisplay.correctedOrNull(frame, brewCompensationTenthsC)
+                ?.let(::temperature) ?: "—"
+            return when (frame) {
+                is IdleTelemetry -> MachineHomeReadings(correctedBrew,
+                    pressure(frame.brewPressureTenthsBar), temperature(frame.steamTemperatureHundredthsC),
+                    pressure(frame.steamPressureTenthsBar))
+                is ExtractionTelemetry -> MachineHomeReadings(correctedBrew,
+                    pressure(frame.pressureTenthsBar), "—", "—")
+                else -> MachineHomeReadings("—", "—", "—", "—")
+            }
         }
     }
 }

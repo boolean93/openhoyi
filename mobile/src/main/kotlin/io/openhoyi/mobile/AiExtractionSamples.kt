@@ -49,7 +49,7 @@ internal object AiExtractionSamples {
         .put(point.pressureTenthsBar / 10.0)
         .put(point.machineFlowTenthsMlPerSecond / 10.0)
         .put(point.waterTenthsMl / 10.0)
-        .put(point.temperatureHundredthsC / 100.0)
+        .put(point.displayTemperatureHundredthsC / 100.0)
         .put(point.weightHundredthsGram?.div(100.0) ?: JSONObject.NULL)
         .put(point.scaleFlowHundredths?.div(100.0) ?: JSONObject.NULL)
         .put(point.brewing ?: JSONObject.NULL)

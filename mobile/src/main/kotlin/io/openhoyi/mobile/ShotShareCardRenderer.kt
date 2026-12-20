@@ -327,7 +327,7 @@ internal object ShotShareCardRenderer {
             val water = if (pt.brewing == false) "" else String.format(Locale.US, "%.2f", pt.machineFlowTenthsMlPerSecond / 10f)
             val weight = pt.weightHundredthsGram?.let { String.format(Locale.US, "%.2f", it / 100f) }.orEmpty()
             val scaleFlow = pt.scaleFlowHundredths?.let { String.format(Locale.US, "%.2f", it / 100f) }.orEmpty()
-            val temp = (pt.temperatureHundredthsC / 100f).takeIf { it in 40f..120f }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty()
+            val temp = pt.displayTemperatureC.takeIf { it in 40f..120f }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty()
             appendLine("$sec,$pressure,$water,$weight,$scaleFlow,$temp")
         }
     }

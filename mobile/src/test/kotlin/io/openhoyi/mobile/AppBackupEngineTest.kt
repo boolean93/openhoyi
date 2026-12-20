@@ -102,6 +102,8 @@ class AppBackupEngineTest {
         store.coreFiles["brew_journal_v1.json"] = requireNotNull(journalText).toByteArray()
         store.coreFiles["bean_metadata_v1.json"] = """{"notes":"floral"}""".toByteArray()
         store.shotSamples["samples-shot-1.tsv"] = "header\n0\t90\t20\t5\t9300\t0\t0\ttrue".toByteArray()
+        store.shotSamples["compensation-samples-shot-1.tsv"] =
+            "# openhoyi-shot-temp-compensation-v1\n# source=app-shot-settings-v1\n# raw-sha256=deadbeef\nbrewCompensationTenthsC=10\n".toByteArray()
         store.wallpapers[wallpaperId] = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x11, 0x22)
         store.prefs["page_background"] = mutableMapOf("applied" to "photo:$wallpaperId|22")
         store.prefs["appearance"] = mutableMapOf("dark" to true, "style" to "studio")
@@ -132,7 +134,12 @@ class AppBackupEngineTest {
         assertArrayEquals(beanBytes, store.coreFiles["bean_inventory_v1.bin"])
         assertEquals(journalText, store.coreFiles["brew_journal_v1.json"]?.toString(Charsets.UTF_8))
         assertNull(store.coreFiles["legacy_curves.json"])
-        assertEquals(setOf("samples-shot-1.tsv"), store.shotSamples.keys)
+        assertEquals(setOf("samples-shot-1.tsv", "compensation-samples-shot-1.tsv"), store.shotSamples.keys)
+        assertTrue(
+            store.shotSamples["compensation-samples-shot-1.tsv"]!!
+                .toString(Charsets.UTF_8)
+                .contains("brewCompensationTenthsC=10"),
+        )
         assertArrayEquals(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x11, 0x22), store.wallpapers[wallpaperId])
         assertEquals(true, store.prefs["appearance"]?.get("dark"))
         assertEquals("curve-1", store.prefs["presets"]?.get("slot_1"))

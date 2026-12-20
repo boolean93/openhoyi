@@ -41,7 +41,7 @@ internal object ShotReviewWire {
                     put("pressureBar", p.pressureTenthsBar / 10.0)
                     put("machineFlowMlPerSecond", p.machineFlowTenthsMlPerSecond / 10.0)
                     put("machineWaterMl", p.waterTenthsMl / 10.0)
-                    put("machineTemperatureC", p.temperatureHundredthsC / 100.0)
+                    put("machineTemperatureC", p.displayTemperatureHundredthsC / 100.0)
                     put("estimatedScaleFlowGramsPerSecond", p.scaleFlowHundredths?.let { JsonPrimitive(it / 100.0) } ?: JsonNull)
                     put("beverageGrams", p.beverageHundredthsGram?.let { JsonPrimitive(it / 100.0) } ?: JsonNull)
                     put("beverageSource", p.beverageSource?.name?.let(::JsonPrimitive) ?: JsonNull)

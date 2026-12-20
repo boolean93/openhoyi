@@ -307,7 +307,7 @@ internal object FourMetricChartProjection {
         ChartMetric.WEIGHT -> point.weightHundredthsGram?.div(100f)
         ChartMetric.YIELD -> point.beverageHundredthsGram?.div(100f)
         ChartMetric.FLOW -> null // Derived from the complete sample timeline in segments().
-        ChartMetric.TEMPERATURE -> point.temperatureHundredthsC / 100f
+        ChartMetric.TEMPERATURE -> point.displayTemperatureC
     }
 
     /** A zero here is a confirmed closed-valve phase baseline, not a measured pressure. */

@@ -24,10 +24,22 @@ data class ShotPoint(
     val beverageHundredthsGram: Int? = null,
     val beverageSource: BeverageWeightSource? = null,
     val beverageSegmentId: Int? = null,
+    /** Proven 0x83 brew temperature compensation (tenths of °C) for this shot; null for legacy or unknown 0x83. */
+    val brewCompensationTenthsC: Int? = null,
 ) {
     /** The 0x80 brew-wait bit marks a pump pause; the pressure field still reports a measurement. */
     internal val chartPressureBar: Float?
         get() = if (brewing == false && statusBits?.and(0x20) != 0x20) null else pressureTenthsBar / 10f
+
+    /** Measured brew temperature adjusted by recorded compensation; legacy/unknown keeps raw. */
+    internal val displayTemperatureHundredthsC: Int
+        get() = io.openhoyi.session.BrewTemperaturePolicy.correctedTemperatureOrRaw(
+            temperatureHundredthsC,
+            brewCompensationTenthsC,
+        )
+
+    internal val displayTemperatureC: Float
+        get() = displayTemperatureHundredthsC / 100f
 }
 
 /** Same-cup timing snapshot; interrupted=true freezes the timer even when seconds is null. */
@@ -52,6 +64,8 @@ class ShotSeries {
         private set
     var slot: Int? = null
         private set
+    var brewCompensationTenthsC: Int? = null
+        private set
     var observedMachineElapsedSeconds: Int? = null
         private set
     // Presentation only: a later idle can reconcile machine safety, but it
@@ -75,13 +89,21 @@ class ShotSeries {
     private val recorded = mutableListOf<ShotPoint>()
     val points: List<ShotPoint> get() = recorded.toList()
 
-    fun begin(shotId: String, atElapsedMs: Long, curveId: String? = null, passive: Boolean = false, slot: Int? = null) {
+    fun begin(
+        shotId: String,
+        atElapsedMs: Long,
+        curveId: String? = null,
+        passive: Boolean = false,
+        slot: Int? = null,
+        brewCompensationTenthsC: Int? = null,
+    ) {
         require(shotId.isNotBlank())
         require(curveId == null || curveId.isNotBlank())
         id = shotId
         traceIdentity = shotId
         this.curveId = curveId
         this.slot = slot
+        this.brewCompensationTenthsC = brewCompensationTenthsC
         startedAtMs = atElapsedMs
         minimumGapMs = 0
         lastCheckpointAtMs = null
@@ -149,7 +171,7 @@ class ShotSeries {
         val point = ShotPoint(elapsed, frame.pressureTenthsBar, frame.flowTenthsMlPerSecond,
             frame.totalWaterTenthsMl, frame.brewTemperatureHundredthsC, freshWeight,
             scaleFlowHundredths.takeIf { freshWeight != null }, frame.valveOpen && !frame.brewWait, frame.statusBits,
-            beverage?.hundredthsGram, beverage?.source, beverage?.segmentId)
+            beverage?.hundredthsGram, beverage?.source, beverage?.segmentId, brewCompensationTenthsC)
         if (last != null && elapsed - last.elapsedMs < minimumGapMs) {
             recorded[recorded.lastIndex] = point
             return

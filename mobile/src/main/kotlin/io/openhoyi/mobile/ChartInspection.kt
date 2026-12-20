@@ -17,6 +17,6 @@ internal object ChartInspection {
         ChartMetric.WATER to point.waterTenthsMl / 10f,
         (if (liveFlow) ChartMetric.FLOW else ChartMetric.WEIGHT) to
             (if (liveFlow) flow else point.weightHundredthsGram?.div(100f)),
-        ChartMetric.TEMPERATURE to point.temperatureHundredthsC / 100f,
+        ChartMetric.TEMPERATURE to point.displayTemperatureC,
     ).also { if ((liveFlow && includeLiveWeight) || (!liveFlow && point.beverageHundredthsGram != null)) it[ChartMetric.YIELD] = point.beverageHundredthsGram?.div(100f) }
 }

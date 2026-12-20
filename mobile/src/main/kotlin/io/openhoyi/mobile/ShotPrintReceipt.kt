@@ -168,7 +168,7 @@ internal object ShotPrintReceiptBuilder {
         val validPoints = points.filter { it.elapsedMs >= 0L }
         val brewingTemps = validPoints
             .filter { it.brewing != false }
-            .map { it.temperatureHundredthsC / 100f }
+            .map { it.displayTemperatureC }
             .filter { it in 40f..120f }
         val temperatureSummary = when {
             brewingTemps.isEmpty() -> null
@@ -196,7 +196,7 @@ internal object ShotPrintReceiptBuilder {
         }
 
         val temperatureSegments = segmentByPredicate(validPoints) { point ->
-            (point.temperatureHundredthsC / 100f).takeIf { it in 40f..120f }
+            point.displayTemperatureC.takeIf { it in 40f..120f }
         }
 
         val maxSampleSeconds = validPoints.maxOfOrNull { it.elapsedMs / 1000f } ?: 0f
