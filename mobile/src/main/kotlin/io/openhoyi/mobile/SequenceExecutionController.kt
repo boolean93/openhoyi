@@ -253,7 +253,12 @@ internal class SequenceExecutionController(
     ) {
         if (!active || correctedHundredthsC == null) return
         val currentRunTempC = runs.getOrNull(currentRunIndex)?.desiredTemperatureC
-        val activeSetpointC = if (isBrewing || phase == Phase.POURING) {
+        // During active brewing (`isBrewing`), prefer active brewWait or current run target so
+        // step-down recipes do not falsely assume global boiler heating while pumping. Once
+        // pumping stops (`!isBrewing`, including the post-pour idle confirmation window where
+        // stock 1.1.4/1.1.6 firmware has already cleared S+0xd6=0 and reverted S+0xF0=S+0xF8),
+        // fall back to boilerSetpointC so idle confirmation heating is accurately observed.
+        val activeSetpointC = if (isBrewing) {
             activeBrewWaitTargetC ?: currentRunTempC ?: boilerSetpointC
         } else {
             activeBrewWaitTargetC ?: boilerSetpointC ?: currentRunTempC
@@ -394,11 +399,10 @@ internal class SequenceExecutionController(
         }
 
         // During active drawdown rest (> 1.2 s before nextRunAtMs) or overdue low-temp recovery:
-        // run Two-Sided Command Governor.
+        // run Two-Sided Command Governor, always respecting the 2 s anti-chatter dwell after any
+        // prior write (including pre-pour restore) so borderline recovery never chatters.
         val isFirstCommandThisRest = (interPourPreheatRunIndex != nextIndex || interPourPreheatState == InterPourPreheatState.NONE)
-        val unlockingPrePourRestore = overdueBelowStartFloor && prePourRestoreComplete
         if (!isFirstCommandThisRest &&
-            !unlockingPrePourRestore &&
             lastInterPourWriteSentAtMs != Long.MIN_VALUE &&
             nowMs - lastInterPourWriteSentAtMs < ThermalCommandGovernor.MIN_COMMAND_DWELL_MS
         ) {
