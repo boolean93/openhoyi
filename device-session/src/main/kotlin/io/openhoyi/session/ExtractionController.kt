@@ -101,6 +101,8 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
     var displayOutcomeWasUnknown = false
         private set
     var stopReason:StopReason?=null;private set
+    /** True only when the most recent start attempt was definitely rejected before transport submission (never on Unknown). */
+    var lastStartRejectedBeforeTransport=false;private set
     private val policy=ExtractionPolicy()
     private var serial=0L
     /** Display evidence only: never a dispatch permit, compensation, or physical cup-presence proof. */
@@ -159,7 +161,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         displayOutcomeWasUnknown = false
         clearDisplayBaseline()
         clearStopIdleEvidence()
-        started=now;lastActiveFrame=null;startNotSubmitted=false;stopWrittenAt=null;firstStopWrittenAt=null;automaticStopResends=0;target=targetHundredthsGram;postStartTareSent=suppressAutomaticTare;stopReason=null
+        started=now;lastActiveFrame=null;startNotSubmitted=false;lastStartRejectedBeforeTransport=false;stopWrittenAt=null;firstStopWrittenAt=null;automaticStopResends=0;target=targetHundredthsGram;postStartTareSent=suppressAutomaticTare;stopReason=null
         state=ExtractionState.STARTING
         if(targetHundredthsGram>0){
             pendingStart=PendingStart(parameters,targetHundredthsGram,compensationHundredthsGram,now+5000,beforeDispatch)
@@ -202,14 +204,20 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
                 return@start
             }
             if(state!=ExtractionState.STARTING)return@start
-            state=when(result){is OperationResult.Success->ExtractionState.RUNNING;is OperationResult.Failed,is OperationResult.Cancelled->{policy.end(id);ExtractionState.IDLE};is OperationResult.Unknown->ExtractionState.OUTCOME_UNKNOWN}
+            state=when(result){
+                is OperationResult.Success->{lastStartRejectedBeforeTransport=false;ExtractionState.RUNNING}
+                is OperationResult.Failed,is OperationResult.Cancelled->{policy.end(id);lastStartRejectedBeforeTransport=true;ExtractionState.IDLE}
+                is OperationResult.Unknown->{lastStartRejectedBeforeTransport=false;ExtractionState.OUTCOME_UNKNOWN}
+            }
         }
     }
     private fun permitted(predicate:()->Boolean):Boolean=runCatching(predicate).getOrDefault(false)
     private fun abortPreflight(reason:StopReason){
         if(state!=ExtractionState.STARTING)return
         clearDisplayBaseline()
-        pendingStart=null;preflightTareWrittenAt=null;preflightTareWrittenSerial=null;stopReason=reason;state=ExtractionState.IDLE
+        pendingStart=null;preflightTareWrittenAt=null;preflightTareWrittenSerial=null;stopReason=reason
+        lastStartRejectedBeforeTransport=(reason==StopReason.START_CONDITIONS_CHANGED)
+        state=ExtractionState.IDLE
     }
     /** Generic live input; offline decode evidence is never an extraction observation. */
     fun weight(observation:ScaleObservation) {
@@ -259,7 +267,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
             else if(clock()>=preparing.deadline)abortPreflight(StopReason.TARE_UNCONFIRMED)
             return
         }
-        if(!coffee.ready){clearDisplayBaseline();state=ExtractionState.OUTCOME_UNKNOWN;return}
+        if(!coffee.ready){clearDisplayBaseline();lastStartRejectedBeforeTransport=false;state=ExtractionState.OUTCOME_UNKNOWN;return}
         if(state==ExtractionState.STOP_REQUESTED){
             stopWrittenAt?.let { if(clock()-it>=STOP_CONFIRMATION_TIMEOUT_MS){clearDisplayBaseline();state=ExtractionState.OUTCOME_UNKNOWN} }
             return
@@ -366,6 +374,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         if(state in listOf(ExtractionState.RUNNING,ExtractionState.STOP_REQUESTED,ExtractionState.OUTCOME_UNKNOWN)){
             clearStopIdleEvidence()
             firstStopWrittenAt=null;automaticStopResends=0
+            lastStartRejectedBeforeTransport=false
             policy.end(serial);state=ExtractionState.ENDED_OBSERVED
         }
     }

@@ -4610,9 +4610,23 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val underlying = underlyingShotState
         if (seq.phase == SequenceExecutionController.Phase.POURING ||
             seq.phase == SequenceExecutionController.Phase.STOPPING) {
-            seq.onUnderlyingState(underlying, now)
-            if (!seq.active && mock != null) {
-                mock.endSequenceMode()
+            val wasPouring = seq.phase == SequenceExecutionController.Phase.POURING
+            val rejectedBeforeTransport = mock == null && hub?.extraction?.lastStartRejectedBeforeTransport == true
+            val canRetryInRest = mock == null && canRetrySequenceSubPourInRest()
+            seq.onUnderlyingState(
+                underlying = underlying,
+                nowMs = now,
+                startRejectedBeforeTransport = rejectedBeforeTransport,
+                canRetryInRest = canRetryInRest,
+            )
+            if (wasPouring && seq.phase == SequenceExecutionController.Phase.RESTING && underlying == ExtractionState.IDLE) {
+                logs.record("sequence.sub_pour.async_rejected_rest", mapOf(
+                    "ownerId" to ownerId,
+                    "runIndex" to (seq.currentRunIndex + 1).toString(),
+                ))
+            }
+            if (!seq.active) {
+                if (mock != null) mock.endSequenceMode() else cancelSequenceInterPourPreheat(seq)
             }
         }
         if (seq.active) {
@@ -4621,6 +4635,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             }
             if (freshIdle != null) {
                 seq.projectRestFrame(freshIdle, now)?.let { restFrame ->
+                    if (seq.phase == SequenceExecutionController.Phase.POURING) {
+                        seq.observeTelemetry(
+                            correctedHundredthsC = currentCorrectedBrewTemperature(),
+                            flowMlPerSec = 0.0,
+                            isBrewing = false,
+                            boilerSetpointC = snapshot.settings?.brewTemperatureC,
+                            nowMs = now,
+                        )
+                    }
                     recordProjectedSequencePoint(restFrame, now)
                 }
             }
@@ -4729,17 +4752,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         }
                         return@done
                     }
-                    seq.markInterPourPreheatResult(nextRunIndex, targetC, succeeded = true, unknown = false)
+                    seq.markInterPourPreheatResult(nextRunIndex, targetC, succeeded = true, unknown = false, nowMs = elapsedNow())
                     event(ResourceMessage(R.string.service_shot_preheat_written), "sequence.inter_pour_preheat.written",
                         display = false)
                 }
                 is OperationResult.Unknown -> {
-                    seq.markInterPourPreheatResult(nextRunIndex, targetC, succeeded = false, unknown = true)
+                    seq.markInterPourPreheatResult(nextRunIndex, targetC, succeeded = false, unknown = true, nowMs = elapsedNow())
                     event(ResourceMessage(R.string.service_shot_preheat_unknown), "sequence.inter_pour_preheat.unknown")
                     refreshSafetyNotification()
                 }
                 is OperationResult.Failed, is OperationResult.Cancelled -> {
-                    seq.markInterPourPreheatResult(nextRunIndex, targetC, succeeded = false, unknown = false)
+                    seq.markInterPourPreheatResult(nextRunIndex, targetC, succeeded = false, unknown = false, nowMs = elapsedNow())
                     event(ResourceMessage(R.string.service_shot_preheat_not_written), "sequence.inter_pour_preheat.failed",
                         display = false)
                 }
@@ -4778,6 +4801,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
     }
 
+    private fun canRetrySequenceSubPourInRest(): Boolean {
+        if (snapshot.coffeeState != DeviceState.READY || manualShotActive) return false
+        val idle = snapshot.coffee as? IdleTelemetry ?: return false
+        if (idle.sleepStateRaw != 0 || !io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(idle.alarmBits)) return false
+        val settings = snapshot.settings ?: return false
+        return settings.brewHeating
+    }
+
     private fun dispatchRealSequenceSubPour(
         seq: SequenceExecutionController,
         run: CurveSequenceDocument.PlannedRun,
@@ -4785,13 +4816,16 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         allowThermalLeadStart: Boolean,
         now: Long,
     ) {
-        val current = hub ?: run { seq.markDispatchFailed("连接不可用", unknown = true); return }
+        val current = hub ?: run {
+            seq.markDispatchFailed(SequenceExecutionController.REASON_CONNECTION_UNAVAILABLE, unknown = true)
+            return
+        }
         val owner = appRecoveryOwner
         val coffeeAddress = current.coffeeAddress
         if (owner == null || coffeeAddress == null || hub !== owner.hub ||
             !coffeeAddress.equals(owner.address, ignoreCase = true) ||
             snapshot.coffeeState != DeviceState.READY || manualShotActive) {
-            seq.markDispatchFailed("段间设备状态变化", unknown = true)
+            seq.markDispatchFailed(SequenceExecutionController.REASON_DEVICE_STATE_CHANGED, unknown = true)
             return
         }
         if (!current.yieldSettingsReadbackForStart()) return // Try again on the next 100ms watch tick.
@@ -4811,13 +4845,25 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 library.permitsCustomStart(seq.document.id, parameters) &&
                 CustomCurveFirmwarePolicy.permits(parameters, coffeeFirmware)
         }
-        if (!started || current.extraction.state == ExtractionState.IDLE) {
-            cancelSequenceInterPourPreheat(seq)
-            seq.markDispatchFailed("后续段未达到启动条件", unknown = false)
+        if (current.extraction.state == ExtractionState.OUTCOME_UNKNOWN) {
+            seq.markDispatchFailed(SequenceExecutionController.REASON_NEXT_RUN_UNKNOWN, unknown = true)
             return
         }
-        if (current.extraction.state == ExtractionState.OUTCOME_UNKNOWN) {
-            seq.markDispatchFailed("后续段启动结果未知", unknown = true)
+        if (!started || current.extraction.state == ExtractionState.IDLE) {
+            val definitePreTransportReject = current.extraction.state in setOf(
+                ExtractionState.IDLE,
+                ExtractionState.ENDED_OBSERVED,
+            ) && (!started || current.extraction.lastStartRejectedBeforeTransport)
+            val canRetryInRest = definitePreTransportReject && canRetrySequenceSubPourInRest()
+            if (seq.onSyncDispatchRejected(now, canRetryInRest = canRetryInRest)) {
+                logs.record("sequence.sub_pour.sync_rejected_rest", mapOf(
+                    "ownerId" to ownerId,
+                    "runIndex" to run.index.toString(),
+                    "started" to started.toString(),
+                ))
+                return
+            }
+            cancelSequenceInterPourPreheat(seq)
             return
         }
         seq.markNextRunDispatched(run.index, now)

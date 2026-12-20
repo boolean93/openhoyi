@@ -2183,14 +2183,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         chart.referenceLabel = source
     }
     private fun shotLabel(state: ExtractionState) = getString(ExtractionStartObservationPresentation.stateLabel(state))
-    private fun stopLabel(reason: String) = when (reason) {
-        StopReason.TARGET_WEIGHT.name -> getString(R.string.extraction_stop_target)
-        StopReason.SCALE_UNAVAILABLE.name -> getString(R.string.extraction_stop_scale)
-        StopReason.TARE_UNCONFIRMED.name -> getString(R.string.extraction_stop_tare)
-        StopReason.START_CONDITIONS_CHANGED.name -> getString(R.string.extraction_stop_changed)
-        StopReason.MANUAL.name -> getString(R.string.extraction_stop_manual)
-        else -> getString(R.string.extraction_stop_unknown)
-    }
+    private fun stopLabel(reason: String) = getString(ExtractionStopReasonPresentation.labelRes(reason))
     private fun number(value: Int): String = String.format(Locale.ROOT, "%.2f", value / 100.0)
     private fun toast(value: String) = Toast.makeText(host, value, Toast.LENGTH_SHORT).show()
     private fun dp(value: Int) = (resources.displayMetrics.density * value).toInt()
