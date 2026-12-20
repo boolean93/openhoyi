@@ -143,6 +143,33 @@ internal object BeanArchivePresentation {
         }
     }
 
+    /** Prefix metadata (roaster · roastLevel [· brewStyle]) without phase badge, for ellipsizable row subtitles. */
+    fun compactIdentityMeta(
+        context: Context,
+        meta: BeanMetadataStore.Metadata,
+        includeBrewStyle: Boolean = false,
+    ): String? {
+        val parts = mutableListOf<String>()
+        if (meta.roaster.isNotBlank()) parts += meta.roaster
+        roastLevelLabel(context, meta.roastLevel)?.let { parts += it }
+        if (includeBrewStyle) {
+            brewStyleLabel(context, meta.brewStyle)?.let { parts += it }
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
+    /** Standalone phase/storage badge (e.g. "养豆第 1 天", "赏味期", "冷藏") kept untruncated on list rows. */
+    fun rowPhaseBadge(
+        context: Context,
+        batchMeta: BeanMetadataStore.BatchMetadata,
+        phase: BeanMetadataStore.BeanPhaseInfo?,
+    ): String? = phaseBadgeText(context, phase, compact = true)
+        ?: if (batchMeta.storageStatus.equals("CHILLED", ignoreCase = true)) {
+            context.getString(R.string.bean_v3_phase_chilled)
+        } else {
+            null
+        }
+
     /** Compact subtitle for bean list and preparation rows; returns null when nothing is filled. */
     fun compactMetaLine(
         context: Context,
@@ -152,17 +179,8 @@ internal object BeanArchivePresentation {
         includeBrewStyle: Boolean = false,
     ): String? {
         val parts = mutableListOf<String>()
-        if (meta.roaster.isNotBlank()) parts += meta.roaster
-        roastLevelLabel(context, meta.roastLevel)?.let { parts += it }
-        if (includeBrewStyle) {
-            brewStyleLabel(context, meta.brewStyle)?.let { parts += it }
-        }
-        val phaseText = phaseBadgeText(context, phase, compact = true)
-        if (phaseText != null) {
-            parts += phaseText
-        } else if (batchMeta.storageStatus.equals("CHILLED", ignoreCase = true)) {
-            parts += context.getString(R.string.bean_v3_phase_chilled)
-        }
+        compactIdentityMeta(context, meta, includeBrewStyle)?.let { parts += it }
+        rowPhaseBadge(context, batchMeta, phase)?.let { parts += it }
         return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }
 
@@ -779,8 +797,14 @@ internal fun ThemedActivity.showBeanRoastedDatePicker(
     if (this is MainActivity) trackDialog(dialog)
 }
 
+internal data class BeanRowMetaParts(
+    val identityMeta: String?,
+    val phaseBadge: String?,
+)
+
 internal interface BeanInventoryV3Support {
     fun compactRowMeta(context: Context, app: MobileApplication, batch: BeanBatch): String?
+    fun rowMetaParts(context: Context, app: MobileApplication, batch: BeanBatch): BeanRowMetaParts
     fun effectiveRoastedOn(app: MobileApplication, batch: BeanBatch): LocalDate?
     fun phaseOrRestingBadge(context: Context, app: MobileApplication, batch: BeanBatch, date: LocalDate?): String?
     fun addTimelineIfNeeded(
@@ -812,6 +836,16 @@ internal val beanInventoryV3Support: BeanInventoryV3Support = object : BeanInven
             phase = app.beanPhaseFor(batch),
             includeBrewStyle = false,
         )
+
+    override fun rowMetaParts(context: Context, app: MobileApplication, batch: BeanBatch): BeanRowMetaParts {
+        val meta = app.beanMetadataFor(batch.bean.id)
+        val batchMeta = app.beanBatchMetadataFor(batch.id)
+        val phase = app.beanPhaseFor(batch)
+        return BeanRowMetaParts(
+            identityMeta = BeanArchivePresentation.compactIdentityMeta(context, meta, includeBrewStyle = false),
+            phaseBadge = BeanArchivePresentation.rowPhaseBadge(context, batchMeta, phase),
+        )
+    }
 
     override fun effectiveRoastedOn(app: MobileApplication, batch: BeanBatch): LocalDate? =
         app.beanEffectiveRoastedOn(batch)

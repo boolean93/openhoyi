@@ -688,18 +688,38 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     LinearLayout.LayoutParams(productStyle.dp(24), productStyle.dp(24)).apply { marginEnd = productStyle.dp(12) })
             }
             val identity = productStyle.column("$semantic/identity")
-            val compactMeta = beanInventoryV3Support.compactRowMeta(host, app, item.batch)
+            val metaParts = beanInventoryV3Support.rowMetaParts(host, app, item.batch)
             productStyle.add(identity, productStyle.text(resolvedName, TaskProductVisualStyle.body, "$semantic/name"))
-            val batchLabel = listOfNotNull(
+            val batchPrefix = listOfNotNull(
                 getString(R.string.beans_batch_id, host.beanBatchNumber(inventory, item.batch.id)),
-                compactMeta,
+                metaParts.identityMeta,
                 if (isArchived) getString(R.string.beans_archived_badge) else null,
             ).joinToString(" · ")
-            productStyle.add(identity, productStyle.text(batchLabel,
-                TaskProductVisualStyle.auxiliary, "$semantic/batch", true).apply {
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            })
+            val badgeLabel = metaParts.phaseBadge
+            if (badgeLabel != null) {
+                val metaRow = productStyle.row("$semantic/meta-row").apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val prefixView = productStyle.text(batchPrefix, TaskProductVisualStyle.auxiliary, "$semantic/batch", true).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                val phaseView = productStyle.text(badgeLabel, TaskProductVisualStyle.auxiliary, "$semantic/phase").apply {
+                    maxLines = 1
+                    setTextColor(productStyle.accent)
+                    background = productStyle.shape(productStyle.selected, outline = true, radius = 999)
+                    setPadding(productStyle.dp(6), productStyle.dp(1), productStyle.dp(6), productStyle.dp(1))
+                }
+                metaRow.addView(prefixView, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = productStyle.dp(6) })
+                metaRow.addView(phaseView, LinearLayout.LayoutParams(-2, -2))
+                productStyle.add(identity, metaRow, 2)
+            } else {
+                productStyle.add(identity, productStyle.text(batchPrefix,
+                    TaskProductVisualStyle.auxiliary, "$semantic/batch", true).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+            }
             if (beanFlavor != null) {
                 productStyle.add(identity, productStyle.text(beanFlavor, TaskProductVisualStyle.auxiliary, "$semantic/flavor", true).apply {
                     maxLines = 1

@@ -140,4 +140,6 @@
     <string name="beanshelf_sync_last_sync_none">尚无同步记录</string>
     <string name="beanshelf_sync_last_sync_summary">最近同步 %1$s · %2$s</string>
     <string name="beanshelf_sync_refresh_action">刷新广播与状态</string>
+    <string name="beanshelf_sync_notification_channel">豆仓局域网同步</string>
+    <string name="beanshelf_sync_notification_running">豆仓局域网同步服务运行中 · 端口 %1$d</string>
 </resources>

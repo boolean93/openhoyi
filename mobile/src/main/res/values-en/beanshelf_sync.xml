@@ -140,4 +140,6 @@
     <string name="beanshelf_sync_last_sync_none">No sync history yet</string>
     <string name="beanshelf_sync_last_sync_summary">Last sync %1$s · %2$s</string>
     <string name="beanshelf_sync_refresh_action">Refresh Broadcast &amp; Status</string>
+    <string name="beanshelf_sync_notification_channel">BeanShelf LAN Sync</string>
+    <string name="beanshelf_sync_notification_running">BeanShelf LAN sync running · Port %1$d</string>
 </resources>

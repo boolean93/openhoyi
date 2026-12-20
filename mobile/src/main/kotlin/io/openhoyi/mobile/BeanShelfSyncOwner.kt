@@ -41,6 +41,23 @@ internal fun beanShelfSyncProcessAllowed(
 }
 
 /**
+ * Process-level lifecycle policy for BeanShelf LAN Sync:
+ * - While enabled, transient MobileService destruction (e.g. MIUI SmartPower background trim)
+ *   must NEVER stop the Application-owned LAN server or mDNS broadcaster.
+ * - Foreground DATA_SYNC keepalive is requested whenever the server is enabled & running
+ *   in an allowed main process.
+ */
+internal object BeanShelfSyncLifecyclePolicy {
+    fun shouldStopOnServiceDestroy(enabled: Boolean): Boolean = !enabled
+
+    fun shouldRequestKeepalive(
+        enabled: Boolean,
+        serverRunning: Boolean,
+        processAllowed: Boolean,
+    ): Boolean = enabled && serverRunning && processAllowed
+}
+
+/**
  * Package/build isolation port selector:
  * - Formal app (`io.openhoyi.mobile`, non-mock) defaults to 19731
  * - Mock app (`io.openhoyi.mobile.mock` or mock build) defaults to 19732
@@ -181,16 +198,15 @@ internal class BeanShelfSyncBackend(
             val linkId = SyncProtocol.beanShelfLinkId(cb.externalBeanId)
             matchedIds.add(cb.externalBeanId)
 
-            linkStore.upsertLink(
-                BeanSyncLinkStore.BeanLink(
-                    linkId = linkId,
-                    localBeanId = sb.localBeanId,
-                    localBatchId = sb.localBatchId,
-                    externalBeanId = cb.externalBeanId,
-                    peerId = clientId,
-                    linkedAtMs = now,
-                ),
+            val link = BeanSyncLinkStore.BeanLink(
+                linkId = linkId,
+                localBeanId = sb.localBeanId,
+                localBatchId = sb.localBatchId,
+                externalBeanId = cb.externalBeanId,
+                peerId = clientId,
+                linkedAtMs = now,
             )
+            linkStore.upsertLink(link)
 
             val currentBalance = batchesById[sb.localBatchId]?.balanceMg ?: sb.balanceMg
             val desiredBalance = cb.balanceMg.coerceAtLeast(0L)
@@ -215,6 +231,9 @@ internal class BeanShelfSyncBackend(
                     alignedBalance = ev.balanceMg
                 }
             }
+
+            // Record baseline AFTER reconcile alignment so pre-link history is never replayed.
+            ensurePeerLinkBaseline(clientId, link, inventory, journalProvider(), linkStore)
 
             val m = SyncDtos.MatchedLink()
             m.linkId = linkId
@@ -243,16 +262,19 @@ internal class BeanShelfSyncBackend(
         val now = clock()
         val inventory = inventoryProvider()
         val metadata = metadataProvider()
+        val journal = journalProvider()
         val linkStore = linkStoreProvider()
 
         val resp = SyncDtos.SyncBeansResponse()
         val stats = sessionStats[request.sessionId]
+        val incomingLinkIds = HashSet<String>()
 
         for (incoming in request.beans) {
             val resolvedLinkId = incoming.linkId.ifEmpty {
                 if (incoming.externalBeanId.isNotEmpty()) SyncProtocol.beanShelfLinkId(incoming.externalBeanId) else ""
             }
             if (resolvedLinkId.isEmpty()) continue
+            incomingLinkIds.add(resolvedLinkId)
 
             var existingLink = linkStore.findLink(resolvedLinkId)
                 ?: linkStore.findLinkByExternalBean(incoming.externalBeanId)
@@ -271,6 +293,7 @@ internal class BeanShelfSyncBackend(
                     metadata = metadata,
                     linkStore = linkStore,
                 )
+                ensurePeerLinkBaseline(clientId, created, inventory, journal, linkStore)
                 existingLink = created
                 val canonical = buildLocalBeanSnapshot(created, inventory, metadata)
                 if (canonical != null) {
@@ -278,6 +301,8 @@ internal class BeanShelfSyncBackend(
                 }
                 stats?.let { it.beansMergedCount++ }
             } else {
+                // Ensure baseline for newly paired / re-paired peers seeing an existing link for the first time.
+                ensurePeerLinkBaseline(clientId, existingLink, inventory, journal, linkStore)
                 // Linked beans ALWAYS accept status transitions (including DONE / FROZEN <-> archived).
                 val localSnap = buildLocalBeanSnapshot(existingLink, inventory, metadata) ?: continue
                 val mergedResult = SyncMatcher.mergeBeanFieldsLww(localSnap, incoming)
@@ -295,10 +320,23 @@ internal class BeanShelfSyncBackend(
             }
         }
 
-        // Export unlinked active OpenHOYI batches (balanceMg > 0 && !archived) to BeanShelf.
+        // Export unlinked active OpenHOYI batches (balanceMg > 0 && !archived) to BeanShelf,
+        // and also re-export existing server-originated links to a fresh/re-paired peer that has not seen them yet.
+        val peerBaselines = linkStore.peerCursor(clientId).linkBaselines
         for (bb in inventory.batches()) {
             val batch = bb.batch
-            if (linkStore.findLinkByBatch(batch.id) != null) continue
+            val existing = linkStore.findLinkByBatch(batch.id)
+            if (existing != null) {
+                if (existing.linkId in incomingLinkIds || peerBaselines.containsKey(existing.linkId)) continue
+                if (metadata.isArchived(batch.id) || bb.balanceMg <= 0L) continue
+                ensurePeerLinkBaseline(clientId, existing, inventory, journal, linkStore)
+                val snap = buildLocalBeanSnapshot(existing, inventory, metadata)
+                if (snap != null) {
+                    resp.newFromServer.add(snap)
+                    stats?.let { it.newServerBeansCount++ }
+                }
+                continue
+            }
             if (metadata.isArchived(batch.id) || bb.balanceMg <= 0L) continue
             val linkId = SyncProtocol.openHoyiLinkId(batch.id)
             val link = BeanSyncLinkStore.BeanLink(
@@ -310,6 +348,9 @@ internal class BeanShelfSyncBackend(
                 linkedAtMs = now,
             )
             linkStore.upsertLink(link)
+            // Snapshot balanceMg already includes all historical ledger events & brews up to now;
+            // freeze them in this peer's baseline so syncLedger & syncBrews never double-deduct!
+            ensurePeerLinkBaseline(clientId, link, inventory, journal, linkStore)
             val snap = buildLocalBeanSnapshot(link, inventory, metadata)
             if (snap != null) {
                 resp.newFromServer.add(snap)
@@ -378,9 +419,17 @@ internal class BeanShelfSyncBackend(
             if (SyncProtocol.isInternalSyncEventId(ev.eventId)) return@forEachIndexed
             val link = linkStore.findLinkByBatch(ev.batchId) ?: return@forEachIndexed
 
+            // Never replay ledger events that existed at or before this peer's link snapshot baseline!
+            val baseline = peerCursor.linkBaselines[link.linkId]
+            if (baseline != null && (index < baseline.baselineEventIndex || ev.eventId in baseline.baselineEventIds)) {
+                return@forEachIndexed
+            }
+
             val shotId = extractShotId(ev.eventId)
-            // If shot was reverted before ever syncing to this peer, suppress both consume & revert events.
-            if (shotId != null && shotId in revertedShotIds && !peerCursor.syncedShots.containsKey(shotId)) {
+            val wasBaselineShot = baseline != null && shotId != null && shotId in baseline.baselineShotIds
+            // If shot was reverted before ever syncing to this peer (and wasn't already baked into baseline),
+            // suppress both consume & revert events.
+            if (shotId != null && shotId in revertedShotIds && !peerCursor.syncedShots.containsKey(shotId) && !wasBaselineShot) {
                 return@forEachIndexed
             }
 
@@ -479,6 +528,12 @@ internal class BeanShelfSyncBackend(
                 ?: resolveFallbackShotLink(entry, inventory, linkStore)
                 ?: continue
 
+            // Never replay historical brews that existed at or before this peer's link snapshot baseline!
+            val baseline = peerCursor.linkBaselines[link.linkId]
+            if (baseline != null && shotId in baseline.baselineShotIds) {
+                continue
+            }
+
             // Authoritative real extraction check: either deducted via shot-dose:<shotId> (classified by
             // RealExtractionClassifier) OR explicitly associated non-rinse shot with positive dose & duration/weight.
             val isRealExtraction = consumeEv != null || isQualifiedFallbackShot(entry)
@@ -552,6 +607,38 @@ internal class BeanShelfSyncBackend(
         resp.committedEventSeq = request.ackedServerEventSeq
         resp.committedBrewSeq = request.ackedServerBrewSeq
         return resp
+    }
+
+    private fun ensurePeerLinkBaseline(
+        clientId: String,
+        link: BeanSyncLinkStore.BeanLink,
+        inventory: BeanInventory,
+        journal: BrewJournal,
+        linkStore: BeanSyncLinkStore,
+    ) {
+        if (linkStore.peerCursor(clientId).linkBaselines.containsKey(link.linkId)) return
+        val allEvents = inventory.events()
+        val batchEventIds = LinkedHashSet<String>()
+        val batchShotIds = LinkedHashSet<String>()
+        for (ev in allEvents) {
+            if (ev.batchId != link.localBatchId) continue
+            batchEventIds.add(ev.eventId)
+            extractShotId(ev.eventId)?.let { batchShotIds.add(it) }
+        }
+        for (entry in journal.entries()) {
+            if (entry.notes.beanId == link.localBeanId) {
+                batchShotIds.add(entry.observation.id)
+            }
+        }
+        linkStore.recordPeerLinkBaselineIfAbsent(
+            peerId = clientId,
+            baseline = BeanSyncLinkStore.PeerLinkBaseline(
+                linkId = link.linkId,
+                baselineEventIndex = allEvents.size,
+                baselineEventIds = batchEventIds,
+                baselineShotIds = batchShotIds,
+            ),
+        )
     }
 
     private fun collectUnlinkedServerSummaries(
@@ -1037,7 +1124,11 @@ internal class BeanShelfSyncOwner(private val app: MobileApplication) {
 
     fun serviceDestroyed(service: MobileService) {
         serviceActive = false
-        stopServerInternal()
+        if (BeanShelfSyncLifecyclePolicy.shouldStopOnServiceDestroy(prefs.enabled)) {
+            stopServerInternal()
+        } else {
+            publishState()
+        }
     }
 
     fun setEnabled(enabled: Boolean) {
@@ -1046,6 +1137,7 @@ internal class BeanShelfSyncOwner(private val app: MobileApplication) {
             startServerInternal()
         } else {
             stopServerInternal()
+            releaseSyncKeepaliveService()
         }
     }
 
@@ -1133,6 +1225,38 @@ internal class BeanShelfSyncOwner(private val app: MobileApplication) {
                 appendLog("ERROR", "启动同步服务失败：$lastError")
             }
             publishStateLocked()
+        }
+        if (BeanShelfSyncLifecyclePolicy.shouldRequestKeepalive(
+                enabled = prefs.enabled,
+                serverRunning = serverHost.isRunning,
+                processAllowed = true,
+            )
+        ) {
+            requestSyncKeepaliveService()
+        }
+    }
+
+    private fun requestSyncKeepaliveService() {
+        runCatching {
+            val intent = android.content.Intent(app, MobileService::class.java)
+                .setAction(MobileService.SYNC_KEEPALIVE)
+            if (Build.VERSION.SDK_INT >= 26) {
+                app.startForegroundService(intent)
+            } else {
+                app.startService(intent)
+            }
+        }.onFailure { err ->
+            appendLog("WARN", "前台保活请求未生效(${err.javaClass.simpleName})，服务仍在进程内保持运行")
+        }
+    }
+
+    private fun releaseSyncKeepaliveService() {
+        runCatching {
+            if (serviceActive) {
+                val intent = android.content.Intent(app, MobileService::class.java)
+                    .setAction(MobileService.SYNC_RELEASE)
+                app.startService(intent)
+            }
         }
     }
 

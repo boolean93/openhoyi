@@ -689,7 +689,10 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             it.visibility = View.GONE
             style.add(support, it, 6)
         }
-        support.addView(preview, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        support.addView(preview, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = style.dp(10)
+            bottomMargin = style.dp(8)
+        })
         style.add(support, style.text(getString(R.string.dose_confirm_deducts_hint), TaskProductVisualStyle.auxiliary, "product/preparation/deduct-hint", true), 8)
         val select = action(getString(if (launchExtraction) R.string.dose_confirm_and_brew else R.string.dose_confirm_one_step), primary = true) {}
         primaryActionBtn = select

@@ -39,7 +39,7 @@ class BeanShelfSyncBackendTest {
     }
 
     @Test
-    fun processAndPackageIsolationRulesAreEnforced() {
+    fun processAndPackageIsolationAndKeepaliveLifecycleRulesAreEnforced() {
         assertTrue(beanShelfSyncProcessAllowed("io.openhoyi.mobile", "io.openhoyi.mobile", mockMode = false))
         assertTrue(beanShelfSyncProcessAllowed("io.openhoyi.mobile", null, mockMode = false))
         assertFalse(beanShelfSyncProcessAllowed("io.openhoyi.mobile", "io.openhoyi.mobile:backup_restart", mockMode = false))
@@ -51,6 +51,272 @@ class BeanShelfSyncBackendTest {
         assertEquals(SyncProtocol.DEFAULT_PORT_RELEASE, beanShelfSyncDefaultPort("io.openhoyi.mobile", mockMode = false))
         assertEquals(SyncProtocol.DEFAULT_PORT_MOCK, beanShelfSyncDefaultPort("io.openhoyi.mobile.mock", mockMode = true))
         assertEquals(SyncProtocol.DEFAULT_PORT_MOCK, beanShelfSyncDefaultPort("io.openhoyi.mobile.mock", mockMode = false))
+
+        // P1: MobileService.onDestroy() must NEVER stop the LAN server while sync is enabled.
+        assertFalse(BeanShelfSyncLifecyclePolicy.shouldStopOnServiceDestroy(enabled = true))
+        assertTrue(BeanShelfSyncLifecyclePolicy.shouldStopOnServiceDestroy(enabled = false))
+        assertTrue(BeanShelfSyncLifecyclePolicy.shouldRequestKeepalive(enabled = true, serverRunning = true, processAllowed = true))
+        assertFalse(BeanShelfSyncLifecyclePolicy.shouldRequestKeepalive(enabled = false, serverRunning = true, processAllowed = true))
+        assertFalse(BeanShelfSyncLifecyclePolicy.shouldRequestKeepalive(enabled = true, serverRunning = false, processAllowed = true))
+        assertFalse(BeanShelfSyncLifecyclePolicy.shouldRequestKeepalive(enabled = true, serverRunning = true, processAllowed = false))
+    }
+
+    @Test
+    fun initialSyncNeverReplaysPreLinkHistoricalLedgerOrBrewsAndNeverDoubleDeducts() {
+        val clock = AtomicLong(1_766_300_000_000L)
+        val inventory = BeanInventory(MemBinStorage(), clock = { clock.get() })
+        val metadata = BeanMetadataStore(MemTextStorage(), clock = { clock.get() })
+        val journal = BrewJournal(MemTextStorage(), clock = { clock.get() })
+        val linkStore = BeanSyncLinkStore(MemTextStorage())
+        val secretsStore = BeanSyncSecretsStore(MemTextStorage()) { "hoyi-srv-p0" }
+
+        // QA P0 fixture: initial 250g -> 12 historical shots (-18g each = -216g) + 14 historical adjustments (+36g net)
+        // Total 26 non-ADD historical ledger events + 12 historical ENDED shots -> exact balance = 70g!
+        val beanId = "bean-local-stock-250"
+        val batchId = "batch-local-stock-250"
+        inventory.addBatch(
+            "add-250",
+            BeanBatch(batchId, Bean(beanId, "MockDemo-NotRealStock-250g"), 250_000L, null, LocalDate.of(2026, 12, 1)),
+            1_766_200_000_000L,
+        )
+        for (i in 1..12) {
+            val sid = "hist-shot-$i"
+            val ts = 1_766_200_000_000L + i * 60_000L
+            inventory.consume("shot-dose:$sid", batchId, 18_000L, ts)
+            journal.observe(
+                BrewJournal.Observation(
+                    id = sid,
+                    curveId = "factory-v3-002",
+                    startedAtMs = ts,
+                    endedAtMs = ts + 28_000L,
+                    elapsedMs = 28_000L,
+                    status = "ENDED",
+                    reason = "TARGET_WEIGHT",
+                    weightHundredthsGram = 3600,
+                    observedMachineElapsedSeconds = 28,
+                    timingEvidenceVersion = 1,
+                ),
+            )
+            journal.edit(sid, BrewJournal.Notes(beanId, "MockDemo-NotRealStock-250g", 18_000L, "12", "", "", ""))
+        }
+        // 14 extra historical manual adjust events (+36g net: 10x +5g = +50g, 4x -3.5g = -14g => +36g; 250 - 216 + 36 = 70g)
+        for (i in 1..10) {
+            inventory.adjust("hist-adj-plus-$i", batchId, 5_000L, "历史补录", 1_766_220_000_000L + i * 1000L)
+        }
+        for (i in 1..4) {
+            inventory.adjust("hist-adj-minus-$i", batchId, -3_500L, "历史损耗", 1_766_230_000_000L + i * 1000L)
+        }
+        assertEquals(27, inventory.events().size) // 1 ADD + 26 historical events
+        assertEquals(70_000L, inventory.batches().single { it.batch.id == batchId }.balanceMg)
+
+        val backend = BeanShelfSyncBackend(
+            serverAppId = SyncProtocol.APP_ID_OPENHOYI_MOCK,
+            serverBuildType = "mock",
+            serverVersionName = "0.2.0",
+            deviceName = "Xiaomi Pad 5 Pro",
+            inventoryProvider = { inventory },
+            metadataProvider = { metadata },
+            journalProvider = { journal },
+            linkStoreProvider = { linkStore },
+            secretsStoreProvider = { secretsStore },
+            samplesProvider = { emptyList() },
+            curveMetaProvider = { BeanShelfCurveMeta("经典 9 bar", SyncProtocol.BREW_MODE_ESPRESSO, 93, "") },
+            clock = { clock.get() },
+        )
+        val serverHost = SyncServerHost(backend) { clock.get() }
+        val port = serverHost.start(0, true)
+        try {
+            val client = SyncClientEngine(TinyHttpClient()) { clock.get() }
+            fun pair(clientId: String): String {
+                val pin = serverHost.rotatePin().pin
+                val req = SyncDtos.PairRequest().apply {
+                    this.clientId = clientId
+                    clientAppId = SyncProtocol.APP_ID_BEANSHELF
+                    clientVersionName = "5.64.27"
+                    clientDeviceName = "BeanShelf QA"
+                    this.pin = pin
+                }
+                return client.requestPairing("127.0.0.1", port, req).authToken!!
+            }
+
+            val token1 = pair("bs-qa-1")
+            var eventSeq = 0L
+            var brewSeq = 0L
+            var lastSync = 0L
+            val r1NewBeans = mutableListOf<SyncDtos.BeanSnapshotDto>()
+            val r1ServerEvents = mutableListOf<SyncDtos.LedgerEventDto>()
+            val r1Brews = mutableListOf<SyncDtos.BrewRecordDto>()
+
+            // Round 1: Initial handshake (sinceServerEventSeq=0, sinceBrewSeq=0)
+            client.runFullSync(
+                "127.0.0.1", port, "bs-qa-1", token1,
+                object : SyncClientEngine.SyncClientDelegate {
+                    override fun getClientAppId() = SyncProtocol.APP_ID_BEANSHELF
+                    override fun getClientVersionName() = "5.64.27"
+                    override fun getClientDeviceName() = "BeanShelf QA"
+                    override fun getLastServerEventSeq(serverId: String) = eventSeq
+                    override fun getLastServerBrewSeq(serverId: String) = brewSeq
+                    override fun getLastSyncMs(serverId: String) = lastSync
+                    override fun collectUnlinkedCellarBeans(serverId: String) = emptyList<SyncDtos.UnlinkedCellarBean>()
+                    override fun applyReconciledLinks(serverId: String, matchedLinks: List<SyncDtos.MatchedLink>) {}
+                    override fun collectBeansToSync(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BeanSnapshotDto>()
+                    override fun applyBeansFromServer(serverId: String, mergedBeans: List<SyncDtos.BeanSnapshotDto>, newFromServer: List<SyncDtos.BeanSnapshotDto>) {
+                        r1NewBeans.addAll(newFromServer)
+                    }
+                    override fun collectOutgoingLedgerEvents(serverId: String) = emptyList<SyncDtos.LedgerEventDto>()
+                    override fun applyServerLedgerEvents(serverId: String, appliedClientEventIds: List<String>, nonShotServerEvents: List<SyncDtos.LedgerEventDto>, warnings: List<SyncDtos.SyncWarningDto>) {
+                        r1ServerEvents.addAll(nonShotServerEvents)
+                    }
+                    override fun collectClientBrewNoteUpdates(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BrewNoteUpdateDto>()
+                    override fun applyBrewsFromServer(serverId: String, brews: List<SyncDtos.BrewRecordDto>, revertedShots: List<SyncDtos.RevertedShotDto>, serverNoteUpdates: List<SyncDtos.BrewNoteUpdateDto>) {
+                        r1Brews.addAll(brews)
+                    }
+                    override fun commitSyncCursors(serverId: String, eventSeqAck: Long, brewSeqAck: Long, syncedAtMs: Long) {
+                        eventSeq = eventSeqAck; brewSeq = brewSeqAck; lastSync = syncedAtMs
+                    }
+                },
+            )
+
+            assertEquals(1, r1NewBeans.size)
+            val exportedLinkId = SyncProtocol.openHoyiLinkId(batchId)
+            assertEquals(exportedLinkId, r1NewBeans[0].linkId)
+            assertEquals(70_000L, r1NewBeans[0].balanceMg)
+            // P0 critical assertions: ZERO pre-link historical ledger events & ZERO pre-link historical brews!
+            assertTrue("Must not replay pre-link ledger events", r1ServerEvents.isEmpty())
+            assertTrue("Must not replay pre-link historical brews", r1Brews.isEmpty())
+
+            // Round 2: BeanShelf echoes back 70g STOCK -> OpenHOYI must stay 70g, not archived!
+            clock.addAndGet(5_000L)
+            client.runFullSync(
+                "127.0.0.1", port, "bs-qa-1", token1,
+                object : SyncClientEngine.SyncClientDelegate {
+                    override fun getClientAppId() = SyncProtocol.APP_ID_BEANSHELF
+                    override fun getClientVersionName() = "5.64.27"
+                    override fun getClientDeviceName() = "BeanShelf QA"
+                    override fun getLastServerEventSeq(serverId: String) = eventSeq
+                    override fun getLastServerBrewSeq(serverId: String) = brewSeq
+                    override fun getLastSyncMs(serverId: String) = lastSync
+                    override fun collectUnlinkedCellarBeans(serverId: String) = emptyList<SyncDtos.UnlinkedCellarBean>()
+                    override fun applyReconciledLinks(serverId: String, matchedLinks: List<SyncDtos.MatchedLink>) {}
+                    override fun collectBeansToSync(serverId: String, sinceMs: Long) = listOf(
+                        SyncDtos.BeanSnapshotDto().apply {
+                            linkId = exportedLinkId
+                            externalBeanId = "bs-created-99"
+                            name = "MockDemo-NotRealStock-250g"
+                            initialMg = 250_000L
+                            balanceMg = 70_000L
+                            storageStatus = SyncProtocol.STATUS_STOCK
+                            archived = false
+                        },
+                    )
+                    override fun applyBeansFromServer(serverId: String, mergedBeans: List<SyncDtos.BeanSnapshotDto>, newFromServer: List<SyncDtos.BeanSnapshotDto>) {}
+                    override fun collectOutgoingLedgerEvents(serverId: String) = emptyList<SyncDtos.LedgerEventDto>()
+                    override fun applyServerLedgerEvents(serverId: String, appliedClientEventIds: List<String>, nonShotServerEvents: List<SyncDtos.LedgerEventDto>, warnings: List<SyncDtos.SyncWarningDto>) {
+                        assertTrue(nonShotServerEvents.isEmpty())
+                    }
+                    override fun collectClientBrewNoteUpdates(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BrewNoteUpdateDto>()
+                    override fun applyBrewsFromServer(serverId: String, brews: List<SyncDtos.BrewRecordDto>, revertedShots: List<SyncDtos.RevertedShotDto>, serverNoteUpdates: List<SyncDtos.BrewNoteUpdateDto>) {
+                        assertTrue(brews.isEmpty())
+                    }
+                    override fun commitSyncCursors(serverId: String, eventSeqAck: Long, brewSeqAck: Long, syncedAtMs: Long) {
+                        eventSeq = eventSeqAck; brewSeq = brewSeqAck; lastSync = syncedAtMs
+                    }
+                },
+            )
+            assertEquals(70_000L, inventory.batches().single { it.batch.id == batchId }.balanceMg)
+            assertFalse(metadata.isArchived(batchId))
+            assertEquals(SyncProtocol.STATUS_STOCK, metadata.effectiveStorageStatus(batchId))
+
+            // Round 3: Pull 1 NEW shot (-18g) after linking -> ONLY this 1 new shot is exported (70g - 18g = 52g)!
+            clock.addAndGet(10_000L)
+            val newShotId = "new-shot-after-link"
+            inventory.consume("shot-dose:$newShotId", batchId, 18_000L, clock.get())
+            journal.observe(
+                BrewJournal.Observation(
+                    id = newShotId,
+                    curveId = "factory-v3-002",
+                    startedAtMs = clock.get(),
+                    endedAtMs = clock.get() + 29_000L,
+                    elapsedMs = 29_000L,
+                    status = "ENDED",
+                    reason = "TARGET_WEIGHT",
+                    weightHundredthsGram = 3650,
+                    observedMachineElapsedSeconds = 29,
+                    timingEvidenceVersion = 1,
+                ),
+            )
+            journal.edit(newShotId, BrewJournal.Notes(beanId, "MockDemo-NotRealStock-250g", 18_000L, "12", "", "甜感好", ""))
+            assertEquals(52_000L, inventory.batches().single { it.batch.id == batchId }.balanceMg)
+
+            val r3Brews = mutableListOf<SyncDtos.BrewRecordDto>()
+            client.runFullSync(
+                "127.0.0.1", port, "bs-qa-1", token1,
+                object : SyncClientEngine.SyncClientDelegate {
+                    override fun getClientAppId() = SyncProtocol.APP_ID_BEANSHELF
+                    override fun getClientVersionName() = "5.64.27"
+                    override fun getClientDeviceName() = "BeanShelf QA"
+                    override fun getLastServerEventSeq(serverId: String) = eventSeq
+                    override fun getLastServerBrewSeq(serverId: String) = brewSeq
+                    override fun getLastSyncMs(serverId: String) = lastSync
+                    override fun collectUnlinkedCellarBeans(serverId: String) = emptyList<SyncDtos.UnlinkedCellarBean>()
+                    override fun applyReconciledLinks(serverId: String, matchedLinks: List<SyncDtos.MatchedLink>) {}
+                    override fun collectBeansToSync(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BeanSnapshotDto>()
+                    override fun applyBeansFromServer(serverId: String, mergedBeans: List<SyncDtos.BeanSnapshotDto>, newFromServer: List<SyncDtos.BeanSnapshotDto>) {}
+                    override fun collectOutgoingLedgerEvents(serverId: String) = emptyList<SyncDtos.LedgerEventDto>()
+                    override fun applyServerLedgerEvents(serverId: String, appliedClientEventIds: List<String>, nonShotServerEvents: List<SyncDtos.LedgerEventDto>, warnings: List<SyncDtos.SyncWarningDto>) {}
+                    override fun collectClientBrewNoteUpdates(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BrewNoteUpdateDto>()
+                    override fun applyBrewsFromServer(serverId: String, brews: List<SyncDtos.BrewRecordDto>, revertedShots: List<SyncDtos.RevertedShotDto>, serverNoteUpdates: List<SyncDtos.BrewNoteUpdateDto>) {
+                        r3Brews.addAll(brews)
+                    }
+                    override fun commitSyncCursors(serverId: String, eventSeqAck: Long, brewSeqAck: Long, syncedAtMs: Long) {
+                        eventSeq = eventSeqAck; brewSeq = brewSeqAck; lastSync = syncedAtMs
+                    }
+                },
+            )
+            assertEquals(1, r3Brews.size)
+            assertEquals(newShotId, r3Brews[0].shotId)
+            assertEquals(18_000L, r3Brews[0].doseMg)
+
+            // Round 4: Unpair + re-pair (cursor reset to 0) must re-baseline at 52g and NEVER replay history!
+            linkStore.removeLinksForPeer("bs-qa-1")
+            secretsStore.unpairDevice("bs-qa-1")
+            val token2 = pair("bs-qa-1")
+            val r4NewBeans = mutableListOf<SyncDtos.BeanSnapshotDto>()
+            val r4Events = mutableListOf<SyncDtos.LedgerEventDto>()
+            val r4Brews = mutableListOf<SyncDtos.BrewRecordDto>()
+            client.runFullSync(
+                "127.0.0.1", port, "bs-qa-1", token2,
+                object : SyncClientEngine.SyncClientDelegate {
+                    override fun getClientAppId() = SyncProtocol.APP_ID_BEANSHELF
+                    override fun getClientVersionName() = "5.64.27"
+                    override fun getClientDeviceName() = "BeanShelf QA"
+                    override fun getLastServerEventSeq(serverId: String) = 0L
+                    override fun getLastServerBrewSeq(serverId: String) = 0L
+                    override fun getLastSyncMs(serverId: String) = 0L
+                    override fun collectUnlinkedCellarBeans(serverId: String) = emptyList<SyncDtos.UnlinkedCellarBean>()
+                    override fun applyReconciledLinks(serverId: String, matchedLinks: List<SyncDtos.MatchedLink>) {}
+                    override fun collectBeansToSync(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BeanSnapshotDto>()
+                    override fun applyBeansFromServer(serverId: String, mergedBeans: List<SyncDtos.BeanSnapshotDto>, newFromServer: List<SyncDtos.BeanSnapshotDto>) {
+                        r4NewBeans.addAll(newFromServer)
+                    }
+                    override fun collectOutgoingLedgerEvents(serverId: String) = emptyList<SyncDtos.LedgerEventDto>()
+                    override fun applyServerLedgerEvents(serverId: String, appliedClientEventIds: List<String>, nonShotServerEvents: List<SyncDtos.LedgerEventDto>, warnings: List<SyncDtos.SyncWarningDto>) {
+                        r4Events.addAll(nonShotServerEvents)
+                    }
+                    override fun collectClientBrewNoteUpdates(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BrewNoteUpdateDto>()
+                    override fun applyBrewsFromServer(serverId: String, brews: List<SyncDtos.BrewRecordDto>, revertedShots: List<SyncDtos.RevertedShotDto>, serverNoteUpdates: List<SyncDtos.BrewNoteUpdateDto>) {
+                        r4Brews.addAll(brews)
+                    }
+                    override fun commitSyncCursors(serverId: String, eventSeqAck: Long, brewSeqAck: Long, syncedAtMs: Long) {}
+                },
+            )
+            assertEquals(1, r4NewBeans.size)
+            assertEquals(52_000L, r4NewBeans[0].balanceMg)
+            assertTrue(r4Events.isEmpty())
+            assertTrue(r4Brews.isEmpty())
+        } finally {
+            serverHost.stop()
+        }
     }
 
     @Test
@@ -120,36 +386,23 @@ class BeanShelfSyncBackendTest {
         // 3) Unsettled deferred preparation intent (MUST NEVER leak into sync ledger!)
         preparation.prepare("prep-deferred-1", "batch-local-1", "bean-local-1", "埃塞 班莎 日晒", 18_000L, inventory)
 
-        // 4) Committed real extraction shot-1 (with PR #327 compensated temperature!) + shot-2 reverted BEFORE sync
-        inventory.consume("shot-dose:shot-1", "batch-local-1", 18_000L, 1_766_210_000_000L)
-        // Restore 18g so balance before reconcile is still 180g? Let's keep balance = 162g after consume or adjust;
-        // Wait: 180g - 18g = 162g! Let's make cellar balance = 150g so reconcile delta = -12g.
+        // 4) Pre-link historical shot-0 (already reflected in local balance 162g; MUST NOT replay in Round 1!)
+        inventory.consume("shot-dose:shot-0", "batch-local-1", 18_000L, 1_766_209_000_000L) // balance = 162g; cellar = 150g -> reconcile delta = -12g
         journal.observe(
             BrewJournal.Observation(
-                id = "shot-1",
+                id = "shot-0",
                 curveId = "factory-v3-002",
-                startedAtMs = 1_766_210_000_000L,
-                endedAtMs = 1_766_210_029_000L,
-                elapsedMs = 29_000L,
+                startedAtMs = 1_766_209_000_000L,
+                endedAtMs = 1_766_209_027_000L,
+                elapsedMs = 27_000L,
                 status = "ENDED",
                 reason = "TARGET_WEIGHT",
-                weightHundredthsGram = 3820,
-                observedMachineElapsedSeconds = 29,
+                weightHundredthsGram = 3600,
+                observedMachineElapsedSeconds = 27,
                 timingEvidenceVersion = 1,
             ),
         )
-        journal.edit("shot-1", BrewJournal.Notes("bean-local-1", "埃塞 班莎 日晒", 18_000L, "DF64 12.5", "", "前段焦糖香", "", rating = 3, notesUpdatedAtMs = 1_766_210_100_000L))
-
-        // Shot-2: deducted and reverted BEFORE first sync -> must be completely skipped (zero pollution)
-        inventory.consume("shot-dose:shot-2", "batch-local-1", 18_000L, 1_766_211_000_000L)
-        inventory.adjust("shot-revert:shot-2", "batch-local-1", 18_000L, "误按冲洗", 1_766_211_010_000L)
-        journal.observe(
-            BrewJournal.Observation(
-                id = "shot-2", curveId = "factory-v3-002", startedAtMs = 1_766_211_000_000L,
-                endedAtMs = 1_766_211_020_000L, elapsedMs = 20_000L, status = "ENDED", reason = null, weightHundredthsGram = 3000,
-                observedMachineElapsedSeconds = 20, timingEvidenceVersion = 1,
-            ),
-        )
+        journal.edit("shot-0", BrewJournal.Notes("bean-local-1", "埃塞 班莎 日晒", 18_000L, "DF64 12.5", "", "建联前历史出杯", ""))
 
         val shotSamples = mapOf(
             "shot-1" to listOf(
@@ -308,23 +561,7 @@ class BeanShelfSyncBackendTest {
                     round1Warnings.addAll(warnings)
                 }
 
-                override fun collectClientBrewNoteUpdates(serverId: String, sinceMs: Long) = listOf(
-                    // Newer note/rating for shot-1 -> should update OpenHOYI BrewJournal
-                    SyncDtos.BrewNoteUpdateDto().apply {
-                        shotId = "shot-1"
-                        rating = 5
-                        taste = "冷却后莓果酸质更亮"
-                        grind = "DF64 12.5"
-                        notesUpdatedAtMs = 1_766_217_500_000L
-                    },
-                    // Manual non-HOYI brew ID -> MUST NEVER be inserted into OpenHOYI BrewJournal!
-                    SyncDtos.BrewNoteUpdateDto().apply {
-                        shotId = "manual-v60-999"
-                        rating = 5
-                        taste = "豆仓手冲"
-                        notesUpdatedAtMs = 1_766_217_500_000L
-                    },
-                )
+                override fun collectClientBrewNoteUpdates(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BrewNoteUpdateDto>()
 
                 override fun applyBrewsFromServer(
                     serverId: String,
@@ -367,9 +604,86 @@ class BeanShelfSyncBackendTest {
             // Deferred bean_preparation intent never exported!
             assertTrue(round1NonShotServerEvents.none { it.eventId == "prep-deferred-1" })
 
-            // Real extraction shot-1 pushed with PR #327 compensated temp (avg of 9250, 9270, 9230 = 9250)
-            assertEquals(1, round1Brews.size)
-            val pushedBrew = round1Brews[0]
+            // Pre-link historical shot-0 MUST NOT be replayed in Round 1!
+            assertTrue(round1Brews.isEmpty())
+            assertTrue(round1Reverts.isEmpty())
+
+            // ---- Post-link real extraction shot-1 (PR #327 compensated temp) + shot-2 reverted BEFORE sync ----
+            clock.addAndGet(5_000L)
+            inventory.consume("shot-dose:shot-1", "batch-local-1", 18_000L, clock.get())
+            journal.observe(
+                BrewJournal.Observation(
+                    id = "shot-1",
+                    curveId = "factory-v3-002",
+                    startedAtMs = clock.get(),
+                    endedAtMs = clock.get() + 29_000L,
+                    elapsedMs = 29_000L,
+                    status = "ENDED",
+                    reason = "TARGET_WEIGHT",
+                    weightHundredthsGram = 3820,
+                    observedMachineElapsedSeconds = 29,
+                    timingEvidenceVersion = 1,
+                ),
+            )
+            journal.edit("shot-1", BrewJournal.Notes("bean-local-1", "埃塞 班莎 日晒", 18_000L, "DF64 12.5", "", "前段焦糖香", "", rating = 3, notesUpdatedAtMs = clock.get() + 100L))
+
+            inventory.consume("shot-dose:shot-2", "batch-local-1", 18_000L, clock.get() + 1000L)
+            inventory.adjust("shot-revert:shot-2", "batch-local-1", 18_000L, "误按冲洗", clock.get() + 1010L)
+            journal.observe(
+                BrewJournal.Observation(
+                    id = "shot-2", curveId = "factory-v3-002", startedAtMs = clock.get() + 1000L,
+                    endedAtMs = clock.get() + 21_000L, elapsedMs = 20_000L, status = "ENDED", reason = null, weightHundredthsGram = 3000,
+                    observedMachineElapsedSeconds = 20, timingEvidenceVersion = 1,
+                ),
+            )
+
+            // ---- Sync Round 2: Real brew push (PR #327 temp), skip unsynced revert shot-2, client note LWW ----
+            clock.addAndGet(10_000L)
+            val round2Brews = mutableListOf<SyncDtos.BrewRecordDto>()
+            val round2RevertsPre = mutableListOf<SyncDtos.RevertedShotDto>()
+            client.runFullSync(
+                "127.0.0.1", port, "bs-cli-phone", token,
+                object : SyncClientEngine.SyncClientDelegate {
+                    override fun getClientAppId() = SyncProtocol.APP_ID_BEANSHELF
+                    override fun getClientVersionName() = "5.64.27"
+                    override fun getClientDeviceName() = "Pixel 9"
+                    override fun getLastServerEventSeq(serverId: String) = lastEventSeq
+                    override fun getLastServerBrewSeq(serverId: String) = lastBrewSeq
+                    override fun getLastSyncMs(serverId: String) = lastSyncMs
+                    override fun collectUnlinkedCellarBeans(serverId: String) = emptyList<SyncDtos.UnlinkedCellarBean>()
+                    override fun applyReconciledLinks(serverId: String, matchedLinks: List<SyncDtos.MatchedLink>) {}
+                    override fun collectBeansToSync(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BeanSnapshotDto>()
+                    override fun applyBeansFromServer(serverId: String, mergedBeans: List<SyncDtos.BeanSnapshotDto>, newFromServer: List<SyncDtos.BeanSnapshotDto>) {}
+                    override fun collectOutgoingLedgerEvents(serverId: String) = emptyList<SyncDtos.LedgerEventDto>()
+                    override fun applyServerLedgerEvents(serverId: String, appliedClientEventIds: List<String>, nonShotServerEvents: List<SyncDtos.LedgerEventDto>, warnings: List<SyncDtos.SyncWarningDto>) {}
+                    override fun collectClientBrewNoteUpdates(serverId: String, sinceMs: Long) = listOf(
+                        SyncDtos.BrewNoteUpdateDto().apply {
+                            shotId = "shot-1"
+                            rating = 5
+                            taste = "冷却后莓果酸质更亮"
+                            grind = "DF64 12.5"
+                            notesUpdatedAtMs = clock.get() + 500L
+                        },
+                        SyncDtos.BrewNoteUpdateDto().apply {
+                            shotId = "manual-v60-999"
+                            rating = 5
+                            taste = "豆仓手冲"
+                            notesUpdatedAtMs = clock.get() + 500L
+                        },
+                    )
+                    override fun applyBrewsFromServer(serverId: String, brews: List<SyncDtos.BrewRecordDto>, revertedShots: List<SyncDtos.RevertedShotDto>, serverNoteUpdates: List<SyncDtos.BrewNoteUpdateDto>) {
+                        round2Brews.addAll(brews)
+                        round2RevertsPre.addAll(revertedShots)
+                    }
+                    override fun commitSyncCursors(serverId: String, eventSeq: Long, brewSeq: Long, syncedAtMs: Long) {
+                        lastEventSeq = eventSeq
+                        lastBrewSeq = brewSeq
+                        lastSyncMs = syncedAtMs
+                    }
+                },
+            )
+            assertEquals(1, round2Brews.size)
+            val pushedBrew = round2Brews[0]
             assertEquals("shot-1", pushedBrew.shotId)
             assertEquals("bs:1001", pushedBrew.linkId)
             assertEquals(9250, pushedBrew.measuredTempAvgHundredthsC)
@@ -377,15 +691,13 @@ class BeanShelfSyncBackendTest {
             assertTrue(pushedBrew.tempCompensated)
             assertEquals(91, pushedBrew.peakPressureTenthsBar)
             assertEquals(5000L, pushedBrew.firstDropMs)
-            // Shot-2 was reverted before syncing -> neither in brews nor revertedShots!
-            assertTrue(round1Reverts.isEmpty())
+            assertTrue(round2RevertsPre.isEmpty())
 
-            // Client note update applied to shot-1, and manual-v60-999 was NOT inserted into BrewJournal!
             assertEquals(5, journal.find("shot-1")!!.notes.rating)
             assertEquals("冷却后莓果酸质更亮", journal.find("shot-1")!!.notes.taste)
             assertNull(journal.find("manual-v60-999"))
 
-            // ---- Sync Round 2: Linked DONE->archived, Shot-1 reverted AFTER sync, OpenHOYI newer note ----
+            // ---- Sync Round 3: Linked DONE->archived, Shot-1 reverted AFTER sync ----
             clock.addAndGet(10_000L)
             // User reverts shot-1 after it was already synced to BeanShelf!
             inventory.adjust("shot-revert:shot-1", "batch-local-1", 18_000L, "撤销误关联萃取", clock.get())

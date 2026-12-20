@@ -34,6 +34,13 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
         val lastNotesUpdatedAtMs: Long = 0L,
     )
 
+    data class PeerLinkBaseline(
+        val linkId: String,
+        val baselineEventIndex: Int,
+        val baselineEventIds: Set<String> = emptySet(),
+        val baselineShotIds: Set<String> = emptySet(),
+    )
+
     data class PeerCursor(
         val peerId: String,
         val lastEventSeq: Long = 0L,
@@ -41,6 +48,7 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
         val lastSyncMs: Long = 0L,
         val lastSyncSummary: String = "",
         val syncedShots: Map<String, PeerShotState> = emptyMap(),
+        val linkBaselines: Map<String, PeerLinkBaseline> = emptyMap(),
     )
 
     private data class State(
@@ -113,6 +121,18 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
         val next = state.serverBrewSeq + 1L
         commit(state.copy(serverBrewSeq = next))
         return next
+    }
+
+    @Synchronized
+    fun recordPeerLinkBaselineIfAbsent(peerId: String, baseline: PeerLinkBaseline) {
+        if (peerId.isBlank() || baseline.linkId.isBlank()) return
+        val cur = state.peers[peerId] ?: PeerCursor(peerId)
+        if (cur.linkBaselines.containsKey(baseline.linkId)) return
+        val nextBaselines = LinkedHashMap(cur.linkBaselines)
+        nextBaselines[baseline.linkId] = baseline
+        val nextPeers = LinkedHashMap(state.peers)
+        nextPeers[peerId] = cur.copy(linkBaselines = nextBaselines)
+        commit(state.copy(peers = nextPeers))
     }
 
     @Synchronized
@@ -196,15 +216,31 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
                         .put("lastNotesUpdatedAtMs", st.lastNotesUpdatedAtMs),
                 )
             }
-            peersObj.put(
-                pid,
-                JSONObject()
-                    .put("lastEventSeq", p.lastEventSeq)
-                    .put("lastBrewSeq", p.lastBrewSeq)
-                    .put("lastSyncMs", p.lastSyncMs)
-                    .put("lastSyncSummary", p.lastSyncSummary)
-                    .put("syncedShots", shotsObj),
-            )
+            val baselinesObj = JSONObject()
+            p.linkBaselines.keys.sorted().forEach { lid ->
+                val bl = p.linkBaselines.getValue(lid)
+                val evArr = JSONArray()
+                bl.baselineEventIds.sorted().forEach { evArr.put(it) }
+                val shotArr = JSONArray()
+                bl.baselineShotIds.sorted().forEach { shotArr.put(it) }
+                baselinesObj.put(
+                    lid,
+                    JSONObject()
+                        .put("baselineEventIndex", bl.baselineEventIndex)
+                        .put("baselineEventIds", evArr)
+                        .put("baselineShotIds", shotArr),
+                )
+            }
+            val peerJson = JSONObject()
+                .put("lastEventSeq", p.lastEventSeq)
+                .put("lastBrewSeq", p.lastBrewSeq)
+                .put("lastSyncMs", p.lastSyncMs)
+                .put("lastSyncSummary", p.lastSyncSummary)
+                .put("syncedShots", shotsObj)
+            if (baselinesObj.length() > 0) {
+                peerJson.put("linkBaselines", baselinesObj)
+            }
+            peersObj.put(pid, peerJson)
         }
         val payload = JSONObject()
             .put("links", linksObj)
@@ -260,6 +296,29 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
                         lastNotesUpdatedAtMs = so.optLong("lastNotesUpdatedAtMs", 0L),
                     )
                 }
+                val baselines = linkedMapOf<String, PeerLinkBaseline>()
+                val baselinesObj = o.optJSONObject("linkBaselines")
+                baselinesObj?.keys()?.asSequence()?.sorted()?.forEach { lid ->
+                    val bo = baselinesObj.getJSONObject(lid)
+                    val evIds = linkedSetOf<String>()
+                    bo.optJSONArray("baselineEventIds")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            arr.optString(i, "").takeIf(String::isNotEmpty)?.let(evIds::add)
+                        }
+                    }
+                    val shotIds = linkedSetOf<String>()
+                    bo.optJSONArray("baselineShotIds")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            arr.optString(i, "").takeIf(String::isNotEmpty)?.let(shotIds::add)
+                        }
+                    }
+                    baselines[lid] = PeerLinkBaseline(
+                        linkId = lid,
+                        baselineEventIndex = bo.optInt("baselineEventIndex", 0),
+                        baselineEventIds = evIds,
+                        baselineShotIds = shotIds,
+                    )
+                }
                 peers[peerId] = PeerCursor(
                     peerId = peerId,
                     lastEventSeq = o.optLong("lastEventSeq", 0L),
@@ -267,6 +326,7 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
                     lastSyncMs = o.optLong("lastSyncMs", 0L),
                     lastSyncSummary = o.optString("lastSyncSummary", ""),
                     syncedShots = shots,
+                    linkBaselines = baselines,
                 )
             }
 
