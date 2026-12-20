@@ -175,7 +175,15 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             content.addView(style.text(getString(R.string.dose_batch), TaskProductVisualStyle.section),
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(16) })
         }
-        fun choice(id: String, name: String, flavor: String?, balance: Long, description: String, interactive: Boolean): LinearLayout {
+        fun choice(
+            id: String,
+            name: String,
+            flavor: String?,
+            compactMeta: String?,
+            balance: Long,
+            description: String,
+            interactive: Boolean,
+        ): LinearLayout {
             val row = style.row().apply {
                 tag = (if (interactive) "dose-batch-" else "dose-batch-summary-") + id
                 contentDescription = description; minimumHeight = style.dp(72)
@@ -230,6 +238,13 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 }
             }
             identity.addView(titleLine, LinearLayout.LayoutParams(-1, -2))
+            if (!compactMeta.isNullOrBlank()) {
+                style.add(identity, style.text(compactMeta, TaskProductVisualStyle.auxiliary,
+                    "product/preparation/choice/$id/meta", true).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, 2)
+            }
             if (!flavor.isNullOrBlank()) {
                 style.add(identity, style.text(flavor, TaskProductVisualStyle.auxiliary,
                     "product/preparation/choice/$id/flavor", true).apply {
@@ -260,7 +275,14 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             heading()
             inventory.batches().forEach { batch ->
                 val resolvedName = app.beanDisplayNameFor(batch.batch.bean.id, batch.batch.bean.name)
-                val row = choice(batch.batch.id, resolvedName, app.beanFlavorFor(batch.batch.bean.id), batch.balanceMg,
+                val compactMeta = BeanArchivePresentation.compactMetaLine(
+                    context = this,
+                    meta = app.beanMetadataFor(batch.batch.bean.id),
+                    batchMeta = app.beanBatchMetadataFor(batch.batch.id),
+                    phase = app.beanPhaseFor(batch.batch),
+                    includeBrewStyle = true,
+                )
+                val row = choice(batch.batch.id, resolvedName, app.beanFlavorFor(batch.batch.bean.id), compactMeta, batch.balanceMg,
                     getString(R.string.dose_batch_choice, resolvedName, BeanQuantity.formatGrams(batch.balanceMg),
                         getString(R.string.beans_batch_id, beanBatchNumber(inventory, batch.batch.id))), false)
                 decorateChoice(row, batch.batch.id == selected.batchId)
@@ -541,7 +563,14 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         }
         batches.forEach { batch ->
             val resolvedName = app.beanDisplayNameFor(batch.batch.bean.id, batch.batch.bean.name)
-            choices[batch.batch.id] = choice(batch.batch.id, resolvedName, app.beanFlavorFor(batch.batch.bean.id), batch.balanceMg,
+            val compactMeta = BeanArchivePresentation.compactMetaLine(
+                context = this,
+                meta = app.beanMetadataFor(batch.batch.bean.id),
+                batchMeta = app.beanBatchMetadataFor(batch.batch.id),
+                phase = app.beanPhaseFor(batch.batch),
+                includeBrewStyle = true,
+            )
+            choices[batch.batch.id] = choice(batch.batch.id, resolvedName, app.beanFlavorFor(batch.batch.bean.id), compactMeta, batch.balanceMg,
                 getString(R.string.dose_batch_choice, resolvedName, BeanQuantity.formatGrams(batch.balanceMg),
                     getString(R.string.beans_batch_id, beanBatchNumber(inventory, batch.batch.id))), true).apply {
                 setOnClickListener {

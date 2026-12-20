@@ -354,6 +354,12 @@ class MobileApplication : Application() {
     internal fun beanFlavorFor(beanId: String?): String? =
         beanMetadataResult.getOrNull()?.flavorOf(beanId)
 
+    internal fun beanMetadataFor(beanId: String?): BeanMetadataStore.Metadata =
+        beanMetadataResult.getOrNull()?.metadataOf(beanId) ?: BeanMetadataStore.Metadata()
+
+    internal fun beanBatchMetadataFor(batchId: String?): BeanMetadataStore.BatchMetadata =
+        beanMetadataResult.getOrNull()?.batchMetadataOf(batchId) ?: BeanMetadataStore.BatchMetadata()
+
     internal fun beanDisplayNameFor(beanId: String?, fallback: String): String =
         beanMetadataResult.getOrNull()?.displayNameOf(beanId) ?: fallback
 

@@ -264,8 +264,10 @@ class BeanInventoryActivity : ThemedActivity() {
             productStyle.add(metadata, progress)
             productStyle.divider(metadata, 8, 8)
             val dates = productStyle.row("product/inventory/dates")
-            listOf(R.string.beans_purchased to item.batch.purchasedOn, R.string.beans_roasted to item.batch.roastedOn,
-                R.string.beans_opened to item.batch.openedOn).forEachIndexed { index, (label, date) ->
+            val effectiveRoastedOn = app.beanEffectiveRoastedOn(item.batch)
+            val effectiveOpenedOn = app.beanEffectiveOpenedOn(item.batch)
+            listOf(R.string.beans_purchased to item.batch.purchasedOn, R.string.beans_roasted to effectiveRoastedOn,
+                R.string.beans_opened to effectiveOpenedOn).forEachIndexed { index, (label, date) ->
                 val cell = productStyle.column("product/inventory/dates/$index").apply {
                     setPaddingRelative(if (index == 0) 0 else productStyle.dp(16), 0, productStyle.dp(16), 0)
                 }
@@ -385,9 +387,26 @@ class BeanInventoryActivity : ThemedActivity() {
             row.addView(HomeVisualIcon(this, "bean", productStyle.muted).apply { tag = "$semantic/icon" },
                 LinearLayout.LayoutParams(productStyle.dp(24), productStyle.dp(24)).apply { marginEnd = productStyle.dp(12) })
             val identity = productStyle.column("$semantic/identity")
-            productStyle.add(identity, productStyle.text(item.batch.bean.name, TaskProductVisualStyle.body, "$semantic/name"))
-            productStyle.add(identity, productStyle.text(getString(R.string.beans_batch_id, beanBatchNumber(inventory, item.batch.id)),
-                TaskProductVisualStyle.auxiliary, "$semantic/batch", true))
+            val rowMeta = app.beanMetadataFor(item.batch.bean.id)
+            val rowBatchMeta = app.beanBatchMetadataFor(item.batch.id)
+            val rowPhase = app.beanPhaseFor(item.batch)
+            val compactMeta = BeanArchivePresentation.compactMetaLine(
+                context = this,
+                meta = rowMeta,
+                batchMeta = rowBatchMeta,
+                phase = rowPhase,
+                includeBrewStyle = false,
+            )
+            productStyle.add(identity, productStyle.text(app.beanDisplayNameFor(item.batch.bean.id, item.batch.bean.name), TaskProductVisualStyle.body, "$semantic/name"))
+            val batchLine = listOfNotNull(
+                getString(R.string.beans_batch_id, beanBatchNumber(inventory, item.batch.id)),
+                compactMeta,
+            ).joinToString(" · ")
+            productStyle.add(identity, productStyle.text(batchLine,
+                TaskProductVisualStyle.auxiliary, "$semantic/batch", true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
             if (beanFlavor != null) {
                 productStyle.add(identity, productStyle.text(beanFlavor, TaskProductVisualStyle.auxiliary, "$semantic/flavor", true).apply {
                     maxLines = 1
