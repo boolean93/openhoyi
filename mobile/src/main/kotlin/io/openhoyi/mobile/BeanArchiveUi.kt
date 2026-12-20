@@ -778,3 +778,101 @@ internal fun ThemedActivity.showBeanRoastedDatePicker(
     }
     if (this is MainActivity) trackDialog(dialog)
 }
+
+internal interface BeanInventoryV3Support {
+    fun compactRowMeta(context: Context, app: MobileApplication, batch: BeanBatch): String?
+    fun effectiveRoastedOn(app: MobileApplication, batch: BeanBatch): LocalDate?
+    fun phaseOrRestingBadge(context: Context, app: MobileApplication, batch: BeanBatch, date: LocalDate?): String?
+    fun addTimelineIfNeeded(
+        host: ThemedActivity,
+        app: MobileApplication,
+        style: TaskProductVisualStyle,
+        parent: LinearLayout,
+        batch: BeanBatch,
+    )
+    fun addBentoCards(
+        host: ThemedActivity,
+        app: MobileApplication,
+        style: TaskProductVisualStyle,
+        parent: LinearLayout,
+        batch: BeanBatch,
+        resolvedName: String,
+        onChanged: () -> Unit,
+    )
+    fun openEditProfile(host: ThemedActivity, batchId: String)
+    fun openRoastedDatePicker(host: ThemedActivity, batchId: String, current: LocalDate?, onSaved: () -> Unit)
+}
+
+internal val beanInventoryV3Support: BeanInventoryV3Support = object : BeanInventoryV3Support {
+    override fun compactRowMeta(context: Context, app: MobileApplication, batch: BeanBatch): String? =
+        BeanArchivePresentation.compactMetaLine(
+            context = context,
+            meta = app.beanMetadataFor(batch.bean.id),
+            batchMeta = app.beanBatchMetadataFor(batch.id),
+            phase = app.beanPhaseFor(batch),
+            includeBrewStyle = false,
+        )
+
+    override fun effectiveRoastedOn(app: MobileApplication, batch: BeanBatch): LocalDate? =
+        app.beanEffectiveRoastedOn(batch)
+
+    override fun phaseOrRestingBadge(
+        context: Context,
+        app: MobileApplication,
+        batch: BeanBatch,
+        date: LocalDate?,
+    ): String? = BeanArchivePresentation.phaseBadgeText(context, app.beanPhaseFor(batch), compact = false)
+        ?: beanRestingDaysText(context, date)
+
+    override fun addTimelineIfNeeded(
+        host: ThemedActivity,
+        app: MobileApplication,
+        style: TaskProductVisualStyle,
+        parent: LinearLayout,
+        batch: BeanBatch,
+    ) {
+        val meta = app.beanMetadataFor(batch.bean.id)
+        val roasted = app.beanEffectiveRoastedOn(batch) ?: return
+        val phase = app.beanPhaseFor(batch) ?: return
+        if (BeanArchiveVisibility.shouldShowTimeline(roasted, meta)) {
+            style.add(parent, BeanPhaseTimelineView(host, style, roasted, phase), 10)
+        }
+    }
+
+    override fun addBentoCards(
+        host: ThemedActivity,
+        app: MobileApplication,
+        style: TaskProductVisualStyle,
+        parent: LinearLayout,
+        batch: BeanBatch,
+        resolvedName: String,
+        onChanged: () -> Unit,
+    ) {
+        val meta = app.beanMetadataFor(batch.bean.id)
+        val batchMeta = app.beanBatchMetadataFor(batch.id)
+        val cost = app.beanCostFor(batch, app.lastDoseMgForBean(batch.bean.id))
+        BeanBentoCards.buildAll(
+            context = host,
+            style = style,
+            meta = meta,
+            batchMeta = batchMeta,
+            cost = cost,
+            onFlavorClick = { host.showBeanFlavorEditorDialog(batch.bean.id, resolvedName) { onChanged() } },
+        ).forEach { bentoCard ->
+            style.add(parent, bentoCard, 10)
+        }
+    }
+
+    override fun openEditProfile(host: ThemedActivity, batchId: String) {
+        host.startActivity(BeanEntryActivity.intentForEdit(host, batchId))
+    }
+
+    override fun openRoastedDatePicker(
+        host: ThemedActivity,
+        batchId: String,
+        current: LocalDate?,
+        onSaved: () -> Unit,
+    ) {
+        host.showBeanRoastedDatePicker(batchId, current, onSaved)
+    }
+}

@@ -19,6 +19,26 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+internal interface BeanShelfSyncSettingsHandle {
+    fun close()
+}
+
+internal interface BeanShelfSyncCardBinder {
+    fun attach(
+        activity: MainActivity,
+        parent: LinearLayout,
+        visual: SettingsVisualStyle,
+    ): BeanShelfSyncSettingsHandle
+}
+
+internal val beanShelfSyncCardBinder: BeanShelfSyncCardBinder = object : BeanShelfSyncCardBinder {
+    override fun attach(
+        activity: MainActivity,
+        parent: LinearLayout,
+        visual: SettingsVisualStyle,
+    ): BeanShelfSyncSettingsHandle = BeanShelfSyncSettingsCard(activity, parent, visual)
+}
+
 /**
  * Settings card mounted under `SettingsCategory.DEVICE` ("sync" section) right beside "printer",
  * exposing BeanShelf LAN Sync server controls, IP:Port fallback copy, 6-digit dynamic PIN +
@@ -29,7 +49,7 @@ internal class BeanShelfSyncSettingsCard(
     private val activity: MainActivity,
     parent: LinearLayout,
     visual: SettingsVisualStyle,
-) {
+) : BeanShelfSyncSettingsHandle {
     private val style = visual.palette
     private val owner = (activity.application as MobileApplication).beanShelfSync
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
@@ -222,7 +242,7 @@ internal class BeanShelfSyncSettingsCard(
         owner.observe(observerKey, ::renderState)
     }
 
-    fun close() {
+    override fun close() {
         tickHandler.removeCallbacks(ticker)
         owner.unobserve(observerKey)
         currentQrBitmap?.recycle()

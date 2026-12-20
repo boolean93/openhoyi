@@ -45,7 +45,7 @@ class AppSettingsFragment : Fragment() {
     private var machineState: Bundle? = null
     private var deviceControls: SettingsDeviceControls? = null
     private var unobserveLabelPrinter: (() -> Unit)? = null
-    private var beanShelfSyncCard: BeanShelfSyncSettingsCard? = null
+    private var beanShelfSyncCard: BeanShelfSyncSettingsHandle? = null
     private var diagnosticState: TextView? = null
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result.isNotEmpty() && result.values.all { it }) {
@@ -189,7 +189,7 @@ class AppSettingsFragment : Fragment() {
             permissions.launch(it)
         }
         beanShelfSyncCard?.close()
-        beanShelfSyncCard = BeanShelfSyncSettingsCard(activity, sections.getValue("sync"), visual)
+        beanShelfSyncCard = beanShelfSyncCardBinder.attach(activity, sections.getValue("sync"), visual)
         visual.divider(scale)
         scale.getChildAt(scale.childCount - 1).tag = "settings/devices/scale-separator"
         machineState = state?.getBundle("machineControls") ?: machineState

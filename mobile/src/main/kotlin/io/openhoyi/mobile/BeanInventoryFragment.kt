@@ -26,6 +26,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
     private var collection: TaskCollectionLayout? = null
     private var compact = true
     private var backCallback: android.window.OnBackInvokedCallback? = null
+    private val rerender: Runnable = Runnable { render() }
     private val brewFromBean = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -277,11 +278,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 setPadding(productStyle.dp(8), productStyle.dp(4), productStyle.dp(8), productStyle.dp(4))
                 background = productStyle.shape(productStyle.disabled)
             }
-            val beanMeta = app.beanMetadataFor(item.batch.bean.id)
-            val batchMeta = app.beanBatchMetadataFor(item.batch.id)
-            val effectiveRoastedOn = app.beanEffectiveRoastedOn(item.batch)
-            val phaseInfo = app.beanPhaseFor(item.batch)
-            val costInfo = app.beanCostFor(item.batch, app.lastDoseMgForBean(item.batch.bean.id))
+            val effectiveRoastedOn = beanInventoryV3Support.effectiveRoastedOn(app, item.batch)
             val editProfileBtn = android.widget.ImageButton(host).apply {
                 tag = "product/inventory/edit-profile"
                 contentDescription = getString(R.string.bean_v3_edit_profile)
@@ -294,7 +291,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     null, productStyle.shape(android.graphics.Color.WHITE, radius = 999),
                 )
                 setOnClickListener {
-                    startActivity(BeanEntryActivity.intentForEdit(host, item.batch.id))
+                    beanInventoryV3Support.openEditProfile(host, item.batch.id)
                 }
             }
             val printLabelBtn = android.widget.ImageButton(host).apply {
@@ -342,7 +339,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 setPadding(productStyle.dp(2), productStyle.dp(4), productStyle.dp(2), productStyle.dp(4))
                 contentDescription = getString(R.string.beans_flavor) + "：" + (flavorText ?: getString(R.string.beans_flavor_empty))
                 setOnClickListener {
-                    host.showBeanFlavorEditorDialog(item.batch.bean.id, resolvedName) { render() }
+                    host.showBeanFlavorEditorDialog(item.batch.bean.id, resolvedName) { rerender.run() }
                 }
             }
             val flavorTextCol = productStyle.column("product/inventory/flavor-text")
@@ -402,13 +399,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 contentDescription = getString(R.string.batch_remaining_ratio) + " " + text
             })
             productStyle.add(metadata, progress)
-            if (effectiveRoastedOn != null && phaseInfo != null && BeanArchiveVisibility.shouldShowTimeline(effectiveRoastedOn, beanMeta)) {
-                productStyle.add(
-                    metadata,
-                    BeanPhaseTimelineView(host, productStyle, effectiveRoastedOn, phaseInfo),
-                    10,
-                )
-            }
+            beanInventoryV3Support.addTimelineIfNeeded(host, app, productStyle, metadata, item.batch)
             productStyle.divider(metadata, 2, 2)
             val dates = productStyle.row("product/inventory/dates").apply {
                 if (portrait) orientation = LinearLayout.VERTICAL
@@ -428,14 +419,14 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                         isFocusable = true
                         productStyle.clickable(this)
                         setOnClickListener {
-                            host.showBeanRoastedDatePicker(item.batch.id, effectiveRoastedOn) { render() }
+                            beanInventoryV3Support.openRoastedDatePicker(host, item.batch.id, effectiveRoastedOn) { rerender.run() }
                         }
                     } else if (index == 2) {
                         isClickable = true
                         isFocusable = true
                         productStyle.clickable(this)
                         setOnClickListener {
-                            host.showBeanOpenedDatePicker(item.batch.id, effectiveOpenedOn) { render() }
+                            host.showBeanOpenedDatePicker(item.batch.id, effectiveOpenedOn) { rerender.run() }
                         }
                     }
                 }
@@ -449,9 +440,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 productStyle.add(cell, productStyle.text(valueText, TaskProductVisualStyle.body,
                     "product/inventory/dates/$index/value", secondary = index == 2 && date == null), 8)
                 if (index == 1) {
-                    val phaseLabel = BeanArchivePresentation.phaseBadgeText(host, phaseInfo, compact = false)
-                        ?: beanRestingDaysText(host, date)
-                    phaseLabel?.let { resting ->
+                    beanInventoryV3Support.phaseOrRestingBadge(host, app, item.batch, date)?.let { resting ->
                         productStyle.add(cell, productStyle.text(resting, TaskProductVisualStyle.auxiliary,
                             "product/inventory/dates/resting").apply {
                             setTextColor(productStyle.accent)
@@ -466,17 +455,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 } }
             })
             productStyle.add(metadata, dates, if (productStyle.studio) 8 else 0)
-            // Scheme B Bento archive cards (strictly hidden when empty: zero blank cards or placeholders).
-            BeanBentoCards.buildAll(
-                context = host,
-                style = productStyle,
-                meta = beanMeta,
-                batchMeta = batchMeta,
-                cost = costInfo,
-                onFlavorClick = { host.showBeanFlavorEditorDialog(item.batch.bean.id, resolvedName) { render() } },
-            ).forEach { bentoCard ->
-                productStyle.add(metadata, bentoCard, 10)
-            }
+            beanInventoryV3Support.addBentoCards(host, app, productStyle, metadata, item.batch, resolvedName) { rerender.run() }
             // Default recipe & recent shots brewed with this bean (B5 loop)
             val boundCurveId = app.resolvedDefaultCurveIdForBean(item.batch.bean.id)
             val boundCurveItem = boundCurveId?.let { runCatching { app.curves.find(it) }.getOrNull() }
@@ -503,7 +482,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 setOnClickListener {
                     host.showBeanCurvePickerDialog(boundCurveId, allowClear = true) { pickedId ->
                         runCatching { app.beanMetadataResult.getOrThrow().setDefaultCurveId(item.batch.bean.id, pickedId) }
-                        render()
+                        rerender.run()
                     }
                 }
             }
@@ -660,7 +639,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 productStyle.action(metadata, getString(if (isArchived) R.string.beans_unarchive_batch else R.string.beans_archive_batch),
                     "product/inventory/archive-toggle", outline = true, top = 8) {
                     val saved = runCatching { app.beanMetadataResult.getOrThrow().setArchived(item.batch.id, !isArchived) }
-                    if (saved.isSuccess) render()
+                    if (saved.isSuccess) rerender.run()
                     else android.widget.Toast.makeText(host, R.string.beans_archive_save_failed, android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
@@ -709,16 +688,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     LinearLayout.LayoutParams(productStyle.dp(24), productStyle.dp(24)).apply { marginEnd = productStyle.dp(12) })
             }
             val identity = productStyle.column("$semantic/identity")
-            val rowMeta = app.beanMetadataFor(item.batch.bean.id)
-            val rowBatchMeta = app.beanBatchMetadataFor(item.batch.id)
-            val rowPhase = app.beanPhaseFor(item.batch)
-            val compactMeta = BeanArchivePresentation.compactMetaLine(
-                context = host,
-                meta = rowMeta,
-                batchMeta = rowBatchMeta,
-                phase = rowPhase,
-                includeBrewStyle = false,
-            )
+            val compactMeta = beanInventoryV3Support.compactRowMeta(host, app, item.batch)
             productStyle.add(identity, productStyle.text(resolvedName, TaskProductVisualStyle.body, "$semantic/name"))
             val batchLabel = listOfNotNull(
                 getString(R.string.beans_batch_id, host.beanBatchNumber(inventory, item.batch.id)),
@@ -753,7 +723,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 top = 8,
             ) {
                 showArchived = !showArchived
-                render()
+                rerender.run()
             }
         }
         panes.onPresentationChanged = { twoPane, detailVisible ->
