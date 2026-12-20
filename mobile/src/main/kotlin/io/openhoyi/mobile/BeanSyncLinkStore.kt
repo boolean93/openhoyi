@@ -39,6 +39,7 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
         val baselineEventIndex: Int,
         val baselineEventIds: Set<String> = emptySet(),
         val baselineShotIds: Set<String> = emptySet(),
+        val linkedAtMs: Long = 0L,
     )
 
     data class PeerCursor(
@@ -228,7 +229,8 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
                     JSONObject()
                         .put("baselineEventIndex", bl.baselineEventIndex)
                         .put("baselineEventIds", evArr)
-                        .put("baselineShotIds", shotArr),
+                        .put("baselineShotIds", shotArr)
+                        .put("linkedAtMs", bl.linkedAtMs),
                 )
             }
             val peerJson = JSONObject()
@@ -317,6 +319,7 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
                         baselineEventIndex = bo.optInt("baselineEventIndex", 0),
                         baselineEventIds = evIds,
                         baselineShotIds = shotIds,
+                        linkedAtMs = bo.optLong("linkedAtMs", 0L),
                     )
                 }
                 peers[peerId] = PeerCursor(

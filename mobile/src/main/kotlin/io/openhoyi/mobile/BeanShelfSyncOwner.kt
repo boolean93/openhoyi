@@ -114,6 +114,7 @@ internal class BeanShelfSyncBackend(
         var brewsPushedCount: Int = 0,
         var revertsPushedCount: Int = 0,
         var notesUpdatedCount: Int = 0,
+        val newlyLinkedInSession: MutableSet<String> = LinkedHashSet(),
     )
 
     private val sessionStats = ConcurrentHashMap<String, ActiveSessionStats>()
@@ -233,7 +234,7 @@ internal class BeanShelfSyncBackend(
             }
 
             // Record baseline AFTER reconcile alignment so pre-link history is never replayed.
-            ensurePeerLinkBaseline(clientId, link, inventory, journalProvider(), linkStore)
+            ensurePeerLinkBaseline(clientId, request.sessionId, link, inventory, journalProvider(), linkStore)
 
             val m = SyncDtos.MatchedLink()
             m.linkId = linkId
@@ -293,7 +294,7 @@ internal class BeanShelfSyncBackend(
                     metadata = metadata,
                     linkStore = linkStore,
                 )
-                ensurePeerLinkBaseline(clientId, created, inventory, journal, linkStore)
+                ensurePeerLinkBaseline(clientId, request.sessionId, created, inventory, journal, linkStore)
                 existingLink = created
                 val canonical = buildLocalBeanSnapshot(created, inventory, metadata)
                 if (canonical != null) {
@@ -302,7 +303,7 @@ internal class BeanShelfSyncBackend(
                 stats?.let { it.beansMergedCount++ }
             } else {
                 // Ensure baseline for newly paired / re-paired peers seeing an existing link for the first time.
-                ensurePeerLinkBaseline(clientId, existingLink, inventory, journal, linkStore)
+                ensurePeerLinkBaseline(clientId, request.sessionId, existingLink, inventory, journal, linkStore)
                 // Linked beans ALWAYS accept status transitions (including DONE / FROZEN <-> archived).
                 val localSnap = buildLocalBeanSnapshot(existingLink, inventory, metadata) ?: continue
                 val mergedResult = SyncMatcher.mergeBeanFieldsLww(localSnap, incoming)
@@ -329,7 +330,7 @@ internal class BeanShelfSyncBackend(
             if (existing != null) {
                 if (existing.linkId in incomingLinkIds || peerBaselines.containsKey(existing.linkId)) continue
                 if (metadata.isArchived(batch.id) || bb.balanceMg <= 0L) continue
-                ensurePeerLinkBaseline(clientId, existing, inventory, journal, linkStore)
+                ensurePeerLinkBaseline(clientId, request.sessionId, existing, inventory, journal, linkStore)
                 val snap = buildLocalBeanSnapshot(existing, inventory, metadata)
                 if (snap != null) {
                     resp.newFromServer.add(snap)
@@ -350,7 +351,7 @@ internal class BeanShelfSyncBackend(
             linkStore.upsertLink(link)
             // Snapshot balanceMg already includes all historical ledger events & brews up to now;
             // freeze them in this peer's baseline so syncLedger & syncBrews never double-deduct!
-            ensurePeerLinkBaseline(clientId, link, inventory, journal, linkStore)
+            ensurePeerLinkBaseline(clientId, request.sessionId, link, inventory, journal, linkStore)
             val snap = buildLocalBeanSnapshot(link, inventory, metadata)
             if (snap != null) {
                 resp.newFromServer.add(snap)
@@ -370,6 +371,8 @@ internal class BeanShelfSyncBackend(
 
         val existingEventIds = inventory.events().mapTo(HashSet()) { it.eventId }
         val groupedByLink = LinkedHashMap<String, MutableList<SyncDtos.LedgerEventDto>>()
+        val newlyLinkedInSession = sessionStats[request.sessionId]?.newlyLinkedInSession.orEmpty()
+        val peerCursorForInbound = linkStore.peerCursor(clientId)
 
         for (ev in request.clientEvents) {
             if (ev.eventId.isEmpty() || ev.linkId.isEmpty() || ev.deltaMg == 0L) continue
@@ -378,6 +381,25 @@ internal class BeanShelfSyncBackend(
                 continue
             }
             if (linkStore.findLink(ev.linkId) == null) continue
+
+            // Symmetric P0 Defense 1: never apply inbound ledger events in the same session where this
+            // linkId was just created/reconciled from the snapshot balanceMg (zero clock-skew dependency).
+            if (ev.linkId in newlyLinkedInSession) {
+                resp.appliedClientEventIds.add(ev.eventId)
+                continue
+            }
+            // Symmetric P0 Defense 2: across subsequent sessions, ignore historical client events whose
+            // timestamp predates link establishment beyond the protocol's 5-minute max clock skew window.
+            val inboundBaseline = peerCursorForInbound.linkBaselines[ev.linkId]
+            if (inboundBaseline != null &&
+                inboundBaseline.linkedAtMs > 0L &&
+                ev.occurredAtMs > 0L &&
+                ev.occurredAtMs < inboundBaseline.linkedAtMs - SyncProtocol.CLOCK_SKEW_MAX_MS
+            ) {
+                resp.appliedClientEventIds.add(ev.eventId)
+                continue
+            }
+
             groupedByLink.getOrPut(ev.linkId) { mutableListOf() }.add(ev)
         }
 
@@ -611,12 +633,14 @@ internal class BeanShelfSyncBackend(
 
     private fun ensurePeerLinkBaseline(
         clientId: String,
+        sessionId: String?,
         link: BeanSyncLinkStore.BeanLink,
         inventory: BeanInventory,
         journal: BrewJournal,
         linkStore: BeanSyncLinkStore,
     ) {
         if (linkStore.peerCursor(clientId).linkBaselines.containsKey(link.linkId)) return
+        val linkedAt = clock()
         val allEvents = inventory.events()
         val batchEventIds = LinkedHashSet<String>()
         val batchShotIds = LinkedHashSet<String>()
@@ -637,8 +661,12 @@ internal class BeanShelfSyncBackend(
                 baselineEventIndex = allEvents.size,
                 baselineEventIds = batchEventIds,
                 baselineShotIds = batchShotIds,
+                linkedAtMs = linkedAt,
             ),
         )
+        if (!sessionId.isNullOrEmpty()) {
+            sessionStats[sessionId]?.newlyLinkedInSession?.add(link.linkId)
+        }
     }
 
     private fun collectUnlinkedServerSummaries(

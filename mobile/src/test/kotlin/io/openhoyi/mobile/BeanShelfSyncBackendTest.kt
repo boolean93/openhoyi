@@ -320,6 +320,195 @@ class BeanShelfSyncBackendTest {
     }
 
     @Test
+    fun symmetricP0ServerDefendsAgainstPreLinkCellarLedgerReplayAndAppliesPostLinkDeltas() {
+        val clock = AtomicLong(1_766_400_000_000L)
+        val inventory = BeanInventory(MemBinStorage(), clock = { clock.get() })
+        val metadata = BeanMetadataStore(MemTextStorage(), clock = { clock.get() })
+        val journal = BrewJournal(MemTextStorage(), clock = { clock.get() })
+        val linkStore = BeanSyncLinkStore(MemTextStorage())
+        val secretsStore = BeanSyncSecretsStore(MemTextStorage()) { "hoyi-srv-sym-p0" }
+
+        val backend = BeanShelfSyncBackend(
+            serverAppId = SyncProtocol.APP_ID_OPENHOYI_MOCK,
+            serverBuildType = "mock",
+            serverVersionName = "0.2.0",
+            deviceName = "Xiaomi Pad 5 Pro",
+            inventoryProvider = { inventory },
+            metadataProvider = { metadata },
+            journalProvider = { journal },
+            linkStoreProvider = { linkStore },
+            secretsStoreProvider = { secretsStore },
+            samplesProvider = { emptyList() },
+            curveMetaProvider = { BeanShelfCurveMeta("经典 9 bar", SyncProtocol.BREW_MODE_ESPRESSO, 93, "") },
+            clock = { clock.get() },
+        )
+        val serverHost = SyncServerHost(backend) { clock.get() }
+        val port = serverHost.start(0, true)
+        try {
+            val client = SyncClientEngine(TinyHttpClient()) { clock.get() }
+            val pin = serverHost.rotatePin().pin
+            val token = client.requestPairing(
+                "127.0.0.1",
+                port,
+                SyncDtos.PairRequest().apply {
+                    clientId = "bs-sym-cli"
+                    clientAppId = SyncProtocol.APP_ID_BEANSHELF
+                    clientVersionName = "5.64.27"
+                    clientDeviceName = "BeanShelf Sym QA"
+                    this.pin = pin
+                },
+            ).authToken!!
+
+            var eventSeq = 0L
+            var brewSeq = 0L
+            var lastSync = 0L
+            val r1Acked = mutableListOf<String>()
+
+            // Round 1 (Initial link session):
+            // - Bean A ("245"): snapshot 245g + erroneous same-session historical cellar-log:in (+250g) & adjust (-5g)
+            // - Bean B ("160"): snapshot 160g + erroneous same-session historical cellar-log:brew (-90g)
+            // Defense 1 MUST intercept all 3 so balances stay EXACTLY 245g & 160g (never 490g or 70g!).
+            val linkTimeMs = clock.get()
+            client.runFullSync(
+                "127.0.0.1", port, "bs-sym-cli", token,
+                object : SyncClientEngine.SyncClientDelegate {
+                    override fun getClientAppId() = SyncProtocol.APP_ID_BEANSHELF
+                    override fun getClientVersionName() = "5.64.27"
+                    override fun getClientDeviceName() = "BeanShelf Sym QA"
+                    override fun getLastServerEventSeq(serverId: String) = eventSeq
+                    override fun getLastServerBrewSeq(serverId: String) = brewSeq
+                    override fun getLastSyncMs(serverId: String) = lastSync
+                    override fun collectUnlinkedCellarBeans(serverId: String) = emptyList<SyncDtos.UnlinkedCellarBean>()
+                    override fun applyReconciledLinks(serverId: String, matchedLinks: List<SyncDtos.MatchedLink>) {}
+                    override fun collectBeansToSync(serverId: String, sinceMs: Long) = listOf(
+                        SyncDtos.BeanSnapshotDto().apply {
+                            linkId = "bs:245"
+                            externalBeanId = "245"
+                            name = "巴拿马 红标瑰夏 245g"
+                            initialMg = 250_000L
+                            balanceMg = 245_000L
+                            storageStatus = SyncProtocol.STATUS_STOCK
+                        },
+                        SyncDtos.BeanSnapshotDto().apply {
+                            linkId = "bs:160"
+                            externalBeanId = "160"
+                            name = "埃塞 日晒老豆 160g"
+                            initialMg = 250_000L
+                            balanceMg = 160_000L
+                            storageStatus = SyncProtocol.STATUS_STOCK
+                        },
+                    )
+                    override fun applyBeansFromServer(serverId: String, mergedBeans: List<SyncDtos.BeanSnapshotDto>, newFromServer: List<SyncDtos.BeanSnapshotDto>) {}
+                    override fun collectOutgoingLedgerEvents(serverId: String) = listOf(
+                        SyncDtos.LedgerEventDto().apply {
+                            eventId = "cellar-log:in-245"
+                            linkId = "bs:245"
+                            kind = SyncProtocol.LEDGER_KIND_ADJUST
+                            deltaMg = 250_000L
+                            occurredAtMs = linkTimeMs - 10_000L
+                            reason = "建联前入库历史"
+                        },
+                        SyncDtos.LedgerEventDto().apply {
+                            eventId = "cellar-log:adj-245"
+                            linkId = "bs:245"
+                            kind = SyncProtocol.LEDGER_KIND_ADJUST
+                            deltaMg = -5_000L
+                            occurredAtMs = linkTimeMs - 5_000L
+                            reason = "建联前校正历史"
+                        },
+                        SyncDtos.LedgerEventDto().apply {
+                            eventId = "cellar-log:brew-160"
+                            linkId = "bs:160"
+                            kind = SyncProtocol.LEDGER_KIND_BREW_MANUAL
+                            deltaMg = -90_000L
+                            occurredAtMs = linkTimeMs - 3_000L
+                            reason = "建联前历史冲煮"
+                        },
+                    )
+                    override fun applyServerLedgerEvents(serverId: String, appliedClientEventIds: List<String>, nonShotServerEvents: List<SyncDtos.LedgerEventDto>, warnings: List<SyncDtos.SyncWarningDto>) {
+                        r1Acked.addAll(appliedClientEventIds)
+                    }
+                    override fun collectClientBrewNoteUpdates(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BrewNoteUpdateDto>()
+                    override fun applyBrewsFromServer(serverId: String, brews: List<SyncDtos.BrewRecordDto>, revertedShots: List<SyncDtos.RevertedShotDto>, serverNoteUpdates: List<SyncDtos.BrewNoteUpdateDto>) {}
+                    override fun commitSyncCursors(serverId: String, eventSeqAck: Long, brewSeqAck: Long, syncedAtMs: Long) {
+                        eventSeq = eventSeqAck; brewSeq = brewSeqAck; lastSync = syncedAtMs
+                    }
+                },
+            )
+
+            val batch245Id = linkStore.findLink("bs:245")!!.localBatchId
+            val batch160Id = linkStore.findLink("bs:160")!!.localBatchId
+            assertEquals(245_000L, inventory.batches().single { it.batch.id == batch245Id }.balanceMg)
+            assertEquals(160_000L, inventory.batches().single { it.batch.id == batch160Id }.balanceMg)
+            assertEquals(setOf("cellar-log:in-245", "cellar-log:adj-245", "cellar-log:brew-160"), r1Acked.toSet())
+
+            // Round 2 (Subsequent session after linking):
+            // - Stale pre-link event (10 minutes before linkedAtMs) -> intercepted by Defense 2!
+            // - Fresh post-link manual brew (-15g) & restock (+100g) on bs:245 -> applied cleanly: 245 - 15 + 100 = 330g!
+            clock.addAndGet(60_000L)
+            val r2Acked = mutableListOf<String>()
+            client.runFullSync(
+                "127.0.0.1", port, "bs-sym-cli", token,
+                object : SyncClientEngine.SyncClientDelegate {
+                    override fun getClientAppId() = SyncProtocol.APP_ID_BEANSHELF
+                    override fun getClientVersionName() = "5.64.27"
+                    override fun getClientDeviceName() = "BeanShelf Sym QA"
+                    override fun getLastServerEventSeq(serverId: String) = eventSeq
+                    override fun getLastServerBrewSeq(serverId: String) = brewSeq
+                    override fun getLastSyncMs(serverId: String) = lastSync
+                    override fun collectUnlinkedCellarBeans(serverId: String) = emptyList<SyncDtos.UnlinkedCellarBean>()
+                    override fun applyReconciledLinks(serverId: String, matchedLinks: List<SyncDtos.MatchedLink>) {}
+                    override fun collectBeansToSync(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BeanSnapshotDto>()
+                    override fun applyBeansFromServer(serverId: String, mergedBeans: List<SyncDtos.BeanSnapshotDto>, newFromServer: List<SyncDtos.BeanSnapshotDto>) {}
+                    override fun collectOutgoingLedgerEvents(serverId: String) = listOf(
+                        SyncDtos.LedgerEventDto().apply {
+                            eventId = "cellar-log:stale-old-160"
+                            linkId = "bs:160"
+                            kind = SyncProtocol.LEDGER_KIND_BREW_MANUAL
+                            deltaMg = -40_000L
+                            occurredAtMs = linkTimeMs - 600_000L // 10 min before link -> Defense 2!
+                            reason = "跨会话陈旧历史扣豆"
+                        },
+                        SyncDtos.LedgerEventDto().apply {
+                            eventId = "cellar-log:post-brew-245"
+                            linkId = "bs:245"
+                            kind = SyncProtocol.LEDGER_KIND_BREW_MANUAL
+                            deltaMg = -15_000L
+                            occurredAtMs = clock.get() - 20_000L
+                            reason = "手冲 V60 · 扣粉 15g"
+                        },
+                        SyncDtos.LedgerEventDto().apply {
+                            eventId = "cellar-log:post-restock-245"
+                            linkId = "bs:245"
+                            kind = SyncProtocol.LEDGER_KIND_ADJUST
+                            deltaMg = 100_000L
+                            occurredAtMs = clock.get() - 10_000L
+                            reason = "续购补货 +100g"
+                        },
+                    )
+                    override fun applyServerLedgerEvents(serverId: String, appliedClientEventIds: List<String>, nonShotServerEvents: List<SyncDtos.LedgerEventDto>, warnings: List<SyncDtos.SyncWarningDto>) {
+                        r2Acked.addAll(appliedClientEventIds)
+                    }
+                    override fun collectClientBrewNoteUpdates(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BrewNoteUpdateDto>()
+                    override fun applyBrewsFromServer(serverId: String, brews: List<SyncDtos.BrewRecordDto>, revertedShots: List<SyncDtos.RevertedShotDto>, serverNoteUpdates: List<SyncDtos.BrewNoteUpdateDto>) {}
+                    override fun commitSyncCursors(serverId: String, eventSeqAck: Long, brewSeqAck: Long, syncedAtMs: Long) {
+                        eventSeq = eventSeqAck; brewSeq = brewSeqAck; lastSync = syncedAtMs
+                    }
+                },
+            )
+
+            assertEquals(330_000L, inventory.batches().single { it.batch.id == batch245Id }.balanceMg)
+            assertEquals(160_000L, inventory.batches().single { it.batch.id == batch160Id }.balanceMg)
+            assertEquals(
+                setOf("cellar-log:stale-old-160", "cellar-log:post-brew-245", "cellar-log:post-restock-245"),
+                r2Acked.toSet(),
+            )
+        } finally {
+            serverHost.stop()
+        }
+    }
+
+    @Test
     fun linkAndSecretsStoresPersistVerifyChecksumsAndUnpair() {
         val linkDisk = MemTextStorage()
         val linkStore = BeanSyncLinkStore(linkDisk)
@@ -539,17 +728,7 @@ class BeanShelfSyncBackendTest {
                     round1NewServerBeans.addAll(newFromServer)
                 }
 
-                override fun collectOutgoingLedgerEvents(serverId: String) = listOf(
-                    // Concurrent over-deduction on bs:2002 (has 10g, deduct -15g -> expect +5g floor clamp -> 0g!)
-                    SyncDtos.LedgerEventDto().apply {
-                        eventId = "cellar-log:9001"
-                        linkId = "bs:2002"
-                        kind = SyncProtocol.LEDGER_KIND_BREW_MANUAL
-                        deltaMg = -15_000L
-                        occurredAtMs = 1_766_215_000_000L
-                        reason = "手冲 V60 · 扣粉 15g"
-                    },
-                )
+                override fun collectOutgoingLedgerEvents(serverId: String) = emptyList<SyncDtos.LedgerEventDto>()
 
                 override fun applyServerLedgerEvents(
                     serverId: String,
@@ -594,11 +773,8 @@ class BeanShelfSyncBackendTest {
             assertEquals("hy:batch-hoyi-only", round1NewServerBeans[0].linkId)
             assertEquals("HAND", round1NewServerBeans[0].brewStyle)
 
-            // Floor clamp verified on bs:2002 (10g + 5g clamp - 15g manual brew = 0g)
-            assertEquals(1, round1Warnings.size)
-            assertEquals(SyncProtocol.WARN_BALANCE_FLOOR_CLAMPED, round1Warnings[0].code)
             val batch2002Id = linkStore.findLink("bs:2002")!!.localBatchId
-            assertEquals(0L, inventory.batches().first { it.batch.id == batch2002Id }.balanceMg)
+            assertEquals(10_000L, inventory.batches().first { it.batch.id == batch2002Id }.balanceMg)
             // Reconcile & sync-add & sync-floor-clamp events never echoed back in serverEvents!
             assertTrue(round1NonShotServerEvents.none { SyncProtocol.isInternalSyncEventId(it.eventId) })
             // Deferred bean_preparation intent never exported!
@@ -654,8 +830,20 @@ class BeanShelfSyncBackendTest {
                     override fun applyReconciledLinks(serverId: String, matchedLinks: List<SyncDtos.MatchedLink>) {}
                     override fun collectBeansToSync(serverId: String, sinceMs: Long) = emptyList<SyncDtos.BeanSnapshotDto>()
                     override fun applyBeansFromServer(serverId: String, mergedBeans: List<SyncDtos.BeanSnapshotDto>, newFromServer: List<SyncDtos.BeanSnapshotDto>) {}
-                    override fun collectOutgoingLedgerEvents(serverId: String) = emptyList<SyncDtos.LedgerEventDto>()
-                    override fun applyServerLedgerEvents(serverId: String, appliedClientEventIds: List<String>, nonShotServerEvents: List<SyncDtos.LedgerEventDto>, warnings: List<SyncDtos.SyncWarningDto>) {}
+                    override fun collectOutgoingLedgerEvents(serverId: String) = listOf(
+                        // Post-link concurrent over-deduction on bs:2002 (has 10g, deduct -15g -> expect +5g floor clamp -> 0g!)
+                        SyncDtos.LedgerEventDto().apply {
+                            eventId = "cellar-log:9001"
+                            linkId = "bs:2002"
+                            kind = SyncProtocol.LEDGER_KIND_BREW_MANUAL
+                            deltaMg = -15_000L
+                            occurredAtMs = clock.get() - 1000L
+                            reason = "手冲 V60 · 扣粉 15g"
+                        },
+                    )
+                    override fun applyServerLedgerEvents(serverId: String, appliedClientEventIds: List<String>, nonShotServerEvents: List<SyncDtos.LedgerEventDto>, warnings: List<SyncDtos.SyncWarningDto>) {
+                        round1Warnings.addAll(warnings)
+                    }
                     override fun collectClientBrewNoteUpdates(serverId: String, sinceMs: Long) = listOf(
                         SyncDtos.BrewNoteUpdateDto().apply {
                             shotId = "shot-1"
@@ -682,6 +870,10 @@ class BeanShelfSyncBackendTest {
                     }
                 },
             )
+            assertEquals(1, round1Warnings.size)
+            assertEquals(SyncProtocol.WARN_BALANCE_FLOOR_CLAMPED, round1Warnings[0].code)
+            assertEquals(0L, inventory.batches().first { it.batch.id == batch2002Id }.balanceMg)
+
             assertEquals(1, round2Brews.size)
             val pushedBrew = round2Brews[0]
             assertEquals("shot-1", pushedBrew.shotId)
