@@ -97,4 +97,118 @@ class BeanMetadataStoreTest {
             BeanMetadataStore(tampered)
         }
     }
+
+    @Test
+    fun v3ArchiveFieldsPhaseCostAndStrictWhitelistWork() {
+        val storage = MemoryStorage()
+        var now = 1_766_210_000_000L
+        val store = BeanMetadataStore(storage, clock = { now })
+
+        store.editBeanProfile("bean-1") {
+            it.copy(
+                displayName = "埃塞\u0007 班莎 日晒",
+                flavorNotes = "草莓\n柑橘",
+                roaster = "治光师",
+                country = "埃塞俄比亚",
+                region = "西达摩 班莎",
+                farm = "Bombe 处理站",
+                process = "日晒",
+                variety = "原生种",
+                altitude = "2100m",
+                roastLevel = "中浅",
+                agtron = 72,
+                restDays = 7,
+                peakDays = 30,
+                brewStyle = "esp",
+                rating = 5,
+                brewNotes = "92度1:2.2\n甜感最好",
+                pinned = true,
+                defaultDoseMg = 18_000L,
+            )
+        }
+        store.editBatchProfile("batch-1") {
+            it.copy(
+                lotCode = "2026-B04",
+                roastedOnOverride = "2026-12-01",
+                priceCents = 12_800L,
+                currency = "CNY",
+                storageStatus = "stock",
+                remark = "双十二活动价",
+            )
+        }
+        assertEquals(true, storage.raw!!.contains("\"schema\":3"))
+
+        val reopened = BeanMetadataStore(storage)
+        val m = reopened.metadataOf("bean-1")
+        assertEquals("埃塞 班莎 日晒", m.displayName)
+        assertEquals("草莓 · 柑橘", m.flavorNotes)
+        assertEquals("治光师", m.roaster)
+        assertEquals("埃塞俄比亚", m.country)
+        assertEquals("西达摩 班莎", m.region)
+        assertEquals("Bombe 处理站", m.farm)
+        assertEquals("日晒", m.process)
+        assertEquals("原生种", m.variety)
+        assertEquals("2100m", m.altitude)
+        assertEquals("中浅", m.roastLevel)
+        assertEquals(72, m.agtron)
+        assertEquals(7, m.restDays)
+        assertEquals(30, m.peakDays)
+        assertEquals("ESP", m.brewStyle)
+        assertEquals(5, m.rating)
+        assertEquals("92度1:2.2\n甜感最好", m.brewNotes)
+        assertEquals(true, m.pinned)
+        assertEquals(now, m.updatedAt["roaster"])
+
+        val bm = reopened.batchMetadataOf("batch-1")
+        assertEquals("2026-B04", bm.lotCode)
+        assertEquals("2026-12-01", bm.roastedOnOverride)
+        assertEquals(12_800L, bm.priceCents)
+        assertEquals("CNY", bm.currency)
+        assertEquals("STOCK", bm.storageStatus)
+        assertEquals("双十二活动价", bm.remark)
+
+        // Effective roastedOn & Bean.phase() strict semantics (days < restDays = RESTING, restDays..peakDays = PEAK, > peakDays = DECLINE)
+        val batch = io.openhoyi.bean.BeanBatch(
+            id = "batch-1",
+            bean = io.openhoyi.bean.Bean("bean-1", "Original"),
+            initialMg = 250_000L,
+            roastedOn = java.time.LocalDate.of(2026, 11, 20),
+        )
+        assertEquals(java.time.LocalDate.of(2026, 12, 1), reopened.effectiveRoastedOn(batch))
+
+        val resting = reopened.beanPhase(batch, today = java.time.LocalDate.of(2026, 12, 6))
+        assertEquals(BeanMetadataStore.BeanPhase.RESTING, resting.phase)
+        assertEquals(5, resting.daysSinceRoast)
+        assertEquals(2, resting.daysRemainingInPhase)
+
+        val peakStart = reopened.beanPhase(batch, today = java.time.LocalDate.of(2026, 12, 8))
+        assertEquals(BeanMetadataStore.BeanPhase.PEAK, peakStart.phase)
+        assertEquals(7, peakStart.daysSinceRoast)
+        assertEquals(23, peakStart.daysRemainingInPhase)
+
+        val peakEnd = reopened.beanPhase(batch, today = java.time.LocalDate.of(2026, 12, 31))
+        assertEquals(BeanMetadataStore.BeanPhase.PEAK, peakEnd.phase)
+        assertEquals(30, peakEnd.daysSinceRoast)
+        assertEquals(0, peakEnd.daysRemainingInPhase)
+
+        val decline = reopened.beanPhase(batch, today = java.time.LocalDate.of(2027, 1, 1))
+        assertEquals(BeanMetadataStore.BeanPhase.DECLINE, decline.phase)
+        assertEquals(31, decline.daysSinceRoast)
+        assertEquals(1, decline.daysPastPeak)
+
+        // Cost calculation: ¥128 / 250g = ¥0.512/g; 18g cup = ¥9.216
+        val cost = reopened.beanCost(batch)!!
+        assertEquals(51.2, cost.pricePerGramCents, 0.01)
+        assertEquals(921.6, cost.costPerCupCents!!, 0.05)
+
+        // Clearing roastedOnOverride explicitly hides immutable ledger roastedOn
+        reopened.setRoastedOnOverride("batch-1", null)
+        assertNull(reopened.effectiveRoastedOn(batch))
+
+        // Unknown key in v3 must fail closed
+        val badKey = storage.raw!!.replace("\"pinned\":true", "\"pinned\":true,\"unknownField\":1")
+        assertThrows(IllegalStateException::class.java) {
+            BeanMetadataStore(MemoryStorage(badKey))
+        }
+    }
 }

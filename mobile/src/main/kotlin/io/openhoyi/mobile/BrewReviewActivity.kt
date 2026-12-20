@@ -653,7 +653,8 @@ class BrewReviewActivity : ThemedActivity() {
             val bean = beans.find { it.id == selectedBeanId }
             val resolvedBeanName = bean?.let { app.beanDisplayNameFor(it.id, it.name) }
             val notes = BrewJournal.Notes(bean?.id, resolvedBeanName, doseMg, grind.text.toString().trim(),
-                expectation.text.toString().trim(), taste.text.toString().trim(), next.text.toString().trim())
+                expectation.text.toString().trim(), taste.text.toString().trim(), next.text.toString().trim(),
+                rating = entry.notes.rating, notesUpdatedAtMs = entry.notes.notesUpdatedAtMs)
             save.isEnabled = false
             saveAndPrint.isEnabled = false
             val savedOk = if (aiDraftToken != null) {
@@ -671,7 +672,7 @@ class BrewReviewActivity : ThemedActivity() {
                 }
                 result.isSuccess
             } else {
-                runCatching { available.edit(entry.observation.id, notes) }.isSuccess
+                runCatching { available.editUserNotes(entry.observation.id, notes) }.isSuccess
             }
             if (savedOk) {
                 if (bean != null) {

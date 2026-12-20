@@ -1732,6 +1732,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val app = application as MobileApplication
         app.releaseUpdates.serviceCreated(this)
         app.appBackup.serviceCreated(this)
+        app.beanShelfSync.serviceCreated(this)
         app.activeExtractionUnsettledProvider = { ShotGate.active(shotState) || manualShotActive }
         app.activeSeriesShotIdProvider = { series.activeShotId }
         app.activeScanCoordinatorProvider = { hub?.scanner }
@@ -5475,6 +5476,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         settleLeverWriteUnknown()
         (application as MobileApplication).releaseUpdates.serviceDestroyed(this)
         (application as MobileApplication).appBackup.serviceDestroyed(this)
+        (application as MobileApplication).beanShelfSync.serviceDestroyed(this)
         (application as MobileApplication).activeExtractionUnsettledProvider = { false }
         (application as MobileApplication).activeSeriesShotIdProvider = { null }
         (application as MobileApplication).activeScanCoordinatorProvider = { null }

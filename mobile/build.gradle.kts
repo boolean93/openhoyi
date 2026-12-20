@@ -255,6 +255,7 @@ dependencies {
     implementation("org.slf4j:slf4j-nop:2.0.17")
     implementation("androidx.fragment:fragment:1.8.6")
     implementation(project(":bean-core"))
+    implementation(project(":beanshelf-sync-sdk"))
     implementation(project(":bluetooth-android"))
     implementation(project(":label-printer-core"))
     implementation(project(":trace-core"))

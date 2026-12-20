@@ -122,6 +122,11 @@ class AppBackupArchiveTest {
         assertFalse(AppBackupSpec.isAllowedArchivePath("files/ai_sessions_v1.enc"))
         assertFalse(AppBackupSpec.isAllowedArchivePath("backgrounds/draft-12345678-1234-1234-1234-123456789abc.jpg"))
         assertTrue(AppBackupSpec.isAllowedArchivePath("files/${AppShotReview.ATTEMPTS_FILE}"))
+        assertTrue(AppBackupSpec.isAllowedArchivePath("files/${BeanSyncLinkStore.FILE_NAME}"))
+        assertTrue(AppBackupSpec.isAllowedArchivePath("prefs/${BeanShelfSyncPreferences.PREFS_NAME}.json"))
+        // Sync secrets MUST NEVER be included in backup whitelists
+        assertFalse(AppBackupSpec.isAllowedArchivePath("files/${BeanSyncSecretsStore.FILE_NAME}"))
+        assertFalse(AppBackupSpec.isAllowedArchivePath("prefs/beanshelf_sync_secrets.json"))
         assertTrue(AppBackupSpec.isAllowedArchivePath("prefs/${LabelPrinterPreferences.PREFS_NAME}.json"))
         assertTrue(AppBackupSpec.isAllowedArchivePath("prefs/${AiReasoningPreference.FILE}.json"))
         assertTrue(AppBackupSpec.isAllowedArchivePath("prefs/${LiveStageRecipePreference.PREFERENCES}.json"))

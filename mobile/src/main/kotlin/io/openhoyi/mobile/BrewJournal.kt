@@ -8,6 +8,7 @@ import java.security.MessageDigest
 /** Permanent metadata/notes, deliberately independent of the bounded history and sample cache. */
 internal class BrewJournal(private val storage: Storage,
     private val timingEvidence: () -> Map<ShotTimingSidecar.Identity, ShotTimingSidecar.Evidence> = { emptyMap() },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     interface Storage { fun read(): String?; fun write(value: String) }
     data class Observation(
@@ -32,7 +33,16 @@ internal class BrewJournal(private val storage: Storage,
         val curveExpectation: String = "",
         val taste: String = "",
         val nextAdjustment: String = "",
-    )
+        val rating: Int? = null,
+        val notesUpdatedAtMs: Long? = null,
+    ) {
+        fun userNotesDifferFrom(other: Notes): Boolean =
+            grind != other.grind ||
+                curveExpectation != other.curveExpectation ||
+                taste != other.taste ||
+                nextAdjustment != other.nextAdjustment ||
+                rating != other.rating
+    }
     data class Entry(val observation: Observation, val notes: Notes)
     // A never-released transitional build may have written inline evidence. Convert
     // only once the History migration has committed matching external evidence.
@@ -81,6 +91,22 @@ internal class BrewJournal(private val storage: Storage,
         val previous = requireNotNull(records[id]) { "Cannot create a shot through notes" }
         if (previous.notes == notes) return
         commit(LinkedHashMap(records).apply { retainObservation(previous.copy(notes = notes)) })
+    }
+
+    /**
+     * Edits notes on behalf of a user action: refreshes [Notes.notesUpdatedAtMs] only when
+     * user-authored note or rating fields actually changed (never when only bean/dose association changed).
+     */
+    @Synchronized
+    fun editUserNotes(id: String, notes: Notes, nowMs: Long = clock()) {
+        val previous = requireNotNull(records[id]) { "Cannot create a shot through notes" }
+        val resolved = if (notes.userNotesDifferFrom(previous.notes)) {
+            val stamped = notes.notesUpdatedAtMs?.takeIf { it != previous.notes.notesUpdatedAtMs } ?: nowMs
+            notes.copy(notesUpdatedAtMs = stamped)
+        } else {
+            notes.copy(notesUpdatedAtMs = previous.notes.notesUpdatedAtMs)
+        }
+        edit(id, resolved)
     }
 
     @Synchronized
@@ -257,10 +283,18 @@ internal class BrewJournal(private val storage: Storage,
         require(notes.beanName == null || notes.beanName.isNotBlank() && notes.beanName.length <= 4096)
         require(notes.doseMg == null || notes.doseMg > 0)
         require(listOf(notes.grind, notes.curveExpectation, notes.taste, notes.nextAdjustment).all { it.length <= 16000 })
+        require(notes.rating == null || notes.rating in 1..5)
+        require(notes.notesUpdatedAtMs == null || notes.notesUpdatedAtMs >= 0L)
     }
     private fun encode(values: Map<String, Entry>, includeInterruption: Boolean = false): String {
         val array = JSONArray()
         val withInterruption = includeInterruption && values.values.any { it.observation.machineTimingInterrupted != null }
+        val withV5Notes = values.values.any { it.notes.rating != null || it.notes.notesUpdatedAtMs != null }
+        val schema = when {
+            withV5Notes -> 5
+            withInterruption -> 4
+            else -> 3
+        }
         values.values.forEach { entry ->
             val shot = entry.observation
             val notes = entry.notes
@@ -273,12 +307,22 @@ internal class BrewJournal(private val storage: Storage,
                     ?.takeIf { withInterruption || shot.machineTimingInterrupted != true } ?: JSONObject.NULL)
                 .put("timingEvidenceVersion", shot.timingEvidenceVersion)
                 .put("observedSampleCoverageMs", shot.observedSampleCoverageMs ?: JSONObject.NULL)
-                .apply { if (withInterruption) put("machineTimingInterrupted", shot.machineTimingInterrupted ?: JSONObject.NULL) })
+                .apply {
+                    if (schema >= 4) {
+                        put("machineTimingInterrupted", if (withInterruption) (shot.machineTimingInterrupted ?: JSONObject.NULL) else JSONObject.NULL)
+                    }
+                })
                 .put("notes", JSONObject().put("beanId", notes.beanId ?: JSONObject.NULL).put("beanName", notes.beanName ?: JSONObject.NULL)
                     .put("doseMg", notes.doseMg ?: JSONObject.NULL).put("grind", notes.grind)
-                    .put("curveExpectation", notes.curveExpectation).put("taste", notes.taste).put("nextAdjustment", notes.nextAdjustment)))
+                    .put("curveExpectation", notes.curveExpectation).put("taste", notes.taste).put("nextAdjustment", notes.nextAdjustment)
+                    .apply {
+                        if (schema >= 5) {
+                            put("rating", notes.rating ?: JSONObject.NULL)
+                            put("notesUpdatedAtMs", notes.notesUpdatedAtMs ?: JSONObject.NULL)
+                        }
+                    }))
         }
-        return JSONObject().put("schema", if (withInterruption) 4 else 3).put("entries", array).put("checksum", checksum(array)).toString()
+        return JSONObject().put("schema", schema).put("entries", array).put("checksum", checksum(array)).toString()
     }
     private fun decode(value: String): LinkedHashMap<String, Entry> {
         try {
@@ -287,7 +331,7 @@ internal class BrewJournal(private val storage: Storage,
             require(root is JSONObject && tokenizer.nextClean() == '\u0000') { "Trailing or invalid journal input" }
             keys(root, setOf("schema", "entries", "checksum"))
             val schema = number(root, "schema")
-            require(schema in 1L..4L) { "Unknown journal schema" }
+            require(schema in 1L..5L) { "Unknown journal schema" }
             val array = root.getJSONArray("entries")
             require(root.get("checksum") is String && root.getString("checksum") == checksum(array)) { "Journal checksum mismatch" }
             val result = linkedMapOf<String, Entry>()
@@ -308,9 +352,14 @@ internal class BrewJournal(private val storage: Storage,
                     if (schema >= 4L && !shot.isNull("machineTimingInterrupted"))
                         (shot.get("machineTimingInterrupted") as? Boolean ?: error("Invalid timing interruption")) else null)
                 val note = item.getJSONObject("notes")
-                keys(note, setOf("beanId", "beanName", "doseMg", "grind", "curveExpectation", "taste", "nextAdjustment"))
+                val noteKeys = setOf("beanId", "beanName", "doseMg", "grind", "curveExpectation", "taste", "nextAdjustment") +
+                    (if (schema >= 5L) setOf("rating", "notesUpdatedAtMs") else emptySet())
+                keys(note, noteKeys)
+                val rating = if (schema >= 5L) nullableNumber(note, "rating")?.also { require(it in 1L..5L) }?.toInt() else null
+                val notesUpdatedAtMs = if (schema >= 5L) nullableNumber(note, "notesUpdatedAtMs")?.also { require(it >= 0L) } else null
                 val notes = Notes(nullableString(note, "beanId"), nullableString(note, "beanName"), nullableNumber(note, "doseMg"),
-                    string(note, "grind"), string(note, "curveExpectation"), string(note, "taste"), string(note, "nextAdjustment"))
+                    string(note, "grind"), string(note, "curveExpectation"), string(note, "taste"), string(note, "nextAdjustment"),
+                    rating, notesUpdatedAtMs)
                 validate(observed); validate(notes)
                 require(!result.containsKey(observed.id)) { "Duplicate journal shot" }
                 result[observed.id] = Entry(observed, notes)

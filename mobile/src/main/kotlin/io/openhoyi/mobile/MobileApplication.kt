@@ -28,6 +28,7 @@ class MobileApplication : Application() {
     internal lateinit var releaseUpdates: ReleaseUpdateOwner
         private set
     internal val appBackup by lazy { AppBackupOwner(this) }
+    internal val beanShelfSync by lazy { BeanShelfSyncOwner(this) }
     internal val diagnosticStorage by lazy { DiagnosticStorageOwner(this) }
     internal val labelPrinters by lazy { LabelPrintManager(this) }
     @Volatile internal var activeExtractionUnsettledProvider: () -> Boolean = { false }
@@ -75,9 +76,13 @@ class MobileApplication : Application() {
             // Load preferences before a terminal BLE event; a cold startup never waits on review.
             runCatching { shotReviews.warmup() }
         }, "automatic-shot-review-init").apply { isDaemon = true; start() }
+        if (beanShelfSyncProcessAllowed(packageName, ownProcessName(), BuildConfig.MOCK_MODE)) {
+            beanShelfSync.startIfEnabled()
+        }
     }
 
     override fun onTerminate(){
+        runCatching { beanShelfSync.shutdown() }
         if (::autoConnect.isInitialized) autoConnect.close()
         super.onTerminate()
     }
@@ -328,6 +333,24 @@ class MobileApplication : Application() {
             })
         }
     }
+    internal val beanSyncLinksResult by lazy {
+        runCatching {
+            val atomic = AtomicDocumentStorage(File(filesDir, BeanSyncLinkStore.FILE_NAME).toPath())
+            BeanSyncLinkStore(object : BeanSyncLinkStore.Storage {
+                override fun read(): String? = atomic.read()?.toString(Charsets.UTF_8)
+                override fun write(value: String) = atomic.write(value.toByteArray(Charsets.UTF_8))
+            })
+        }
+    }
+    internal val beanSyncSecretsResult by lazy {
+        runCatching {
+            val atomic = AtomicDocumentStorage(File(filesDir, BeanSyncSecretsStore.FILE_NAME).toPath())
+            BeanSyncSecretsStore(object : BeanSyncSecretsStore.Storage {
+                override fun read(): String? = atomic.read()?.toString(Charsets.UTF_8)
+                override fun write(value: String) = atomic.write(value.toByteArray(Charsets.UTF_8))
+            })
+        }
+    }
     internal fun beanFlavorFor(beanId: String?): String? =
         beanMetadataResult.getOrNull()?.flavorOf(beanId)
 
@@ -339,6 +362,21 @@ class MobileApplication : Application() {
         if (meta?.isOpenedOnCleared(batch.id) == true) return null
         return meta?.openedOnOf(batch.id) ?: batch.openedOn
     }
+
+    internal fun beanEffectiveRoastedOn(batch: io.openhoyi.bean.BeanBatch): java.time.LocalDate? =
+        beanMetadataResult.getOrNull()?.effectiveRoastedOn(batch) ?: batch.roastedOn
+
+    internal fun beanPhaseFor(
+        batch: io.openhoyi.bean.BeanBatch,
+        today: java.time.LocalDate = java.time.LocalDate.now(),
+    ): BeanMetadataStore.BeanPhaseInfo? =
+        beanMetadataResult.getOrNull()?.beanPhase(batch, today)
+
+    internal fun beanCostFor(
+        batch: io.openhoyi.bean.BeanBatch,
+        doseMg: Long? = null,
+    ): BeanMetadataStore.BeanCostInfo? =
+        beanMetadataResult.getOrNull()?.beanCost(batch, doseMg)
 
     internal fun isBatchArchived(batchId: String?): Boolean =
         beanMetadataResult.getOrNull()?.isArchived(batchId) == true
