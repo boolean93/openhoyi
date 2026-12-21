@@ -8,7 +8,6 @@ import android.os.Looper;
 import com.openhoyi.sync.protocol.SyncDtos;
 import com.openhoyi.sync.protocol.SyncProtocol;
 import com.openhoyi.sync.transport.TinyHttpClient;
-import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -96,37 +95,7 @@ public final class NsdDiscoverer {
             return;
         }
 
-        NsdManager.DiscoveryListener dl = new NsdManager.DiscoveryListener() {
-            @Override
-            public void onDiscoveryStarted(String regType) {}
-
-            @Override
-            public void onServiceFound(NsdServiceInfo serviceInfo) {
-                if (serviceInfo == null) return;
-                String type = serviceInfo.getServiceType();
-                if (type == null || !type.contains("_openhoyi-sync._tcp")) return;
-                enqueueResolve(serviceInfo);
-            }
-
-            @Override
-            public void onServiceLost(NsdServiceInfo serviceInfo) {
-                if (serviceInfo == null) return;
-                removeByServiceName(serviceInfo.getServiceName());
-            }
-
-            @Override
-            public void onDiscoveryStopped(String serviceType) {}
-
-            @Override
-            public void onStartDiscoveryFailed(String serviceType, int errorCode) {
-                stop();
-                Listener l = NsdDiscoverer.this.listener;
-                if (l != null) postError(l, "start_discovery", errorCode);
-            }
-
-            @Override
-            public void onStopDiscoveryFailed(String serviceType, int errorCode) {}
-        };
+        NsdCallbacks dl = new NsdCallbacks();
         this.discoveryListener = dl;
         try {
             nsdManager.discoverServices(SyncProtocol.NSD_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, dl);
@@ -211,24 +180,46 @@ public final class NsdDiscoverer {
         }
         resolving = true;
         try {
-            nsdManager.resolveService(next, new NsdManager.ResolveListener() {
-                @Override
-                public void onResolveFailed(NsdServiceInfo serviceInfo, int errorCode) {
-                    synchronized (NsdDiscoverer.this) {
-                        drainNextResolveLocked();
-                    }
-                }
-
-                @Override
-                public void onServiceResolved(NsdServiceInfo resolved) {
-                    handleResolved(resolved);
-                    synchronized (NsdDiscoverer.this) {
-                        drainNextResolveLocked();
-                    }
-                }
-            });
+            nsdManager.resolveService(next, new NsdCallbacks());
         } catch (Exception e) {
             resolving = false;
+        }
+    }
+
+    private final class NsdCallbacks implements NsdManager.DiscoveryListener, NsdManager.ResolveListener {
+        NsdCallbacks() {}
+        @Override public void onDiscoveryStarted(String regType) {}
+        @Override public void onDiscoveryStopped(String serviceType) {}
+        @Override public void onStopDiscoveryFailed(String serviceType, int errorCode) {}
+
+        @Override
+        public void onServiceFound(NsdServiceInfo serviceInfo) {
+            if (serviceInfo == null) return;
+            String type = serviceInfo.getServiceType();
+            if (type != null && type.contains("_openhoyi-sync._tcp")) enqueueResolve(serviceInfo);
+        }
+
+        @Override
+        public void onServiceLost(NsdServiceInfo serviceInfo) {
+            if (serviceInfo != null) removeByServiceName(serviceInfo.getServiceName());
+        }
+
+        @Override
+        public void onStartDiscoveryFailed(String serviceType, int errorCode) {
+            stop();
+            Listener l = NsdDiscoverer.this.listener;
+            if (l != null) postError(l, "start_discovery", errorCode);
+        }
+
+        @Override
+        public void onResolveFailed(NsdServiceInfo serviceInfo, int errorCode) {
+            synchronized (NsdDiscoverer.this) { drainNextResolveLocked(); }
+        }
+
+        @Override
+        public void onServiceResolved(NsdServiceInfo resolved) {
+            handleResolved(resolved);
+            synchronized (NsdDiscoverer.this) { drainNextResolveLocked(); }
         }
     }
 

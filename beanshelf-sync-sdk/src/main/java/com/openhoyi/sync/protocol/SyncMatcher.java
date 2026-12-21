@@ -274,7 +274,7 @@ public final class SyncMatcher {
         out.agtron = m.obj("agtron", local.agtron, remote.agtron);
 
         if (m.choose("roastDateIso", !isEmpty(local.roastDateIso), !isEmpty(remote.roastDateIso),
-            safeEq(local.roastDateIso, remote.roastDateIso) && local.roastDateCleared == remote.roastDateCleared) > 0) {
+            safeEq(local.roastDateIso, remote.roastDateIso)) > 0) {
             out.roastDateIso = safe(remote.roastDateIso);
             out.roastDateCleared = remote.roastDateCleared || isEmpty(remote.roastDateIso);
         } else {
