@@ -313,13 +313,14 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
         rememberList()
         if (showJournal) {
             val journal = (application as MobileApplication).journalResult.getOrNull()
-            allRows = journal?.entries()?.map { it.observation.historySummary() }.orEmpty()
+            allRows = journal?.entries()?.let(HistoryBrowserFilter::visibleJournalRows)
+                ?.map { it.observation.historySummary() }.orEmpty()
             journalActions.forEach { it.isEnabled = journal != null }
             applyFiltersAndBind(sourceUnavailable = journal == null)
             return
         }
         val history = runCatching { (application as MobileApplication).history }.getOrNull()
-        allRows = history?.entries.orEmpty()
+        allRows = history?.entries?.let(HistoryBrowserFilter::visibleLocalRows).orEmpty()
         applyFiltersAndBind(sourceUnavailable = history == null)
     }
 

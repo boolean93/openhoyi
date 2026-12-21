@@ -236,5 +236,26 @@ class ShotHistoryTest {
         assertNull(preparation.current()?.shotId)
         assertTrue(preparation.current()?.isReadyForBrew == true)
         assertEquals(200_000L, inventory.batches().single { it.batch.id == "batch-1" }.balanceMg)
+
+        // Local default list hides NOT_STARTED while normal ENDED records remain visible.
+        assertTrue(HistoryBrowserFilter.visibleLocalRows(history.entries).isEmpty())
+        assertTrue(HistoryBrowserFilter.visibleJournalRows(journal.entries()).isEmpty())
+
+        // A subsequent real extraction is still displayed normally alongside underlying NOT_STARTED.
+        val endedHistory = ShotHistory(
+            disk,
+            now = { 2_010_000L },
+            newId = { "ended-shot" },
+            onEntryChanged = { journal.observe(it.journalObservation()) },
+        )
+        val endedId = endedHistory.begin("capture-1", atMs = 2_010_000L)
+        endedHistory.transition(ExtractionState.RUNNING, null, null, atMs = 2_012_000L)
+        endedHistory.transition(ExtractionState.ENDED_OBSERVED, StopReason.TARGET_WEIGHT.name, 3790, atMs = 2_038_000L)
+        assertEquals(2, endedHistory.entries.size)
+        val visibleLocal = HistoryBrowserFilter.visibleLocalRows(endedHistory.entries)
+        assertEquals(listOf(endedId), visibleLocal.map { it.id })
+        assertEquals(3790, visibleLocal.single().weightHundredthsGram)
+        val visibleJournal = HistoryBrowserFilter.visibleJournalRows(journal.entries())
+        assertEquals(listOf(endedId), visibleJournal.map { it.observation.id })
     }
 }
