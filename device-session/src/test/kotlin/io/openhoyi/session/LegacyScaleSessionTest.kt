@@ -287,7 +287,7 @@ class LegacyScaleSessionTest {
         val sample=hex("DFDF03000D000002F800000000000A27B000A9") // Official 76 g sample.
         for(adapter in listOf(DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter)) {
             val f=Fixture(adapter);f.boot()
-            assertEquals(listOf("DFDF01000101C1","DFDF01040100C4","DFDF010400C3"),f.writes().map {ByteFrame(it.bytes).hex()})
+            assertEquals(listOf("DFDF01000101C1","DFDF01040100C4","DFDF010400C3","DFDF030500C6"),f.writes().map {ByteFrame(it.bytes).hex()})
             assertTrue(f.writes().all {it.endpoint==adapter.writeEndpoint})
             f.notify(hex("DFDF01040100C4"));assertTrue(f.seen.isEmpty()) // A unit ACK is not a weight.
             f.notify(sample.copyOfRange(0,10));assertTrue(f.seen.isEmpty())

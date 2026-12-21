@@ -5,6 +5,7 @@ import io.openhoyi.session.AcaiaPearlScaleProtocolAdapter
 import io.openhoyi.session.BookooScaleProtocolAdapter
 import io.openhoyi.session.BookooUltraLegacyScaleProtocolAdapter
 import io.openhoyi.session.DiFluidScaleProtocolAdapter
+import io.openhoyi.session.DiFluidTiScaleProtocolAdapter
 import io.openhoyi.session.FelicitaReadOnlyScaleProtocolAdapter
 import io.openhoyi.session.FelicitaScaleProtocolAdapter
 import io.openhoyi.session.TimemoreDotScaleProtocolAdapter
@@ -58,28 +59,31 @@ class ScaleCapabilityPresentationTest {
     }
 
     @Test fun felicitaDiFluidAndTimemoreEspExposeTargetStopWithCommunityBadge() {
-        for (id in listOf(FelicitaScaleProtocolAdapter.id, DiFluidScaleProtocolAdapter.id)) {
-            val labels = ScaleCapabilityPresentation.tagsForProtocol(id).map { it.labelRes }
-            assertEquals(
-                listOf(
-                    R.string.scale_tag_live_weight,
-                    R.string.scale_tag_remote_tare,
-                    R.string.scale_tag_target_stop,
-                    R.string.scale_tag_community_protocol,
-                ),
-                labels,
-            )
-        }
         assertEquals(
             listOf(
                 R.string.scale_tag_live_weight,
                 R.string.scale_tag_remote_tare,
                 R.string.scale_tag_target_stop,
-                R.string.scale_tag_battery,
                 R.string.scale_tag_community_protocol,
             ),
-            ScaleCapabilityPresentation.tagsForProtocol(TimemoreEspScaleProtocolAdapter.id).map { it.labelRes },
+            ScaleCapabilityPresentation.tagsForProtocol(FelicitaScaleProtocolAdapter.id).map { it.labelRes },
         )
+        for (id in listOf(
+            DiFluidScaleProtocolAdapter.id,
+            DiFluidTiScaleProtocolAdapter.id,
+            TimemoreEspScaleProtocolAdapter.id,
+        )) {
+            assertEquals(
+                listOf(
+                    R.string.scale_tag_live_weight,
+                    R.string.scale_tag_remote_tare,
+                    R.string.scale_tag_target_stop,
+                    R.string.scale_tag_battery,
+                    R.string.scale_tag_community_protocol,
+                ),
+                ScaleCapabilityPresentation.tagsForProtocol(id).map { it.labelRes },
+            )
+        }
     }
 
     @Test fun timemoreDotAndBookooUltraMarkNoTargetStopClearly() {

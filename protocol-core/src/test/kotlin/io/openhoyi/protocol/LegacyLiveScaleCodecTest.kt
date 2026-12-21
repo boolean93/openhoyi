@@ -37,6 +37,7 @@ fun legacyLiveScaleChecks() {
     check(DiFluidCodec.subscribe().frame.hex() == "DFDF01000101C1")
     check(DiFluidCodec.setGrams().frame.hex() == "DFDF01040100C4")
     check(DiFluidCodec.readUnit().frame.hex() == "DFDF010400C3")
+    check(DiFluidCodec.readDeviceStatus().frame.hex() == "DFDF030500C6")
     check(DiFluidCodec.tare().frame.hex() == "DFDF03020101C5")
     check(FelicitaLiveCodec.tare().frame.hex() == "54")
 
@@ -213,7 +214,28 @@ fun legacyLiveScaleChecks() {
     }
     check(DiFluidCodec.decode(dFrame(3, 0, ByteArray(14))) is DecodeResult.Invalid)
     check(DiFluidCodec.decode(dFrame(1, 4, byteArrayOf())) is DecodeResult.Invalid)
+    val officialStatus = hex("DFDF030508056401000000000038")
+    val decodedOfficialStatus = DiFluidCodec.decode(officialStatus)
+    check(decodedOfficialStatus is DecodeResult.Valid && decodedOfficialStatus.value == DiFluidDeviceStatus(5, 100, true, ByteFrame(officialStatus)))
+    val zeroStatus = dFrame(3, 5, byteArrayOf(5, 0, 0, 0, 0, 0, 0, 0))
+    val decodedZeroStatus = DiFluidCodec.decode(zeroStatus)
+    check(decodedZeroStatus is DecodeResult.Valid && (decodedZeroStatus.value as DiFluidDeviceStatus).let {
+        it.status == 5 && it.batteryPercent == 0 && !it.charging
+    })
+    for (outOfRange in listOf(101, 255)) {
+        val frame = dFrame(3, 5, byteArrayOf(5, outOfRange.toByte(), 0, 0, 0, 0, 0, 0))
+        val decoded = DiFluidCodec.decode(frame)
+        check(decoded is DecodeResult.Valid && (decoded.value as DiFluidDeviceStatus).batteryPercent == outOfRange)
+    }
+    for (badLength in listOf(0, 7, 9)) {
+        check(DiFluidCodec.decode(dFrame(3, 5, ByteArray(badLength))) is DecodeResult.Invalid)
+    }
+    check(DiFluidCodec.decode(officialStatus.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }) is DecodeResult.Invalid)
     val dStream = DiFluidStreamDecoder()
+    check(dStream.feed(officialStatus.copyOf(6)).isEmpty())
+    check(dStream.feed(officialStatus.copyOfRange(6, officialStatus.size)).single().let {
+        it is DecodeResult.Valid && (it.value as DiFluidDeviceStatus).batteryPercent == 100
+    })
     check(dStream.feed(dPositive.copyOf(5)).isEmpty())
     check(dStream.feed(dPositive.copyOfRange(5, dPositive.size) + dNegative).let {
         it.size == 2 && ((it.last() as DecodeResult.Valid).value as DiFluidWeight).hundredths == -12340
