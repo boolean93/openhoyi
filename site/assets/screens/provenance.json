@@ -131,6 +131,54 @@
       "displayTreatment": "Contiguous crop of the Android status bar (top 0-60 px) and gesture bar (bottom 1564-1600 px); no App content was redrawn or composited.",
       "displaySha256": "24db7944323dd83f4de54ae910349d61d78c67cd02544872f34481fd284b64f8",
       "notes": "Mock Studio light history page with a 31 s Espresso深烘 record selected, showing AI review, two-cup comparison, personal review, share actions, metrics card, and 5-series curve replay; local Mock records only."
+    },
+    {
+      "name": "bean-archive",
+      "theme": "light",
+      "style": "studio",
+      "original": "originals/bean-archive.png",
+      "width": 2560,
+      "height": 1600,
+      "captureDate": "2026-12-21",
+      "captureMethod": "adb exec-out screencap -p",
+      "sourceProfile": "M2105K81AC / Android 13 / 2560x1600 / Mock",
+      "sourceCapture": "24-mock-bean-archive-studio-light.png",
+      "referenceDevelopCommit": "dc121401a4d4fb6f9d64f7d720bd99669126ffad",
+      "sha256": "9e2f65e6e99c0fc34c1059cf0be2ce670716774f3f62d626898c05f770a5716b",
+      "display": "bean-archive.png",
+      "displayCropPx": [
+        0,
+        60,
+        2560,
+        1564
+      ],
+      "displayTreatment": "Contiguous crop of the Android status bar (top 0-60 px) and gesture bar (bottom 1564-1600 px); no App content was redrawn or composited.",
+      "displaySha256": "ffec127909480f6e6768dc591a6a55da5564cf29f72d27ef25b5bb11d6236fd7",
+      "notes": "Mock Studio light bean batch archive card (Plan B) showing 5x7 dot-matrix LED remaining/initial weight (232g / 250g, 93%), roast-to-degas-to-peak timeline cursor, and partitioned Roast & Positioning and Origin Terroir cards; clean sample data without QA/Mock strings."
+    },
+    {
+      "name": "bean-entry",
+      "theme": "light",
+      "style": "studio",
+      "original": "originals/bean-entry.png",
+      "width": 2560,
+      "height": 1600,
+      "captureDate": "2026-12-21",
+      "captureMethod": "adb exec-out screencap -p",
+      "sourceProfile": "M2105K81AC / Android 13 / 2560x1600 / Mock",
+      "sourceCapture": "25-mock-bean-entry-studio-light.png",
+      "referenceDevelopCommit": "dc121401a4d4fb6f9d64f7d720bd99669126ffad",
+      "sha256": "d910ec60829a8460ec056898144f6e584471b51f136f4c055c6667b3f3e1c93b",
+      "display": "bean-entry.png",
+      "displayCropPx": [
+        0,
+        60,
+        2560,
+        1564
+      ],
+      "displayTreatment": "Contiguous crop of the Android status bar (top 0-60 px) and gesture bar (bottom 1564-1600 px); no App content was redrawn or composited.",
+      "displaySha256": "da330172acd38178658902804be230d8f86f8e2acaac29afbd2bcb7e99d830c1",
+      "notes": "Mock Studio light bean creation form showing collapsible specialty accordions and live cost-per-gram / per-cup calculation (¥150 -> ¥0.60/g, ¥10.8 per 18g cup); clean sample data without QA/Mock strings."
     }
   ],
   "notice": "These are manually captured local Mock screenshots on a physical tablet. They are not a CI emulator artifact, not a reproducible build, and do not prove firmware control, scale behavior, extraction results, or hardware acceptance."

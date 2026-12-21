@@ -1347,6 +1347,412 @@ h3 {
 }
 
 /* ============================================================
+   3B. Specialty Bean Archive Showcase (section#beans)
+   ============================================================ */
+
+.bean-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(16px, 2.2vw, 24px);
+  align-items: start;
+}
+
+.bean-figure figcaption {
+  margin-top: 10px;
+  color: var(--ink-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.bean-entry-shell {
+  padding: 9px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 20px;
+  background: var(--bg-canvas);
+  box-shadow: 0 14px 36px -22px rgba(14, 17, 22, 0.14);
+}
+
+.bean-entry-shell .shot-link {
+  border-radius: 12px;
+}
+
+.bean-pillars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 22px;
+}
+
+.bean-pillar {
+  padding: 20px 22px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--bg-canvas);
+}
+
+.bean-pillar h3 {
+  margin-top: 10px;
+  font-size: 16.5px;
+  line-height: 1.35;
+}
+
+.bean-pillar p {
+  margin-top: 7px;
+  color: var(--ink-secondary);
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+/* ============================================================
+   3C. OpenHOYI x BeanShelf LAN Bidirectional Sync (section#beanshelf-sync)
+   ============================================================ */
+
+.sync-stage {
+  padding: clamp(18px, 2.4vw, 26px);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xl);
+  background: var(--bg-surface);
+  box-shadow: 0 12px 36px -22px rgba(14, 17, 22, 0.10);
+}
+
+.sync-diagram {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 0.78fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.sync-node {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--bg-canvas);
+}
+
+.sync-node-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sync-node-role {
+  color: var(--ink-primary);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.sync-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--ok-border);
+  border-radius: 999px;
+  background: var(--ok-surface);
+  color: var(--ok-ink);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.sync-status-client {
+  border-color: rgba(23, 107, 209, 0.24);
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
+.sync-endpoint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  font-size: 12px;
+}
+
+.sync-ep-name {
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+.sync-endpoint code {
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-pair-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.sync-pair-label {
+  display: block;
+  color: var(--ink-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sync-pair-code {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-mini-qr {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--ink-primary);
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.sync-node-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: auto;
+}
+
+.sync-node-tags li {
+  padding: 4px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.sync-bridge {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  padding: 14px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: #FAFBFD;
+  text-align: center;
+}
+
+.sync-bridge-arrows {
+  display: grid;
+  gap: 8px;
+}
+
+.sync-lane {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.sync-lane svg {
+  flex-shrink: 0;
+}
+
+.sync-lane-out {
+  border: 1px solid rgba(23, 107, 209, 0.22);
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
+.sync-lane-in {
+  border: 1px solid var(--ok-border);
+  background: var(--ok-surface);
+  color: var(--ok-ink);
+}
+
+.sync-bridge-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.sync-bridge-chips span {
+  padding: 3px 8px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sync-bridge-foot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.sync-bean-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.sync-bean-preview strong {
+  display: block;
+  color: var(--ink-primary);
+  font-size: 13px;
+}
+
+.sync-bean-preview span {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-tertiary);
+  font-size: 11px;
+}
+
+.sync-grams {
+  flex-shrink: 0;
+  color: var(--ink-primary);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.sync-ledger {
+  display: grid;
+  gap: 7px;
+  margin-top: auto;
+}
+
+.sync-ledger li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  font-size: 11.5px;
+}
+
+.sync-badge-hoyi,
+.sync-badge-refund,
+.sync-badge-note {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.sync-badge-hoyi {
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
+.sync-badge-refund {
+  background: var(--ok-surface);
+  color: var(--ok-ink);
+}
+
+.sync-badge-note {
+  background: var(--warn-surface);
+  color: var(--warn-ink);
+}
+
+.sync-ledger-text {
+  color: var(--ink-secondary);
+  line-height: 1.35;
+}
+
+.sync-delta-neg {
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.sync-delta-pos {
+  color: var(--ok-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.sync-delta-muted {
+  color: var(--ink-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sync-stage-caption {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline);
+  color: var(--ink-tertiary);
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.sync-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.sync-card {
+  padding: 20px 22px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: 0 3px 14px -6px rgba(14, 17, 22, 0.04);
+}
+
+.sync-card h3 {
+  margin-top: 10px;
+  font-size: 16.5px;
+  line-height: 1.35;
+}
+
+.sync-card p {
+  margin-top: 7px;
+  color: var(--ink-secondary);
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+/* ============================================================
    4. Curve Editing & Official Migration (section#curves)
    ============================================================ */
 
@@ -2600,6 +3006,10 @@ body:has(.viewer[open]) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .bean-gallery,
+  .bean-pillars,
+  .sync-diagram,
+  .sync-grid,
   .curves-grid,
   .ai-grid,
   .download-panel,
@@ -2715,6 +3125,19 @@ body:has(.viewer[open]) {
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
+  }
+
+  .sync-stage {
+    padding: 16px;
+    border-radius: 20px;
+  }
+
+  .sync-node {
+    padding: 14px;
+  }
+
+  .sync-pair-code {
+    font-size: 18px;
   }
 
   .compare-demo {
@@ -2992,6 +3415,12 @@ body:has(.viewer[open]) {
 @media (forced-colors: active) {
   .liquid-glass,
   .card,
+  .bean-pillar,
+  .bean-entry-shell,
+  .sync-stage,
+  .sync-node,
+  .sync-bridge,
+  .sync-card,
   .compare-demo,
   .chart-stack,
   .spec-grid article,

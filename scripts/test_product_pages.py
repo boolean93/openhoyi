@@ -21,8 +21,18 @@ SCREEN_REVISIONS = {
     "extraction": "20261208",
     "history": "20261208",
     "editor": "20261208",
+    "bean-archive": "20261221",
+    "bean-entry": "20261221",
 }
-SCREENS = ("home", "extraction", "history", "editor")
+SCREENS = ("home", "extraction", "history", "editor", "bean-archive", "bean-entry")
+SCREEN_CAPTURE_DATES = {
+    "home": "2026-12-08",
+    "extraction": "2026-12-08",
+    "history": "2026-12-08",
+    "editor": "2026-12-08",
+    "bean-archive": "2026-12-21",
+    "bean-entry": "2026-12-21",
+}
 
 
 class Page(HTMLParser):
@@ -139,6 +149,59 @@ class ProductPagesTest(unittest.TestCase):
             self.assertIn(title, features)
         for highlight in ("粕谷哲十段萃", "A1 黑白二维码卡片", "蓝牙热敏打印机", "APK 瘦身 38.7%"):
             self.assertIn(highlight, features)
+
+    def test_bean_archive_and_beanshelf_sync_sections(self):
+        beans = self.section("beans")
+        for text in (
+            "方案 B 分区档案卡",
+            "5×7 点阵 LED",
+            "烘焙日 → 养豆 → 赏味期",
+            "覆写烘焙日",
+            "烘焙与定位",
+            "6 档烘焙度 + Agtron 色值",
+            "产地风土",
+            "风味与品鉴心得",
+            "1~5 星评分",
+            "豆名 + 克重 + 烘焙日 + 风味",
+            "3 组进阶精品档案手风琴默认折叠",
+            "实时算克价与单杯成本",
+            "未填字段与空模块卡 100% 自动隐身",
+            "./assets/screens/bean-archive.png?v=20261221",
+            "./assets/screens/bean-entry.png?v=20261221",
+        ):
+            self.assertIn(text, beans)
+
+        sync = self.section("beanshelf-sync")
+        for text in (
+            "OpenHOYI × 豆仓 App",
+            "局域网握手双向同步",
+            "局域网 Server",
+            "Client",
+            "mDNS 自动发现",
+            "6 位配对码确认",
+            "IP:端口兜底",
+            "同机回环直连",
+            "离线优先",
+            "数据 100% 留在本地",
+            "在库与冷藏豆",
+            "智能认领同名存量豆",
+            "过滤在途与未解冻冷冻囤豆",
+            "双向归档",
+            "真实成杯（剔除冲洗与空放）",
+            "自动扣减库存",
+            "&gt;70mL 长萃与多段自动手冲",
+            "退豆",
+            "双向原子回滚",
+            "品鉴笔记",
+            "三档表情评分",
+            "双端局域网握手流程示意",
+        ):
+            self.assertIn(text, sync)
+
+        faq = self.section("faq")
+        self.assertIn("和豆仓 App 双向同步需要注册账号或联网吗", faq)
+        for dirty in ("MockDemo", "QA-", "196%"):
+            self.assertNotIn(dirty, self.html)
 
     def test_connection_copy_keeps_limits_visible(self):
         for text in ("密码按台记住", "前台重连", "晚开机自动寻回",
@@ -331,11 +394,11 @@ class ProductPagesTest(unittest.TestCase):
     def test_screens_are_real_interface_and_fully_traceable(self):
         screens = {s["name"]: s for s in self.provenance["screens"]}
         self.assertEqual(set(screens), set(SCREENS))
-        # Five entry points open the four originals; the home screen appears in the viewer default.
+        # Seven entry points open the six originals; the home screen appears in the viewer default.
         shots = [(urlsplit(a.get("href", "")).path.rsplit("/", 1)[-1],
                   int(a.get("data-focus-x", 0)), int(a.get("data-focus-y", 0)))
                  for tag, a in self.page.tags if tag == "a" and "data-view-image" in a]
-        self.assertEqual(len(shots), 5)
+        self.assertEqual(len(shots), 7)
         for name, x, y in shots:
             with self.subTest(image=name):
                 key = name.replace(".png", "")
@@ -388,7 +451,7 @@ class ProductPagesTest(unittest.TestCase):
                 self.assertIn(screen["theme"], ("light", "dark"))
                 self.assertEqual(screen["style"], "studio")
                 self.assertRegex(screen["sourceCapture"], r"^\d{2}-mock-.*\.png$")
-                self.assertEqual(screen["captureDate"], "2026-12-08")
+                self.assertEqual(screen["captureDate"], SCREEN_CAPTURE_DATES[screen["name"]])
                 self.assertEqual(screen["sourceProfile"], "M2105K81AC / Android 13 / 2560x1600 / Mock")
                 self.assertIn("Contiguous crop", screen["displayTreatment"])
                 crop = screen["displayCropPx"]

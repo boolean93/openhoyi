@@ -6,11 +6,11 @@
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#F5F6F8">
   <title>OpenHOYI — 更顺手、更优雅的 HOYI 咖啡机开源应用</title>
-  <meta name="description" content="独立开源的 HOYI 咖啡机 Android 应用。支持 Studio 极简工作台与经典双风格、自动手冲与多曲线编排、扫码分享配方卡、热敏小票打印、双杯曲线对照与 AI 咖啡师复盘。">
+  <meta name="description" content="独立开源的 HOYI 咖啡机 Android 应用。支持 Studio 极简工作台、自动手冲与多曲线编排、方案 B 精品豆库分区档案、豆仓 App 局域网双向同步、扫码分享配方卡、热敏小票打印与 AI 咖啡师复盘。">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:title" content="OpenHOYI — 把 HOYI 的潜力，彻底放出来">
-  <meta property="og:description" content="Studio 极简工作台、自动手冲与粕谷哲十段萃、一图扫码分享配方、热敏曲线小票、自定义主题壁纸与 AI 咖啡师复盘。开源免费 Android 客户端。">
+  <meta property="og:description" content="Studio 极简工作台、方案 B 分区豆库档案、豆仓 App 局域网双向同步、自动手冲与粕谷哲十段萃、一图扫码分享配方、热敏曲线小票与 AI 咖啡师复盘。开源免费 Android 客户端。">
   <meta property="og:url" content="https://boolean93.github.io/openhoyi/">
   <meta property="og:image" content="https://boolean93.github.io/openhoyi/assets/screens/home.png?v=20261208">
   <meta property="og:image:alt" content="本机平板模拟演示版 Studio 风格首页截图，使用模拟数据：点阵双锅炉温度卡、机器模式切换与快捷曲线槽位">
@@ -32,6 +32,7 @@
       </a>
       <nav class="nav-links" aria-label="页面导航">
         <a href="#features">亮点</a>
+        <a href="#beans">豆库同步</a>
         <a href="#compare">对照</a>
         <a href="#compatibility">兼容</a>
         <a href="#download">下载</a>
@@ -51,7 +52,7 @@
       <div class="wrap hero-inner">
         <p class="hero-badge"><span class="badge-dot" aria-hidden="true"></span>开源免费 · Android 手机与平板 · GPL v2</p>
         <h1 id="hero-title">把 HOYI 的潜力，<br><span class="hero-emphasis">彻底放出来</span></h1>
-        <p class="hero-lede">全新 Studio 极简工作台、自动手冲编排、扫码分享配方、<span class="keep-together">热敏曲线小票</span>与 <span class="keep-together">AI 咖啡师复盘</span>。自己每天都在用的开源 HOYI 客户端。</p>
+        <p class="hero-lede">全新 Studio 极简工作台、自动手冲编排、方案 B 精品豆库档案、<span class="keep-together">豆仓 App 局域网双向同步</span>、<span class="keep-together">热敏曲线小票</span>与 <span class="keep-together">AI 咖啡师复盘</span>。自己每天都在用的开源 HOYI 客户端。</p>
         <div class="hero-actions">
           <a class="button button-primary button-large" href="#download" data-download-entry>下载 Android 测试版 <span class="button-glyph" aria-hidden="true">↓</span></a>
           <a class="button button-secondary button-large" href="#features">看看多了什么</a>
@@ -394,6 +395,167 @@
                 <span class="daily-val daily-val-em">APK 瘦身 38.7%</span>
               </li>
             </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-surface" id="beans" aria-labelledby="beans-title">
+      <div class="wrap">
+        <header class="section-head" data-reveal>
+          <h2 id="beans-title">精品豆库档案，一眼读懂每袋豆子</h2>
+          <p class="section-lede">全新方案 B 分区档案卡：顶部整合 5×7 点阵 LED 余量克数与养豆赏味时间轴，下方拆分为三大独立分区卡；新建极速 4 项起步，未填字段自动隐身。</p>
+        </header>
+
+        <div class="bean-gallery">
+          <figure class="bean-figure bean-figure-main" data-reveal>
+            <div class="editor-shell">
+              <a class="shot-link shot-link-crop" href="./assets/screens/originals/bean-archive.png?v=20261221" data-view-image aria-haspopup="dialog" data-image-title="豆库分区档案卡 · Studio 平板界面" data-focus-x="1280" data-focus-y="680">
+                <img src="./assets/screens/bean-archive.png?v=20261221" width="2560" height="1504" alt="模拟演示版 Studio 风格豆库批次详情截图，使用示例数据：5x7 点阵 LED 余量 232g 与初始 250g、赏味期时间轴游标、烘焙与定位及产地风土双分区卡" loading="lazy">
+                <span class="shot-pill" aria-hidden="true">点击放大查看分区档案卡 ↗</span>
+              </a>
+            </div>
+            <figcaption>方案 B 分区档案卡 · 5×7 点阵 LED 余量 +「烘焙日 → 养豆 → 赏味期」游标 · 点击看原图</figcaption>
+          </figure>
+
+          <figure class="bean-figure bean-figure-side" data-reveal>
+            <div class="bean-entry-shell">
+              <a class="shot-link shot-link-crop" href="./assets/screens/originals/bean-entry.png?v=20261221" data-view-image aria-haspopup="dialog" data-image-title="极速建档与成本换算 · Studio 平板界面" data-focus-x="1280" data-focus-y="760">
+                <img src="./assets/screens/bean-entry.png?v=20261221" width="2560" height="1504" alt="模拟演示版 Studio 风格添加豆子页截图，使用示例数据：折叠式产地风土手风琴、展开的养豆价格心得区与购入价格实时克价单杯成本换算" loading="lazy">
+                <span class="shot-pill" aria-hidden="true">点击放大查看建档表单 ↗</span>
+              </a>
+            </div>
+            <figcaption>3 组精品档案手风琴默认折叠 · 填购入价实时算克价与单杯成本 · 点击看原图</figcaption>
+          </figure>
+        </div>
+
+        <div class="bean-pillars">
+          <article class="bean-pillar" data-reveal>
+            <span class="card-tag card-tag-accent">方案 B · 顶部主卡</span>
+            <h3>5×7 点阵余量 + 养豆赏味时间轴</h3>
+            <p>顶部主卡直观呈现 5×7 点阵 LED 剩余克数、消耗比例与「烘焙日 → 养豆 → 赏味期」时间轴游标；支持随时覆写烘焙日，养豆与最佳赏味倒计时自动重算。</p>
+          </article>
+          <article class="bean-pillar" data-reveal>
+            <span class="card-tag">三大独立分区卡</span>
+            <h3>烘焙、风土与品鉴心得井井有条</h3>
+            <p>下方拆分为「烘焙与定位」（烘焙商、6 档烘焙度 + Agtron 色值）、「产地风土」（产国／产区／庄园／海拔／处理法／豆种／批次号）与「风味与品鉴心得」（1~5 星评分与笔记）三大独立分区卡。</p>
+          </article>
+          <article class="bean-pillar" data-reveal>
+            <span class="card-tag">极简零冗余</span>
+            <h3>4 项极速建档，空字段 100% 自动隐身</h3>
+            <p>新建页顶部仅保留「豆名 + 克重 + 烘焙日 + 风味」4 项极速入库；3 组进阶精品档案手风琴默认折叠，填写购入价格即实时算克价与单杯成本；未填字段与空模块卡 100% 自动隐身不占位。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-canvas" id="beanshelf-sync" aria-labelledby="beanshelf-sync-title">
+      <div class="wrap">
+        <header class="section-head" data-reveal>
+          <h2 id="beanshelf-sync-title">局域网握手，豆仓双向同步</h2>
+          <p class="section-lede">OpenHOYI × 豆仓 App 局域网握手双向同步：吧台平板做局域网 Server，随身手机豆仓做 Client。无需账号、数据 100% 留在本地，打通豆档、真实成杯扣库、退豆回滚与品鉴复盘。</p>
+        </header>
+
+        <div class="sync-stage" data-reveal>
+          <div class="sync-diagram" aria-hidden="true">
+            <div class="sync-node sync-node-tablet">
+              <div class="sync-node-head">
+                <span class="sync-node-role">吧台平板 · OpenHOYI</span>
+                <span class="sync-status-pill"><i class="dot-live"></i>LAN Server 在线</span>
+              </div>
+              <div class="sync-endpoint">
+                <span class="sync-ep-name">mDNS · OpenHOYI-Bar.local</span>
+                <code>192.168.31.201:19732</code>
+              </div>
+              <div class="sync-pair-box">
+                <div>
+                  <span class="sync-pair-label">6 位配对码确认</span>
+                  <strong class="sync-pair-code">482 916</strong>
+                </div>
+                <svg class="sync-mini-qr" viewBox="0 0 44 44" shape-rendering="crispEdges" focusable="false">
+                  <rect width="44" height="44" fill="#FFFFFF"/>
+                  <path fill="#0E1116" d="M3,3h13v13H3zM6,6v7h7V6zM8,8h3v3H8zM28,3h13v13H28zM31,6v7h7V6zM33,8h3v3h-3zM3,28h13v13H3zM6,31v7h7v-7zM8,33h3v3H8zM19,4h3v3h-3zM23,8h3v3h-3zM19,12h3v4h-3zM4,19h4v3H4zM11,19h6v3h-6zM20,19h5v5h-5zM28,19h4v3h-4zM35,19h6v3h-6zM19,27h4v4h-4zM26,26h4v5h-4zM33,26h8v4h-8zM20,34h6v7h-6zM29,34h4v3h-4zM36,33h5v8h-5zM30,38h4v3h-4z"/>
+                </svg>
+              </div>
+              <ul class="sync-node-tags">
+                <li>真实成杯实时推送</li>
+                <li>退豆双向原子回滚</li>
+              </ul>
+            </div>
+
+            <div class="sync-bridge">
+              <div class="sync-bridge-arrows">
+                <div class="sync-lane sync-lane-out">
+                  <span>豆档对齐 · 成杯扣库 · 退豆回滚</span>
+                  <svg width="28" height="12" viewBox="0 0 28 12" fill="none" focusable="false"><path d="M1 6h24M20 1.5 25.5 6 20 10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div class="sync-lane sync-lane-in">
+                  <svg width="28" height="12" viewBox="0 0 28 12" fill="none" focusable="false"><path d="M27 6H3M8 1.5 2.5 6 8 10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span>精品建档 · 三档评分 · 品鉴笔记</span>
+                </div>
+              </div>
+              <div class="sync-bridge-chips">
+                <span>mDNS 自动发现</span>
+                <span>IP:端口兜底</span>
+                <span>同机回环直连</span>
+              </div>
+              <p class="sync-bridge-foot"><i class="dot-live"></i>零账号 · 离线优先 · 数据 100% 留在本机</p>
+            </div>
+
+            <div class="sync-node sync-node-phone">
+              <div class="sync-node-head">
+                <span class="sync-node-role">随身手机 · 豆仓 App</span>
+                <span class="sync-status-pill sync-status-client"><i class="dot-accent"></i>Client 已配对</span>
+              </div>
+              <div class="sync-bean-preview">
+                <div>
+                  <strong>翡翠庄园红标瑰夏</strong>
+                  <span>在库／冷藏全量精品档案对齐</span>
+                </div>
+                <strong class="mono-text sync-grams">232 g</strong>
+              </div>
+              <ul class="sync-ledger">
+                <li>
+                  <span class="sync-badge-hoyi">HOYI</span>
+                  <span class="sync-ledger-text">意式成杯 · 自动记账（兼容 &gt;70mL／手冲）</span>
+                  <strong class="mono-text sync-delta-neg">-18 g</strong>
+                </li>
+                <li>
+                  <span class="sync-badge-refund">退豆</span>
+                  <span class="sync-ledger-text">完杯误关联撤销 · 两端原子回滚</span>
+                  <strong class="mono-text sync-delta-pos">+18 g</strong>
+                </li>
+                <li>
+                  <span class="sync-badge-note">笔记</span>
+                  <span class="sync-ledger-text">三档表情评分 + 品鉴心得双向互通</span>
+                  <span class="sync-delta-muted">已回流</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+          <p class="sync-stage-caption">双端局域网握手流程示意（示例数据，非真机截屏）。同一局域网配对即用，无需外部服务器或在线账号。</p>
+        </div>
+
+        <div class="sync-grid">
+          <article class="sync-card" data-reveal>
+            <span class="card-tag card-tag-accent">离线优先</span>
+            <h3>零账号 · 局域网直连</h3>
+            <p>吧台平板 OpenHOYI 作为局域网 Server，手机豆仓作为 Client；通过 mDNS 自动发现与 6 位配对码确认（同时支持 IP:端口兜底与同机回环直连），离线优先、数据 100% 留在本地。</p>
+          </article>
+          <article class="sync-card" data-reveal>
+            <span class="card-tag">智能认领</span>
+            <h3>豆档与余量双向合并</h3>
+            <p>在库与冷藏豆的全量精品档案与余量双向对齐；首次连接智能认领同名存量豆绝不翻倍，自动过滤在途与未解冻冷冻囤豆，喝完后两端自动双向归档。</p>
+          </article>
+          <article class="sync-card" data-reveal>
+            <span class="card-tag">原子一致</span>
+            <h3>真实成杯自动记账 + 退豆回滚</h3>
+            <p>OpenHOYI 真实成杯（剔除冲洗与空放）握手同步至豆仓，自动扣减库存并生成冲煮记录，完整兼容 &gt;70mL 长萃与多段自动手冲；完杯点击「退豆」双向原子回滚。</p>
+          </article>
+          <article class="sync-card" data-reveal>
+            <span class="card-tag">复盘闭环</span>
+            <h3>评分与笔记双向互通</h3>
+            <p>在手机豆仓补写的品鉴笔记与三档表情评分，握手后自动回流至平板 OpenHOYI 历史复盘；在平板记录的风味评价也会同步回豆仓，随时随地继续调豆。</p>
           </article>
         </div>
       </div>
@@ -804,9 +966,15 @@
           <details class="disclosure" id="image-source">
             <summary>页面上的截图是怎么来的？</summary>
             <div class="disclosure-body">
-              <p>采自本机 Xiaomi Pad 5（Android 13）安装的模拟演示版（Studio 浅色风格，versionCode 170，APK SHA-256 5de83507…，对照开发基线 e5fa0090）。平板横屏、模拟数据展示，不是真机萃取或硬件验收，连接、手冲与对照微件均为功能示意。</p>
+              <p>采自本机 Xiaomi Pad 5（Android 13）安装的模拟演示版（Studio 浅色风格，核心四页 versionCode 170，APK SHA-256 5de83507…，对照开发基线 e5fa0090；新增豆库分区档案与建档两页采自 2026-12-21 开发基线 dc121401）。平板横屏、模拟数据展示，不是真机萃取或硬件验收，连接、手冲、豆仓同步与对照微件均为功能示意。</p>
               <p>原图 2560×1600 完整留存，页面按 [0,60,2560,1564] 裁去系统栏后展示，未经重绘或合成；属本地模拟采集，不是 CI 流水线或可重现构建。</p>
               <p><a class="text-link" href="./assets/screens/provenance.json">查看原始截图来源记录 <span aria-hidden="true">↗</span></a></p>
+            </div>
+          </details>
+          <details class="disclosure" id="beanshelf-faq">
+            <summary>和豆仓 App 双向同步需要注册账号或联网吗？</summary>
+            <div class="disclosure-body">
+              <p>不需要账号，也不经过任何外部服务器。吧台平板 OpenHOYI 开启局域网同步服务后，同一 Wi-Fi 下的手机豆仓通过 mDNS 自动发现（亦支持 IP:端口兜底与同机回环直连）并输入 6 位配对码即可完成握手；在库／冷藏豆档、真实成杯扣减库存、完杯退豆回滚以及三档表情评分与品鉴笔记全部在本地局域网双向同步。</p>
             </div>
           </details>
           <details class="disclosure">
@@ -898,6 +1066,8 @@
       </div>
       <nav class="footer-links" aria-label="页脚链接">
         <a href="#features">亮点</a>
+        <a href="#beans">豆库档案</a>
+        <a href="#beanshelf-sync">豆仓同步</a>
         <a href="#curves">曲线</a>
         <a href="#compare">对照</a>
         <a href="#ai">AI 复盘</a>
