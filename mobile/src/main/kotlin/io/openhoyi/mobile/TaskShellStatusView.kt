@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import io.openhoyi.protocol.IdleTelemetry
 import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
 import io.openhoyi.session.ExtractionState
 import io.openhoyi.session.ScaleSelectionPolicy
@@ -543,7 +544,9 @@ internal class TaskShellStatusView(
         val remembered = ScaleSelectionPolicy.remembered(
             prefs.getString("scale", null), prefs.getString("scaleProtocol", null))
             ?.takeIf { BluetoothAdapter.checkBluetoothAddress(it.address) } != null
-        val suppressed = prefs.getBoolean("scaleAutoSuppressed", false)
+        val suppressed = (host.application as? MobileApplication)?.autoConnectOrNull?.paused(DeviceRole.BOOKOO)
+            ?: host.getSharedPreferences(DeviceAutoConnectSessionStore.PREFERENCES, Context.MODE_PRIVATE)
+                .getBoolean(DeviceAutoConnectSessionStore.KEY_SCALE_AUTO_SUPPRESSED, false)
         val nonGramNotice = snapshot.scaleNonGramUnit != null && state in setOf(DeviceState.SYNCHRONIZING, DeviceState.FAILED)
         val scaleLabel = host.getString(if (!nonGramNotice && state != DeviceState.READY && owner?.automaticScaleWaiting == true)
             R.string.device_state_connecting else TaskShellDeviceStatus.scale(state, suppressed, snapshot.scaleNonGramUnit))

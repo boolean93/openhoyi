@@ -6,6 +6,22 @@ internal object ShortcutStartPolicy {
     const val DIRECT_START = "direct_start"
     const val REQUEST_LIFETIME_MS = 5_000L
 
+    enum class PreferenceSource { PRESETS, CURVES, DEVICES }
+
+    /** Only device binding / auto-connect target keys may invalidate an active shortcut start or preheat. */
+    val DEVICE_START_TARGET_KEYS: Set<String> = setOf(
+        "coffee",
+        "scale",
+        "scaleProtocol",
+        "coffeeAutoEnabled",
+        "scaleAutoEnabled",
+    )
+
+    fun shouldRevokeForPreferenceChange(source: PreferenceSource, key: String?): Boolean = when (source) {
+        PreferenceSource.PRESETS, PreferenceSource.CURVES -> true
+        PreferenceSource.DEVICES -> key == null || key in DEVICE_START_TARGET_KEYS
+    }
+
     data class Preference(val directStart: Boolean = true) {
         val startsOnTap get() = directStart
         fun choose(directStart: Boolean) = Preference(directStart)

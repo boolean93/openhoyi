@@ -1,6 +1,11 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.bean.Bean
+import io.openhoyi.bean.BeanBatch
+import io.openhoyi.bean.BeanInventory
+import io.openhoyi.bean.InventoryStorage
 import io.openhoyi.session.ExtractionState
+import io.openhoyi.session.StopReason
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -172,5 +177,64 @@ class ShotHistoryTest {
         assertEquals(ShotHistory.RIGHT_LEVER_SLOT, reloaded.entries.first { it.id == namedId }.slot)
         assertEquals("factory-v3-001", reloaded.entries.first { it.id == namedId }.curveId)
         assertTrue(observed.isEmpty())
+    }
+
+    @Test fun notStartedClearsTerminalWeightAndReleasesClaimedBeanDose() {
+        val disk = Memory()
+        var beanBytes: ByteArray? = null
+        val inventory = BeanInventory(object : InventoryStorage {
+            override fun read(): ByteArray? = beanBytes
+            override fun write(bytes: ByteArray) { beanBytes = bytes }
+        })
+        inventory.addBatch("purchase-1", BeanBatch("batch-1", Bean("bean-1", "Gesha"), 200_000L))
+        val preparation = BeanPreparation(object : BeanPreparation.Storage {
+            private var raw: String? = null
+            override fun read() = raw
+            override fun write(value: String) { raw = value }
+        })
+        val journal = BrewJournal(object : BrewJournal.Storage {
+            private var raw: String? = null
+            override fun read() = raw
+            override fun write(value: String) { raw = value }
+        })
+        preparation.prepare("dose-1", "batch-1", "bean-1", "Gesha", 18_000L, inventory)
+
+        val history = ShotHistory(
+            disk,
+            now = { 2_000_000L },
+            newId = { "aborted-shot" },
+            onEntryChanged = { entry ->
+                journal.observe(entry.journalObservation())
+                if (preparation.current()?.shotId == entry.id &&
+                    entry.status in setOf(ShotHistory.Status.NOT_STARTED, ShotHistory.Status.UNKNOWN)
+                ) {
+                    preparation.releaseClaim(entry.id)
+                }
+            },
+        )
+        val shotId = history.begin("capture-1", atMs = 2_000_000L)
+        preparation.claim(shotId)
+        assertEquals(shotId, preparation.current()?.shotId)
+
+        // Preflight aborts with empty-cup tare scale reading 38.80g (3880 hundredths gram).
+        history.transition(ExtractionState.IDLE, StopReason.START_CONDITIONS_CHANGED.name, 3880, atMs = 2_000_500L)
+
+        val entry = history.entries.single()
+        assertEquals(ShotHistory.Status.NOT_STARTED, entry.status)
+        assertEquals(StopReason.START_CONDITIONS_CHANGED.name, entry.reason)
+        assertNull(entry.weightHundredthsGram)
+
+        val reloaded = ShotHistory(disk, now = { 2_001_000L }).entries.single()
+        assertEquals(ShotHistory.Status.NOT_STARTED, reloaded.status)
+        assertNull(reloaded.weightHundredthsGram)
+
+        val journalEntry = requireNotNull(journal.find(shotId))
+        assertEquals("NOT_STARTED", journalEntry.observation.status)
+        assertNull(journalEntry.observation.weightHundredthsGram)
+
+        // Bean dose claim is released back to ready-for-brew without deducting inventory.
+        assertNull(preparation.current()?.shotId)
+        assertTrue(preparation.current()?.isReadyForBrew == true)
+        assertEquals(200_000L, inventory.batches().single { it.batch.id == "batch-1" }.balanceMg)
     }
 }

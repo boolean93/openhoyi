@@ -2,6 +2,7 @@ package io.openhoyi.mobile
 
 import io.openhoyi.session.BrewPreparation
 import io.openhoyi.session.ExtractionState
+import io.openhoyi.session.StopReason
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -131,5 +132,48 @@ class ExtractionStatusPresentationTest {
             withSafety.map { it.kind }.toSet(),
         )
         assertEquals(ExtractionStatusPresentation.Badge.CRITICAL, ExtractionStatusPresentation.badgeFor(withSafety))
+    }
+
+    @Test fun preflightAbortEdgeTriggersOncePerTransitionAndNeverReplaysAfterResetOrPoll() {
+        val reasons = listOf(
+            StopReason.START_CONDITIONS_CHANGED,
+            StopReason.TARE_UNCONFIRMED,
+            StopReason.SCALE_UNAVAILABLE,
+        )
+        for (reason in reasons) {
+            val transitions = ExtractionStatusPresentation.Transitions()
+            // Initial IDLE observation (e.g. entering page or recreating view) never replays an old abort.
+            assertNull(transitions.observe(ExtractionState.IDLE, emptyList(), reason.name).preflightAbortReason)
+
+            // Entering STARTING does not trigger abort feedback.
+            assertNull(transitions.observe(ExtractionState.STARTING, emptyList(), null).preflightAbortReason)
+
+            // Falling back STARTING -> IDLE with preflight abort reason triggers exactly once.
+            assertEquals(reason, transitions.observe(ExtractionState.IDLE, emptyList(), reason.name).preflightAbortReason)
+
+            // Repeated render() polling ticks while IDLE never repeat the prompt.
+            repeat(15) {
+                assertNull(transitions.observe(ExtractionState.IDLE, emptyList(), reason.name).preflightAbortReason)
+            }
+
+            // Leaving the page (reset) while STARTING and returning when IDLE never replays an old abort.
+            assertNull(transitions.observe(ExtractionState.STARTING, emptyList(), null).preflightAbortReason)
+            transitions.reset()
+            assertNull(transitions.observe(ExtractionState.IDLE, emptyList(), reason.name).preflightAbortReason)
+        }
+
+        // Manual cancel, null reason, or normal RUNNING -> ENDED -> IDLE transitions never trigger preflight abort.
+        val transitions = ExtractionStatusPresentation.Transitions()
+        assertNull(transitions.observe(ExtractionState.STARTING, emptyList(), null).preflightAbortReason)
+        assertNull(transitions.observe(ExtractionState.IDLE, emptyList(), StopReason.MANUAL.name).preflightAbortReason)
+        assertNull(transitions.observe(ExtractionState.STARTING, emptyList(), null).preflightAbortReason)
+        assertNull(transitions.observe(ExtractionState.IDLE, emptyList(), null).preflightAbortReason)
+        assertNull(transitions.observe(ExtractionState.STARTING, emptyList(), null).preflightAbortReason)
+        assertNull(transitions.observe(ExtractionState.RUNNING, emptyList(), null).preflightAbortReason)
+        assertNull(transitions.observe(ExtractionState.IDLE, emptyList(), StopReason.SCALE_UNAVAILABLE.name).preflightAbortReason)
+
+        assertEquals(R.string.service_event_conditions_changed, ExtractionStopReasonPresentation.preflightAbortMessageRes(StopReason.START_CONDITIONS_CHANGED))
+        assertEquals(R.string.service_event_tare_unconfirmed, ExtractionStopReasonPresentation.preflightAbortMessageRes(StopReason.TARE_UNCONFIRMED))
+        assertEquals(R.string.extraction_stop_scale, ExtractionStopReasonPresentation.preflightAbortMessageRes(StopReason.SCALE_UNAVAILABLE))
     }
 }

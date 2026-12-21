@@ -151,7 +151,7 @@ class ShotHistory(
             elapsedMs = if (terminal) (atMs - entry.startedAtMs).coerceAtLeast(0) else null,
             status = status,
             reason = reason ?: entry.reason,
-            weightHundredthsGram = if (terminal) weightHundredthsGram else null,
+            weightHundredthsGram = if (status == Status.ENDED) weightHundredthsGram else null,
             observedMachineElapsedSeconds = when {
                 entry.machineTimingInterrupted == true || evidence == null -> entry.observedMachineElapsedSeconds
                 else -> evidence.seconds // An explicit missing timer is not backfilled.

@@ -939,7 +939,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             if (current == ExtractionState.OUTCOME_UNKNOWN && current != lastShotState) series.interruptElapsed()
             if (historyState != lastHistoryState) {
                 lastHistoryState = historyState
-                val weight = ScaleBusinessReading.terminalWeight(snapshot.scaleObservation, snapshot.scaleState, elapsedNow())
+                val weight = if (historyState == ExtractionState.IDLE) null
+                    else ScaleBusinessReading.terminalWeight(snapshot.scaleObservation, snapshot.scaleState, elapsedNow())
                 val timing = if (current == ExtractionState.OUTCOME_UNKNOWN ||
                     current == ExtractionState.ENDED_OBSERVED || current == ExtractionState.IDLE)
                     currentTimingEvidence() else null
@@ -5860,9 +5861,19 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         private const val SYNC_CHANNEL = "beanshelf_sync_keepalive"
         private const val SAFETY_CHANNEL = "shot_safety"
         private const val SAFETY_NOTIFICATION = 2
-        fun hasRememberedCoffee(context:Context):Boolean =
-            context.getSharedPreferences("devices",Context.MODE_PRIVATE).let { prefs ->
-                prefs.getBoolean("coffeeAutoEnabled",true) && !prefs.getBoolean("coffeeAutoSuppressed",false) && !prefs.getString("coffee",null).isNullOrBlank()
+        fun hasRememberedCoffee(context:Context):Boolean {
+            val prefs = context.getSharedPreferences("devices", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("coffeeAutoEnabled", true) || prefs.getString("coffee", null).isNullOrBlank()) return false
+            val app = context.applicationContext as? MobileApplication
+            val suppressed = app?.autoConnectOrNull?.paused(DeviceRole.COFFEE) ?: run {
+                val sessionPrefs = context.getSharedPreferences(DeviceAutoConnectSessionStore.PREFERENCES, Context.MODE_PRIVATE)
+                if (sessionPrefs.contains(DeviceAutoConnectSessionStore.KEY_COFFEE_AUTO_SUPPRESSED)) {
+                    sessionPrefs.getBoolean(DeviceAutoConnectSessionStore.KEY_COFFEE_AUTO_SUPPRESSED, false)
+                } else {
+                    prefs.getBoolean(DeviceAutoConnectSessionStore.KEY_COFFEE_AUTO_SUPPRESSED, false)
+                }
             }
+            return !suppressed
+        }
     }
 }

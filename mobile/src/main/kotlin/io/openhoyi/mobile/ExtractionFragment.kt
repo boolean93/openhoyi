@@ -947,6 +947,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         taskHost.revokeShortcutStart()
         feedbackUi.leave(host.isChangingConfigurations)
         visible=false;handler.removeCallbacks(refresh)
+        statusTransitions.reset()
         recipeDock.invalidate()
         extractionWorkspace.presetDockRequested = false
         seriesSelector?.close()
@@ -1289,6 +1290,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         super.onSaveInstanceState(outState)
     }
     override fun onDestroyView() {
+        statusTransitions.reset()
         if (::compactBeanBinder.isInitialized) compactBeanBinder.release()
         automaticReviewDialog?.dismiss(); automaticReviewDialog = null
         unbindAutomaticReview?.invoke()
@@ -1998,9 +2000,20 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val dockAvailable = visible && !active && !outcomeUnknown && owner?.scalePreflight != true
         extractionWorkspace.presetDockRequested = recipeDock.present(dockAvailable, item?.id, presetSlot)
         listOf(readiness,preparationStatus,notificationStatus,alarmStatus).forEach { it.visibility=View.GONE }
-        val feedback=if(visible && owner?.running==true) statusTransitions.observe(cupState,notices.map { it.signal }) else ExtractionStatusPresentation.Transitions.Feedback(false,false)
-        if(visible && feedback.announceCritical) chartToolsButton.announceForAccessibility(statusSummary())
-        if(visible && feedback.completed) toast(getString(R.string.extraction_ended_guidance))
+        val feedback = if (visible && owner?.running == true) {
+            statusTransitions.observe(cupState, notices.map { it.signal }, cupOwner?.stopReason)
+        } else {
+            ExtractionStatusPresentation.Transitions.Feedback(false, false)
+        }
+        if (visible && feedback.announceCritical) chartToolsButton.announceForAccessibility(statusSummary())
+        if (visible && feedback.completed) toast(getString(R.string.extraction_ended_guidance))
+        if (visible) feedback.preflightAbortReason?.let { reason ->
+            Toast.makeText(
+                host,
+                getString(ExtractionStopReasonPresentation.preflightAbortMessageRes(reason)),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
         syncToolsMenu()
     }
     private fun observedAxisSeed(

@@ -30,7 +30,7 @@ internal class ServiceWriteDisconnectionChecks(private val test: Instrumentation
         val app = test.targetContext.applicationContext as MobileApplication
         check(BuildConfig.MOCK_MODE && app.packageName == "io.openhoyi.mobile.mock")
         val address = "AA:BB:CC:DD:EE:01"
-        val names = listOf("shot_safety", "machine_write_safety", "temperature_confirmation", "curves", "devices")
+        val names = listOf("shot_safety", "machine_write_safety", "temperature_confirmation", "curves", "devices", DeviceAutoConnectSessionStore.PREFERENCES)
         val original = names.associateWith { app.getSharedPreferences(it, Context.MODE_PRIVATE).all.toMap() }
         val first = decode("8340FE0A00071E0A00071E0A00071E0A00071E3D") as SleepPart
         val second = decode("83800A00071E0A00071E0A00071E10") as SleepPart
@@ -78,21 +78,26 @@ internal class ServiceWriteDisconnectionChecks(private val test: Instrumentation
                 val before = fixtures.mapValues { (_, name) -> app.getSharedPreferences(name, Context.MODE_PRIVATE).all.toMap() }
                 val prefs = app.getSharedPreferences(fixtures.getValue("machine_write_safety"), Context.MODE_PRIVATE)
                 val devicesPrefs = app.getSharedPreferences(fixtures.getValue("devices"), Context.MODE_PRIVATE)
+                val sessionPrefs = app.getSharedPreferences(fixtures.getValue(DeviceAutoConnectSessionStore.PREFERENCES), Context.MODE_PRIVATE)
                 check(prefs.all.isEmpty())
                 check(devicesPrefs.all.isEmpty())
+                check(sessionPrefs.all.isEmpty())
                 var failure: Throwable? = null
                 test.runOnMainSync {
                     val services = mutableListOf<MobileService>()
                     var hub: NativeDeviceHub? = null
                     val autoOwner = app.autoConnect
                     val autoPrefs = field(autoOwner, "prefs")
+                    val autoSessionPrefs = field(autoOwner, "sessionPrefs")
                     val autoSession = field(autoOwner, "session")
                     val originalAutoPrefs = autoPrefs.get(autoOwner)
+                    val originalAutoSessionPrefs = autoSessionPrefs.get(autoOwner)
                     val originalAutoSession = autoSession.get(autoOwner)
                     val fixtureSession = DeviceUseSession(DeviceUseSession.Saved(1,
                         DeviceUseSession.Stamp(0, 0, 0), coffeePaused = true, scalePaused = false))
                     try {
                         autoPrefs.set(autoOwner, devicesPrefs)
+                        autoSessionPrefs.set(autoOwner, sessionPrefs)
                         autoSession.set(autoOwner, fixtureSession)
                         fun attach(): MobileService = MobileService().also { instance ->
                             services += instance
@@ -291,12 +296,15 @@ internal class ServiceWriteDisconnectionChecks(private val test: Instrumentation
                         check(prefs.all == saved && recovery(instance).pending && calls.size == expectedCalls)
                         val reloaded = attach() // Real storage adapter reads the committed record anew.
                         checkBlocked(reloaded)
-                        before.filterKeys { it != "machine_write_safety" && it != "devices" }.forEach { (name, values) ->
+                        before.filterKeys { it != "machine_write_safety" && it != DeviceAutoConnectSessionStore.PREFERENCES }.forEach { (name, values) ->
                             check(app.getSharedPreferences(fixtures.getValue(name), Context.MODE_PRIVATE).all == values)
                         }
-                        check(devicesPrefs.all == if (replaced) mapOf("coffeeAutoSuppressed" to false)
-                            else before.getValue("devices")) {
-                            "Detached reconnect changed unexpected device memory or suppression fields"
+                        check(devicesPrefs.all == before.getValue("devices")) {
+                            "Detached reconnect must not mutate device binding preferences"
+                        }
+                        check(sessionPrefs.all == if (replaced) mapOf(DeviceAutoConnectSessionStore.KEY_COFFEE_AUTO_SUPPRESSED to false)
+                            else before.getValue(DeviceAutoConnectSessionStore.PREFERENCES)) {
+                            "Detached reconnect changed unexpected session suppression fields"
                         }
                         check(fixtureSession.saved?.coffeePaused == !replaced) {
                             "Only a successful explicit reconnect may resume this fixture's coffee session"
@@ -317,8 +325,13 @@ internal class ServiceWriteDisconnectionChecks(private val test: Instrumentation
                                 autoPrefs.set(autoOwner, originalAutoPrefs)
                                 check(autoPrefs.get(autoOwner) === originalAutoPrefs)
                             } finally {
-                                autoSession.set(autoOwner, originalAutoSession)
-                                check(autoSession.get(autoOwner) === originalAutoSession)
+                                try {
+                                    autoSessionPrefs.set(autoOwner, originalAutoSessionPrefs)
+                                    check(autoSessionPrefs.get(autoOwner) === originalAutoSessionPrefs)
+                                } finally {
+                                    autoSession.set(autoOwner, originalAutoSession)
+                                    check(autoSession.get(autoOwner) === originalAutoSession)
+                                }
                             }
                         }
                     }
