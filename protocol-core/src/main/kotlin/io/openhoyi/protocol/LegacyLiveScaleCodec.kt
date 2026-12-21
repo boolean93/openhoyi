@@ -126,10 +126,13 @@ data class DiFluidWeight(val rawTenths: Int, val hundredths: Int, override val r
 data class DiFluidUnitlessWeight(val rawTenths:Int,val hundredths:Int,override val raw:ByteFrame):DiFluidMessage
 /** Raw unit: 0 grams, 1 ounces, 2 grains. Unknown values revoke trust. */
 data class DiFluidUnit(val unit: Int, override val raw: ByteFrame) : DiFluidMessage
+/** Device status response (Func=3, Cmd=5, Len=8): Data0 status, Data1 battery (0..100), Data2 charging (1=charging). */
+data class DiFluidDeviceStatus(val status: Int, val batteryPercent: Int, val charging: Boolean, override val raw: ByteFrame) : DiFluidMessage
 object DiFluidCodec {
     fun subscribe(): EncodedCommand = command(1, 0, byteArrayOf(1))
     fun setGrams(): EncodedCommand = command(1, 4, byteArrayOf(0))
     fun readUnit(): EncodedCommand = command(1, 4, byteArrayOf())
+    fun readDeviceStatus(): EncodedCommand = command(3, 5, byteArrayOf())
     fun tare(): EncodedCommand = command(3, 2, byteArrayOf(1))
 
     fun decode(bytes: ByteArray): DecodeResult<DiFluidMessage> {
@@ -145,6 +148,10 @@ object DiFluidCodec {
         if (b.liveU(2) == 1 && b.liveU(3) == 4) {
             if (length != 1) return invalid("Invalid DiFluid unit response length")
             return DecodeResult.Valid(DiFluidUnit(b.liveU(5), raw))
+        }
+        if (b.liveU(2) == 3 && b.liveU(3) == 5) {
+            if (length != 8) return invalid("Invalid DiFluid device status response length")
+            return DecodeResult.Valid(DiFluidDeviceStatus(b.liveU(5), b.liveU(6), b.liveU(7) == 1, raw))
         }
         if (b.liveU(2) != 3 || b.liveU(3) != 0) return DecodeResult.Unknown(raw)
         if (length !in 12..13) return invalid("DiFluid sensor data must have twelve or thirteen bytes")

@@ -37,7 +37,7 @@ UUID 省略部分为 `-0000-1000-8000-00805f9b34fb`。
 | BOOKOO | ✓ | ✓ | ✓ | ✓ | ✓（硬件验证） | ✓ |
 | ULTRA | ✓ | ✓ | ✓ | ✓ | — | ✓ |
 | Felicita（可写） | ✓ | ✓ | — | — | ✓（协议支持） | ✓ |
-| DiFluid EE/DD | ✓ | ✓ | — | — | ✓（协议支持） | ✓ |
+| DiFluid EE/DD | ✓ | ✓ | — | ✓ | ✓（协议支持） | ✓ |
 | TIMEMORE DOT / Basic3 | ✓ | ✓ | ✓ | ✓ | — | ✓ |
 | TIMEMORE ESP（TES015） | ✓ | ✓ | ✓ | ✓ | ✓（协议支持） | ✓ |
 | Acaia A | ✓ | ✓ | — | — | — | ✓ |
@@ -103,8 +103,9 @@ xor = byte0..byte4 的异或
 - **Acaia A**：`1820/2A80` 同特征读写，初始化 identify→subscribe→heartbeat，之后每 4500 ms 心跳。
   流式 `EF DD` 帧；`status=08` 且 `unit=2` 才允许克。有去皮。
 - **Acaia AP**：`49535343` 服务，初始化 identify → subscribe（发 A 订阅），4500 ms 心跳。支持文档记录的 Pyxis 6 字节手动去皮 `EF DD 04 00 00 00`（需后续近零读数确认，超时保持 `UNKNOWN` 不重发），不开放自动去皮或目标液重停液；待实机验收。
-- **DiFluid EE/DD**：`AA02` 写、`AA01` 通知。初始化 subscribe → setGrams → readUnit。
+- **DiFluid EE/DD**：`AA02` 写、`AA01` 通知。初始化 subscribe → setGrams → readUnit → readDeviceStatus（1400 ms 下发 `Get Device Status`：`DF DF 03 05 00 C6`）。
   13 字节完整传感器帧自带单位（0=克）；12 字节无单位帧只在本连接已确认克之后才接受。
+  `Respond Device Status`（`Func=3, Cmd=5, Len=8`，整帧 14 字节，如 `DF DF 03 05 08 05 64 01 00 00 00 00 00 38`）包含设备状态（`Data0`）、电量百分比（`Data1`，`0..100`，越界清空）与充电状态（`Data2`，`1`=充电），缓存于连接局部状态并附着到后续重量观测；老固件不响应 `03 05` 时仍正常进入 `READY` 并安全降级为无电量。
   去皮 `DF DF 03 02 01 01 C5`。
 
 这几种协议都有「单位未确认 → 读数不可信」的共同点；BOOKOO 没有单位概念，所以简单得多。
