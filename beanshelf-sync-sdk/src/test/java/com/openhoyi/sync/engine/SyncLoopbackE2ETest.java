@@ -209,12 +209,19 @@ public class SyncLoopbackE2ETest {
         assertEquals(10L, clientDelegate.committedEventSeq);
         assertEquals(20L, clientDelegate.committedBrewSeq);
         assertEquals("shot-revert-1", clientDelegate.appliedReverts.get(0).shotId);
+        assertEquals(Collections.singletonList("shot-1"), serverDelegate.ackedShotIds);
+        assertEquals(Collections.singletonList("shot-revert-1"), serverDelegate.ackedRevertShotIds);
+        assertEquals(Long.valueOf(0L), clientDelegate.appliedBrews.get(0).deductedDoseMg);
+        assertTrue(clientDelegate.appliedBrews.get(0).historicalBackfill);
+        assertTrue(clientDelegate.appliedBrews.get(0).stockAlreadySettled);
         assertEquals(Integer.valueOf(5), serverDelegate.receivedClientNotes.get(0).rating);
     }
 
     private static final class FakeServerDelegate implements SyncServerHost.SyncServerDelegate {
         final Map<String, String> tokens = new HashMap<String, String>();
         final List<SyncDtos.BrewNoteUpdateDto> receivedClientNotes = new ArrayList<SyncDtos.BrewNoteUpdateDto>();
+        final List<String> ackedShotIds = new ArrayList<String>();
+        final List<String> ackedRevertShotIds = new ArrayList<String>();
 
         @Override public String getServerId() { return "hoyi-srv-test"; }
         @Override public String getServerAppId() { return SyncProtocol.APP_ID_OPENHOYI; }
@@ -297,6 +304,9 @@ public class SyncLoopbackE2ETest {
             brew.shotId = "shot-1";
             brew.linkId = "bs:1001";
             brew.doseMg = 18_000L;
+            brew.deductedDoseMg = 0L;
+            brew.stockAlreadySettled = true;
+            brew.historicalBackfill = true;
             brew.yieldHundredthsGram = 3800;
             brew.durationSeconds = 29;
             brew.measuredTempAvgHundredthsC = 9260;
@@ -316,6 +326,8 @@ public class SyncLoopbackE2ETest {
 
         @Override
         public SyncDtos.SessionCommitResponse commitSession(String clientId, SyncDtos.SessionCommitRequest request) {
+            ackedShotIds.addAll(request.ackedShotIds);
+            ackedRevertShotIds.addAll(request.ackedRevertShotIds);
             SyncDtos.SessionCommitResponse r = new SyncDtos.SessionCommitResponse();
             r.committed = true;
             r.serverTimeMs = 1_766_218_005_000L;
@@ -328,6 +340,7 @@ public class SyncLoopbackE2ETest {
     private static final class FakeClientDelegate implements SyncClientEngine.SyncClientDelegate {
         long committedEventSeq;
         long committedBrewSeq;
+        final List<SyncDtos.BrewRecordDto> appliedBrews = new ArrayList<SyncDtos.BrewRecordDto>();
         final List<SyncDtos.RevertedShotDto> appliedReverts = new ArrayList<SyncDtos.RevertedShotDto>();
 
         @Override public String getClientAppId() { return SyncProtocol.APP_ID_BEANSHELF; }
@@ -361,7 +374,16 @@ public class SyncLoopbackE2ETest {
             return Collections.singletonList(b);
         }
 
-        @Override public void applyBeansFromServer(String serverId, List<SyncDtos.BeanSnapshotDto> mergedBeans, List<SyncDtos.BeanSnapshotDto> newFromServer) {}
+        @Override
+        public void applyBeansFromServer(
+            String serverId,
+            List<SyncDtos.BeanSnapshotDto> mergedBeans,
+            List<SyncDtos.BeanSnapshotDto> newFromServer,
+            SyncClientEngine.SyncReport report
+        ) {
+            report.mergedBeansApplied = mergedBeans.size();
+            report.newBeansFromServer = newFromServer.size();
+        }
 
         @Override
         public List<SyncDtos.LedgerEventDto> collectOutgoingLedgerEvents(String serverId) {
@@ -387,8 +409,22 @@ public class SyncLoopbackE2ETest {
         }
 
         @Override
-        public void applyBrewsFromServer(String serverId, List<SyncDtos.BrewRecordDto> brews, List<SyncDtos.RevertedShotDto> revertedShots, List<SyncDtos.BrewNoteUpdateDto> serverNoteUpdates) {
+        public void applyBrewsFromServer(
+            String serverId,
+            List<SyncDtos.BrewRecordDto> brews,
+            List<SyncDtos.RevertedShotDto> revertedShots,
+            List<SyncDtos.BrewNoteUpdateDto> serverNoteUpdates,
+            List<String> ackedShotIdsOut,
+            List<String> ackedRevertShotIdsOut,
+            SyncClientEngine.SyncReport report
+        ) {
+            appliedBrews.addAll(brews);
             appliedReverts.addAll(revertedShots);
+            for (SyncDtos.BrewRecordDto b : brews) ackedShotIdsOut.add(b.shotId);
+            for (SyncDtos.RevertedShotDto rv : revertedShots) ackedRevertShotIdsOut.add(rv.shotId);
+            report.newBrewsApplied = brews.size();
+            report.revertedShotsApplied = revertedShots.size();
+            report.serverNoteUpdatesApplied = serverNoteUpdates.size();
         }
 
         @Override

@@ -107,6 +107,7 @@ internal class BeanShelfSyncBackend(
 ) : SyncServerHost.SyncServerDelegate {
 
     private data class ActiveSessionStats(
+        val createdAtMs: Long = 0L,
         var reconciledCount: Int = 0,
         var beansMergedCount: Int = 0,
         var newServerBeansCount: Int = 0,
@@ -115,6 +116,9 @@ internal class BeanShelfSyncBackend(
         var revertsPushedCount: Int = 0,
         var notesUpdatedCount: Int = 0,
         val newlyLinkedInSession: MutableSet<String> = LinkedHashSet(),
+        val pendingNewBrews: LinkedHashMap<String, BeanSyncLinkStore.PeerShotState> = LinkedHashMap(),
+        val pendingNoteUpdates: LinkedHashMap<String, BeanSyncLinkStore.PeerShotState> = LinkedHashMap(),
+        val pendingRevertedShots: LinkedHashSet<String> = LinkedHashSet(),
     )
 
     private val sessionStats = ConcurrentHashMap<String, ActiveSessionStats>()
@@ -163,8 +167,9 @@ internal class BeanShelfSyncBackend(
         val linkStore = linkStoreProvider()
 
         val cursor = linkStore.peerCursor(clientId)
+        sessionStats.entries.removeIf { now - it.value.createdAtMs > 600_000L }
         val sessionId = "sess-${UUID.randomUUID()}"
-        sessionStats[sessionId] = ActiveSessionStats()
+        sessionStats[sessionId] = ActiveSessionStats(createdAtMs = now)
 
         val resp = SyncDtos.SessionBeginResponse()
         resp.sessionId = sessionId
@@ -310,35 +315,86 @@ internal class BeanShelfSyncBackend(
                 if (mergedResult.localChanged) {
                     persistMergedBeanToLocal(existingLink, mergedResult.merged, inventory, metadata)
                 }
-                if (mergedResult.remoteChanged ||
-                    localSnap.defaultCurveName.isNotEmpty() ||
-                    localSnap.lastGrind.isNotEmpty() ||
-                    localSnap.openedOnIso.isNotEmpty()
-                ) {
+                if (mergedResult.remoteChanged) {
                     resp.mergedBeans.add(mergedResult.merged)
                 }
-                stats?.let { it.beansMergedCount++ }
+                if (mergedResult.localChanged || mergedResult.remoteChanged) {
+                    stats?.let { it.beansMergedCount++ }
+                }
             }
         }
 
         // Export unlinked active OpenHOYI batches (balanceMg > 0 && !archived) to BeanShelf,
-        // and also re-export existing server-originated links to a fresh/re-paired peer that has not seen them yet.
-        val peerBaselines = linkStore.peerCursor(clientId).linkBaselines
+        // plus post-link newly emptied/archived batches (created after pairing or containing
+        // post-link real brews) as DONE so final cups never get dropped, while keeping pre-link
+        // archived/empty batches strictly frozen.
+        val peerCursor = linkStore.peerCursor(clientId)
+        val peerBaselines = peerCursor.linkBaselines
+        val peerLinkCutoffMs = resolvePeerLinkCutoffMs(clientId, peerCursor)
+        val allEvents = inventory.events()
+        val batchAddTimeMs = HashMap<String, Long>()
+        val revertedShotIds = HashSet<String>()
+        for (ev in allEvents) {
+            if (ev.kind == InventoryEventKind.ADD && !batchAddTimeMs.containsKey(ev.batchId)) {
+                batchAddTimeMs[ev.batchId] = ev.occurredAtEpochMs ?: 0L
+            } else if (ev.eventId.startsWith(SyncProtocol.EVENT_PREFIX_SHOT_REVERT)) {
+                revertedShotIds.add(ev.eventId.removePrefix(SyncProtocol.EVENT_PREFIX_SHOT_REVERT))
+            }
+        }
+        val postLinkShotBatchIds = HashSet<String>()
+        if (peerLinkCutoffMs > 0L) {
+            for (ev in allEvents) {
+                if (ev.eventId.startsWith(SyncProtocol.EVENT_PREFIX_SHOT_DOSE) &&
+                    ev.kind == InventoryEventKind.CONSUME && ev.deltaMg < 0L
+                ) {
+                    val sid = ev.eventId.removePrefix(SyncProtocol.EVENT_PREFIX_SHOT_DOSE)
+                    if (sid !in revertedShotIds && (ev.occurredAtEpochMs ?: 0L) >= peerLinkCutoffMs) {
+                        postLinkShotBatchIds.add(ev.batchId)
+                    }
+                }
+            }
+            val latestBatchByBean = LinkedHashMap<String, String>()
+            for (bb in inventory.batches()) {
+                val prev = latestBatchByBean[bb.batch.bean.id]
+                val prevTs = prev?.let { batchAddTimeMs[it] } ?: Long.MIN_VALUE
+                val curTs = batchAddTimeMs[bb.batch.id] ?: Long.MIN_VALUE
+                if (prev == null || curTs >= prevTs) {
+                    latestBatchByBean[bb.batch.bean.id] = bb.batch.id
+                }
+            }
+            for (entry in journal.entries()) {
+                val obs = entry.observation
+                val beanId = entry.notes.beanId ?: continue
+                if (obs.status != "ENDED" || obs.id in revertedShotIds) continue
+                if (obs.startedAtMs < peerLinkCutoffMs) continue
+                if (!isQualifiedFallbackShot(entry)) continue
+                latestBatchByBean[beanId]?.let { postLinkShotBatchIds.add(it) }
+            }
+        }
+
         for (bb in inventory.batches()) {
             val batch = bb.batch
+            val isArchivedOrEmpty = metadata.isArchived(batch.id) || bb.balanceMg <= 0L
+            val createdAfterLink = peerLinkCutoffMs > 0L && (batchAddTimeMs[batch.id] ?: 0L) >= peerLinkCutoffMs
+            val hasPostLinkBrew = batch.id in postLinkShotBatchIds
+            val allowExport = !isArchivedOrEmpty || createdAfterLink || hasPostLinkBrew
             val existing = linkStore.findLinkByBatch(batch.id)
             if (existing != null) {
                 if (existing.linkId in incomingLinkIds || peerBaselines.containsKey(existing.linkId)) continue
-                if (metadata.isArchived(batch.id) || bb.balanceMg <= 0L) continue
+                if (!allowExport) continue
                 ensurePeerLinkBaseline(clientId, request.sessionId, existing, inventory, journal, linkStore)
                 val snap = buildLocalBeanSnapshot(existing, inventory, metadata)
                 if (snap != null) {
+                    if (isArchivedOrEmpty) {
+                        snap.storageStatus = SyncProtocol.STATUS_DONE
+                        snap.archived = true
+                    }
                     resp.newFromServer.add(snap)
                     stats?.let { it.newServerBeansCount++ }
                 }
                 continue
             }
-            if (metadata.isArchived(batch.id) || bb.balanceMg <= 0L) continue
+            if (!allowExport) continue
             val linkId = SyncProtocol.openHoyiLinkId(batch.id)
             val link = BeanSyncLinkStore.BeanLink(
                 linkId = linkId,
@@ -350,10 +406,15 @@ internal class BeanShelfSyncBackend(
             )
             linkStore.upsertLink(link)
             // Snapshot balanceMg already includes all historical ledger events & brews up to now;
-            // freeze them in this peer's baseline so syncLedger & syncBrews never double-deduct!
+            // freeze ledger events in this peer's baseline so syncLedger never double-deducts,
+            // while historical brews backfill with deductedDoseMg=0 & stockAlreadySettled=true.
             ensurePeerLinkBaseline(clientId, request.sessionId, link, inventory, journal, linkStore)
             val snap = buildLocalBeanSnapshot(link, inventory, metadata)
             if (snap != null) {
+                if (isArchivedOrEmpty) {
+                    snap.storageStatus = SyncProtocol.STATUS_DONE
+                    snap.archived = true
+                }
                 resp.newFromServer.add(snap)
                 stats?.let { it.newServerBeansCount++ }
             }
@@ -477,11 +538,14 @@ internal class BeanShelfSyncBackend(
     ): SyncDtos.SyncBrewsResponse {
         val now = clock()
         val inventory = inventoryProvider()
+        val metadata = metadataProvider()
         val journal = journalProvider()
         val linkStore = linkStoreProvider()
 
         val resp = SyncDtos.SyncBrewsResponse()
-        val stats = sessionStats[request.sessionId]
+        val stats = request.sessionId.takeIf(String::isNotEmpty)?.let { sid ->
+            sessionStats.computeIfAbsent(sid) { ActiveSessionStats(createdAtMs = now) }
+        }
         val updatedFromClientShots = HashSet<String>()
 
         // 1. Apply client note/rating LWW updates strictly to existing OpenHOYI shots (never import manual non-HOYI brews!).
@@ -503,7 +567,9 @@ internal class BeanShelfSyncBackend(
             }
         }
 
-        // 2. Project eligible real ENDED shots, shot reverts, and newer OpenHOYI-side note updates.
+        // 2. Project eligible real ENDED shots (including pre-link historical backfill with deductedDoseMg=0),
+        //    shot reverts, and newer OpenHOYI-side note updates.
+        //    Do NOT persist syncedShots / revertedPushed yet — defer until explicit ACK in session/commit!
         val allEvents = inventory.events()
         val consumeByShot = HashMap<String, InventoryEvent>()
         val revertByShot = HashMap<String, InventoryEvent>()
@@ -518,8 +584,11 @@ internal class BeanShelfSyncBackend(
         }
 
         val peerCursor = linkStore.peerCursor(clientId)
-        val newlySynced = mutableListOf<BeanSyncLinkStore.PeerShotState>()
-        val newlyReverted = mutableListOf<String>()
+        stats?.pendingNewBrews?.clear()
+        stats?.pendingNoteUpdates?.clear()
+        stats?.pendingRevertedShots?.clear()
+
+        var hasPendingBrewChanges = false
 
         for (entry in journal.entries()) {
             val obs = entry.observation
@@ -537,8 +606,8 @@ internal class BeanShelfSyncBackend(
                             revertEvent.occurredAtEpochMs ?: now,
                         ),
                     )
-                    newlyReverted.add(shotId)
-                    stats?.let { it.revertsPushedCount++ }
+                    stats?.pendingRevertedShots?.add(shotId)
+                    hasPendingBrewChanges = true
                 }
                 continue
             }
@@ -550,21 +619,25 @@ internal class BeanShelfSyncBackend(
                 ?: resolveFallbackShotLink(entry, inventory, linkStore)
                 ?: continue
 
-            // Never replay historical brews that existed at or before this peer's link snapshot baseline!
+            // Pre-link shots in baselineShotIds (or whose consume event was frozen in baselineEventIds)
+            // are backfilled with historicalBackfill=true & stockAlreadySettled=true & deductedDoseMg=0
+            // so BeanShelf displays them without ever double-deducting bean stock.
             val baseline = peerCursor.linkBaselines[link.linkId]
-            if (baseline != null && shotId in baseline.baselineShotIds) {
-                continue
-            }
+            val isHistoricalBackfill = baseline != null && (
+                shotId in baseline.baselineShotIds ||
+                    (consumeEv != null && consumeEv.eventId in baseline.baselineEventIds)
+                )
 
             // Authoritative real extraction check: either deducted via shot-dose:<shotId> (classified by
-            // RealExtractionClassifier) OR explicitly associated non-rinse shot with positive dose & duration/weight.
+            // RealExtractionClassifier) OR explicitly associated non-rinse shot with weight/duration evidence.
             val isRealExtraction = consumeEv != null || isQualifiedFallbackShot(entry)
             if (!isRealExtraction) continue
 
             if (prior == null) {
-                val dto = buildBrewRecordDto(entry, link.linkId, consumeEv)
+                val dto = buildBrewRecordDto(entry, link.linkId, consumeEv, isHistoricalBackfill, metadata)
                 resp.brews.add(dto)
-                newlySynced.add(
+                stats?.pendingNewBrews?.put(
+                    shotId,
                     BeanSyncLinkStore.PeerShotState(
                         shotId = shotId,
                         linkId = link.linkId,
@@ -573,11 +646,12 @@ internal class BeanShelfSyncBackend(
                         lastNotesUpdatedAtMs = entry.notes.notesUpdatedAtMs ?: 0L,
                     ),
                 )
-                stats?.let { it.brewsPushedCount++ }
+                hasPendingBrewChanges = true
             } else {
                 val localNoteTs = entry.notes.notesUpdatedAtMs ?: 0L
                 if (shotId in updatedFromClientShots) {
-                    newlySynced.add(prior.copy(lastNotesUpdatedAtMs = localNoteTs))
+                    stats?.pendingNoteUpdates?.put(shotId, prior.copy(lastNotesUpdatedAtMs = localNoteTs))
+                    hasPendingBrewChanges = true
                 } else if (localNoteTs > prior.lastNotesUpdatedAtMs) {
                     val nu = SyncDtos.BrewNoteUpdateDto()
                     nu.shotId = shotId
@@ -588,17 +662,17 @@ internal class BeanShelfSyncBackend(
                     nu.nextAdjustment = entry.notes.nextAdjustment
                     nu.notesUpdatedAtMs = localNoteTs
                     resp.noteUpdatesFromServer.add(nu)
-                    newlySynced.add(prior.copy(lastNotesUpdatedAtMs = localNoteTs))
+                    stats?.pendingNoteUpdates?.put(shotId, prior.copy(lastNotesUpdatedAtMs = localNoteTs))
                     stats?.let { it.notesUpdatedCount++ }
+                    hasPendingBrewChanges = true
                 }
             }
         }
 
-        if (newlySynced.isNotEmpty() || newlyReverted.isNotEmpty()) {
-            linkStore.recordPeerShotsSynced(clientId, newlySynced, newlyReverted)
-            resp.brewSeq = linkStore.bumpBrewSeq()
+        resp.brewSeq = if (hasPendingBrewChanges) {
+            linkStore.currentBrewSeq() + 1L
         } else {
-            resp.brewSeq = linkStore.currentBrewSeq()
+            linkStore.currentBrewSeq()
         }
         return resp
     }
@@ -610,11 +684,36 @@ internal class BeanShelfSyncBackend(
         val now = clock()
         val linkStore = linkStoreProvider()
         val stats = sessionStats.remove(request.sessionId)
+
+        val ackedShotIds = request.ackedShotIds.toSet()
+        val ackedRevertIds = request.ackedRevertShotIds.toSet()
+        val committedNewBrews = stats?.pendingNewBrews?.values
+            ?.filter { it.shotId in ackedShotIds }
+            .orEmpty()
+        val committedNoteUpdates = stats?.pendingNoteUpdates?.values?.toList().orEmpty()
+        val committedReverts = stats?.pendingRevertedShots
+            ?.filter { it in ackedRevertIds }
+            .orEmpty()
+
+        val allShotsToPersist = committedNewBrews + committedNoteUpdates
+        if (allShotsToPersist.isNotEmpty() || committedReverts.isNotEmpty()) {
+            linkStore.recordPeerShotsSynced(clientId, allShotsToPersist, committedReverts)
+        }
+        stats?.let {
+            it.brewsPushedCount = committedNewBrews.size
+            it.revertsPushedCount = committedReverts.size
+        }
+        val committedBrewSeq = if (allShotsToPersist.isNotEmpty() || committedReverts.isNotEmpty()) {
+            maxOf(linkStore.currentBrewSeq(), request.ackedServerBrewSeq)
+        } else {
+            linkStore.currentBrewSeq()
+        }
+
         val summary = buildSummaryText(stats)
         linkStore.commitPeerCursor(
             peerId = clientId,
             eventSeq = request.ackedServerEventSeq,
-            brewSeq = request.ackedServerBrewSeq,
+            brewSeq = committedBrewSeq,
             syncedAtMs = now,
             summary = summary,
         )
@@ -627,8 +726,16 @@ internal class BeanShelfSyncBackend(
         resp.committed = true
         resp.serverTimeMs = now
         resp.committedEventSeq = request.ackedServerEventSeq
-        resp.committedBrewSeq = request.ackedServerBrewSeq
+        resp.committedBrewSeq = committedBrewSeq
         return resp
+    }
+
+    private fun resolvePeerLinkCutoffMs(clientId: String, peerCursor: BeanSyncLinkStore.PeerCursor): Long {
+        val candidates = mutableListOf<Long>()
+        secretsStoreProvider().findDevice(clientId)?.pairedAtMs?.takeIf { it > 0L }?.let(candidates::add)
+        peerCursor.linkBaselines.values.mapNotNull { it.linkedAtMs.takeIf { ts -> ts > 0L } }.minOrNull()?.let(candidates::add)
+        peerCursor.lastSyncMs.takeIf { it > 0L }?.let(candidates::add)
+        return candidates.minOrNull() ?: 0L
     }
 
     private fun ensurePeerLinkBaseline(
@@ -909,6 +1016,8 @@ internal class BeanShelfSyncBackend(
         entry: BrewJournal.Entry,
         linkId: String,
         consumeEvent: InventoryEvent?,
+        historicalBackfill: Boolean,
+        metadata: BeanMetadataStore,
     ): SyncDtos.BrewRecordDto {
         val obs = entry.observation
         val notes = entry.notes
@@ -926,7 +1035,21 @@ internal class BeanShelfSyncBackend(
         dto.curveId = obs.curveId
         dto.curveName = curveMeta.curveName
         dto.recipeShareUrl = curveMeta.recipeShareUrl
-        dto.doseMg = consumeEvent?.let { -it.deltaMg } ?: (notes.doseMg ?: 0L)
+
+        val defaultDoseMg = notes.beanId?.let { metadata.defaultDoseMgOf(it) }?.takeIf { it > 0L }
+        val displayDoseMg = notes.doseMg?.takeIf { it > 0L }
+            ?: consumeEvent?.let { (-it.deltaMg).coerceAtLeast(0L) }?.takeIf { it > 0L }
+            ?: defaultDoseMg
+            ?: 0L
+        val actualDeductedMg = if (historicalBackfill || consumeEvent == null) {
+            0L
+        } else {
+            (-consumeEvent.deltaMg).coerceAtLeast(0L)
+        }
+        dto.doseMg = displayDoseMg
+        dto.deductedDoseMg = actualDeductedMg
+        dto.historicalBackfill = historicalBackfill
+        dto.stockAlreadySettled = historicalBackfill || consumeEvent == null || actualDeductedMg == 0L
 
         // Duration: prefer observedMachineElapsedSeconds, fallback to observedSampleCoverageMs, then elapsedMs
         if (obs.observedMachineElapsedSeconds != null && obs.observedMachineElapsedSeconds > 0) {
@@ -993,7 +1116,7 @@ internal class BeanShelfSyncBackend(
 
     private fun isQualifiedFallbackShot(entry: BrewJournal.Entry): Boolean {
         val obs = entry.observation
-        if (entry.notes.beanId == null || (entry.notes.doseMg ?: 0L) <= 0L) return false
+        if (entry.notes.beanId == null) return false
         if (isShortManualRinse(obs.curveId, ended = true, seconds = obs.observedMachineElapsedSeconds, interrupted = obs.machineTimingInterrupted)) {
             return false
         }
@@ -1040,7 +1163,7 @@ internal class BeanShelfSyncBackend(
         if (stats.brewsPushedCount > 0) parts.add("${stats.brewsPushedCount} 条出杯")
         if (stats.revertsPushedCount > 0) parts.add("${stats.revertsPushedCount} 条退豆")
         if (stats.notesUpdatedCount > 0) parts.add("${stats.notesUpdatedCount} 条笔记")
-        return if (parts.isEmpty()) "数据已是最新" else "已同步 ${parts.joinToString(" · ")}"
+        return if (parts.isEmpty()) "已是最新，无需更新" else "已同步 ${parts.joinToString(" · ")}"
     }
 }
 
