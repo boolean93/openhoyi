@@ -29,7 +29,7 @@
     <string name="bean_v3_roast_dark">深烘</string>
     <string name="bean_v3_roast_extra_dark">超深烘</string>
     <string name="bean_v3_agtron">Agtron 色值</string>
-    <string name="bean_v3_agtron_hint">0–150，如 72</string>
+    <string name="bean_v3_agtron_hint">1–150，如 72</string>
     <string name="bean_v3_agtron_value">#%1$d</string>
 
     <string name="bean_v3_brew_style">冲煮定位</string>
@@ -89,8 +89,15 @@
     <string name="bean_v3_timeline_peak_end">赏味 %1$d 天</string>
     <string name="bean_v3_timeline_today">第 %1$d 天</string>
 
-    <string name="bean_v3_bad_agtron">Agtron 色值需在 0–150 之间</string>
-    <string name="bean_v3_bad_days">养豆与赏味天数需为有效非负整数</string>
+    <string name="bean_v3_storage_status">存放状态</string>
+    <string name="bean_v3_status_stock">在库</string>
+    <string name="bean_v3_status_chilled">冷藏</string>
+    <string name="bean_v3_status_frozen">冷冻</string>
+    <string name="bean_v3_status_transit">在途</string>
+    <string name="bean_v3_status_done">已喝完</string>
+
+    <string name="bean_v3_bad_agtron">Agtron 色值需在 1–150 之间</string>
+    <string name="bean_v3_bad_days">养豆天数需在 0–180、赏味天数需在 0–365 之间</string>
     <string name="bean_v3_bad_price">购入价格格式无效</string>
     <string name="bean_v3_bad_dose">默认粉重需为大于 0 的克数</string>
     <string name="bean_v3_profile_save_failed">保存咖啡豆档案失败</string>

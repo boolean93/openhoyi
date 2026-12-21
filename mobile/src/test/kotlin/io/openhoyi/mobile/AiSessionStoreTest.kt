@@ -205,4 +205,80 @@ class AiSessionStoreTest {
         a[a.lastIndex] = (a.last().toInt() xor 1).toByte()
         assertTrue(runCatching { AiSessionCipher.decrypt(key, a) }.isFailure)
     }
+
+    @Test fun legacySchema1BeanAndBrewReviewActionCardsDecodeWithoutSessionRecovery() {
+        fun sha256(kind: String, payload: String, baseline: String?): String =
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest("$kind\n$payload\n${baseline ?: ""}".toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+
+        val legacyBeanPayload = """{"operation":"create_bean_batch","beanId":null,"beanName":"Legacy Gesha","initialMg":250000,"flavorNotes":"Jasmine","purchasedOn":null,"roastedOn":"2026-11-01","openedOn":null}"""
+        val legacyBeanCard = buildJsonObject {
+            put("schema", 1)
+            put("kind", "BEAN_CREATE")
+            put("fingerprint", sha256("BEAN_CREATE", legacyBeanPayload, null))
+            put("payload", legacyBeanPayload)
+            put("baseline", JsonNull)
+        }
+
+        val legacyReviewPayload = """{"shotId":"shot-1","curveId":"factory-v3-001","startedAtMs":1700000000000,"after":{"beanId":null,"beanName":null,"doseMg":18000,"grind":"C40 16","curveExpectation":"","taste":"Sweet","nextAdjustment":""}}"""
+        val legacyReviewBaseline = """{"before":{"beanId":null,"beanName":null,"doseMg":18000,"grind":"C40 16","curveExpectation":"","taste":"","nextAdjustment":""}}"""
+        val legacyReviewCard = buildJsonObject {
+            put("schema", 1)
+            put("kind", "BREW_REVIEW")
+            put("fingerprint", sha256("BREW_REVIEW", legacyReviewPayload, legacyReviewBaseline))
+            put("payload", legacyReviewPayload)
+            put("baseline", legacyReviewBaseline)
+        }
+
+        val rawSession = buildJsonObject {
+            put("schema", 9)
+            put("model", AiModelPolicy.FLASH)
+            put("inactive", buildJsonArray {})
+            put("ocr", buildJsonArray {})
+            put("epoch", epoch)
+            put("draft", "")
+            put("draftAttachments", buildJsonArray {})
+            put("hoyiScreenshotSourceId", JsonNull)
+            put("lines", buildJsonArray {
+                add(buildJsonObject {
+                    put("user", true)
+                    put("text", "Record bean and review")
+                    put("attachments", buildJsonArray {})
+                    put("curveCards", buildJsonArray {})
+                })
+                add(buildJsonObject {
+                    put("user", false)
+                    put("text", "Drafts ready.")
+                    put("attachments", buildJsonArray {})
+                    put("curveCards", buildJsonArray {})
+                    put("actionCards", buildJsonArray {
+                        add(legacyBeanCard)
+                        add(legacyReviewCard)
+                    })
+                })
+            })
+            put("context", buildJsonObject {
+                put("summary", JsonNull)
+                put("coveredLines", 0)
+                put("reportedInput", JsonNull)
+                put("reportedOutput", 0)
+            })
+            put("protocol", buildJsonArray {
+                add(buildJsonObject { put("role", "user"); put("content", "Record bean and review") })
+                add(buildJsonObject { put("role", "assistant"); put("content", "Drafts ready.") })
+            })
+            put("usage", Json.parseToJsonElement(AiUsageCodec.encode(AiUsageSnapshot())))
+        }.toString().toByteArray(Charsets.UTF_8)
+
+        val decoded = AiSessionCodec.decode(rawSession)
+        assertEquals(2, decoded.lines[1].actionCards.size)
+        val decodedBean = requireNotNull(decoded.lines[1].actionCards[0].beanProposal())
+        assertEquals("Legacy Gesha", decodedBean.beanName)
+        assertNull(decodedBean.roaster)
+        val decodedReview = requireNotNull(decoded.lines[1].actionCards[1].reviewProposal())
+        assertEquals("Sweet", decodedReview.after.taste)
+        assertNull(decodedReview.before.rating)
+        assertNull(decodedReview.before.notesUpdatedAtMs)
+    }
 }

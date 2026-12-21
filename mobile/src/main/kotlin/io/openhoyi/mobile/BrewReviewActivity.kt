@@ -220,7 +220,7 @@ class BrewReviewActivity : ThemedActivity() {
                 a.beanId != b.beanId || a.doseMg != b.doseMg -> 0
                 a.grind != b.grind -> 1
                 a.curveExpectation != b.curveExpectation -> 2
-                a.taste != b.taste -> 3
+                a.taste != b.taste || a.rating != b.rating -> 3
                 a.nextAdjustment != b.nextAdjustment -> 4
                 else -> 0
             }
@@ -553,11 +553,12 @@ class BrewReviewActivity : ThemedActivity() {
             override fun afterTextChanged(s: android.text.Editable?) = Unit
         })
         syncQuickTagStyles()
-        // 3-tier lightweight cup rating selector (1 = Unsatisfied, 3 = Okay, 5 = Satisfied)
+        // 3-tier lightweight cup rating selector (1 = Unsatisfied, 3 = Okay, 5 = Satisfied);
+        // preserve any synced 1..5 rating until the user explicitly selects or toggles a tier.
         selectedRating = if (savedInstanceState == null) {
-            seedNotes.rating?.takeIf { it in setOf(1, 3, 5) }
+            seedNotes.rating?.takeIf { it in 1..5 }
         } else {
-            savedInstanceState.getInt("selectedRating", 0).takeIf { it in setOf(1, 3, 5) }
+            savedInstanceState.getInt("selectedRating", 0).takeIf { it in 1..5 }
         }
         val ratingLabel = style.visual.text(
             getString(R.string.review_rating_label),
@@ -750,8 +751,9 @@ class BrewReviewActivity : ThemedActivity() {
                 if (bean != null) {
                     runCatching {
                         val meta = app.beanMetadataResult.getOrThrow()
+                        val nowMs = System.currentTimeMillis()
                         if (notes.grind.isNotBlank()) meta.setLastGrind(bean.id, notes.grind)
-                        if (doseMg != null && doseMg > 0L) meta.setDefaultDoseMg(bean.id, doseMg)
+                        if (doseMg != null && doseMg > 0L) meta.setDefaultDoseMg(bean.id, doseMg, updatedAtMs = nowMs)
                     }
                 }
                 AiActionEditorDrafts.removeReview(aiDraftToken)

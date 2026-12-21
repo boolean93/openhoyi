@@ -430,4 +430,223 @@ class AiActionProposalsTest {
         assertEquals(card, roundTripped)
         assertEquals(10, roundTripped.sequenceProposal()!!.after.customGroup!!.steps.size)
     }
+
+    @Test fun brewReviewPreservesRatingAndTimestampRoundTripsAndStampsNotesUpdatedAtMsOnSave() {
+        var journalRaw: String? = null
+        var nowMs = 1_766_500_000_000L
+        val journal = BrewJournal(
+            storage = object : BrewJournal.Storage {
+                override fun read(): String? = journalRaw
+                override fun write(value: String) { journalRaw = value }
+            },
+            clock = { nowMs },
+        )
+        val obs = BrewJournal.Observation("shot-v5", "factory-v3-001", 1_766_400_000_000L, 1_766_400_028_000L, 28_000L, "ENDED", null, 3600, 28)
+        journal.observe(obs)
+        journal.editUserNotes("shot-v5", BrewJournal.Notes(taste = "花香", rating = 5), nowMs = 1_766_450_000_000L)
+        val beforeEntry = requireNotNull(journal.find("shot-v5"))
+        assertEquals(5, beforeEntry.notes.rating)
+        assertEquals(1_766_450_000_000L, beforeEntry.notes.notesUpdatedAtMs)
+
+        val coordinator = AiActionProposalCoordinator(findShot = { id -> journal.find(id) })
+
+        // Reject out-of-tier / out-of-range ratings
+        for (bad in listOf(0, 2, 4, 6)) {
+            val badJson = JSONObject().put("shotId", "shot-v5").put("rating", bad).toString()
+            assertEquals(AiCurveProposalStatus.INVALID_ARGUMENTS, coordinator.proposeReview(badJson, epoch))
+        }
+
+        // Omitting rating preserves before.rating and before.notesUpdatedAtMs
+        val keepRatingJson = JSONObject().put("shotId", "shot-v5").put("nextAdjustment", "细 1 格").toString()
+        assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeReview(keepRatingJson, epoch))
+        val keepCard = AiActionCard.decode(coordinator.snapshot(epoch).single().encode())
+        val keepProposal = requireNotNull(keepCard.reviewProposal())
+        assertEquals(beforeEntry.notes, keepProposal.before)
+        assertEquals(5, keepProposal.after.rating)
+        assertEquals(1_766_450_000_000L, keepProposal.after.notesUpdatedAtMs)
+
+        // Draft must be available (P0 regression: before must match current journal notes with rating + notesUpdatedAtMs)
+        val draftKeep = AiActionEditorDrafts.ReviewDraft(keepProposal, journal, originCurrent = { true })
+        assertTrue("ReviewDraft with rating+notesUpdatedAtMs must be available", draftKeep.available())
+        nowMs = 1_766_550_000_000L
+        assertTrue(draftKeep.saveFromEditor(keepProposal.after, journal))
+        val afterKeep = requireNotNull(journal.find("shot-v5")).notes
+        assertEquals(5, afterKeep.rating)
+        assertEquals("细 1 格", afterKeep.nextAdjustment)
+        assertEquals(1_766_550_000_000L, afterKeep.notesUpdatedAtMs)
+
+        // Updating rating explicitly (5 -> 3) works and stamps new notesUpdatedAtMs
+        coordinator.cancel()
+        val updateRatingJson = JSONObject().put("shotId", "shot-v5").put("rating", 3).toString()
+        assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeReview(updateRatingJson, epoch))
+        val ratingCard = AiActionCard.decode(coordinator.snapshot(epoch).single().encode())
+        val ratingProposal = requireNotNull(ratingCard.reviewProposal())
+        assertEquals(3, ratingProposal.after.rating)
+        val draftRating = AiActionEditorDrafts.ReviewDraft(ratingProposal, journal, originCurrent = { true })
+        assertTrue(draftRating.available())
+        nowMs = 1_766_600_000_000L
+        assertTrue(draftRating.saveFromEditor(ratingProposal.after, journal))
+        val afterRating = requireNotNull(journal.find("shot-v5")).notes
+        assertEquals(3, afterRating.rating)
+        assertEquals(1_766_600_000_000L, afterRating.notesUpdatedAtMs)
+    }
+
+    @Test fun beanV3CreateAddBatchAndEditProfileValidateBoundsAndConcurrencyBaseline() {
+        val bean = Bean("bean-v3", "Ethiopia Worka")
+        val batch = io.openhoyi.bean.BeanBatch("batch-v3", bean, 250_000L, roastedOn = java.time.LocalDate.of(2026, 12, 1))
+        var currentBeanMeta = BeanMetadataStore.Metadata(
+            displayName = "沃卡水洗",
+            flavorNotes = "茉莉 · 白桃",
+            roaster = "治光师",
+            country = "埃塞俄比亚",
+            roastLevel = "浅烘",
+            restDays = 7,
+            peakDays = 30,
+        )
+        var currentBatchMeta = BeanMetadataStore.BatchMetadata(
+            lotCode = "LOT-01",
+            priceCents = 12_800L,
+            currency = "CNY",
+            storageStatus = BeanMetadataStore.STATUS_STOCK,
+        )
+        val coordinator = AiActionProposalCoordinator(
+            findBean = { id -> bean.takeIf { it.id == id } },
+            beanFlavor = { id -> if (id == bean.id) currentBeanMeta.flavorNotes else null },
+            findBatch = { id -> batch.takeIf { it.id == id } },
+            beanMetadata = { id -> if (id == bean.id) currentBeanMeta else BeanMetadataStore.Metadata() },
+            batchMetadata = { id -> if (id == batch.id) currentBatchMeta else BeanMetadataStore.BatchMetadata() },
+        )
+
+        // 1. Create bean with rich v3 fields + priceYuan
+        val v3Create = JSONObject()
+            .put("operation", "create_bean_batch")
+            .put("beanName", "巴拿马 翡翠庄园 红标瑰夏")
+            .put("initialGrams", 100)
+            .put("roastedOn", "2026-12-10")
+            .put("flavorNotes", "佛手柑 · 茉莉花 · 蜂蜜")
+            .put("roaster", "April")
+            .put("country", "Panama")
+            .put("region", "Boquete")
+            .put("farm", "Hacienda La Esmeralda")
+            .put("process", "Washed")
+            .put("variety", "Gesha")
+            .put("altitude", "1800m")
+            .put("roastLevel", "浅烘")
+            .put("agtron", 75)
+            .put("restDays", 10)
+            .put("peakDays", 45)
+            .put("brewStyle", "hand")
+            .put("defaultDoseGrams", 15.0)
+            .put("rating", 5)
+            .put("brewNotes", "92°C 三段注水\n甜感突出")
+            .put("lotCode", "ES-26-09")
+            .put("priceYuan", 298.5)
+            .put("storageStatus", "transit")
+            .put("remark", "双十二预售")
+            .toString()
+        assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeBean(v3Create, epoch))
+        val createCard = AiActionCard.decode(coordinator.snapshot(epoch).single().encode())
+        val cp = requireNotNull(createCard.beanProposal())
+        assertEquals(AiActionCard.Kind.BEAN_CREATE, createCard.kind)
+        assertEquals("April", cp.roaster)
+        assertEquals("HAND", cp.brewStyle)
+        assertEquals("TRANSIT", cp.storageStatus)
+        assertEquals(29_850L, cp.priceCents)
+        assertEquals("CNY", cp.currency)
+        assertEquals(15_000L, cp.defaultDoseMg)
+        assertEquals(75, cp.agtron)
+        assertTrue(cp.hasV3RoastFields())
+        assertTrue(cp.hasV3OriginFields())
+        assertTrue(cp.hasV3TastingFields())
+
+        // 2. Reject invalid v3 boundaries
+        coordinator.cancel()
+        val invalidPayloads = listOf(
+            JSONObject().put("operation", "create_bean_batch").put("beanName", "X").put("initialGrams", 100).put("agtron", 0),
+            JSONObject().put("operation", "create_bean_batch").put("beanName", "X").put("initialGrams", 100).put("agtron", 151),
+            JSONObject().put("operation", "create_bean_batch").put("beanName", "X").put("initialGrams", 100).put("restDays", 181),
+            JSONObject().put("operation", "create_bean_batch").put("beanName", "X").put("initialGrams", 100).put("peakDays", 366),
+            JSONObject().put("operation", "create_bean_batch").put("beanName", "X").put("initialGrams", 100).put("rating", 6),
+            JSONObject().put("operation", "create_bean_batch").put("beanName", "X").put("initialGrams", 100).put("brewStyle", "MOKA"),
+            JSONObject().put("operation", "create_bean_batch").put("beanName", "X").put("initialGrams", 100).put("storageStatus", "BROKEN"),
+            JSONObject().put("operation", "create_bean_batch").put("beanName", "X").put("initialGrams", 100).put("priceYuan", 100).put("priceCents", 9900),
+        )
+        invalidPayloads.forEach { bad ->
+            assertEquals("Expected reject for $bad", AiCurveProposalStatus.INVALID_ARGUMENTS, coordinator.proposeBean(bad.toString(), epoch))
+        }
+
+        // 3. edit_bean_batch rejects no-op and unknown batchId
+        val noOpEdit = JSONObject().put("operation", "edit_bean_batch").put("batchId", "batch-v3").put("roaster", "治光师").toString()
+        assertEquals(AiCurveProposalStatus.INVALID_ARGUMENTS, coordinator.proposeBean(noOpEdit, epoch))
+        val unknownEdit = JSONObject().put("operation", "edit_bean_batch").put("batchId", "missing").put("roaster", "Sey").toString()
+        assertEquals(AiCurveProposalStatus.INVALID_ARGUMENTS, coordinator.proposeBean(unknownEdit, epoch))
+
+        // 4. Valid edit_bean_batch preserves omitted fields and enforces baseline concurrency guard
+        val validEdit = JSONObject()
+            .put("operation", "edit_bean_batch")
+            .put("batchId", "batch-v3")
+            .put("agtron", 72)
+            .put("storageStatus", "CHILLED")
+            .put("roastedOn", "2026-12-03")
+            .toString()
+        assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeBean(validEdit, epoch))
+        val editCard = AiActionCard.decode(coordinator.snapshot(epoch).single().encode())
+        assertEquals(AiActionCard.Kind.BEAN_EDIT, editCard.kind)
+        val ep = requireNotNull(editCard.beanProposal())
+        assertEquals("batch-v3", ep.batchId)
+        assertEquals("沃卡水洗", ep.beanName) // preserved
+        assertEquals("治光师", ep.roaster) // preserved
+        assertEquals(72, ep.agtron) // updated
+        assertEquals("CHILLED", ep.storageStatus) // updated
+        assertEquals("2026-12-03", ep.roastedOn) // updated
+
+        val editDraft = AiActionEditorDrafts.BeanDraft(
+            proposal = ep,
+            beanExists = { it == bean.id },
+            originCurrent = { true },
+            currentEditSnapshot = { id ->
+                batch.takeIf { it.id == id }?.let { AiActionCard.BeanEditSnapshot.from(it, currentBeanMeta, currentBatchMeta) }
+            },
+        )
+        assertTrue(editDraft.available())
+        // Concurrent mutation invalidates draft
+        currentBeanMeta = currentBeanMeta.copy(roaster = "Manual Change")
+        assertFalse(editDraft.available())
+        assertFalse(editDraft.commit { })
+    }
+
+    @Test fun koogSessionDispatchesBeanInventoryStorageStatusAndBeanDetail() = runBlocking {
+        val dispatched = mutableListOf<String>()
+        val data = object : AiReadOnlyData {
+            override fun currentStatus() = "{}"
+            override fun curves(query: String, offset: Int, limit: Int) = "{}"
+            override fun history(curveId: String?, offset: Int, limit: Int) = "{}"
+            override fun beansFiltered(query: String, includeEmpty: Boolean, storageStatus: String?, offset: Int, limit: Int): String {
+                dispatched += "beansFiltered:$query:$storageStatus"
+                return "{\"status\":\"available\",\"items\":[],\"dataOnly\":true}"
+            }
+            override fun beanDetail(batchId: String): String {
+                dispatched += "beanDetail:$batchId"
+                return "{\"status\":\"available\",\"bean\":{\"batchId\":\"$batchId\"},\"dataOnly\":true}"
+            }
+        }
+        val toolTemplate = """{"id":"fake","system_fingerprint":"fake","object":"chat.completion","created":1,"model":"deepseek-flash","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call1","type":"function","function":{"name":"NAME","arguments":ARGS}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"""
+        fun call(name: String, args: JsonObject, id: String) = toolTemplate
+            .replace("call1", id).replace("NAME", name).replace("ARGS", JsonPrimitive(args.toString()).toString())
+        val answerJson = """{"id":"fake","system_fingerprint":"fake","object":"chat.completion","created":1,"model":"deepseek-flash","choices":[{"index":0,"message":{"role":"assistant","content":"Checked."},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"""
+
+        val calls = CopyOnWriteArrayList<FakeAiConnection>()
+        val budget = AiRequestBudget()
+        val answers = listOf(
+            call("bean_inventory", buildJsonObject { put("storageStatus", "FROZEN") }, "c1"),
+            call("bean_detail", buildJsonObject { put("id", "batch-42") }, "c2"),
+            answerJson,
+        )
+        val transport = AiSafeTransport({ "fake-test-only-key" }, { true }, budget, {
+            FakeAiConnection(answer = answers[calls.size]).also(calls::add)
+        })
+        val session = AiChatSession(data = data, transport = transport, budget = budget, statusDispatcher = Dispatchers.Unconfined)
+        assertEquals("Checked.", session.reply(emptyList(), "Check frozen beans and detail"))
+        assertEquals(listOf("beansFiltered::FROZEN", "beanDetail:batch-42"), dispatched)
+    }
 }

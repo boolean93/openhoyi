@@ -34,6 +34,7 @@ internal class AiActionCardView(
             AiActionCard.Kind.BEAN_CREATE -> words("New bean draft", "新豆入库草稿")
             AiActionCard.Kind.BEAN_ADD_BATCH -> words("New batch draft", "新增批次草稿")
             AiActionCard.Kind.BEAN_FLAVOR -> words("Flavor note draft", "风味备注草稿")
+            AiActionCard.Kind.BEAN_EDIT -> words("Edit bean draft", "编辑豆档案草稿")
             AiActionCard.Kind.SEQUENCE_CREATE -> words("New sequence draft", "新建编排草稿")
             AiActionCard.Kind.SEQUENCE_REPLACE -> words("Edit sequence draft", "修改编排草稿")
             AiActionCard.Kind.SEQUENCE_COPY_PRESET -> words("Save-as sequence draft", "另存编排草稿")
@@ -76,25 +77,108 @@ internal class AiActionCardView(
 
         when (card.domain) {
             AiActionCard.Domain.BEAN -> card.beanProposal()?.let { p ->
-                p.initialMg?.let { mg ->
-                    addRow(words("Initial stock: ", "入库重量：") + "${BeanQuantity.formatGrams(mg)} g", topDp = 6)
+                fun statusWord(code: String?): String = when (code?.uppercase()) {
+                    BeanMetadataStore.STATUS_STOCK -> words("In Stock", "在库")
+                    BeanMetadataStore.STATUS_CHILLED -> words("Chilled", "冷藏")
+                    BeanMetadataStore.STATUS_FROZEN -> words("Frozen", "冷冻")
+                    BeanMetadataStore.STATUS_TRANSIT -> words("In Transit", "在途")
+                    BeanMetadataStore.STATUS_DONE -> words("Finished", "已喝完")
+                    else -> code.orEmpty()
                 }
-                val dates = listOfNotNull(
-                    p.roastedOn?.let { words("Roasted ", "烘焙 ") + it },
-                    p.purchasedOn?.let { words("Purchased ", "购入 ") + it },
-                    p.openedOn?.let { words("Opened ", "开袋 ") + it },
-                )
-                if (dates.isNotEmpty()) {
-                    addRow(dates.joinToString(" · "), TaskProductVisualStyle.auxiliary, secondary = true)
+                fun styleWord(code: String?): String = when (code?.uppercase()) {
+                    BeanMetadataStore.STYLE_ESP -> words("Espresso", "意式 SOE")
+                    BeanMetadataStore.STYLE_HAND -> words("Filter", "手冲")
+                    BeanMetadataStore.STYLE_OMNI -> words("Omni", "全能")
+                    else -> code.orEmpty()
                 }
-                if (p.flavorNotes != null) {
-                    val target = p.flavorNotes.ifBlank { words("(clear)", "（清空）") }
-                    val flavorText = if (!p.previousFlavor.isNullOrBlank() && p.previousFlavor != p.flavorNotes) {
-                        words("Flavor: ", "风味：") + "${p.previousFlavor} → $target"
-                    } else {
-                        words("Flavor: ", "风味：") + target
+                fun priceWord(cents: Long?, currency: String?): String {
+                    if (cents == null || cents <= 0L) return ""
+                    val sym = if (currency.isNullOrBlank() || currency.equals("CNY", ignoreCase = true)) "¥" else "$currency "
+                    return "$sym${BeanArchivePresentation.formatMoneyYuan(cents)}"
+                }
+                if (card.kind == AiActionCard.Kind.BEAN_EDIT && p.editBaseline != null) {
+                    val b = p.editBaseline
+                    fun diffRow(en: String, zh: String, oldVal: String, newVal: String) {
+                        if (oldVal == newVal) return
+                        val target = newVal.ifBlank { words("(clear)", "（清空）") }
+                        val summary = if (oldVal.isBlank()) target else "$oldVal → $target"
+                        addRow(words("$en: ", "$zh：") + summary, TaskProductVisualStyle.auxiliary, secondary = false, topDp = 4)
                     }
-                    addRow(flavorText, TaskProductVisualStyle.auxiliary, secondary = false)
+                    diffRow("Name", "豆名", b.beanName, p.beanName)
+                    diffRow("Roaster", "烘焙商", b.roaster, p.roaster.orEmpty())
+                    diffRow("Roast", "烘焙度", b.roastLevel, p.roastLevel.orEmpty())
+                    diffRow("Agtron", "色值", b.agtron?.let { "#$it" }.orEmpty(), p.agtron?.let { "#$it" }.orEmpty())
+                    diffRow("Style", "冲煮定位", styleWord(b.brewStyle), styleWord(p.brewStyle))
+                    diffRow("Default dose", "默认粉重",
+                        b.defaultDoseMg?.let { "${BeanQuantity.formatGrams(it)} g" }.orEmpty(),
+                        p.defaultDoseMg?.let { "${BeanQuantity.formatGrams(it)} g" }.orEmpty())
+                    diffRow("Country", "产国", b.country, p.country.orEmpty())
+                    diffRow("Region", "产区", b.region, p.region.orEmpty())
+                    diffRow("Farm", "庄园", b.farm, p.farm.orEmpty())
+                    diffRow("Altitude", "海拔", b.altitude, p.altitude.orEmpty())
+                    diffRow("Process", "处理法", b.process, p.process.orEmpty())
+                    diffRow("Variety", "豆种", b.variety, p.variety.orEmpty())
+                    diffRow("Lot", "批次号", b.lotCode, p.lotCode.orEmpty())
+                    diffRow("Roasted", "烘焙日", b.roastedOn.orEmpty(), p.roastedOn.orEmpty())
+                    diffRow("Opened", "开袋日", b.openedOn.orEmpty(), p.openedOn.orEmpty())
+                    diffRow("Resting", "养豆天数", b.restDays?.let { "${it}d" }.orEmpty(), p.restDays?.let { "${it}d" }.orEmpty())
+                    diffRow("Peak", "赏味天数", b.peakDays?.let { "${it}d" }.orEmpty(), p.peakDays?.let { "${it}d" }.orEmpty())
+                    diffRow("Price", "价格", priceWord(b.priceCents, b.currency), priceWord(p.priceCents, p.currency))
+                    diffRow("Status", "状态", statusWord(b.storageStatus), statusWord(p.storageStatus))
+                    diffRow("Rating", "星级", b.rating?.let { "$it/5" }.orEmpty(), p.rating?.let { "$it/5" }.orEmpty())
+                    diffRow("Flavor", "风味", b.flavorNotes, p.flavorNotes.orEmpty())
+                    diffRow("Brew notes", "品鉴心得", b.brewNotes.take(80), p.brewNotes.orEmpty().take(80))
+                    diffRow("Remark", "备注", b.remark.take(80), p.remark.orEmpty().take(80))
+                } else {
+                    p.initialMg?.let { mg ->
+                        addRow(words("Initial stock: ", "入库重量：") + "${BeanQuantity.formatGrams(mg)} g", topDp = 6)
+                    }
+                    val roastLine = listOfNotNull(
+                        p.roaster,
+                        p.roastLevel,
+                        p.agtron?.let { "Agtron #$it" },
+                        p.brewStyle?.let(::styleWord)?.takeIf(String::isNotBlank),
+                        p.defaultDoseMg?.let { words("Dose ", "默认粉重 ") + "${BeanQuantity.formatGrams(it)} g" },
+                    )
+                    if (roastLine.isNotEmpty()) {
+                        addRow(roastLine.joinToString(" · "), TaskProductVisualStyle.auxiliary, secondary = false)
+                    }
+                    val originLine = listOfNotNull(
+                        p.country, p.region, p.farm, p.altitude, p.process, p.variety, p.lotCode,
+                    )
+                    if (originLine.isNotEmpty()) {
+                        addRow(originLine.joinToString(" · "), TaskProductVisualStyle.auxiliary, secondary = true)
+                    }
+                    val dates = listOfNotNull(
+                        p.roastedOn?.let { words("Roasted ", "烘焙 ") + it },
+                        p.purchasedOn?.let { words("Purchased ", "购入 ") + it },
+                        p.openedOn?.let { words("Opened ", "开袋 ") + it },
+                        p.restDays?.let { words("Rest ${it}d", "养豆 ${it}天") },
+                        p.peakDays?.let { words("Peak ${it}d", "赏味 ${it}天") },
+                        p.priceCents?.let { priceWord(it, p.currency) }?.takeIf(String::isNotBlank),
+                        p.storageStatus?.let(::statusWord)?.takeIf(String::isNotBlank),
+                        p.rating?.let { "$it/5★" },
+                    )
+                    if (dates.isNotEmpty()) {
+                        addRow(dates.joinToString(" · "), TaskProductVisualStyle.auxiliary, secondary = true)
+                    }
+                    if (p.flavorNotes != null) {
+                        val target = p.flavorNotes.ifBlank { words("(clear)", "（清空）") }
+                        val flavorText = if (!p.previousFlavor.isNullOrBlank() && p.previousFlavor != p.flavorNotes) {
+                            words("Flavor: ", "风味：") + "${p.previousFlavor} → $target"
+                        } else {
+                            words("Flavor: ", "风味：") + target
+                        }
+                        addRow(flavorText, TaskProductVisualStyle.auxiliary, secondary = false)
+                    }
+                    p.brewNotes?.takeIf(String::isNotBlank)?.let { notes ->
+                        val preview = if (notes.length > 80) notes.take(79) + "…" else notes
+                        addRow(words("Notes: ", "心得：") + preview, TaskProductVisualStyle.auxiliary, secondary = true)
+                    }
+                    p.remark?.takeIf(String::isNotBlank)?.let { remark ->
+                        val preview = if (remark.length > 80) remark.take(79) + "…" else remark
+                        addRow(words("Remark: ", "备注：") + preview, TaskProductVisualStyle.auxiliary, secondary = true)
+                    }
                 }
             }
             AiActionCard.Domain.SEQUENCE -> card.sequenceProposal()?.let { p ->
@@ -136,6 +220,13 @@ internal class AiActionCardView(
             AiActionCard.Domain.BREW_REVIEW -> card.reviewProposal()?.let { p ->
                 val b = p.before
                 val a = p.after
+                fun ratingWord(r: Int?): String = when (r) {
+                    null -> ""
+                    1 -> words("Unsatisfied (1/5)", "不满意 (1/5)")
+                    3 -> words("Okay (3/5)", "还可以 (3/5)")
+                    5 -> words("Satisfied (5/5)", "满意 (5/5)")
+                    else -> "$r/5"
+                }
                 fun diffRow(en: String, zh: String, oldVal: String, newVal: String) {
                     if (oldVal == newVal) return
                     val target = newVal.ifBlank { words("(clear)", "（清空）") }
@@ -146,6 +237,7 @@ internal class AiActionCardView(
                 diffRow("Dose", "粉重", b.doseMg?.let { "${BeanQuantity.formatGrams(it)} g" }.orEmpty(),
                     a.doseMg?.let { "${BeanQuantity.formatGrams(it)} g" }.orEmpty())
                 diffRow("Grind", "研磨", b.grind, a.grind)
+                diffRow("Rating", "本杯评价", ratingWord(b.rating), ratingWord(a.rating))
                 diffRow("Expectation", "曲线预期", b.curveExpectation, a.curveExpectation)
                 diffRow("Taste", "口感评价", b.taste, a.taste)
                 diffRow("Next", "下次调整", b.nextAdjustment, a.nextAdjustment)
@@ -166,6 +258,7 @@ internal class AiActionCardView(
             AiActionCard.Kind.BEAN_CREATE -> words("Review in Bean Entry", "打开入库表单确认")
             AiActionCard.Kind.BEAN_ADD_BATCH -> words("Review New Batch", "打开新增批次确认")
             AiActionCard.Kind.BEAN_FLAVOR -> words("Review Flavor Notes", "打开风味编辑确认")
+            AiActionCard.Kind.BEAN_EDIT -> words("Review Bean Profile", "打开编辑表单确认")
             AiActionCard.Kind.SEQUENCE_CREATE,
             AiActionCard.Kind.SEQUENCE_REPLACE,
             AiActionCard.Kind.SEQUENCE_COPY_PRESET -> words("Review in Sequence Editor", "打开编排编辑器确认")

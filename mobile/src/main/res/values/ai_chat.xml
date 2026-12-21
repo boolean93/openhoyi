@@ -126,7 +126,7 @@
     <string name="ai_template_replace_body">输入框已有内容，应用此模板将覆盖原有文字。</string>
     <string name="ai_template_replace_confirm">覆盖</string>
     <string name="ai_template_bean_bag_label">拍豆袋入库</string>
-    <string name="ai_template_bean_bag_prompt">请识别我拍的豆袋照片，整理豆名、烘焙/购买日期、重量和风味，帮我生成入库草稿。</string>
+    <string name="ai_template_bean_bag_prompt">请识别我拍的豆袋照片，提取豆名、烘焙商、产国/产区/庄园/海拔、处理法、豆种、烘焙度、冲煮定位、养豆/赏味天数、烘焙/购买日期、重量、价格和风味描述，帮我生成入库草稿。</string>
     <string name="ai_template_recommend_curve_label">按豆荐曲线</string>
     <string name="ai_template_recommend_curve_prompt">看看我现有的咖啡豆库存，结合豆子特点推荐一条合适的萃取曲线。</string>
     <string name="ai_template_review_latest_label">复盘最近一杯</string>

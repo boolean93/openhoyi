@@ -55,6 +55,8 @@ class BeanEntryActivity : ThemedActivity() {
     // v3 accordion & selection state
     private var selectedRoastLevel: String = ""
     private var selectedBrewStyle: String = ""
+    private var selectedStorageStatus: String = ""
+    private var draftCurrency: String = ""
     private var selectedRating: Int? = null
     private val accordionExpanded = booleanArrayOf(false, false, false)
 
@@ -75,6 +77,8 @@ class BeanEntryActivity : ThemedActivity() {
         }
         selectedRoastLevel = savedInstanceState?.getString("selectedRoastLevel").orEmpty()
         selectedBrewStyle = savedInstanceState?.getString("selectedBrewStyle").orEmpty()
+        selectedStorageStatus = savedInstanceState?.getString("selectedStorageStatus").orEmpty()
+        draftCurrency = savedInstanceState?.getString("draftCurrency").orEmpty()
         selectedRating = savedInstanceState?.getInt("selectedRating", 0)?.takeIf { it in 1..5 }
         savedInstanceState?.getBooleanArray("accordionExpanded")?.let { restored ->
             for (i in accordionExpanded.indices) {
@@ -105,6 +109,8 @@ class BeanEntryActivity : ThemedActivity() {
         if (savedInstanceState == null && editingBatch != null && editingMeta != null && editingBatchMeta != null) {
             selectedRoastLevel = editingMeta.roastLevel
             selectedBrewStyle = editingMeta.brewStyle
+            selectedStorageStatus = BeanMetadataStore.effectiveStorageStatus(editingBatchMeta)
+            draftCurrency = editingBatchMeta.currency
             selectedRating = editingMeta.rating
             newNameDraft = app.beanDisplayNameFor(editingBatch.batch.bean.id, editingBatch.batch.bean.name)
             newFlavorDraft = editingMeta.flavorNotes
@@ -112,12 +118,19 @@ class BeanEntryActivity : ThemedActivity() {
             accordionExpanded[1] = BeanArchiveVisibility.hasOriginCardData(editingMeta, editingBatchMeta)
             accordionExpanded[2] = editingMeta.restDays != null || editingMeta.peakDays != null ||
                 editingBatchMeta.priceCents != null || editingMeta.rating != null ||
-                editingMeta.brewNotes.isNotBlank() || editingBatchMeta.remark.isNotBlank()
+                editingMeta.brewNotes.isNotBlank() || editingBatchMeta.remark.isNotBlank() ||
+                editingBatchMeta.storageStatus.isNotBlank()
         }
 
-        aiDraftToken = if (isEditMode) null else intent.getStringExtra(AI_DRAFT)
+        aiDraftToken = intent.getStringExtra(AI_DRAFT)
         val aiProposal = if (savedInstanceState == null && aiDraftToken != null) {
-            AiActionEditorDrafts.getBean(aiDraftToken)?.takeIf { it.available() }?.proposal
+            AiActionEditorDrafts.getBean(aiDraftToken)
+                ?.takeIf { it.available() }
+                ?.proposal
+                ?.takeIf { p ->
+                    if (isEditMode) p.operation == "edit_bean_batch" && p.batchId == editBatchId
+                    else p.operation != "edit_bean_batch"
+                }
         } else null
         if (savedInstanceState == null && aiDraftToken != null && aiProposal == null) {
             AiActionEditorDrafts.removeBean(aiDraftToken)
@@ -126,16 +139,37 @@ class BeanEntryActivity : ThemedActivity() {
         }
         aiPrefilled = savedInstanceState?.getBoolean("aiPrefilled") ?: (aiProposal != null)
         if (aiProposal != null) {
-            if (aiProposal.beanId != null) {
-                existingMode = true
-                selectedBeanId = aiProposal.beanId
-                rememberedBeanId = aiProposal.beanId
-                aiProposal.flavorNotes?.let { existingFlavorDrafts[aiProposal.beanId] = it }
-            } else {
-                existingMode = false
-                selectedBeanId = null
+            if (isEditMode) {
                 newNameDraft = aiProposal.beanName
                 newFlavorDraft = aiProposal.flavorNotes.orEmpty()
+                selectedRoastLevel = aiProposal.roastLevel.orEmpty()
+                selectedBrewStyle = aiProposal.brewStyle.orEmpty()
+                selectedStorageStatus = aiProposal.storageStatus ?: selectedStorageStatus
+                draftCurrency = aiProposal.currency.orEmpty()
+                selectedRating = aiProposal.rating
+                if (aiProposal.hasV3RoastFields()) accordionExpanded[0] = true
+                if (aiProposal.hasV3OriginFields()) accordionExpanded[1] = true
+                if (aiProposal.hasV3TastingFields()) accordionExpanded[2] = true
+            } else {
+                if (aiProposal.beanId != null) {
+                    existingMode = true
+                    selectedBeanId = aiProposal.beanId
+                    rememberedBeanId = aiProposal.beanId
+                    aiProposal.flavorNotes?.let { existingFlavorDrafts[aiProposal.beanId] = it }
+                } else {
+                    existingMode = false
+                    selectedBeanId = null
+                    newNameDraft = aiProposal.beanName
+                    newFlavorDraft = aiProposal.flavorNotes.orEmpty()
+                }
+                aiProposal.roastLevel?.let { selectedRoastLevel = it }
+                aiProposal.brewStyle?.let { selectedBrewStyle = it }
+                aiProposal.storageStatus?.let { selectedStorageStatus = it }
+                aiProposal.currency?.let { draftCurrency = it }
+                aiProposal.rating?.let { selectedRating = it }
+                if (aiProposal.hasV3RoastFields()) accordionExpanded[0] = true
+                if (aiProposal.hasV3OriginFields()) accordionExpanded[1] = true
+                if (aiProposal.hasV3TastingFields()) accordionExpanded[2] = true
             }
         }
         if (aiPrefilled) {
@@ -412,7 +446,10 @@ class BeanEntryActivity : ThemedActivity() {
         val roasterField = input(
             accRoast, "roaster", R.string.bean_v3_roaster,
             initial = editingMeta?.roaster.orEmpty(), hintRes = R.string.bean_v3_roaster_hint,
-        ).also(::styleFieldLabel)
+        ).apply {
+            filters = arrayOf(InputFilter.LengthFilter(BeanMetadataStore.MAX_ROASTER_CHARS))
+            styleFieldLabel(this)
+        }
 
         var refreshAccordionSummaries: () -> Unit = {}
         val syncRoastChips = createSelectableChipGroup(
@@ -451,13 +488,34 @@ class BeanEntryActivity : ThemedActivity() {
 
         // Accordion 2: Origin & Terroir
         val accOrigin = createAccordion(1, R.string.bean_v3_accordion_origin, "origin")
-        val countryField = input(accOrigin, "country", R.string.bean_v3_country, initial = editingMeta?.country.orEmpty(), hintRes = R.string.bean_v3_country_hint).also(::styleFieldLabel)
-        val regionField = input(accOrigin, "region", R.string.bean_v3_region, initial = editingMeta?.region.orEmpty(), hintRes = R.string.bean_v3_region_hint).also(::styleFieldLabel)
-        val farmField = input(accOrigin, "farm", R.string.bean_v3_farm, initial = editingMeta?.farm.orEmpty(), hintRes = R.string.bean_v3_farm_hint).also(::styleFieldLabel)
-        val altitudeField = input(accOrigin, "altitude", R.string.bean_v3_altitude, initial = editingMeta?.altitude.orEmpty(), hintRes = R.string.bean_v3_altitude_hint).also(::styleFieldLabel)
-        val processField = input(accOrigin, "process", R.string.bean_v3_process, initial = editingMeta?.process.orEmpty(), hintRes = R.string.bean_v3_process_hint).also(::styleFieldLabel)
-        val varietyField = input(accOrigin, "variety", R.string.bean_v3_variety, initial = editingMeta?.variety.orEmpty(), hintRes = R.string.bean_v3_variety_hint).also(::styleFieldLabel)
-        val lotCodeField = input(accOrigin, "lotCode", R.string.bean_v3_lot_code, initial = editingBatchMeta?.lotCode.orEmpty(), hintRes = R.string.bean_v3_lot_code_hint).also(::styleFieldLabel)
+        val countryField = input(accOrigin, "country", R.string.bean_v3_country, initial = editingMeta?.country.orEmpty(), hintRes = R.string.bean_v3_country_hint).apply {
+            filters = arrayOf(InputFilter.LengthFilter(BeanMetadataStore.MAX_COUNTRY_CHARS))
+            styleFieldLabel(this)
+        }
+        val regionField = input(accOrigin, "region", R.string.bean_v3_region, initial = editingMeta?.region.orEmpty(), hintRes = R.string.bean_v3_region_hint).apply {
+            filters = arrayOf(InputFilter.LengthFilter(BeanMetadataStore.MAX_REGION_CHARS))
+            styleFieldLabel(this)
+        }
+        val farmField = input(accOrigin, "farm", R.string.bean_v3_farm, initial = editingMeta?.farm.orEmpty(), hintRes = R.string.bean_v3_farm_hint).apply {
+            filters = arrayOf(InputFilter.LengthFilter(BeanMetadataStore.MAX_FARM_CHARS))
+            styleFieldLabel(this)
+        }
+        val altitudeField = input(accOrigin, "altitude", R.string.bean_v3_altitude, initial = editingMeta?.altitude.orEmpty(), hintRes = R.string.bean_v3_altitude_hint).apply {
+            filters = arrayOf(InputFilter.LengthFilter(BeanMetadataStore.MAX_ALTITUDE_CHARS))
+            styleFieldLabel(this)
+        }
+        val processField = input(accOrigin, "process", R.string.bean_v3_process, initial = editingMeta?.process.orEmpty(), hintRes = R.string.bean_v3_process_hint).apply {
+            filters = arrayOf(InputFilter.LengthFilter(BeanMetadataStore.MAX_PROCESS_CHARS))
+            styleFieldLabel(this)
+        }
+        val varietyField = input(accOrigin, "variety", R.string.bean_v3_variety, initial = editingMeta?.variety.orEmpty(), hintRes = R.string.bean_v3_variety_hint).apply {
+            filters = arrayOf(InputFilter.LengthFilter(BeanMetadataStore.MAX_VARIETY_CHARS))
+            styleFieldLabel(this)
+        }
+        val lotCodeField = input(accOrigin, "lotCode", R.string.bean_v3_lot_code, initial = editingBatchMeta?.lotCode.orEmpty(), hintRes = R.string.bean_v3_lot_code_hint).apply {
+            filters = arrayOf(InputFilter.LengthFilter(BeanMetadataStore.MAX_LOT_CODE_CHARS))
+            styleFieldLabel(this)
+        }
 
         // Accordion 3: Resting/Peak Days, Price + Live Cost Calculator, Rating, Brew Notes, Remark
         val accTasting = createAccordion(2, R.string.bean_v3_accordion_tasting, "tasting")
@@ -515,6 +573,16 @@ class BeanEntryActivity : ThemedActivity() {
             }
         }
 
+        val syncStorageStatusChips = createSelectableChipGroup(
+            parent = accTasting,
+            labelRes = R.string.bean_v3_storage_status,
+            keys = BeanArchivePresentation.STORAGE_STATUS_KEYS,
+            labelForKey = { BeanArchivePresentation.storageStatusLabel(this, it) ?: it },
+            currentKey = { selectedStorageStatus },
+            onPicked = { selectedStorageStatus = it; refreshAccordionSummaries() },
+            tagPrefix = "product/form/bean-entry/status-chip",
+        )
+
         style.visual.add(
             accTasting,
             style.visual.text(getString(R.string.bean_v3_rating), TaskProductVisualStyle.auxiliary, secondary = true).apply {
@@ -550,7 +618,10 @@ class BeanEntryActivity : ThemedActivity() {
         val remarkField = input(
             accTasting, "remark", R.string.bean_v3_remark,
             initial = editingBatchMeta?.remark.orEmpty(), hintRes = R.string.bean_v3_remark_hint,
-        ).also(::styleFieldLabel)
+        ).apply {
+            filters = arrayOf(InputFilter.LengthFilter(BeanMetadataStore.MAX_REMARK_CHARS))
+            styleFieldLabel(this)
+        }
 
         refreshAccordionSummaries = {
             val c0 = listOf(
@@ -573,6 +644,7 @@ class BeanEntryActivity : ThemedActivity() {
                 restDaysField.text.toString().isNotBlank(),
                 peakDaysField.text.toString().isNotBlank(),
                 priceField.text.toString().isNotBlank(),
+                selectedStorageStatus.isNotBlank(),
                 selectedRating != null,
                 brewNotesField.text.toString().isNotBlank(),
                 remarkField.text.toString().isNotBlank(),
@@ -671,13 +743,54 @@ class BeanEntryActivity : ThemedActivity() {
         }
         renderIdentity(preserveFlavor = savedInstanceState != null || isEditMode)
         if (aiProposal != null) {
-            aiProposal.initialMg?.let { quantity.setText(BeanQuantity.formatGrams(it)) }
-            aiProposal.purchasedOn?.let { purchased.setText(it) }
-            aiProposal.roastedOn?.let { roasted.setText(it) }
-            aiProposal.openedOn?.let { opened.setText(it) }
+            if (isEditMode) {
+                name.setText(aiProposal.beanName)
+                flavor.setText(aiProposal.flavorNotes.orEmpty())
+                roasted.setText(aiProposal.roastedOn.orEmpty())
+                opened.setText(aiProposal.openedOn.orEmpty())
+                roasterField.setText(aiProposal.roaster.orEmpty())
+                agtronField.setText(aiProposal.agtron?.toString().orEmpty())
+                defaultDoseField.setText(aiProposal.defaultDoseMg?.let(BeanQuantity::formatGrams).orEmpty())
+                countryField.setText(aiProposal.country.orEmpty())
+                regionField.setText(aiProposal.region.orEmpty())
+                farmField.setText(aiProposal.farm.orEmpty())
+                altitudeField.setText(aiProposal.altitude.orEmpty())
+                processField.setText(aiProposal.process.orEmpty())
+                varietyField.setText(aiProposal.variety.orEmpty())
+                lotCodeField.setText(aiProposal.lotCode.orEmpty())
+                restDaysField.setText(aiProposal.restDays?.toString().orEmpty())
+                peakDaysField.setText(aiProposal.peakDays?.toString().orEmpty())
+                priceField.setText(aiProposal.priceCents?.takeIf { it > 0L }?.let(BeanArchivePresentation::formatMoneyYuan).orEmpty())
+                brewNotesField.setText(aiProposal.brewNotes.orEmpty())
+                remarkField.setText(aiProposal.remark.orEmpty())
+            } else {
+                aiProposal.initialMg?.let { quantity.setText(BeanQuantity.formatGrams(it)) }
+                aiProposal.purchasedOn?.let { purchased.setText(it) }
+                aiProposal.roastedOn?.let { roasted.setText(it) }
+                aiProposal.openedOn?.let { opened.setText(it) }
+                aiProposal.roaster?.let { roasterField.setText(it) }
+                aiProposal.agtron?.let { agtronField.setText(it.toString()) }
+                aiProposal.defaultDoseMg?.let { defaultDoseField.setText(BeanQuantity.formatGrams(it)) }
+                aiProposal.country?.let { countryField.setText(it) }
+                aiProposal.region?.let { regionField.setText(it) }
+                aiProposal.farm?.let { farmField.setText(it) }
+                aiProposal.altitude?.let { altitudeField.setText(it) }
+                aiProposal.process?.let { processField.setText(it) }
+                aiProposal.variety?.let { varietyField.setText(it) }
+                aiProposal.lotCode?.let { lotCodeField.setText(it) }
+                aiProposal.restDays?.let { restDaysField.setText(it.toString()) }
+                aiProposal.peakDays?.let { peakDaysField.setText(it.toString()) }
+                aiProposal.priceCents?.takeIf { it > 0L }?.let { priceField.setText(BeanArchivePresentation.formatMoneyYuan(it)) }
+                aiProposal.brewNotes?.let { brewNotesField.setText(it) }
+                aiProposal.remark?.let { remarkField.setText(it) }
+            }
+            ratingBar.rating = selectedRating
         }
         syncRoastChips()
         syncBrewStyleChips()
+        syncStorageStatusChips()
+        updateCostPreview()
+        refreshAccordionSummaries()
         sections.restore(savedInstanceState, fields)
 
         val error = beanError(body)
@@ -711,36 +824,36 @@ class BeanEntryActivity : ThemedActivity() {
                 }
             }.getOrElse { sections.jumpTo(2); error.setText(R.string.beans_bad_date); return@setOnClickListener }
 
-            // Validate v3 numeric fields
+            // Validate v3 numeric fields strictly matching BeanMetadataStore bounds
             val agtronVal = agtronField.text.toString().trim().takeIf { it.isNotEmpty() }?.let { raw ->
                 val n = raw.toIntOrNull()
-                if (n == null || n !in 0..150) {
+                if (n == null || n !in 1..BeanMetadataStore.MAX_AGTRON) {
                     error.setText(R.string.bean_v3_bad_agtron); return@setOnClickListener
                 }
                 n
             }
             val restDaysVal = restDaysField.text.toString().trim().takeIf { it.isNotEmpty() }?.let { raw ->
                 val n = raw.toIntOrNull()
-                if (n == null || n !in 0..3650) {
+                if (n == null || n !in 0..BeanMetadataStore.MAX_REST_DAYS) {
                     error.setText(R.string.bean_v3_bad_days); return@setOnClickListener
                 }
                 n
             }
             val peakDaysVal = peakDaysField.text.toString().trim().takeIf { it.isNotEmpty() }?.let { raw ->
                 val n = raw.toIntOrNull()
-                if (n == null || n !in 0..3650) {
+                if (n == null || n !in 0..BeanMetadataStore.MAX_PEAK_DAYS) {
                     error.setText(R.string.bean_v3_bad_days); return@setOnClickListener
                 }
                 n
             }
             val priceCentsVal = parsePriceCents(priceField.text.toString()).also { cents ->
-                if (cents != null && cents < 0L) {
+                if (cents != null && (cents < 0L || cents > BeanMetadataStore.MAX_PRICE_CENTS)) {
                     error.setText(R.string.bean_v3_bad_price); return@setOnClickListener
                 }
             }?.takeIf { it > 0L }
             val defaultDoseVal = defaultDoseField.text.toString().trim().takeIf { it.isNotEmpty() }?.let { raw ->
                 val parsed = runCatching { BeanQuantity.parseGrams(raw) }.getOrNull()
-                if (parsed == null || parsed <= 0L) {
+                if (parsed == null || parsed !in 1L..BeanMetadataStore.MAX_DOSE_MG) {
                     error.setText(R.string.bean_v3_bad_dose); return@setOnClickListener
                 }
                 parsed
@@ -783,10 +896,20 @@ class BeanEntryActivity : ThemedActivity() {
                         )
                     }
                     metaStore.editBatchProfile(targetBatchId) { prev ->
+                        val normalizedStatus = selectedStorageStatus.takeIf { it.isNotEmpty() }
+                        val nextStatus = normalizedStatus ?: if (isEditMode) "" else prev.storageStatus
+                        val nextArchived = when {
+                            normalizedStatus != null -> normalizedStatus == BeanMetadataStore.STATUS_DONE ||
+                                normalizedStatus == BeanMetadataStore.STATUS_FROZEN
+                            isEditMode -> false
+                            else -> prev.archived
+                        }
                         prev.copy(
                             lotCode = lotCodeVal,
                             priceCents = priceCentsVal,
-                            currency = if (priceCentsVal != null) "CNY" else "",
+                            currency = if (priceCentsVal != null) draftCurrency.ifBlank { BeanMetadataStore.DEFAULT_CURRENCY } else "",
+                            storageStatus = nextStatus,
+                            archived = nextArchived,
                             remark = remarkVal,
                         )
                     }
@@ -807,6 +930,36 @@ class BeanEntryActivity : ThemedActivity() {
                     error.setText(R.string.bean_v3_profile_save_failed); return@setOnClickListener
                 }
                 save.isEnabled = false
+                if (aiDraftToken != null) {
+                    val draft = AiActionEditorDrafts.getBean(aiDraftToken)
+                    if (draft == null || !draft.available()) {
+                        error.setText(R.string.ai_action_draft_expired)
+                        showExpiredDraftDialog(finishOnDismiss = false)
+                        return@setOnClickListener
+                    }
+                    var committed = false
+                    val res = runCatching {
+                        committed = draft.commit {
+                            check(persistV3Metadata(editingBatch.batch.bean.id, editingBatch.batch.id, editedName)) {
+                                "Bean profile save failed"
+                            }
+                        }
+                    }
+                    if (res.isSuccess && !committed) {
+                        error.setText(R.string.ai_action_draft_expired)
+                        showExpiredDraftDialog(finishOnDismiss = false)
+                        return@setOnClickListener
+                    }
+                    if (res.isFailure) {
+                        error.setText(R.string.bean_v3_profile_save_failed)
+                        save.isEnabled = true
+                        return@setOnClickListener
+                    }
+                    saved = true
+                    AiActionEditorDrafts.removeBean(aiDraftToken)
+                    finish()
+                    return@setOnClickListener
+                }
                 if (!persistV3Metadata(editingBatch.batch.bean.id, editingBatch.batch.id, editedName)) {
                     error.setText(R.string.bean_v3_profile_save_failed)
                     save.isEnabled = true
@@ -833,7 +986,8 @@ class BeanEntryActivity : ThemedActivity() {
                 countryVal.isNotEmpty() || regionVal.isNotEmpty() || farmVal.isNotEmpty() ||
                 altitudeVal.isNotEmpty() || processVal.isNotEmpty() || varietyVal.isNotEmpty() ||
                 lotCodeVal.isNotEmpty() || restDaysVal != null || peakDaysVal != null ||
-                priceCentsVal != null || selectedRating != null || brewNotesVal.isNotEmpty() || remarkVal.isNotEmpty()
+                priceCentsVal != null || selectedStorageStatus.isNotEmpty() || selectedRating != null ||
+                brewNotesVal.isNotEmpty() || remarkVal.isNotEmpty()
             val previousFlavor = app.beanFlavorFor(bean.id).orEmpty()
             val flavorChanged = normalizedFlavor != previousFlavor
             if ((hasV3Input || flavorChanged) && app.beanMetadataResult.isFailure) {
@@ -928,6 +1082,8 @@ class BeanEntryActivity : ThemedActivity() {
         })
         outState.putString("selectedRoastLevel", selectedRoastLevel)
         outState.putString("selectedBrewStyle", selectedBrewStyle)
+        outState.putString("selectedStorageStatus", selectedStorageStatus)
+        outState.putString("draftCurrency", draftCurrency)
         outState.putInt("selectedRating", selectedRating ?: 0)
         outState.putBooleanArray("accordionExpanded", accordionExpanded)
         outState.putBoolean("saved", saved)
