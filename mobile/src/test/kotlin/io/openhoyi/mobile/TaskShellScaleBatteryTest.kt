@@ -1,6 +1,11 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.protocol.ByteFrame
+import io.openhoyi.protocol.ScaleEvidence
+import io.openhoyi.protocol.ScaleObservation
 import io.openhoyi.session.DeviceState
+import io.openhoyi.session.DiFluidScaleProtocolAdapter
+import io.openhoyi.session.DiFluidTiScaleProtocolAdapter
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,5 +100,43 @@ class TaskShellScaleBatteryTest {
         assertTrue(en.contains("""<string name="task_shell_scale_battery_low">Low</string>"""))
         assertTrue(en.contains("""<string name="task_shell_scale_connected_battery_desc">Connected, battery $pctPlaceholder</string>"""))
         assertTrue(en.contains("""<string name="task_shell_scale_low_battery_desc">Low battery, $pctPlaceholder</string>"""))
+    }
+
+    @Test fun diFluidProtocolsResolveNormalLowFallbackAndClassicIsolationInNavShell() {
+        for (adapter in listOf(DiFluidScaleProtocolAdapter, DiFluidTiScaleProtocolAdapter)) {
+            fun sample(battery: Int?) = ScaleObservation(
+                hundredthsGram = 7600,
+                receivedAtMs = 1000L,
+                capabilities = adapter.capabilities,
+                evidence = ScaleEvidence.DOCUMENTED_TRANSPORT,
+                batteryPercent = battery,
+                raw = ByteFrame(byteArrayOf()),
+            )
+            val normalPct = LiveTelemetry.scaleBattery(adapter.id, sample(64), DeviceState.READY, 1200L)
+            assertEquals(64, normalPct)
+            val normal = TaskShellScaleBattery.resolve(DeviceState.READY, normalPct, studio = true)
+            assertEquals(TaskShellScaleBattery.Indicator.BATTERY_NORMAL, normal.indicator)
+            assertEquals(64, normal.batteryPercent)
+            assertFalse(normal.lowBattery)
+
+            for (lowValue in listOf(0, 15, 20)) {
+                val lowPct = LiveTelemetry.scaleBattery(adapter.id, sample(lowValue), DeviceState.READY, 1200L)
+                assertEquals(lowValue, lowPct)
+                val low = TaskShellScaleBattery.resolve(DeviceState.READY, lowPct, studio = true)
+                assertEquals(TaskShellScaleBattery.Indicator.BATTERY_LOW, low.indicator)
+                assertEquals(lowValue, low.batteryPercent)
+                assertTrue(low.lowBattery)
+            }
+
+            val missingPct = LiveTelemetry.scaleBattery(adapter.id, sample(null), DeviceState.READY, 1200L)
+            assertNull(missingPct)
+            val fallback = TaskShellScaleBattery.resolve(DeviceState.READY, missingPct, studio = true)
+            assertEquals(TaskShellScaleBattery.Indicator.DOT_CONNECTED, fallback.indicator)
+            assertFalse(fallback.showsBattery)
+
+            val classic = TaskShellScaleBattery.resolve(DeviceState.READY, normalPct, studio = false)
+            assertEquals(TaskShellScaleBattery.Indicator.DOT_CONNECTED, classic.indicator)
+            assertFalse(classic.showsBattery)
+        }
     }
 }

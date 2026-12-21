@@ -128,15 +128,17 @@ object AcaiaPearlScaleProtocolAdapter:AcaiaScaleProtocolAdapter(AcaiaVariant.AP,
  * Exact 12-byte payloads require a connection-local protocol gram-unit response.
  * No heuristic offsets or implicit unit from successful writes. */
 abstract class DiFluidProtocolAdapter(service:String,final override val id:String):LegacyDocumentedScaleAdapter() {
-    override val capabilities=ScaleCapabilities(tare=true,automaticTare=true,protocolSupportedWeightControl=true)
+    override val capabilities=ScaleCapabilities(tare=true,battery=true,automaticTare=true,protocolSupportedWeightControl=true)
     override val writeEndpoint=Endpoint(service,"0000aa02-0000-1000-8000-00805f9b34fb")
     override val notifyEndpoint=Endpoint(service,"0000aa01-0000-1000-8000-00805f9b34fb")
     override val initializationCommands get()=listOf(TimedCommand(500,DiFluidCodec.subscribe().frame),
-        TimedCommand(1000,DiFluidCodec.setGrams().frame),TimedCommand(1200,DiFluidCodec.readUnit().frame))
+        TimedCommand(1000,DiFluidCodec.setGrams().frame),TimedCommand(1200,DiFluidCodec.readUnit().frame),
+        TimedCommand(1400,DiFluidCodec.readDeviceStatus().frame))
     override val tareCommand get()=DiFluidCodec.tare()
     override fun newDecoder(onEvent:(ScaleProtocolEvent)->Unit):(ByteArray,Long)->DecodeResult<ScaleObservation> {
         val stream=DiFluidStreamDecoder {onEvent(ScaleProtocolEvent.FrameBoundaryResynchronized)}
         var gramsConfirmed=false
+        var battery:Int?=null
         return {bytes,at->
             var observation:DecodeResult<ScaleObservation> = DecodeResult.Unknown(ByteFrame(bytes))
             fun invalidate(raw:ByteFrame) {
@@ -145,7 +147,7 @@ abstract class DiFluidProtocolAdapter(service:String,final override val id:Strin
             }
             fun weight(value:Int,raw:ByteFrame) {
                 observation=DecodeResult.Valid(ScaleObservation(value,at,
-                    capabilities,ScaleEvidence.DOCUMENTED_TRANSPORT,raw=raw))
+                    capabilities,ScaleEvidence.DOCUMENTED_TRANSPORT,batteryPercent=battery,raw=raw))
             }
             for(result in stream.feed(bytes))when(result) {
                 is DecodeResult.Valid->when(val message=result.value) {
@@ -156,8 +158,21 @@ abstract class DiFluidProtocolAdapter(service:String,final override val id:Strin
                         gramsConfirmed=message.unit==0
                         if(!gramsConfirmed)invalidate(message.raw)
                     }
+                    is DiFluidDeviceStatus->battery=message.batteryPercent.takeIf { it in 0..100 }
                 }
-                is DecodeResult.Invalid->{gramsConfirmed=false;observation=result;onEvent(ScaleProtocolEvent.ReadingInvalidated)}
+                is DecodeResult.Invalid->{
+                    gramsConfirmed=false
+                    val raw=result.raw.toByteArray()
+                    val boundaryError=result.reason=="Legacy live scale length exceeds frame bounds" ||
+                        result.reason=="Ambiguous scale notification boundary"
+                    if(boundaryError || (raw.size>=4 && (raw[0].toInt() and 255)==0xDF &&
+                        (raw[1].toInt() and 255)==0xDF && (raw[2].toInt() and 255)==3 &&
+                        (raw[3].toInt() and 255)==5)) {
+                        battery=null
+                    }
+                    observation=result
+                    onEvent(ScaleProtocolEvent.ReadingInvalidated)
+                }
                 is DecodeResult.Unknown->Unit
             }
             observation
