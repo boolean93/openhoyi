@@ -1365,7 +1365,7 @@ h3 {
   text-align: center;
 }
 
-.bean-entry-shell {
+.bean-shot-shell {
   padding: 9px;
   border: 1px solid var(--border-hairline);
   border-radius: 20px;
@@ -1373,7 +1373,7 @@ h3 {
   box-shadow: 0 14px 36px -22px rgba(14, 17, 22, 0.14);
 }
 
-.bean-entry-shell .shot-link {
+.bean-shot-shell .shot-link {
   border-radius: 12px;
 }
 
@@ -3416,7 +3416,7 @@ body:has(.viewer[open]) {
   .liquid-glass,
   .card,
   .bean-pillar,
-  .bean-entry-shell,
+  .bean-shot-shell,
   .sync-stage,
   .sync-node,
   .sync-bridge,

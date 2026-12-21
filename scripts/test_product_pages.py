@@ -153,7 +153,9 @@ class ProductPagesTest(unittest.TestCase):
     def test_bean_archive_and_beanshelf_sync_sections(self):
         beans = self.section("beans")
         for text in (
-            "方案 B 分区档案卡",
+            "全新分区档案卡",
+            "批次详情档案卡",
+            "顶部主卡",
             "5×7 点阵 LED",
             "烘焙日 → 养豆 → 赏味期",
             "覆写烘焙日",
@@ -170,11 +172,14 @@ class ProductPagesTest(unittest.TestCase):
             "./assets/screens/bean-entry.png?v=20261221",
         ):
             self.assertIn(text, beans)
+        self.assertEqual(beans.count('class="bean-shot-shell"'), 2)
+        self.assertNotIn('class="editor-shell"', beans)
 
         sync = self.section("beanshelf-sync")
         for text in (
             "OpenHOYI × 豆仓 App",
             "局域网握手双向同步",
+            "192.168.1.28:19731",
             "局域网 Server",
             "Client",
             "mDNS 自动发现",
@@ -200,8 +205,15 @@ class ProductPagesTest(unittest.TestCase):
 
         faq = self.section("faq")
         self.assertIn("和豆仓 App 双向同步需要注册账号或联网吗", faq)
-        for dirty in ("MockDemo", "QA-", "196%"):
+        for dirty in ("MockDemo", "QA-", "196%", "方案 B", "方案B"):
             self.assertNotIn(dirty, self.html)
+        for asset_path in sorted(SITE.rglob("*")):
+            if asset_path.is_file() and asset_path.suffix in (".html", ".css", ".js"):
+                text = asset_path.read_text(encoding="utf-8")
+                self.assertNotIn("192.168.31.", text, str(asset_path))
+                self.assertNotIn("19732", text, str(asset_path))
+                self.assertNotIn("方案 B", text, str(asset_path))
+                self.assertNotIn("方案B", text, str(asset_path))
 
     def test_connection_copy_keeps_limits_visible(self):
         for text in ("密码按台记住", "前台重连", "晚开机自动寻回",
