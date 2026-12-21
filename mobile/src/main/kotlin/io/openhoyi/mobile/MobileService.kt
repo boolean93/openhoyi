@@ -1732,6 +1732,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val app = application as MobileApplication
         app.releaseUpdates.serviceCreated(this)
         app.appBackup.serviceCreated(this)
+        app.beanShelfSync.serviceCreated(this)
         app.activeExtractionUnsettledProvider = { ShotGate.active(shotState) || manualShotActive }
         app.activeSeriesShotIdProvider = { series.activeShotId }
         app.activeScanCoordinatorProvider = { hub?.scanner }
@@ -1751,6 +1752,21 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     override fun onBind(intent: Intent): IBinder = binder
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == SYNC_KEEPALIVE) {
+            if (!running || mock != null) {
+                promoteToSyncKeepaliveForeground()
+            }
+            return START_NOT_STICKY
+        }
+        if (intent?.action == SYNC_RELEASE) {
+            syncKeepaliveForeground = false
+            val app = application as MobileApplication
+            if ((!running || mock != null) && !app.beanShelfSync.state.enabled) {
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                if (!running) stopSelf()
+            }
+            return START_NOT_STICKY
+        }
         if (intent?.action == STOP) { shutdown(); return START_NOT_STICKY }
         if(BuildConfig.MANUAL_REAL_BLE_EXISTING_ID && (intent==null || intent.action in setOf(AUTO_SCALE,AUTO_KNOWN_DEVICES))) {
             if(!running)stopSelf(startId)
@@ -1771,7 +1787,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             snapshot = mock.sample(elapsedNow())
             handler.post(mockTick)
             event(ResourceMessage(R.string.service_event_mock_started), "mock.started")
-            (application as MobileApplication).serviceAvailability.started(ownerId)
+            val app = application as MobileApplication
+            app.serviceAvailability.started(ownerId)
+            if (app.beanShelfSync.state.enabled) {
+                promoteToSyncKeepaliveForeground()
+            }
             return START_NOT_STICKY
         }
         automaticScaleOnly = intent?.action == AUTO_SCALE || intent?.action == AUTO_KNOWN_DEVICES
@@ -5127,6 +5147,28 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         logs.record(kind, extra + mapOf("message" to message.initialText, "ownerId" to ownerId))
         Log.i(TAG, message.initialText)
     }
+    private var syncKeepaliveForeground = false
+
+    private fun promoteToSyncKeepaliveForeground() {
+        val app = application as MobileApplication
+        if (!app.beanShelfSync.state.enabled) return
+        val port = app.beanShelfSync.state.boundPort.takeIf { it > 0 }
+            ?: beanShelfSyncDefaultPort(packageName, BuildConfig.MOCK_MODE)
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java)
+            notificationDisplay.createSyncChannel(manager, SYNC_CHANNEL)
+            val note = notificationDisplay.syncKeepalive(port, SYNC_CHANNEL)
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(1, note)
+            }
+            syncKeepaliveForeground = true
+        }.onFailure { error ->
+            Log.w(TAG, "sync keepalive foreground failed: ${error.javaClass.simpleName}")
+        }
+    }
+
     private fun connectionNotification(warning: String?): Notification = notificationDisplay.connection(warning, CHANNEL)
     private fun createNotificationChannels(manager: NotificationManager) =
         notificationDisplay.createChannels(manager, CHANNEL, SAFETY_CHANNEL)
@@ -5456,9 +5498,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         snapshot = snapshot.copy(coffeeState = DeviceState.DISCONNECTED, scaleState = DeviceState.DISCONNECTED,
             coffee = null, coffeeAt = null, alarmBits = null, alarmAt = null, scanning = false,
             scaleObservation = null, scaleCapabilities = null, scaleNonGramUnit = null)
-        (application as MobileApplication).serviceAvailability.stopped(ownerId)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        val app = application as MobileApplication
+        app.serviceAvailability.stopped(ownerId)
+        if (app.beanShelfSync.state.enabled && app.beanShelfSync.state.running) {
+            promoteToSyncKeepaliveForeground()
+        } else {
+            syncKeepaliveForeground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
     internal fun isBusyForBackup(): Boolean =
         manualShotActive || ShotGate.active(shotState) || brewPreparation.active ||
@@ -5475,6 +5523,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         settleLeverWriteUnknown()
         (application as MobileApplication).releaseUpdates.serviceDestroyed(this)
         (application as MobileApplication).appBackup.serviceDestroyed(this)
+        (application as MobileApplication).beanShelfSync.serviceDestroyed(this)
         (application as MobileApplication).activeExtractionUnsettledProvider = { false }
         (application as MobileApplication).activeSeriesShotIdProvider = { null }
         (application as MobileApplication).activeScanCoordinatorProvider = { null }
@@ -5804,8 +5853,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         const val STOP = "io.openhoyi.mobile.STOP"
         const val AUTO_SCALE = "io.openhoyi.mobile.AUTO_SCALE"
         const val AUTO_KNOWN_DEVICES = "io.openhoyi.mobile.AUTO_KNOWN_DEVICES"
+        const val SYNC_KEEPALIVE = "io.openhoyi.mobile.SYNC_KEEPALIVE"
+        const val SYNC_RELEASE = "io.openhoyi.mobile.SYNC_RELEASE"
         const val TAG = "OpenHoyiMobile"
         private const val CHANNEL = "connections"
+        private const val SYNC_CHANNEL = "beanshelf_sync_keepalive"
         private const val SAFETY_CHANNEL = "shot_safety"
         private const val SAFETY_NOTIFICATION = 2
         fun hasRememberedCoffee(context:Context):Boolean =

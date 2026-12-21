@@ -175,7 +175,16 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             content.addView(style.text(getString(R.string.dose_batch), TaskProductVisualStyle.section),
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(16) })
         }
-        fun choice(id: String, name: String, flavor: String?, balance: Long, description: String, interactive: Boolean): LinearLayout {
+        fun choice(
+            id: String,
+            name: String,
+            flavor: String?,
+            identityMeta: String?,
+            phaseBadge: String?,
+            balance: Long,
+            description: String,
+            interactive: Boolean,
+        ): LinearLayout {
             val row = style.row().apply {
                 tag = (if (interactive) "dose-batch-" else "dose-batch-summary-") + id
                 contentDescription = description; minimumHeight = style.dp(72)
@@ -230,6 +239,43 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 }
             }
             identity.addView(titleLine, LinearLayout.LayoutParams(-1, -2))
+            if (!identityMeta.isNullOrBlank() || !phaseBadge.isNullOrBlank()) {
+                if (!identityMeta.isNullOrBlank() && !phaseBadge.isNullOrBlank()) {
+                    val metaRow = style.row("product/preparation/choice/$id/meta-row").apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    val prefixView = style.text(identityMeta, TaskProductVisualStyle.auxiliary,
+                        "product/preparation/choice/$id/meta", true).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }
+                    val phaseView = style.text(phaseBadge, TaskProductVisualStyle.auxiliary,
+                        "product/preparation/choice/$id/phase").apply {
+                        maxLines = 1
+                        setTextColor(style.accent)
+                        background = style.shape(style.selected, outline = true, radius = 999)
+                        setPadding(style.dp(6), style.dp(1), style.dp(6), style.dp(1))
+                    }
+                    metaRow.addView(prefixView, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(6) })
+                    metaRow.addView(phaseView, LinearLayout.LayoutParams(-2, -2))
+                    style.add(identity, metaRow, 2)
+                } else if (!phaseBadge.isNullOrBlank()) {
+                    val phaseView = style.text(phaseBadge, TaskProductVisualStyle.auxiliary,
+                        "product/preparation/choice/$id/phase").apply {
+                        maxLines = 1
+                        setTextColor(style.accent)
+                        background = style.shape(style.selected, outline = true, radius = 999)
+                        setPadding(style.dp(6), style.dp(1), style.dp(6), style.dp(1))
+                    }
+                    identity.addView(phaseView, LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(2) })
+                } else {
+                    style.add(identity, style.text(identityMeta.orEmpty(), TaskProductVisualStyle.auxiliary,
+                        "product/preparation/choice/$id/meta", true).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }, 2)
+                }
+            }
             if (!flavor.isNullOrBlank()) {
                 style.add(identity, style.text(flavor, TaskProductVisualStyle.auxiliary,
                     "product/preparation/choice/$id/flavor", true).apply {
@@ -260,7 +306,12 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             heading()
             inventory.batches().forEach { batch ->
                 val resolvedName = app.beanDisplayNameFor(batch.batch.bean.id, batch.batch.bean.name)
-                val row = choice(batch.batch.id, resolvedName, app.beanFlavorFor(batch.batch.bean.id), batch.balanceMg,
+                val meta = app.beanMetadataFor(batch.batch.bean.id)
+                val batchMeta = app.beanBatchMetadataFor(batch.batch.id)
+                val phase = app.beanPhaseFor(batch.batch)
+                val identityMeta = BeanArchivePresentation.compactIdentityMeta(this, meta, includeBrewStyle = true)
+                val phaseBadge = BeanArchivePresentation.rowPhaseBadge(this, batchMeta, phase)
+                val row = choice(batch.batch.id, resolvedName, app.beanFlavorFor(batch.batch.bean.id), identityMeta, phaseBadge, batch.balanceMg,
                     getString(R.string.dose_batch_choice, resolvedName, BeanQuantity.formatGrams(batch.balanceMg),
                         getString(R.string.beans_batch_id, beanBatchNumber(inventory, batch.batch.id))), false)
                 decorateChoice(row, batch.batch.id == selected.batchId)
@@ -541,7 +592,12 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         }
         batches.forEach { batch ->
             val resolvedName = app.beanDisplayNameFor(batch.batch.bean.id, batch.batch.bean.name)
-            choices[batch.batch.id] = choice(batch.batch.id, resolvedName, app.beanFlavorFor(batch.batch.bean.id), batch.balanceMg,
+            val meta = app.beanMetadataFor(batch.batch.bean.id)
+            val batchMeta = app.beanBatchMetadataFor(batch.batch.id)
+            val phase = app.beanPhaseFor(batch.batch)
+            val identityMeta = BeanArchivePresentation.compactIdentityMeta(this, meta, includeBrewStyle = true)
+            val phaseBadge = BeanArchivePresentation.rowPhaseBadge(this, batchMeta, phase)
+            choices[batch.batch.id] = choice(batch.batch.id, resolvedName, app.beanFlavorFor(batch.batch.bean.id), identityMeta, phaseBadge, batch.balanceMg,
                 getString(R.string.dose_batch_choice, resolvedName, BeanQuantity.formatGrams(batch.balanceMg),
                     getString(R.string.beans_batch_id, beanBatchNumber(inventory, batch.batch.id))), true).apply {
                 setOnClickListener {
@@ -660,7 +716,10 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             it.visibility = View.GONE
             style.add(support, it, 6)
         }
-        support.addView(preview, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        support.addView(preview, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = style.dp(10)
+            bottomMargin = style.dp(8)
+        })
         style.add(support, style.text(getString(R.string.dose_confirm_deducts_hint), TaskProductVisualStyle.auxiliary, "product/preparation/deduct-hint", true), 8)
         val select = action(getString(if (launchExtraction) R.string.dose_confirm_and_brew else R.string.dose_confirm_one_step), primary = true) {}
         primaryActionBtn = select

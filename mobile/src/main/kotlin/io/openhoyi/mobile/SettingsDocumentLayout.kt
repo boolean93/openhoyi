@@ -226,6 +226,7 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
             val deviceInset = style.dp(if (compactDevice) 0 else 10)
             scale.block.setPadding(deviceInset, 0, deviceInset, style.dp(if (compactDevice) 0 else 14))
             sections["printer"]?.block?.setPadding(deviceInset, 0, deviceInset, style.dp(if (compactDevice) 0 else 14))
+            sections["sync"]?.block?.setPadding(deviceInset, 0, deviceInset, style.dp(if (compactDevice) 0 else 14))
             scanning?.setPadding(deviceInset, 0, deviceInset, style.dp(12))
             presentDeviceWidth(compactDevice, scale.heading)
             renderGroupMaterials(rail)
@@ -379,7 +380,7 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
 
     /** Build each panel once; reorder before attachment so View identity survives category taps. */
     fun finishSections() {
-        val ordered = listOfNotNull(pairedDevices, scanning, sections["printer"]?.block) + SettingsCategory.entries
+        val ordered = listOfNotNull(pairedDevices, scanning, sections["printer"]?.block, sections["sync"]?.block) + SettingsCategory.entries
             .filter { it != SettingsCategory.DEVICE }
             .flatMap { it.sections }.map { sections.getValue(it).block }
         check(ordered.size == body.childCount)

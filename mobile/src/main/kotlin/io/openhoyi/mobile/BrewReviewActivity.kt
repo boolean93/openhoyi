@@ -23,6 +23,7 @@ class BrewReviewActivity : ThemedActivity() {
     private var aiPrefilled = false
     private val fields = linkedMapOf<String, EditText>()
     private var selectedBeanId: String? = null
+    private var selectedRating: Int? = null
     private var section = 0
     private var expectationExpanded = false
     private var form: TaskReviewSections? = null
@@ -552,14 +553,85 @@ class BrewReviewActivity : ThemedActivity() {
             override fun afterTextChanged(s: android.text.Editable?) = Unit
         })
         syncQuickTagStyles()
+        // 3-tier lightweight cup rating selector (1 = Unsatisfied, 3 = Okay, 5 = Satisfied)
+        selectedRating = if (savedInstanceState == null) {
+            seedNotes.rating?.takeIf { it in setOf(1, 3, 5) }
+        } else {
+            savedInstanceState.getInt("selectedRating", 0).takeIf { it in setOf(1, 3, 5) }
+        }
+        val ratingLabel = style.visual.text(
+            getString(R.string.review_rating_label),
+            TaskProductVisualStyle.auxiliary,
+            "product/review/rating-label",
+            secondary = true,
+        )
+        val ratingRow = style.visual.row("product/review/rating-row").apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val ratingTiers = listOf(
+            1 to R.string.review_rating_bad,
+            3 to R.string.review_rating_ok,
+            5 to R.string.review_rating_good,
+        )
+        val ratingButtons = linkedMapOf<Int, Pair<android.widget.Button, ReviewMoodIconDrawable>>()
+        fun syncRatingButtons() {
+            ratingButtons.forEach { (tier, pair) ->
+                val (btn, icon) = pair
+                val active = selectedRating == tier
+                val fg = if (active) style.visual.onPrimary else style.visual.ink
+                btn.isSelected = active
+                btn.setTextColor(fg)
+                icon.setTintColor(fg)
+                btn.background = style.visual.shape(
+                    if (active) style.visual.primary else style.visual.page,
+                    outline = !active,
+                    radius = 999,
+                )
+            }
+        }
+        ratingTiers.forEachIndexed { idx, (tier, labelRes) ->
+            val moodIcon = ReviewMoodIconDrawable(this, tier, style.visual.ink, sizeDp = 18)
+            val btn = android.widget.Button(this).apply {
+                tag = "product/review/rating/$tier"
+                text = getString(labelRes)
+                isAllCaps = false
+                stateListAnimator = null
+                elevation = 0f
+                includeFontPadding = false
+                gravity = android.view.Gravity.CENTER
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = TaskTypography.face(this@BrewReviewActivity, 500)
+                minimumHeight = style.dp(48)
+                minHeight = style.dp(48)
+                minimumWidth = 0
+                minWidth = 0
+                compoundDrawablePadding = style.dp(6)
+                setCompoundDrawablesRelativeWithIntrinsicBounds(moodIcon, null, null, null)
+                setPadding(style.dp(10), style.dp(6), style.dp(10), style.dp(6))
+                keepOwnBackdropTreatment()
+                setOnClickListener {
+                    selectedRating = if (selectedRating == tier) null else tier
+                    syncRatingButtons()
+                }
+            }
+            ratingButtons[tier] = btn to moodIcon
+            ratingRow.addView(
+                btn,
+                LinearLayout.LayoutParams(0, -2, 1f).apply { if (idx > 0) marginStart = style.dp(8) },
+            )
+        }
+        syncRatingButtons()
+
         val quickTagLabel = style.visual.text(getString(R.string.review_quick_tags_label),
             TaskProductVisualStyle.auxiliary, secondary = true).apply {
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
         }
-        // Insert quick tag chips right after the taste label and before the taste EditText.
+        // Insert rating selector and quick tag chips right after the taste label and before the taste EditText.
         val tasteIndex = tastePanel.indexOfChild(taste).coerceAtLeast(0)
-        tastePanel.addView(quickTagLabel, tasteIndex, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(4) })
-        tastePanel.addView(quickTagRow, tasteIndex + 1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(8) })
+        tastePanel.addView(ratingLabel, tasteIndex, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(4) })
+        tastePanel.addView(ratingRow, tasteIndex + 1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(10) })
+        tastePanel.addView(quickTagLabel, tasteIndex + 2, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(4) })
+        tastePanel.addView(quickTagRow, tasteIndex + 3, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(8) })
         val next = field("next", R.string.journal_next, seedNotes.nextAdjustment, hintRes = R.string.journal_next_hint)
         val expectation = field("expectation", R.string.journal_expectation, seedNotes.curveExpectation, hintRes = R.string.journal_expectation_hint)
         val expectationPanel = sections.panels[2]
@@ -653,7 +725,8 @@ class BrewReviewActivity : ThemedActivity() {
             val bean = beans.find { it.id == selectedBeanId }
             val resolvedBeanName = bean?.let { app.beanDisplayNameFor(it.id, it.name) }
             val notes = BrewJournal.Notes(bean?.id, resolvedBeanName, doseMg, grind.text.toString().trim(),
-                expectation.text.toString().trim(), taste.text.toString().trim(), next.text.toString().trim())
+                expectation.text.toString().trim(), taste.text.toString().trim(), next.text.toString().trim(),
+                rating = selectedRating, notesUpdatedAtMs = entry.notes.notesUpdatedAtMs)
             save.isEnabled = false
             saveAndPrint.isEnabled = false
             val savedOk = if (aiDraftToken != null) {
@@ -671,7 +744,7 @@ class BrewReviewActivity : ThemedActivity() {
                 }
                 result.isSuccess
             } else {
-                runCatching { available.edit(entry.observation.id, notes) }.isSuccess
+                runCatching { available.editUserNotes(entry.observation.id, notes) }.isSuccess
             }
             if (savedOk) {
                 if (bean != null) {
@@ -715,6 +788,7 @@ class BrewReviewActivity : ThemedActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean("aiPrefilled", aiPrefilled)
         outState.putString("selectedBeanId", selectedBeanId)
+        outState.putInt("selectedRating", selectedRating ?: 0)
         outState.putInt("section", section)
         outState.putBoolean("expectationExpanded", expectationExpanded)
         form?.save(outState, fields)

@@ -45,6 +45,7 @@ class AppSettingsFragment : Fragment() {
     private var machineState: Bundle? = null
     private var deviceControls: SettingsDeviceControls? = null
     private var unobserveLabelPrinter: (() -> Unit)? = null
+    private var beanShelfSyncCard: BeanShelfSyncSettingsHandle? = null
     private var diagnosticState: TextView? = null
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result.isNotEmpty() && result.values.all { it }) {
@@ -159,6 +160,7 @@ class AppSettingsFragment : Fragment() {
             "schedule" to root.section("schedule", getString(R.string.settings_section_schedule)),
             "scale" to root.section("scale", getString(R.string.scale_title)),
             "printer" to root.section("printer", getString(R.string.label_printer_settings_section)),
+            "sync" to root.section("sync", getString(R.string.beanshelf_sync_section)),
             "shortcuts" to root.section("shortcuts", getString(R.string.shortcut_start_settings_title)),
             "recipe-dock" to root.section("recipe-dock", getString(R.string.settings_category_extraction_dock)),
             "chart" to root.section("chart", getString(R.string.fixed_chart_section)),
@@ -186,6 +188,8 @@ class AppSettingsFragment : Fragment() {
         unobserveLabelPrinter = LabelPrinterSettingsCard.attach(activity, sections.getValue("printer"), style) {
             permissions.launch(it)
         }
+        beanShelfSyncCard?.close()
+        beanShelfSyncCard = beanShelfSyncCardBinder.attach(activity, sections.getValue("sync"), visual)
         visual.divider(scale)
         scale.getChildAt(scale.childCount - 1).tag = "settings/devices/scale-separator"
         machineState = state?.getBundle("machineControls") ?: machineState
@@ -501,6 +505,7 @@ class AppSettingsFragment : Fragment() {
         shortcutToggle = null; shortcutError = null; shortcutRetry = null
         document=null; deviceControls?.close(); deviceControls=null
         unobserveLabelPrinter?.invoke(); unobserveLabelPrinter = null
+        beanShelfSyncCard?.close(); beanShelfSyncCard = null
         machineControls = null
         feedbackCard = null; languageCard = null; fontSizeCard = null; appearanceCard = null; navigationVisibilityCard = null; exportStatus = null; shareExportAction = null; shareExportBusy = false
         updateCard?.close(); updateCard = null

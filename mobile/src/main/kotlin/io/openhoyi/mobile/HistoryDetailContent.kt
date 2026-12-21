@@ -126,6 +126,9 @@ internal fun ThemedActivity.renderHistoryDetail(body: LinearLayout, shotId: Stri
             val rows = buildList {
                 add(R.string.journal_bean to notes.beanName)
                 if (!beanFlavor.isNullOrBlank()) add(R.string.beans_flavor to beanFlavor)
+                BeanArchivePresentation.reviewRatingLabel(this@renderHistoryDetail, notes.rating)?.let {
+                    add(R.string.review_rating_label to it)
+                }
                 add(R.string.journal_dose to notes.doseMg?.let { getString(R.string.journal_grams, BeanQuantity.formatGrams(it)) })
                 add(R.string.journal_grind to notes.grind)
                 add(R.string.journal_expectation to notes.curveExpectation)
@@ -407,6 +410,7 @@ private fun ThemedActivity.historyReviewFields(notes: BrewJournal.Notes): Map<In
     val beanFlavor = app.beanFlavorFor(notes.beanId)
     val resolvedBean = notes.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(notes.beanId, it) }
     listOf(
+        R.string.review_rating_label to BeanArchivePresentation.reviewRatingLabel(this@historyReviewFields, notes.rating),
         R.string.journal_bean to resolvedBean,
         R.string.beans_flavor to beanFlavor,
         R.string.journal_dose to notes.doseMg?.let { getString(R.string.journal_grams, BeanQuantity.formatGrams(it)) },
@@ -711,7 +715,7 @@ private class EmbeddedHistoryReview(activity: ThemedActivity, style: TaskProduct
     }
 
     fun bind(fields: Map<Int, String>) {
-        val items = listOf(R.string.journal_taste, R.string.journal_next, R.string.journal_bean,
+        val items = listOf(R.string.review_rating_label, R.string.journal_taste, R.string.journal_next, R.string.journal_bean,
             R.string.beans_flavor, R.string.journal_dose, R.string.journal_grind, R.string.journal_expectation).mapNotNull { label ->
             fields[label]?.let { (if (label == R.string.journal_dose) R.string.history_preview_dose else label) to it }
         }.take(summaries.size)

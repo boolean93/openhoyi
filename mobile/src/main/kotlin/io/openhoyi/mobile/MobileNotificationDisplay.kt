@@ -28,6 +28,35 @@ internal class MobileNotificationDisplay(private val context: Context) {
         manager.createNotificationChannel(NotificationChannel(connection, context.getString(R.string.home_device_connection), NotificationManager.IMPORTANCE_LOW))
         manager.createNotificationChannel(NotificationChannel(safety, context.getString(R.string.notification_safety_channel), NotificationManager.IMPORTANCE_HIGH))
     }
+    fun createSyncChannel(manager: NotificationManager, syncChannel: String) {
+        val ch = NotificationChannel(
+            syncChannel,
+            context.getString(R.string.beanshelf_sync_notification_channel),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(ch)
+    }
+    fun syncKeepalive(port: Int, syncChannel: String): Notification {
+        val open = PendingIntent.getActivity(
+            context,
+            3,
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return Notification.Builder(context, syncChannel)
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(context.getString(R.string.beanshelf_sync_notification_running, port))
+            .setContentIntent(open)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .build()
+    }
     fun safety(warning: String, destination: Class<out Activity>, channel: String, displayOnly: Boolean,
         openExtraction: Boolean = false): Notification {
         val route = Intent(context, destination).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)

@@ -714,26 +714,40 @@ internal class ShareChipFlowLayout(context: Context, private val hGap: Int, priv
     override fun generateDefaultLayoutParams() = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val available = MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(1)
-        val childMax = MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST)
+        val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+        val specWidth = MeasureSpec.getSize(widthMeasureSpec)
+        val unbounded = widthMode == MeasureSpec.UNSPECIFIED
+        val maxWidth = if (unbounded) Int.MAX_VALUE else specWidth.coerceAtLeast(1)
+        val childMax = if (unbounded) {
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        } else {
+            MeasureSpec.makeMeasureSpec(maxWidth, MeasureSpec.AT_MOST)
+        }
         val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         var x = 0
         var y = 0
         var rowH = 0
+        var widestRow = 0
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             if (child.visibility == GONE) continue
             child.measure(childMax, free)
-            if (x > 0 && x + child.measuredWidth > available) {
+            val cw = child.measuredWidth
+            if (x > 0 && x + cw > maxWidth) {
+                widestRow = max(widestRow, (x - hGap).coerceAtLeast(0))
                 y += rowH + vGap
                 x = 0
                 rowH = 0
             }
-            x += child.measuredWidth + hGap
+            x += cw + hGap
             rowH = max(rowH, child.measuredHeight)
         }
+        if (x > 0) {
+            widestRow = max(widestRow, (x - hGap).coerceAtLeast(0))
+        }
         val totalH = y + rowH
-        setMeasuredDimension(resolveSize(available, widthMeasureSpec), resolveSize(totalH, heightMeasureSpec))
+        val desiredW = if (widthMode == MeasureSpec.EXACTLY) specWidth else widestRow
+        setMeasuredDimension(resolveSize(desiredW, widthMeasureSpec), resolveSize(totalH, heightMeasureSpec))
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
