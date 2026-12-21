@@ -31,10 +31,8 @@ public final class SyncDtos {
     }
 
     static Integer ni(JSONObject o, String k) {
-        Object v = raw(o, k);
-        if (v == null) return null;
-        if (v instanceof Number) return ((Number) v).intValue();
-        try { return Integer.parseInt(String.valueOf(v)); } catch (Exception e) { return null; }
+        Long v = nl(o, k);
+        return v == null ? null : v.intValue();
     }
 
     static Long nl(JSONObject o, String k) {
@@ -558,6 +556,9 @@ public final class SyncDtos {
             .put("curveExpectation", r.curveExpectation).put("nextAdjustment", r.nextAdjustment);
         pne(o, "recipeShareUrl", r.recipeShareUrl);
         po(o, "deductEventId", r.deductEventId);
+        po(o, "deductedDoseMg", r.deductedDoseMg);
+        if (r.stockAlreadySettled) o.put("stockAlreadySettled", true);
+        if (r.historicalBackfill) o.put("historicalBackfill", true);
         po(o, "yieldHundredthsGram", r.yieldHundredthsGram);
         po(o, "totalWaterTenthsMl", r.totalWaterTenthsMl);
         po(o, "targetTempC", r.targetTempC);
@@ -587,6 +588,9 @@ public final class SyncDtos {
         r.curveName = s(o, "curveName");
         r.recipeShareUrl = s(o, "recipeShareUrl");
         r.doseMg = o.optLong("doseMg", 0L);
+        r.deductedDoseMg = nl(o, "deductedDoseMg");
+        r.stockAlreadySettled = o.optBoolean("stockAlreadySettled", false);
+        r.historicalBackfill = o.optBoolean("historicalBackfill", false);
         r.yieldHundredthsGram = ni(o, "yieldHundredthsGram");
         r.totalWaterTenthsMl = ni(o, "totalWaterTenthsMl");
         r.durationSeconds = o.optInt("durationSeconds", 0);
@@ -675,7 +679,9 @@ public final class SyncDtos {
             .put("peerId", r.peerId)
             .put("ackedServerEventSeq", r.ackedServerEventSeq)
             .put("ackedServerBrewSeq", r.ackedServerBrewSeq)
-            .put("clientSyncMs", r.clientSyncMs);
+            .put("clientSyncMs", r.clientSyncMs)
+            .put("ackedShotIds", ja(r.ackedShotIds))
+            .put("ackedRevertShotIds", ja(r.ackedRevertShotIds));
         pne(o, "sessionId", r.sessionId);
         return o;
     }
@@ -687,6 +693,8 @@ public final class SyncDtos {
         r.ackedServerEventSeq = o.optLong("ackedServerEventSeq", 0L);
         r.ackedServerBrewSeq = o.optLong("ackedServerBrewSeq", 0L);
         r.clientSyncMs = o.optLong("clientSyncMs", 0L);
+        r.ackedShotIds = sl(o, "ackedShotIds");
+        r.ackedRevertShotIds = sl(o, "ackedRevertShotIds");
         return r;
     }
 
@@ -830,8 +838,9 @@ public final class SyncDtos {
         public String curveId = "", curveName = "", recipeShareUrl = "", durationSource = SyncProtocol.DURATION_SOURCE_MACHINE;
         public String grind = "", taste = "", curveExpectation = "", nextAdjustment = "";
         public long startedAtMs, endedAtMs, doseMg;
+        public Long deductedDoseMg;
         public int durationSeconds;
-        public boolean reverted, tempCompensated;
+        public boolean reverted, tempCompensated, stockAlreadySettled, historicalBackfill;
         public Integer yieldHundredthsGram, totalWaterTenthsMl, targetTempC;
         public Integer measuredTempAvgHundredthsC, measuredTempEndHundredthsC;
         public Integer peakPressureTenthsBar, avgPressureTenthsBar, avgMachineFlowTenthsMlPerSec, avgCupFlowHundredthsGps, rating;
@@ -861,6 +870,8 @@ public final class SyncDtos {
     public static final class SessionCommitRequest {
         public String peerId = "", sessionId = "";
         public long ackedServerEventSeq, ackedServerBrewSeq, clientSyncMs;
+        public List<String> ackedShotIds = new ArrayList<String>();
+        public List<String> ackedRevertShotIds = new ArrayList<String>();
     }
 
     public static final class SessionCommitResponse {

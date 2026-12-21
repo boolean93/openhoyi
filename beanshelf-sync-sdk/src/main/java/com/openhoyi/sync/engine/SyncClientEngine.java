@@ -65,7 +65,8 @@ public final class SyncClientEngine {
         void applyBeansFromServer(
             String serverId,
             List<SyncDtos.BeanSnapshotDto> mergedBeans,
-            List<SyncDtos.BeanSnapshotDto> newFromServer
+            List<SyncDtos.BeanSnapshotDto> newFromServer,
+            SyncReport report
         );
 
         List<SyncDtos.LedgerEventDto> collectOutgoingLedgerEvents(String serverId);
@@ -81,7 +82,10 @@ public final class SyncClientEngine {
             String serverId,
             List<SyncDtos.BrewRecordDto> brews,
             List<SyncDtos.RevertedShotDto> revertedShots,
-            List<SyncDtos.BrewNoteUpdateDto> serverNoteUpdates
+            List<SyncDtos.BrewNoteUpdateDto> serverNoteUpdates,
+            List<String> ackedShotIdsOut,
+            List<String> ackedRevertShotIdsOut,
+            SyncReport report
         );
 
         void commitSyncCursors(String serverId, long eventSeq, long brewSeq, long syncedAtMs);
@@ -198,9 +202,7 @@ public final class SyncClientEngine {
             if (outBeans != null) beansReq.beans = outBeans;
             SyncDtos.SyncBeansResponse beansResp = SyncDtos.syncBeansRespFromJson(
                 signedPost(host, port, SyncProtocol.PATH_SYNC_BEANS, clientId, authToken, SyncDtos.toJson(beansReq)));
-            delegate.applyBeansFromServer(serverId, beansResp.mergedBeans, beansResp.newFromServer);
-            report.mergedBeansApplied = beansResp.mergedBeans.size();
-            report.newBeansFromServer = beansResp.newFromServer.size();
+            delegate.applyBeansFromServer(serverId, beansResp.mergedBeans, beansResp.newFromServer, report);
 
             // Step 4: sync/ledger
             SyncDtos.SyncLedgerRequest ledgerReq = new SyncDtos.SyncLedgerRequest();
@@ -225,10 +227,11 @@ public final class SyncClientEngine {
             if (noteUpdates != null) brewsReq.clientNoteUpdates = noteUpdates;
             SyncDtos.SyncBrewsResponse brewsResp = SyncDtos.syncBrewsRespFromJson(
                 signedPost(host, port, SyncProtocol.PATH_SYNC_BREWS, clientId, authToken, SyncDtos.toJson(brewsReq)));
-            delegate.applyBrewsFromServer(serverId, brewsResp.brews, brewsResp.revertedShots, brewsResp.noteUpdatesFromServer);
-            report.newBrewsApplied = brewsResp.brews.size();
-            report.revertedShotsApplied = brewsResp.revertedShots.size();
-            report.serverNoteUpdatesApplied = brewsResp.noteUpdatesFromServer.size();
+            List<String> ackedShots = new ArrayList<String>();
+            List<String> ackedReverts = new ArrayList<String>();
+            delegate.applyBrewsFromServer(
+                serverId, brewsResp.brews, brewsResp.revertedShots, brewsResp.noteUpdatesFromServer,
+                ackedShots, ackedReverts, report);
 
             // Step 6: session/commit
             SyncDtos.SessionCommitRequest commitReq = new SyncDtos.SessionCommitRequest();
@@ -236,6 +239,8 @@ public final class SyncClientEngine {
             commitReq.ackedServerEventSeq = ledgerResp.serverEventSeq;
             commitReq.ackedServerBrewSeq = brewsResp.brewSeq;
             commitReq.clientSyncMs = clock.nowMs();
+            commitReq.ackedShotIds = ackedShots;
+            commitReq.ackedRevertShotIds = ackedReverts;
             SyncDtos.SessionCommitResponse commitResp = SyncDtos.commitRespFromJson(
                 signedPost(host, port, SyncProtocol.PATH_SESSION_COMMIT, clientId, authToken, SyncDtos.toJson(commitReq)));
             report.committedEventSeq = commitResp.committedEventSeq;
