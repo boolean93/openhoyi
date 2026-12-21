@@ -64,12 +64,13 @@ class TimemoreSessionTest {
         f.receive(unit()+weight())
         assertEquals(2,f.samples.size)
         assertEquals(StandaloneTare.State.UNKNOWN,tracker.state)
-        assertEquals(3,f.writes().size)
+        assertEquals(4,f.writes().size)
     }
     @Test fun allDocumentedModelsRequireReadbackAndExactGattProperties() {
         for(adapter in listOf(TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter)) {
             val f=Fixture(adapter);f.start()
-            assertEquals(listOf(TimemoreCodec.setGrams().frame,TimemoreCodec.readUnit().frame),f.writes().map {ByteFrame(it.bytes)})
+            assertEquals(listOf(TimemoreCodec.setGrams().frame,TimemoreCodec.readUnit().frame,TimemoreCodec.readBattery().frame),
+                f.writes().map {ByteFrame(it.bytes)})
             assertTrue(f.writes().all {!it.withResponse})
             f.receive(weight(123));assertTrue(f.samples.isEmpty())
             assertEquals(listOf("scale decode: Unknown"),f.diagnostics)
@@ -161,7 +162,7 @@ class TimemoreSessionTest {
         assertEquals(StandaloneTare.State.WRITING,tracker.state)
         f.complete();assertEquals(StandaloneTare.State.WAITING_ZERO,tracker.state)
         f.receive(weight());assertEquals(StandaloneTare.State.CONFIRMED,tracker.state)
-        assertEquals(3,f.writes().size) // Two init commands plus one explicit tare only.
+        assertEquals(4,f.writes().size) // Three init commands (setGrams, readUnit, readBattery) plus one explicit tare only.
     }
     @Test fun negativeAckTimeoutAndDisconnectNeverConfirmTare() {
         val f=Fixture();f.ready();val results=mutableListOf<OperationResult>()
@@ -171,7 +172,7 @@ class TimemoreSessionTest {
         f.now+=5000;f.session.tick();assertTrue(results.single() is OperationResult.Unknown)
         results.clear();f.session.tare({true}) {results+=it};f.session.disconnect()
         assertTrue(results.single() is OperationResult.Unknown)
-        assertEquals(5,f.writes().size)
+        assertEquals(6,f.writes().size)
     }
     @Test fun lateAckOrGattCallbackBeforeTickCannotClearUnknownTare() {
         for(gattCompleted in listOf(false,true)) {
@@ -190,6 +191,10 @@ class TimemoreSessionTest {
     @Test fun strictAllowlistAndLegacyReadOnlyRemainSeparate() {
         val adapter=TimemoreDotScaleProtocolAdapter
         fun permits(operation:GattOperation.Write,target:ScaleProtocolAdapter=adapter)=OutboundWritePolicy.permits(DeviceRole.BOOKOO,operation,target)
+        assertTrue(permits(GattOperation.Write(adapter.writeEndpoint!!,TimemoreCodec.readBattery().frame.toByteArray(),false)))
+        assertFalse(permits(GattOperation.Write(adapter.writeEndpoint!!,TimemoreCodec.readBattery().frame.toByteArray(),true)))
+        assertTrue(permits(GattOperation.Write(TimemoreBasicLinkScaleProtocolAdapter.writeEndpoint!!,
+            TimemoreCodec.readBattery().frame.toByteArray(),false),TimemoreBasicLinkScaleProtocolAdapter))
         assertTrue(permits(GattOperation.Write(adapter.writeEndpoint!!,TimemoreCodec.tare().frame.toByteArray(),false)))
         assertFalse(permits(GattOperation.Write(adapter.writeEndpoint!!,TimemoreCodec.tare().frame.toByteArray(),true)))
         assertFalse(permits(GattOperation.Write(KnownGatt.bookooWrite,TimemoreCodec.tare().frame.toByteArray(),false)))

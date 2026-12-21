@@ -93,26 +93,32 @@ object ScaleProtocolRegistry {
  * Beanconqueror b975d393 constants.ts + felicita-readme.md. No application-level writes. */
 object FelicitaReadOnlyScaleProtocolAdapter:ScaleProtocolAdapter by OfflineScaleProtocolAdapter(LegacyScaleFamily.FELICITA) {
     override val id="felicita-ascii-read-only"
+    override val capabilities=ScaleCapabilities(battery=true)
     override val readOnlyTransport=true
     override val notifyEndpoint=Endpoint("0000ffe0-0000-1000-8000-00805f9b34fb","0000ffe1-0000-1000-8000-00805f9b34fb")
     override fun decode(bytes:ByteArray,receivedAtMs:Long):DecodeResult<ScaleObservation> = newDecoder()(bytes,receivedAtMs)
     override fun newDecoder(onEvent:(ScaleProtocolEvent)->Unit):(ByteArray,Long)->DecodeResult<ScaleObservation> {
         val stream=FelicitaStreamDecoder()
+        val batteryStabilizer=FelicitaBatteryStabilizer()
         return {bytes,receivedAtMs->
             var observation:DecodeResult<ScaleObservation> = DecodeResult.Unknown(ByteFrame(bytes))
             for(decoded in stream.feed(bytes))when(decoded) {
-                is DecodeResult.Valid -> if(decoded.value.unit==FelicitaNotification.Unit.GRAM)
+                is DecodeResult.Valid -> if(decoded.value.unit==FelicitaNotification.Unit.GRAM) {
+                    val battery=batteryStabilizer.update(decoded.value.rawBatteryByte)
                     observation=DecodeResult.Valid(ScaleObservation(decoded.value.signedHundredths,receivedAtMs,
-                        capabilities,ScaleEvidence.LIVE_READ_ONLY,raw=decoded.value.raw))
-                    else {
-                        observation=DecodeResult.Unknown(decoded.value.raw)
-                        onEvent(ScaleProtocolEvent.ReadingInvalidated)
-                    }
+                        capabilities,ScaleEvidence.LIVE_READ_ONLY,batteryPercent=battery,raw=decoded.value.raw))
+                } else {
+                    batteryStabilizer.reset()
+                    observation=DecodeResult.Unknown(decoded.value.raw)
+                    onEvent(ScaleProtocolEvent.ReadingInvalidated)
+                }
                 is DecodeResult.Invalid -> {
+                    batteryStabilizer.reset()
                     observation=decoded
                     onEvent(ScaleProtocolEvent.ReadingInvalidated)
                 }
                 is DecodeResult.Unknown -> {
+                    batteryStabilizer.reset()
                     observation=decoded
                     onEvent(ScaleProtocolEvent.ReadingInvalidated)
                 }
