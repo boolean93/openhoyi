@@ -39,6 +39,8 @@ class MobileApplication : Application() {
     internal val manualShotPresentation = ManualShotPresentationGate()
     internal lateinit var autoConnect:DeviceAutoConnectOwner
         private set
+    internal val autoConnectOrNull: DeviceAutoConnectOwner?
+        get() = if (::autoConnect.isInitialized) autoConnect else null
     internal val feedbackPreferences by lazy {
         BrewFeedbackPreference(object : BrewFeedbackPreference.Storage {
             override fun read(): Boolean = getSharedPreferences("brew_feedback", MODE_PRIVATE).getBoolean("enabled", false)

@@ -297,6 +297,18 @@ internal class HistoryBrowserAdapter(
     }
 }
 
+internal object HistoryBrowserFilter {
+    /** Local history default list hides empty NOT_STARTED records while keeping underlying history intact. */
+    fun visibleLocalRows(entries: List<ShotHistory.Entry>): List<ShotHistory.Entry> =
+        entries.filterNot { it.status == ShotHistory.Status.NOT_STARTED }
+
+    /** Journal list hides unannotated NOT_STARTED records while keeping any annotated or real shot rows. */
+    fun visibleJournalRows(entries: List<BrewJournal.Entry>): List<BrewJournal.Entry> =
+        entries.filterNot {
+            it.observation.status == ShotHistory.Status.NOT_STARTED.name && it.notes == BrewJournal.Notes()
+        }
+}
+
 internal fun historyRowTasteSummary(notes: BrewJournal.Notes?): String? =
     notes?.taste?.trim()?.takeIf { it.isNotEmpty() }
 

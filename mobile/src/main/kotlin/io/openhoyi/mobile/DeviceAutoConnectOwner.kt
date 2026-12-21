@@ -13,14 +13,11 @@ import io.openhoyi.session.*
 /** Process owner exists even when Bluetooth was off before any service was created. */
 internal class DeviceAutoConnectOwner(private val app:MobileApplication) {
     private val prefs=app.getSharedPreferences("devices",Context.MODE_PRIVATE)
+    private val sessionPrefs=app.getSharedPreferences(DeviceAutoConnectSessionStore.PREFERENCES,Context.MODE_PRIVATE)
     private val handler=Handler(Looper.getMainLooper())
     private fun stamp()=DeviceUseSession.Stamp(SystemClock.elapsedRealtime(),System.currentTimeMillis(),
         Settings.Global.getInt(app.contentResolver,Settings.Global.BOOT_COUNT,-1))
-    private val session=DeviceUseSession(if(prefs.contains("useSessionId"))DeviceUseSession.Saved(
-        prefs.getLong("useSessionId",0),DeviceUseSession.Stamp(prefs.getLong("useElapsed",0),prefs.getLong("useWall",0),prefs.getInt("useBoot",-2)),
-        prefs.getBoolean("coffeeAutoSuppressed",false),prefs.getBoolean("scaleAutoSuppressed",false),
-        if(prefs.contains("coffeeAutoPausedAtElapsed"))prefs.getLong("coffeeAutoPausedAtElapsed",0) else null,
-        if(prefs.contains("scaleAutoPausedAtElapsed"))prefs.getLong("scaleAutoPausedAtElapsed",0) else null) else null)
+    private val session=DeviceUseSession(DeviceAutoConnectSessionStore.loadOrMigrate(sessionPrefs,prefs))
     var onChanged:(()->Unit)?=null
     private var initialized=false
     private var lastVisible=false
@@ -42,16 +39,7 @@ internal class DeviceAutoConnectOwner(private val app:MobileApplication) {
         app.visibility.observe("device-use-session"){refresh()}
     }
     private fun persistSaved(saved:DeviceUseSession.Saved){
-        val editor=prefs.edit().putLong("useSessionId",saved.id).putLong("useElapsed",saved.stamp.elapsed)
-            .putLong("useWall",saved.stamp.wall).putInt("useBoot",saved.stamp.boot)
-            .putBoolean("coffeeAutoSuppressed",saved.coffeePaused).putBoolean("scaleAutoSuppressed",saved.scalePaused)
-        val coffeePausedAt=saved.coffeePausedAtElapsed
-        if(coffeePausedAt!=null)editor.putLong("coffeeAutoPausedAtElapsed",coffeePausedAt)
-        else editor.remove("coffeeAutoPausedAtElapsed")
-        val scalePausedAt=saved.scalePausedAtElapsed
-        if(scalePausedAt!=null)editor.putLong("scaleAutoPausedAtElapsed",scalePausedAt)
-        else editor.remove("scaleAutoPausedAtElapsed")
-        check(editor.commit())
+        check(DeviceAutoConnectSessionStore.persistSaved(sessionPrefs,saved))
     }
     private fun schedulePauseExpiry(now:DeviceUseSession.Stamp){
         handler.removeCallbacks(pauseExpiry)
@@ -65,7 +53,7 @@ internal class DeviceAutoConnectOwner(private val app:MobileApplication) {
     }
     fun enabled(role:DeviceRole)=!BuildConfig.MANUAL_REAL_BLE_EXISTING_ID && prefs.getBoolean(if(role==DeviceRole.COFFEE)"coffeeAutoEnabled" else "scaleAutoEnabled",true)
     fun paused(role:DeviceRole):Boolean {
-        val stored=prefs.getBoolean(if(role==DeviceRole.COFFEE)"coffeeAutoSuppressed" else "scaleAutoSuppressed",false)
+        val stored=DeviceAutoConnectSessionStore.isSuppressed(sessionPrefs,role)
         if(!stored || BuildConfig.MOCK_MODE || BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)return stored
         return session.remainingPauseMs(role,stamp())?.let { it>0L } ?: true
     }
@@ -78,18 +66,14 @@ internal class DeviceAutoConnectOwner(private val app:MobileApplication) {
             persistSaved(saved)
             schedulePauseExpiry(now)
         } else {
-            val editor=prefs.edit().putBoolean(if(role==DeviceRole.COFFEE)"coffeeAutoSuppressed" else "scaleAutoSuppressed",value)
-            val atKey=if(role==DeviceRole.COFFEE)"coffeeAutoPausedAtElapsed" else "scaleAutoPausedAtElapsed"
-            if(value)editor.putLong(atKey,now.elapsed) else editor.remove(atKey)
-            check(editor.commit())
+            check(DeviceAutoConnectSessionStore.persistPause(sessionPrefs,role,value,now.elapsed))
         }
     }
     fun refresh(notify:Boolean=true){
-        // Mock has no BLE devices, and the session bookkeeping below rewrites the "devices"
-        // preferences on every visibility callback. That pollutes the lifecycle/language
-        // instrumentation checks (preserved prefs are compared after Activity recreate) and has
-        // no runtime value in Mock; read-only enabled()/paused() stay available for the UI.
-        // Real devices keep the original behaviour.
+        // Mock has no BLE devices, and the session bookkeeping below rewrites the session
+        // preferences on every visibility callback. That has no runtime value in Mock;
+        // read-only enabled()/paused() stay available for the UI. Real devices keep the
+        // original behaviour.
         if(BuildConfig.MOCK_MODE)return
         val interactive=app.getSystemService(PowerManager::class.java).isInteractive &&
             !app.getSystemService(KeyguardManager::class.java).isKeyguardLocked
@@ -98,7 +82,8 @@ internal class DeviceAutoConnectOwner(private val app:MobileApplication) {
         val visible=app.visibility.visible
         if(!initialized && !visible)return
         val now=stamp()
-        val legacyCoffee=prefs.getBoolean("coffeeAutoSuppressed",false);val legacyScale=prefs.getBoolean("scaleAutoSuppressed",false)
+        val legacyCoffee=DeviceAutoConnectSessionStore.isSuppressed(sessionPrefs,DeviceRole.COFFEE)
+        val legacyScale=DeviceAutoConnectSessionStore.isSuppressed(sessionPrefs,DeviceRole.BOOKOO)
         val first=session.saved==null
         val wasCoffeePaused=session.saved?.coffeePaused==true
         val wasScalePaused=session.saved?.scalePaused==true

@@ -108,13 +108,23 @@ class MainActivity : ThemedActivity() {
     private val navigationVisibilityPreference by lazy { NavigationVisibilityPreference(this) }
     private var stopNavigationVisibilityObserver: (() -> Unit)? = null
     private val shortcutPreferenceFiles by lazy {
-        listOf("presets", "curves", "devices").map { getSharedPreferences(it, MODE_PRIVATE) }
+        listOf(
+            ShortcutStartPolicy.PreferenceSource.PRESETS to getSharedPreferences("presets", MODE_PRIVATE),
+            ShortcutStartPolicy.PreferenceSource.CURVES to getSharedPreferences("curves", MODE_PRIVATE),
+            ShortcutStartPolicy.PreferenceSource.DEVICES to getSharedPreferences("devices", MODE_PRIVATE),
+        )
     }
     private var livePresetRevision = 0L
     private val livePresetKeys = LiveShortcutChoice.slots.map(PresetSlots::key).toSet()
     private val shortcutPreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-        if (prefs === shortcutPreferenceFiles[0] && (key == null || key in livePresetKeys)) livePresetRevision++
-        revokeShortcutStart()
+        val source = shortcutPreferenceFiles.firstOrNull { it.second === prefs }?.first
+            ?: return@OnSharedPreferenceChangeListener
+        if (source == ShortcutStartPolicy.PreferenceSource.PRESETS && (key == null || key in livePresetKeys)) {
+            livePresetRevision++
+        }
+        if (ShortcutStartPolicy.shouldRevokeForPreferenceChange(source, key)) {
+            revokeShortcutStart()
+        }
     }
     internal fun refreshShellStatusNow() {
         if (::shellStatus.isInitialized) shellStatus.present(service)
@@ -602,7 +612,7 @@ class MainActivity : ThemedActivity() {
         }
         pendingAiCurveReference = savedInstanceState?.getString(AiCurveLibraryRoute.EXTRA_CARD)
         aiCurveReturnToChat = !isTaskRoot && (savedInstanceState?.getBoolean(AiCurveLibraryRoute.EXTRA_RETURN_TO_CHAT) ?: false)
-        shortcutPreferenceFiles.forEach { it.registerOnSharedPreferenceChangeListener(shortcutPreferenceListener) }
+        shortcutPreferenceFiles.forEach { (_, prefs) -> prefs.registerOnSharedPreferenceChangeListener(shortcutPreferenceListener) }
         stopShortcutPreferenceObserver = shortcutPreferences.observe(::revokeShortcutStart)
         stopExtractionDockPreferenceObserver = extractionDockPreference.observe { extractionDockRevision++ }
         stopNavigationVisibilityObserver = navigationVisibilityPreference.observe {
@@ -726,7 +736,7 @@ class MainActivity : ThemedActivity() {
         coffeeWizard?.dismiss()
         coffeeWizard = null
         revokeShortcutStart()
-        shortcutPreferenceFiles.forEach { it.unregisterOnSharedPreferenceChangeListener(shortcutPreferenceListener) }
+        shortcutPreferenceFiles.forEach { (_, prefs) -> prefs.unregisterOnSharedPreferenceChangeListener(shortcutPreferenceListener) }
         stopShortcutPreferenceObserver?.invoke(); stopShortcutPreferenceObserver = null
         stopExtractionDockPreferenceObserver?.invoke(); stopExtractionDockPreferenceObserver = null
         stopNavigationVisibilityObserver?.invoke(); stopNavigationVisibilityObserver = null

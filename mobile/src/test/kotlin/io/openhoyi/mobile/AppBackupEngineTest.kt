@@ -29,6 +29,11 @@ class AppBackupEngineTest {
             "ai_credentials_v1" to mutableMapOf<String, Any>("sealed" to "ciphertext-api-key", "epoch" to "11111111-2222-3333-4444-555555555555"),
             "ai_automatic_shot_review_setting_v1" to mutableMapOf<String, Any>("authorized_deepseek_epoch" to "11111111-2222-3333-4444-555555555555"),
             "devices" to mutableMapOf<String, Any>("coffee" to "AA:BB:CC:DD:EE:FF"),
+            DeviceAutoConnectSessionStore.PREFERENCES to mutableMapOf<String, Any>(
+                DeviceAutoConnectSessionStore.KEY_USE_SESSION_ID to 12L,
+                DeviceAutoConnectSessionStore.KEY_USE_ELAPSED to 15_000L,
+                DeviceAutoConnectSessionStore.KEY_COFFEE_AUTO_SUPPRESSED to true,
+            ),
             "machine_write_safety" to mutableMapOf<String, Any>("pending" to "preserve-unknown"),
         )
         var failOnPreferenceWrite: String? = null
@@ -235,6 +240,13 @@ class AppBackupEngineTest {
         store.prefs["ai_credentials_v1"] = mutableMapOf("sealed" to "DO-NOT-EXPORT")
         store.prefs["ai_automatic_shot_review_setting_v1"] = mutableMapOf("authorized_deepseek_epoch" to "DO-NOT-EXPORT")
         store.prefs["coffee_credentials"] = mutableMapOf("token" to "DO-NOT-EXPORT")
+        store.prefs[DeviceAutoConnectSessionStore.PREFERENCES] = mutableMapOf(
+            DeviceAutoConnectSessionStore.KEY_USE_SESSION_ID to 99L,
+            DeviceAutoConnectSessionStore.KEY_USE_ELAPSED to 45_000L,
+            DeviceAutoConnectSessionStore.KEY_USE_WALL to 1_733_900_000_000L,
+            DeviceAutoConnectSessionStore.KEY_USE_BOOT to 1,
+            DeviceAutoConnectSessionStore.KEY_COFFEE_AUTO_SUPPRESSED to false,
+        )
 
         val engine = AppBackupEngine(store, now = { 1_733_900_000_000L })
         val archiveBytes = ByteArrayOutputStream()
@@ -249,6 +261,8 @@ class AppBackupEngineTest {
         assertFalse(entryPaths.any { it.contains("ai_automatic_shot_review_setting") })
         assertFalse(entryPaths.any { it.contains("coffee_credentials") })
         assertFalse(entryPaths.any { it.contains("devices") })
+        assertFalse(entryPaths.any { it.contains(DeviceAutoConnectSessionStore.PREFERENCES) })
+        assertFalse(AppBackupSpec.isAllowedArchivePath("prefs/${DeviceAutoConnectSessionStore.PREFERENCES}.json"))
 
         // Simulate restoring onto a clean device with its own sensitive credentials.
         val targetStore = FakeBackupStoreAccess()
@@ -295,6 +309,8 @@ class AppBackupEngineTest {
         assertNull(targetStore.prefs["ai_credentials_v1"])
         assertNull(targetStore.prefs["ai_automatic_shot_review_setting_v1"])
         assertNull(targetStore.prefs["coffee_credentials"])
+        assertNull(targetStore.prefs[DeviceAutoConnectSessionStore.PREFERENCES])
         assertEquals("ciphertext-api-key", targetStore.untouchedSensitivePrefs["ai_credentials_v1"]?.get("sealed"))
+        assertEquals(12L, targetStore.untouchedSensitivePrefs[DeviceAutoConnectSessionStore.PREFERENCES]?.get(DeviceAutoConnectSessionStore.KEY_USE_SESSION_ID))
     }
 }

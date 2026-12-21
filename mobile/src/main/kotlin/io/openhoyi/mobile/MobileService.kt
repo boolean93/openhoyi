@@ -519,6 +519,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         StandaloneTare.State.CONFIRMED else hub?.scaleTareState ?: StandaloneTare.State.IDLE
     internal var activeShotRecipe: ShotRecipeSnapshot? = null; private set
     private val extractionScaleReadout = ExtractionScaleReadout()
+    private val terminalWeightTracker = ScaleBusinessReading.TerminalWeightTracker()
     private fun scaleReadoutOwner(current:NativeDeviceHub? = hub):ExtractionScaleReadout.Owner? = current?.let {
         val address = it.scaleAddress ?: return@let null
         ExtractionScaleReadout.Owner(it,it.extraction,it.extraction.displayShotSerial,scaleConnectionEpoch,address)
@@ -939,7 +940,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             if (current == ExtractionState.OUTCOME_UNKNOWN && current != lastShotState) series.interruptElapsed()
             if (historyState != lastHistoryState) {
                 lastHistoryState = historyState
-                val weight = ScaleBusinessReading.terminalWeight(snapshot.scaleObservation, snapshot.scaleState, elapsedNow())
+                val weight = when (historyState) {
+                    ExtractionState.ENDED_OBSERVED -> ScaleBusinessReading.terminalWeight(
+                        snapshot.scaleObservation, snapshot.scaleState, elapsedNow(), terminalWeightTracker,
+                    )
+                    else -> null
+                }
                 val timing = if (current == ExtractionState.OUTCOME_UNKNOWN ||
                     current == ExtractionState.ENDED_OBSERVED || current == ExtractionState.IDLE)
                     currentTimingEvidence() else null
@@ -1044,6 +1050,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         snapshot = snapshot.copy(scaleObservation = observation, scaleCapabilities = observation.capabilities)
         // Consume every notification, not just the last frame at the UI refresh.
         val now = elapsedNow()
+        if (shotState in setOf(ExtractionState.RUNNING, ExtractionState.STOP_REQUESTED) || passiveShot.active) {
+            ScaleBusinessReading.live(observation, snapshot.scaleState, now)
+                ?.let(terminalWeightTracker::record)
+        }
         beanDoseCaptureAt(now)
         evaluatePassiveScale(now)
     }
@@ -1059,6 +1069,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if(state==DeviceState.READY)selectingDevice=false
         if (role == DeviceRole.BOOKOO && state != DeviceState.READY) {
             scaleConnectionEpoch++; beanDoseCapture.reset()
+            terminalWeightTracker.reset()
             scaleTrend.observe(null, state, elapsedNow())
             if (passiveScaleTare.active) passiveScaleTare.onScaleDisconnected()
             if (rightLeverAuto.active) {
@@ -1366,6 +1377,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     }
                     series.begin(provisionalId, passiveEvent.first.atMs, passiveCurveId, passive = true, slot = passiveSlot,
                         brewCompensationTenthsC = trustedBrewCompensationTenthsC)
+                    terminalWeightTracker.reset()
+                    ScaleBusinessReading.live(snapshot.scaleObservation, snapshot.scaleState, passiveEvent.first.atMs)
+                        ?.let(terminalWeightTracker::record)
                     extractionScaleReadout.begin(
                         provisionalId,
                         activeShotTargetHundredthsGram,
@@ -1431,7 +1445,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         releasePassiveBeanClaim(endedPassiveId)
                     }
                     endedPassiveId?.let {
-                        val weight = ScaleBusinessReading.terminalWeight(snapshot.scaleObservation, snapshot.scaleState, observedAt)
+                        val weight = ScaleBusinessReading.terminalWeight(
+                            snapshot.scaleObservation, snapshot.scaleState, observedAt, terminalWeightTracker,
+                        )
                         runCatching { history?.transition(ExtractionState.ENDED_OBSERVED,
                             terminalReason, weight, timing = timing) }
                             .onFailure { event(ResourceMessage(R.string.service_event_manual_history_failed), "shot.history_error") }
@@ -4375,6 +4391,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             clearAutoPreheatOnShotStart()
             activeShotTargetHundredthsGram = profile.targetHundredthsGram
             series.begin(shotId, elapsedNow(), profile.id, brewCompensationTenthsC = trustedBrewCompensationTenthsC)
+            terminalWeightTracker.reset()
             extractionScaleReadout.begin(shotId, activeShotTargetHundredthsGram)
             val libraryItem = controlledCurveLibrary().find(profile.id)
             activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
@@ -4500,6 +4517,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             )
         }
         series.begin(shotId, elapsedNow(), profile.id, brewCompensationTenthsC = trustedBrewCompensationTenthsC)
+        terminalWeightTracker.reset()
         extractionScaleReadout.begin(shotId, activeShotTargetHundredthsGram, scaleReadoutOwner(current))
         activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
             libraryItem?.customDocument, sequence)
@@ -5056,6 +5074,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
 
     private fun finishSeries(observedEnd: Boolean, countsAsCup: Boolean = true, passiveConfirmed: Boolean = false) {
         val completedCup = observedEnd && countsAsCup
+        terminalWeightTracker.reset()
         if (completedCup) observeScaleReadoutProof()
         extractionScaleReadout.finish(observedEnd)
         val finished = series.finish(observedEnd, appOutcomeWasUnknown = appElapsedOutcomeWasUnknown)
@@ -5860,9 +5879,19 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         private const val SYNC_CHANNEL = "beanshelf_sync_keepalive"
         private const val SAFETY_CHANNEL = "shot_safety"
         private const val SAFETY_NOTIFICATION = 2
-        fun hasRememberedCoffee(context:Context):Boolean =
-            context.getSharedPreferences("devices",Context.MODE_PRIVATE).let { prefs ->
-                prefs.getBoolean("coffeeAutoEnabled",true) && !prefs.getBoolean("coffeeAutoSuppressed",false) && !prefs.getString("coffee",null).isNullOrBlank()
+        fun hasRememberedCoffee(context:Context):Boolean {
+            val prefs = context.getSharedPreferences("devices", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("coffeeAutoEnabled", true) || prefs.getString("coffee", null).isNullOrBlank()) return false
+            val app = context.applicationContext as? MobileApplication
+            val suppressed = app?.autoConnectOrNull?.paused(DeviceRole.COFFEE) ?: run {
+                val sessionPrefs = context.getSharedPreferences(DeviceAutoConnectSessionStore.PREFERENCES, Context.MODE_PRIVATE)
+                if (sessionPrefs.contains(DeviceAutoConnectSessionStore.KEY_COFFEE_AUTO_SUPPRESSED)) {
+                    sessionPrefs.getBoolean(DeviceAutoConnectSessionStore.KEY_COFFEE_AUTO_SUPPRESSED, false)
+                } else {
+                    prefs.getBoolean(DeviceAutoConnectSessionStore.KEY_COFFEE_AUTO_SUPPRESSED, false)
+                }
             }
+            return !suppressed
+        }
     }
 }

@@ -3,6 +3,7 @@ package io.openhoyi.mobile
 import io.openhoyi.session.BrewPreparation
 import io.openhoyi.session.CoffeeAlarmPolicy
 import io.openhoyi.session.ExtractionState
+import io.openhoyi.session.StopReason
 
 /** Presentation only. Never grants control, clears recovery, or changes machine state. */
 internal object ExtractionStatusPresentation {
@@ -78,15 +79,49 @@ internal object ExtractionStatusPresentation {
         else -> Badge.NONE
     }
 
-    /** Render polling must not repeat announcements or ordinary completion feedback. */
+    /** Non-manual preflight abort reasons when STARTING falls back to IDLE without launching. */
+    val PREFLIGHT_ABORT_REASONS: Set<StopReason> = setOf(
+        StopReason.START_CONDITIONS_CHANGED,
+        StopReason.TARE_UNCONFIRMED,
+        StopReason.SCALE_UNAVAILABLE,
+    )
+
+    fun preflightAbortReasonFor(stopReason: String?): StopReason? = when (stopReason) {
+        StopReason.START_CONDITIONS_CHANGED.name -> StopReason.START_CONDITIONS_CHANGED
+        StopReason.TARE_UNCONFIRMED.name -> StopReason.TARE_UNCONFIRMED
+        StopReason.SCALE_UNAVAILABLE.name -> StopReason.SCALE_UNAVAILABLE
+        else -> null
+    }
+
+    /** Render polling must not repeat announcements, preflight aborts, or ordinary completion feedback. */
     class Transitions {
         private var state: ExtractionState? = null
         private var critical = ""
-        data class Feedback(val announceCritical: Boolean,val completed: Boolean)
-        fun observe(next: ExtractionState, signals: List<Signal>): Feedback {
-            val identity=signals.filter { it.severity==Severity.CRITICAL }.joinToString("|") { it.identity }
-            val feedback=Feedback(identity.isNotEmpty() && identity!=critical,state!=null && state!=next && next==ExtractionState.ENDED_OBSERVED)
-            state=next; critical=identity
+        data class Feedback(
+            val announceCritical: Boolean,
+            val completed: Boolean,
+            val preflightAbortReason: StopReason? = null,
+        )
+        fun reset() {
+            state = null
+            critical = ""
+        }
+        fun observe(
+            next: ExtractionState,
+            signals: List<Signal>,
+            stopReason: String? = null,
+        ): Feedback {
+            val identity = signals.filter { it.severity == Severity.CRITICAL }.joinToString("|") { it.identity }
+            val preflightAbort = if (state == ExtractionState.STARTING && next == ExtractionState.IDLE) {
+                preflightAbortReasonFor(stopReason)
+            } else null
+            val feedback = Feedback(
+                announceCritical = identity.isNotEmpty() && identity != critical,
+                completed = state != null && state != next && next == ExtractionState.ENDED_OBSERVED,
+                preflightAbortReason = preflightAbort,
+            )
+            state = next
+            critical = identity
             return feedback
         }
     }

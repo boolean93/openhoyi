@@ -187,7 +187,8 @@ class HistoryActivity : ThemedActivity() {
         rememberList()
         if (showJournal) {
             val journal = (application as MobileApplication).journalResult.getOrNull()
-            rows = journal?.entries()?.map { it.observation.historySummary() }.orEmpty()
+            rows = journal?.entries()?.let(HistoryBrowserFilter::visibleJournalRows)
+                ?.map { it.observation.historySummary() }.orEmpty()
             journalActions.forEach { it.isEnabled = journal != null }
             sources.setCount(rows.size.takeIf { journal != null })
             emptyTitle.text = getString(if (journal == null) R.string.journal_unavailable else R.string.journal_empty)
@@ -207,7 +208,7 @@ class HistoryActivity : ThemedActivity() {
             emptyMessage.text = getString(R.string.history_unavailable_message)
             emptyAction.visibility = View.GONE
         } else {
-            rows = history.entries
+            rows = HistoryBrowserFilter.visibleLocalRows(history.entries)
             sources.setCount(rows.size)
             emptyTitle.text = getString(R.string.history_empty_title)
             emptyMessage.text = getString(R.string.history_empty_message)

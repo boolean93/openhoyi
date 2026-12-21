@@ -24,7 +24,7 @@ internal class ServiceSleepReconnectChecks(private val test: Instrumentation) {
     fun run() {
         val app = test.targetContext.applicationContext as MobileApplication
         check(BuildConfig.MOCK_MODE && app.packageName == "io.openhoyi.mobile.mock")
-        val names = listOf("shot_safety", "machine_write_safety", "temperature_confirmation", "curves", "devices", "coffee_credentials", "coffee_credential_failures")
+        val names = listOf("shot_safety", "machine_write_safety", "temperature_confirmation", "curves", "devices", DeviceAutoConnectSessionStore.PREFERENCES, "coffee_credentials", "coffee_credential_failures")
         val original = names.associateWith { app.getSharedPreferences(it, Context.MODE_PRIVATE).all.toMap() }
         val id = UUID.randomUUID().toString()
         val fixtures = names.associateWith { "service_sleep_reconnect_${id}_$it" }
@@ -54,11 +54,14 @@ internal class ServiceSleepReconnectChecks(private val test: Instrumentation) {
                 var hub: NativeDeviceHub? = null
                 val auto = app.autoConnect
                 val autoPrefs = field(auto, "prefs")
+                val autoSessionPrefs = field(auto, "sessionPrefs")
                 val autoSession = field(auto, "session")
                 val oldPrefs = autoPrefs.get(auto)
+                val oldSessionPrefs = autoSessionPrefs.get(auto)
                 val oldSession = autoSession.get(auto)
                 try {
                     autoPrefs.set(auto, context.getSharedPreferences("devices", Context.MODE_PRIVATE))
+                    autoSessionPrefs.set(auto, context.getSharedPreferences(DeviceAutoConnectSessionStore.PREFERENCES, Context.MODE_PRIVATE))
                     autoSession.set(auto, DeviceUseSession(DeviceUseSession.Saved(1,
                         DeviceUseSession.Stamp(0, 0, 0), coffeePaused = true, scalePaused = false)))
                     ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
@@ -117,8 +120,9 @@ internal class ServiceSleepReconnectChecks(private val test: Instrumentation) {
                         (field(service, "handler").get(service) as Handler).removeCallbacksAndMessages(null)
                     } finally {
                         autoPrefs.set(auto, oldPrefs)
+                        autoSessionPrefs.set(auto, oldSessionPrefs)
                         autoSession.set(auto, oldSession)
-                        check(autoPrefs.get(auto) === oldPrefs && autoSession.get(auto) === oldSession)
+                        check(autoPrefs.get(auto) === oldPrefs && autoSessionPrefs.get(auto) === oldSessionPrefs && autoSession.get(auto) === oldSession)
                     }
                 }
             }

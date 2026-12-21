@@ -143,4 +143,101 @@ class ShortcutStartDispatchTest {
         assertEquals(ExtractionState.RUNNING, f.controller.state)
         assertFalse(f.permit.claim())
     }
+
+    @Test fun deviceBookkeepingKeysAndSessionHeartbeatDoNotRevokeDockStartOrStudioPreheat() {
+        val f = Fixture(3400); f.start()
+        val preheatPermit = ShortcutStartPermit(f.now, { f.now }, { true })
+        fun onPrefChanged(source: ShortcutStartPolicy.PreferenceSource, key: String?) {
+            if (ShortcutStartPolicy.shouldRevokeForPreferenceChange(source, key)) {
+                f.permit.revoke()
+                preheatPermit.revoke()
+            }
+        }
+        val bookkeepingKeys = listOf(
+            DeviceAutoConnectSessionStore.KEY_USE_SESSION_ID,
+            DeviceAutoConnectSessionStore.KEY_USE_ELAPSED,
+            DeviceAutoConnectSessionStore.KEY_USE_WALL,
+            DeviceAutoConnectSessionStore.KEY_USE_BOOT,
+            DeviceAutoConnectSessionStore.KEY_COFFEE_AUTO_SUPPRESSED,
+            DeviceAutoConnectSessionStore.KEY_SCALE_AUTO_SUPPRESSED,
+            DeviceAutoConnectSessionStore.KEY_COFFEE_AUTO_PAUSED_AT,
+            DeviceAutoConnectSessionStore.KEY_SCALE_AUTO_PAUSED_AT,
+            "coffeeEverConnected",
+        )
+        bookkeepingKeys.forEach { key ->
+            assertFalse(ShortcutStartPolicy.shouldRevokeForPreferenceChange(ShortcutStartPolicy.PreferenceSource.DEVICES, key))
+            onPrefChanged(ShortcutStartPolicy.PreferenceSource.DEVICES, key)
+        }
+        // Simulate 15s heartbeat persisted into the isolated session store during the 300-600ms tare window.
+        val sessionStore = InMemorySessionKvStore()
+        assertTrue(DeviceAutoConnectSessionStore.persistSaved(
+            sessionStore,
+            DeviceUseSession.Saved(1L, DeviceUseSession.Stamp(350L, 1_700_000_000_000L, 1), false, false),
+        ))
+        f.now = 350L
+        f.controller.tick()
+        assertEquals(ExtractionState.STARTING, f.controller.state)
+        assertTrue(f.permit.allows())
+        assertTrue(preheatPermit.allows())
+        f.now = 450L
+        f.controller.weight(WeightReading(0, f.now))
+        f.coffee.dispatch!!(); f.coffee.completion!!(OperationResult.Success())
+        assertEquals(1, f.coffee.sent)
+        assertEquals(ExtractionState.RUNNING, f.controller.state)
+        assertNull(f.controller.stopReason)
+    }
+
+    @Test fun targetDeviceOrPresetOrCurveOrClearImmediatelyRevokesPermitAndAbortsPreflight() {
+        val cases = listOf(
+            ShortcutStartPolicy.PreferenceSource.DEVICES to "coffee",
+            ShortcutStartPolicy.PreferenceSource.DEVICES to "scale",
+            ShortcutStartPolicy.PreferenceSource.DEVICES to "scaleProtocol",
+            ShortcutStartPolicy.PreferenceSource.DEVICES to "coffeeAutoEnabled",
+            ShortcutStartPolicy.PreferenceSource.DEVICES to "scaleAutoEnabled",
+            ShortcutStartPolicy.PreferenceSource.DEVICES to null,
+            ShortcutStartPolicy.PreferenceSource.PRESETS to PresetSlots.key(1),
+            ShortcutStartPolicy.PreferenceSource.PRESETS to null,
+            ShortcutStartPolicy.PreferenceSource.CURVES to "selected",
+            ShortcutStartPolicy.PreferenceSource.CURVES to null,
+        )
+        for ((source, key) in cases) {
+            assertTrue("$source:$key must revoke", ShortcutStartPolicy.shouldRevokeForPreferenceChange(source, key))
+            val f = Fixture(3400); f.start()
+            val preheatPermit = ShortcutStartPermit(f.now, { f.now }, { true })
+            if (ShortcutStartPolicy.shouldRevokeForPreferenceChange(source, key)) {
+                f.permit.revoke()
+                preheatPermit.revoke()
+            }
+            f.controller.tick()
+            assertFalse("$source:$key must revoke preheatPermit", preheatPermit.allows())
+            assertEquals(ExtractionState.IDLE, f.controller.state)
+            assertEquals(StopReason.START_CONDITIONS_CHANGED, f.controller.stopReason)
+            assertEquals(0, f.coffee.sent)
+            assertNull(f.coffee.dispatch)
+        }
+    }
+}
+
+internal class InMemorySessionKvStore(
+    val entries: MutableMap<String, Any> = linkedMapOf(),
+    var failWrites: Boolean = false,
+) : DeviceAutoConnectSessionStore.KeyValueStore {
+    var writeCount = 0
+    override fun contains(key: String): Boolean = key in entries
+    override fun getLong(key: String, default: Long): Long = entries[key] as? Long ?: default
+    override fun getInt(key: String, default: Int): Int = entries[key] as? Int ?: default
+    override fun getBoolean(key: String, default: Boolean): Boolean = entries[key] as? Boolean ?: default
+    override fun edit(block: DeviceAutoConnectSessionStore.KeyValueStore.Editor.() -> Unit): Boolean {
+        writeCount++
+        if (failWrites) return false
+        val pending = linkedMapOf<String, Any?>()
+        block(object : DeviceAutoConnectSessionStore.KeyValueStore.Editor {
+            override fun putLong(key: String, value: Long) { pending[key] = value }
+            override fun putInt(key: String, value: Int) { pending[key] = value }
+            override fun putBoolean(key: String, value: Boolean) { pending[key] = value }
+            override fun remove(key: String) { pending[key] = null }
+        })
+        pending.forEach { (k, v) -> if (v == null) entries.remove(k) else entries[k] = v }
+        return true
+    }
 }

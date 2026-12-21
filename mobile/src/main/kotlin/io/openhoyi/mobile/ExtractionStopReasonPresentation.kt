@@ -30,4 +30,12 @@ internal object ExtractionStopReasonPresentation {
 
     @StringRes
     fun labelRes(reason: String): Int = labelResOrNull(reason) ?: R.string.extraction_stop_unknown
+
+    @StringRes
+    fun preflightAbortMessageRes(reason: StopReason): Int = when (reason) {
+        StopReason.START_CONDITIONS_CHANGED -> R.string.service_event_conditions_changed
+        StopReason.TARE_UNCONFIRMED -> R.string.service_event_tare_unconfirmed
+        StopReason.SCALE_UNAVAILABLE -> R.string.extraction_stop_scale
+        else -> labelRes(reason.name)
+    }
 }
