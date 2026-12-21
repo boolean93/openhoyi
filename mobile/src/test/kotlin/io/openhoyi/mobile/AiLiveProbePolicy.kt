@@ -119,14 +119,14 @@ internal object AiLiveProbePolicy {
         // This existing live probe is approved for local reads only, never paid web search.
         val allTools = root.getValue("tools").jsonArray
         val knownNames = setOf(
-            "current_status", "machine_context", "bean_inventory",
+            "current_status", "machine_context", "bean_inventory", "bean_detail",
             "curves", "curve_sequences", "curve_sequence_document",
             "extraction_history", "extraction_samples", "web_search",
             "propose_custom_curve", "propose_bean_entry", "propose_curve_sequence", "propose_brew_review",
             "custom_curve_document", "present_curve_cards",
         )
         val allNames = allTools.map { it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content }
-        require(allNames.size in 4..15 && allNames.distinct().size == allNames.size && allNames.all { it in knownNames })
+        require(allNames.size in 4..16 && allNames.distinct().size == allNames.size && allNames.all { it in knownNames })
         val webTools = allTools.filter { it.jsonObject.getValue("function").jsonObject.getValue("name") == JsonPrimitive("web_search") }
         require(webTools.size <= 1)
         val proposals = allTools.filter { it.jsonObject.getValue("function").jsonObject.getValue("name") == JsonPrimitive("propose_custom_curve") }
@@ -138,8 +138,8 @@ internal object AiLiveProbePolicy {
         }
         val excluded = setOf(
             "web_search", "propose_custom_curve", "propose_bean_entry", "propose_curve_sequence", "propose_brew_review",
-            "custom_curve_document", "curve_sequence_document", "curve_sequences", "bean_inventory", "machine_context",
-            "present_curve_cards",
+            "custom_curve_document", "curve_sequence_document", "curve_sequences", "bean_inventory", "bean_detail",
+            "machine_context", "present_curve_cards",
         ).map(::JsonPrimitive).toSet()
         val localTools = allTools.filterNot {
             it.jsonObject.getValue("function").jsonObject.getValue("name") in excluded

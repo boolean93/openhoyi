@@ -182,7 +182,7 @@ class AiContextPolicyTest {
         val root = Json.parseToJsonElement(calls.single().sent.toString("UTF-8")).jsonObject
         val actual = AiContextPolicy.estimateJson(root.getValue("tools"))
         assertTrue(schema >= actual)
-        assertEquals(15, root.getValue("tools").jsonArray.size)
+        assertEquals(16, root.getValue("tools").jsonArray.size)
     }
 
     @Test fun singleHeavyToolTurnCompactsAllHistoryInsteadOfContextLimit() = runBlocking {

@@ -126,7 +126,7 @@
     <string name="ai_template_replace_body">The message box already has text. Applying this template will replace it.</string>
     <string name="ai_template_replace_confirm">Replace</string>
     <string name="ai_template_bean_bag_label">Scan bean bag</string>
-    <string name="ai_template_bean_bag_prompt">Read the bean bag photo I took and extract the bean name, roast/purchase date, weight, and flavor notes to prepare an inventory draft.</string>
+    <string name="ai_template_bean_bag_prompt">Read the bean bag photo I took and extract the bean name, roaster, origin (country/region/farm/altitude), process, variety, roast level, brew style, resting/peak days, roast/purchase date, weight, price, and flavor notes to prepare an inventory draft.</string>
     <string name="ai_template_recommend_curve_label">Match curve to bean</string>
     <string name="ai_template_recommend_curve_prompt">Check my current coffee bean inventory and recommend a suitable extraction curve for them.</string>
     <string name="ai_template_review_latest_label">Review latest shot</string>

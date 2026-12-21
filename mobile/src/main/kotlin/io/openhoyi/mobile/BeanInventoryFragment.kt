@@ -638,7 +638,9 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             if (item.balanceMg == 0L || isArchived) {
                 productStyle.action(metadata, getString(if (isArchived) R.string.beans_unarchive_batch else R.string.beans_archive_batch),
                     "product/inventory/archive-toggle", outline = true, top = 8) {
-                    val saved = runCatching { app.beanMetadataResult.getOrThrow().setArchived(item.batch.id, !isArchived) }
+                    val saved = runCatching {
+                        app.beanMetadataResult.getOrThrow().setArchived(item.batch.id, !isArchived, updatedAtMs = System.currentTimeMillis())
+                    }
                     if (saved.isSuccess) rerender.run()
                     else android.widget.Toast.makeText(host, R.string.beans_archive_save_failed, android.widget.Toast.LENGTH_SHORT).show()
                 }

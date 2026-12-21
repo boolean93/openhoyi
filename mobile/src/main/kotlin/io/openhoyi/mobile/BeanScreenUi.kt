@@ -543,7 +543,7 @@ internal fun ThemedActivity.showBeanFlavorEditorDialog(
             }
             saveButton.isEnabled = false
             val saved = runCatching {
-                app.beanMetadataResult.getOrThrow().setFlavor(beanId, normalized)
+                app.beanMetadataResult.getOrThrow().setFlavor(beanId, normalized, updatedAtMs = System.currentTimeMillis())
             }
             if (saved.isSuccess) {
                 dialog.dismiss()
@@ -615,7 +615,9 @@ internal fun ThemedActivity.showBeanRenameDialog(
                 return@setOnClickListener
             }
             saveButton.isEnabled = false
-            val saved = runCatching { app.beanMetadataResult.getOrThrow().setDisplayName(beanId, normalized) }
+            val saved = runCatching {
+                app.beanMetadataResult.getOrThrow().setDisplayName(beanId, normalized, updatedAtMs = System.currentTimeMillis())
+            }
             if (saved.isSuccess) {
                 dialog.dismiss()
                 onSaved()

@@ -18,6 +18,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.time.LocalDate
+import java.util.Locale
+import kotlin.math.roundToLong
 
 /** This is the entire capability surface given to the model: no controller or mutable store. */
 internal interface AiReadOnlyData {
@@ -33,6 +36,14 @@ internal interface AiReadOnlyData {
     ): String = history(curveId, offset, limit)
     fun samples(shotId: String, offset: Int = 0, limit: Int = AiExtractionSamples.MAX_LIMIT): String = "{\"status\":\"unavailable\"}"
     fun beans(query: String = "", includeEmpty: Boolean = false, offset: Int = 0, limit: Int = 10): String = "{\"status\":\"unavailable\"}"
+    fun beansFiltered(
+        query: String = "",
+        includeEmpty: Boolean = false,
+        storageStatus: String? = null,
+        offset: Int = 0,
+        limit: Int = 10,
+    ): String = beans(query, includeEmpty, offset, limit)
+    fun beanDetail(batchId: String): String = "{\"status\":\"unavailable\"}"
     fun sequences(query: String = "", mode: String? = null, offset: Int = 0, limit: Int = 10): String = "{\"status\":\"unavailable\"}"
     fun sequenceDocument(id: String): String = "{\"status\":\"unavailable\"}"
     fun machineContext(): String = "{\"status\":\"unavailable\"}"
@@ -103,8 +114,19 @@ internal class LocalAiReadOnlyData(
             selectedHistoryId = selectedHistoryId,
             authorizedShotId = authorizedShotId).toString()
 
-    override fun beans(query: String, includeEmpty: Boolean, offset: Int, limit: Int): String {
-        if (!AiReadOnlyQuery.validQuery(query)) return AiReadOnlyQuery.invalidArguments()
+    override fun beans(query: String, includeEmpty: Boolean, offset: Int, limit: Int): String =
+        beansFiltered(query = query, includeEmpty = includeEmpty, storageStatus = null, offset = offset, limit = limit)
+
+    override fun beansFiltered(
+        query: String,
+        includeEmpty: Boolean,
+        storageStatus: String?,
+        offset: Int,
+        limit: Int,
+    ): String {
+        if (!AiReadOnlyQuery.validQuery(query) || !AiReadOnlyQuery.validStorageStatus(storageStatus)) {
+            return AiReadOnlyQuery.invalidArguments()
+        }
         return safe {
             val inventoryBytes = readBoundedBytes(File(context.filesDir, "bean_inventory_v1.bin"))
             val batches = if (inventoryBytes == null) emptyList() else BeanInventory(object : InventoryStorage {
@@ -132,6 +154,38 @@ internal class LocalAiReadOnlyData(
                 offset = offset,
                 limit = limit,
                 batchMetadata = batchMeta,
+                metadataAvailable = metadataAvailable,
+                preparationAvailable = prepResult.isSuccess,
+                storageStatus = storageStatus,
+            )
+        }
+    }
+
+    override fun beanDetail(batchId: String): String {
+        if (batchId.isBlank() || !AiReadOnlyQuery.validBeanId(batchId)) return AiReadOnlyQuery.invalidArguments()
+        return safe(maxChars = MAX_BEAN_DETAIL_CHARS) {
+            val inventoryBytes = readBoundedBytes(File(context.filesDir, "bean_inventory_v1.bin"))
+            val batches = if (inventoryBytes == null) emptyList() else BeanInventory(object : InventoryStorage {
+                override fun read(): ByteArray? = inventoryBytes
+                override fun write(bytes: ByteArray) { error("Read-only capability") }
+            }).batches()
+            val (metadataStore, metadataAvailable) = readOnlyBeanMetadata()
+            val flavors = metadataStore?.all().orEmpty()
+            val batchMeta = metadataStore?.allBatches().orEmpty()
+            val prepResult = runCatching {
+                readBounded(File(context.filesDir, "bean_preparation_v1.json"))?.let { prepText ->
+                    BeanPreparation(object : BeanPreparation.Storage {
+                        override fun read(): String? = prepText
+                        override fun write(value: String) { error("Read-only capability") }
+                    }).current()
+                }
+            }
+            AiReadOnlyQuery.beanDetail(
+                batchId = batchId,
+                batches = batches,
+                flavors = flavors,
+                batchMetadata = batchMeta,
+                preparation = prepResult.getOrNull(),
                 metadataAvailable = metadataAvailable,
                 preparationAvailable = prepResult.isSuccess,
             )
@@ -293,6 +347,7 @@ internal class LocalAiReadOnlyData(
 
     private companion object {
         const val MAX_OUTPUT_CHARS = 6000
+        const val MAX_BEAN_DETAIL_CHARS = 12000
         const val MAX_SEQUENCE_DOCUMENT_CHARS = 24000
         const val MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
     }
@@ -382,7 +437,18 @@ internal object AiReadOnlyQuery {
     fun validCurveId(curveId: String?) = curveId == null || curveId.length <= 80
     fun validBeanId(beanId: String?) = beanId == null || beanId.length <= 80
     fun validSequenceMode(mode: String?) = mode == null || mode in setOf("auto-pour", "custom-group")
+    fun validStorageStatus(status: String?) = status == null || status.trim().uppercase(Locale.ROOT) in VALID_STORAGE_STATUS_FILTERS
     fun invalidArguments() = JSONObject().put("status", "invalid_arguments").toString()
+
+    private val VALID_STORAGE_STATUS_FILTERS = setOf(
+        BeanMetadataStore.STATUS_STOCK,
+        BeanMetadataStore.STATUS_CHILLED,
+        BeanMetadataStore.STATUS_FROZEN,
+        BeanMetadataStore.STATUS_TRANSIT,
+        BeanMetadataStore.STATUS_DONE,
+    )
+    private const val LIST_BREW_NOTES_MAX_CHARS = 120
+    private const val LIST_REMARK_MAX_CHARS = 100
 
     fun curves(rows: List<Curve>, query: String, offset: Int, limit: Int): JSONObject {
         if (!validQuery(query)) return JSONObject(invalidArguments())
@@ -430,7 +496,8 @@ internal object AiReadOnlyQuery {
             val notes = entry.notes
             val effectiveName = resolvedBeanName(notes)
             val hasNotes = notes.beanId != null || notes.doseMg != null || notes.grind.isNotBlank() ||
-                notes.curveExpectation.isNotBlank() || notes.taste.isNotBlank() || notes.nextAdjustment.isNotBlank()
+                notes.curveExpectation.isNotBlank() || notes.taste.isNotBlank() || notes.nextAdjustment.isNotBlank() ||
+                notes.rating != null
             observationJson(entry.observation)
                 .put("beanId", notes.beanId?.take(80) ?: JSONObject.NULL)
                 .put("beanName", effectiveName?.take(100) ?: JSONObject.NULL)
@@ -439,6 +506,7 @@ internal object AiReadOnlyQuery {
                 .put("curveExpectation", notes.curveExpectation.trim().takeIf { it.isNotEmpty() }?.take(160) ?: JSONObject.NULL)
                 .put("taste", notes.taste.trim().takeIf { it.isNotEmpty() }?.take(200) ?: JSONObject.NULL)
                 .put("nextAdjustment", notes.nextAdjustment.trim().takeIf { it.isNotEmpty() }?.take(200) ?: JSONObject.NULL)
+                .put("rating", notes.rating ?: JSONObject.NULL)
                 .put("hasReviewNotes", hasNotes)
         }
     }
@@ -464,68 +532,221 @@ internal object AiReadOnlyQuery {
         batchMetadata: Map<String, BeanMetadataStore.BatchMetadata> = emptyMap(),
         metadataAvailable: Boolean = true,
         preparationAvailable: Boolean = true,
+        storageStatus: String? = null,
+        today: LocalDate = LocalDate.now(),
     ): JSONObject {
-        if (!validQuery(query)) return JSONObject(invalidArguments())
+        if (!validQuery(query) || !validStorageStatus(storageStatus)) return JSONObject(invalidArguments())
         val trimmed = query.trim()
-        val ordered = batches.asReversed()
+        val statusFilter = storageStatus?.trim()?.uppercase(Locale.ROOT)
+        val ordered = batches.asReversed().sortedByDescending { flavors[it.batch.bean.id]?.pinned == true }
         val matching = ordered.filter { item ->
             val meta = flavors[item.batch.bean.id]
+            val bMeta = batchMetadata[item.batch.id]
             val effectiveName = meta?.displayName?.takeIf { it.isNotBlank() } ?: item.batch.bean.name
-            val archived = batchMetadata[item.batch.id]?.archived == true
-            (includeEmpty || (item.balanceMg > 0L && !archived)) && (trimmed.isEmpty() ||
+            val effectiveStatus = BeanMetadataStore.effectiveStorageStatus(bMeta)
+            val archived = bMeta?.archived == true ||
+                effectiveStatus == BeanMetadataStore.STATUS_DONE ||
+                effectiveStatus == BeanMetadataStore.STATUS_FROZEN
+            val statusMatches = when {
+                statusFilter != null -> effectiveStatus == statusFilter && (
+                    includeEmpty ||
+                        statusFilter !in setOf(BeanMetadataStore.STATUS_STOCK, BeanMetadataStore.STATUS_CHILLED) ||
+                        item.balanceMg > 0L
+                    )
+                includeEmpty -> true
+                else -> item.balanceMg > 0L && !archived &&
+                    effectiveStatus in setOf(BeanMetadataStore.STATUS_STOCK, BeanMetadataStore.STATUS_CHILLED)
+            }
+            statusMatches && (trimmed.isEmpty() ||
                 effectiveName.contains(trimmed, ignoreCase = true) ||
                 item.batch.bean.name.contains(trimmed, ignoreCase = true) ||
                 item.batch.bean.id.contains(trimmed, ignoreCase = true) ||
                 item.batch.id.contains(trimmed, ignoreCase = true) ||
-                meta?.flavorNotes?.contains(trimmed, ignoreCase = true) == true)
+                effectiveStatus.contains(trimmed, ignoreCase = true) ||
+                meta?.flavorNotes?.contains(trimmed, ignoreCase = true) == true ||
+                meta?.roaster?.contains(trimmed, ignoreCase = true) == true ||
+                meta?.country?.contains(trimmed, ignoreCase = true) == true ||
+                meta?.region?.contains(trimmed, ignoreCase = true) == true ||
+                meta?.farm?.contains(trimmed, ignoreCase = true) == true ||
+                meta?.process?.contains(trimmed, ignoreCase = true) == true ||
+                meta?.variety?.contains(trimmed, ignoreCase = true) == true ||
+                meta?.altitude?.contains(trimmed, ignoreCase = true) == true ||
+                meta?.roastLevel?.contains(trimmed, ignoreCase = true) == true ||
+                meta?.brewStyle?.contains(trimmed, ignoreCase = true) == true ||
+                meta?.brewNotes?.contains(trimmed, ignoreCase = true) == true ||
+                bMeta?.lotCode?.contains(trimmed, ignoreCase = true) == true ||
+                bMeta?.remark?.contains(trimmed, ignoreCase = true) == true)
         }
-        val prepJson = preparation?.let { dose ->
-            val prepName = flavors[dose.beanId]?.displayName?.takeIf { it.isNotBlank() } ?: dose.beanName
-            JSONObject()
-                .put("batchId", dose.batchId.take(80))
-                .put("beanId", dose.beanId.take(80))
-                .put("beanName", prepName.take(100))
-                .put("doseGrams", dose.amountMg / 1000.0)
-                .put("confirmed", dose.confirmed)
-                .put("attempted", dose.attempted)
-                .put("deductOnBrew", dose.deductOnBrew)
-                .put("stockDeducted", dose.stockDeducted)
-                .put("shotId", dose.shotId?.take(64) ?: JSONObject.NULL)
-                .put("associated", dose.associated)
-        } ?: JSONObject.NULL
-        val extra = mapOf(
+        val prepJson = preparationJson(preparation, flavors)
+        val extra = linkedMapOf<String, Any>(
             "currentPreparation" to prepJson,
             "includeEmpty" to includeEmpty,
             "metadataAvailable" to metadataAvailable,
             "preparationAvailable" to preparationAvailable,
-        )
-        return page(matching, offset, limit, extra = extra) { item ->
-            val batch = item.batch
-            val meta = flavors[batch.bean.id]
-            val bMeta = batchMetadata[batch.id]
-            val effectiveName = meta?.displayName?.takeIf { it.isNotBlank() } ?: batch.bean.name
-            val flavor = meta?.flavorNotes?.takeIf { it.isNotBlank() }?.take(300)
-            val effectiveOpenedOn = when {
-                bMeta?.openedOnCleared == true -> null
-                !bMeta?.openedOn.isNullOrBlank() -> bMeta?.openedOn
-                else -> batch.openedOn?.toString()
-            }
-            val archived = bMeta?.archived == true
-            JSONObject()
-                .put("batchId", batch.id.take(80))
-                .put("beanId", batch.bean.id.take(80))
-                .put("beanName", effectiveName.take(100))
-                .put("balanceGrams", item.balanceMg / 1000.0)
-                .put("initialGrams", batch.initialMg / 1000.0)
-                .put("archived", archived)
-                .put("flavorNotes", flavor ?: JSONObject.NULL)
-                .put("purchasedOn", batch.purchasedOn?.toString() ?: JSONObject.NULL)
-                .put("roastedOn", batch.roastedOn?.toString() ?: JSONObject.NULL)
-                .put("openedOn", effectiveOpenedOn ?: JSONObject.NULL)
-                .put("defaultCurveId", meta?.defaultCurveId?.takeIf { it.isNotBlank() }?.take(80) ?: JSONObject.NULL)
-                .put("defaultDoseGrams", meta?.defaultDoseMg?.div(1000.0) ?: JSONObject.NULL)
-                .put("lastGrind", meta?.lastGrind?.takeIf { it.isNotBlank() }?.take(80) ?: JSONObject.NULL)
+        ).apply {
+            if (statusFilter != null) put("storageStatusFilter", statusFilter)
         }
+        return page(matching, offset, limit, extra = extra) { item ->
+            projectBeanBatch(
+                item = item,
+                meta = flavors[item.batch.bean.id],
+                bMeta = batchMetadata[item.batch.id],
+                today = today,
+                fullText = false,
+            )
+        }
+    }
+
+    fun beanDetail(
+        batchId: String,
+        batches: List<BatchBalance>,
+        flavors: Map<String, BeanMetadataStore.Metadata>,
+        batchMetadata: Map<String, BeanMetadataStore.BatchMetadata> = emptyMap(),
+        preparation: BeanPreparation.Dose? = null,
+        metadataAvailable: Boolean = true,
+        preparationAvailable: Boolean = true,
+        today: LocalDate = LocalDate.now(),
+    ): JSONObject {
+        if (batchId.isBlank() || !validBeanId(batchId)) return JSONObject(invalidArguments())
+        val item = batches.firstOrNull { it.batch.id == batchId }
+            ?: return JSONObject().put("status", "not_found").put("dataOnly", true)
+        val meta = flavors[item.batch.bean.id]
+        val bMeta = batchMetadata[item.batch.id]
+        val detail = projectBeanBatch(
+            item = item,
+            meta = meta,
+            bMeta = bMeta,
+            today = today,
+            fullText = true,
+        )
+        return JSONObject()
+            .put("status", "available")
+            .put("capturedAtEpochMs", System.currentTimeMillis())
+            .put("bean", detail)
+            .put("currentPreparation", preparationJson(preparation, flavors))
+            .put("metadataAvailable", metadataAvailable)
+            .put("preparationAvailable", preparationAvailable)
+            .put("dataOnly", true)
+    }
+
+    private fun preparationJson(
+        preparation: BeanPreparation.Dose?,
+        flavors: Map<String, BeanMetadataStore.Metadata>,
+    ): Any = preparation?.let { dose ->
+        val prepName = flavors[dose.beanId]?.displayName?.takeIf { it.isNotBlank() } ?: dose.beanName
+        JSONObject()
+            .put("batchId", dose.batchId.take(80))
+            .put("beanId", dose.beanId.take(80))
+            .put("beanName", prepName.take(100))
+            .put("doseGrams", dose.amountMg / 1000.0)
+            .put("confirmed", dose.confirmed)
+            .put("attempted", dose.attempted)
+            .put("deductOnBrew", dose.deductOnBrew)
+            .put("stockDeducted", dose.stockDeducted)
+            .put("shotId", dose.shotId?.take(64) ?: JSONObject.NULL)
+            .put("associated", dose.associated)
+    } ?: JSONObject.NULL
+
+    private fun projectBeanBatch(
+        item: BatchBalance,
+        meta: BeanMetadataStore.Metadata?,
+        bMeta: BeanMetadataStore.BatchMetadata?,
+        today: LocalDate,
+        fullText: Boolean,
+    ): JSONObject {
+        val batch = item.batch
+        val effectiveName = meta?.displayName?.takeIf { it.isNotBlank() } ?: batch.bean.name
+        val flavor = meta?.flavorNotes?.takeIf { it.isNotBlank() }?.take(BeanMetadataStore.MAX_FLAVOR_CHARS)
+        val effectiveRoastedOn = BeanMetadataStore.effectiveRoastedOn(batch, bMeta)?.toString()
+        val effectiveOpenedOn = BeanMetadataStore.effectiveOpenedOn(batch, bMeta)?.toString()
+        val effectiveStatus = BeanMetadataStore.effectiveStorageStatus(bMeta)
+        val archived = bMeta?.archived == true ||
+            effectiveStatus == BeanMetadataStore.STATUS_DONE ||
+            effectiveStatus == BeanMetadataStore.STATUS_FROZEN
+        val obj = JSONObject()
+            .put("batchId", batch.id.take(80))
+            .put("beanId", batch.bean.id.take(80))
+            .put("beanName", effectiveName.take(100))
+            .put("balanceGrams", item.balanceMg / 1000.0)
+            .put("initialGrams", batch.initialMg / 1000.0)
+            .put("archived", archived)
+            .put("storageStatus", effectiveStatus)
+            .put("flavorNotes", flavor ?: JSONObject.NULL)
+            .put("purchasedOn", batch.purchasedOn?.toString() ?: JSONObject.NULL)
+            .put("roastedOn", effectiveRoastedOn ?: JSONObject.NULL)
+            .put("openedOn", effectiveOpenedOn ?: JSONObject.NULL)
+            .put("defaultCurveId", meta?.defaultCurveId?.takeIf { it.isNotBlank() }?.take(80) ?: JSONObject.NULL)
+            .put("defaultDoseGrams", meta?.defaultDoseMg?.div(1000.0) ?: JSONObject.NULL)
+            .put("lastGrind", meta?.lastGrind?.takeIf { it.isNotBlank() }?.take(80) ?: JSONObject.NULL)
+
+        // Sparse v3 bean fields
+        if (meta != null) {
+            if (meta.roaster.isNotBlank()) obj.put("roaster", meta.roaster.take(BeanMetadataStore.MAX_ROASTER_CHARS))
+            if (meta.country.isNotBlank()) obj.put("country", meta.country.take(BeanMetadataStore.MAX_COUNTRY_CHARS))
+            if (meta.region.isNotBlank()) obj.put("region", meta.region.take(BeanMetadataStore.MAX_REGION_CHARS))
+            if (meta.farm.isNotBlank()) obj.put("farm", meta.farm.take(BeanMetadataStore.MAX_FARM_CHARS))
+            if (meta.process.isNotBlank()) obj.put("process", meta.process.take(BeanMetadataStore.MAX_PROCESS_CHARS))
+            if (meta.variety.isNotBlank()) obj.put("variety", meta.variety.take(BeanMetadataStore.MAX_VARIETY_CHARS))
+            if (meta.altitude.isNotBlank()) obj.put("altitude", meta.altitude.take(BeanMetadataStore.MAX_ALTITUDE_CHARS))
+            if (meta.roastLevel.isNotBlank()) obj.put("roastLevel", meta.roastLevel.take(BeanMetadataStore.MAX_ROAST_LEVEL_CHARS))
+            meta.agtron?.let { obj.put("agtron", it) }
+            meta.restDays?.let { obj.put("restDays", it) }
+            meta.peakDays?.let { obj.put("peakDays", it) }
+            if (meta.brewStyle.isNotBlank()) obj.put("brewStyle", meta.brewStyle)
+            meta.rating?.let { obj.put("rating", it) }
+            if (meta.pinned) obj.put("pinned", true)
+            if (meta.brewNotes.isNotBlank()) {
+                val notes = meta.brewNotes.take(BeanMetadataStore.MAX_BREW_NOTES_CHARS)
+                if (fullText || notes.length <= LIST_BREW_NOTES_MAX_CHARS) {
+                    obj.put("brewNotes", notes)
+                } else {
+                    obj.put("brewNotes", notes.take(LIST_BREW_NOTES_MAX_CHARS - 1) + "…")
+                    obj.put("brewNotesTruncated", true)
+                }
+            }
+        }
+
+        // Sparse v3 batch fields
+        if (bMeta != null) {
+            if (bMeta.lotCode.isNotBlank()) obj.put("lotCode", bMeta.lotCode.take(BeanMetadataStore.MAX_LOT_CODE_CHARS))
+            bMeta.priceCents?.takeIf { it > 0L }?.let { cents ->
+                obj.put("priceCents", cents)
+                obj.put("currency", bMeta.currency.ifBlank { BeanMetadataStore.DEFAULT_CURRENCY })
+            }
+            if (bMeta.remark.isNotBlank()) {
+                val remark = bMeta.remark.take(BeanMetadataStore.MAX_REMARK_CHARS)
+                if (fullText || remark.length <= LIST_REMARK_MAX_CHARS) {
+                    obj.put("remark", remark)
+                } else {
+                    obj.put("remark", remark.take(LIST_REMARK_MAX_CHARS - 1) + "…")
+                    obj.put("remarkTruncated", true)
+                }
+            }
+        }
+
+        // Derived resting/peak/decline phase (sparse)
+        val phaseInfo = BeanMetadataStore.beanPhase(batch, meta, bMeta, today)
+        if (phaseInfo.phase != BeanMetadataStore.BeanPhase.UNKNOWN || phaseInfo.daysSinceRoast != null) {
+            val phaseObj = JSONObject().put("state", phaseInfo.phase.name)
+            phaseInfo.daysSinceRoast?.let { phaseObj.put("daysSinceRoast", it) }
+            phaseInfo.daysRemainingInPhase?.let { phaseObj.put("daysRemainingInPhase", it) }
+            phaseInfo.daysPastPeak?.let { phaseObj.put("daysPastPeak", it) }
+            obj.put("phase", phaseObj)
+        }
+
+        // Derived per-gram and per-cup cost (sparse)
+        BeanMetadataStore.beanCost(batch, meta, bMeta)?.let { costInfo ->
+            val costObj = JSONObject()
+                .put("currency", costInfo.currency)
+                .put("pricePerGram", (costInfo.pricePerGramYuan * 100.0).roundToLong() / 100.0)
+            costInfo.costPerCupYuan?.let { cup ->
+                costObj.put("costPerCup", (cup * 100.0).roundToLong() / 100.0)
+                costInfo.doseMg?.let { dose -> costObj.put("doseGrams", dose / 1000.0) }
+            }
+            obj.put("cost", costObj)
+        }
+
+        return obj
     }
 
     fun sequences(

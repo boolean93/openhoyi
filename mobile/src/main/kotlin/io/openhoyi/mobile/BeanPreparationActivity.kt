@@ -749,7 +749,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 errorResource = null
                 runCatching {
                     val meta = app.beanMetadataResult.getOrThrow()
-                    meta.setDefaultDoseMg(batch.bean.id, mg)
+                    meta.setDefaultDoseMg(batch.bean.id, mg, updatedAtMs = System.currentTimeMillis())
                     if (launchExtraction && !draftCurveId.isNullOrBlank()) {
                         meta.setDefaultCurveId(batch.bean.id, draftCurveId)
                     }

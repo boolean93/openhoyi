@@ -29,7 +29,7 @@
     <string name="bean_v3_roast_dark">Dark</string>
     <string name="bean_v3_roast_extra_dark">Extra Dark</string>
     <string name="bean_v3_agtron">Agtron</string>
-    <string name="bean_v3_agtron_hint">0–150, e.g. 72</string>
+    <string name="bean_v3_agtron_hint">1–150, e.g. 72</string>
     <string name="bean_v3_agtron_value">#%1$d</string>
 
     <string name="bean_v3_brew_style">Brew Style</string>
@@ -89,8 +89,15 @@
     <string name="bean_v3_timeline_peak_end">Peak %1$d d</string>
     <string name="bean_v3_timeline_today">Day %1$d</string>
 
-    <string name="bean_v3_bad_agtron">Agtron must be between 0 and 150</string>
-    <string name="bean_v3_bad_days">Resting and peak days must be valid non-negative integers</string>
+    <string name="bean_v3_storage_status">Storage Status</string>
+    <string name="bean_v3_status_stock">In Stock</string>
+    <string name="bean_v3_status_chilled">Chilled</string>
+    <string name="bean_v3_status_frozen">Frozen</string>
+    <string name="bean_v3_status_transit">In Transit</string>
+    <string name="bean_v3_status_done">Finished</string>
+
+    <string name="bean_v3_bad_agtron">Agtron must be between 1 and 150</string>
+    <string name="bean_v3_bad_days">Resting days must be 0–180 and peak days 0–365</string>
     <string name="bean_v3_bad_price">Invalid purchase price</string>
     <string name="bean_v3_bad_dose">Default dose must be greater than 0 g</string>
     <string name="bean_v3_profile_save_failed">Failed to save bean profile</string>

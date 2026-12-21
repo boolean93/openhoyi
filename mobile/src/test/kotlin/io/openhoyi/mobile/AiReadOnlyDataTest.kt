@@ -387,4 +387,205 @@ class AiReadOnlyDataTest {
         assertFalse(degradedSeq.getBoolean("localSequencesAvailable"))
     }
 
+    @Test fun beansQueryAppliesRoastedOnOverridesAndClears() {
+        val bean = io.openhoyi.bean.Bean("bean-r", "Kenya AA")
+        val batches = listOf(
+            io.openhoyi.bean.BatchBalance(
+                io.openhoyi.bean.BeanBatch("batch-override", bean, 250_000L, roastedOn = java.time.LocalDate.of(2026, 11, 1)),
+                200_000L,
+            ),
+            io.openhoyi.bean.BatchBalance(
+                io.openhoyi.bean.BeanBatch("batch-cleared", bean, 250_000L, roastedOn = java.time.LocalDate.of(2026, 11, 1)),
+                180_000L,
+            ),
+        )
+        val batchMeta = mapOf(
+            "batch-override" to BeanMetadataStore.BatchMetadata(roastedOnOverride = "2026-12-05"),
+            "batch-cleared" to BeanMetadataStore.BatchMetadata(roastedOnCleared = true),
+        )
+        val page = AiReadOnlyQuery.beans(
+            batches = batches,
+            flavors = mapOf("bean-r" to BeanMetadataStore.Metadata(restDays = 7, peakDays = 30)),
+            preparation = null,
+            query = "",
+            includeEmpty = false,
+            offset = 0,
+            limit = 10,
+            batchMetadata = batchMeta,
+            today = java.time.LocalDate.of(2026, 12, 15),
+        )
+        assertEquals(2, page.getInt("total"))
+        // batches.asReversed(): batch-cleared first, batch-override second
+        val clearedItem = page.getJSONArray("items").getJSONObject(0)
+        assertEquals("batch-cleared", clearedItem.getString("batchId"))
+        assertTrue(clearedItem.isNull("roastedOn"))
+        assertFalse(clearedItem.has("phase"))
+
+        val overrideItem = page.getJSONArray("items").getJSONObject(1)
+        assertEquals("batch-override", overrideItem.getString("batchId"))
+        assertEquals("2026-12-05", overrideItem.getString("roastedOn"))
+        val phase = overrideItem.getJSONObject("phase")
+        assertEquals("PEAK", phase.getString("state"))
+        assertEquals(10, phase.getInt("daysSinceRoast"))
+        assertEquals(20, phase.getInt("daysRemainingInPhase"))
+    }
+
+    @Test fun beansQuerySupportsStorageStatusFiltersPinnedOrderingPhaseCostAndV3Search() {
+        val bStock = io.openhoyi.bean.Bean("b-stock", "Ethiopia Worka")
+        val bChilled = io.openhoyi.bean.Bean("b-chilled", "Panama Esmeralda")
+        val bFrozen = io.openhoyi.bean.Bean("b-frozen", "Colombia El Paraiso")
+        val bTransit = io.openhoyi.bean.Bean("b-transit", "Kenya Nyeri")
+        val bDone = io.openhoyi.bean.Bean("b-done", "Brazil Mogiana")
+
+        val batches = listOf(
+            io.openhoyi.bean.BatchBalance(io.openhoyi.bean.BeanBatch("bat-stock", bStock, 250_000L, roastedOn = java.time.LocalDate.of(2026, 12, 1)), 200_000L),
+            io.openhoyi.bean.BatchBalance(io.openhoyi.bean.BeanBatch("bat-chilled", bChilled, 100_000L, roastedOn = java.time.LocalDate.of(2026, 12, 2)), 80_000L),
+            io.openhoyi.bean.BatchBalance(io.openhoyi.bean.BeanBatch("bat-frozen", bFrozen, 200_000L, roastedOn = java.time.LocalDate.of(2026, 11, 20)), 150_000L),
+            io.openhoyi.bean.BatchBalance(io.openhoyi.bean.BeanBatch("bat-transit", bTransit, 250_000L, roastedOn = java.time.LocalDate.of(2026, 12, 14)), 250_000L),
+            io.openhoyi.bean.BatchBalance(io.openhoyi.bean.BeanBatch("bat-done", bDone, 250_000L, roastedOn = java.time.LocalDate.of(2026, 10, 1)), 0L),
+        )
+        val meta = mapOf(
+            "b-stock" to BeanMetadataStore.Metadata(
+                roaster = "治光师",
+                country = "Ethiopia",
+                region = "Gedeb",
+                farm = "Worka Station",
+                process = "Washed",
+                variety = "Heirloom",
+                altitude = "2100m",
+                roastLevel = "浅烘",
+                agtron = 74,
+                restDays = 7,
+                peakDays = 30,
+                brewStyle = "HAND",
+                defaultDoseMg = 15_000L,
+                rating = 5,
+                pinned = true,
+            ),
+            "b-chilled" to BeanMetadataStore.Metadata(
+                roaster = "April",
+                country = "Panama",
+                variety = "Gesha",
+                roastLevel = "中深烘",
+                brewStyle = "ESP",
+                defaultDoseMg = 18_000L,
+            ),
+        )
+        val batchMeta = mapOf(
+            "bat-stock" to BeanMetadataStore.BatchMetadata(
+                lotCode = "LOT-2026-WK",
+                priceCents = 12_500L,
+                currency = "CNY",
+                storageStatus = BeanMetadataStore.STATUS_STOCK,
+            ),
+            "bat-chilled" to BeanMetadataStore.BatchMetadata(storageStatus = BeanMetadataStore.STATUS_CHILLED),
+            "bat-frozen" to BeanMetadataStore.BatchMetadata(archived = true, storageStatus = BeanMetadataStore.STATUS_FROZEN),
+            "bat-transit" to BeanMetadataStore.BatchMetadata(storageStatus = BeanMetadataStore.STATUS_TRANSIT),
+            "bat-done" to BeanMetadataStore.BatchMetadata(archived = true, storageStatus = BeanMetadataStore.STATUS_DONE),
+        )
+        val today = java.time.LocalDate.of(2026, 12, 15)
+
+        // Default (includeEmpty=false): shows STOCK and CHILLED (>0g), hides TRANSIT, FROZEN, DONE; pinned sorted first!
+        val defaultPage = AiReadOnlyQuery.beans(batches, meta, null, "", false, 0, 10, batchMeta, today = today)
+        assertEquals(2, defaultPage.getInt("total"))
+        val first = defaultPage.getJSONArray("items").getJSONObject(0)
+        val second = defaultPage.getJSONArray("items").getJSONObject(1)
+        assertEquals("bat-stock", first.getString("batchId"))
+        assertTrue(first.getBoolean("pinned"))
+        assertEquals("STOCK", first.getString("storageStatus"))
+        assertEquals("治光师", first.getString("roaster"))
+        assertEquals("LOT-2026-WK", first.getString("lotCode"))
+        assertEquals("PEAK", first.getJSONObject("phase").getString("state"))
+        val cost = first.getJSONObject("cost")
+        assertEquals("CNY", cost.getString("currency"))
+        assertEquals(0.5, cost.getDouble("pricePerGram"), 0.001)
+        assertEquals(7.5, cost.getDouble("costPerCup"), 0.001)
+        assertEquals(15.0, cost.getDouble("doseGrams"), 0.001)
+
+        assertEquals("bat-chilled", second.getString("batchId"))
+        assertEquals("CHILLED", second.getString("storageStatus"))
+        assertFalse(second.has("pinned"))
+        assertFalse(second.has("cost")) // sparse: omitted when price absent
+
+        // Explicit storageStatus filters distinguish FROZEN, TRANSIT, and DONE
+        val transitPage = AiReadOnlyQuery.beans(batches, meta, null, "", false, 0, 10, batchMeta, storageStatus = "TRANSIT", today = today)
+        assertEquals(1, transitPage.getInt("total"))
+        assertEquals("bat-transit", transitPage.getJSONArray("items").getJSONObject(0).getString("batchId"))
+        assertEquals("TRANSIT", transitPage.getJSONArray("items").getJSONObject(0).getString("storageStatus"))
+
+        val frozenPage = AiReadOnlyQuery.beans(batches, meta, null, "", false, 0, 10, batchMeta, storageStatus = "FROZEN", today = today)
+        assertEquals(1, frozenPage.getInt("total"))
+        assertEquals("bat-frozen", frozenPage.getJSONArray("items").getJSONObject(0).getString("batchId"))
+        assertEquals("FROZEN", frozenPage.getJSONArray("items").getJSONObject(0).getString("storageStatus"))
+
+        val donePage = AiReadOnlyQuery.beans(batches, meta, null, "", false, 0, 10, batchMeta, storageStatus = "DONE", today = today)
+        assertEquals(1, donePage.getInt("total"))
+        assertEquals("bat-done", donePage.getJSONArray("items").getJSONObject(0).getString("batchId"))
+
+        // Invalid storageStatus rejected
+        assertEquals("invalid_arguments", AiReadOnlyQuery.beans(batches, meta, null, "", false, 0, 10, batchMeta, storageStatus = "INVALID").getString("status"))
+
+        // V3 query search across roaster, country, process, roastLevel, brewStyle, lotCode
+        for (q in listOf("治光师", "Ethiopia", "Washed", "浅烘", "HAND", "LOT-2026-WK")) {
+            val hit = AiReadOnlyQuery.beans(batches, meta, null, q, false, 0, 10, batchMeta, today = today)
+            assertEquals("Expected hit for query=$q", 1, hit.getInt("total"))
+            assertEquals("bat-stock", hit.getJSONArray("items").getJSONObject(0).getString("batchId"))
+        }
+    }
+
+    @Test fun beansQueryTruncatesLongNotesWithin6000CharBudgetAndBeanDetailReturnsFullText() {
+        val bean = io.openhoyi.bean.Bean("b-long", "Detailed Gesha")
+        val longNotes = "长品鉴笔记：".repeat(300) // 1800 chars <= 2000
+        val longRemark = "双十二活动备注：".repeat(60) // 480 chars <= 500
+        val batches = (1..5).map { idx ->
+            io.openhoyi.bean.BatchBalance(
+                io.openhoyi.bean.BeanBatch("bat-$idx", bean, 250_000L, roastedOn = java.time.LocalDate.of(2026, 12, 1)),
+                200_000L,
+            )
+        }
+        val meta = mapOf("b-long" to BeanMetadataStore.Metadata(roaster = "Sey", brewNotes = longNotes))
+        val batchMeta = (1..5).associate { idx -> "bat-$idx" to BeanMetadataStore.BatchMetadata(remark = longRemark) }
+
+        val listPage = AiReadOnlyQuery.beans(batches, meta, null, "", false, 0, 10, batchMeta)
+        assertTrue(listPage.toString().length <= 6000)
+        assertTrue("Long notes must not empty the page", listPage.getJSONArray("items").length() >= 1)
+        val first = listPage.getJSONArray("items").getJSONObject(0)
+        assertTrue(first.getBoolean("brewNotesTruncated"))
+        assertTrue(first.getBoolean("remarkTruncated"))
+        assertTrue(first.getString("brewNotes").length <= 120)
+        assertTrue(first.getString("remark").length <= 100)
+
+        // beanDetail returns complete untruncated brewNotes and remark
+        val detail = AiReadOnlyQuery.beanDetail("bat-1", batches, meta, batchMeta)
+        assertEquals("available", detail.getString("status"))
+        assertTrue(detail.getBoolean("dataOnly"))
+        val beanObj = detail.getJSONObject("bean")
+        assertEquals(longNotes, beanObj.getString("brewNotes"))
+        assertEquals(longRemark, beanObj.getString("remark"))
+        assertFalse(beanObj.has("brewNotesTruncated"))
+        assertFalse(beanObj.has("remarkTruncated"))
+
+        assertEquals("not_found", AiReadOnlyQuery.beanDetail("bat-missing", batches, meta, batchMeta).getString("status"))
+        assertEquals("invalid_arguments", AiReadOnlyQuery.beanDetail("", batches, meta, batchMeta).getString("status"))
+    }
+
+    @Test fun historyEntriesExposeRatingAndCountRatingOnlyRecordAsHavingReviewNotes() {
+        val ratingOnly = BrewJournal.Entry(
+            shot(1, "curve-A"),
+            BrewJournal.Notes(rating = 5, notesUpdatedAtMs = 1_700_000_000_000L),
+        )
+        val unrated = BrewJournal.Entry(
+            shot(2, "curve-A"),
+            BrewJournal.Notes(),
+        )
+        val page = AiReadOnlyQuery.historyEntries(listOf(ratingOnly, unrated), null, null, null, 0, 10)
+        assertEquals(2, page.getInt("total"))
+        val item0 = page.getJSONArray("items").getJSONObject(0)
+        assertEquals(5, item0.getInt("rating"))
+        assertTrue(item0.getBoolean("hasReviewNotes"))
+
+        val item1 = page.getJSONArray("items").getJSONObject(1)
+        assertTrue(item1.isNull("rating"))
+        assertFalse(item1.getBoolean("hasReviewNotes"))
+    }
 }

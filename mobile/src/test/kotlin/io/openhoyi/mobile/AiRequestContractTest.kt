@@ -111,7 +111,7 @@ class AiRequestContractTest {
             assertTrue(body["tool_choice"] == null || body["tool_choice"]?.jsonPrimitive?.content in setOf("auto", "none"))
             val tools = body.getValue("tools").jsonArray
             assertEquals(setOf(
-                "current_status", "machine_context", "bean_inventory",
+                "current_status", "machine_context", "bean_inventory", "bean_detail",
                 "curves", "curve_sequences", "curve_sequence_document",
                 "extraction_history", "extraction_samples", "web_search",
                 "custom_curve_document", "propose_custom_curve",
@@ -141,7 +141,7 @@ class AiRequestContractTest {
                     assertEquals(buildJsonArray { add("shotId") }, parameters["required"])
                 } else if (toolName in setOf("propose_custom_curve", "propose_bean_entry", "propose_curve_sequence", "propose_brew_review")) {
                     assertEquals(buildJsonArray { add("proposal_json") }, parameters["required"])
-                } else if (toolName in setOf("custom_curve_document", "curve_sequence_document")) {
+                } else if (toolName in setOf("custom_curve_document", "curve_sequence_document", "bean_detail")) {
                     assertEquals(setOf("id"), properties.keys)
                     assertEquals(buildJsonArray { add("id") }, parameters["required"])
                 } else if (toolName == "present_curve_cards") {
@@ -184,7 +184,7 @@ class AiRequestContractTest {
             } else if (toolName in setOf("propose_custom_curve", "propose_bean_entry", "propose_curve_sequence", "propose_brew_review")) {
                 assertEquals(buildJsonArray { add("proposal_json") }, parameters["required"])
                 tool
-            } else if (toolName in setOf("custom_curve_document", "curve_sequence_document")) {
+            } else if (toolName in setOf("custom_curve_document", "curve_sequence_document", "bean_detail")) {
                 assertEquals(buildJsonArray { add("id") }, parameters["required"])
                 assertEquals("string", parameters.getValue("properties").jsonObject.getValue("id").jsonObject.getValue("type").jsonPrimitive.content)
                 tool
@@ -202,7 +202,7 @@ class AiRequestContractTest {
         assertEquals(streaming(expectedNoEmptyRequired(expected)), Json.parseToJsonElement(calls.last().sent.toString("UTF-8")))
         val first = Json.parseToJsonElement(original.first()).jsonObject
         assertEquals(streaming(expectedNoEmptyRequired(first)), Json.parseToJsonElement(calls.first().sent.toString("UTF-8")))
-        assertEquals(15, first.getValue("tools").jsonArray.size)
+        assertEquals(16, first.getValue("tools").jsonArray.size)
         val second = Json.parseToJsonElement(calls.last().sent.toString("UTF-8")).jsonObject.getValue("messages").jsonArray
         assertTrue(second.any { it.jsonObject["role"]?.jsonPrimitive?.content == "tool" && it.jsonObject["tool_call_id"]?.jsonPrimitive?.content == "synthetic-call" })
     }

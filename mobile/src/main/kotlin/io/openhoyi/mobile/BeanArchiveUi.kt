@@ -80,6 +80,22 @@ internal object BeanArchiveVisibility {
 internal object BeanArchivePresentation {
     val ROAST_LEVEL_KEYS = listOf("浅烘", "中浅烘", "中烘", "中深烘", "深烘", "超深烘")
     val BREW_STYLE_KEYS = listOf("ESP", "HAND", "OMNI")
+    val STORAGE_STATUS_KEYS = listOf(
+        BeanMetadataStore.STATUS_STOCK,
+        BeanMetadataStore.STATUS_CHILLED,
+        BeanMetadataStore.STATUS_FROZEN,
+        BeanMetadataStore.STATUS_TRANSIT,
+        BeanMetadataStore.STATUS_DONE,
+    )
+
+    fun storageStatusLabel(context: Context, raw: String?): String? = when (raw?.trim()?.uppercase(Locale.ROOT)) {
+        BeanMetadataStore.STATUS_STOCK -> context.getString(R.string.bean_v3_status_stock)
+        BeanMetadataStore.STATUS_CHILLED -> context.getString(R.string.bean_v3_status_chilled)
+        BeanMetadataStore.STATUS_FROZEN -> context.getString(R.string.bean_v3_status_frozen)
+        BeanMetadataStore.STATUS_TRANSIT -> context.getString(R.string.bean_v3_status_transit)
+        BeanMetadataStore.STATUS_DONE -> context.getString(R.string.bean_v3_status_done)
+        else -> null
+    }
 
     fun roastLevelIndex(raw: String?): Int {
         val key = raw?.trim().orEmpty()

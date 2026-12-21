@@ -163,7 +163,7 @@ class AiChatSessionTest {
             }
             assertFalse(selectionDescription.contains("1–3 best fits"))
             assertEquals(setOf(
-                "current_status", "machine_context", "bean_inventory",
+                "current_status", "machine_context", "bean_inventory", "bean_detail",
                 "curves", "curve_sequences", "curve_sequence_document",
                 "extraction_history", "extraction_samples", "web_search",
                 "propose_custom_curve", "propose_bean_entry", "propose_curve_sequence", "propose_brew_review",

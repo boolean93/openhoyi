@@ -182,29 +182,16 @@ internal class BeanMetadataStore(
         batchId?.takeIf(String::isNotBlank)?.let { batchEntries[it]?.archived } == true
 
     @Synchronized
-    fun effectiveRoastedOn(batch: BeanBatch): LocalDate? {
-        val meta = batchEntries[batch.id]
-        if (meta?.roastedOnCleared == true) return null
-        val override = meta?.roastedOnOverride?.takeIf(String::isNotBlank)
-            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-        return override ?: batch.roastedOn
-    }
+    fun effectiveRoastedOn(batch: BeanBatch): LocalDate? =
+        effectiveRoastedOn(batch, batchEntries[batch.id])
 
     @Synchronized
-    fun effectiveOpenedOn(batch: BeanBatch): LocalDate? {
-        val meta = batchEntries[batch.id]
-        if (meta?.openedOnCleared == true) return null
-        val override = meta?.openedOn?.takeIf(String::isNotBlank)
-            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-        return override ?: batch.openedOn
-    }
+    fun effectiveOpenedOn(batch: BeanBatch): LocalDate? =
+        effectiveOpenedOn(batch, batchEntries[batch.id])
 
     @Synchronized
-    fun effectiveStorageStatus(batchId: String?): String {
-        val meta = batchId?.takeIf(String::isNotBlank)?.let { batchEntries[it] } ?: return STATUS_STOCK
-        if (meta.storageStatus.isNotEmpty()) return meta.storageStatus
-        return if (meta.archived) STATUS_DONE else STATUS_STOCK
-    }
+    fun effectiveStorageStatus(batchId: String?): String =
+        effectiveStorageStatus(batchId?.takeIf(String::isNotBlank)?.let { batchEntries[it] })
 
     /**
      * Computes bean resting/peak/decline phase strictly matching BeanShelf's Bean.phase() semantics:
@@ -212,55 +199,13 @@ internal class BeanMetadataStore(
      * (peakDays is total days from roast date, NOT restDays + peakDays).
      */
     @Synchronized
-    fun beanPhase(batch: BeanBatch, today: LocalDate = LocalDate.now()): BeanPhaseInfo {
-        val beanMeta = metadataOf(batch.bean.id)
-        val status = effectiveStorageStatus(batch.id)
-        val roastDate = effectiveRoastedOn(batch)
-        val days = roastDate?.let { ChronoUnit.DAYS.between(it, today).toInt().coerceAtLeast(0) }
-        val rest = beanMeta.restDays
-        val peak = beanMeta.peakDays
-
-        when (status) {
-            STATUS_DONE -> return BeanPhaseInfo(BeanPhase.DONE, days, null, null, rest, peak)
-            STATUS_TRANSIT -> return BeanPhaseInfo(BeanPhase.TRANSIT, days, null, null, rest, peak)
-            STATUS_FROZEN -> return BeanPhaseInfo(BeanPhase.FROZEN, days, null, null, rest, peak)
-            STATUS_CHILLED -> return BeanPhaseInfo(BeanPhase.CHILLED, days, null, null, rest, peak)
-        }
-        if (days == null) {
-            return BeanPhaseInfo(BeanPhase.UNKNOWN, null, null, null, rest, peak)
-        }
-        if (rest != null && rest > 0 && days < rest) {
-            return BeanPhaseInfo(BeanPhase.RESTING, days, rest - days, null, rest, peak)
-        }
-        if (peak != null && peak > 0) {
-            return if (days <= peak) {
-                BeanPhaseInfo(BeanPhase.PEAK, days, peak - days, null, rest, peak)
-            } else {
-                BeanPhaseInfo(BeanPhase.DECLINE, days, null, days - peak, rest, peak)
-            }
-        }
-        return BeanPhaseInfo(BeanPhase.UNKNOWN, days, null, null, rest, peak)
-    }
+    fun beanPhase(batch: BeanBatch, today: LocalDate = LocalDate.now()): BeanPhaseInfo =
+        beanPhase(batch, metadataOf(batch.bean.id), batchEntries[batch.id], today)
 
     /** Computes per-gram price and estimated per-cup cost from batch priceCents & initialMg. */
     @Synchronized
-    fun beanCost(batch: BeanBatch, doseMg: Long? = null): BeanCostInfo? {
-        val batchMeta = batchMetadataOf(batch.id)
-        val priceCents = batchMeta.priceCents?.takeIf { it > 0L } ?: return null
-        if (batch.initialMg <= 0L) return null
-        val currency = batchMeta.currency.ifEmpty { DEFAULT_CURRENCY }
-        val grams = batch.initialMg / 1000.0
-        val perGramCents = priceCents.toDouble() / grams
-        val effectiveDose = doseMg?.takeIf { it > 0L } ?: defaultDoseMgOf(batch.bean.id)
-        val perCupCents = effectiveDose?.let { priceCents.toDouble() * it.toDouble() / batch.initialMg.toDouble() }
-        return BeanCostInfo(
-            priceCents = priceCents,
-            currency = currency,
-            pricePerGramCents = perGramCents,
-            costPerCupCents = perCupCents,
-            doseMg = effectiveDose,
-        )
-    }
+    fun beanCost(batch: BeanBatch, doseMg: Long? = null): BeanCostInfo? =
+        beanCost(batch, metadataOf(batch.bean.id), batchMetadataOf(batch.id), doseMg)
 
     // ---- Existing v1/v2 setters (preserve minimal schema downgrade when timestamp is omitted) ----
 
@@ -836,6 +781,82 @@ internal class BeanMetadataStore(
             "lotCode", "roastedOnOverride", "roastedOnCleared", "priceCents", "currency",
             "storageStatus", "remark", "coverHash", "updatedAt",
         )
+
+        fun effectiveRoastedOn(batch: BeanBatch, batchMeta: BatchMetadata?): LocalDate? {
+            if (batchMeta?.roastedOnCleared == true) return null
+            val override = batchMeta?.roastedOnOverride?.takeIf(String::isNotBlank)
+                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            return override ?: batch.roastedOn
+        }
+
+        fun effectiveOpenedOn(batch: BeanBatch, batchMeta: BatchMetadata?): LocalDate? {
+            if (batchMeta?.openedOnCleared == true) return null
+            val override = batchMeta?.openedOn?.takeIf(String::isNotBlank)
+                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            return override ?: batch.openedOn
+        }
+
+        fun effectiveStorageStatus(batchMeta: BatchMetadata?): String {
+            if (batchMeta == null) return STATUS_STOCK
+            if (batchMeta.storageStatus.isNotEmpty()) return batchMeta.storageStatus
+            return if (batchMeta.archived) STATUS_DONE else STATUS_STOCK
+        }
+
+        fun beanPhase(
+            batch: BeanBatch,
+            beanMeta: Metadata?,
+            batchMeta: BatchMetadata?,
+            today: LocalDate = LocalDate.now(),
+        ): BeanPhaseInfo {
+            val status = effectiveStorageStatus(batchMeta)
+            val roastDate = effectiveRoastedOn(batch, batchMeta)
+            val days = roastDate?.let { ChronoUnit.DAYS.between(it, today).toInt().coerceAtLeast(0) }
+            val rest = beanMeta?.restDays
+            val peak = beanMeta?.peakDays
+
+            when (status) {
+                STATUS_DONE -> return BeanPhaseInfo(BeanPhase.DONE, days, null, null, rest, peak)
+                STATUS_TRANSIT -> return BeanPhaseInfo(BeanPhase.TRANSIT, days, null, null, rest, peak)
+                STATUS_FROZEN -> return BeanPhaseInfo(BeanPhase.FROZEN, days, null, null, rest, peak)
+                STATUS_CHILLED -> return BeanPhaseInfo(BeanPhase.CHILLED, days, null, null, rest, peak)
+            }
+            if (days == null) {
+                return BeanPhaseInfo(BeanPhase.UNKNOWN, null, null, null, rest, peak)
+            }
+            if (rest != null && rest > 0 && days < rest) {
+                return BeanPhaseInfo(BeanPhase.RESTING, days, rest - days, null, rest, peak)
+            }
+            if (peak != null && peak > 0) {
+                return if (days <= peak) {
+                    BeanPhaseInfo(BeanPhase.PEAK, days, peak - days, null, rest, peak)
+                } else {
+                    BeanPhaseInfo(BeanPhase.DECLINE, days, null, days - peak, rest, peak)
+                }
+            }
+            return BeanPhaseInfo(BeanPhase.UNKNOWN, days, null, null, rest, peak)
+        }
+
+        fun beanCost(
+            batch: BeanBatch,
+            beanMeta: Metadata?,
+            batchMeta: BatchMetadata?,
+            doseMg: Long? = null,
+        ): BeanCostInfo? {
+            val priceCents = batchMeta?.priceCents?.takeIf { it > 0L } ?: return null
+            if (batch.initialMg <= 0L) return null
+            val currency = batchMeta.currency.ifEmpty { DEFAULT_CURRENCY }
+            val grams = batch.initialMg / 1000.0
+            val perGramCents = priceCents.toDouble() / grams
+            val effectiveDose = doseMg?.takeIf { it > 0L } ?: beanMeta?.defaultDoseMg?.takeIf { it > 0L }
+            val perCupCents = effectiveDose?.let { priceCents.toDouble() * it.toDouble() / batch.initialMg.toDouble() }
+            return BeanCostInfo(
+                priceCents = priceCents,
+                currency = currency,
+                pricePerGramCents = perGramCents,
+                costPerCupCents = perCupCents,
+                doseMg = effectiveDose,
+            )
+        }
 
         fun stripControlChars(raw: String, allowNewline: Boolean): String {
             if (raw.isEmpty()) return ""

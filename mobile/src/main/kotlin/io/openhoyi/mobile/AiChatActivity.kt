@@ -1034,6 +1034,11 @@ class AiChatActivity : ThemedActivity() {
                         }
                     },
                     beanFlavor = { id -> app.beanFlavorFor(id) },
+                    findBatch = { id ->
+                        app.beanInventoryResult.getOrNull()?.batches()?.firstOrNull { it.batch.id == id }?.batch
+                    },
+                    beanMetadata = { id -> app.beanMetadataFor(id) },
+                    batchMetadata = { id -> app.beanBatchMetadataFor(id) },
                     findUserSequence = { id -> app.curveSequencesResult.getOrNull()?.find(id) },
                     findPresetSequence = { id -> app.curves.find(id)?.sequenceDocument?.takeIf { it.isPreset } },
                     findShot = { id -> app.journalResult.getOrNull()?.find(id) },
@@ -1353,6 +1358,40 @@ class AiChatActivity : ThemedActivity() {
                         },
                     )
                 } catch (_: Exception) {
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.BEAN_EDIT -> {
+                var token: String? = null
+                try {
+                    val proposal = requireNotNull(card.beanProposal())
+                    val batchId = requireNotNull(proposal.batchId)
+                    val inventory = app.beanInventoryResult.getOrThrow()
+                    val metaStore = app.beanMetadataResult.getOrThrow()
+                    val draft = AiActionEditorDrafts.BeanDraft(
+                        proposal = proposal,
+                        beanExists = { id -> inventory.batches().any { it.batch.bean.id == id } },
+                        originCurrent = ::originCurrent,
+                        currentFlavor = { id -> app.beanFlavorFor(id) },
+                        currentEditSnapshot = { targetBatchId ->
+                            inventory.batches().firstOrNull { it.batch.id == targetBatchId }?.batch?.let { batch ->
+                                AiActionCard.BeanEditSnapshot.from(
+                                    batch,
+                                    metaStore.metadataOf(batch.bean.id),
+                                    metaStore.batchMetadataOf(batch.id),
+                                )
+                            }
+                        },
+                        onCommitted = { origin.committedActionFingerprints += card.fingerprint },
+                    )
+                    token = AiActionEditorDrafts.putBean(draft)
+                    cancelCurveProposal()
+                    startActivity(
+                        BeanEntryActivity.intentForEdit(this, batchId)
+                            .putExtra(BeanEntryActivity.AI_DRAFT, token),
+                    )
+                } catch (_: Exception) {
+                    AiActionEditorDrafts.removeBean(token)
                     showExpired()
                 }
             }

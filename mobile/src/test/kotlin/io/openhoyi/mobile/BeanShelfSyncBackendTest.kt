@@ -1423,4 +1423,84 @@ class BeanShelfSyncBackendTest {
         backend.commitSession("cli-cnt", SyncDtos.SessionCommitRequest().apply { peerId = "cli-cnt"; sessionId = s2.sessionId })
         assertEquals("已同步 1 款豆", linkStore.peerCursor("cli-cnt").lastSyncSummary)
     }
+
+    @Test
+    fun localFlavorAndNameEditsWithLwwTimestampAreNotOverwrittenByOlderBeanShelfSnapshot() {
+        val clock = AtomicLong(1_766_500_000_000L)
+        val inventory = BeanInventory(MemBinStorage(), clock = { clock.get() })
+        val metadata = BeanMetadataStore(MemTextStorage(), clock = { clock.get() })
+        val journal = BrewJournal(MemTextStorage(), clock = { clock.get() })
+        val linkStore = BeanSyncLinkStore(MemTextStorage())
+        val secretsStore = BeanSyncSecretsStore(MemTextStorage()) { "hoyi-srv-lww" }
+
+        inventory.addBatch(
+            "add-lww",
+            BeanBatch("bat-lww", Bean("bean-lww", "原名耶加"), 250_000L, null, LocalDate.of(2026, 12, 1)),
+            clock.get(),
+        )
+        linkStore.upsertLink(
+            BeanSyncLinkStore.BeanLink(
+                linkId = "bs:lww1",
+                localBeanId = "bean-lww",
+                localBatchId = "bat-lww",
+                externalBeanId = "lww1",
+                peerId = "cli-lww",
+                linkedAtMs = clock.get(),
+            ),
+        )
+
+        // Simulate BeanScreenUi dialog edits passing updatedAtMs
+        val localEditTs = clock.get() + 10_000L
+        metadata.setFlavor("bean-lww", "白桃 · 茉莉花", updatedAtMs = localEditTs)
+        metadata.setDisplayName("bean-lww", "耶加雪菲 果丁丁", updatedAtMs = localEditTs)
+        assertEquals(localEditTs, metadata.metadataOf("bean-lww").updatedAt["flavorNotes"])
+        assertEquals(localEditTs, metadata.metadataOf("bean-lww").updatedAt["name"])
+
+        val backend = BeanShelfSyncBackend(
+            serverAppId = SyncProtocol.APP_ID_OPENHOYI_MOCK,
+            serverBuildType = "mock",
+            serverVersionName = "0.2.0",
+            deviceName = "OpenHOYI",
+            inventoryProvider = { inventory },
+            metadataProvider = { metadata },
+            journalProvider = { journal },
+            linkStoreProvider = { linkStore },
+            secretsStoreProvider = { secretsStore },
+            samplesProvider = { emptyList() },
+            curveMetaProvider = { BeanShelfCurveMeta("经典 9 bar", SyncProtocol.BREW_MODE_ESPRESSO, 93, "") },
+            clock = { clock.get() },
+        )
+
+        // BeanShelf sends older timestamps for flavorNotes and name
+        val olderTs = localEditTs - 5_000L
+        val incoming = SyncDtos.BeanSnapshotDto().apply {
+            linkId = "bs:lww1"
+            externalBeanId = "lww1"
+            name = "旧豆名"
+            flavorNotes = listOf("旧风味")
+            initialMg = 250_000L
+            balanceMg = 250_000L
+            currency = "CNY"
+            storageStatus = SyncProtocol.STATUS_STOCK
+            archived = false
+            fieldUpdatedAtMs["name"] = olderTs
+            fieldUpdatedAtMs["flavorNotes"] = olderTs
+        }
+        val session = backend.beginSession("cli-lww", SyncDtos.SessionBeginRequest().apply { peerId = "cli-lww" })
+        val resp = backend.syncBeans(
+            "cli-lww",
+            SyncDtos.SyncBeansRequest().apply {
+                peerId = "cli-lww"
+                sessionId = session.sessionId
+                beans = listOf(incoming)
+            },
+        )
+
+        // Local newer flavor & displayName must win and be sent back in mergedBeans!
+        assertEquals("白桃 · 茉莉花", metadata.flavorOf("bean-lww"))
+        assertEquals("耶加雪菲 果丁丁", metadata.displayNameOf("bean-lww"))
+        assertEquals(1, resp.mergedBeans.size)
+        assertEquals("耶加雪菲 果丁丁", resp.mergedBeans[0].name)
+        assertEquals(listOf("白桃", "茉莉花"), resp.mergedBeans[0].flavorNotes)
+    }
 }
