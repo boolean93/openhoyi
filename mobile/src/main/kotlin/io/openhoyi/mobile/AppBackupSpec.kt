@@ -74,6 +74,7 @@ internal object AppBackupSpec {
         "bean_inventory_v1.bin",
         "bean_metadata_v1.json",
         "bean_preparation_v1.json",
+        BeanSyncLinkStore.FILE_NAME,
         "brew_journal_v1.json",
         "legacy_history.json",
         "legacy_curves.json",
@@ -105,6 +106,7 @@ internal object AppBackupSpec {
         "curve_share_workbench",
         LabelPrinterPreferences.PREFS_NAME,
         AiReasoningPreference.FILE,
+        BeanShelfSyncPreferences.PREFS_NAME,
     )
 
     val ALL_PREFERENCES: List<String> = CORE_PREFERENCES + APP_PREFERENCES

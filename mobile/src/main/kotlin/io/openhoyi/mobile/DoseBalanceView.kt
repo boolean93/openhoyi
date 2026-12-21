@@ -59,7 +59,7 @@ internal class DoseBalanceView(private val activity: ThemedActivity, private val
             val id = if (receipt) "receipt" else "preview"
             if (style.studio) {
                 background = style.shape(style.page, outline = true, radius = 14)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setPadding(dp(14), dp(14), dp(14), dp(18))
             }
             addView(
                 style.text(
@@ -69,7 +69,9 @@ internal class DoseBalanceView(private val activity: ThemedActivity, private val
                 ),
                 LayoutParams(-1, -2).apply { bottomMargin = dp(if (style.studio) 10 else 4) },
             )
-            val row = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
+            val row = style.row().apply {
+                gravity = if (style.studio) Gravity.TOP else Gravity.CENTER_VERTICAL
+            }
             addView(row, LayoutParams(-1, -2))
             fun value(label: Int, key: String, accent: Boolean): Pair<TextView, StudioDotMatrixView?> {
                 val cell = style.column()
@@ -114,7 +116,11 @@ internal class DoseBalanceView(private val activity: ThemedActivity, private val
                 setImageDrawable(HomeVisualIcon.drawable(activity, "back", style.muted))
                 scaleX = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) 1f else -1f
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LayoutParams(dp(24), dp(24)).apply { marginStart = dp(8); marginEnd = dp(8) })
+            }, LayoutParams(dp(24), dp(24)).apply {
+                marginStart = dp(8)
+                marginEnd = dp(8)
+                if (style.studio) topMargin = dp(6)
+            })
             val afterPair = value(R.string.dose_balance_after, "after", true)
             after = afterPair.first
             afterDots = afterPair.second

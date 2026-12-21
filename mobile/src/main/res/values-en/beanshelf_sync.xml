@@ -1,0 +1,145 @@
+<resources>
+    <!-- Bean v3 Specialty Archive: Roast levels, Brew styles, Phases, Bento Cards -->
+    <string name="bean_v3_edit_profile">Edit Bean Profile</string>
+    <string name="bean_v3_edit_title">Edit Bean Profile</string>
+    <string name="bean_v3_edit_scope">Editing profile fields and roast date overrides keeps the immutable weight ledger intact.</string>
+    <string name="bean_v3_roast_date_edit">Edit Roast Date</string>
+    <string name="bean_v3_roast_date_today">Set to today</string>
+    <string name="bean_v3_roast_date_pick">Choose date</string>
+    <string name="bean_v3_roast_date_clear">Clear roast date</string>
+    <string name="bean_v3_roast_date_save_failed">Failed to save roast date</string>
+
+    <string name="bean_v3_card_roast">Roasting &amp; Positioning</string>
+    <string name="bean_v3_card_origin">Origin &amp; Terroir</string>
+    <string name="bean_v3_card_flavor">Flavor &amp; Tasting Notes</string>
+
+    <string name="bean_v3_accordion_roast">Roaster · Roast Level · Brew Style</string>
+    <string name="bean_v3_accordion_origin">Origin &amp; Terroir</string>
+    <string name="bean_v3_accordion_tasting">Resting · Price · Notes</string>
+    <string name="bean_v3_accordion_optional">Optional, tap to expand</string>
+    <string name="bean_v3_accordion_filled_count">%1$d filled</string>
+
+    <string name="bean_v3_roaster">Roaster</string>
+    <string name="bean_v3_roaster_hint">e.g. April, Sey, Tim Wendelboe</string>
+    <string name="bean_v3_roast_level">Roast Level</string>
+    <string name="bean_v3_roast_light">Light</string>
+    <string name="bean_v3_roast_medium_light">Medium-Light</string>
+    <string name="bean_v3_roast_medium">Medium</string>
+    <string name="bean_v3_roast_medium_dark">Medium-Dark</string>
+    <string name="bean_v3_roast_dark">Dark</string>
+    <string name="bean_v3_roast_extra_dark">Extra Dark</string>
+    <string name="bean_v3_agtron">Agtron</string>
+    <string name="bean_v3_agtron_hint">0–150, e.g. 72</string>
+    <string name="bean_v3_agtron_value">#%1$d</string>
+
+    <string name="bean_v3_brew_style">Brew Style</string>
+    <string name="bean_v3_brew_style_esp">Espresso</string>
+    <string name="bean_v3_brew_style_hand">Filter</string>
+    <string name="bean_v3_brew_style_omni">Omni</string>
+    <string name="bean_v3_default_dose">Default Dose</string>
+    <string name="bean_v3_default_dose_hint">e.g. 18.5</string>
+    <string name="bean_v3_last_grind">Recent Grind</string>
+
+    <string name="bean_v3_country">Country</string>
+    <string name="bean_v3_country_hint">e.g. Ethiopia, Panama</string>
+    <string name="bean_v3_region">Region</string>
+    <string name="bean_v3_region_hint">e.g. Yirgacheffe, Boquete</string>
+    <string name="bean_v3_farm">Farm / Station</string>
+    <string name="bean_v3_farm_hint">e.g. Esmeralda, Worka</string>
+    <string name="bean_v3_altitude">Altitude</string>
+    <string name="bean_v3_altitude_hint">e.g. 1950–2100m</string>
+    <string name="bean_v3_process">Process</string>
+    <string name="bean_v3_process_hint">e.g. Washed, Natural, Anaerobic Honey</string>
+    <string name="bean_v3_variety">Variety</string>
+    <string name="bean_v3_variety_hint">e.g. Gesha, Heirloom, Pink Bourbon</string>
+    <string name="bean_v3_lot_code">Lot Code</string>
+    <string name="bean_v3_lot_code_hint">e.g. LOT-2409A</string>
+
+    <string name="bean_v3_rest_days">Resting Days</string>
+    <string name="bean_v3_rest_days_hint">e.g. 7</string>
+    <string name="bean_v3_peak_days">Peak Window Days</string>
+    <string name="bean_v3_peak_days_hint">e.g. 45</string>
+    <string name="bean_v3_price">Purchase Price</string>
+    <string name="bean_v3_price_hint">e.g. 128</string>
+    <string name="bean_v3_price_label">Price &amp; Cost per Cup</string>
+    <string name="bean_v3_price_per_gram">¥%1$s/g</string>
+    <string name="bean_v3_cost_per_cup">~¥%1$s/cup (%2$sg)</string>
+    <string name="bean_v3_cost_total_and_gram">¥%1$s · ¥%2$s/g</string>
+    <string name="bean_v3_cost_preview_full">¥%1$s/g · ~¥%2$s/cup (%3$sg)</string>
+    <string name="bean_v3_cost_preview_gram_only">¥%1$s/g</string>
+    <string name="bean_v3_rating">Rating</string>
+    <string name="bean_v3_rating_value">%1$d / 5</string>
+    <string name="bean_v3_rating_clear">Clear rating</string>
+    <string name="bean_v3_brew_notes">Tasting &amp; Brew Notes</string>
+    <string name="bean_v3_brew_notes_hint">Flavor profile, recipe adjustments, or grind notes</string>
+    <string name="bean_v3_remark">Purchase Remark</string>
+    <string name="bean_v3_remark_hint">e.g. Promo bundle, cafe pickup</string>
+
+    <string name="bean_v3_phase_resting">Resting · %1$d d left</string>
+    <string name="bean_v3_phase_resting_short">Rest Day %1$d</string>
+    <string name="bean_v3_phase_peak">Peak · %1$d d left</string>
+    <string name="bean_v3_phase_peak_short">Peak</string>
+    <string name="bean_v3_phase_decline">Past Peak · +%1$d d</string>
+    <string name="bean_v3_phase_decline_short">Past Peak</string>
+    <string name="bean_v3_phase_chilled">Chilled</string>
+    <string name="bean_v3_phase_frozen">Frozen</string>
+    <string name="bean_v3_phase_done">Finished</string>
+    <string name="bean_v3_timeline_roast">Roast %1$s</string>
+    <string name="bean_v3_timeline_rest_end">Rest %1$d d</string>
+    <string name="bean_v3_timeline_peak_end">Peak %1$d d</string>
+    <string name="bean_v3_timeline_today">Day %1$d</string>
+
+    <string name="bean_v3_bad_agtron">Agtron must be between 0 and 150</string>
+    <string name="bean_v3_bad_days">Resting and peak days must be valid non-negative integers</string>
+    <string name="bean_v3_bad_price">Invalid purchase price</string>
+    <string name="bean_v3_bad_dose">Default dose must be greater than 0 g</string>
+    <string name="bean_v3_profile_save_failed">Failed to save bean profile</string>
+
+    <!-- Brew Review & History 3-level Rating -->
+    <string name="review_rating_label">Cup Rating</string>
+    <string name="review_rating_bad">Unsatisfied</string>
+    <string name="review_rating_ok">Okay</string>
+    <string name="review_rating_good">Satisfied</string>
+
+    <!-- Settings: BeanShelf LAN Sync Card -->
+    <string name="beanshelf_sync_section">BeanShelf LAN Sync</string>
+    <string name="beanshelf_sync_subtitle">Sync bean archives, weight ledger, brew curves, and tasting notes over local Wi-Fi</string>
+    <string name="beanshelf_sync_toggle_title">Enable LAN Sync Server</string>
+    <string name="beanshelf_sync_status_running">Server Running</string>
+    <string name="beanshelf_sync_status_stopped">Server Stopped</string>
+    <string name="beanshelf_sync_env_formal">Release · Port %1$d</string>
+    <string name="beanshelf_sync_env_mock">Mock · Port %1$d</string>
+    <string name="beanshelf_sync_mdns_online">mDNS online: %1$s</string>
+    <string name="beanshelf_sync_mdns_offline">mDNS standby (connect anytime via IP:Port below)</string>
+    <string name="beanshelf_sync_endpoint_label">Local LAN Address</string>
+    <string name="beanshelf_sync_endpoint_unavailable">No LAN IP detected (loopback 127.0.0.1:%1$d available)</string>
+    <string name="beanshelf_sync_copy_endpoint">Copy</string>
+    <string name="beanshelf_sync_copied_endpoint">Copied sync address: %1$s</string>
+
+    <string name="beanshelf_sync_pin_title">6-Digit PIN &amp; Offline QR</string>
+    <string name="beanshelf_sync_pin_hint">Scan QR or enter the PIN in BeanShelf Connect OpenHOYI</string>
+    <string name="beanshelf_sync_pin_empty">Tap to generate a 6-digit pairing PIN</string>
+    <string name="beanshelf_sync_pin_countdown">Expires in %1$d s</string>
+    <string name="beanshelf_sync_pin_expired">PIN expired, tap refresh</string>
+    <string name="beanshelf_sync_pin_refresh">Refresh PIN</string>
+    <string name="beanshelf_sync_qr_desc">BeanShelf LAN pairing QR code</string>
+
+    <string name="beanshelf_sync_pending_title">Pairing Request</string>
+    <string name="beanshelf_sync_pending_body">Device %1$s requests bidirectional sync. Confirm PIN: %2$s</string>
+    <string name="beanshelf_sync_pending_approve">Approve</string>
+    <string name="beanshelf_sync_pending_reject">Reject</string>
+
+    <string name="beanshelf_sync_paired_title">Paired Devices</string>
+    <string name="beanshelf_sync_paired_empty">No BeanShelf devices paired yet</string>
+    <string name="beanshelf_sync_paired_never_synced">Paired · Never synced</string>
+    <string name="beanshelf_sync_paired_last_sync">Last sync: %1$s</string>
+    <string name="beanshelf_sync_unpair">Unpair</string>
+    <string name="beanshelf_sync_unpair_title">Unpair Device</string>
+    <string name="beanshelf_sync_unpair_message">After unpairing %1$s, it must verify a new 6-digit PIN to sync again. Local bean data is untouched.</string>
+
+    <string name="beanshelf_sync_last_sync_none">No sync history yet</string>
+    <string name="beanshelf_sync_last_sync_summary">Last sync %1$s · %2$s</string>
+    <string name="beanshelf_sync_refresh_action">Refresh Broadcast &amp; Status</string>
+    <string name="beanshelf_sync_notification_channel">BeanShelf LAN Sync</string>
+    <string name="beanshelf_sync_notification_running">BeanShelf LAN sync running · Port %1$d</string>
+</resources>

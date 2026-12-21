@@ -1,0 +1,145 @@
+<resources>
+    <!-- Bean v3 Specialty Archive: Roast levels, Brew styles, Phases, Bento Cards -->
+    <string name="bean_v3_edit_profile">编辑豆档案</string>
+    <string name="bean_v3_edit_title">编辑咖啡豆档案</string>
+    <string name="bean_v3_edit_scope">编辑档案与烘焙日覆写不会改动已有不可变余量账本。</string>
+    <string name="bean_v3_roast_date_edit">修改烘焙日期</string>
+    <string name="bean_v3_roast_date_today">设为今天</string>
+    <string name="bean_v3_roast_date_pick">选择日期</string>
+    <string name="bean_v3_roast_date_clear">清除烘焙日期</string>
+    <string name="bean_v3_roast_date_save_failed">保存烘焙日期失败</string>
+
+    <string name="bean_v3_card_roast">烘焙与定位</string>
+    <string name="bean_v3_card_origin">产地风土</string>
+    <string name="bean_v3_card_flavor">风味与品鉴心得</string>
+
+    <string name="bean_v3_accordion_roast">烘焙商 · 烘焙度 · 冲煮定位</string>
+    <string name="bean_v3_accordion_origin">产地风土</string>
+    <string name="bean_v3_accordion_tasting">养豆 · 价格 · 心得</string>
+    <string name="bean_v3_accordion_optional">选填，点击展开</string>
+    <string name="bean_v3_accordion_filled_count">已填 %1$d 项</string>
+
+    <string name="bean_v3_roaster">烘焙商</string>
+    <string name="bean_v3_roaster_hint">如：治光师、豆叔、April</string>
+    <string name="bean_v3_roast_level">烘焙度</string>
+    <string name="bean_v3_roast_light">浅烘</string>
+    <string name="bean_v3_roast_medium_light">中浅烘</string>
+    <string name="bean_v3_roast_medium">中烘</string>
+    <string name="bean_v3_roast_medium_dark">中深烘</string>
+    <string name="bean_v3_roast_dark">深烘</string>
+    <string name="bean_v3_roast_extra_dark">超深烘</string>
+    <string name="bean_v3_agtron">Agtron 色值</string>
+    <string name="bean_v3_agtron_hint">0–150，如 72</string>
+    <string name="bean_v3_agtron_value">#%1$d</string>
+
+    <string name="bean_v3_brew_style">冲煮定位</string>
+    <string name="bean_v3_brew_style_esp">意式 SOE</string>
+    <string name="bean_v3_brew_style_hand">手冲</string>
+    <string name="bean_v3_brew_style_omni">全能</string>
+    <string name="bean_v3_default_dose">默认粉重</string>
+    <string name="bean_v3_default_dose_hint">如 18.5</string>
+    <string name="bean_v3_last_grind">常用研磨度</string>
+
+    <string name="bean_v3_country">产国</string>
+    <string name="bean_v3_country_hint">如：埃塞俄比亚、巴拿马</string>
+    <string name="bean_v3_region">产区</string>
+    <string name="bean_v3_region_hint">如：耶加雪菲、波奎特</string>
+    <string name="bean_v3_farm">庄园 / 处理站</string>
+    <string name="bean_v3_farm_hint">如：翡翠庄园、果丁丁</string>
+    <string name="bean_v3_altitude">海拔</string>
+    <string name="bean_v3_altitude_hint">如：1950–2100m</string>
+    <string name="bean_v3_process">处理法</string>
+    <string name="bean_v3_process_hint">如：水洗、日晒、厌氧蜜处理</string>
+    <string name="bean_v3_variety">豆种</string>
+    <string name="bean_v3_variety_hint">如：瑰夏、原生种、粉波旁</string>
+    <string name="bean_v3_lot_code">生豆批次号</string>
+    <string name="bean_v3_lot_code_hint">如：LOT-2409A</string>
+
+    <string name="bean_v3_rest_days">养豆天数</string>
+    <string name="bean_v3_rest_days_hint">如 7</string>
+    <string name="bean_v3_peak_days">赏味期总天数</string>
+    <string name="bean_v3_peak_days_hint">如 45</string>
+    <string name="bean_v3_price">购入价格</string>
+    <string name="bean_v3_price_hint">如 128</string>
+    <string name="bean_v3_price_label">价格与单杯成本</string>
+    <string name="bean_v3_price_per_gram">¥%1$s/g</string>
+    <string name="bean_v3_cost_per_cup">单杯约 ¥%1$s（按 %2$sg）</string>
+    <string name="bean_v3_cost_total_and_gram">¥%1$s · ¥%2$s/g</string>
+    <string name="bean_v3_cost_preview_full">克价 ¥%1$s/g · 单杯约 ¥%2$s（按 %3$sg）</string>
+    <string name="bean_v3_cost_preview_gram_only">克价 ¥%1$s/g</string>
+    <string name="bean_v3_rating">星级评价</string>
+    <string name="bean_v3_rating_value">%1$d / 5 星</string>
+    <string name="bean_v3_rating_clear">清除评分</string>
+    <string name="bean_v3_brew_notes">品鉴与冲煮心得</string>
+    <string name="bean_v3_brew_notes_hint">记录风味表现、冲煮参数或研磨建议</string>
+    <string name="bean_v3_remark">购买 / 活动备注</string>
+    <string name="bean_v3_remark_hint">如：双十一拼团、门店自提</string>
+
+    <string name="bean_v3_phase_resting">养豆期 · 还差 %1$d 天</string>
+    <string name="bean_v3_phase_resting_short">养豆第 %1$d 天</string>
+    <string name="bean_v3_phase_peak">赏味期 · 剩 %1$d 天</string>
+    <string name="bean_v3_phase_peak_short">赏味期</string>
+    <string name="bean_v3_phase_decline">衰退期 · +%1$d 天</string>
+    <string name="bean_v3_phase_decline_short">已过赏味</string>
+    <string name="bean_v3_phase_chilled">冷藏</string>
+    <string name="bean_v3_phase_frozen">冷冻</string>
+    <string name="bean_v3_phase_done">已喝完</string>
+    <string name="bean_v3_timeline_roast">烘焙 %1$s</string>
+    <string name="bean_v3_timeline_rest_end">养豆 %1$d 天</string>
+    <string name="bean_v3_timeline_peak_end">赏味 %1$d 天</string>
+    <string name="bean_v3_timeline_today">第 %1$d 天</string>
+
+    <string name="bean_v3_bad_agtron">Agtron 色值需在 0–150 之间</string>
+    <string name="bean_v3_bad_days">养豆与赏味天数需为有效非负整数</string>
+    <string name="bean_v3_bad_price">购入价格格式无效</string>
+    <string name="bean_v3_bad_dose">默认粉重需为大于 0 的克数</string>
+    <string name="bean_v3_profile_save_failed">保存咖啡豆档案失败</string>
+
+    <!-- Brew Review & History 3-level Rating -->
+    <string name="review_rating_label">本杯评价</string>
+    <string name="review_rating_bad">不满意</string>
+    <string name="review_rating_ok">还可以</string>
+    <string name="review_rating_good">满意</string>
+
+    <!-- Settings: BeanShelf LAN Sync Card -->
+    <string name="beanshelf_sync_section">豆仓同步服务</string>
+    <string name="beanshelf_sync_subtitle">与局域网内的豆仓 App 双向同步豆库档案、余量扣减、出杯曲线与品鉴笔记</string>
+    <string name="beanshelf_sync_toggle_title">开启局域网同步服务</string>
+    <string name="beanshelf_sync_status_running">服务运行中</string>
+    <string name="beanshelf_sync_status_stopped">服务已关闭</string>
+    <string name="beanshelf_sync_env_formal">正式版 · 端口 %1$d</string>
+    <string name="beanshelf_sync_env_mock">Mock 环境 · 端口 %1$d</string>
+    <string name="beanshelf_sync_mdns_online">mDNS 广播在线：%1$s</string>
+    <string name="beanshelf_sync_mdns_offline">mDNS 广播待机（可随时使用下方 IP:端口直连）</string>
+    <string name="beanshelf_sync_endpoint_label">本机局域网地址</string>
+    <string name="beanshelf_sync_endpoint_unavailable">未检测到局域网 IP（支持本机 127.0.0.1:%1$d）</string>
+    <string name="beanshelf_sync_copy_endpoint">复制地址</string>
+    <string name="beanshelf_sync_copied_endpoint">已复制同步地址：%1$s</string>
+
+    <string name="beanshelf_sync_pin_title">6 位配对码与离线扫码</string>
+    <string name="beanshelf_sync_pin_hint">在豆仓「连接 OpenHOYI」中扫描二维码或输入配对码</string>
+    <string name="beanshelf_sync_pin_empty">点击生成 6 位动态配对码</string>
+    <string name="beanshelf_sync_pin_countdown">有效剩余 %1$d 秒</string>
+    <string name="beanshelf_sync_pin_expired">配对码已过期，请刷新</string>
+    <string name="beanshelf_sync_pin_refresh">刷新配对码</string>
+    <string name="beanshelf_sync_qr_desc">豆仓局域网配对二维码</string>
+
+    <string name="beanshelf_sync_pending_title">收到配对请求</string>
+    <string name="beanshelf_sync_pending_body">设备「%1$s」请求建立双向同步，请确认配对码：%2$s</string>
+    <string name="beanshelf_sync_pending_approve">允许配对</string>
+    <string name="beanshelf_sync_pending_reject">拒绝</string>
+
+    <string name="beanshelf_sync_paired_title">已配对设备</string>
+    <string name="beanshelf_sync_paired_empty">尚未配对任何豆仓设备</string>
+    <string name="beanshelf_sync_paired_never_synced">已配对 · 尚未同步</string>
+    <string name="beanshelf_sync_paired_last_sync">上次同步：%1$s</string>
+    <string name="beanshelf_sync_unpair">解除配对</string>
+    <string name="beanshelf_sync_unpair_title">解除设备配对</string>
+    <string name="beanshelf_sync_unpair_message">解除「%1$s」后，该设备需重新验证 6 位配对码才能继续同步，本机豆库数据不受影响。</string>
+
+    <string name="beanshelf_sync_last_sync_none">尚无同步记录</string>
+    <string name="beanshelf_sync_last_sync_summary">最近同步 %1$s · %2$s</string>
+    <string name="beanshelf_sync_refresh_action">刷新广播与状态</string>
+    <string name="beanshelf_sync_notification_channel">豆仓局域网同步</string>
+    <string name="beanshelf_sync_notification_running">豆仓局域网同步服务运行中 · 端口 %1$d</string>
+</resources>

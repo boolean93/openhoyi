@@ -162,4 +162,37 @@ class BrewJournalTest {
         journal.observe(shot())
         rejects { journal.edit("shot", BrewJournal.Notes(doseMg = -1)) }
     }
+
+    @Test fun schemaFiveRatingAndUserNotesTimestampRoundTripAndDowngradeCleanly() {
+        val store = Store()
+        var now = 1_766_217_000_000L
+        val journal = BrewJournal(store, clock = { now })
+        journal.observe(shot().copy(status = "ENDED", endedAtMs = 200, elapsedMs = 100, weightHundredthsGram = 3600))
+
+        // Without rating or notesUpdatedAtMs, journal stays schema 3 for backward compatibility
+        journal.edit("shot", BrewJournal.Notes(beanId = "b1", beanName = "Guji", doseMg = 18_000L))
+        assertEquals(3, org.json.JSONObject(store.document!!).getInt("schema"))
+
+        // User edits taste + rating -> upgrades to schema 5 and stamps notesUpdatedAtMs
+        journal.editUserNotes(
+            "shot",
+            journal.find("shot")!!.notes.copy(taste = "柑橘甜感", rating = 5),
+        )
+        assertEquals(5, org.json.JSONObject(store.document!!).getInt("schema"))
+        val reopened = BrewJournal(store)
+        val loadedNotes = reopened.find("shot")!!.notes
+        assertEquals(5, loadedNotes.rating)
+        assertEquals(now, loadedNotes.notesUpdatedAtMs)
+        assertEquals("柑橘甜感", loadedNotes.taste)
+
+        // System-only bean clear (revert) via editUserNotes does NOT refresh notesUpdatedAtMs
+        now += 60_000L
+        reopened.editUserNotes("shot", loadedNotes.copy(beanId = null, beanName = null, doseMg = null), nowMs = now)
+        assertEquals(1_766_217_000_000L, reopened.find("shot")!!.notes.notesUpdatedAtMs)
+        assertEquals(5, reopened.find("shot")!!.notes.rating)
+
+        // Invalid ratings are rejected
+        rejects { reopened.edit("shot", loadedNotes.copy(rating = 0)) }
+        rejects { reopened.edit("shot", loadedNotes.copy(rating = 6)) }
+    }
 }
