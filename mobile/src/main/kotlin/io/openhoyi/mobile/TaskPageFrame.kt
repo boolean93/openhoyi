@@ -128,10 +128,13 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
         val railRight = railInset + layout.rail.right
         val railBottom = layout.rail.bottom
         if (configuredCompactRail) {
+            // The phone landscape rail hugs the left edge clear of the centered bottom gesture bar;
+            // TaskShellStatusView already provides a 6dp bottom margin, so omit extra bottom bar inset here.
+            val compactRailBottom = 0
             if (railHost.paddingLeft != railLeft || railHost.paddingTop != railTop ||
-                railHost.paddingRight != railRight || railHost.paddingBottom != railBottom
+                railHost.paddingRight != railRight || railHost.paddingBottom != compactRailBottom
             ) {
-                railHost.setPadding(railLeft, railTop, railRight, railBottom)
+                railHost.setPadding(railLeft, railTop, railRight, compactRailBottom)
             }
             if (railScroll.paddingLeft != 0 || railScroll.paddingTop != 0 ||
                 railScroll.paddingRight != 0 || railScroll.paddingBottom != 0
@@ -212,11 +215,17 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
         val compactRailGapDp = if (allDestinations && mode == TaskNavigationMode.RAIL &&
             (phoneLandscapeRail || fullRailHeight + statusHeight > usableHeight)
         ) {
-            // On phone landscape rails, budget the pinned hardware summary first so both nav and status stay visible.
-            val navBudgetDp = if (phoneLandscapeRail) ((usableHeight - statusHeight).coerceAtLeast(0) / density).toInt()
-                else usableHeightDp
             val count = visibility.visibleAll().size
-            (((navBudgetDp - count * 48) / (count + 1)).coerceIn(0, 8))
+            if (phoneLandscapeRail) {
+                val railAvailableDp = ((height - rawSystemBarInsets.top).coerceAtLeast(0) / density).toInt()
+                TaskLayoutPolicy.phoneLandscapeRailNavGapDp(
+                    availableRailHeightDp = railAvailableDp,
+                    statusHeightDp = kotlin.math.ceil(statusHeight / density).toInt(),
+                    visibleItemCount = count,
+                )
+            } else {
+                (((usableHeightDp - count * 48) / (count + 1)).coerceIn(0, 8))
+            }
         } else null
         navigation.render(mode, allDestinations || mode == TaskNavigationMode.RAIL && !compactTools,
             compactRailGapDp = compactRailGapDp)

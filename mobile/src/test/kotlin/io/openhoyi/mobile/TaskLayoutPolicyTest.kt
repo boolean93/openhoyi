@@ -131,6 +131,17 @@ class TaskLayoutPolicyTest {
         assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 414, availableHeightDp = 521))
     }
 
+    @Test
+    fun phoneLandscapeRailNavGapFitsSixItemsAndCompactStatusOn400DpPhones() {
+        // 400dp phone landscape with 27dp status bar => 373dp rail height, 73dp compact card => 300dp nav budget.
+        assertEquals(1, TaskLayoutPolicy.phoneLandscapeRailNavGapDp(availableRailHeightDp = 373, statusHeightDp = 73, visibleItemCount = 6))
+        // 360dp tight phone => 336dp rail height, 73dp compact card => 0dp gap so nav scrolls cleanly.
+        assertEquals(0, TaskLayoutPolicy.phoneLandscapeRailNavGapDp(availableRailHeightDp = 336, statusHeightDp = 73, visibleItemCount = 6))
+        // Fewer visible tabs recover comfortable gutters up to 8dp max.
+        assertEquals(8, TaskLayoutPolicy.phoneLandscapeRailNavGapDp(availableRailHeightDp = 373, statusHeightDp = 73, visibleItemCount = 5))
+        assertEquals(0, TaskLayoutPolicy.phoneLandscapeRailNavGapDp(availableRailHeightDp = 373, statusHeightDp = 73, visibleItemCount = 0))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun negativeDimensionsAreNotValidLayoutEvidence() {
         TaskLayoutPolicy.decide(-1, 600)

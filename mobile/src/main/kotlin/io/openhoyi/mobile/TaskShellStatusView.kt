@@ -107,7 +107,7 @@ internal class TaskShellStatusView(
     }
     private fun compactStatusText(id: String, ink: Boolean = false) = TextView(host).apply {
         tag = id
-        style.apply(this, TaskProductVisualStyle.Type(11, if (ink) 500 else 400, 14), !ink)
+        style.apply(this, TaskProductVisualStyle.Type(11, if (ink) 500 else 400, 13), !ink)
         setTextColor(if (ink) chrome.ink else secondaryStatusColor())
         gravity = Gravity.CENTER
         setSingleLine(false)
@@ -132,7 +132,7 @@ internal class TaskShellStatusView(
         orientation = VERTICAL
         gravity = Gravity.CENTER
         minimumHeight = style.dp(48)
-        setPadding(style.dp(6), style.dp(5), style.dp(6), style.dp(5))
+        setPadding(style.dp(6), style.dp(4), style.dp(6), style.dp(4))
         background = chrome.cardBackground()
         tintPanelForWallpaper((host.application as MobileApplication).pageBackgrounds,
             chrome.cardBackground(withWallpaper = true))
@@ -148,8 +148,8 @@ internal class TaskShellStatusView(
         addView(compactCoffeeName, LayoutParams(-1, -2))
         addView(compactCoffeeStatus, LayoutParams(-1, -2))
         addView(compactSummaryDivider, LayoutParams(-1, style.dp(1).coerceAtLeast(1)).apply {
-            topMargin = style.dp(3)
-            bottomMargin = style.dp(3)
+            topMargin = style.dp(2)
+            bottomMargin = style.dp(2)
             marginStart = style.dp(2)
             marginEnd = style.dp(2)
         })
@@ -457,7 +457,7 @@ internal class TaskShellStatusView(
             MeasureSpec.makeMeasureSpec(inner, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
         )
-        return style.dp(10) + maxOf(compactSummaryCard.minimumHeight, compactSummaryCard.measuredHeight)
+        return style.dp(8) + maxOf(compactSummaryCard.minimumHeight, compactSummaryCard.measuredHeight)
     }
 
     private fun detachGroup(group: LinearLayout) {
@@ -468,6 +468,8 @@ internal class TaskShellStatusView(
         if (!compactRailMode) return
         detachGroup(coffeeGroup)
         detachGroup(scaleGroup)
+        coffeeFacts.layoutParams = LayoutParams(-1, -2)
+        scaleFacts.layoutParams = LayoutParams(-1, -2)
         hiddenDetailHolder.removeAllViews()
         hiddenDetailHolder.addView(coffeeGroup, LayoutParams(-1, -2))
         hiddenDetailHolder.addView(scaleGroup, LayoutParams(-1, -2))
@@ -489,15 +491,19 @@ internal class TaskShellStatusView(
         detachGroup(scaleGroup)
         coffeeGroup.visibility = View.VISIBLE
         scaleGroup.visibility = View.VISIBLE
+        // Keep facts weighted inside each column so both bottom action buttons align on one horizontal baseline.
+        coffeeFacts.layoutParams = LayoutParams(-1, LayoutParams.WRAP_CONTENT, 1f)
+        scaleFacts.layoutParams = LayoutParams(-1, LayoutParams.WRAP_CONTENT, 1f)
         val body = LinearLayout(host).apply {
-            orientation = VERTICAL
+            orientation = HORIZONTAL
+            isBaselineAligned = false
             setPadding(style.dp(16), style.dp(8), style.dp(16), style.dp(8))
-            addView(coffeeGroup, LayoutParams(-1, -2))
-            addView(View(host).apply { setBackgroundColor(style.border) }, LayoutParams(-1, style.dp(1).coerceAtLeast(1)).apply {
-                topMargin = style.dp(10)
-                bottomMargin = style.dp(10)
+            addView(coffeeGroup, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            addView(View(host).apply { setBackgroundColor(style.border) }, LayoutParams(style.dp(1).coerceAtLeast(1), LayoutParams.MATCH_PARENT).apply {
+                marginStart = style.dp(12)
+                marginEnd = style.dp(12)
             })
-            addView(scaleGroup, LayoutParams(-1, -2))
+            addView(scaleGroup, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
         val scroll = android.widget.ScrollView(host).apply {
             addView(body, android.widget.FrameLayout.LayoutParams(-1, -2))
@@ -564,7 +570,7 @@ internal class TaskShellStatusView(
         if (nextCompact) {
             orientation = VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            basePadding = SystemBarInsets(style.dp(6), style.dp(4), style.dp(6), style.dp(6))
+            basePadding = SystemBarInsets(style.dp(6), style.dp(2), style.dp(6), style.dp(6))
             applyPadding()
             addView(compactSummaryCard, LayoutParams(-1, -2))
             hiddenDetailHolder.addView(coffeeGroup, LayoutParams(-1, -2))
