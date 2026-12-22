@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "33da6289804bd9de18cb7b222d20a3441f24306222810a812b2968d7e662b63e",
+  "sha256": "71cd10e316ac36f7af0c688e308916c8ba13dd5eedaf609c00544fd8eaa48f88",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
@@ -1207,6 +1207,8 @@
     "sequence_preset_xbloom_omni_note": "参考 xBloom Brew on Omni Dripper 通用模板：15.0 g 粉（1:17），xBloom 参考研磨 62 格（120 RPM）；全程 93 °C 恒温适合平底或通用滤杯。",
     "sequence_preset_xbloom_iced_name": "xBloom Iced Brew 冰手冲",
     "sequence_preset_xbloom_iced_note": "参考 xBloom Iced Brew 通用模板：15.0 g 粉（xBloom 参考研磨 52 格，偏细），热注水 210 mL，请提前在下壶放入约 70–90 g 冰块急冷。",
+    "sequence_preset_decent_filter3_15g_name": "Filter3 15g 手冲",
+    "sequence_preset_decent_filter3_15g_note": "改编自 DE1 Filter3（22g→15g 缩放，非官方）：原 0.75 mL/s 按最低 1.0 mL/s 配段间停顿保持 216 mL 节奏；Wet 1b 后摇匀，末段等滴滤。粗研磨。",
     "sequence_field_pours": "注水段数",
     "sequence_field_water_per_pour": "单段水量",
     "sequence_field_first_pour": "首段闷蒸水量",

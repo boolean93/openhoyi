@@ -1593,4 +1593,42 @@ class CurveSequenceTest {
         assertEquals(SequenceExecutionController.REASON_INTER_POUR_PREHEAT_UNKNOWN, unknownCtrl.terminalReason)
         assertNull(unknownCtrl.pendingInterPourPreheatTarget(true, 93, 8250, true, 0x114, nowMs = 20_000L))
     }
+
+    @Test
+    fun decentFilter3_15gPresetValidatesAndRoundsTripsThroughShareCodecAndQr() {
+        val doc = CurveSequenceCatalog.DecentPreset.FILTER3_15G.buildDocument(
+            name = "Filter3 15g 手冲",
+            brewNote = "改编自 DE1 Filter3（22g→15g 缩放，非官方）：原 0.75 mL/s 按最低 1.0 mL/s 配段间停顿保持 216 mL 节奏；Wet 1b 后摇匀，末段等滴滤。粗研磨。",
+        )
+        doc.validate()
+        assertEquals("seq-preset-decent-filter3-15g", doc.id)
+        assertEquals(150, doc.doseTenthsGram)
+        assertEquals(5, doc.totalRunsCount)
+        assertEquals(216, doc.totalPlannedWaterMl)
+        assertEquals(240, doc.estimatedTotalSeconds)
+
+        val runs = doc.buildRuns()
+        assertEquals(listOf(94, 92, 92, 90, 88), runs.map { it.desiredTemperatureC })
+        assertEquals(listOf(51, 23, 22, 45, 75), runs.map { it.plannedWaterMl })
+        assertEquals(listOf(34, 10, 10, 10, 10), runs.map { it.parameters.target1 })
+        assertEquals(listOf(30, 7, 8, 15, 0), runs.map { it.minRestAfterSeconds })
+
+        val shareUrl = CurveShareCodec.encodeShareUrl(doc)
+        val decoded = CurveShareCodec.decodeAnyImportInput(shareUrl) as DecodedCurveShare.Sequence
+        assertEquals(doc.name, decoded.document.name)
+        assertEquals(doc.totalPlannedWaterMl, decoded.document.totalPlannedWaterMl)
+        assertEquals(doc.buildRuns().map { it.desiredTemperatureC }, decoded.document.buildRuns().map { it.desiredTemperatureC })
+        assertEquals(doc.buildRuns().map { it.plannedWaterMl }, decoded.document.buildRuns().map { it.plannedWaterMl })
+
+        val qr = CurveQrMatrix.encode(shareUrl)
+        assertTrue(qr.size in 21..177)
+
+        // Cooling step-down from 94C -> 92C must dispatch rhythmically without waiting to cool down.
+        val ctrl = SequenceExecutionController(doc, runs, "shot-filter3-15g", false, 0, startedAtMs = 0L)
+        ctrl.onUnderlyingState(ExtractionState.ENDED_OBSERVED, 15_000L)
+        assertNull(ctrl.pendingInterPourPreheatTarget(true, 94, 9350, true, 0x114, nowMs = 15_500L))
+        val dispatch2 = ctrl.evaluateRestTick(45_000L, coffeeReady = true, studioMode = true, correctedHundredthsC = 9350, boilerHeatingEnabled = true, firmwareInteger = 0x114)
+        assertTrue(dispatch2 is SequenceExecutionController.RestTickAction.DispatchNextRun)
+        assertEquals(94, (dispatch2 as SequenceExecutionController.RestTickAction.DispatchNextRun).effectiveParameters.temperatureC)
+    }
 }

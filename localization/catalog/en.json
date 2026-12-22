@@ -1197,6 +1197,8 @@
   "sequence_preset_xbloom_omni_note": "Adapted from xBloom Brew on Omni Dripper: 15.0 g dose (1:17), xBloom grind ref #62 (120 RPM). Constant 93 °C suits flat-bottom or general pour-over drippers.",
   "sequence_preset_xbloom_iced_name": "xBloom Iced Brew",
   "sequence_preset_xbloom_iced_note": "Adapted from xBloom Iced Brew: 15.0 g dose (xBloom grind ref #52, finer), 210 mL hot pours. Place about 70–90 g of ice in the server beforehand for flash chilling.",
+  "sequence_preset_decent_filter3_15g_name": "Filter3 15g Pour-Over",
+  "sequence_preset_decent_filter3_15g_note": "Unofficial 15g scaling from DE1 Filter3 (22g): 0.75->1.0 mL/s floor with rests matching 216 mL rhythm. Swirl after Wet 1b; wait for drawdown. Very coarse grind.",
   "sequence_field_pours": "Pours",
   "sequence_field_water_per_pour": "Water / Pour",
   "sequence_field_first_pour": "First Pour",

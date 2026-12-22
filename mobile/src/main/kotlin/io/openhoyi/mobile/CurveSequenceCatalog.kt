@@ -197,49 +197,91 @@ internal object CurveSequenceCatalog {
         fun document(context: Context): CurveSequenceDocument =
             buildDocument(name = context.getString(nameRes), brewNote = context.getString(noteRes))
 
-        internal fun buildDocument(name: String, brewNote: String): CurveSequenceDocument {
-            val steps = pours.mapIndexed { index, spec ->
-                val firstHalfMl = max(1, spec.volumeMl / 2)
-                val secondHalfMl = max(1, spec.volumeMl - firstHalfMl)
-                val stepCurve = CustomCurveDocument(
-                    id = "draft-${UUID.nameUUIDFromBytes("$id-pour-$index".toByteArray(Charsets.UTF_8))}",
-                    name = "$name #${index + 1}",
-                    temperatureC = spec.temperatureC,
-                    targetHundredthsGram = 0,
-                    controlMode = CustomCurveDocument.ControlMode.FLOW,
-                    stages = listOf(
-                        CustomCurveDocument.Stage(spec.flowTenthsMlPerSecond, firstHalfMl * 10),
-                        CustomCurveDocument.Stage(spec.flowTenthsMlPerSecond, secondHalfMl * 10),
-                    ),
-                    totalWaterLimitMl = spec.volumeMl,
-                    configuration = CustomCurveDocument.Configuration(
-                        pressureLogic = false,
-                        variableFlowLogic = true,
-                        firstSegmentFlowMode = true,
-                        preinfusionSeconds = 0,
-                        firstDurationSeconds = 0,
-                        compensationHundredthsGram = 0,
-                        inactiveStages = listOf(CustomCurveDocument.Stage(0, 0), CustomCurveDocument.Stage(0, 0)),
-                    ),
-                )
-                CurveSequenceDocument.GroupStep(
-                    sourceCurveId = null,
-                    stepName = String.format(Locale.ROOT, "%s (%d mL)", spec.label, spec.volumeMl),
-                    curve = stepCurve,
-                    repeatCount = 1,
-                    restAfterSeconds = spec.restAfterSeconds.coerceIn(CurveSequenceDocument.MIN_SETTLE_SECONDS, 180),
-                )
-            }
-            return CurveSequenceDocument(
-                id = id,
-                name = name,
+        internal fun buildDocument(name: String, brewNote: String): CurveSequenceDocument =
+            buildCustomGroupDocument(id, name, doseTenthsGram, brewNote, pours)
+    }
+
+    /**
+     * Built-in Decent Filter3 15g adaptation (unofficial 15/22 scaling of DE1 Filter3).
+     * Flow steps below OpenHOYI's 1.0 mL/s floor (0.75 mL/s) run at 1.0 mL/s with
+     * cycle-matched rests to preserve the exact 216 mL total water and stage rhythm.
+     */
+    enum class DecentPreset(
+        val id: String,
+        val nameRes: Int,
+        val doseTenthsGram: Int,
+        val noteRes: Int,
+        val pours: List<PourSpec>,
+    ) {
+        FILTER3_15G(
+            id = "seq-preset-decent-filter3-15g",
+            nameRes = R.string.sequence_preset_decent_filter3_15g_name,
+            doseTenthsGram = 150,
+            noteRes = R.string.sequence_preset_decent_filter3_15g_note,
+            pours = listOf(
+                PourSpec("Prewet", 51, 94, 34, 30),
+                PourSpec("Wet 1a", 23, 92, 10, 7),
+                PourSpec("Wet 1b", 22, 92, 10, 8),
+                PourSpec("Wet 2", 45, 90, 10, 15),
+                PourSpec("Wet 3", 75, 88, 10, 10),
+            ),
+        );
+
+        fun document(context: Context): CurveSequenceDocument =
+            buildDocument(name = context.getString(nameRes), brewNote = context.getString(noteRes))
+
+        internal fun buildDocument(name: String, brewNote: String): CurveSequenceDocument =
+            buildCustomGroupDocument(id, name, doseTenthsGram, brewNote, pours)
+    }
+
+    private fun buildCustomGroupDocument(
+        id: String,
+        name: String,
+        doseTenthsGram: Int,
+        brewNote: String,
+        pours: List<PourSpec>,
+    ): CurveSequenceDocument {
+        val steps = pours.mapIndexed { index, spec ->
+            val firstHalfMl = max(1, spec.volumeMl / 2)
+            val secondHalfMl = max(1, spec.volumeMl - firstHalfMl)
+            val stepCurve = CustomCurveDocument(
+                id = "draft-${UUID.nameUUIDFromBytes("$id-pour-$index".toByteArray(Charsets.UTF_8))}",
+                name = "$name #${index + 1}",
+                temperatureC = spec.temperatureC,
                 targetHundredthsGram = 0,
-                mode = CurveSequenceDocument.Mode.CUSTOM_GROUP,
-                customGroup = CurveSequenceDocument.CustomGroupConfig(steps = steps, groupRepeatCount = 1),
-                doseTenthsGram = doseTenthsGram,
-                brewNote = brewNote,
-            ).also { it.validate() }
+                controlMode = CustomCurveDocument.ControlMode.FLOW,
+                stages = listOf(
+                    CustomCurveDocument.Stage(spec.flowTenthsMlPerSecond, firstHalfMl * 10),
+                    CustomCurveDocument.Stage(spec.flowTenthsMlPerSecond, secondHalfMl * 10),
+                ),
+                totalWaterLimitMl = spec.volumeMl,
+                configuration = CustomCurveDocument.Configuration(
+                    pressureLogic = false,
+                    variableFlowLogic = true,
+                    firstSegmentFlowMode = true,
+                    preinfusionSeconds = 0,
+                    firstDurationSeconds = 0,
+                    compensationHundredthsGram = 0,
+                    inactiveStages = listOf(CustomCurveDocument.Stage(0, 0), CustomCurveDocument.Stage(0, 0)),
+                ),
+            )
+            CurveSequenceDocument.GroupStep(
+                sourceCurveId = null,
+                stepName = String.format(Locale.ROOT, "%s (%d mL)", spec.label, spec.volumeMl),
+                curve = stepCurve,
+                repeatCount = 1,
+                restAfterSeconds = spec.restAfterSeconds.coerceIn(CurveSequenceDocument.MIN_SETTLE_SECONDS, 180),
+            )
         }
+        return CurveSequenceDocument(
+            id = id,
+            name = name,
+            targetHundredthsGram = 0,
+            mode = CurveSequenceDocument.Mode.CUSTOM_GROUP,
+            customGroup = CurveSequenceDocument.CustomGroupConfig(steps = steps, groupRepeatCount = 1),
+            doseTenthsGram = doseTenthsGram,
+            brewNote = brewNote,
+        ).also { it.validate() }
     }
 
     fun preparationNoteRes(doc: CurveSequenceDocument): Int? {
@@ -261,6 +303,16 @@ internal object CurveSequenceCatalog {
                 sequenceDocument = doc,
             )
         } + XBloomPreset.entries.map { preset ->
+            val doc = preset.document(context)
+            CurveLibraryItem(
+                id = doc.id,
+                name = doc.name,
+                category = CurveCategoryFilter.SEQUENCE.legacyKey,
+                details = "",
+                controlProfile = null,
+                sequenceDocument = doc,
+            )
+        } + DecentPreset.entries.map { preset ->
             val doc = preset.document(context)
             CurveLibraryItem(
                 id = doc.id,
