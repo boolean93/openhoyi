@@ -8,7 +8,7 @@ import android.widget.ScrollView
 internal object HomeViewportBudget {
     fun install(root: View, content: LinearLayout, boilerRow: MachineHomeView,
         boilerDials: List<BoilerTemperatureDial>, phoneHome: Boolean, compactType: Boolean,
-        compactLandscapeStop: View?) {
+        compactLandscapeStop: View?, phoneLandscapeHome: Boolean = false, quickRow: View? = null) {
         val resources = root.resources
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
         run {
@@ -28,14 +28,33 @@ internal object HomeViewportBudget {
                     portraitBudget?.let { boilerRow.setPortraitHeroHeight(dp(it.hero)) }
                     // Reserve the measured header, quick curves, warnings and padding first.
                     // Content may be viewport-filled, so sum children rather than its height.
-                    val otherHeight = content.paddingTop + content.paddingBottom +
-                        (0 until content.childCount).sumOf { index ->
-                            val child = content.getChildAt(index)
-                            if (child === boilerRow || child.visibility == View.GONE) 0 else {
-                                val params = child.layoutParams as LinearLayout.LayoutParams
-                                child.height + params.topMargin + params.bottomMargin
-                            }
-                        } + (boilerRow.layoutParams as LinearLayout.LayoutParams).let { it.topMargin + it.bottomMargin }
+                    val nonBoilerHeight = (0 until content.childCount).sumOf { index ->
+                        val child = content.getChildAt(index)
+                        if (child === boilerRow || child.visibility == View.GONE) 0 else {
+                            val params = child.layoutParams as LinearLayout.LayoutParams
+                            child.height + params.topMargin + params.bottomMargin
+                        }
+                    } + (boilerRow.layoutParams as LinearLayout.LayoutParams).let { it.topMargin + it.bottomMargin }
+                    val effectiveBottomPad = if (phoneLandscapeHome) {
+                        val density = resources.displayMetrics.density
+                        val naturalBoiler = boilerRow.naturalLandscapeHeight.takeIf { it > 0 } ?: boilerRow.height
+                        val naturalTotalDp = ((content.paddingTop + nonBoilerHeight + naturalBoiler) / density).toInt()
+                        val availableDp = (available / density).toInt()
+                        val systemBottomInsetDp = (root.paddingBottom / density).toInt()
+                        val targetBottomPad = dp(HomeLandscapeBudget.phoneLandscapeBottomPaddingDp(
+                            availableHeightDp = availableDp,
+                            naturalContentHeightDp = naturalTotalDp,
+                            systemBottomInsetDp = systemBottomInsetDp,
+                            shortcutsVisible = quickRow?.visibility == View.VISIBLE,
+                        ))
+                        if (content.paddingBottom != targetBottomPad) {
+                            content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, targetBottomPad)
+                        }
+                        targetBottomPad
+                    } else {
+                        content.paddingBottom
+                    }
+                    val otherHeight = content.paddingTop + effectiveBottomPad + nonBoilerHeight
                     val machineHeight = HomeLandscapeBudget.remainingHeight(available, otherHeight)
                     if (!phoneHome) boilerRow.setLandscapeHeightBudget(machineHeight)
                     val compactWithStop = compactLandscapeStop?.visibility == View.VISIBLE &&

@@ -199,9 +199,41 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
             check(modeGroup.isShown && quickRow.isShown == !activeCup)
             if (!activeCup) {
                 val quickBounds = Rect()
+                val phoneLandscape = TaskLayoutPolicy.isPhoneLandscape(
+                    portrait = false,
+                    smallestScreenWidthDp = activity.resources.configuration.smallestScreenWidthDp,
+                    availableHeightDp = activity.resources.configuration.screenHeightDp,
+                )
+                val minBottomGap = if (phoneLandscape) HoyiUi.dp(activity, 1) else 0
+                val maxBottomGap = if (phoneLandscape) HoyiUi.dp(activity, 26) else HoyiUi.dp(activity, 2)
                 check(quickRow.getGlobalVisibleRect(quickBounds) &&
-                    viewport.bottom - quickBounds.bottom in 0..HoyiUi.dp(activity, 2)) {
-                    "Idle phone shortcuts left unused space below them: $quickBounds in $viewport"
+                    viewport.bottom - quickBounds.bottom in minBottomGap..maxBottomGap) {
+                    "Idle phone shortcuts bottom clearance out of range [$minBottomGap..$maxBottomGap]: $quickBounds in $viewport"
+                }
+                if (phoneLandscape) {
+                    val boilers = root.findViewWithTag<MachineHomeView>("product/home/boilers")
+                    val sparePx = viewport.height() - quickBounds.height() - (boilers?.naturalLandscapeHeight ?: 0)
+                    if (sparePx >= HoyiUi.dp(activity, 12)) {
+                        check(viewport.bottom - quickBounds.bottom >= HoyiUi.dp(activity, 8)) {
+                            "Idle phone shortcuts with spare height ($sparePx px) were not lifted off the bottom edge: $quickBounds in $viewport"
+                        }
+                    }
+                }
+            }
+            if (TaskLayoutPolicy.isPhoneLandscape(
+                    portrait = false,
+                    smallestScreenWidthDp = activity.resources.configuration.smallestScreenWidthDp,
+                    availableHeightDp = activity.resources.configuration.screenHeightDp,
+                )
+            ) {
+                val summary = requireNotNull(activity.window.decorView.findViewWithTag<View>("task-shell-compact-summary")) {
+                    "Missing pinned compact hardware summary card on phone landscape rail"
+                }
+                val summaryVisible = Rect()
+                check(summary.isShown && summary.getGlobalVisibleRect(summaryVisible) &&
+                    summaryVisible.width() == summary.width && summaryVisible.height() == summary.height &&
+                    summary.height >= 48 * density && summary.isClickable) {
+                    "Pinned compact hardware summary card not fully visible or reachable: $summaryVisible size=${summary.width}x${summary.height}"
                 }
             }
             val isolatedModes = MachineModeControls(activity) { error("No writes in label stability check") }

@@ -122,4 +122,26 @@ class HomeLandscapeBudgetTest {
         assertEquals(24, budget.cardGap)
         assertEquals(((content - 96) * .39f).toInt(), budget.image)
     }
+
+    @Test fun phoneLandscapeBottomPaddingLiftsShortcutsWithoutForcingOverflow() {
+        // Typical 414dp phone (382dp usable) with hidden gesture bar gets full 24dp lift.
+        assertEquals(24, HomeLandscapeBudget.phoneLandscapeBottomPaddingDp(
+            availableHeightDp = 382, naturalContentHeightDp = 277, systemBottomInsetDp = 0, shortcutsVisible = true))
+        // When system gesture bar already adds 16dp, keep an 8dp breathing floor (total 24dp from bezel).
+        assertEquals(8, HomeLandscapeBudget.phoneLandscapeBottomPaddingDp(
+            availableHeightDp = 366, naturalContentHeightDp = 277, systemBottomInsetDp = 16, shortcutsVisible = true))
+        // Tight viewport with only 14dp spare uses 14dp without overflowing.
+        assertEquals(14, HomeLandscapeBudget.phoneLandscapeBottomPaddingDp(
+            availableHeightDp = 310, naturalContentHeightDp = 296, systemBottomInsetDp = 0, shortcutsVisible = true))
+        // Overflowing viewport falls back to 1dp.
+        assertEquals(1, HomeLandscapeBudget.phoneLandscapeBottomPaddingDp(
+            availableHeightDp = 260, naturalContentHeightDp = 296, systemBottomInsetDp = 0, shortcutsVisible = true))
+        // Active cup hides shortcuts and restores 1dp.
+        assertEquals(1, HomeLandscapeBudget.phoneLandscapeBottomPaddingDp(
+            availableHeightDp = 382, naturalContentHeightDp = 228, systemBottomInsetDp = 0, shortcutsVisible = false))
+        // Extraction bottom clearance adapts to system bottom inset.
+        assertEquals(16, HomeLandscapeBudget.phoneLandscapeExtractionBottomPaddingDp(0))
+        assertEquals(6, HomeLandscapeBudget.phoneLandscapeExtractionBottomPaddingDp(10))
+        assertEquals(4, HomeLandscapeBudget.phoneLandscapeExtractionBottomPaddingDp(24))
+    }
 }

@@ -76,6 +76,20 @@ internal object TaskLayoutPolicy {
     fun isPhone(smallestScreenWidthDp: Int): Boolean =
         smallestScreenWidthDp in 1 until TABLET_SMALLEST_WIDTH_DP
 
+    fun isPhoneLandscape(portrait: Boolean, smallestScreenWidthDp: Int, availableHeightDp: Int): Boolean =
+        !portrait && isPhone(smallestScreenWidthDp) && availableHeightDp in 1..520
+
+    /**
+     * On phone landscape rails, the rail hugs the left edge clear of the centered bottom gesture pill,
+     * so we avoid stacking full bottom system bar inset below the compact hardware card and compute
+     * nav item gutters from the real remaining height.
+     */
+    fun phoneLandscapeRailNavGapDp(availableRailHeightDp: Int, statusHeightDp: Int, visibleItemCount: Int): Int {
+        if (visibleItemCount <= 0) return 0
+        val navBudgetDp = (availableRailHeightDp - statusHeightDp).coerceAtLeast(0)
+        return ((navBudgetDp - visibleItemCount * 48) / (visibleItemCount + 1)).coerceIn(0, 8)
+    }
+
     fun continuousCurveDetail(portrait: Boolean, smallestScreenWidthDp: Int): Boolean =
         portrait || isPhone(smallestScreenWidthDp)
 
