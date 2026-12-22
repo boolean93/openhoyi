@@ -12,25 +12,34 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
     val pageContent = LinearLayout(activity).apply { orientation = VERTICAL }
     val navigation = if (onDestination === NO_ACTION) TaskNavigationView(activity, productVisualStyle)
         else TaskNavigationView(activity, productVisualStyle, destinationProvider, onDestination)
+    private val railChrome = TaskShellVisualStyle(activity)
+    private fun studioRailDividerDrawable(): android.graphics.drawable.Drawable =
+        object : android.graphics.drawable.Drawable() {
+            private val paint = android.graphics.Paint().apply { color = railChrome.border }
+            override fun draw(canvas: android.graphics.Canvas) {
+                val w = resources.displayMetrics.density.coerceAtLeast(1f)
+                val x = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) 0f else bounds.right - w
+                canvas.drawRect(x, 0f, x + w, bounds.bottom.toFloat(), paint)
+            }
+            override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+            override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
+            @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+        }
     private val railScroll = ScrollView(activity).apply {
         tag = "task-rail-scroll"; isFillViewport = true; clipToPadding = false
-        val chrome = TaskShellVisualStyle(activity)
-        setBackgroundColor(chrome.surface)
-        if (chrome.studio) {
-            foreground = object : android.graphics.drawable.Drawable() {
-                private val paint = android.graphics.Paint().apply { color = chrome.border }
-                override fun draw(canvas: android.graphics.Canvas) {
-                    val w = resources.displayMetrics.density.coerceAtLeast(1f)
-                    val x = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) 0f else bounds.right - w
-                    canvas.drawRect(x, 0f, x + w, bounds.bottom.toFloat(), paint)
-                }
-                override fun setAlpha(alpha: Int) { paint.alpha = alpha }
-                override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
-                @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
-            }
-        }
-        (activity as? ThemedActivity)?.installPageBackdrop(this, chrome.surface, navigation = true)
+        setBackgroundColor(railChrome.surface)
+        if (railChrome.studio) foreground = studioRailDividerDrawable()
+        (activity as? ThemedActivity)?.installPageBackdrop(this, railChrome.surface, navigation = true)
     }
+    private val railHostLazy = lazy(LazyThreadSafetyMode.NONE) {
+        LinearLayout(activity).apply {
+            tag = "task-rail-host"; orientation = VERTICAL; clipToPadding = false
+            setBackgroundColor(railChrome.surface)
+            if (railChrome.studio) foreground = studioRailDividerDrawable()
+            (activity as? ThemedActivity)?.installPageBackdrop(this, railChrome.surface, navigation = true)
+        }
+    }
+    private val railHost: LinearLayout get() = railHostLazy.value
     private val railColumn = LinearLayout(activity).apply { tag = "task-rail-column"; orientation = VERTICAL }
     private var shellStatus: View? = null
     private val fallbackTools = TaskNavigationView.createToolsHost(activity, if (onDestination === NO_ACTION) { destination ->
@@ -52,6 +61,7 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
     var toolsInTopBar = true
         private set
     private var configuredMode: TaskNavigationMode? = null
+    private var configuredCompactRail = false
     private var allDestinations = false
     private var secondaryPage = false
     private var rawSystemBarInsets = SystemBarInsets.ZERO
@@ -117,10 +127,23 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
         val railTop = layout.rail.top
         val railRight = railInset + layout.rail.right
         val railBottom = layout.rail.bottom
-        if (railScroll.paddingLeft != railLeft || railScroll.paddingTop != railTop ||
-            railScroll.paddingRight != railRight || railScroll.paddingBottom != railBottom
-        ) {
-            railScroll.setPadding(railLeft, railTop, railRight, railBottom)
+        if (configuredCompactRail) {
+            if (railHost.paddingLeft != railLeft || railHost.paddingTop != railTop ||
+                railHost.paddingRight != railRight || railHost.paddingBottom != railBottom
+            ) {
+                railHost.setPadding(railLeft, railTop, railRight, railBottom)
+            }
+            if (railScroll.paddingLeft != 0 || railScroll.paddingTop != 0 ||
+                railScroll.paddingRight != 0 || railScroll.paddingBottom != 0
+            ) {
+                railScroll.setPadding(0, 0, 0, 0)
+            }
+        } else {
+            if (railScroll.paddingLeft != railLeft || railScroll.paddingTop != railTop ||
+                railScroll.paddingRight != railRight || railScroll.paddingBottom != railBottom
+            ) {
+                railScroll.setPadding(railLeft, railTop, railRight, railBottom)
+            }
         }
         (shellStatus as? TaskShellStatusView)?.setSystemBarInsets(layout.topBar)
         navigation.setSystemBarInsets(layout.bottomNav)
@@ -156,8 +179,9 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
             resources.configuration.screenWidthDp
         else ((MeasureSpec.getSize(widthMeasureSpec) - rawSystemBarInsets.left - rawSystemBarInsets.right)
             .coerceAtLeast(1) / density).toInt()
-        val policy = TaskLayoutPolicy.decide(widthDp.coerceAtLeast(1), (usableHeight / density).toInt(),
-            portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT)
+        val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        val usableHeightDp = (usableHeight / density).toInt()
+        val policy = TaskLayoutPolicy.decide(widthDp.coerceAtLeast(1), usableHeightDp, portrait = portrait)
         val visibility = activity.navigationVisibility()
         // Measure actual labels at the rail width; font scaling or hidden tabs can change rail height.
         if (fullRailHeight < 0 || measuredFontScale != resources.configuration.fontScale ||
@@ -175,26 +199,56 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
         toolsInTopBar = compactTools
         val insetLayout = resolveInsetLayout()
         val railInset = railBaseInset()
-        val railOuterWidth = HoyiUi.dp(activity, railWidthDp) + 2 * railInset + insetLayout.rail.left + insetLayout.rail.right
-        val statusHeight = if (mode == TaskNavigationMode.RAIL)
-            (shellStatus as? TaskShellStatusView)?.requiredRailHeight(HoyiUi.dp(activity, railWidthDp)) ?: 0 else 0
-        val compactRailGapDp = if (allDestinations && mode == TaskNavigationMode.RAIL && fullRailHeight + statusHeight > usableHeight) {
-            // Fit the six page destinations before spending space on their gutters.
-            // The device section stays in the same scrollable column.
+        val railContentWidth = HoyiUi.dp(activity, railWidthDp)
+        val railOuterWidth = railContentWidth + 2 * railInset + insetLayout.rail.left + insetLayout.rail.right
+        val phoneLandscapeRail = allDestinations && activity is MainActivity && mode == TaskNavigationMode.RAIL &&
+            shellStatus is TaskShellStatusView &&
+            TaskLayoutPolicy.isPhoneLandscape(portrait, resources.configuration.smallestScreenWidthDp, usableHeightDp)
+        val statusHeight = if (mode == TaskNavigationMode.RAIL) {
+            val statusView = shellStatus as? TaskShellStatusView
+            if (phoneLandscapeRail) statusView?.requiredCompactRailHeight(railContentWidth) ?: 0
+            else statusView?.requiredRailHeight(railContentWidth) ?: 0
+        } else 0
+        val compactRailGapDp = if (allDestinations && mode == TaskNavigationMode.RAIL &&
+            (phoneLandscapeRail || fullRailHeight + statusHeight > usableHeight)
+        ) {
+            // On phone landscape rails, budget the pinned hardware summary first so both nav and status stay visible.
+            val navBudgetDp = if (phoneLandscapeRail) ((usableHeight - statusHeight).coerceAtLeast(0) / density).toInt()
+                else usableHeightDp
             val count = visibility.visibleAll().size
-            (((usableHeight / density).toInt() - count * 48) / (count + 1)).coerceIn(0, 8)
+            (((navBudgetDp - count * 48) / (count + 1)).coerceIn(0, 8))
         } else null
         navigation.render(mode, allDestinations || mode == TaskNavigationMode.RAIL && !compactTools,
             compactRailGapDp = compactRailGapDp)
         navigation.visibility = if (secondaryPage) GONE else VISIBLE
         railScroll.visibility = if (secondaryPage) GONE else VISIBLE
-        if (configuredMode != mode) {
+        if (railHostLazy.isInitialized()) railHost.visibility = if (secondaryPage) GONE else VISIBLE
+        if (configuredMode != mode || configuredCompactRail != phoneLandscapeRail) {
             configuredMode = mode
+            configuredCompactRail = phoneLandscapeRail
             removeAllViews()
+            if (railHostLazy.isInitialized()) railHost.removeAllViews()
             if (navigation.parent === this) removeView(navigation)
             if (navigation.parent === railColumn) railColumn.removeView(navigation)
+            (railScroll.parent as? android.view.ViewGroup)?.removeView(railScroll)
+            (shellStatus?.parent as? android.view.ViewGroup)?.removeView(shellStatus)
             orientation = if (mode == TaskNavigationMode.RAIL) HORIZONTAL else VERTICAL
-            if (mode == TaskNavigationMode.RAIL) {
+            if (mode == TaskNavigationMode.RAIL && phoneLandscapeRail) {
+                railScroll.background = null
+                railScroll.foreground = null
+                railScroll.isVerticalScrollBarEnabled = false
+                railScroll.isVerticalFadingEdgeEnabled = true
+                railScroll.setFadingEdgeLength(HoyiUi.dp(activity, 12))
+                railColumn.addView(navigation, 0, LayoutParams(-1, 0, 1f))
+                railHost.addView(railScroll, LayoutParams(-1, 0, 1f))
+                addView(railHost, LayoutParams(railOuterWidth, -1))
+                addView(pageContent, LayoutParams(0, -1, 1f))
+            } else if (mode == TaskNavigationMode.RAIL) {
+                railScroll.isVerticalScrollBarEnabled = true
+                railScroll.isVerticalFadingEdgeEnabled = false
+                railScroll.setBackgroundColor(railChrome.surface)
+                railScroll.foreground = if (railChrome.studio) studioRailDividerDrawable() else null
+                (activity as? ThemedActivity)?.installPageBackdrop(railScroll, railChrome.surface, navigation = true)
                 railColumn.addView(navigation, 0, LayoutParams(-1, 0, 1f))
                 addView(railScroll, LayoutParams(railOuterWidth, -1))
                 addView(pageContent, LayoutParams(0, -1, 1f))
@@ -203,17 +257,26 @@ internal class TaskPageFrame private constructor(private val activity: Activity,
                 addView(navigation, LayoutParams(-1, -2))
             }
         }
-        if (mode == TaskNavigationMode.RAIL && railScroll.layoutParams.width != railOuterWidth)
-            railScroll.layoutParams = LayoutParams(railOuterWidth, -1)
+        if (mode == TaskNavigationMode.RAIL) {
+            val activeRail = if (phoneLandscapeRail) railHost else railScroll
+            if (activeRail.layoutParams.width != railOuterWidth) activeRail.layoutParams = LayoutParams(railOuterWidth, -1)
+        }
         shellStatus?.let { status ->
             val railStatus = mode == TaskNavigationMode.RAIL
-            val target = if (railStatus) railColumn else pageContent
+            val target = when {
+                railStatus && phoneLandscapeRail -> railHost
+                railStatus -> railColumn
+                else -> pageContent
+            }
             if (status.parent !== target) {
                 (status.parent as? android.view.ViewGroup)?.removeView(status)
-                if (target === railColumn) target.addView(status, LayoutParams(-1, -2))
+                if (target === railColumn || target === railHost) target.addView(status, LayoutParams(-1, -2))
                 else target.addView(status, 0, LayoutParams(-1, -2))
             }
-            (status as? TaskShellStatusView)?.renderMode(if (railStatus) TaskNavigationMode.RAIL else TaskNavigationMode.BOTTOM)
+            (status as? TaskShellStatusView)?.renderMode(
+                if (railStatus) TaskNavigationMode.RAIL else TaskNavigationMode.BOTTOM,
+                compactRail = phoneLandscapeRail,
+            )
         }
         val host = pageContent.findViewWithTag<View>("task-tools-host")
         // Settings retain their original scrolling content. Tools must not scroll away with its header.

@@ -156,6 +156,11 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val compactType = HomePortraitBudget.compactTypography(
             resources.configuration.screenWidthDp, resources.configuration.screenHeightDp)
         val shortHome = TaskLayoutPolicy.compactHome(resources.configuration.screenHeightDp, phoneHome)
+        val phoneLandscapeHome = TaskLayoutPolicy.isPhoneLandscape(
+            portrait = phoneHome,
+            smallestScreenWidthDp = resources.configuration.smallestScreenWidthDp,
+            availableHeightDp = resources.configuration.screenHeightDp,
+        )
         val compactLandscape = !phoneHome && (shortHome || resources.configuration.screenWidthDp < 800)
         val spaciousHome = !phoneHome && !compactLandscape
         val anchorPhoneShortcuts = phoneHome && resources.configuration.screenWidthDp in 1 until 600
@@ -196,7 +201,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             setOnClickListener { service?.stopShot(); render() }
         }
         root.addView(emergencyStop, LinearLayout.LayoutParams(-1, -2).apply {
-            setMargins(dp(24), dp(4), dp(24), dp(if (shortHome) 4 else 12))
+            setMargins(dp(24), dp(4), dp(24), dp(if (phoneLandscapeHome) 12 else if (shortHome) 4 else 12))
         })
         recoveryNotice = HomeRecoveryNotice(productStyle)
         content.addView(recoveryNotice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
@@ -380,8 +385,6 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             MachineSettingChange.SteamHeating(it)
         }.let { (value, pressure, target, toggle) -> steamBoilerTemperature=value as TextView; steamBoilerPressure=pressure as TextView;
             steamBoilerTarget=target as TextView; steamBoilerToggle=toggle as HoyiSwitch }
-        HomeViewportBudget.install(root, content, boilerRow, boilerDials, phoneHome, compactType,
-            compactLandscapeStop = emergencyStop.takeIf { compactLandscape })
         // FillViewport supplies an exact height only when the natural stack fits.
         // Weighted empty space then absorbs the spare room, without moving the header.
         // For an overflowing window the spacer measures zero; all controls scroll normally.
@@ -393,6 +396,10 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         content.addView(quickRow, LinearLayout.LayoutParams(-1, -2).apply {
             marginStart = -shortcutOutset; marginEnd = -shortcutOutset
         })
+        HomeViewportBudget.install(root, content, boilerRow, boilerDials, phoneHome, compactType,
+            compactLandscapeStop = emergencyStop.takeIf { compactLandscape },
+            phoneLandscapeHome = phoneLandscapeHome,
+            quickRow = quickRow)
         if (!phoneHome) {
             val modeGroup = productStyle.row("product/home/compact-mode-group").apply {
                 gravity = android.view.Gravity.CENTER_VERTICAL

@@ -76,6 +76,9 @@ internal object TaskLayoutPolicy {
     fun isPhone(smallestScreenWidthDp: Int): Boolean =
         smallestScreenWidthDp in 1 until TABLET_SMALLEST_WIDTH_DP
 
+    fun isPhoneLandscape(portrait: Boolean, smallestScreenWidthDp: Int, availableHeightDp: Int): Boolean =
+        !portrait && isPhone(smallestScreenWidthDp) && availableHeightDp in 1..520
+
     fun continuousCurveDetail(portrait: Boolean, smallestScreenWidthDp: Int): Boolean =
         portrait || isPhone(smallestScreenWidthDp)
 

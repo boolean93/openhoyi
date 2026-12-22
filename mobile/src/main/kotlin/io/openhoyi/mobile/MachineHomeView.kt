@@ -12,6 +12,8 @@ internal class MachineHomeView(
     context: Context, private val compactLandscape: Boolean, private val onOpenAi: (() -> Unit)? = null,
 ) : LinearLayout(context) {
     private var landscapeHeightBudget: Int? = null
+    var naturalLandscapeHeight: Int = 0
+        private set
 
     fun setLandscapeHeightBudget(height: Int) {
         if (portrait || landscapeHeightBudget == height) return
@@ -281,6 +283,7 @@ internal class MachineHomeView(
         } ?: 0
         val stackedImageHeight = if (budget.stacked) dp(188) else 0
         val naturalHeight = naturalCardHeight + footerHeight + stackedImageHeight + paddingTop + paddingBottom
+        naturalLandscapeHeight = naturalHeight
         // Center the tools above the bottom shortcuts when there is room.
         // If the instruments need more than the viewport, keep their natural
         // height and let the page scroll.

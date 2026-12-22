@@ -1,5 +1,6 @@
 package io.openhoyi.mobile
 
+import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.res.ColorStateList
@@ -39,6 +40,8 @@ internal class TaskShellStatusView(
     private val style = TaskProductVisualStyle(host)
     private val chrome = TaskShellVisualStyle(host)
     private var mode: TaskNavigationMode? = null
+    private var compactRailMode: Boolean = false
+    private var quickDeviceDialog: AlertDialog? = null
     private var basePadding = SystemBarInsets.ZERO
     private var systemBarInsets = SystemBarInsets.ZERO
 
@@ -91,10 +94,69 @@ internal class TaskShellStatusView(
         name.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         status.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(name, LayoutParams(-1, -2)); addView(status, LayoutParams(-1, -2))
-        setOnClickListener { host.openSettingsSection("devices") }
+        setOnClickListener {
+            dismissQuickDeviceDialog()
+            host.openSettingsSection("devices")
+        }
     }
     private val coffeeFacts = facts("task-shell-coffee-facts", coffeeName, coffeeStatus)
     private val scaleFacts = facts("task-shell-scale-facts", scaleName, scaleStatus)
+    private val hiddenDetailHolder = LinearLayout(host).apply {
+        orientation = VERTICAL
+        visibility = GONE
+    }
+    private fun compactStatusText(id: String, ink: Boolean = false) = TextView(host).apply {
+        tag = id
+        style.apply(this, TaskProductVisualStyle.Type(11, if (ink) 500 else 400, 14), !ink)
+        setTextColor(if (ink) chrome.ink else secondaryStatusColor())
+        gravity = Gravity.CENTER
+        setSingleLine(false)
+        maxLines = Int.MAX_VALUE
+        ellipsize = null
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val compactCoffeeName = compactStatusText("task-shell-compact-coffee-name", ink = true).apply {
+        text = host.getString(R.string.home_coffee)
+    }
+    private val compactCoffeeStatus = compactStatusText("task-shell-compact-coffee-status")
+    private val compactScaleName = compactStatusText("task-shell-compact-scale-name", ink = true).apply {
+        text = host.getString(R.string.home_scale)
+    }
+    private val compactScaleStatus = compactStatusText("task-shell-compact-scale-status")
+    private val compactSummaryDivider = View(host).apply {
+        setBackgroundColor(style.border)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val compactSummaryCard = LinearLayout(host).apply {
+        tag = "task-shell-compact-summary"
+        orientation = VERTICAL
+        gravity = Gravity.CENTER
+        minimumHeight = style.dp(48)
+        setPadding(style.dp(6), style.dp(5), style.dp(6), style.dp(5))
+        background = chrome.cardBackground()
+        tintPanelForWallpaper((host.application as MobileApplication).pageBackgrounds,
+            chrome.cardBackground(withWallpaper = true))
+        foreground = RippleDrawable(
+            ColorStateList.valueOf(style.border),
+            null,
+            style.shape(android.graphics.Color.WHITE, radius = if (chrome.studio) 14 else 10),
+        )
+        isClickable = true
+        isFocusable = true
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        tooltipText = host.getString(R.string.home_device_connection)
+        addView(compactCoffeeName, LayoutParams(-1, -2))
+        addView(compactCoffeeStatus, LayoutParams(-1, -2))
+        addView(compactSummaryDivider, LayoutParams(-1, style.dp(1).coerceAtLeast(1)).apply {
+            topMargin = style.dp(3)
+            bottomMargin = style.dp(3)
+            marginStart = style.dp(2)
+            marginEnd = style.dp(2)
+        })
+        addView(compactScaleName, LayoutParams(-1, -2))
+        addView(compactScaleStatus, LayoutParams(-1, -2))
+        setOnClickListener { showQuickDeviceDialog() }
+    }
     private fun action(id: String, click: () -> Unit) = Button(host).apply {
         tag = id; style.button(this); setOnClickListener { click() }
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -116,8 +178,10 @@ internal class TaskShellStatusView(
         setSingleLine(true);maxLines=1
     }
     private val reconnect = action("task-shell-scale-reconnect") {
-        if (host.currentService?.snapshot?.scaleState == DeviceState.UNSUPPORTED) onScale()
-        else onReconnectScale()
+        if (host.currentService?.snapshot?.scaleState == DeviceState.UNSUPPORTED) {
+            dismissQuickDeviceDialog()
+            onScale()
+        } else onReconnectScale()
     }
     private val disconnect = action("task-shell-scale-disconnect", onDisconnectScale)
     private var coffeeRetryIcon = ""
@@ -147,8 +211,12 @@ internal class TaskShellStatusView(
             wallpaperPhotoActive = photo
             val secondary = secondaryStatusColor()
             coffeeStatus.setTextColor(secondary)
+            compactCoffeeStatus.setTextColor(secondary)
             coffeeHint.setTextColor(secondary)
-            lastScaleStatusRender?.let(::applyScaleStatus) ?: scaleStatus.setTextColor(secondary)
+            lastScaleStatusRender?.let(::applyScaleStatus) ?: run {
+                scaleStatus.setTextColor(secondary)
+                compactScaleStatus.setTextColor(secondary)
+            }
         }
         coffeeGroup.addView(coffeeFacts, LayoutParams(-1, -2))
         coffeeFacts.addView(coffeeHint,LayoutParams(-1,-2))
@@ -270,16 +338,20 @@ internal class TaskShellStatusView(
         val targetTypeface = TaskTypography.face(host, if (batteryState.lowBattery) 500 else 400)
         if (scaleStatus.typeface != targetTypeface) scaleStatus.typeface = targetTypeface
         if (scaleStatus.currentTextColor != textColor) scaleStatus.setTextColor(textColor)
-        scaleStatus.text = if (batteryState.showsBattery) {
+        if (compactScaleStatus.typeface != targetTypeface) compactScaleStatus.typeface = targetTypeface
+        if (compactScaleStatus.currentTextColor != textColor) compactScaleStatus.setTextColor(textColor)
+        fun formatScaleText(targetView: TextView, compact: Boolean): CharSequence = if (batteryState.showsBattery) {
             val pct = requireNotNull(batteryState.batteryPercent)
             SpannableString("\uFFFC${render.label}").apply {
-                setSpan(ScaleBatterySpan(scaleStatus, pct, compactIcon, iconColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ScaleBatterySpan(targetView, pct, compact, iconColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         } else {
             SpannableString("● ${render.label}").apply {
                 setSpan(ForegroundColorSpan(iconColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
+        scaleStatus.text = formatScaleText(scaleStatus, compactIcon)
+        compactScaleStatus.text = formatScaleText(compactScaleStatus, compact = true)
     }
 
     /** Inline icon follows the same centered line layout as its label, including RTL/wrapping. */
@@ -378,6 +450,85 @@ internal class TaskShellStatusView(
         } finally { if (temporaryRailTypography) typography(false) }
     }
 
+    /** Exact height of the pinned compact hardware summary card used on phone landscape rails. */
+    fun requiredCompactRailHeight(width: Int): Int {
+        val inner = (width - style.dp(12)).coerceAtLeast(0)
+        compactSummaryCard.measure(
+            MeasureSpec.makeMeasureSpec(inner, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        return style.dp(10) + maxOf(compactSummaryCard.minimumHeight, compactSummaryCard.measuredHeight)
+    }
+
+    private fun detachGroup(group: LinearLayout) {
+        (group.parent as? android.view.ViewGroup)?.removeView(group)
+    }
+
+    private fun restoreGroupsToHiddenHolderIfCompact() {
+        if (!compactRailMode) return
+        detachGroup(coffeeGroup)
+        detachGroup(scaleGroup)
+        hiddenDetailHolder.removeAllViews()
+        hiddenDetailHolder.addView(coffeeGroup, LayoutParams(-1, -2))
+        hiddenDetailHolder.addView(scaleGroup, LayoutParams(-1, -2))
+    }
+
+    private fun dismissQuickDeviceDialog() {
+        val dialog = quickDeviceDialog ?: return
+        quickDeviceDialog = null
+        // Clear listener before dismiss so Android's async DISMISS callback cannot
+        // detach views already reparented by a newer mode switch or dialog instance.
+        dialog.setOnDismissListener(null)
+        if (dialog.isShowing) dialog.dismiss()
+        restoreGroupsToHiddenHolderIfCompact()
+    }
+
+    private fun showQuickDeviceDialog() {
+        if (quickDeviceDialog != null || !compactRailMode || host.isFinishing || host.isDestroyed) return
+        detachGroup(coffeeGroup)
+        detachGroup(scaleGroup)
+        coffeeGroup.visibility = View.VISIBLE
+        scaleGroup.visibility = View.VISIBLE
+        val body = LinearLayout(host).apply {
+            orientation = VERTICAL
+            setPadding(style.dp(16), style.dp(8), style.dp(16), style.dp(8))
+            addView(coffeeGroup, LayoutParams(-1, -2))
+            addView(View(host).apply { setBackgroundColor(style.border) }, LayoutParams(-1, style.dp(1).coerceAtLeast(1)).apply {
+                topMargin = style.dp(10)
+                bottomMargin = style.dp(10)
+            })
+            addView(scaleGroup, LayoutParams(-1, -2))
+        }
+        val scroll = android.widget.ScrollView(host).apply {
+            addView(body, android.widget.FrameLayout.LayoutParams(-1, -2))
+        }
+        val dialog = AlertDialog.Builder(host)
+            .setTitle(R.string.home_device_connection)
+            .setView(scroll)
+            .setNeutralButton(R.string.ui_settings) { _, _ -> host.openSettingsSection("devices") }
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        dialog.setOnDismissListener {
+            if (quickDeviceDialog !== dialog) return@setOnDismissListener
+            quickDeviceDialog = null
+            restoreGroupsToHiddenHolderIfCompact()
+        }
+        quickDeviceDialog = dialog
+        host.trackDialog(dialog)
+        try {
+            AppDialog.show(dialog)
+        } catch (_: RuntimeException) {
+            dialog.setOnDismissListener(null)
+            quickDeviceDialog = null
+            restoreGroupsToHiddenHolderIfCompact()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        dismissQuickDeviceDialog()
+        super.onDetachedFromWindow()
+    }
+
     private fun arrangeGroup(group: LinearLayout, facts: LinearLayout, vararg actions: Button) {
         // Reparent only on a presentation transition; the labels and action instances stay stable.
         listOf(facts, *actions).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
@@ -396,12 +547,31 @@ internal class TaskShellStatusView(
         }
     }
 
-    fun renderMode(next: TaskNavigationMode) {
-        if (mode == next) return
-        mode = next; typography(next == TaskNavigationMode.RAIL); removeAllViews()
+    fun renderMode(next: TaskNavigationMode, compactRail: Boolean = false) {
+        val nextCompact = next == TaskNavigationMode.RAIL && compactRail
+        if (mode == next && compactRailMode == nextCompact) return
+        dismissQuickDeviceDialog()
+        mode = next
+        compactRailMode = nextCompact
+        typography(next == TaskNavigationMode.RAIL)
+        detachGroup(coffeeGroup)
+        detachGroup(scaleGroup)
+        hiddenDetailHolder.removeAllViews()
+        removeAllViews()
         lastScaleStatusRender?.let(::applyScaleStatus)
         arrangeGroup(coffeeGroup, coffeeFacts, sleep, coffeeRetry)
         arrangeGroup(scaleGroup, scaleFacts, reconnect, disconnect)
+        if (nextCompact) {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            basePadding = SystemBarInsets(style.dp(6), style.dp(4), style.dp(6), style.dp(6))
+            applyPadding()
+            addView(compactSummaryCard, LayoutParams(-1, -2))
+            hiddenDetailHolder.addView(coffeeGroup, LayoutParams(-1, -2))
+            hiddenDetailHolder.addView(scaleGroup, LayoutParams(-1, -2))
+            addView(hiddenDetailHolder, LayoutParams(0, 0))
+            return
+        }
         orientation = if (next == TaskNavigationMode.RAIL) VERTICAL else HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         basePadding = SystemBarInsets(
@@ -487,11 +657,12 @@ internal class TaskShellStatusView(
         val status = host.getString(statusId)
         val compactStatus=host.getString(SleepPresentation.compactStatus(statusId))
         val coffeeLine = "● $compactStatus"
-        if (coffeeStatus.text.toString() != coffeeLine) {
+        if (coffeeStatus.text.toString() != coffeeLine || compactCoffeeStatus.text.toString() != coffeeLine) {
             val colored = SpannableString(coffeeLine)
             colored.setSpan(ForegroundColorSpan(if (statusId == R.string.task_shell_machine_awake)
                 host.getColor(R.color.mobile_success) else style.muted), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             coffeeStatus.text = colored
+            compactCoffeeStatus.text = colored
         }
         val sleepHint=SleepPresentation.hint(owner?.sleepNowState,idle?.sleepStateRaw,(snapshot.coffee as? IdleTelemetry)?.sleepStateRaw)
         val fullHint=sleepHint
@@ -572,6 +743,10 @@ internal class TaskShellStatusView(
         }
         if (scaleStatus.contentDescription?.toString() != scaleStatusDescription) {
             scaleStatus.contentDescription = scaleStatusDescription
+        }
+        val compactSummaryDesc = "${coffeeName.text} · $status · ${scaleName.text} · $scaleStatusDescription · ${host.getString(R.string.home_device_connection)}"
+        if (compactSummaryCard.contentDescription?.toString() != compactSummaryDesc) {
+            compactSummaryCard.contentDescription = compactSummaryDesc
         }
         val connected = state == DeviceState.READY
         reconnect.visibility = if (connected) View.GONE else View.VISIBLE

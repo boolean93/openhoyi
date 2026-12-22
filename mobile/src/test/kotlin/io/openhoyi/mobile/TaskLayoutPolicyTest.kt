@@ -112,6 +112,25 @@ class TaskLayoutPolicyTest {
         assertTrue(TaskLayoutPolicy.inlineHistoryDetailBack(portrait = true, smallestScreenWidthDp = 392))
     }
 
+    @Test
+    fun phoneLandscapePolicyStrictlyExcludesTabletsAndPortraitPhones() {
+        // Real phone landscape windows (360dp, 390dp, 414dp, 520dp).
+        assertTrue(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 360, availableHeightDp = 336))
+        assertTrue(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 414, availableHeightDp = 382))
+        assertTrue(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 412, availableHeightDp = 520))
+        // Portrait phones are never phone-landscape.
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = true, smallestScreenWidthDp = 360, availableHeightDp = 360))
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = true, smallestScreenWidthDp = 414, availableHeightDp = 896))
+        // Tablets (including Xiaomi Pad 5 Pro 711dp and 600dp tablets, even in short split-screen) are never affected.
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 600, availableHeightDp = 360))
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 711, availableHeightDp = 711))
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 711, availableHeightDp = 300))
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 800, availableHeightDp = 480))
+        // Non-positive or tall heights are excluded.
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 414, availableHeightDp = 0))
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 414, availableHeightDp = 521))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun negativeDimensionsAreNotValidLayoutEvidence() {
         TaskLayoutPolicy.decide(-1, 600)
