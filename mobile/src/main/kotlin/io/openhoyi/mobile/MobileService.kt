@@ -800,6 +800,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             if (value.coffee is io.openhoyi.protocol.ExtractionTelemetry)
                 cancelPendingRoutineSettings("extraction_telemetry")
             field = value
+            (application as? MobileApplication)?.openMcp?.onLiveSnapshotUpdated(value)
         }
     val coffeeFirmware: CoffeeFirmware? get() = if(mock != null)
         snapshot.settings?.let { CoffeeFirmware(it.firmwareMajor,it.firmwareMinor,it.firmwarePatch) }
@@ -1749,6 +1750,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         app.releaseUpdates.serviceCreated(this)
         app.appBackup.serviceCreated(this)
         app.beanShelfSync.serviceCreated(this)
+        app.openMcp.serviceCreated(this)
+        app.latestSnapshotProvider = { snapshot }
         app.activeExtractionUnsettledProvider = { ShotGate.active(shotState) || manualShotActive }
         app.activeSeriesShotIdProvider = { series.activeShotId }
         app.activeScanCoordinatorProvider = { hub?.scanner }
@@ -1777,7 +1780,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (intent?.action == SYNC_RELEASE) {
             syncKeepaliveForeground = false
             val app = application as MobileApplication
-            if ((!running || mock != null) && !app.beanShelfSync.state.enabled) {
+            if ((!running || mock != null) && !app.beanShelfSync.state.enabled && !app.openMcp.state.enabled) {
                 runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 if (!running) stopSelf()
             }
@@ -1805,7 +1808,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             event(ResourceMessage(R.string.service_event_mock_started), "mock.started")
             val app = application as MobileApplication
             app.serviceAvailability.started(ownerId)
-            if (app.beanShelfSync.state.enabled) {
+            if (app.beanShelfSync.state.enabled || app.openMcp.state.enabled) {
                 promoteToSyncKeepaliveForeground()
             }
             return START_NOT_STICKY
@@ -5170,9 +5173,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
 
     private fun promoteToSyncKeepaliveForeground() {
         val app = application as MobileApplication
-        if (!app.beanShelfSync.state.enabled) return
-        val port = app.beanShelfSync.state.boundPort.takeIf { it > 0 }
-            ?: beanShelfSyncDefaultPort(packageName, BuildConfig.MOCK_MODE)
+        if (!app.beanShelfSync.state.enabled && !app.openMcp.state.enabled) return
+        val port = when {
+            app.beanShelfSync.state.enabled -> app.beanShelfSync.state.boundPort.takeIf { it > 0 }
+                ?: beanShelfSyncDefaultPort(packageName, BuildConfig.MOCK_MODE)
+            else -> app.openMcp.state.boundPort.takeIf { it > 0 }
+                ?: openMcpDefaultPort(packageName, BuildConfig.MOCK_MODE)
+        }
         runCatching {
             val manager = getSystemService(NotificationManager::class.java)
             notificationDisplay.createSyncChannel(manager, SYNC_CHANNEL)
@@ -5519,7 +5526,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             scaleObservation = null, scaleCapabilities = null, scaleNonGramUnit = null)
         val app = application as MobileApplication
         app.serviceAvailability.stopped(ownerId)
-        if (app.beanShelfSync.state.enabled && app.beanShelfSync.state.running) {
+        if ((app.beanShelfSync.state.enabled && app.beanShelfSync.state.running) ||
+            (app.openMcp.state.enabled && app.openMcp.state.running)) {
             promoteToSyncKeepaliveForeground()
         } else {
             syncKeepaliveForeground = false
@@ -5543,6 +5551,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         (application as MobileApplication).releaseUpdates.serviceDestroyed(this)
         (application as MobileApplication).appBackup.serviceDestroyed(this)
         (application as MobileApplication).beanShelfSync.serviceDestroyed(this)
+        (application as MobileApplication).openMcp.serviceDestroyed(this)
+        (application as MobileApplication).latestSnapshotProvider = { null }
         (application as MobileApplication).activeExtractionUnsettledProvider = { false }
         (application as MobileApplication).activeSeriesShotIdProvider = { null }
         (application as MobileApplication).activeScanCoordinatorProvider = { null }

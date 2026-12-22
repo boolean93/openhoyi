@@ -9,6 +9,7 @@ import java.security.MessageDigest
 internal class BrewJournal(private val storage: Storage,
     private val timingEvidence: () -> Map<ShotTimingSidecar.Identity, ShotTimingSidecar.Evidence> = { emptyMap() },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val onUserNotesUpdated: (String, Notes) -> Unit = { _, _ -> },
 ) {
     interface Storage { fun read(): String?; fun write(value: String) }
     data class Observation(
@@ -107,6 +108,9 @@ internal class BrewJournal(private val storage: Storage,
             notes.copy(notesUpdatedAtMs = previous.notes.notesUpdatedAtMs)
         }
         edit(id, resolved)
+        if (resolved != previous.notes) {
+            runCatching { onUserNotesUpdated(id, resolved) }
+        }
     }
 
     @Synchronized

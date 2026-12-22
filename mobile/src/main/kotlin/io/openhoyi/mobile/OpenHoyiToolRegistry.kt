@@ -1,0 +1,1176 @@
+package io.openhoyi.mobile
+
+import io.openhoyi.bean.Bean
+import io.openhoyi.bean.BeanBatch
+import io.openhoyi.bean.BeanInventory
+import io.openhoyi.bean.InventoryEventKind
+import io.openhoyi.mcp.McpCallContext
+import io.openhoyi.mcp.McpSchemaBuilder
+import io.openhoyi.mcp.McpToolAnnotations
+import io.openhoyi.mcp.McpToolDefinition
+import io.openhoyi.mcp.McpToolResult
+import io.openhoyi.mcp.OpenEventLog
+import io.openhoyi.mcp.OpenMcpProtocol
+import io.openhoyi.mcp.OpenMcpScope
+import io.openhoyi.protocol.CustomCurveStartPolicy
+import io.openhoyi.protocol.CustomPressureStartPolicy
+import org.json.JSONArray
+import org.json.JSONObject
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.util.UUID
+
+/**
+ * Shared, Koog-free OpenHOYI domain tool registry.
+ * Serves external MCP clients (Phase 1 read-only, Phase 2 proposals & audited writes, Phase 3 telemetry)
+ * while reusing the same underlying read-only query, extraction sample, and proposal validation logic as HOYI.AI.
+ */
+internal class OpenHoyiToolRegistry(
+    private val readOnlyDataProvider: () -> AiReadOnlyData,
+    private val journalProvider: () -> BrewJournal,
+    private val inventoryProvider: () -> BeanInventory,
+    private val beanMetadataProvider: () -> BeanMetadataStore,
+    private val beanPreparationProvider: () -> BeanPreparation,
+    private val customCurvesProvider: () -> CustomCurveStore,
+    private val curveSequencesProvider: () -> CurveSequenceStore,
+    private val factoryCurveFinder: (String) -> CurveLibraryItem?,
+    private val presetSequenceFinder: (String) -> CurveSequenceDocument?,
+    private val shotReviewReader: (String) -> ShotReviewResult?,
+    private val eventLog: OpenEventLog,
+    private val proposalInbox: OpenMcpProposalInbox,
+    private val auditLog: OpenMcpAuditLog,
+    private val onBusinessEvent: (type: String, shotId: String?, proposalId: String?, summary: JSONObject) -> Unit,
+    private val onInboxOrAuditChanged: () -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val readAnnotations = McpToolAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false)
+    private val proposeAnnotations = McpToolAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = false, openWorldHint = false)
+    private val writeAnnotations = McpToolAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = false, openWorldHint = false)
+    private val destructiveWriteAnnotations = McpToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = false, openWorldHint = false)
+
+    fun allTools(): List<McpToolDefinition> = listOf(
+        // ---- A. Device Status & Context (Read) ----
+        toolCurrentStatus(),
+        toolMachineContext(),
+        // ---- B. Extraction History, Samples, Events & Reviews ----
+        toolListExtractionHistory(),
+        toolGetExtractionSamples(),
+        toolGetShotAiReview(),
+        toolListRecentEvents(),
+        toolProposeBrewReview(),
+        toolUpdateBrewReview(),
+        // ---- C. Bean Inventory & Batches ----
+        toolListBeans(),
+        toolGetBeanDetail(),
+        toolListBeanLedger(),
+        toolProposeBeanEntry(),
+        toolUpsertBeanBatch(),
+        toolAdjustBeanStock(),
+        toolSetPreparedDose(),
+        // ---- D. Curves & Sequences ----
+        toolListCurves(),
+        toolGetCurveDocument(),
+        toolListCurveSequences(),
+        toolGetCurveSequenceDocument(),
+        toolProposeCustomCurve(),
+        toolProposeCurveSequence(),
+        toolSaveCustomCurve(),
+        toolSaveCurveSequence(),
+        // ---- Proposal status ----
+        toolGetProposalStatus(),
+    )
+
+    // =========================================================================
+    // A. Device Status & Context
+    // =========================================================================
+
+    private fun toolCurrentStatus() = McpToolDefinition(
+        name = "get_current_status",
+        title = "Get Current Machine & Scale Status",
+        description = "Read live connection status, current pressure (bar), compensated brew temperature (°C), machine flow (mL/s), water (mL), Bluetooth scale weight (g), flow (g/s), battery, active extraction state, and machine alarms. Returns unavailable if the mobile service snapshot is not active.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj(),
+        annotations = readAnnotations,
+    ) { _, _ ->
+        McpToolResult(readOnlyDataProvider().currentStatus())
+    }
+
+    private fun toolMachineContext() = McpToolDefinition(
+        name = "get_machine_context",
+        title = "Get Machine Target Settings & Preset Slots",
+        description = "Read machine target settings (brew/steam temperatures, heating, run/lever/water mode, standby, weekly sleep schedule, cup count) and Home preset slots A-D. Check fresh=true before assuming settings reflect latest machine state.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj(),
+        annotations = readAnnotations,
+    ) { _, _ ->
+        McpToolResult(readOnlyDataProvider().machineContext())
+    }
+
+    // =========================================================================
+    // B. Extraction History, Samples, Events & Reviews
+    // =========================================================================
+
+    private fun toolListExtractionHistory() = McpToolDefinition(
+        name = "list_extraction_history",
+        title = "List Extraction History",
+        description = "Read bounded recent extraction summaries, review note summaries, rating, linked bean, and exact shotId selectors. Filter optionally by exact curveId, exact beanId, beanQuery substring, sinceMs (startedAt >= sinceMs), or updatedSinceMs (shot or notes updated >= updatedSinceMs). Call this first to obtain exact shotId values before calling get_extraction_samples. UNKNOWN status is not a confirmed ended extraction.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj {
+            put("curveId", McpSchemaBuilder.string("Optional exact curve ID filter", maxLength = 80))
+            put("beanId", McpSchemaBuilder.string("Optional exact bean ID filter from list_beans", maxLength = 80))
+            put("beanQuery", McpSchemaBuilder.string("Optional case-insensitive bean name substring filter", maxLength = 100))
+            put("sinceMs", McpSchemaBuilder.integer("Optional lower bound Unix epoch ms for shot start time", minimum = 0))
+            put("updatedSinceMs", McpSchemaBuilder.integer("Optional lower bound Unix epoch ms for shot completion or review note update time", minimum = 0))
+            put("offset", McpSchemaBuilder.integer("Page offset (0..500)", minimum = 0, maximum = 500))
+            put("limit", McpSchemaBuilder.integer("Items per page (1..50, default 10)", minimum = 1, maximum = 50))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val curveId = optString(args, "curveId")
+        val beanId = optString(args, "beanId")
+        val beanQuery = optString(args, "beanQuery")
+        val sinceMs = optLong(args, "sinceMs")
+        val updatedSinceMs = optLong(args, "updatedSinceMs")
+        val offset = optInt(args, "offset", 0)
+        val limit = optInt(args, "limit", 10).coerceIn(1, 50)
+        // AiReadOnlyQuery.page clamps limit to 10; if caller requested >10, page directly here via historyFiltered/page
+        if (limit <= 10) {
+            McpToolResult(
+                readOnlyDataProvider().historyFiltered(
+                    curveId = curveId,
+                    beanId = beanId,
+                    beanQuery = beanQuery,
+                    offset = offset,
+                    limit = limit,
+                    sinceMs = sinceMs,
+                    updatedSinceMs = updatedSinceMs,
+                ),
+            )
+        } else {
+            val entries = journalProvider().entries()
+            val displayNames = beanMetadataProvider().all().mapValues { it.value.displayName }.filterValues { it.isNotBlank() }
+            val query = beanQuery?.trim().orEmpty()
+            fun resolvedName(n: BrewJournal.Notes): String? = n.beanId?.let { displayNames[it] } ?: n.beanName
+            val filtered = entries.filter { e ->
+                val obsTs = e.observation.endedAtMs ?: e.observation.startedAtMs
+                val updTs = maxOf(obsTs, e.notes.notesUpdatedAtMs ?: 0L)
+                (curveId == null || e.observation.curveId == curveId) &&
+                    (beanId == null || e.notes.beanId == beanId) &&
+                    (sinceMs == null || e.observation.startedAtMs >= sinceMs) &&
+                    (updatedSinceMs == null || updTs >= updatedSinceMs) &&
+                    (query.isEmpty() || resolvedName(e.notes)?.contains(query, true) == true || e.notes.beanName?.contains(query, true) == true)
+            }
+            val slice = filtered.drop(offset.coerceAtLeast(0)).take(limit)
+            val rows = JSONArray()
+            for (e in slice) {
+                val n = e.notes
+                rows.put(
+                    JSONObject()
+                        .put("shotId", e.observation.id)
+                        .put("startedAtEpochMs", e.observation.startedAtMs)
+                        .put("endedAtEpochMs", e.observation.endedAtMs ?: JSONObject.NULL)
+                        .put("status", e.observation.status)
+                        .put("curveId", e.observation.curveId)
+                        .put("observedDurationSeconds", e.observation.observedMachineElapsedSeconds?.takeUnless { e.observation.machineTimingInterrupted == true } ?: JSONObject.NULL)
+                        .put("finalWeightGrams", e.observation.weightHundredthsGram?.div(100.0) ?: JSONObject.NULL)
+                        .put("beanId", n.beanId ?: JSONObject.NULL)
+                        .put("beanName", resolvedName(n) ?: JSONObject.NULL)
+                        .put("doseGrams", n.doseMg?.div(1000.0) ?: JSONObject.NULL)
+                        .put("grind", n.grind.ifBlank { null } ?: JSONObject.NULL)
+                        .put("taste", n.taste.ifBlank { null } ?: JSONObject.NULL)
+                        .put("nextAdjustment", n.nextAdjustment.ifBlank { null } ?: JSONObject.NULL)
+                        .put("rating", n.rating ?: JSONObject.NULL)
+                        .put("notesUpdatedAtMs", n.notesUpdatedAtMs ?: JSONObject.NULL),
+                )
+            }
+            McpToolResult(
+                JSONObject()
+                    .put("status", "available")
+                    .put("total", filtered.size)
+                    .put("offset", offset)
+                    .put("truncated", offset + slice.size < filtered.size)
+                    .put("items", rows)
+                    .toString(),
+            )
+        }
+    }
+
+    private fun toolGetExtractionSamples() = McpToolDefinition(
+        name = "get_extraction_samples",
+        title = "Get Saved Extraction Samples",
+        description = "Read saved historical time-series samples for one exact shotId as columns+rows arrays. Includes elapsedMs, pressureBar, machineFlowMlPerSecond, waterMl, compensated temperatureC, scaleWeightGrams, estimatedScaleFlowGramsPerSecond, brewing, statusBits, beverageWeightGrams, beverageWeightSource, beverageSegmentId. Keep units/nulls/segments intact; do not connect beverageWeightGrams across beverageSegmentId.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj(required = listOf("shotId")) {
+            put("shotId", McpSchemaBuilder.string("Exact shotId obtained from list_extraction_history", maxLength = 64))
+            put("offset", McpSchemaBuilder.integer("Sample row offset (0..2000)", minimum = 0, maximum = ShotSeries.MAX_POINTS.toLong()))
+            put("limit", McpSchemaBuilder.integer("Sample rows per page (1..500)", minimum = 1, maximum = AiExtractionSamples.MAX_LIMIT.toLong()))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val shotId = reqString(args, "shotId", "Call list_extraction_history first to obtain a valid shotId.")
+        val offset = optInt(args, "offset", 0)
+        val limit = optInt(args, "limit", AiExtractionSamples.MAX_LIMIT)
+        McpToolResult(readOnlyDataProvider().samples(shotId, offset, limit))
+    }
+
+    private fun toolGetShotAiReview() = McpToolDefinition(
+        name = "get_shot_ai_review",
+        title = "Get Built-in Automatic Shot AI Review",
+        description = "Read the 3-line automatic AI extraction review stored locally for an exact shotId, if one was generated.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj(required = listOf("shotId")) {
+            put("shotId", McpSchemaBuilder.string("Exact shotId from list_extraction_history", maxLength = 64))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val shotId = reqString(args, "shotId", "Call list_extraction_history first to obtain a valid shotId.")
+        if (!AiExtractionSamples.validId(shotId)) {
+            return@McpToolDefinition errorResult("Invalid shotId '$shotId'. Call list_extraction_history first.")
+        }
+        val review = shotReviewReader(shotId)
+        val json = if (review == null) {
+            JSONObject().put("status", "not_found").put("shotId", shotId)
+        } else {
+            JSONObject()
+                .put("status", review.status.name.lowercase())
+                .put("shotId", shotId)
+                .put("text", review.text ?: JSONObject.NULL)
+        }
+        McpToolResult(json.toString())
+    }
+
+    private fun toolListRecentEvents() = McpToolDefinition(
+        name = "list_recent_events",
+        title = "List Recent OpenHOYI Events",
+        description = "Read sequenced business events (shot.completed, shot.updated, shot.reverted, proposal.resolved) after an optional sequence cursor sinceSeq. Useful alongside or as fallback to SSE openhoyi://events.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj {
+            put("sinceSeq", McpSchemaBuilder.integer("Return events with seq > sinceSeq (default 0)", minimum = 0))
+            put("limit", McpSchemaBuilder.integer("Maximum events to return (1..100, default 30)", minimum = 1, maximum = 100))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val sinceSeq = optLong(args, "sinceSeq") ?: 0L
+        val limit = optInt(args, "limit", 30).coerceIn(1, 100)
+        val events = eventLog.since(sinceSeq, limit)
+        McpToolResult(
+            JSONObject()
+                .put("latestSeq", eventLog.latestSeq())
+                .put("count", events.size)
+                .put("events", JSONArray(events.map { it.toJson() }))
+                .toString(),
+        )
+    }
+
+    private fun toolProposeBrewReview() = McpToolDefinition(
+        name = "propose_brew_review",
+        title = "Propose Brew Review Draft (Requires App Confirmation)",
+        description = "Queue a brew review/tasting note proposal for an exact shotId in the OpenHOYI Pending Proposals inbox. Never saves silently; user confirms in the native Brew Review editor. Rating uses 3-tier scale: 1 (unsatisfied), 3 (okay), 5 (satisfied), or null to clear.",
+        requiredScope = OpenMcpScope.PROPOSE,
+        inputSchema = brewReviewInputSchema(),
+        annotations = proposeAnnotations,
+    ) { args, ctx ->
+        val card = buildValidatedReviewCard(args)
+        val proposal = requireNotNull(card.reviewProposal())
+        val entry = proposalInbox.enqueue(
+            domain = OpenMcpProposalInbox.Domain.BREW_REVIEW,
+            operation = "update_review",
+            title = "Brew review: ${proposal.shotId.take(12)}",
+            summary = buildReviewSummary(proposal.after),
+            clientId = ctx.clientId,
+            clientName = ctx.clientName,
+            cardJson = card.encode().toString(),
+        )
+        auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.PROPOSE, "propose_brew_review", proposal.shotId, entry.summary, "queued")
+        onInboxOrAuditChanged()
+        McpToolResult(
+            JSONObject()
+                .put("status", "queued_for_review")
+                .put("saved", false)
+                .put("proposalId", entry.proposalId)
+                .put("shotId", proposal.shotId)
+                .toString(),
+        )
+    }
+
+    private fun toolUpdateBrewReview() = McpToolDefinition(
+        name = "update_brew_review",
+        title = "Update Brew Review Notes & Rating",
+        description = "Directly update an existing shot's grind, rating (1/3/5/null), curveExpectation, taste, nextAdjustment, beanId, or doseGrams in BrewJournal and refresh notesUpdatedAtMs for BeanShelf LWW sync. Requires write:notes scope.",
+        requiredScope = OpenMcpScope.WRITE_NOTES,
+        inputSchema = brewReviewInputSchema(),
+        annotations = writeAnnotations,
+    ) { args, ctx ->
+        val card = buildValidatedReviewCard(args)
+        val proposal = requireNotNull(card.reviewProposal())
+        val now = clock()
+        journalProvider().editUserNotes(proposal.shotId, proposal.after, now)
+        val summaryText = buildReviewSummary(proposal.after)
+        auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.WRITE_NOTES, "update_brew_review", proposal.shotId, summaryText, "saved")
+        onBusinessEvent(
+            OpenMcpProtocol.EVENT_SHOT_UPDATED,
+            proposal.shotId,
+            null,
+            JSONObject()
+                .put("source", "mcp:${ctx.clientName}")
+                .put("rating", proposal.after.rating ?: JSONObject.NULL)
+                .put("grind", proposal.after.grind)
+                .put("notesUpdatedAtMs", now),
+        )
+        onInboxOrAuditChanged()
+        McpToolResult(
+            JSONObject()
+                .put("status", "saved")
+                .put("shotId", proposal.shotId)
+                .put("notesUpdatedAtMs", now)
+                .toString(),
+        )
+    }
+
+    // =========================================================================
+    // C. Bean Inventory & Batches
+    // =========================================================================
+
+    private fun toolListBeans() = McpToolDefinition(
+        name = "list_beans",
+        title = "List Bean Inventory",
+        description = "Read bounded coffee bean batches (pinned first), remaining weight (g), storageStatus, effective roast/purchase/open dates, specialty v3 attributes, flavor notes, and active prepared dose. Default hides 0g, archived, TRANSIT, FROZEN, DONE batches; set includeEmpty=true or storageStatus to inspect them.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj {
+            put("query", McpSchemaBuilder.string("Optional search by bean name, roaster, origin, process, variety, roastLevel, brewStyle, lotCode, flavor, notes or ID", maxLength = 100))
+            put("includeEmpty", McpSchemaBuilder.boolean("False (default) shows in-hand STOCK/CHILLED batches with >0g; true includes empty/archived batches"))
+            put("storageStatus", McpSchemaBuilder.string("Optional exact status filter", enum = listOf("STOCK", "CHILLED", "FROZEN", "TRANSIT", "DONE")))
+            put("offset", McpSchemaBuilder.integer("Page offset (0..500)", minimum = 0, maximum = 500))
+            put("limit", McpSchemaBuilder.integer("Items per page (1..10, default 10)", minimum = 1, maximum = 10))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val query = optString(args, "query").orEmpty()
+        val includeEmpty = optBool(args, "includeEmpty", false)
+        val storageStatus = optString(args, "storageStatus")
+        val offset = optInt(args, "offset", 0)
+        val limit = optInt(args, "limit", 10)
+        val data = readOnlyDataProvider()
+        val out = if (storageStatus == null) {
+            data.beans(query, includeEmpty, offset, limit)
+        } else {
+            data.beansFiltered(query, includeEmpty, storageStatus, offset, limit)
+        }
+        McpToolResult(out)
+    }
+
+    private fun toolGetBeanDetail() = McpToolDefinition(
+        name = "get_bean_detail",
+        title = "Get Complete Bean Batch Archive Detail",
+        description = "Read complete untruncated specialty coffee archive details (full brewNotes, remark, v3 origin/roast/phase/cost fields) for one exact batchId obtained from list_beans.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj(required = listOf("batchId")) {
+            put("batchId", McpSchemaBuilder.string("Exact batchId obtained from list_beans", maxLength = 80))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val batchId = optString(args, "batchId") ?: optString(args, "id")
+            ?: return@McpToolDefinition errorResult("Missing batchId. Call list_beans first to get an exact batchId.")
+        McpToolResult(readOnlyDataProvider().beanDetail(batchId))
+    }
+
+    private fun toolListBeanLedger() = McpToolDefinition(
+        name = "list_bean_ledger",
+        title = "List Bean Inventory Stock Ledger",
+        description = "Read bounded coffee bean stock ledger events (ADD, CONSUME, ADJUST) in reverse chronological order, optionally filtered by batchId.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj {
+            put("batchId", McpSchemaBuilder.string("Optional exact batchId filter from list_beans", maxLength = 80))
+            put("offset", McpSchemaBuilder.integer("Page offset (0..500)", minimum = 0, maximum = 500))
+            put("limit", McpSchemaBuilder.integer("Items per page (1..100, default 25)", minimum = 1, maximum = 100))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val batchId = optString(args, "batchId")
+        val offset = optInt(args, "offset", 0).coerceAtLeast(0)
+        val limit = optInt(args, "limit", 25).coerceIn(1, 100)
+        val all = inventoryProvider().events().asReversed()
+        val filtered = if (batchId == null) all else all.filter { it.batchId == batchId }
+        val page = filtered.drop(offset).take(limit)
+        val items = JSONArray()
+        for (ev in page) {
+            items.put(
+                JSONObject()
+                    .put("eventId", ev.eventId)
+                    .put("batchId", ev.batchId)
+                    .put("kind", ev.kind.name)
+                    .put("deltaGrams", ev.deltaMg / 1000.0)
+                    .put("balanceGrams", ev.balanceMg / 1000.0)
+                    .put("reason", ev.reason ?: JSONObject.NULL)
+                    .put("occurredAtEpochMs", ev.occurredAtEpochMs ?: JSONObject.NULL),
+            )
+        }
+        McpToolResult(
+            JSONObject()
+                .put("status", "available")
+                .put("total", filtered.size)
+                .put("offset", offset)
+                .put("truncated", offset + page.size < filtered.size)
+                .put("items", items)
+                .toString(),
+        )
+    }
+
+    private fun toolProposeBeanEntry() = McpToolDefinition(
+        name = "propose_bean_entry",
+        title = "Propose Bean / Batch Entry Draft (Requires App Confirmation)",
+        description = "Queue a bean creation, new batch addition, v3 batch edit, or flavor update proposal in the OpenHOYI Pending Proposals inbox. Never saves silently; user confirms in the native Bean Entry editor.",
+        requiredScope = OpenMcpScope.PROPOSE,
+        inputSchema = beanProposalInputSchema(),
+        annotations = proposeAnnotations,
+    ) { args, ctx ->
+        val card = buildValidatedBeanCard(args)
+        val proposal = requireNotNull(card.beanProposal())
+        val entry = proposalInbox.enqueue(
+            domain = OpenMcpProposalInbox.Domain.BEAN,
+            operation = proposal.operation,
+            title = "${proposal.operation}: ${proposal.beanName}",
+            summary = buildBeanProposalSummary(proposal),
+            clientId = ctx.clientId,
+            clientName = ctx.clientName,
+            cardJson = card.encode().toString(),
+        )
+        auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.PROPOSE, "propose_bean_entry", proposal.batchId ?: proposal.beanId ?: proposal.beanName, entry.summary, "queued")
+        onInboxOrAuditChanged()
+        McpToolResult(
+            JSONObject()
+                .put("status", "queued_for_review")
+                .put("saved", false)
+                .put("proposalId", entry.proposalId)
+                .put("operation", proposal.operation)
+                .toString(),
+        )
+    }
+
+    private fun toolUpsertBeanBatch() = McpToolDefinition(
+        name = "upsert_bean_batch",
+        title = "Create or Update Coffee Bean Batch",
+        description = "Directly create a new bean batch (create_bean_batch), add a new batch to an existing bean (add_batch_to_bean), edit an existing batch's v3 archive metadata (edit_bean_batch), or update flavor notes (update_bean_flavor). Uses BeanInventory and BeanMetadataStore domain APIs for full BeanShelf sync compatibility. Requires write:beans scope.",
+        requiredScope = OpenMcpScope.WRITE_BEANS,
+        inputSchema = beanProposalInputSchema(),
+        annotations = writeAnnotations,
+    ) { args, ctx ->
+        val card = buildValidatedBeanCard(args)
+        val proposal = requireNotNull(card.beanProposal())
+        val inv = inventoryProvider()
+        val meta = beanMetadataProvider()
+        val now = clock()
+
+        val resultJson = when (proposal.operation) {
+            "create_bean_batch" -> {
+                val beanId = "bean-${UUID.randomUUID()}"
+                val batchId = "batch-${UUID.randomUUID()}"
+                val eventId = "mcp-add-${UUID.randomUUID()}"
+                val batch = BeanBatch(
+                    id = batchId,
+                    bean = Bean(beanId, proposal.beanName),
+                    initialMg = requireNotNull(proposal.initialMg),
+                    purchasedOn = proposal.purchasedOn?.let(LocalDate::parse),
+                    roastedOn = proposal.roastedOn?.let(LocalDate::parse),
+                    openedOn = proposal.openedOn?.let(LocalDate::parse),
+                )
+                inv.addBatch(eventId, batch, now)
+                applyBeanProposalMetadata(meta, beanId, batchId, proposal, now)
+                JSONObject()
+                    .put("status", "saved")
+                    .put("operation", proposal.operation)
+                    .put("beanId", beanId)
+                    .put("batchId", batchId)
+                    .put("balanceGrams", batch.initialMg / 1000.0)
+            }
+            "add_batch_to_bean" -> {
+                val beanId = requireNotNull(proposal.beanId)
+                val existingBean = inv.batches().firstOrNull { it.batch.bean.id == beanId }?.batch?.bean
+                    ?: throw IllegalArgumentException("Unknown beanId '$beanId'. Call list_beans first.")
+                val batchId = "batch-${UUID.randomUUID()}"
+                val eventId = "mcp-add-${UUID.randomUUID()}"
+                val batch = BeanBatch(
+                    id = batchId,
+                    bean = existingBean,
+                    initialMg = requireNotNull(proposal.initialMg),
+                    purchasedOn = proposal.purchasedOn?.let(LocalDate::parse),
+                    roastedOn = proposal.roastedOn?.let(LocalDate::parse),
+                    openedOn = proposal.openedOn?.let(LocalDate::parse),
+                )
+                inv.addBatch(eventId, batch, now)
+                applyBeanProposalMetadata(meta, beanId, batchId, proposal, now)
+                JSONObject()
+                    .put("status", "saved")
+                    .put("operation", proposal.operation)
+                    .put("beanId", beanId)
+                    .put("batchId", batchId)
+                    .put("balanceGrams", batch.initialMg / 1000.0)
+            }
+            "update_bean_flavor" -> {
+                val beanId = requireNotNull(proposal.beanId)
+                meta.setFlavor(beanId, proposal.flavorNotes.orEmpty(), now)
+                JSONObject()
+                    .put("status", "saved")
+                    .put("operation", proposal.operation)
+                    .put("beanId", beanId)
+            }
+            "edit_bean_batch" -> {
+                val beanId = requireNotNull(proposal.beanId)
+                val batchId = requireNotNull(proposal.batchId)
+                meta.setDisplayName(beanId, proposal.beanName, now)
+                applyBeanProposalMetadata(meta, beanId, batchId, proposal, now)
+                proposal.roastedOn?.let { meta.setRoastedOnOverride(batchId, LocalDate.parse(it), now) }
+                proposal.openedOn?.let { meta.setOpenedOn(batchId, LocalDate.parse(it)) }
+                JSONObject()
+                    .put("status", "saved")
+                    .put("operation", proposal.operation)
+                    .put("beanId", beanId)
+                    .put("batchId", batchId)
+            }
+            else -> throw IllegalArgumentException("Unsupported operation: ${proposal.operation}")
+        }
+
+        val targetId = resultJson.optString("batchId", resultJson.optString("beanId", proposal.beanName))
+        auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.WRITE_BEANS, "upsert_bean_batch", targetId, buildBeanProposalSummary(proposal), "saved")
+        onInboxOrAuditChanged()
+        McpToolResult(resultJson.toString())
+    }
+
+    private fun toolAdjustBeanStock() = McpToolDefinition(
+        name = "adjust_bean_stock",
+        title = "Adjust or Consume Bean Batch Stock",
+        description = "Directly adjust (mode='adjust', positive or negative deltaGrams) or consume (mode='consume', positive amountGrams) stock on an exact batchId via BeanInventory's idempotent ledger. Rejects operations that would make balance negative. Requires write:beans scope.",
+        requiredScope = OpenMcpScope.WRITE_BEANS,
+        inputSchema = McpSchemaBuilder.obj(required = listOf("batchId", "mode")) {
+            put("batchId", McpSchemaBuilder.string("Exact batchId from list_beans", maxLength = 80))
+            put("mode", McpSchemaBuilder.string("Ledger operation kind", enum = listOf("adjust", "consume")))
+            put("deltaGrams", McpSchemaBuilder.number("For mode='adjust': non-zero grams change (positive adds, negative deducts)", minimum = -100000.0, maximum = 100000.0))
+            put("amountGrams", McpSchemaBuilder.number("For mode='consume': positive grams consumed", minimum = 0.01, maximum = 100000.0))
+            put("reason", McpSchemaBuilder.string("Required for mode='adjust': human-readable reason (e.g. scale recalibration)", maxLength = 300))
+            put("clientRequestId", McpSchemaBuilder.string("Optional idempotency key to prevent duplicate adjustments on retries", maxLength = 80))
+        },
+        annotations = destructiveWriteAnnotations,
+    ) { args, ctx ->
+        val batchId = reqString(args, "batchId", "Call list_beans first to get an exact batchId.")
+        val mode = reqString(args, "mode", "mode must be 'adjust' or 'consume'.")
+        val reqId = optString(args, "clientRequestId")
+            ?.filter { it.isLetterOrDigit() || it in setOf('-', '_', ':') }
+            ?.take(80)
+            ?.ifBlank { null }
+        val eventId = if (reqId != null) "mcp-$mode:$reqId" else "mcp-$mode:${UUID.randomUUID()}"
+        val inv = inventoryProvider()
+        val now = clock()
+        val event = when (mode) {
+            "consume" -> {
+                if (!args.has("amountGrams") || args.isNull("amountGrams")) {
+                    throw IllegalArgumentException("amountGrams is required when mode='consume'")
+                }
+                val mg = parseSignedGramsToMg(args.get("amountGrams"), 100_000.0)
+                require(mg > 0L) { "amountGrams must be > 0" }
+                inv.consume(eventId, batchId, mg, now)
+            }
+            "adjust" -> {
+                if (!args.has("deltaGrams") || args.isNull("deltaGrams")) {
+                    throw IllegalArgumentException("deltaGrams is required when mode='adjust'")
+                }
+                val mg = parseSignedGramsToMg(args.get("deltaGrams"), 100_000.0)
+                require(mg != 0L) { "deltaGrams must be non-zero" }
+                val reason = optString(args, "reason")?.trim().orEmpty().ifEmpty { "MCP adjust (${ctx.clientName})" }
+                inv.adjust(eventId, batchId, mg, reason, now)
+            }
+            else -> throw IllegalArgumentException("mode must be 'adjust' or 'consume'")
+        }
+        val summary = "$mode ${event.deltaMg / 1000.0}g -> balance ${event.balanceMg / 1000.0}g"
+        auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.WRITE_BEANS, "adjust_bean_stock", batchId, summary, "saved")
+        onInboxOrAuditChanged()
+        McpToolResult(
+            JSONObject()
+                .put("status", "saved")
+                .put("eventId", event.eventId)
+                .put("batchId", event.batchId)
+                .put("deltaGrams", event.deltaMg / 1000.0)
+                .put("balanceGrams", event.balanceMg / 1000.0)
+                .toString(),
+        )
+    }
+
+    private fun toolSetPreparedDose() = McpToolDefinition(
+        name = "set_prepared_dose",
+        title = "Set or Clear Active Prepared Bean Dose",
+        description = "Prepare a coffee bean batch and dose (grams) for the next extraction (deferred deduction on real brew completion), or clear the current preparation when clear=true. Requires write:beans scope.",
+        requiredScope = OpenMcpScope.WRITE_BEANS,
+        inputSchema = McpSchemaBuilder.obj {
+            put("clear", McpSchemaBuilder.boolean("Set true to cancel/clear the active prepared dose"))
+            put("batchId", McpSchemaBuilder.string("Exact batchId from list_beans (required when clear is false/omitted)", maxLength = 80))
+            put("doseGrams", McpSchemaBuilder.number("Dose weight in grams (e.g. 18.0, required when clear is false/omitted)", minimum = 0.1, maximum = 500.0))
+        },
+        annotations = writeAnnotations,
+    ) { args, ctx ->
+        val clear = optBool(args, "clear", false)
+        val prep = beanPreparationProvider()
+        if (clear) {
+            prep.cancel()
+            auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.WRITE_BEANS, "set_prepared_dose", "prepared", "cleared prepared dose", "saved")
+            onInboxOrAuditChanged()
+            return@McpToolDefinition McpToolResult(JSONObject().put("status", "cleared").toString())
+        }
+        val batchId = reqString(args, "batchId", "Call list_beans first to get an exact batchId.")
+        if (!args.has("doseGrams") || args.isNull("doseGrams")) {
+            throw IllegalArgumentException("doseGrams is required unless clear=true")
+        }
+        val mg = parseSignedGramsToMg(args.get("doseGrams"), 500.0)
+        require(mg > 0L) { "doseGrams must be > 0" }
+        val inv = inventoryProvider()
+        val batchBalance = inv.batches().firstOrNull { it.batch.id == batchId }
+            ?: throw IllegalArgumentException("Unknown batchId '$batchId'. Call list_beans first.")
+        val bean = batchBalance.batch.bean
+        val displayName = beanMetadataProvider().metadataOf(bean.id).displayName.ifBlank { bean.name }
+        val dose = prep.prepare(
+            eventId = "mcp-prep-${UUID.randomUUID()}",
+            batchId = batchId,
+            beanId = bean.id,
+            beanName = displayName,
+            amountMg = mg,
+            inventory = inv,
+        )
+        auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.WRITE_BEANS, "set_prepared_dose", batchId, "$displayName ${mg / 1000.0}g", "saved")
+        onInboxOrAuditChanged()
+        McpToolResult(
+            JSONObject()
+                .put("status", "prepared")
+                .put("batchId", dose.batchId)
+                .put("beanId", dose.beanId)
+                .put("beanName", dose.beanName)
+                .put("doseGrams", dose.amountMg / 1000.0)
+                .toString(),
+        )
+    }
+
+    // =========================================================================
+    // D. Curves & Sequences
+    // =========================================================================
+
+    private fun toolListCurves() = McpToolDefinition(
+        name = "list_curves",
+        title = "List Espresso & Pour-Over Curves",
+        description = "Read bounded factory curves (factory-v3-001..100) and local custom curves (draft-UUID), optionally filtered by name or ID substring. Setpoints are targets, not live readings.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj {
+            put("query", McpSchemaBuilder.string("Optional search by curve name or ID", maxLength = 100))
+            put("offset", McpSchemaBuilder.integer("Page offset (0..500)", minimum = 0, maximum = 500))
+            put("limit", McpSchemaBuilder.integer("Items per page (1..10, default 10)", minimum = 1, maximum = 10))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val query = optString(args, "query").orEmpty()
+        val offset = optInt(args, "offset", 0)
+        val limit = optInt(args, "limit", 10)
+        McpToolResult(readOnlyDataProvider().curves(query, offset, limit))
+    }
+
+    private fun toolGetCurveDocument() = McpToolDefinition(
+        name = "get_curve_document",
+        title = "Get Complete Curve Document or Factory Copy Template",
+        description = "Read one exact editable local curve document (draft-UUID) or a read-only factory curve copy template (factory-v3-001..100). Required before replacing or copying a curve.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj(required = listOf("id")) {
+            put("id", McpSchemaBuilder.string("Exact draft-UUID or factory-v3-001..100 curve ID from list_curves", maxLength = 80))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val id = reqString(args, "id", "Call list_curves first to get an exact curve ID.")
+        val result = when {
+            AiCurveDetail.validId(id) -> AiCurveDetail.result(id, customCurvesProvider().find(id))
+            AiCurveDetail.validFactoryId(id) -> AiCurveDetail.factoryResult(id, factoryCurveFinder(id))
+            else -> return@McpToolDefinition errorResult("Invalid curve id '$id'. Expected draft-<UUID> or factory-v3-001..100.")
+        }
+        McpToolResult(result)
+    }
+
+    private fun toolListCurveSequences() = McpToolDefinition(
+        name = "list_curve_sequences",
+        title = "List Multi-Pour / Curve Sequences",
+        description = "Read bounded multi-pour / multi-curve choreography sequences (built-in seq-preset-* templates and user seq-* sequences). Filter optionally by query or mode.",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj {
+            put("query", McpSchemaBuilder.string("Optional search by sequence name, note or ID", maxLength = 100))
+            put("mode", McpSchemaBuilder.string("Optional exact mode filter", enum = listOf("auto-pour", "custom-group")))
+            put("offset", McpSchemaBuilder.integer("Page offset (0..500)", minimum = 0, maximum = 500))
+            put("limit", McpSchemaBuilder.integer("Items per page (1..10, default 10)", minimum = 1, maximum = 10))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val query = optString(args, "query").orEmpty()
+        val mode = optString(args, "mode")
+        val offset = optInt(args, "offset", 0)
+        val limit = optInt(args, "limit", 10)
+        McpToolResult(readOnlyDataProvider().sequences(query, mode, offset, limit))
+    }
+
+    private fun toolGetCurveSequenceDocument() = McpToolDefinition(
+        name = "get_curve_sequence_document",
+        title = "Get Complete Curve Sequence Document",
+        description = "Read one exact multi-pour / multi-curve sequence document or preset copy template by ID (seq-UUID or seq-preset-*).",
+        requiredScope = OpenMcpScope.READ,
+        inputSchema = McpSchemaBuilder.obj(required = listOf("id")) {
+            put("id", McpSchemaBuilder.string("Exact sequence ID from list_curve_sequences", maxLength = 80))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val id = reqString(args, "id", "Call list_curve_sequences first to get an exact sequence ID.")
+        McpToolResult(readOnlyDataProvider().sequenceDocument(id))
+    }
+
+    private fun toolProposeCustomCurve() = McpToolDefinition(
+        name = "propose_custom_curve",
+        title = "Propose Custom Curve Draft (Requires App Confirmation)",
+        description = "Validate and queue a local pressure/flow custom curve proposal (create, replace draft-UUID, or copy_from_factory) in OpenHOYI's Pending Proposals inbox. Never saves silently and never sends commands to the coffee machine. curve must be a complete openhoyi.local-curve JSON object without id (schema 1/2/3, temperatureC 75..105, targetHundredthsGram multiple of 10, controlMode pressure/flow, stages with target in tenths bar or tenths ml/s and waterTenthsMl multiple of 10).",
+        requiredScope = OpenMcpScope.PROPOSE,
+        inputSchema = curveProposalInputSchema(),
+        annotations = proposeAnnotations,
+    ) { args, ctx ->
+        val proposal = buildValidatedCurveProposal(args)
+        val card = AiCurveCard.proposal(proposal)
+        val doc = proposal.after
+        val entry = proposalInbox.enqueue(
+            domain = OpenMcpProposalInbox.Domain.CURVE,
+            operation = proposal.operation,
+            title = "${proposal.operation}: ${doc.name}",
+            summary = "${doc.temperatureC}°C · ${doc.controlMode.name.lowercase()} · ${doc.stages.size} stages",
+            clientId = ctx.clientId,
+            clientName = ctx.clientName,
+            cardJson = card.encode().toString(),
+        )
+        auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.PROPOSE, "propose_custom_curve", doc.id, "${doc.name} (${proposal.operation})", "queued")
+        onInboxOrAuditChanged()
+        McpToolResult(
+            JSONObject()
+                .put("status", "queued_for_review")
+                .put("saved", false)
+                .put("proposalId", entry.proposalId)
+                .put("draftCurveId", doc.id)
+                .toString(),
+        )
+    }
+
+    private fun toolProposeCurveSequence() = McpToolDefinition(
+        name = "propose_curve_sequence",
+        title = "Propose Curve Sequence Draft (Requires App Confirmation)",
+        description = "Validate and queue a multi-pour / multi-curve sequence proposal (create, replace seq-UUID, or copy_from_preset) in OpenHOYI's Pending Proposals inbox. Never saves silently. sequence must be a complete openhoyi.curve-sequence JSON object without id (schema 1, mode auto-pour or custom-group).",
+        requiredScope = OpenMcpScope.PROPOSE,
+        inputSchema = sequenceProposalInputSchema(),
+        annotations = proposeAnnotations,
+    ) { args, ctx ->
+        val card = buildValidatedSequenceCard(args)
+        val proposal = requireNotNull(card.sequenceProposal())
+        val entry = proposalInbox.enqueue(
+            domain = OpenMcpProposalInbox.Domain.SEQUENCE,
+            operation = proposal.operation,
+            title = "${proposal.operation}: ${proposal.after.name}",
+            summary = "${proposal.after.mode.name.lowercase()} · target ${proposal.after.targetHundredthsGram / 100.0}g",
+            clientId = ctx.clientId,
+            clientName = ctx.clientName,
+            cardJson = card.encode().toString(),
+        )
+        auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.PROPOSE, "propose_curve_sequence", proposal.after.id, "${proposal.after.name} (${proposal.operation})", "queued")
+        onInboxOrAuditChanged()
+        McpToolResult(
+            JSONObject()
+                .put("status", "queued_for_review")
+                .put("saved", false)
+                .put("proposalId", entry.proposalId)
+                .put("sequenceId", proposal.after.id)
+                .toString(),
+        )
+    }
+
+    private fun toolSaveCustomCurve() = McpToolDefinition(
+        name = "save_custom_curve",
+        title = "Save Custom Curve Directly to Local Draft Library",
+        description = "Validate against OpenHOYI's strict pressure/flow safety policy and save a local custom curve (draft-UUID) directly to CustomCurveStore. Never alters factory curves, never changes Home preset slots, and never sends commands to the coffee machine. Requires write:curves scope.",
+        requiredScope = OpenMcpScope.WRITE_CURVES,
+        inputSchema = curveProposalInputSchema(),
+        annotations = destructiveWriteAnnotations,
+    ) { args, ctx ->
+        val proposal = buildValidatedCurveProposal(args)
+        val doc = proposal.after
+        require(doc.isEditable && AiCurveDetail.validId(doc.id)) { "Only editable draft-* custom curves may be saved" }
+        val store = customCurvesProvider()
+        val expected = if (proposal.operation == "replace") proposal.before else null
+        store.save(doc, expected)
+        auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.WRITE_CURVES, "save_custom_curve", doc.id, "${doc.name} (${proposal.operation})", "saved")
+        onInboxOrAuditChanged()
+        McpToolResult(
+            JSONObject()
+                .put("status", "saved")
+                .put("operation", proposal.operation)
+                .put("curveId", doc.id)
+                .put("name", doc.name)
+                .toString(),
+        )
+    }
+
+    private fun toolSaveCurveSequence() = McpToolDefinition(
+        name = "save_curve_sequence",
+        title = "Save Curve Sequence Directly to Local Library",
+        description = "Validate and save a local multi-pour/curve sequence (seq-UUID) directly to CurveSequenceStore. Never alters built-in presets or sends commands to the coffee machine. Requires write:curves scope.",
+        requiredScope = OpenMcpScope.WRITE_CURVES,
+        inputSchema = sequenceProposalInputSchema(),
+        annotations = destructiveWriteAnnotations,
+    ) { args, ctx ->
+        val card = buildValidatedSequenceCard(args)
+        val proposal = requireNotNull(card.sequenceProposal())
+        require(proposal.after.isUserEditable && CurveSequenceDocument.isUserId(proposal.after.id)) {
+            "Only user-editable seq-* sequences may be saved"
+        }
+        val store = curveSequencesProvider()
+        val expected = if (proposal.operation == "replace") proposal.before else null
+        store.save(proposal.after, expected)
+        auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.WRITE_CURVES, "save_curve_sequence", proposal.after.id, "${proposal.after.name} (${proposal.operation})", "saved")
+        onInboxOrAuditChanged()
+        McpToolResult(
+            JSONObject()
+                .put("status", "saved")
+                .put("operation", proposal.operation)
+                .put("sequenceId", proposal.after.id)
+                .put("name", proposal.after.name)
+                .toString(),
+        )
+    }
+
+    private fun toolGetProposalStatus() = McpToolDefinition(
+        name = "get_proposal_status",
+        title = "Get External Proposal Confirmation Status",
+        description = "Check whether a queued proposal (from propose_custom_curve, propose_bean_entry, propose_curve_sequence, or propose_brew_review) is still pending, accepted by the user, or dismissed.",
+        requiredScope = OpenMcpScope.PROPOSE,
+        inputSchema = McpSchemaBuilder.obj(required = listOf("proposalId")) {
+            put("proposalId", McpSchemaBuilder.string("Exact proposalId returned by a propose_* tool", maxLength = 64))
+        },
+        annotations = readAnnotations,
+    ) { args, _ ->
+        val proposalId = reqString(args, "proposalId", "Provide the proposalId returned by a propose_* tool.")
+        val entry = proposalInbox.find(proposalId)
+            ?: return@McpToolDefinition errorResult("Proposal '$proposalId' not found (may have expired or never existed).")
+        McpToolResult(
+            JSONObject()
+                .put("proposalId", entry.proposalId)
+                .put("domain", entry.domain.name.lowercase())
+                .put("operation", entry.operation)
+                .put("title", entry.title)
+                .put("status", entry.status.wire)
+                .put("createdAtMs", entry.createdAtMs)
+                .put("resolvedAtMs", entry.resolvedAtMs ?: JSONObject.NULL)
+                .toString(),
+        )
+    }
+
+    // =========================================================================
+    // Shared validation helpers reusing existing HOYI.AI coordinators & policies
+    // =========================================================================
+
+    private fun buildValidatedCurveProposal(args: JSONObject): AiCurveWriteCoordinator.Proposal {
+        val normalizedJson = unwrapProposalArgument(args)
+        val coordinator = AiCurveWriteCoordinator(
+            store = customCurvesProvider(),
+            resolveFactory = factoryCurveFinder,
+        )
+        return coordinator.propose(normalizedJson, AiCurveWriteCoordinator.Epoch("mcp", 1L))
+    }
+
+    private fun buildValidatedBeanCard(args: JSONObject): AiActionCard {
+        val normalizedJson = unwrapProposalArgument(args)
+        val inv = inventoryProvider()
+        val meta = beanMetadataProvider()
+        val coordinator = AiActionProposalCoordinator(
+            findBean = { id -> inv.batches().firstOrNull { it.batch.bean.id == id }?.batch?.bean },
+            findBatch = { id -> inv.batches().firstOrNull { it.batch.id == id }?.batch },
+            beanFlavor = { id -> meta.metadataOf(id).flavorNotes.ifBlank { null } },
+            beanMetadata = { id -> meta.metadataOf(id) },
+            batchMetadata = { id -> meta.batchMetadataOf(id) },
+            findUserSequence = { null },
+            findPresetSequence = { null },
+            findShot = { null },
+        )
+        val status = coordinator.proposeBean(normalizedJson, AiCurveWriteCoordinator.Epoch("mcp", 1L))
+        if (status != AiCurveProposalStatus.AWAITING_EDITOR) {
+            throw IllegalArgumentException(
+                "Invalid bean payload (status=${status.wire}). Ensure operation is create_bean_batch / add_batch_to_bean / edit_bean_batch / update_bean_flavor, required IDs come from list_beans, and at least one field changes.",
+            )
+        }
+        return requireNotNull(coordinator.snapshot(AiCurveWriteCoordinator.Epoch("mcp", 1L)).firstOrNull())
+    }
+
+    private fun buildValidatedSequenceCard(args: JSONObject): AiActionCard {
+        val normalizedJson = unwrapProposalArgument(args)
+        val seqStore = curveSequencesProvider()
+        val coordinator = AiActionProposalCoordinator(
+            findBean = { null },
+            beanFlavor = { null },
+            findUserSequence = { id -> seqStore.find(id) },
+            findPresetSequence = presetSequenceFinder,
+            findShot = { null },
+        )
+        val status = coordinator.proposeSequence(normalizedJson, AiCurveWriteCoordinator.Epoch("mcp", 1L))
+        if (status != AiCurveProposalStatus.AWAITING_EDITOR) {
+            throw IllegalArgumentException(
+                "Invalid sequence payload (status=${status.wire}). Call get_curve_sequence_document first when replacing or copying a preset.",
+            )
+        }
+        return requireNotNull(coordinator.snapshot(AiCurveWriteCoordinator.Epoch("mcp", 1L)).firstOrNull())
+    }
+
+    private fun buildValidatedReviewCard(args: JSONObject): AiActionCard {
+        val normalizedJson = unwrapProposalArgument(args)
+        val inv = inventoryProvider()
+        val journal = journalProvider()
+        val coordinator = AiActionProposalCoordinator(
+            findBean = { id -> inv.batches().firstOrNull { it.batch.bean.id == id }?.batch?.bean },
+            beanFlavor = { null },
+            findUserSequence = { null },
+            findPresetSequence = { null },
+            findShot = { id -> journal.find(id) },
+        )
+        val status = coordinator.proposeReview(normalizedJson, AiCurveWriteCoordinator.Epoch("mcp", 1L))
+        if (status != AiCurveProposalStatus.AWAITING_EDITOR) {
+            throw IllegalArgumentException(
+                "Invalid brew review payload (status=${status.wire}). Provide an exact shotId from list_extraction_history, rating in {1,3,5,null}, and change at least one field.",
+            )
+        }
+        return requireNotNull(coordinator.snapshot(AiCurveWriteCoordinator.Epoch("mcp", 1L)).firstOrNull())
+    }
+
+    private fun applyBeanProposalMetadata(
+        meta: BeanMetadataStore,
+        beanId: String,
+        batchId: String,
+        p: AiActionCard.BeanProposal,
+        now: Long,
+    ) {
+        meta.editBeanProfile(beanId, now) { cur ->
+            cur.copy(
+                flavorNotes = p.flavorNotes ?: cur.flavorNotes,
+                roaster = p.roaster ?: cur.roaster,
+                country = p.country ?: cur.country,
+                region = p.region ?: cur.region,
+                farm = p.farm ?: cur.farm,
+                process = p.process ?: cur.process,
+                variety = p.variety ?: cur.variety,
+                altitude = p.altitude ?: cur.altitude,
+                roastLevel = p.roastLevel ?: cur.roastLevel,
+                agtron = p.agtron ?: cur.agtron,
+                restDays = p.restDays ?: cur.restDays,
+                peakDays = p.peakDays ?: cur.peakDays,
+                brewStyle = p.brewStyle ?: cur.brewStyle,
+                defaultDoseMg = p.defaultDoseMg ?: cur.defaultDoseMg,
+                rating = p.rating ?: cur.rating,
+                brewNotes = p.brewNotes ?: cur.brewNotes,
+            )
+        }
+        p.lotCode?.let { meta.setLotCode(batchId, it, now) }
+        p.priceCents?.let { meta.setPrice(batchId, it, p.currency ?: BeanMetadataStore.DEFAULT_CURRENCY, now) }
+        p.storageStatus?.let { meta.setStorageStatus(batchId, it, now) }
+        p.remark?.let { meta.setRemark(batchId, it, now) }
+    }
+
+    /**
+     * Accepts either direct structured JSON arguments OR a legacy stringified `{ "proposal": "{...}" }` wrapper.
+     */
+    private fun unwrapProposalArgument(args: JSONObject): String {
+        if (args.length() == 1 && args.has("proposal") && args.get("proposal") is String) {
+            return args.getString("proposal")
+        }
+        return args.toString()
+    }
+
+    private fun buildReviewSummary(notes: BrewJournal.Notes): String {
+        val parts = mutableListOf<String>()
+        notes.rating?.let { parts += "rating=$it" }
+        if (notes.grind.isNotBlank()) parts += "grind=${notes.grind.take(24)}"
+        if (notes.taste.isNotBlank()) parts += notes.taste.take(60)
+        if (notes.nextAdjustment.isNotBlank()) parts += "next=${notes.nextAdjustment.take(40)}"
+        return parts.joinToString(" · ").ifEmpty { "updated brew review" }
+    }
+
+    private fun buildBeanProposalSummary(p: AiActionCard.BeanProposal): String {
+        val parts = mutableListOf(p.beanName)
+        p.initialMg?.let { parts += "${it / 1000.0}g" }
+        p.roaster?.let { parts += it }
+        p.storageStatus?.let { parts += it }
+        return parts.joinToString(" · ")
+    }
+
+    // ---- Schemas ----
+
+    private fun brewReviewInputSchema(): JSONObject = McpSchemaBuilder.obj(required = listOf("shotId")) {
+        put("shotId", McpSchemaBuilder.string("Exact shotId obtained from list_extraction_history", maxLength = 64))
+        put("beanId", McpSchemaBuilder.nullableString("Optional exact beanId from list_beans (or null to unlink)", maxLength = 80))
+        put("doseGrams", McpSchemaBuilder.nullableNumber("Optional dose weight in grams (or null to clear)", minimum = 0.1, maximum = 500.0))
+        put("grind", McpSchemaBuilder.string("Optional grind setting text", maxLength = 4000))
+        put("rating", McpSchemaBuilder.nullableInteger("Optional 3-tier rating: 1 (unsatisfied), 3 (okay), 5 (satisfied), or null", enum = listOf(1, 3, 5)))
+        put("curveExpectation", McpSchemaBuilder.string("Optional curve expectation notes", maxLength = 4000))
+        put("taste", McpSchemaBuilder.string("Optional tasting / flavor notes", maxLength = 4000))
+        put("nextAdjustment", McpSchemaBuilder.string("Optional next-cup adjustment plan", maxLength = 4000))
+    }
+
+    private fun beanProposalInputSchema(): JSONObject = McpSchemaBuilder.obj(
+        required = listOf("operation"),
+        additionalProperties = true,
+    ) {
+        put("operation", McpSchemaBuilder.string("Bean operation", enum = listOf("create_bean_batch", "add_batch_to_bean", "edit_bean_batch", "update_bean_flavor")))
+        put("beanId", McpSchemaBuilder.string("Required for add_batch_to_bean / update_bean_flavor", maxLength = 80))
+        put("batchId", McpSchemaBuilder.string("Required for edit_bean_batch", maxLength = 80))
+        put("beanName", McpSchemaBuilder.string("Bean display name", maxLength = 200))
+        put("initialGrams", McpSchemaBuilder.number("Initial stock in grams (required for create_bean_batch & add_batch_to_bean)", minimum = 0.1, maximum = 100000.0))
+        put("flavorNotes", McpSchemaBuilder.string("Flavor notes", maxLength = 300))
+        put("purchasedOn", McpSchemaBuilder.string("YYYY-MM-DD purchase date"))
+        put("roastedOn", McpSchemaBuilder.string("YYYY-MM-DD roast date"))
+        put("openedOn", McpSchemaBuilder.string("YYYY-MM-DD open date"))
+        put("roaster", McpSchemaBuilder.string("Roaster name", maxLength = 80))
+        put("country", McpSchemaBuilder.string("Origin country", maxLength = 100))
+        put("region", McpSchemaBuilder.string("Origin region", maxLength = 120))
+        put("process", McpSchemaBuilder.string("Processing method", maxLength = 100))
+        put("variety", McpSchemaBuilder.string("Coffee variety", maxLength = 120))
+        put("roastLevel", McpSchemaBuilder.string("Roast level", maxLength = 24))
+        put("brewStyle", McpSchemaBuilder.string("Preferred brew style", enum = listOf("ESP", "HAND", "OMNI")))
+        put("defaultDoseGrams", McpSchemaBuilder.number("Default dose in grams", minimum = 0.1, maximum = 1000.0))
+        put("storageStatus", McpSchemaBuilder.string("Storage status", enum = listOf("STOCK", "CHILLED", "FROZEN", "TRANSIT", "DONE")))
+        put("rating", McpSchemaBuilder.integer("Bean rating (1..5)", minimum = 1, maximum = 5))
+        put("brewNotes", McpSchemaBuilder.string("Brewing notes", maxLength = 2000))
+        put("remark", McpSchemaBuilder.string("Batch remark", maxLength = 500))
+    }
+
+    private fun curveProposalInputSchema(): JSONObject = McpSchemaBuilder.obj(
+        required = listOf("operation", "curve"),
+        additionalProperties = false,
+    ) {
+        put("operation", McpSchemaBuilder.string("Curve operation", enum = listOf("create", "replace", "copy_from_factory")))
+        put("targetId", McpSchemaBuilder.string("Required for replace: exact draft-UUID from list_curves", maxLength = 80))
+        put("sourceId", McpSchemaBuilder.string("Required for copy_from_factory: exact factory-v3-001..100", maxLength = 80))
+        put("curve", McpSchemaBuilder.rawObject("Complete openhoyi.local-curve JSON object without id (schema 1/2/3)"))
+    }
+
+    private fun sequenceProposalInputSchema(): JSONObject = McpSchemaBuilder.obj(
+        required = listOf("operation", "sequence"),
+        additionalProperties = false,
+    ) {
+        put("operation", McpSchemaBuilder.string("Sequence operation", enum = listOf("create", "replace", "copy_from_preset")))
+        put("targetId", McpSchemaBuilder.string("Required for replace: exact seq-UUID", maxLength = 80))
+        put("sourceId", McpSchemaBuilder.string("Required for copy_from_preset: exact seq-preset-*", maxLength = 80))
+        put("sequence", McpSchemaBuilder.rawObject("Complete openhoyi.curve-sequence JSON object without id"))
+    }
+
+    // ---- Arg helpers ----
+
+    private fun reqString(args: JSONObject, key: String, hint: String): String {
+        val v = optString(args, key)
+        if (v.isNullOrBlank()) throw IllegalArgumentException("Missing required argument '$key'. $hint")
+        return v
+    }
+
+    private fun optString(args: JSONObject, key: String): String? {
+        if (!args.has(key) || args.isNull(key)) return null
+        val raw = args.get(key)
+        if (raw !is String) throw IllegalArgumentException("Argument '$key' must be a string")
+        return raw.trim().ifEmpty { null }
+    }
+
+    private fun optInt(args: JSONObject, key: String, default: Int): Int {
+        if (!args.has(key) || args.isNull(key)) return default
+        val raw = args.get(key)
+        if (raw !is Number) throw IllegalArgumentException("Argument '$key' must be an integer")
+        return raw.toInt()
+    }
+
+    private fun optLong(args: JSONObject, key: String): Long? {
+        if (!args.has(key) || args.isNull(key)) return null
+        val raw = args.get(key)
+        if (raw !is Number) throw IllegalArgumentException("Argument '$key' must be an integer")
+        return raw.toLong()
+    }
+
+    private fun optBool(args: JSONObject, key: String, default: Boolean): Boolean {
+        if (!args.has(key) || args.isNull(key)) return default
+        val raw = args.get(key)
+        if (raw !is Boolean) throw IllegalArgumentException("Argument '$key' must be a boolean")
+        return raw
+    }
+
+    private fun parseSignedGramsToMg(raw: Any?, maxAbsGrams: Double): Long {
+        val bd = when (raw) {
+            is Int -> BigDecimal.valueOf(raw.toLong())
+            is Long -> BigDecimal.valueOf(raw)
+            is BigDecimal -> raw
+            is Double -> {
+                require(raw.isFinite()) { "grams must be finite" }
+                BigDecimal.valueOf(raw)
+            }
+            is Float -> {
+                require(raw.isFinite()) { "grams must be finite" }
+                BigDecimal.valueOf(raw.toDouble())
+            }
+            is String -> BigDecimal(raw.trim())
+            else -> throw IllegalArgumentException("Invalid grams value")
+        }
+        require(bd.abs() <= BigDecimal.valueOf(maxAbsGrams)) { "grams exceeds limit" }
+        return bd.multiply(BigDecimal(1000)).setScale(0, RoundingMode.HALF_UP).longValueExact()
+    }
+
+    private fun errorResult(message: String): McpToolResult = McpToolResult(
+        JSONObject().put("status", "invalid_arguments").put("message", message).toString(),
+        isError = true,
+    )
+
+    companion object {
+        /**
+         * Builds the live telemetry payload pushed over SSE `openhoyi://telemetry/live` (~1Hz)
+         * and returned by `resources/read` on `openhoyi://telemetry/live`.
+         */
+        fun buildLiveTelemetryJson(state: MobileSnapshot?, nowMonotonicMs: Long, nowEpochMs: Long): JSONObject {
+            if (state == null) {
+                return JSONObject()
+                    .put("status", "unavailable")
+                    .put("timestampMs", nowEpochMs)
+            }
+            val machine = LiveTelemetry.machine(state.coffee, state.coffeeState, state.coffeeAt, nowMonotonicMs)
+            val scale = LiveTelemetry.scale(state.scaleObservation, state.scaleState, nowMonotonicMs)
+            val settingsAvailable = io.openhoyi.session.BrewSettingsEvidence.isAvailable(
+                state.coffeeState == io.openhoyi.session.DeviceState.READY,
+                state.settings != null,
+                state.settingsAt,
+                nowMonotonicMs,
+            )
+            val compTenths = state.settings?.takeIf { settingsAvailable }?.brewCompensationTenthsC
+            val correctedTempC = BrewTemperatureDisplay.correctedOrNull(machine, compTenths)?.div(100.0)
+            val extraction = machine as? io.openhoyi.protocol.ExtractionTelemetry
+            val idle = machine as? io.openhoyi.protocol.IdleTelemetry
+            val brewing = extraction != null
+            return JSONObject()
+                .put("status", "available")
+                .put("timestampMs", nowEpochMs)
+                .put("coffeeState", state.coffeeState.name)
+                .put("scaleState", state.scaleState.name)
+                .put("observedMode", when {
+                    extraction != null -> "extraction"
+                    idle != null -> "idle"
+                    else -> "unknown"
+                })
+                .put("brewing", brewing)
+                .put(
+                    "pressureBar",
+                    extraction?.pressureTenthsBar?.div(10.0)
+                        ?: idle?.brewPressureTenthsBar?.div(10.0)
+                        ?: JSONObject.NULL,
+                )
+                .put("machineFlowMlPerSecond", extraction?.flowTenthsMlPerSecond?.div(10.0) ?: JSONObject.NULL)
+                .put("waterMl", extraction?.totalWaterTenthsMl?.div(10.0) ?: JSONObject.NULL)
+                .put("temperatureC", correctedTempC ?: JSONObject.NULL)
+                .put("temperatureCompensated", compTenths != null)
+                .put("steamTemperatureC", idle?.steamTemperatureHundredthsC?.div(100.0) ?: JSONObject.NULL)
+                .put("machineElapsedSeconds", extraction?.elapsedSeconds ?: JSONObject.NULL)
+                .put("scaleWeightGrams", scale?.hundredthsGram?.div(100.0) ?: JSONObject.NULL)
+                .put("scaleFlowGramsPerSecond", scale?.deviceFlowHundredths?.div(100.0) ?: JSONObject.NULL)
+                .put("alarmBits", state.alarmBits ?: JSONObject.NULL)
+        }
+    }
+}

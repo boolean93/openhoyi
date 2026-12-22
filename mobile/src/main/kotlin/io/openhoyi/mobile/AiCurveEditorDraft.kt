@@ -9,6 +9,7 @@ internal class AiCurveEditorDraft private constructor(
     private val revision: Long,
     private val resolveFactory: (String) -> CurveLibraryItem?,
     private val originCurrent: () -> Boolean,
+    private val onCommitted: () -> Unit = {},
 ) {
     val seed: CustomCurveDocument get() = requireNotNull(card.document)
     private var resolved = false
@@ -30,17 +31,23 @@ internal class AiCurveEditorDraft private constructor(
             originCurrent() && (card.kind != AiCurveCard.Kind.REPLACE || permitted(document.id)) &&
                 (card.factorySource?.let { it.matches(resolveFactory(it.id)) } ?: true)
         }
+        runCatching { onCommitted() }
         return document
     }
     @Synchronized fun cancel() { resolved = true }
     companion object {
-        fun open(card: AiCurveCard, store: CustomCurveStore,
-            resolveFactory: (String) -> CurveLibraryItem? = { null }, originCurrent: () -> Boolean = { true }): AiCurveEditorDraft {
+        fun open(
+            card: AiCurveCard,
+            store: CustomCurveStore,
+            resolveFactory: (String) -> CurveLibraryItem? = { null },
+            originCurrent: () -> Boolean = { true },
+            onCommitted: () -> Unit = {},
+        ): AiCurveEditorDraft {
             require(card.kind != AiCurveCard.Kind.RECOMMENDATION && card.document?.isEditable == true)
             val baseline = store.aiWriteSnapshot(if (card.kind == AiCurveCard.Kind.REPLACE) card.id else null)
             require(if (card.kind == AiCurveCard.Kind.REPLACE) baseline.second == card.before else store.find(card.id) == null)
             card.factorySource?.let { require(it.matches(resolveFactory(it.id))) }
-            return AiCurveEditorDraft(card, store, baseline.first, resolveFactory, originCurrent).also { check(it.available()) }
+            return AiCurveEditorDraft(card, store, baseline.first, resolveFactory, originCurrent, onCommitted).also { check(it.available()) }
         }
     }
 }

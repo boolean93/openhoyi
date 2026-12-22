@@ -33,6 +33,8 @@ internal interface AiReadOnlyData {
         beanQuery: String? = null,
         offset: Int = 0,
         limit: Int = 10,
+        sinceMs: Long? = null,
+        updatedSinceMs: Long? = null,
     ): String = history(curveId, offset, limit)
     fun samples(shotId: String, offset: Int = 0, limit: Int = AiExtractionSamples.MAX_LIMIT): String = "{\"status\":\"unavailable\"}"
     fun beans(query: String = "", includeEmpty: Boolean = false, offset: Int = 0, limit: Int = 10): String = "{\"status\":\"unavailable\"}"
@@ -90,10 +92,14 @@ internal class LocalAiReadOnlyData(
         beanQuery: String?,
         offset: Int,
         limit: Int,
+        sinceMs: Long?,
+        updatedSinceMs: Long?,
     ): String {
         if (!AiReadOnlyQuery.validCurveId(curveId) ||
             !AiReadOnlyQuery.validBeanId(beanId) ||
-            !AiReadOnlyQuery.validQuery(beanQuery ?: "")) {
+            !AiReadOnlyQuery.validQuery(beanQuery ?: "") ||
+            (sinceMs != null && sinceMs < 0L) ||
+            (updatedSinceMs != null && updatedSinceMs < 0L)) {
             return AiReadOnlyQuery.invalidArguments()
         }
         return safe {
@@ -103,7 +109,17 @@ internal class LocalAiReadOnlyData(
                 ?.mapValues { it.value.displayName }
                 ?.filterValues { it.isNotBlank() }
                 .orEmpty()
-            AiReadOnlyQuery.historyEntries(selected, curveId, beanId, beanQuery, offset, limit, displayNames)
+            AiReadOnlyQuery.historyEntries(
+                selected,
+                curveId,
+                beanId,
+                beanQuery,
+                offset,
+                limit,
+                displayNames,
+                sinceMs = sinceMs,
+                updatedSinceMs = updatedSinceMs,
+            )
         }
     }
 
@@ -477,8 +493,11 @@ internal object AiReadOnlyQuery {
         offset: Int,
         limit: Int,
         beanDisplayNames: Map<String, String> = emptyMap(),
+        sinceMs: Long? = null,
+        updatedSinceMs: Long? = null,
     ): JSONObject {
-        if (!validCurveId(curveId) || !validBeanId(beanId) || !validQuery(beanQuery ?: "")) {
+        if (!validCurveId(curveId) || !validBeanId(beanId) || !validQuery(beanQuery ?: "") ||
+            (sinceMs != null && sinceMs < 0L) || (updatedSinceMs != null && updatedSinceMs < 0L)) {
             return JSONObject(invalidArguments())
         }
         val query = beanQuery?.trim().orEmpty()
@@ -486,8 +505,12 @@ internal object AiReadOnlyQuery {
             notes.beanId?.let { beanDisplayNames[it]?.takeIf(String::isNotBlank) } ?: notes.beanName
         val matching = rows.filter { entry ->
             val effectiveName = resolvedBeanName(entry.notes)
+            val obsTs = entry.observation.endedAtMs ?: entry.observation.startedAtMs
+            val effectiveUpdatedTs = maxOf(obsTs, entry.notes.notesUpdatedAtMs ?: 0L)
             (curveId == null || entry.observation.curveId == curveId) &&
                 (beanId == null || entry.notes.beanId == beanId) &&
+                (sinceMs == null || entry.observation.startedAtMs >= sinceMs) &&
+                (updatedSinceMs == null || effectiveUpdatedTs >= updatedSinceMs) &&
                 (query.isEmpty() ||
                     effectiveName?.contains(query, ignoreCase = true) == true ||
                     entry.notes.beanName?.contains(query, ignoreCase = true) == true)
@@ -507,6 +530,7 @@ internal object AiReadOnlyQuery {
                 .put("taste", notes.taste.trim().takeIf { it.isNotEmpty() }?.take(200) ?: JSONObject.NULL)
                 .put("nextAdjustment", notes.nextAdjustment.trim().takeIf { it.isNotEmpty() }?.take(200) ?: JSONObject.NULL)
                 .put("rating", notes.rating ?: JSONObject.NULL)
+                .put("notesUpdatedAtMs", notes.notesUpdatedAtMs ?: JSONObject.NULL)
                 .put("hasReviewNotes", hasNotes)
         }
     }
