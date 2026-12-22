@@ -128,6 +128,28 @@ class CurveShareCodecTest {
         assertTrue("Expected max-name QR <= 93 modules, got ${maxNameQr.size}", maxNameQr.size <= 93)
     }
 
+    @Test fun shareCardQrLayoutPreventsTinyCollapseForDenseSequenceCodes() {
+        val denseUrl = "https://boolean93.github.io/openhoyi/curve/#" + "A".repeat(482)
+        val mediumQr = CurveQrMatrix.encode(denseUrl)
+        val lowQr = CurveQrMatrix.encode(denseUrl, io.nayuki.qrcodegen.QrCode.Ecc.LOW)
+        assertTrue("Ecc.LOW (${lowQr.size}) should be <= Ecc.MEDIUM (${mediumQr.size})", lowQr.size <= mediumQr.size)
+
+        listOf(29, 41, 49, 61, 73, 81, 89, 105, 125).forEach { size ->
+            val spec = ShareCardCanvasKit.qrLayout(CurveQrMatrix(size, BooleanArray(size * size)))
+            assertTrue("Expected modulePx >= 2 for size=$size, got ${spec.modulePx}", spec.modulePx >= 2f)
+            assertTrue("Expected drawnSize >= 145 for size=$size, got ${spec.drawnSize}", spec.drawnSize >= 145f)
+            assertTrue("Expected boxSize <= 320 for size=$size, got ${spec.boxSize}", spec.boxSize <= 320f)
+            assertTrue(
+                "Expected quiet zone >= 4 modules for size=$size (pad=${spec.quietPad}, mod=${spec.modulePx})",
+                spec.quietPad >= spec.modulePx * 4f,
+            )
+            assertTrue(
+                "Expected footer height to fit box with margin for size=$size",
+                ShareCardCanvasKit.brandFooterHeight(CurveQrMatrix(size, BooleanArray(size * size))) >= spec.boxSize + 56f,
+            )
+        }
+    }
+
     @Test fun crossPlatformGoldenVectorMatchesPagesDecoder() {
         val expectedPayload = CurveShareCodec.encodePayload(sampleFlow)
         // Verify deterministic binary encoding matches the exact vector tested by site/curve/curve.js.
