@@ -40,6 +40,7 @@ import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
@@ -166,6 +167,47 @@ internal object ShareCardCanvasKit {
         canvas.drawRect(0f, 0f, width, height, bgPaint)
     }
 
+    internal data class QrLayout(
+        val boxSize: Float,
+        val modulePx: Float,
+        val drawnSize: Float,
+        val quietPad: Float,
+    )
+
+    internal fun qrLayout(qr: CurveQrMatrix): QrLayout {
+        val targetDrawn = 196f
+        val maxBox = 320f
+        val minBox = 192f
+        // Prefer an integer module size >= 2 so dense multi-curve codes never collapse to 1 px/module.
+        var modulePx = max(2, ceil(targetDrawn / qr.size.toFloat()).toInt()).coerceAtMost(5)
+        while (modulePx > 1) {
+            val drawn = qr.size * modulePx
+            val quietPad = max(14f, modulePx * 4f)
+            val box = drawn + quietPad * 2f
+            if (box <= maxBox) {
+                val finalBox = box.coerceAtLeast(minBox)
+                return QrLayout(
+                    boxSize = finalBox,
+                    modulePx = modulePx.toFloat(),
+                    drawnSize = drawn.toFloat(),
+                    quietPad = (finalBox - drawn) / 2f,
+                )
+            }
+            modulePx--
+        }
+        val quietPad = 14f
+        val fallbackBox = min(maxBox, qr.size * 1f + quietPad * 2f).coerceAtLeast(minBox)
+        return QrLayout(
+            boxSize = fallbackBox,
+            modulePx = 1f,
+            drawnSize = qr.size.toFloat(),
+            quietPad = (fallbackBox - qr.size) / 2f,
+        )
+    }
+
+    fun brandFooterHeight(qr: CurveQrMatrix?, baseNoQrHeight: Float = 156f, baseQrHeight: Float = 252f): Float =
+        if (qr == null) baseNoQrHeight else max(baseQrHeight, qrLayout(qr).boxSize + 56f)
+
     fun drawBrandFooter(
         canvas: Canvas,
         rect: RectF,
@@ -209,7 +251,8 @@ internal object ShareCardCanvasKit {
 
         // Optional isolated white QR code box on right
         val rightLimit = if (qr != null) {
-            val qrBoxSize = min(192f, rect.height() - 40f)
+            val qrSpec = qrLayout(qr)
+            val qrBoxSize = min(qrSpec.boxSize, rect.height() - 32f)
             val qrLeft = rect.right - padX - qrBoxSize
             val qrTop = rect.top + (rect.height() - qrBoxSize) / 2f
             val qrRect = RectF(qrLeft, qrTop, qrLeft + qrBoxSize, qrTop + qrBoxSize)
@@ -219,9 +262,8 @@ internal object ShareCardCanvasKit {
             stroke.strokeWidth = 2f
             canvas.drawRoundRect(qrRect, 22f, 22f, stroke)
 
-            val quietPad = 13f
-            val innerArea = qrBoxSize - quietPad * 2f
-            val modulePx = max(1, (innerArea / qr.size).toInt()).toFloat()
+            val innerLimit = qrBoxSize - 24f
+            val modulePx = min(qrSpec.modulePx, max(1, (innerLimit / qr.size).toInt()).toFloat())
             val drawn = modulePx * qr.size
             val sx = qrRect.centerX() - drawn / 2f
             val sy = qrRect.centerY() - drawn / 2f

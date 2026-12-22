@@ -26,8 +26,8 @@ internal data class CurveQrMatrix(val size: Int, val modules: BooleanArray) {
     fun get(x: Int, y: Int): Boolean = modules[y * size + x]
 
     companion object {
-        fun encode(text: String): CurveQrMatrix {
-            val qr = QrCode.encodeText(text, QrCode.Ecc.MEDIUM)
+        fun encode(text: String, ecc: QrCode.Ecc = QrCode.Ecc.MEDIUM): CurveQrMatrix {
+            val qr = QrCode.encodeText(text, ecc)
             val n = qr.size
             val bits = BooleanArray(n * n)
             for (y in 0 until n) {
@@ -64,7 +64,9 @@ internal object CurveShareCardRenderer {
         options: CurveShareCardOptions,
     ): Bitmap {
         val palette = ShareCardPalette.of(options.theme)
-        val qr = if (options.includeQr) CurveQrMatrix.encode(CurveShareCodec.encodeShareUrl(doc)) else null
+        val qr = if (options.includeQr) {
+            CurveQrMatrix.encode(CurveShareCodec.encodeShareUrl(doc), io.nayuki.qrcodegen.QrCode.Ecc.LOW)
+        } else null
         val preview = CurveStageParameters.preview(doc)
         val innerW = WIDTH - PAD_X * 2f
 
@@ -111,8 +113,7 @@ internal object CurveShareCardRenderer {
         val stageRowH = 74f
         val stagesCardH = 44f + doc.stages.size * stageRowH + 20f
         val noteCardH = if (noteLayout != null) 66f + noteLayout.height + 34f else 0f
-        val footerH = if (qr != null) 252f else 156f
-
+        val footerH = ShareCardCanvasKit.brandFooterHeight(qr)
         var cursor = TOP_PAD + headerH + CARD_GAP + kpiH + CARD_GAP
         if (chartCardH > 0f) cursor += chartCardH + CARD_GAP
         cursor += stagesCardH + CARD_GAP
@@ -195,7 +196,9 @@ internal object CurveShareCardRenderer {
         options: CurveShareCardOptions,
     ): Bitmap {
         val palette = ShareCardPalette.of(options.theme)
-        val qr = if (options.includeQr) CurveQrMatrix.encode(CurveShareCodec.encodeShareUrl(seq)) else null
+        val qr = if (options.includeQr) {
+            CurveQrMatrix.encode(CurveShareCodec.encodeShareUrl(seq), io.nayuki.qrcodegen.QrCode.Ecc.LOW)
+        } else null
         val innerW = WIDTH - PAD_X * 2f
 
         val modeLabel = context.getString(
@@ -247,8 +250,7 @@ internal object CurveShareCardRenderer {
         val rowH = 74f
         val listCardH = 44f + rows.size * rowH + 20f
         val noteCardH = if (noteLayout != null) 66f + noteLayout.height + 34f else 0f
-        val footerH = if (qr != null) 252f else 156f
-
+        val footerH = ShareCardCanvasKit.brandFooterHeight(qr)
         var cursor = TOP_PAD + headerH + CARD_GAP + kpiH + CARD_GAP + chartCardH + CARD_GAP + listCardH + CARD_GAP
         if (noteCardH > 0f) cursor += noteCardH + CARD_GAP
         val totalHeight = (cursor + 12f + footerH).toInt().coerceAtLeast(1020)
