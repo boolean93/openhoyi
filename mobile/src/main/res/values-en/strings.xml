@@ -773,6 +773,8 @@
     <string name="sequence_plan_runs_heading">"Step Breakdown (%1$d runs)"</string>
     <string name="sequence_preset_dark_name">"Dark Roast Gentle 4-Pour"</string>
     <string name="sequence_preset_dark_short">"Dark Gentle"</string>
+    <string name="sequence_preset_decent_filter3_15g_name">"Filter3 15g Pour-Over"</string>
+    <string name="sequence_preset_decent_filter3_15g_note">"Unofficial 15g scaling from DE1 Filter3 (22g): 0.75-&gt;1.0 mL/s floor with rests matching 216 mL rhythm. Swirl after Wet 1b; wait for drawdown. Very coarse grind."</string>
     <string name="sequence_preset_fast_name">"Daily 3-Pour Fast Brew"</string>
     <string name="sequence_preset_fast_short">"Fast 3-Pour"</string>
     <string name="sequence_preset_hybrid_name">"Hybrid 4:6 Temp-Drop Pour"</string>
