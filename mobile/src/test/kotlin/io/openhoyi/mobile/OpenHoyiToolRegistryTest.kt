@@ -299,4 +299,177 @@ class OpenHoyiToolRegistryTest {
         assertTrue(store.revokeClient(rec.clientId))
         assertNull(store.authenticate(rawToken))
     }
+
+    @Test
+    fun beanProposalAndUpsertSchemasDeclareRestPeakDaysAndAllSupportedV3Fields() {
+        val f = newFixture()
+        val expectedKeys = setOf(
+            "operation", "beanId", "batchId", "beanName", "initialGrams", "flavorNotes",
+            "purchasedOn", "roastedOn", "openedOn",
+            "roaster", "country", "region", "farm", "process", "variety", "altitude",
+            "roastLevel", "agtron", "restDays", "peakDays", "brewStyle", "defaultDoseGrams",
+            "rating", "brewNotes", "lotCode", "priceYuan", "priceCents", "currency",
+            "storageStatus", "remark",
+        )
+
+        for (toolName in listOf("propose_bean_entry", "upsert_bean_batch")) {
+            val tool = f.registry.allTools().first { it.name == toolName }
+            val schema = tool.inputSchema
+            assertEquals("object", schema.getString("type"))
+            assertTrue("$toolName should keep additionalProperties=true", schema.getBoolean("additionalProperties"))
+            val required = schema.getJSONArray("required")
+            assertEquals(1, required.length())
+            assertEquals("operation", required.getString(0))
+
+            val props = schema.getJSONObject("properties")
+            val actualKeys = props.keys().asSequence().toSet()
+            assertEquals("$toolName schema properties mismatch", expectedKeys, actualKeys)
+
+            // Verify restDays & peakDays types, bounds, and descriptions
+            val restDays = props.getJSONObject("restDays")
+            assertEquals("integer", restDays.getString("type"))
+            assertEquals(0L, restDays.getLong("minimum"))
+            assertEquals(BeanMetadataStore.MAX_REST_DAYS.toLong(), restDays.getLong("maximum"))
+            assertTrue(restDays.getString("description").isNotBlank())
+
+            val peakDays = props.getJSONObject("peakDays")
+            assertEquals("integer", peakDays.getString("type"))
+            assertEquals(0L, peakDays.getLong("minimum"))
+            assertEquals(BeanMetadataStore.MAX_PEAK_DAYS.toLong(), peakDays.getLong("maximum"))
+            assertTrue(peakDays.getString("description").isNotBlank())
+
+            // Verify other aligned v3 fields
+            val farm = props.getJSONObject("farm")
+            assertEquals("string", farm.getString("type"))
+            assertEquals(BeanMetadataStore.MAX_FARM_CHARS, farm.getInt("maxLength"))
+
+            val altitude = props.getJSONObject("altitude")
+            assertEquals("string", altitude.getString("type"))
+            assertEquals(BeanMetadataStore.MAX_ALTITUDE_CHARS, altitude.getInt("maxLength"))
+
+            val agtron = props.getJSONObject("agtron")
+            assertEquals("integer", agtron.getString("type"))
+            assertEquals(1L, agtron.getLong("minimum"))
+            assertEquals(BeanMetadataStore.MAX_AGTRON.toLong(), agtron.getLong("maximum"))
+
+            val lotCode = props.getJSONObject("lotCode")
+            assertEquals("string", lotCode.getString("type"))
+            assertEquals(BeanMetadataStore.MAX_LOT_CODE_CHARS, lotCode.getInt("maxLength"))
+
+            val priceYuan = props.getJSONObject("priceYuan")
+            assertEquals("number", priceYuan.getString("type"))
+            assertEquals(0.01, priceYuan.getDouble("minimum"), 0.0001)
+            assertEquals(BeanMetadataStore.MAX_PRICE_CENTS / 100.0, priceYuan.getDouble("maximum"), 0.0001)
+
+            val priceCents = props.getJSONObject("priceCents")
+            assertEquals("integer", priceCents.getString("type"))
+            assertEquals(1L, priceCents.getLong("minimum"))
+            assertEquals(BeanMetadataStore.MAX_PRICE_CENTS, priceCents.getLong("maximum"))
+
+            val currency = props.getJSONObject("currency")
+            assertEquals("string", currency.getString("type"))
+            assertEquals(BeanMetadataStore.MAX_CURRENCY_CHARS, currency.getInt("maxLength"))
+        }
+    }
+
+    @Test
+    fun beanUpsertAndProposePersistAndValidateRestPeakDaysAndAlignedV3Fields() {
+        val f = newFixture()
+
+        // 1. Direct create with restDays, peakDays, and all aligned v3 fields
+        val created = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "create_bean_batch")
+                    .put("beanName", "Esmeralda Geisha")
+                    .put("initialGrams", 150.0)
+                    .put("roastedOn", "2026-12-10")
+                    .put("farm", "Hacienda La Esmeralda")
+                    .put("altitude", "1800m")
+                    .put("agtron", 72)
+                    .put("restDays", 7)
+                    .put("peakDays", 30)
+                    .put("lotCode", "ES-26-09")
+                    .put("priceYuan", 298.5)
+                    .put("currency", "usd"),
+            ).contentText,
+        )
+        assertEquals("saved", created.getString("status"))
+        val beanId = created.getString("beanId")
+        val batchId = created.getString("batchId")
+
+        val beanMeta = f.beanMeta.metadataOf(beanId)
+        assertEquals("Hacienda La Esmeralda", beanMeta.farm)
+        assertEquals("1800m", beanMeta.altitude)
+        assertEquals(72, beanMeta.agtron)
+        assertEquals(7, beanMeta.restDays)
+        assertEquals(30, beanMeta.peakDays)
+
+        val batchMeta = f.beanMeta.batchMetadataOf(batchId)
+        assertEquals("ES-26-09", batchMeta.lotCode)
+        assertEquals(29_850L, batchMeta.priceCents)
+        assertEquals("USD", batchMeta.currency)
+
+        // Verify phase calculation reflects restDays/peakDays (day 7 => PEAK, 23 days remaining)
+        val createdBatch = f.inventory.batches().first { it.batch.id == batchId }.batch
+        val phase = f.beanMeta.beanPhase(createdBatch, LocalDate.of(2026, 12, 17))
+        assertEquals(BeanMetadataStore.BeanPhase.PEAK, phase.phase)
+        assertEquals(7, phase.daysSinceRoast)
+        assertEquals(23, phase.daysRemainingInPhase)
+
+        // 2. Edit existing batch using priceCents and boundary restDays/peakDays values (0 / 180 / 365)
+        val edited = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "edit_bean_batch")
+                    .put("batchId", batchId)
+                    .put("restDays", 0)
+                    .put("peakDays", BeanMetadataStore.MAX_PEAK_DAYS)
+                    .put("agtron", BeanMetadataStore.MAX_AGTRON)
+                    .put("priceCents", BeanMetadataStore.MAX_PRICE_CENTS),
+            ).contentText,
+        )
+        assertEquals("saved", edited.getString("status"))
+        assertEquals(0, f.beanMeta.metadataOf(beanId).restDays)
+        assertEquals(BeanMetadataStore.MAX_PEAK_DAYS, f.beanMeta.metadataOf(beanId).peakDays)
+        assertEquals(BeanMetadataStore.MAX_AGTRON, f.beanMeta.metadataOf(beanId).agtron)
+        assertEquals(BeanMetadataStore.MAX_PRICE_CENTS, f.beanMeta.batchMetadataOf(batchId).priceCents)
+
+        // 3. Reject out-of-range values matching schema bounds
+        val outOfRangeCases = listOf(
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("restDays", -1),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("restDays", BeanMetadataStore.MAX_REST_DAYS + 1),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("peakDays", -1),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("peakDays", BeanMetadataStore.MAX_PEAK_DAYS + 1),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("agtron", 0),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("agtron", BeanMetadataStore.MAX_AGTRON + 1),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("priceCents", 0),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("priceCents", BeanMetadataStore.MAX_PRICE_CENTS + 1),
+        )
+        for (bad in outOfRangeCases) {
+            assertTrue("Expected failure for $bad", runCatching { f.call("upsert_bean_batch", bad) }.isFailure)
+        }
+
+        // 4. propose_bean_entry queues proposal with restDays/peakDays without mutating store
+        val proposed = JSONObject(
+            f.call(
+                "propose_bean_entry",
+                JSONObject()
+                    .put("operation", "edit_bean_batch")
+                    .put("batchId", batchId)
+                    .put("restDays", 10)
+                    .put("peakDays", 45),
+            ).contentText,
+        )
+        assertEquals("queued_for_review", proposed.getString("status"))
+        assertFalse(proposed.getBoolean("saved"))
+        assertEquals(0, f.beanMeta.metadataOf(beanId).restDays) // unchanged until user confirms
+        val queuedEntry = f.inbox.find(proposed.getString("proposalId"))!!
+        val decodedCard = AiActionCard.decode(JSONObject(queuedEntry.cardJson))
+        val queuedProposal = requireNotNull(decodedCard.beanProposal())
+        assertEquals(10, queuedProposal.restDays)
+        assertEquals(45, queuedProposal.peakDays)
+    }
 }
