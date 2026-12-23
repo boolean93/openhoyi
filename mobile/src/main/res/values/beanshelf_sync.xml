@@ -62,11 +62,11 @@
     <string name="bean_v3_price">购入价格</string>
     <string name="bean_v3_price_hint">如 128</string>
     <string name="bean_v3_price_label">价格与单杯成本</string>
-    <string name="bean_v3_price_per_gram">¥%1$s/g</string>
-    <string name="bean_v3_cost_per_cup">单杯约 ¥%1$s（按 %2$sg）</string>
-    <string name="bean_v3_cost_total_and_gram">¥%1$s · ¥%2$s/g</string>
-    <string name="bean_v3_cost_preview_full">克价 ¥%1$s/g · 单杯约 ¥%2$s（按 %3$sg）</string>
-    <string name="bean_v3_cost_preview_gram_only">克价 ¥%1$s/g</string>
+    <string name="bean_v3_price_per_gram">%1$s/g</string>
+    <string name="bean_v3_cost_per_cup">单杯约 %1$s（按 %2$sg）</string>
+    <string name="bean_v3_cost_total_and_gram">%1$s · %2$s/g</string>
+    <string name="bean_v3_cost_preview_full">克价 %1$s/g · 单杯约 %2$s（按 %3$sg）</string>
+    <string name="bean_v3_cost_preview_gram_only">克价 %1$s/g</string>
     <string name="bean_v3_rating">星级评价</string>
     <string name="bean_v3_rating_value">%1$d / 5 星</string>
     <string name="bean_v3_rating_clear">清除评分</string>

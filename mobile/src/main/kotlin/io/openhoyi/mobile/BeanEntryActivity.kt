@@ -539,7 +539,7 @@ class BeanEntryActivity : ThemedActivity() {
             initial = priceInitial, hintRes = R.string.bean_v3_price_hint,
         ).also {
             styleFieldLabel(it)
-            style.unit(it, "¥", "bean-entry", "price")
+            style.unit(it, BeanArchivePresentation.currencyUnitLabel(draftCurrency), "bean-entry", "price")
         }
         val costPreview = style.visual.text("", TaskProductVisualStyle.auxiliary, "product/form/bean-entry/cost-preview").apply {
             setTextColor(style.visual.accent)
@@ -563,7 +563,7 @@ class BeanEntryActivity : ThemedActivity() {
             val doseMg = runCatching {
                 defaultDoseField.text.toString().trim().takeIf { it.isNotEmpty() }?.let(BeanQuantity::parseGrams)
             }.getOrNull()?.takeIf { it > 0L }
-            val previewText = BeanArchivePresentation.formatLiveCostPreview(this, priceCents, weightMg, doseMg)
+            val previewText = BeanArchivePresentation.formatLiveCostPreview(this, priceCents, weightMg, doseMg, draftCurrency)
             if (previewText != null) {
                 costPreview.text = previewText
                 costPreview.visibility = View.VISIBLE

@@ -62,11 +62,11 @@
     <string name="bean_v3_price">Purchase Price</string>
     <string name="bean_v3_price_hint">e.g. 128</string>
     <string name="bean_v3_price_label">Price &amp; Cost per Cup</string>
-    <string name="bean_v3_price_per_gram">¥%1$s/g</string>
-    <string name="bean_v3_cost_per_cup">~¥%1$s/cup (%2$sg)</string>
-    <string name="bean_v3_cost_total_and_gram">¥%1$s · ¥%2$s/g</string>
-    <string name="bean_v3_cost_preview_full">¥%1$s/g · ~¥%2$s/cup (%3$sg)</string>
-    <string name="bean_v3_cost_preview_gram_only">¥%1$s/g</string>
+    <string name="bean_v3_price_per_gram">%1$s/g</string>
+    <string name="bean_v3_cost_per_cup">~%1$s/cup (%2$sg)</string>
+    <string name="bean_v3_cost_total_and_gram">%1$s · %2$s/g</string>
+    <string name="bean_v3_cost_preview_full">%1$s/g · ~%2$s/cup (%3$sg)</string>
+    <string name="bean_v3_cost_preview_gram_only">%1$s/g</string>
     <string name="bean_v3_rating">Rating</string>
     <string name="bean_v3_rating_value">%1$d / 5</string>
     <string name="bean_v3_rating_clear">Clear rating</string>

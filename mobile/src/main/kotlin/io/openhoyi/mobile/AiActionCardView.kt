@@ -93,8 +93,7 @@ internal class AiActionCardView(
                 }
                 fun priceWord(cents: Long?, currency: String?): String {
                     if (cents == null || cents <= 0L) return ""
-                    val sym = if (currency.isNullOrBlank() || currency.equals("CNY", ignoreCase = true)) "¥" else "$currency "
-                    return "$sym${BeanArchivePresentation.formatMoneyYuan(cents)}"
+                    return BeanArchivePresentation.formatMoney(cents, currency)
                 }
                 if (card.kind == AiActionCard.Kind.BEAN_EDIT && p.editBaseline != null) {
                     val b = p.editBaseline
