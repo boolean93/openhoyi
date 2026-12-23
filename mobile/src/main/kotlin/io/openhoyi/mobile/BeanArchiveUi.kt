@@ -209,10 +209,91 @@ internal object BeanArchivePresentation {
             .distinct()
     }
 
+    fun currencyPrefix(currency: String?): String {
+        val code = currency?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        return when (code) {
+            "", BeanMetadataStore.DEFAULT_CURRENCY -> "¥"
+            "USD" -> "$"
+            "EUR" -> "€"
+            "GBP" -> "£"
+            "JPY" -> "JP¥"
+            "HKD" -> "HK$"
+            "TWD" -> "NT$"
+            else -> "$code "
+        }
+    }
+
+    fun currencyUnitLabel(currency: String?): String = currencyPrefix(currency).trim()
+
     fun formatMoneyYuan(cents: Long): String {
         val whole = cents / 100L
         val rem = kotlin.math.abs(cents % 100L)
         return if (rem == 0L) whole.toString() else String.format(Locale.ROOT, "%.2f", cents / 100.0)
+    }
+
+    fun formatMoney(cents: Long, currency: String?): String =
+        "${currencyPrefix(currency)}${formatMoneyYuan(cents)}"
+
+    fun formatMoneyDecimal(amount: Double, decimals: Int, currency: String?): String =
+        "${currencyPrefix(currency)}${String.format(Locale.ROOT, "%.${decimals}f", amount)}"
+
+    fun formatPriceSummary(
+        cost: BeanMetadataStore.BeanCostInfo?,
+        batchMeta: BeanMetadataStore.BatchMetadata,
+        formatTotalAndGram: (total: String, perGram: String) -> String,
+        formatCostPerCup: (perCup: String, doseGrams: String) -> String,
+    ): String? = when {
+        cost != null -> {
+            val totalStr = formatMoney(cost.priceCents, cost.currency)
+            val gramStr = formatMoneyDecimal(cost.pricePerGramYuan, 2, cost.currency)
+            val base = formatTotalAndGram(totalStr, gramStr)
+            val cupYuan = cost.costPerCupYuan
+            val doseMg = cost.doseMg
+            if (cupYuan != null && doseMg != null && doseMg > 0L) {
+                val cupStr = formatMoneyDecimal(cupYuan, 1, cost.currency)
+                "$base\n${formatCostPerCup(cupStr, BeanQuantity.formatGrams(doseMg))}"
+            } else {
+                base
+            }
+        }
+        batchMeta.priceCents != null && batchMeta.priceCents > 0L -> {
+            formatMoney(batchMeta.priceCents, batchMeta.currency)
+        }
+        else -> null
+    }
+
+    fun formatPriceSummary(
+        context: Context,
+        cost: BeanMetadataStore.BeanCostInfo?,
+        batchMeta: BeanMetadataStore.BatchMetadata,
+    ): String? = formatPriceSummary(
+        cost = cost,
+        batchMeta = batchMeta,
+        formatTotalAndGram = { total, perGram ->
+            context.getString(R.string.bean_v3_cost_total_and_gram, total, perGram)
+        },
+        formatCostPerCup = { perCup, doseGrams ->
+            context.getString(R.string.bean_v3_cost_per_cup, perCup, doseGrams)
+        },
+    )
+
+    fun formatLiveCostPreview(
+        priceCents: Long?,
+        weightMg: Long?,
+        doseMg: Long?,
+        currency: String? = null,
+        formatPreviewFull: (perGram: String, perCup: String, doseGrams: String) -> String,
+    ): String? {
+        if (priceCents == null || priceCents <= 0L || weightMg == null || weightMg <= 0L) return null
+        val grams = weightMg / 1000.0
+        if (grams <= 0.0) return null
+        val perGramYuan = (priceCents / 100.0) / grams
+        val perGramText = formatMoneyDecimal(perGramYuan, 2, currency)
+        val effectiveDose = doseMg?.takeIf { it > 0L } ?: 18_000L
+        val perCupYuan = perGramYuan * (effectiveDose / 1000.0)
+        val perCupText = formatMoneyDecimal(perCupYuan, 1, currency)
+        val doseText = BeanQuantity.formatGrams(effectiveDose)
+        return formatPreviewFull(perGramText, perCupText, doseText)
     }
 
     fun formatLiveCostPreview(
@@ -220,17 +301,14 @@ internal object BeanArchivePresentation {
         priceCents: Long?,
         weightMg: Long?,
         doseMg: Long?,
-    ): String? {
-        if (priceCents == null || priceCents <= 0L || weightMg == null || weightMg <= 0L) return null
-        val grams = weightMg / 1000.0
-        if (grams <= 0.0) return null
-        val perGramYuan = (priceCents / 100.0) / grams
-        val perGramText = String.format(Locale.ROOT, "%.2f", perGramYuan)
-        val effectiveDose = doseMg?.takeIf { it > 0L } ?: 18_000L
-        val perCupYuan = perGramYuan * (effectiveDose / 1000.0)
-        val perCupText = String.format(Locale.ROOT, "%.1f", perCupYuan)
-        val doseText = BeanQuantity.formatGrams(effectiveDose)
-        return context.getString(R.string.bean_v3_cost_preview_full, perGramText, perCupText, doseText)
+        currency: String? = null,
+    ): String? = formatLiveCostPreview(
+        priceCents = priceCents,
+        weightMg = weightMg,
+        doseMg = doseMg,
+        currency = currency,
+    ) { perGram, perCup, dose ->
+        context.getString(R.string.bean_v3_cost_preview_full, perGram, perCup, dose)
     }
 
     fun reviewRatingLabel(context: Context, rating: Int?): String? = when (rating) {
@@ -676,25 +754,7 @@ internal object BeanBentoCards {
         BeanArchivePresentation.brewStyleLabel(context, meta.brewStyle)?.let { styleLabel ->
             addKvRow(context, style, card, R.string.bean_v3_brew_style, styleLabel)
         }
-        val priceSummary = when {
-            cost != null -> {
-                val totalStr = BeanArchivePresentation.formatMoneyYuan(cost.priceCents)
-                val gramStr = String.format(Locale.ROOT, "%.2f", cost.pricePerGramYuan)
-                val base = context.getString(R.string.bean_v3_cost_total_and_gram, totalStr, gramStr)
-                val cupYuan = cost.costPerCupYuan
-                val doseMg = cost.doseMg
-                if (cupYuan != null && doseMg != null && doseMg > 0L) {
-                    val cupStr = String.format(Locale.ROOT, "%.1f", cupYuan)
-                    "$base\n${context.getString(R.string.bean_v3_cost_per_cup, cupStr, BeanQuantity.formatGrams(doseMg))}"
-                } else {
-                    base
-                }
-            }
-            batchMeta.priceCents != null && batchMeta.priceCents > 0L -> {
-                "¥${BeanArchivePresentation.formatMoneyYuan(batchMeta.priceCents)}"
-            }
-            else -> null
-        }
+        val priceSummary = BeanArchivePresentation.formatPriceSummary(context, cost, batchMeta)
         if (priceSummary != null) {
             addKvRow(context, style, card, R.string.bean_v3_price_label, priceSummary, numericValue = true)
         }
