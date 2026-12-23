@@ -797,7 +797,7 @@
           </article>
           <article data-reveal>
             <p class="spec-label">蓝牙电子秤</p>
-            <h3>5 品牌 · 8 协议</h3>
+            <h3>5 品牌 · 9 协议</h3>
             <p>支持列表中指定的型号与协议（非品牌全系列），另带独立秤工具查看重量趋势与计时。</p>
           </article>
         </div>
@@ -805,13 +805,13 @@
         <ul class="brand-strip" aria-label="支持的电子秤品牌与系列" data-reveal>
           <li><strong>BOOKOO</strong><span>标准蓝牙协议</span></li>
           <li><strong>Felicita</strong><span>ASCII 协议</span></li>
-          <li><strong>TIMEMORE</strong><span>DOT · Basic3 Link</span></li>
+          <li><strong>TIMEMORE</strong><span>DOT · Basic3 Link · ESP</span></li>
           <li><strong>Acaia</strong><span>A · AP 系列</span></li>
           <li><strong>DiFluid</strong><span>Microbalance · Ti</span></li>
         </ul>
 
         <details class="disclosure scale-disclosure" id="scale-models">
-          <summary>展开查看 8 款支持的电子秤型号与功能</summary>
+          <summary>展开查看 9 款支持的电子秤型号与功能</summary>
           <div class="disclosure-body">
             <p class="disclosure-intro">以下为当前支持接入的型号与协议范围，请以所下载版本的实际表现为准。</p>
             <table class="scale-table">
@@ -825,11 +825,11 @@
               <tbody>
                 <tr>
                   <th scope="row">BOOKOO，标准蓝牙协议</th>
-                  <td data-label="支持功能与说明">重量、设备流速、手动去皮</td>
+                  <td data-label="支持功能与说明">重量、设备流速、电量、手动去皮</td>
                 </tr>
                 <tr>
                   <th scope="row">Felicita，指定 ASCII 协议</th>
-                  <td data-label="支持功能与说明">克单位重量、手动去皮（旧只读绑定需重新扫描选择）</td>
+                  <td data-label="支持功能与说明">克单位重量、电量（社区经验估算）、手动去皮（旧只读绑定支持重量与电量估算，需重新扫描选择以开启去皮）</td>
                 </tr>
                 <tr>
                   <th scope="row">TIMEMORE DOT，TES017</th>
@@ -840,20 +840,24 @@
                   <td data-label="支持功能与说明">重量、设备流速、电量、手动去皮</td>
                 </tr>
                 <tr>
+                  <th scope="row">TIMEMORE Black Mirror ESP，TES015</th>
+                  <td data-label="支持功能与说明">重量、设备流速、电量、手动去皮</td>
+                </tr>
+                <tr>
                   <th scope="row">旧款 TIMEMORE，广播名 timemore scale</th>
-                  <td data-label="支持功能与说明">指定协议的重量读数（只读）</td>
+                  <td data-label="支持功能与说明">指定协议的重量读数（只读，通知帧无电量字段）</td>
                 </tr>
                 <tr>
                   <th scope="row">Acaia A，PROCHBT / ACAIA</th>
-                  <td data-label="支持功能与说明">克单位重量、手动去皮</td>
+                  <td data-label="支持功能与说明">克单位重量、电量、手动去皮</td>
                 </tr>
                 <tr>
                   <th scope="row">Acaia AP，LUNAR / PEARL / PYXIS</th>
-                  <td data-label="支持功能与说明">克单位重量（不提供去皮）</td>
+                  <td data-label="支持功能与说明">克单位重量、电量、手动去皮（不提供自动去皮或目标重量控制）</td>
                 </tr>
                 <tr>
                   <th scope="row">DiFluid，Microbalance / difluid / Mb Ti</th>
-                  <td data-label="支持功能与说明">克单位重量、手动去皮（最低固件 V300 / V010）</td>
+                  <td data-label="支持功能与说明">克单位重量、电量、手动去皮（最低固件 V300 / V010）</td>
                 </tr>
               </tbody>
             </table>

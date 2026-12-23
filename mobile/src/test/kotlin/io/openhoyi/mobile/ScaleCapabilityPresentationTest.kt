@@ -30,45 +30,40 @@ class ScaleCapabilityPresentationTest {
         assertTrue(tags.all { it.supported && !it.caution })
     }
 
-    @Test fun acaiaApTagsShowManualOnlyTareAndNoTargetStop() {
+    @Test fun acaiaApTagsShowManualOnlyTareBatteryAndNoTargetStop() {
         val tags = ScaleCapabilityPresentation.tagsForProtocol(AcaiaPearlScaleProtocolAdapter.id)
         assertEquals(
             listOf(
                 R.string.scale_tag_live_weight,
                 R.string.scale_tag_manual_tare,
                 R.string.scale_tag_no_target_stop,
+                R.string.scale_tag_battery,
                 R.string.scale_tag_community_protocol,
             ),
             tags.map { it.labelRes },
         )
         assertTrue(tags[1].supported)
         assertTrue(!tags[2].supported)
+        assertTrue(tags[3].supported)
     }
 
-    @Test fun acaiaATagsShowRemoteTareWithoutTargetStop() {
+    @Test fun acaiaATagsShowRemoteTareAndBatteryWithoutTargetStop() {
         val tags = ScaleCapabilityPresentation.tagsForProtocol(AcaiaLegacyScaleProtocolAdapter.id)
         assertEquals(
             listOf(
                 R.string.scale_tag_live_weight,
                 R.string.scale_tag_remote_tare,
                 R.string.scale_tag_no_target_stop,
+                R.string.scale_tag_battery,
                 R.string.scale_tag_community_protocol,
             ),
             tags.map { it.labelRes },
         )
     }
 
-    @Test fun felicitaDiFluidAndTimemoreEspExposeTargetStopWithCommunityBadge() {
-        assertEquals(
-            listOf(
-                R.string.scale_tag_live_weight,
-                R.string.scale_tag_remote_tare,
-                R.string.scale_tag_target_stop,
-                R.string.scale_tag_community_protocol,
-            ),
-            ScaleCapabilityPresentation.tagsForProtocol(FelicitaScaleProtocolAdapter.id).map { it.labelRes },
-        )
+    @Test fun felicitaDiFluidAndTimemoreEspExposeTargetStopAndBatteryWithCommunityBadge() {
         for (id in listOf(
+            FelicitaScaleProtocolAdapter.id,
             DiFluidScaleProtocolAdapter.id,
             DiFluidTiScaleProtocolAdapter.id,
             TimemoreEspScaleProtocolAdapter.id,
@@ -103,19 +98,31 @@ class ScaleCapabilityPresentationTest {
     }
 
     @Test fun readOnlyProfilesHighlightManualTareOnScaleAsCaution() {
-        for (id in listOf(FelicitaReadOnlyScaleProtocolAdapter.id, TimemoreLegacyReadOnlyScaleProtocolAdapter.id)) {
-            val tags = ScaleCapabilityPresentation.tagsForProtocol(id)
-            assertEquals(
-                listOf(
-                    R.string.scale_tag_read_only_weight,
-                    R.string.scale_tag_tare_on_scale,
-                    R.string.scale_tag_no_target_stop,
-                ),
-                tags.map { it.labelRes },
-            )
-            assertTrue(tags[1].caution)
-            assertTrue(!tags[1].supported)
-        }
+        val felicitaTags = ScaleCapabilityPresentation.tagsForProtocol(FelicitaReadOnlyScaleProtocolAdapter.id)
+        assertEquals(
+            listOf(
+                R.string.scale_tag_read_only_weight,
+                R.string.scale_tag_tare_on_scale,
+                R.string.scale_tag_no_target_stop,
+                R.string.scale_tag_battery,
+            ),
+            felicitaTags.map { it.labelRes },
+        )
+        assertTrue(felicitaTags[1].caution)
+        assertTrue(!felicitaTags[1].supported)
+        assertTrue(felicitaTags[3].supported)
+
+        val timemoreTags = ScaleCapabilityPresentation.tagsForProtocol(TimemoreLegacyReadOnlyScaleProtocolAdapter.id)
+        assertEquals(
+            listOf(
+                R.string.scale_tag_read_only_weight,
+                R.string.scale_tag_tare_on_scale,
+                R.string.scale_tag_no_target_stop,
+            ),
+            timemoreTags.map { it.labelRes },
+        )
+        assertTrue(timemoreTags[1].caution)
+        assertTrue(!timemoreTags[1].supported)
     }
 
     @Test fun unknownOrNullProtocolReturnsEmptyTags() {

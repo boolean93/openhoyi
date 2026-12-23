@@ -16,7 +16,11 @@ abstract class TimemoreDocumentedScaleProtocolAdapter(final override val id:Stri
     override val requiresTareAcknowledgement=true
     protected open val requiresUnitReadback:Boolean get()=true
     // Unit write ACK is NOT unit readback. Never send mode 08, tare, reset or pairing commands here.
-    override val initializationCommands get()=listOf(TimedCommand(0,TimemoreCodec.setGrams().frame),TimedCommand(200,TimemoreCodec.readUnit().frame))
+    override val initializationCommands get()=listOf(
+        TimedCommand(0,TimemoreCodec.setGrams().frame),
+        TimedCommand(200,TimemoreCodec.readUnit().frame),
+        TimedCommand(400,TimemoreCodec.readBattery().frame),
+    )
     override val tareCommand get()=TimemoreCodec.tare()
     override fun permitsWrite(operation:GattOperation.Write):Boolean =
         operation.endpoint==writeEndpoint && !operation.withResponse &&

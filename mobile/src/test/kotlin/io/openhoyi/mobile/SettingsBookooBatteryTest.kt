@@ -43,18 +43,29 @@ class SettingsBookooBatteryTest {
             sample.copy(evidence = ScaleEvidence.DOCUMENTED_TRANSPORT), ready, 1001))
         assertEquals(62, LiveTelemetry.scaleBattery(TimemoreEspScaleProtocolAdapter.id,
             sample.copy(evidence = ScaleEvidence.DOCUMENTED_TRANSPORT), ready, 1001))
-        for (adapter in listOf(DiFluidScaleProtocolAdapter, DiFluidTiScaleProtocolAdapter)) {
-            val diSample = ScaleObservation(7600, 1000L, adapter.capabilities,
+        for (adapter in listOf(
+            DiFluidScaleProtocolAdapter,
+            DiFluidTiScaleProtocolAdapter,
+            AcaiaLegacyScaleProtocolAdapter,
+            AcaiaPearlScaleProtocolAdapter,
+            FelicitaScaleProtocolAdapter,
+        )) {
+            val adapterSample = ScaleObservation(7600, 1000L, adapter.capabilities,
                 ScaleEvidence.DOCUMENTED_TRANSPORT, batteryPercent = 62, raw = ByteFrame(byteArrayOf()))
-            assertEquals(62, LiveTelemetry.scaleBattery(adapter.id, diSample, ready, 1001))
-            assertEquals(0, LiveTelemetry.scaleBattery(adapter.id, diSample.copy(batteryPercent = 0), ready, 1001))
-            assertEquals(20, LiveTelemetry.scaleBattery(adapter.id, diSample.copy(batteryPercent = 20), ready, 1001))
-            assertEquals(100, LiveTelemetry.scaleBattery(adapter.id, diSample.copy(batteryPercent = 100), ready, 1001))
-            assertNull(LiveTelemetry.scaleBattery(adapter.id, diSample.copy(batteryPercent = null), ready, 1001))
-            assertNull(LiveTelemetry.scaleBattery(adapter.id, diSample.copy(batteryPercent = 101), ready, 1001))
-            assertNull(LiveTelemetry.scaleBattery(adapter.id, diSample, ready, 2501))
-            assertNull(LiveTelemetry.scaleBattery(adapter.id, diSample.copy(evidence = ScaleEvidence.LIVE_READ_ONLY), ready, 1001))
+            assertEquals(adapter.id, 62, LiveTelemetry.scaleBattery(adapter.id, adapterSample, ready, 1001))
+            assertEquals(adapter.id, 0, LiveTelemetry.scaleBattery(adapter.id, adapterSample.copy(batteryPercent = 0), ready, 1001))
+            assertEquals(adapter.id, 20, LiveTelemetry.scaleBattery(adapter.id, adapterSample.copy(batteryPercent = 20), ready, 1001))
+            assertEquals(adapter.id, 100, LiveTelemetry.scaleBattery(adapter.id, adapterSample.copy(batteryPercent = 100), ready, 1001))
+            assertNull(adapter.id, LiveTelemetry.scaleBattery(adapter.id, adapterSample.copy(batteryPercent = null), ready, 1001))
+            assertNull(adapter.id, LiveTelemetry.scaleBattery(adapter.id, adapterSample.copy(batteryPercent = 101), ready, 1001))
+            assertNull(adapter.id, LiveTelemetry.scaleBattery(adapter.id, adapterSample, ready, 2501))
+            assertNull(adapter.id, LiveTelemetry.scaleBattery(adapter.id, adapterSample.copy(evidence = ScaleEvidence.LIVE_READ_ONLY), ready, 1001))
         }
+        val felicitaReadOnlySample = ScaleObservation(1800, 1000L, FelicitaReadOnlyScaleProtocolAdapter.capabilities,
+            ScaleEvidence.LIVE_READ_ONLY, batteryPercent = 80, raw = ByteFrame(byteArrayOf()))
+        assertEquals(80, LiveTelemetry.scaleBattery(FelicitaReadOnlyScaleProtocolAdapter.id, felicitaReadOnlySample, ready, 1001))
+        assertNull(LiveTelemetry.scaleBattery(FelicitaReadOnlyScaleProtocolAdapter.id,
+            felicitaReadOnlySample.copy(evidence = ScaleEvidence.DOCUMENTED_TRANSPORT), ready, 1001))
         assertNull(LiveTelemetry.scaleBattery(ultra, sample, ready, 1001)) // Replaced with different profile.
         for (state in DeviceState.entries.filter { it != ready })
             assertNull(LiveTelemetry.scaleBattery(mini, sample, state, 1001))
@@ -62,10 +73,6 @@ class SettingsBookooBatteryTest {
         for (id in listOf(
             null,
             "unrecognized",
-            FelicitaScaleProtocolAdapter.id,
-            FelicitaReadOnlyScaleProtocolAdapter.id,
-            AcaiaLegacyScaleProtocolAdapter.id,
-            AcaiaPearlScaleProtocolAdapter.id,
             TimemoreLegacyReadOnlyScaleProtocolAdapter.id,
         )) {
             assertNull(id, LiveTelemetry.scaleBattery(id, sample.copy(evidence = ScaleEvidence.DOCUMENTED_TRANSPORT), ready, 1001))

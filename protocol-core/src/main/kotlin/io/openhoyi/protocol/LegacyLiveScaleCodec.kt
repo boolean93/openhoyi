@@ -9,6 +9,7 @@ enum class AcaiaVariant { A, AP }
 sealed interface AcaiaMessage { val raw: ByteFrame }
 data class AcaiaWeight(
     val rawMagnitude: Int, val decimalPlaces: Int, val negative: Boolean, override val raw: ByteFrame,
+    val batteryPresent: Boolean = false, val batteryPercent: Int? = null,
 ) : AcaiaMessage {
     /** Hundredths of the currently selected unit, NOT grams until a status confirms unit 2.
      * Round absolute magnitude half-up before applying the sign, including sub-hundredth readings.
@@ -25,7 +26,12 @@ data class AcaiaWeight(
     }
 }
 /** Raw status unit: 2 grams, 5 ounces. Preserve every other value to revoke prior unit trust. */
-data class AcaiaUnit(val unit: Int, override val raw: ByteFrame) : AcaiaMessage
+data class AcaiaUnit(
+    val unit: Int, override val raw: ByteFrame,
+    val batteryPercent: Int? = null,
+) : AcaiaMessage
+/** Standalone battery event from 0x0C record chain (tag == 6) when no weight record is present. */
+data class AcaiaBattery(val batteryPercent: Int?, override val raw: ByteFrame) : AcaiaMessage
 
 object AcaiaCodec {
     fun identify(variant: AcaiaVariant): EncodedCommand = command(0x0B,
@@ -58,16 +64,22 @@ object AcaiaCodec {
                 if (length < 3) return invalid("Truncated Acaia status")
                 // Captured Pearl S (FW 1.0.008) 31-byte status places battery at b[4], 0x00 at b[5],
                 // and unit (2=g, 5=oz) at b[6] (verified by g-vs-oz diff on the same scale).
+                // Across Acaia A/AP, b[4] carries battery (0..100) with bit7=0x80 as timer-running flag
+                // and 0xFF as unknown (documented in aioacaia, Artisan, Beanconqueror, gaggimate).
+                val rawBattery = b.liveU(4)
+                val batteryPercent = if (rawBattery == 0xFF) null else (rawBattery and 0x7F).takeIf { it in 0..100 }
                 val unitOffset = if (length == 31) 6 else 5
-                DecodeResult.Valid(AcaiaUnit(b.liveU(unitOffset), raw))
+                DecodeResult.Valid(AcaiaUnit(b.liveU(unitOffset), raw, batteryPercent))
             }
             0x0C -> {
                 if (length < 2) return invalid("Truncated Acaia event")
                 // Public MIT aioacaia record-chain evidence; no SDK binary implementation.
-                // Validate every known record before exposing any weight from this frame.
+                // Validate every known record before exposing any weight or battery from this frame.
                 var cursor = 4
                 val end = b.size - 2
                 var weight: AcaiaWeight? = null
+                var batteryPresent = false
+                var batteryPercent: Int? = null
                 while (cursor < end) {
                     val tag = b.liveU(cursor++)
                     val width = when (tag) {
@@ -92,10 +104,19 @@ object AcaiaCodec {
                         if (decimal !in 1..4) return invalid("Invalid Acaia decimal places")
                         weight = AcaiaWeight(rawLong.toInt(), decimal,
                             b.liveU(cursor + 5) and 2 != 0, raw)
+                    } else if (tag == 6) {
+                        val rawBattery = b.liveU(cursor)
+                        batteryPresent = true
+                        batteryPercent = if (rawBattery == 0xFF) null else rawBattery.takeIf { it in 0..100 }
                     }
                     cursor += width
                 }
-                weight?.let { DecodeResult.Valid(it) } ?: DecodeResult.Unknown(raw)
+                when {
+                    weight != null -> DecodeResult.Valid(weight.copy(
+                        batteryPresent = batteryPresent, batteryPercent = batteryPercent))
+                    batteryPresent -> DecodeResult.Valid(AcaiaBattery(batteryPercent, raw))
+                    else -> DecodeResult.Unknown(raw)
+                }
             }
             else -> DecodeResult.Unknown(raw)
         }

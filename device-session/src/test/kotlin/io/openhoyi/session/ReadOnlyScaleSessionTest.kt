@@ -218,4 +218,22 @@ class ReadOnlyScaleSessionTest {
         assertEquals(beforeReconnect,f.seen.size)
         f.noWrites()
     }
+
+    @Test fun felicitaReadOnlyReportsDebouncedBatteryWithoutWritesAndToleratesOutOfRange() {
+        fun frameWithBattery(rawBattery:Int)=byteArrayOf(1,2,43)+"001800".toByteArray()+" g".toByteArray()+
+            byteArrayOf(83,79,48,34,rawBattery.toByte(),13,10)
+        assertTrue(FelicitaReadOnlyScaleProtocolAdapter.capabilities.battery)
+        val f=Fixture();f.synchronized()
+        f.session.onNotification(f.session.generation,f.endpoint,frameWithBattery(137),f.now)
+        assertEquals(DeviceState.READY,f.session.state)
+        assertEquals(1800,f.seen.last().hundredthsGram)
+        assertEquals(30,f.seen.last().batteryPercent)
+        assertEquals(ScaleEvidence.LIVE_READ_ONLY,f.seen.last().evidence)
+        f.now+=50
+        f.session.onNotification(f.session.generation,f.endpoint,frameWithBattery(255),f.now)
+        assertEquals(DeviceState.READY,f.session.state)
+        assertEquals(1800,f.seen.last().hundredthsGram)
+        assertNull(f.seen.last().batteryPercent)
+        f.noWrites()
+    }
 }

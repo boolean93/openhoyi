@@ -30,10 +30,32 @@ internal fun runFelicitaNotificationChecks() {
     check(read(frame()+byteArrayOf(0)) is DecodeResult.Invalid)
     check(read(frame().apply {this[0]=3}) is DecodeResult.Unknown)
     weight(frame(battery=0),0) // Unknown battery cannot invalidate a valid displayed weight.
+    // Community empirical battery mapping (129..158 -> 0..100% quantized in 10% steps) and out-of-range safety.
+    for((rawByte,expected) in listOf(0 to null,128 to null,129 to 0,130 to 0,131 to 10,137 to 30,143 to 50,153 to 80,156 to 90,157 to 100,158 to 100,159 to null,255 to null)) {
+        val decoded=FelicitaNotificationCodec.decode(frame("001800",'+'," g",rawByte))
+        check(decoded is DecodeResult.Valid && decoded.value.signedHundredths==1800 &&
+            decoded.value.rawBatteryByte==rawByte && decoded.value.batteryPercent==expected) {
+            "Felicita battery raw=$rawByte expected=$expected got=$decoded"
+        }
+    }
+    val stabilizer=FelicitaBatteryStabilizer()
+    check(stabilizer.update(158)==100)
+    check(stabilizer.update(157)==100) // 157 <-> 158 stays 100%
+    check(stabilizer.update(158)==100)
+    check(stabilizer.update(156)==90)  // |156 - 158| = 2 -> switches cleanly to 90%
+    check(stabilizer.update(157)==90)  // |157 - 156| = 1 -> suppresses 156 <-> 157 boundary flicker
+    check(stabilizer.update(156)==90)
+    check(stabilizer.update(158)==100) // |158 - 156| = 2 -> switches back to 100%
+    check(stabilizer.update(128)==null) // Out-of-range clears stale battery immediately
+    check(stabilizer.update(137)==30)
+    stabilizer.reset()
+    check(stabilizer.update(157)==100)
+    check(stabilizer.update(156)==100) // |156 - 157| = 1 -> holds 100%
+    check(stabilizer.update(155)==90)  // |155 - 157| = 2 -> drops to 90%
     val legacy=LegacyScaleCandidateCodec.decode(LegacyScaleFamily.FELICITA,byteArrayOf(0x30,0x39,0xab.toByte(),0xcd.toByte()))
     check(legacy is DecodeResult.Valid && legacy.value.weightGrams==123.45)
     check(LegacyScaleCandidateCodec.decode(LegacyScaleFamily.FELICITA,frame()) is DecodeResult.Unknown)
     val ounces=FelicitaNotificationCodec.decode(frame("001234",'-',"oz"))
     check(ounces is DecodeResult.Valid && ounces.value.signedHundredths==-1234 && ounces.value.unit==FelicitaNotification.Unit.OUNCE)
-    println("PASS Felicita ASCII units, sign, framing, malformed rejection and offline-only observations")
+    println("PASS Felicita ASCII units, sign, framing, battery debounce, malformed rejection and offline-only observations")
 }

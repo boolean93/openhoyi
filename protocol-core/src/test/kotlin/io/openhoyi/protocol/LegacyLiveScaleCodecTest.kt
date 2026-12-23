@@ -109,9 +109,16 @@ fun legacyLiveScaleChecks() {
     check((aRead(aWeight(12350, 4, true)) as AcaiaWeight).hundredths == -124)
     check((aRead(aWeight(4, 3, true)) as AcaiaWeight).hundredths == 0)
     val grams = hex("EFDD08035A02055A")
-    check((aRead(grams) as AcaiaUnit).unit == 2)
-    check((aRead(acaia(8, byteArrayOf(3, 90, 5))) as AcaiaUnit).unit == 5)
-    check((aRead(acaia(8, byteArrayOf(3, 90, 9))) as AcaiaUnit).unit == 9) // Revoke old unit trust.
+    check((aRead(grams) as AcaiaUnit).let { it.unit == 2 && it.batteryPercent == 90 })
+    check((aRead(acaia(8, byteArrayOf(3, 90, 5))) as AcaiaUnit).let { it.unit == 5 && it.batteryPercent == 90 })
+    check((aRead(acaia(8, byteArrayOf(3, 90, 9))) as AcaiaUnit).let { it.unit == 9 && it.batteryPercent == 90 }) // Revoke old unit trust.
+    // Status 0x08 battery: mask bit7 (timer running), reject 0xFF and values > 100.
+    check((aRead(acaia(8, byteArrayOf(3, 0x80.toByte(), 2))) as AcaiaUnit).let { it.unit == 2 && it.batteryPercent == 0 })
+    check((aRead(acaia(8, byteArrayOf(3, (0x80 or 96).toByte(), 2))) as AcaiaUnit).let { it.unit == 2 && it.batteryPercent == 96 })
+    check((aRead(acaia(8, byteArrayOf(3, (0x80 or 100).toByte(), 2))) as AcaiaUnit).let { it.unit == 2 && it.batteryPercent == 100 })
+    check((aRead(acaia(8, byteArrayOf(3, 0xFF.toByte(), 2))) as AcaiaUnit).let { it.unit == 2 && it.batteryPercent == null })
+    check((aRead(acaia(8, byteArrayOf(3, 101, 2))) as AcaiaUnit).let { it.unit == 2 && it.batteryPercent == null })
+    check((aRead(acaia(8, byteArrayOf(3, (0x80 or 101).toByte(), 2))) as AcaiaUnit).let { it.unit == 2 && it.batteryPercent == null })
     check(AcaiaCodec.decode(aWeight(100, 0)) is DecodeResult.Invalid)
     check(AcaiaCodec.decode(aWeight(100, 5)) is DecodeResult.Invalid)
     check(AcaiaCodec.decode(positive.copyOf().apply { this[lastIndex] = 0 }) is DecodeResult.Invalid)
@@ -132,10 +139,20 @@ fun legacyLiveScaleChecks() {
     val recordAck = byteArrayOf(11, 0, 0)
     for (frame in listOf(records(recordTimer, recordWeight), records(recordWeight, recordBattery),
         records(recordAck, recordButton, recordTimer, recordWeight, recordBattery))) {
-        check((aRead(frame) as AcaiaWeight).hundredths == 12345)
+        val decodedWeight = aRead(frame) as AcaiaWeight
+        check(decodedWeight.hundredths == 12345)
     }
+    check((aRead(records(recordTimer, recordWeight)) as AcaiaWeight).let { !it.batteryPresent && it.batteryPercent == null })
+    check((aRead(records(recordWeight, recordBattery)) as AcaiaWeight).let { it.batteryPresent && it.batteryPercent == 90 })
+    check((aRead(records(recordWeight, byteArrayOf(6, 0xFF.toByte()))) as AcaiaWeight).let { it.batteryPresent && it.batteryPercent == null })
+    check((aRead(records(recordWeight, byteArrayOf(6, 101))) as AcaiaWeight).let { it.batteryPresent && it.batteryPercent == null })
     check((aRead(records(recordWeight, recordWeight.copyOf().apply { this[1] = 1; this[2] = 0 })) as AcaiaWeight).hundredths == 1)
-    check(AcaiaCodec.decode(records(recordAck, recordTimer, recordBattery)) is DecodeResult.Unknown)
+    check((aRead(records(recordAck, recordTimer, recordBattery)) as AcaiaBattery).batteryPercent == 90)
+    check((aRead(records(byteArrayOf(6, 0))) as AcaiaBattery).batteryPercent == 0)
+    check((aRead(records(byteArrayOf(6, 100))) as AcaiaBattery).batteryPercent == 100)
+    check((aRead(records(byteArrayOf(6, 0xFF.toByte()))) as AcaiaBattery).batteryPercent == null)
+    check((aRead(records(byteArrayOf(6, 101))) as AcaiaBattery).batteryPercent == null)
+    check(AcaiaCodec.decode(records(recordAck, recordTimer)) is DecodeResult.Unknown)
     check(AcaiaCodec.decode(records(recordWeight, byteArrayOf(99), recordWeight)) is DecodeResult.Unknown)
     for ((tag, width) in listOf(5 to 6, 6 to 1, 7 to 3, 8 to 1, 11 to 2)) {
         for (size in 0 until width) {
@@ -151,11 +168,11 @@ fun legacyLiveScaleChecks() {
     check(AcaiaCodec.decode(records(overflowWeight, recordWeight)) is DecodeResult.Invalid)
     check(AcaiaCodec.decode(records(recordWeight.copyOf().apply { this[5] = 0 }, recordWeight)) is DecodeResult.Invalid)
     check((aRead(acaia(8, byteArrayOf(3, 90, 0x82.toByte()))) as AcaiaUnit).unit == 0x82) // No unproven mask.
-    // Anonymized real Pearl S (FW 1.0.008) 31-byte status frames in grams vs ounces: only b[6] flips 0x02 <-> 0x05.
+    // Anonymized real Pearl S (FW 1.0.008) 31-byte status frames in grams vs ounces: only b[6] flips 0x02 <-> 0x05; b[4]=0x60=96% battery.
     val pearlSGrams = hex("efdd081f600002010200000101010001000001000000020200033c002c01840301012d55")
     val pearlSOunces = hex("efdd081f600005010200000101010001000001000000020200033c002c01840301012d58")
-    check((aRead(pearlSGrams) as AcaiaUnit).unit == 2)
-    check((aRead(pearlSOunces) as AcaiaUnit).unit == 5)
+    check((aRead(pearlSGrams) as AcaiaUnit).let { it.unit == 2 && it.batteryPercent == 96 })
+    check((aRead(pearlSOunces) as AcaiaUnit).let { it.unit == 5 && it.batteryPercent == 96 })
     check(AcaiaCodec.decode(pearlSGrams.copyOf().apply { this[lastIndex] = 0 }) is DecodeResult.Invalid)
     val chained = records(recordAck, recordButton, recordTimer, recordWeight, recordBattery)
     for (split in 1 until chained.size) {

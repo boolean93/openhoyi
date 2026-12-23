@@ -142,6 +142,7 @@ class LegacyScaleSessionTest {
         f.notify(hex("efdd0c0c05000000000100070000021407"))
         assertEquals(DeviceState.READY,f.session.state)
         assertEquals(0,f.seen.last().hundredthsGram)
+        assertEquals(41,f.seen.last().batteryPercent) // 0x29 = 41% from real lunar-diag.1 0x08 status frame.
         // A real notification was split after the four-byte header.
         val before=f.seen.size
         f.now+=200;f.notify(hex("efdd0c0c"))
@@ -619,5 +620,104 @@ class LegacyScaleSessionTest {
         f.notify(unit+weight)
         assertEquals(DeviceState.READY,f.session.state)
         assertEquals(12345,f.seen.single().hundredthsGram)
+        assertEquals(90,f.seen.single().batteryPercent)
+    }
+
+    @Test fun acaiaBatteryDecodesStatusTimerBitEventChainAndClearsOnInvalidOrReconnect() {
+        fun acaiaStatus(rawBattery:Int,unitByte:Int=2):ByteArray {
+            val payload=byteArrayOf(3,rawBattery.toByte(),unitByte.toByte())
+            val sums=IntArray(2)
+            payload.forEachIndexed { i,b->sums[i%2]=(sums[i%2]+(b.toInt() and 255)) and 255 }
+            return hex("efdd08")+payload+byteArrayOf(sums[0].toByte(),sums[1].toByte())
+        }
+        val pearlSGrams=hex("efdd081f600002010200000101010001000001000000020200033c002c01840301012d55")
+        val recordWeight=hex("05393000000200")
+        for(adapter in listOf(AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter)) {
+            assertTrue(adapter.capabilities.battery)
+            val f=Fixture(adapter);f.boot()
+            // Pearl S real 31-byte status capture: b[4]=0x60 -> 96%.
+            f.notify(pearlSGrams)
+            f.notify(weight)
+            assertEquals(DeviceState.READY,f.session.state)
+            assertEquals(96,f.seen.last().batteryPercent)
+            // Timer-running bit7 (0x80) on 0x08 status must be masked off (0x80 | 82 -> 82%).
+            f.now+=100;f.notify(acaiaStatus(0x80 or 82))
+            f.notify(weight)
+            assertEquals(82,f.seen.last().batteryPercent)
+            // 0x08 status with 0xFF (unknown) or >100 clears cached battery without revoking grams.
+            for(unknownBattery in listOf(0xFF,101,0x80 or 101)) {
+                f.now+=100;f.notify(acaiaStatus(unknownBattery))
+                f.notify(weight)
+                assertEquals(DeviceState.READY,f.session.state)
+                assertNull(f.seen.last().batteryPercent)
+            }
+            // Standalone 0x0C tag==6 battery event updates cache without emitting a fake weight sample.
+            val countBeforeEvent=f.seen.size;val lastTime=f.seen.last().receivedAtMs
+            f.now+=100;f.notify(eventRecords(hex("07000503"),hex("064b"))) // 0x4B = 75%
+            assertEquals(countBeforeEvent,f.seen.size)
+            assertEquals(lastTime,f.seen.last().receivedAtMs)
+            f.now+=100;f.notify(weight)
+            assertEquals(75,f.seen.last().batteryPercent)
+            // Combined 0x0C tag==5 + tag==6 updates battery atomically on the emitted observation.
+            f.now+=100;f.notify(eventRecords(recordWeight,hex("063c"))) // 0x3C = 60%
+            assertEquals(60,f.seen.last().batteryPercent)
+            // Combined 0x0C tag==5 + tag==6 with 0xFF clears stale battery without rejecting weight.
+            f.now+=100;f.notify(eventRecords(recordWeight,hex("06ff")))
+            assertEquals(DeviceState.READY,f.session.state)
+            assertNull(f.seen.last().batteryPercent)
+            // Re-establish battery, then corrupt frame clears battery and revokes unit trust.
+            f.now+=100;f.notify(acaiaStatus(88));f.notify(weight)
+            assertEquals(88,f.seen.last().batteryPercent)
+            f.now+=100;f.notify(weight.copyOf().apply {this[lastIndex]=0})
+            assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+            f.now+=100;f.notify(acaiaStatus(0xFF));f.notify(weight)
+            assertEquals(DeviceState.READY,f.session.state)
+            assertNull(f.seen.last().batteryPercent)
+            // Reconnect creates a fresh decoder with no leaked battery.
+            f.now+=100;f.notify(acaiaStatus(91));f.notify(weight)
+            assertEquals(91,f.seen.last().batteryPercent)
+            f.session.disconnect();f.boot()
+            f.now+=100;f.notify(acaiaStatus(0xFF));f.notify(weight)
+            assertEquals(DeviceState.READY,f.session.state)
+            assertNull(f.seen.last().batteryPercent)
+        }
+    }
+
+    @Test fun felicitaBatteryDebouncesHandlesOutOfRangeWithoutAffectingWeightAndResetsOnReconnect() {
+        fun frameWithBattery(rawBattery:Int,digits:String="001800"):ByteArray =
+            byteArrayOf(1,2,43)+digits.toByteArray()+(" g").toByteArray()+
+                byteArrayOf(83,79,48,34,rawBattery.toByte(),13,10)
+        val f=Fixture(FelicitaScaleProtocolAdapter);f.boot()
+        assertTrue(FelicitaScaleProtocolAdapter.capabilities.battery)
+        // Initial real-capture byte 0x99 (153) -> 80%.
+        f.notify(frameWithBattery(0x99))
+        assertEquals(DeviceState.READY,f.session.state)
+        assertEquals(1800,f.seen.last().hundredthsGram)
+        assertEquals(80,f.seen.last().batteryPercent)
+        // 157 <-> 158 stays 100%, and 156 <-> 157 boundary wobble stays debounced.
+        f.now+=100;f.notify(frameWithBattery(158,"001810"))
+        assertEquals(100,f.seen.last().batteryPercent)
+        f.now+=100;f.notify(frameWithBattery(157,"001820"))
+        assertEquals(100,f.seen.last().batteryPercent)
+        f.now+=100;f.notify(frameWithBattery(156,"001830"))
+        assertEquals(90,f.seen.last().batteryPercent)
+        f.now+=100;f.notify(frameWithBattery(157,"001840"))
+        assertEquals(90,f.seen.last().batteryPercent) // 1-LSB bounce suppressed.
+        // Out-of-range bytes (<129 or >158) clear battery to null but NEVER disrupt weight or READY.
+        for(outOfRange in listOf(0,128,159,255)) {
+            f.now+=100;f.notify(frameWithBattery(outOfRange,"001900"))
+            assertEquals(DeviceState.READY,f.session.state)
+            assertEquals(1900,f.seen.last().hundredthsGram)
+            assertNull(f.seen.last().batteryPercent)
+        }
+        // Valid byte after out-of-range recovers battery immediately.
+        f.now+=100;f.notify(frameWithBattery(137,"001950"))
+        assertEquals(30,f.seen.last().batteryPercent)
+        // Disconnect/reconnect resets debounce anchor cleanly.
+        f.session.disconnect();f.boot()
+        f.now+=100;f.notify(frameWithBattery(157,"002000"))
+        assertEquals(100,f.seen.last().batteryPercent)
+        f.now+=100;f.notify(frameWithBattery(156,"002010"))
+        assertEquals(100,f.seen.last().batteryPercent) // Fresh anchor at 157 holds against 156.
     }
 }

@@ -282,16 +282,17 @@ class ProductPagesTest(unittest.TestCase):
                      "支持 1.1.3 至 1.1.6 固件控制，其余固件版本默认以只读模式查看",
                      "请以所下载版本的实际表现为准"):
             self.assertIn(text, compatibility)
-        self.assertEqual(compatibility.count('<th scope="row">'), 8)
+        self.assertEqual(compatibility.count('<th scope="row">'), 9)
         rows = {
-            "BOOKOO，标准蓝牙协议": "重量、设备流速、手动去皮",
-            "Felicita，指定 ASCII 协议": "克单位重量、手动去皮（旧只读绑定需重新扫描选择）",
+            "BOOKOO，标准蓝牙协议": "重量、设备流速、电量、手动去皮",
+            "Felicita，指定 ASCII 协议": "克单位重量、电量（社区经验估算）、手动去皮（旧只读绑定支持重量与电量估算，需重新扫描选择以开启去皮）",
             "TIMEMORE DOT，TES017": "重量、设备流速、电量、手动去皮",
             "TIMEMORE Basic3 Link，TES016": "重量、设备流速、电量、手动去皮",
-            "旧款 TIMEMORE，广播名 timemore scale": "指定协议的重量读数（只读）",
-            "Acaia A，PROCHBT / ACAIA": "克单位重量、手动去皮",
-            "Acaia AP，LUNAR / PEARL / PYXIS": "克单位重量（不提供去皮）",
-            "DiFluid，Microbalance / difluid / Mb Ti": "克单位重量、手动去皮（最低固件 V300 / V010）",
+            "TIMEMORE Black Mirror ESP，TES015": "重量、设备流速、电量、手动去皮",
+            "旧款 TIMEMORE，广播名 timemore scale": "指定协议的重量读数（只读，通知帧无电量字段）",
+            "Acaia A，PROCHBT / ACAIA": "克单位重量、电量、手动去皮",
+            "Acaia AP，LUNAR / PEARL / PYXIS": "克单位重量、电量、手动去皮（不提供自动去皮或目标重量控制）",
+            "DiFluid，Microbalance / difluid / Mb Ti": "克单位重量、电量、手动去皮（最低固件 V300 / V010）",
         }
         for model, capability in rows.items():
             self.assertIn(model, compatibility)

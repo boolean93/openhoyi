@@ -17,28 +17,33 @@ abstract class LegacyDocumentedScaleAdapter:ScaleProtocolAdapter {
 /** Existing saved felicita-ascii-read-only selections stay read-only. Re-select to enable tare. */
 object FelicitaScaleProtocolAdapter:LegacyDocumentedScaleAdapter() {
     override val id="felicita-ascii-legacy"
-    override val capabilities=ScaleCapabilities(tare=true,automaticTare=true,protocolSupportedWeightControl=true)
+    override val capabilities=ScaleCapabilities(tare=true,battery=true,automaticTare=true,protocolSupportedWeightControl=true)
     override val notifyEndpoint=FelicitaReadOnlyScaleProtocolAdapter.notifyEndpoint
     override val writeEndpoint=notifyEndpoint
     override val initializationCommands=emptyList<TimedCommand>()
     override val tareCommand get()=FelicitaLiveCodec.tare()
     override fun newDecoder(onEvent:(ScaleProtocolEvent)->Unit):(ByteArray,Long)->DecodeResult<ScaleObservation> {
         val stream=FelicitaStreamDecoder()
+        val batteryStabilizer=FelicitaBatteryStabilizer()
         return {bytes,at->
             var observation:DecodeResult<ScaleObservation> = DecodeResult.Unknown(ByteFrame(bytes))
             for(result in stream.feed(bytes))when(result) {
-                is DecodeResult.Valid->if(result.value.unit==FelicitaNotification.Unit.GRAM)
+                is DecodeResult.Valid->if(result.value.unit==FelicitaNotification.Unit.GRAM) {
+                    val battery=batteryStabilizer.update(result.value.rawBatteryByte)
                     observation=DecodeResult.Valid(ScaleObservation(result.value.signedHundredths,at,capabilities,
-                        ScaleEvidence.DOCUMENTED_TRANSPORT,raw=result.value.raw))
-                    else {
-                        observation=DecodeResult.Unknown(result.value.raw)
-                        onEvent(ScaleProtocolEvent.ReadingInvalidated)
-                    }
+                        ScaleEvidence.DOCUMENTED_TRANSPORT,batteryPercent=battery,raw=result.value.raw))
+                } else {
+                    batteryStabilizer.reset()
+                    observation=DecodeResult.Unknown(result.value.raw)
+                    onEvent(ScaleProtocolEvent.ReadingInvalidated)
+                }
                 is DecodeResult.Invalid->{
+                    batteryStabilizer.reset()
                     observation=result
                     onEvent(ScaleProtocolEvent.ReadingInvalidated)
                 }
                 is DecodeResult.Unknown->{
+                    batteryStabilizer.reset()
                     observation=result
                     onEvent(ScaleProtocolEvent.ReadingInvalidated)
                 }
@@ -67,7 +72,7 @@ object BookooUltraLegacyScaleProtocolAdapter:LegacyDocumentedScaleAdapter() {
 }
 
 abstract class AcaiaScaleProtocolAdapter(private val variant:AcaiaVariant,final override val id:String):LegacyDocumentedScaleAdapter() {
-    override val capabilities=ScaleCapabilities(tare=true,automaticTare=variant==AcaiaVariant.A)
+    override val capabilities=ScaleCapabilities(tare=true,battery=true,automaticTare=variant==AcaiaVariant.A)
     override val writeEndpoint=if(variant==AcaiaVariant.A)
         Endpoint("00001820-0000-1000-8000-00805f9b34fb","00002a80-0000-1000-8000-00805f9b34fb")
         else Endpoint("49535343-fe7d-4ae5-8fa9-9fafd205e455","49535343-8841-43f4-a8d4-ecbe34729bb3")
@@ -91,12 +96,14 @@ abstract class AcaiaScaleProtocolAdapter(private val variant:AcaiaVariant,final 
     override fun newDecoder(onEvent:(ScaleProtocolEvent)->Unit):(ByteArray,Long)->DecodeResult<ScaleObservation> {
         val stream=AcaiaStreamDecoder()
         var gramsConfirmed=false
+        var battery:Int?=null
         return {bytes,at->
             var observation:DecodeResult<ScaleObservation> = DecodeResult.Unknown(ByteFrame(bytes))
             for(result in stream.feed(bytes))when(result) {
                 is DecodeResult.Valid->when(val message=result.value) {
                     is AcaiaUnit->{
                         gramsConfirmed=message.unit==2
+                        battery=message.batteryPercent
                         // Unit state applies in stream order; a later status must revoke earlier weight.
                         if(gramsConfirmed) {
                             onEvent(ScaleProtocolEvent.UnitConfirmed)
@@ -106,12 +113,18 @@ abstract class AcaiaScaleProtocolAdapter(private val variant:AcaiaVariant,final 
                                 else ScaleProtocolEvent.ReadingInvalidated)
                         }
                     }
-                    is AcaiaWeight->observation=if(gramsConfirmed)
-                        DecodeResult.Valid(ScaleObservation(message.hundredths,at,capabilities,
-                            ScaleEvidence.DOCUMENTED_TRANSPORT,raw=message.raw)) else DecodeResult.Unknown(message.raw)
+                    is AcaiaBattery->battery=message.batteryPercent
+                    is AcaiaWeight->{
+                        if(message.batteryPresent)battery=message.batteryPercent
+                        observation=if(gramsConfirmed)
+                            DecodeResult.Valid(ScaleObservation(message.hundredths,at,capabilities,
+                                ScaleEvidence.DOCUMENTED_TRANSPORT,batteryPercent=battery,raw=message.raw))
+                        else DecodeResult.Unknown(message.raw)
+                    }
                 }
                 is DecodeResult.Invalid->{
                     gramsConfirmed=false
+                    battery=null
                     observation=result
                     onEvent(ScaleProtocolEvent.ReadingInvalidated)
                 }
