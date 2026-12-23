@@ -112,6 +112,36 @@ class TaskLayoutPolicyTest {
         assertTrue(TaskLayoutPolicy.inlineHistoryDetailBack(portrait = true, smallestScreenWidthDp = 392))
     }
 
+    @Test
+    fun phoneLandscapePolicyStrictlyExcludesTabletsAndPortraitPhones() {
+        // Real phone landscape windows (360dp, 390dp, 414dp, 520dp).
+        assertTrue(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 360, availableHeightDp = 336))
+        assertTrue(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 414, availableHeightDp = 382))
+        assertTrue(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 412, availableHeightDp = 520))
+        // Portrait phones are never phone-landscape.
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = true, smallestScreenWidthDp = 360, availableHeightDp = 360))
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = true, smallestScreenWidthDp = 414, availableHeightDp = 896))
+        // Tablets (including Xiaomi Pad 5 Pro 711dp and 600dp tablets, even in short split-screen) are never affected.
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 600, availableHeightDp = 360))
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 711, availableHeightDp = 711))
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 711, availableHeightDp = 300))
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 800, availableHeightDp = 480))
+        // Non-positive or tall heights are excluded.
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 414, availableHeightDp = 0))
+        assertFalse(TaskLayoutPolicy.isPhoneLandscape(portrait = false, smallestScreenWidthDp = 414, availableHeightDp = 521))
+    }
+
+    @Test
+    fun phoneLandscapeRailNavGapFitsSixItemsAndCompactStatusOn400DpPhones() {
+        // 400dp phone landscape with 27dp status bar => 373dp rail height, 73dp compact card => 300dp nav budget.
+        assertEquals(1, TaskLayoutPolicy.phoneLandscapeRailNavGapDp(availableRailHeightDp = 373, statusHeightDp = 73, visibleItemCount = 6))
+        // 360dp tight phone => 336dp rail height, 73dp compact card => 0dp gap so nav scrolls cleanly.
+        assertEquals(0, TaskLayoutPolicy.phoneLandscapeRailNavGapDp(availableRailHeightDp = 336, statusHeightDp = 73, visibleItemCount = 6))
+        // Fewer visible tabs recover comfortable gutters up to 8dp max.
+        assertEquals(8, TaskLayoutPolicy.phoneLandscapeRailNavGapDp(availableRailHeightDp = 373, statusHeightDp = 73, visibleItemCount = 5))
+        assertEquals(0, TaskLayoutPolicy.phoneLandscapeRailNavGapDp(availableRailHeightDp = 373, statusHeightDp = 73, visibleItemCount = 0))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun negativeDimensionsAreNotValidLayoutEvidence() {
         TaskLayoutPolicy.decide(-1, 600)

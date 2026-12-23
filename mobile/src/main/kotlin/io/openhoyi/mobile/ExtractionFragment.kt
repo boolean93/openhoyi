@@ -173,12 +173,27 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         val portraitLive = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         val compactLandscape = TaskLayoutPolicy.compactLandscapeExtraction(resources.configuration.screenHeightDp, portraitLive)
+        val phoneLandscape = TaskLayoutPolicy.isPhoneLandscape(
+            portrait = portraitLive,
+            smallestScreenWidthDp = resources.configuration.smallestScreenWidthDp,
+            availableHeightDp = resources.configuration.screenHeightDp,
+        )
         compactLandscapeLayout = compactLandscape
         val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             val verticalPad = dp(if (compactLandscape) 2 else 4)
-            setPadding(dp(if (compactLandscape) 6 else 10), verticalPad, dp(if (compactLandscape) 6 else 10), verticalPad)
+            val bottomPad = if (phoneLandscape) dp(HomeLandscapeBudget.phoneLandscapeExtractionBottomPaddingDp(0)) else verticalPad
+            setPadding(dp(if (compactLandscape) 6 else 10), verticalPad, dp(if (compactLandscape) 6 else 10), bottomPad)
             clipToPadding = false
+        }
+        if (phoneLandscape) {
+            root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                val insetBottomDp = (root.paddingBottom / resources.displayMetrics.density).toInt()
+                val desiredBottom = dp(HomeLandscapeBudget.phoneLandscapeExtractionBottomPaddingDp(insetBottomDp))
+                if (content.paddingBottom != desiredBottom) {
+                    content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, desiredBottom)
+                }
+            }
         }
         pageBody = content
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))

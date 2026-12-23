@@ -54,7 +54,11 @@ internal object ShotShareCardRenderer {
         val palette = ShareCardPalette.of(options.theme)
         val innerW = WIDTH - PAD_X * 2f
         val showQr = options.includeRecipeQr && !recipeShareUrl.isNullOrBlank()
-        val qr = if (showQr) runCatching { CurveQrMatrix.encode(requireNotNull(recipeShareUrl)) }.getOrNull() else null
+        val qr = if (showQr) {
+            runCatching {
+                CurveQrMatrix.encode(requireNotNull(recipeShareUrl), io.nayuki.qrcodegen.QrCode.Ecc.LOW)
+            }.getOrNull()
+        } else null
 
         val primaryTitle = model.beanName?.takeIf(String::isNotBlank) ?: model.curveTitle
         val subParts = mutableListOf<String>()
@@ -134,7 +138,7 @@ internal object ShotShareCardRenderer {
             if (tastingLayout != null) h += (if (metaChips.isNotEmpty()) 14f else 0f) + tastingLayout.height
             h + 30f
         } else 0f
-        val footerH = if (qr != null) 248f else 152f
+        val footerH = ShareCardCanvasKit.brandFooterHeight(qr, baseNoQrHeight = 152f, baseQrHeight = 248f)
 
         var cursor = TOP_PAD + headerH + CARD_GAP + kpiH + CARD_GAP + chartCardH + CARD_GAP
         if (noteCardH > 0f) cursor += noteCardH + CARD_GAP

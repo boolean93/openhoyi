@@ -256,6 +256,7 @@ dependencies {
     implementation("androidx.fragment:fragment:1.8.6")
     implementation(project(":bean-core"))
     implementation(project(":beanshelf-sync-sdk"))
+    implementation(project(":open-mcp-core"))
     implementation(project(":bluetooth-android"))
     implementation(project(":label-printer-core"))
     implementation(project(":trace-core"))

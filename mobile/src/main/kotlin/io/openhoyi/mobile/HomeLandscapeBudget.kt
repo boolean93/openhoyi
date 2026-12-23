@@ -17,6 +17,26 @@ internal object HomeLandscapeBudget {
     fun remainingHeight(viewport: Int, measuredOtherContent: Int): Int =
         (viewport - measuredOtherContent).coerceAtLeast(0)
 
+    /**
+     * Extra bottom padding for phone landscape Home shortcuts so taps clear bottom bezels,
+     * swipe-up gesture areas, and phone stand hooks without forcing overflow on tight screens.
+     */
+    fun phoneLandscapeBottomPaddingDp(
+        availableHeightDp: Int,
+        naturalContentHeightDp: Int,
+        systemBottomInsetDp: Int,
+        shortcutsVisible: Boolean,
+    ): Int {
+        if (!shortcutsVisible) return 1
+        val desired = (24 - systemBottomInsetDp.coerceAtLeast(0)).coerceIn(8, 24)
+        val spare = (availableHeightDp - naturalContentHeightDp).coerceAtLeast(0)
+        return if (spare >= desired) desired else maxOf(1, spare)
+    }
+
+    /** Comfortable bottom clearance for phone landscape Extraction actions and recipe dock. */
+    fun phoneLandscapeExtractionBottomPaddingDp(systemBottomInsetDp: Int): Int =
+        (16 - systemBottomInsetDp.coerceAtLeast(0)).coerceIn(4, 16)
+
     data class Widths(val outer: Int, val cardPadding: Int, val cardGap: Int,
         val imageGap: Int, val image: Int, val stacked: Boolean)
 
