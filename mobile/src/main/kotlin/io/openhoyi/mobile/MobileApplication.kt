@@ -29,8 +29,10 @@ class MobileApplication : Application() {
         private set
     internal val appBackup by lazy { AppBackupOwner(this) }
     internal val beanShelfSync by lazy { BeanShelfSyncOwner(this) }
+    internal val openMcp by lazy { OpenMcpOwner(this) }
     internal val diagnosticStorage by lazy { DiagnosticStorageOwner(this) }
     internal val labelPrinters by lazy { LabelPrintManager(this) }
+    @Volatile internal var latestSnapshotProvider: () -> MobileSnapshot? = { null }
     @Volatile internal var activeExtractionUnsettledProvider: () -> Boolean = { false }
     @Volatile internal var activeSeriesShotIdProvider: () -> String? = { null }
     @Volatile internal var activeScanCoordinatorProvider: () -> io.openhoyi.bluetooth.ScanCoordinator? = { null }
@@ -80,11 +82,13 @@ class MobileApplication : Application() {
         }, "automatic-shot-review-init").apply { isDaemon = true; start() }
         if (beanShelfSyncProcessAllowed(packageName, ownProcessName(), BuildConfig.MOCK_MODE)) {
             beanShelfSync.startIfEnabled()
+            openMcp.startIfEnabled()
         }
     }
 
     override fun onTerminate(){
         runCatching { beanShelfSync.shutdown() }
+        runCatching { openMcp.shutdown() }
         if (::autoConnect.isInitialized) autoConnect.close()
         super.onTerminate()
     }
@@ -242,6 +246,7 @@ class MobileApplication : Application() {
             }
             result.getOrThrow()
             if (entry.status == ShotHistory.Status.ENDED) {
+                runCatching { openMcp.onShotCompleted(entry) }
                 Handler(Looper.getMainLooper()).postDelayed({ appBackup.maybeRunAutoBackup() }, 3_000L)
             }
         }).also { recent ->
@@ -441,6 +446,7 @@ class MobileApplication : Application() {
         val stillReferenced = (hist?.contains(shotId) == true) || (journal?.find(shotId) != null)
         if (deleted && !stillReferenced) {
             samples.delete(shotId)
+            runCatching { openMcp.onShotReverted(shotId) }
         }
         return deleted && !stillReferenced
     }
@@ -460,7 +466,9 @@ class MobileApplication : Application() {
             BrewJournal(object : BrewJournal.Storage {
                 override fun read(): String? = atomic.read()?.toString(Charsets.UTF_8)
                 override fun write(value: String) = atomic.write(value.toByteArray(Charsets.UTF_8))
-            }, timingEvidence = { readPersistedShotTimingEvidence(this) })
+            }, timingEvidence = { readPersistedShotTimingEvidence(this) }, onUserNotesUpdated = { shotId, notes ->
+                runCatching { openMcp.onShotNotesUpdated(shotId, notes) }
+            })
         }
     }
     internal val journalResult: Result<BrewJournal>

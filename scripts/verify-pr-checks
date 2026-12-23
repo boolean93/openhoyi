@@ -36,6 +36,7 @@ case "${1:-}" in
     ./gradlew --no-daemon --console=plain \
       :bean-core:test \
       :label-printer-core:test \
+      :open-mcp-core:test \
       :protocol-core:check \
       :device-session:check \
       :trace-core:test \

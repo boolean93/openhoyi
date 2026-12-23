@@ -55,3 +55,4 @@ include(":protocol-core", ":device-session", ":bluetooth-android", ":trace-core"
 include(":bean-core")
 include(":label-printer-core")
 include(":beanshelf-sync-sdk")
+include(":open-mcp-core")
