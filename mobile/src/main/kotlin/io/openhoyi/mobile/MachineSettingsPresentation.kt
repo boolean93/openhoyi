@@ -16,11 +16,19 @@ class MachineSettingsPresentation(private val resolve: (Int, Array<out Any>) -> 
     fun cupCount(value: Settings?, fresh: Boolean): String =
         text(R.string.settings_readback_cups, if (fresh && value != null) value.cupCount.toString() else "—")
 
+    fun standbyDelay(minutes: Int?): String = when (minutes) {
+        null -> text(R.string.settings_unknown)
+        0 -> text(R.string.machine_settings_standby_never)
+        60 -> text(R.string.machine_settings_standby_60)
+        120 -> text(R.string.machine_settings_standby_120)
+        else -> text(R.string.machine_settings_minutes, minutes.toString())
+    }
+
     fun overview(value: Settings?): String {
         if (value == null) return text(R.string.settings_missing)
         val mode = if (value.flags and 0x04 != 0) text(R.string.setting_run_studio) else text(R.string.setting_run_cafe)
         val supply = if (value.flags and 0x02 != 0) text(R.string.setting_water_piped) else text(R.string.setting_water_tank)
-        val standby = if (value.standbyMinutes == 0) text(R.string.machine_settings_standby_never) else text(R.string.machine_settings_minutes, value.standbyMinutes.toString())
+        val standby = standbyDelay(value.standbyMinutes)
         return text(R.string.settings_overview_temperatures, value.brewTemperatureC.toString(), value.steamTemperatureC.toString()) +
             text(R.string.settings_overview_mode_supply, mode, supply) +
             text(R.string.settings_overview_standby_cups, standby, value.cupCount.toString())

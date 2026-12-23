@@ -66,12 +66,18 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     private var maintenanceRecoveryCard: MachineRecoveryCard? = null
     private var maintenanceBlockedBanner: TextView? = null
     private var disclaimerView: TextView? = null
-    private lateinit var queueBanner: LinearLayout
-    private lateinit var queueBannerText: TextView
-    private lateinit var queueBannerChips: SettingsWrappingActions
+    private data class QueueBannerView(
+        val root: LinearLayout,
+        val text: TextView,
+        val chips: SettingsWrappingActions,
+        val tagPrefix: String,
+        var renderedSignature: String = "",
+    )
+    private lateinit var queueBannerView: QueueBannerView
+    private var scheduleQueueBannerView: QueueBannerView? = null
     private var transientBlockedBanner: String? = null
+    private var transientScheduleBlockedBanner: String? = null
     private var transientMaintenanceBanner: String? = null
-    private var renderedQueueSignature: String = ""
     private lateinit var connectionState: TextView
     private lateinit var settings: TextView
     private lateinit var settingsOverview: TextView
@@ -157,21 +163,25 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                     .putExtra("settingsSection", "maintenance"))
             },
         )
-        queueBanner = LinearLayout(host).apply {
-            orientation = LinearLayout.VERTICAL
-            tag = "settings/machine/queue-banner"
-            background = style.shape(style.surface, outline = true, radius = 12)
-            keepOwnBackdropTreatment()
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            visibility = View.GONE
+        fun buildQueueBanner(tagPrefix: String, fillColor: Int = style.surface): QueueBannerView {
+            val root = LinearLayout(host).apply {
+                orientation = LinearLayout.VERTICAL
+                tag = "$tagPrefix/queue-banner"
+                background = style.shape(fillColor, outline = true, radius = 12)
+                keepOwnBackdropTreatment()
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                visibility = View.GONE
+            }
+            val text = style.text("", TaskProductVisualStyle.auxiliary, "$tagPrefix/queue-banner/text").apply {
+                setTextColor(style.ink)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            val chips = SettingsWrappingActions(host, dp(6))
+            root.addView(text, LinearLayout.LayoutParams(-1, -2))
+            root.addView(chips, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            return QueueBannerView(root, text, chips, tagPrefix)
         }
-        queueBannerText = style.text("", TaskProductVisualStyle.auxiliary, "settings/machine/queue-banner/text").apply {
-            setTextColor(style.ink)
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        queueBannerChips = SettingsWrappingActions(host, dp(6))
-        queueBanner.addView(queueBannerText, LinearLayout.LayoutParams(-1, -2))
-        queueBanner.addView(queueBannerChips, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        queueBannerView = buildQueueBanner("settings/machine")
         val overview = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val controlsPane = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val columnsEvidence=org.json.JSONObject();productLayoutEvidence.put("columns",columnsEvidence)
@@ -220,7 +230,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         inlineWriteCard = !embedded
         if (!documentMode) {
             controlsPane.addView(recoveryCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-            controlsPane.addView(queueBanner, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            controlsPane.addView(queueBannerView.root, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
         writeCard = card(controlsPane, getString(R.string.machine_settings_feedback_title))
         writeStatus = text(writeCard, getString(R.string.machine_settings_feedback_initial), 16).apply {tag="product/settings/machine/write-status"}
@@ -331,7 +341,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             else {
                 val minutes = service?.snapshot?.settings?.standbyMinutes
                 if (minutes == null || minutes !in listOf(0, 15, 30, 60, 120))
-                    showBlockedBanner(getString(R.string.machine_settings_standby_unknown))
+                    showScheduleBlockedBanner(getString(R.string.machine_settings_standby_unknown))
                 else confirm(MachineSettingChange.StandbyTemperature(c, minutes))
             }
         }
@@ -494,6 +504,10 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             }
             standbyCard.tag = "settings/machine/standby-and-plan"
             standbyCard.getChildAt(0).visibility = View.GONE
+            val scheduleBanner = buildQueueBanner("settings/schedule", if (style.studio) style.page else style.surface).also {
+                scheduleQueueBannerView = it
+            }
+            standbyCard.addView(scheduleBanner.root, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
             style.add(standbyCard, standbyGrid, 0)
             style.divider(standbyCard, top = 4, bottom = 4)
             standbyCard.getChildAt(standbyCard.childCount - 1).tag = "settings/machine/standby-divider"
@@ -550,7 +564,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                     targetRows.forEach { it.alignTabletQuantities(tablet) }
                     machineModes?.setWidePanel(split)
                 }).apply { tag = "settings/machine/main-columns" })
-            body.addView(queueBanner, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            body.addView(queueBannerView.root, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             (settings.parent as? android.view.ViewGroup)?.removeView(settings)
             body.addView(settings)
             standbySection.removeView(standbyCard)
@@ -740,8 +754,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                     syncing -> R.string.machine_settings_sync_pending
                     else -> R.string.machine_settings_readback_stale
                 }),
-                if (reported.standbyMinutes == 0) getString(R.string.machine_settings_standby_never)
-                    else getString(R.string.machine_settings_minutes, reported.standbyMinutes.toString()),
+                settingsPresentation.standbyDelay(reported.standbyMinutes),
                 reported.cupCount.toString()))
         brewTemperatureValue.update(reported?.let { it.brewTemperatureC.toString() } ?: "—")
         steamTemperatureValue.update(reported?.let { it.steamTemperatureC.toString() } ?: "—")
@@ -927,12 +940,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             button.update(text)
         }
         embeddedStandbyDelay?.let { button ->
-            val minutes = snapshot.settings?.standbyMinutes
-            val text = when (minutes) {
-                null -> getString(R.string.settings_unknown)
-                0 -> getString(R.string.machine_settings_standby_never)
-                else -> getString(R.string.machine_settings_minutes, minutes.toString())
-            }
+            val text = settingsPresentation.standbyDelay(snapshot.settings?.standbyMinutes)
             button.update(text)
             button.contentDescription = "${getString(R.string.machine_settings_standby_delay_title)} · $text"
         }
@@ -958,9 +966,27 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             else->R.string.setting_sleep_schedule_unknown
         }))
     }
+    private val scheduleQueueSlots = setOf(
+        MachineSettingsWriteQueue.Slot.STANDBY_DELAY,
+        MachineSettingsWriteQueue.Slot.STANDBY_TEMPERATURE,
+        MachineSettingsWriteQueue.Slot.SLEEP_SCHEDULE_ENABLED,
+    )
+    private fun isScheduleChange(change: MachineSettingChange): Boolean =
+        change is MachineSettingChange.StandbyDelay ||
+            change is MachineSettingChange.StandbyTemperature ||
+            change is MachineSettingChange.SleepScheduleEnabled
+
     private fun showBlockedBanner(message: String) {
         transientBlockedBanner = message
         render()
+    }
+    private fun showScheduleBlockedBanner(message: String) {
+        if (documentMode) {
+            transientScheduleBlockedBanner = message
+            render()
+        } else {
+            showBlockedBanner(message)
+        }
     }
     private fun showMaintenanceBlockedBanner(message: String) {
         if (documentMode) {
@@ -972,9 +998,12 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     }
 
     private fun submitSetting(change: MachineSettingChange) {
-        transientBlockedBanner = null
+        val scheduleSection = documentMode && isScheduleChange(change)
+        if (scheduleSection) transientScheduleBlockedBanner = null else transientBlockedBanner = null
         val owner = service ?: return
-        owner.submitMachineSetting(change)?.let { showBlockedBanner(it) }
+        owner.submitMachineSetting(change)?.let {
+            if (scheduleSection) showScheduleBlockedBanner(it) else showBlockedBanner(it)
+        }
     }
 
     private fun slotDisplayName(slot: MachineSettingsWriteQueue.Slot): String = getString(when (slot) {
@@ -995,6 +1024,44 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     }
 
     private fun renderQueueBanner(owner: MobileService?, showingRecoveryCard: Boolean) {
+        if (documentMode && scheduleQueueBannerView != null) {
+            val machineSlots = MachineSettingsWriteQueue.Slot.entries.filterNot { it in scheduleQueueSlots }.toSet()
+            renderQueueBannerInto(
+                banner = queueBannerView,
+                owner = owner,
+                slots = machineSlots,
+                blockedMessage = transientBlockedBanner,
+                showingRecoveryCard = showingRecoveryCard,
+                clearBlocked = { transientBlockedBanner = null },
+            )
+            renderQueueBannerInto(
+                banner = requireNotNull(scheduleQueueBannerView),
+                owner = owner,
+                slots = scheduleQueueSlots,
+                blockedMessage = transientScheduleBlockedBanner,
+                showingRecoveryCard = showingRecoveryCard,
+                clearBlocked = { transientScheduleBlockedBanner = null },
+            )
+        } else {
+            renderQueueBannerInto(
+                banner = queueBannerView,
+                owner = owner,
+                slots = MachineSettingsWriteQueue.Slot.entries.toSet(),
+                blockedMessage = transientBlockedBanner,
+                showingRecoveryCard = showingRecoveryCard,
+                clearBlocked = { transientBlockedBanner = null },
+            )
+        }
+    }
+
+    private fun renderQueueBannerInto(
+        banner: QueueBannerView,
+        owner: MobileService?,
+        slots: Set<MachineSettingsWriteQueue.Slot>,
+        blockedMessage: String?,
+        showingRecoveryCard: Boolean,
+        clearBlocked: () -> Unit,
+    ) {
         val observed = owner?.snapshot?.settings
         val lines = mutableListOf<String>()
         val queuedSlots = mutableListOf<Pair<MachineSettingsWriteQueue.Slot, String>>()
@@ -1002,7 +1069,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         val failedSlots = mutableListOf<String>()
 
         if (owner != null) {
-            MachineSettingsWriteQueue.Slot.entries.forEach { slot ->
+            MachineSettingsWriteQueue.Slot.entries.filter { it in slots }.forEach { slot ->
                 when (owner.machineSettingSlotFeedback(slot)) {
                     MachineSettingsWriteQueue.Feedback.CONFIRMING -> {
                         val pendingLabel = owner.pendingSetting?.let(settingsPresentation::change)
@@ -1027,55 +1094,54 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         if (unsentSlots.isNotEmpty() && !showingRecoveryCard) {
             lines += getString(R.string.settings_queue_unsent_notice, unsentSlots.joinToString("、"))
         }
-        transientBlockedBanner?.let { lines += it }
+        blockedMessage?.let { lines += it }
 
         val show = lines.isNotEmpty() || queuedSlots.isNotEmpty()
         if (!show) {
-            if (queueBanner.visibility != View.GONE) queueBanner.visibility = View.GONE
-            renderedQueueSignature = ""
+            if (banner.root.visibility != View.GONE) banner.root.visibility = View.GONE
+            banner.renderedSignature = ""
             return
         }
-        val signature = lines.joinToString("|") + "#" + queuedSlots.joinToString(",") + "#" +
-            (failedSlots.isNotEmpty() || unsentSlots.isNotEmpty() || transientBlockedBanner != null)
-        if (signature == renderedQueueSignature) return
-        renderedQueueSignature = signature
-
-        queueBanner.visibility = View.VISIBLE
-        val textContent = lines.joinToString("\n")
-        queueBannerText.visibility = if (textContent.isEmpty()) View.GONE else View.VISIBLE
-        queueBannerText.update(textContent)
-
-        queueBannerChips.removeAllViews()
-        val hasDismissibleNotice = (failedSlots.isNotEmpty() || unsentSlots.isNotEmpty() || transientBlockedBanner != null) &&
+        val hasDismissibleNotice = (failedSlots.isNotEmpty() || unsentSlots.isNotEmpty() || blockedMessage != null) &&
             queuedSlots.isEmpty() && owner?.machineSettingQueueActive != true
+        val signature = lines.joinToString("|") + "#" + queuedSlots.joinToString(",") + "#" + hasDismissibleNotice
+        if (signature == banner.renderedSignature) return
+        banner.renderedSignature = signature
+
+        banner.root.visibility = View.VISIBLE
+        val textContent = lines.joinToString("\n")
+        banner.text.visibility = if (textContent.isEmpty()) View.GONE else View.VISIBLE
+        banner.text.update(textContent)
+
+        banner.chips.removeAllViews()
         queuedSlots.forEach { (slot, label) ->
             val chip = visual.palette.button(Button(host), outline = true).apply {
                 text = getString(R.string.settings_queue_chip_cancel, label)
                 minHeight = dp(48)
                 minimumHeight = minHeight
-                tag = "settings/machine/queue/cancel/${slot.name}"
+                tag = "${banner.tagPrefix}/queue/cancel/${slot.name}"
                 setOnClickListener {
                     service?.cancelQueuedMachineSetting(slot)
                     render()
                 }
             }
-            queueBannerChips.addView(chip)
+            banner.chips.addView(chip)
         }
         if (hasDismissibleNotice) {
             val dismiss = visual.palette.button(Button(host), outline = true).apply {
                 text = getString(R.string.settings_queue_dismiss)
                 minHeight = dp(48)
                 minimumHeight = minHeight
-                tag = "settings/machine/queue/dismiss"
+                tag = "${banner.tagPrefix}/queue/dismiss"
                 setOnClickListener {
-                    transientBlockedBanner = null
-                    service?.clearMachineSettingQueueNotices()
+                    clearBlocked()
+                    service?.clearMachineSettingQueueNotices(slots)
                     render()
                 }
             }
-            queueBannerChips.addView(dismiss)
+            banner.chips.addView(dismiss)
         }
-        queueBannerChips.visibility = if (queueBannerChips.childCount > 0) View.VISIBLE else View.GONE
+        banner.chips.visibility = if (banner.chips.childCount > 0) View.VISIBLE else View.GONE
     }
 
     private fun showRecoveryConfirmDialog() {
@@ -1209,8 +1275,8 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_standby_delay_title))
             .setItems(labels) { _, index ->
                 val temperature = service?.snapshot?.settings?.standbyTemperatureC
-                if (temperature == null) showBlockedBanner(getString(R.string.machine_settings_readback_missing))
-                else if (temperature !in 0..100) showBlockedBanner(getString(R.string.machine_settings_standby_temperature_invalid))
+                if (temperature == null) showScheduleBlockedBanner(getString(R.string.machine_settings_readback_missing))
+                else if (temperature !in 0..100) showScheduleBlockedBanner(getString(R.string.machine_settings_standby_temperature_invalid))
                 else confirm(MachineSettingChange.StandbyDelay(values[index], temperature))
             }.show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
     }
@@ -1269,7 +1335,8 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                         name, getString(if (enabled.isChecked) R.string.machine_settings_preview_enabled
                             else R.string.setting_off), sh, sm, wh, wm))
                     .setPositiveButton(getString(R.string.machine_settings_send)) { _, _ ->
-                        service?.changeSleepSchedule(baseline, target, allDays = index == null)?.let(::showBlockedBanner)
+                        transientScheduleBlockedBanner = null
+                        service?.changeSleepSchedule(baseline, target, allDays = index == null)?.let(::showScheduleBlockedBanner)
                         render()
                     }.setNegativeButton(getString(R.string.machine_settings_cancel), null).show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
             }

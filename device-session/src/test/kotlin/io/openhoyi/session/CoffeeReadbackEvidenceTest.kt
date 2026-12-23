@@ -282,4 +282,135 @@ class CoffeeReadbackEvidenceTest {
         f.receive(second)
         assertTrue(evidence.observe(f.latest(), f.cursor(), f.now))
     }
+
+    @Test fun standbyBootstrapBaselinePermitsInitialStandbyDelayAndTemperatureInV2() {
+        val bootstrap114 = "8301143c5c14823c3c001f027d" // fw 1.1.4, standbyMinutes=60, standbyTemp=60
+        val idle114 = "400007c606f04b00000000000000001f2fa9a5"
+        fun withXor(vararg bytes: Int): String {
+            val out = IntArray(bytes.size + 1)
+            var x = 0
+            for (i in bytes.indices) { out[i] = bytes[i]; x = x xor (bytes[i] and 0xFF) }
+            out[bytes.size] = x
+            return out.joinToString("") { "%02x".format(it and 0xFF) }
+        }
+        fun connectBootstrap(): Fixture {
+            val f = Fixture(track = true)
+            f.session.connect(address, CoffeeAuthentication(LocalDateTime.of(2026, 12, 23, 8, 23, 28), "123456"))
+            f.complete()
+            f.complete(OperationResult.Success(listOf(
+                CharacteristicInfo(KnownGatt.coffeeWrite, true, false, false, false),
+                CharacteristicInfo(KnownGatt.coffeeNotify, false, false, true, false))))
+            f.complete()
+            f.complete()
+            f.receive(bootstrap114)
+            assertEquals(DeviceState.READY, f.session.state)
+            assertNull(f.session.latestOrdinaryCoffeeSettings)
+            assertNotNull(f.session.preheatSettingsBaseline)
+            f.receive(idle114)
+            return f
+        }
+
+        // 1) Initial StandbyDelay(30, 60) succeeds using authenticated bootstrap 0x83 without any post-READY 0x83.
+        val f1 = connectBootstrap()
+        val delayTarget = MachineSettingChange.StandbyDelay(30, 60)
+        var delayResult: OperationResult? = null
+        var delayCut: CoffeeReadbackEvidence.Setting? = null
+        val beforeDelay = f1.driver.submitted.size
+        f1.session.writeSettingWithEvidence(delayTarget, { true }) { res, cut -> delayResult = res; delayCut = cut }
+        assertEquals(beforeDelay + 1, f1.driver.submitted.size)
+        assertArrayEquals(
+            CoffeeCommands.setting(delayTarget).frame.toByteArray(),
+            (f1.driver.submitted.last().third as GattOperation.Write).bytes,
+        )
+        f1.now = 102
+        f1.complete()
+        assertTrue(delayResult is OperationResult.Success)
+        val delayProof = requireNotNull(delayCut)
+        // Bootstrap frame must NEVER confirm the write receipt (latestOrdinaryCoffeeSettings is still null).
+        val bootstrapSample = requireNotNull(f1.session.preheatSettingsBaseline)
+        assertNull(f1.session.latestOrdinaryCoffeeSettings)
+        assertNull(delayProof.evaluate(delayTarget, bootstrapSample.value, f1.session.latestCoffeeReadbackFrame, f1.cursor(), f1.now))
+        // Post-write 0x83 with updated minutes=30 and unchanged temp=60 confirms application.
+        f1.now = 105
+        f1.receive(withXor(0x83, 0x01, 0x14, 0x3c, 0x5c, 0x14, 0x82, 30, 60, 0x00, 0x1f, 0x02))
+        assertEquals(
+            CoffeeReadbackEvidence.Setting.Observation.MATCH,
+            delayProof.evaluate(delayTarget, f1.legacy.last() as Settings, f1.latest(), f1.cursor(), f1.now),
+        )
+
+        // 2) Initial StandbyTemperature(65, 60) also succeeds using authenticated bootstrap 0x83.
+        val f2 = connectBootstrap()
+        val tempTarget = MachineSettingChange.StandbyTemperature(65, 60)
+        var tempResult: OperationResult? = null
+        var tempCut: CoffeeReadbackEvidence.Setting? = null
+        val beforeTemp = f2.driver.submitted.size
+        f2.session.writeSettingWithEvidence(tempTarget, { true }) { res, cut -> tempResult = res; tempCut = cut }
+        assertEquals(beforeTemp + 1, f2.driver.submitted.size)
+        assertArrayEquals(
+            CoffeeCommands.setting(tempTarget).frame.toByteArray(),
+            (f2.driver.submitted.last().third as GattOperation.Write).bytes,
+        )
+        f2.now = 102
+        f2.complete()
+        assertTrue(tempResult is OperationResult.Success)
+        val tempProof = requireNotNull(tempCut)
+        assertNull(f2.session.latestOrdinaryCoffeeSettings)
+        f2.now = 105
+        f2.receive(withXor(0x83, 0x01, 0x14, 0x3c, 0x5c, 0x14, 0x82, 60, 65, 0x00, 0x1f, 0x02))
+        assertEquals(
+            CoffeeReadbackEvidence.Setting.Observation.MATCH,
+            tempProof.evaluate(tempTarget, f2.legacy.last() as Settings, f2.latest(), f2.cursor(), f2.now),
+        )
+    }
+
+    @Test fun standbyBootstrapBaselineRejectsChangedCompanionAndDisconnectInV2() {
+        val bootstrap114 = "8301143c5c14823c3c001f027d" // standbyMinutes=60, standbyTemp=60
+        val idle114 = "400007c606f04b00000000000000001f2fa9a5"
+        fun withXor(vararg bytes: Int): String {
+            val out = IntArray(bytes.size + 1)
+            var x = 0
+            for (i in bytes.indices) { out[i] = bytes[i]; x = x xor (bytes[i] and 0xFF) }
+            out[bytes.size] = x
+            return out.joinToString("") { "%02x".format(it and 0xFF) }
+        }
+        val f = Fixture(track = true)
+        f.session.connect(address, CoffeeAuthentication(LocalDateTime.of(2026, 12, 23, 8, 23, 28), "123456"))
+        f.complete()
+        f.complete(OperationResult.Success(listOf(
+            CharacteristicInfo(KnownGatt.coffeeWrite, true, false, false, false),
+            CharacteristicInfo(KnownGatt.coffeeNotify, false, false, true, false))))
+        f.complete()
+        f.complete()
+        f.receive(bootstrap114)
+        f.receive(idle114)
+
+        // Mismatched companion rejected immediately with zero GATT writes.
+        val beforeMismatch = f.driver.submitted.size
+        var badDelay: OperationResult? = null
+        var badTemp: OperationResult? = null
+        f.session.writeSettingWithEvidence(MachineSettingChange.StandbyDelay(30, 59), { true }) { r, _ -> badDelay = r }
+        f.session.writeSettingWithEvidence(MachineSettingChange.StandbyTemperature(65, 30), { true }) { r, _ -> badTemp = r }
+        assertTrue(badDelay is OperationResult.Failed)
+        assertTrue(badTemp is OperationResult.Failed)
+        assertEquals(beforeMismatch, f.driver.submitted.size)
+
+        // Queued standby write is rejected if a post-READY 0x83 updates the companion field before dispatch.
+        f.session.writeSetting(MachineSettingChange.Light(false)) {}
+        val afterLight = f.driver.submitted.size
+        var queuedResult: OperationResult? = null
+        f.session.writeSettingWithEvidence(MachineSettingChange.StandbyDelay(30, 60), { true }) { r, _ -> queuedResult = r }
+        assertNull(queuedResult)
+        f.now = 101
+        f.receive(withXor(0x83, 0x01, 0x14, 0x3c, 0x5c, 0x14, 0x82, 60, 61, 0x00, 0x1f, 0x02))
+        f.complete()
+        assertTrue(queuedResult is OperationResult.Failed)
+        assertEquals(afterLight, f.driver.submitted.size)
+
+        // Disconnect clears the baseline and rejects standby writes.
+        f.session.disconnect()
+        var afterDisconnect: OperationResult? = null
+        f.session.writeSettingWithEvidence(MachineSettingChange.StandbyDelay(30, 61), { true }) { r, _ -> afterDisconnect = r }
+        assertTrue(afterDisconnect is OperationResult.Failed)
+        assertEquals(afterLight, f.driver.submitted.size)
+    }
 }
