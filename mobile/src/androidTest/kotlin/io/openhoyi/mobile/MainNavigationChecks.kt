@@ -913,6 +913,132 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
         })
     }
 
+    private fun checkBeanBrewFromResultTransition(host: MainPageTestHost) {
+        val activity = host.activity
+        val app = activity.application as MobileApplication
+        val inventory = app.beanInventoryResult.getOrThrow()
+        val preparation = app.beanPreparationResult.getOrThrow()
+        val metadata = app.beanMetadataResult.getOrThrow()
+        val curvePrefs = activity.getSharedPreferences("curves", android.content.Context.MODE_PRIVATE)
+        val previousCurve = curvePrefs.getString("selected", null)
+        val targetCurveId = "factory-v3-001"
+        val testBatchId = "nav-brew-result-batch"
+        val testBeanId = "nav-brew-result-bean"
+        var batchId: String? = null
+        try {
+            BoundedInstrumentationMain.run("Prepare bean fixture for ActivityResult brew transition") {
+                check(curvePrefs.edit().putString("selected", targetCurveId).commit())
+                val currentDose = preparation.current()
+                if (currentDose != null && currentDose.shotId == null && currentDose.deductOnBrew) {
+                    preparation.cancel()
+                }
+                val existing = inventory.batches().firstOrNull {
+                    it.balanceMg >= 18_000L && !app.isBatchArchived(it.batch.id)
+                }
+                if (existing != null) {
+                    batchId = existing.batch.id
+                    if (metadata.defaultDoseMgOf(existing.batch.bean.id) == null) {
+                        metadata.setDefaultDoseMg(existing.batch.bean.id, 18_000L, updatedAtMs = System.currentTimeMillis())
+                    }
+                } else {
+                    inventory.addBatch(
+                        eventId = "nav-brew-result-add",
+                        batch = io.openhoyi.bean.BeanBatch(
+                            id = testBatchId,
+                            bean = io.openhoyi.bean.Bean(testBeanId, "Navigation Sync Bean"),
+                            initialMg = 200_000L,
+                        ),
+                    )
+                    metadata.setDefaultDoseMg(testBeanId, 18_000L, updatedAtMs = System.currentTimeMillis())
+                    batchId = testBatchId
+                }
+            }
+            val activeBatchId = requireNotNull(batchId)
+
+            fun launchPrepAndReturn(expectedActionText: String, ensureAmount: Boolean) {
+                host.select(TaskDestination.BREW)
+                val beansFragment = host.select(TaskDestination.BEANS) as BeanInventoryFragment
+                test.waitForIdleSync()
+                val prepMonitor = test.addMonitor(BeanPreparationActivity::class.java.name, null, false)
+                var prepActivity: BeanPreparationActivity? = null
+                try {
+                    BoundedInstrumentationMain.run("Launch BeanPreparationActivity from BeanInventoryFragment") {
+                        val root = requireNotNull(beansFragment.view)
+                        var useButton = root.findViewWithTag<Button>("product/inventory/use")
+                        if (useButton == null || !useButton.isShown) {
+                            val row = requireNotNull(root.findViewWithTag<View>("inventory-batch-$activeBatchId")) {
+                                "Missing bean inventory row for $activeBatchId"
+                            }
+                            check(row.performClick()) { "Bean row rejected click" }
+                            useButton = root.findViewWithTag("product/inventory/use")
+                        }
+                        val button = requireNotNull(useButton) { "Missing brew-with-bean action button" }
+                        check(button.isShown && button.isEnabled && button.performClick()) {
+                            "Brew-with-bean button did not launch BeanPreparationActivity"
+                        }
+                    }
+                    prepActivity = test.waitForMonitorWithTimeout(prepMonitor, 10000) as? BeanPreparationActivity
+                    val prep = requireNotNull(prepActivity) { "BeanPreparationActivity did not launch" }
+                    test.waitForIdleSync()
+                    BoundedInstrumentationMain.run("Confirm bean and return RESULT_START_CURVE_ID") {
+                        val decor = prep.window.decorView
+                        if (ensureAmount) {
+                            val amount = decor.findViewWithTag<EditText>("product/form/preparation/amount")
+                            if (amount != null && amount.text.isNullOrBlank()) {
+                                amount.setText("18")
+                            }
+                        }
+                        val actions = requireNotNull(decor.findViewWithTag<ViewGroup>("product/preparation/actions")) {
+                            "Missing preparation actions container"
+                        }
+                        val confirm = descendants(actions).filterIsInstance<Button>().firstOrNull {
+                            it.isShown && it.isEnabled && it.text.toString() == expectedActionText
+                        } ?: error("Missing primary preparation button '$expectedActionText'")
+                        check(confirm.performClick()) { "Preparation primary button rejected click" }
+                    }
+                    val deadline = SystemClock.elapsedRealtime() + 10000
+                    var landedOnExtraction = false
+                    while (!landedOnExtraction && SystemClock.elapsedRealtime() < deadline) {
+                        landedOnExtraction = BoundedInstrumentationMain.run("Verify MainActivity resumed to ExtractionFragment") {
+                            !activity.isFinishing && !activity.isDestroyed &&
+                                activity.supportFragmentManager.primaryNavigationFragment is ExtractionFragment &&
+                                curvePrefs.getString("selected", null) == targetCurveId
+                        }
+                        if (!landedOnExtraction) SystemClock.sleep(50)
+                    }
+                    check(landedOnExtraction) {
+                        "Returning from BeanPreparationActivity ($expectedActionText) did not land on ExtractionFragment"
+                    }
+                } finally {
+                    test.removeMonitor(prepMonitor)
+                    prepActivity?.takeIf { !it.isFinishing && !it.isDestroyed }?.let {
+                        test.runOnMainSync { it.finish() }
+                        test.waitForIdleSync()
+                    }
+                }
+            }
+
+            // 1) Initial selection ("选好此豆去萃取") returns RESULT_OK + RESULT_START_CURVE_ID.
+            launchPrepAndReturn(activity.getString(R.string.dose_confirm_and_brew), ensureAmount = true)
+            // 2) Already-prepared deferred dose ("以此豆去萃取") returns RESULT_OK + RESULT_START_CURVE_ID.
+            launchPrepAndReturn(activity.getString(R.string.beans_brew_with_bean), ensureAmount = false)
+            test.sendStatus(0, Bundle().apply {
+                putString("stream", "MAIN_BEAN_BREW_RESULT_PASSED firstConfirm=true alreadyPrepared=true noReentryCrash=true\n")
+            })
+        } finally {
+            BoundedInstrumentationMain.run("Restore bean preparation and curve selection") {
+                val dose = preparation.current()
+                if (dose != null && dose.shotId == null && dose.deductOnBrew) {
+                    preparation.cancel()
+                }
+                val edit = curvePrefs.edit()
+                if (previousCurve == null) edit.remove("selected") else edit.putString("selected", previousCurve)
+                check(edit.commit())
+            }
+            test.waitForIdleSync()
+        }
+    }
+
     fun run() {
         check(BuildConfig.MOCK_MODE && test.targetContext.packageName == "io.openhoyi.mobile.mock")
         startupAndRestore(TaskDestination.BREW)
@@ -1040,6 +1166,7 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
                 "Nonzero History list position was lost"
             }
             ManualLiveNavigationChecks(test).run(MainPageTestHost(test, activity), service, includeDraftEditors = false)
+            checkBeanBrewFromResultTransition(MainPageTestHost(test, activity))
             MainPageTestHost(test, activity).select(TaskDestination.SETTINGS)
             test.runOnMainSync {
                 val settings = activity.supportFragmentManager.primaryNavigationFragment as AppSettingsFragment
