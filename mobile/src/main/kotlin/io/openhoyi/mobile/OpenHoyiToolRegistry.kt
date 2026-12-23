@@ -420,7 +420,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolProposeBeanEntry() = McpToolDefinition(
         name = "propose_bean_entry",
         title = "Propose Bean / Batch Entry Draft (Requires App Confirmation)",
-        description = "Queue a bean creation, new batch addition, v3 batch edit, or flavor update proposal in the OpenHOYI Pending Proposals inbox. Never saves silently; user confirms in the native Bean Entry editor.",
+        description = "Queue a bean creation, new batch addition, v3 batch edit, or flavor update proposal in the OpenHOYI Pending Proposals inbox. Supports all v3 specialty archive fields including degassing/peak window (restDays, peakDays), farm, altitude, agtron, lotCode, and batch price/currency. Never saves silently; user confirms in the native Bean Entry editor.",
         requiredScope = OpenMcpScope.PROPOSE,
         inputSchema = beanProposalInputSchema(),
         annotations = proposeAnnotations,
@@ -451,7 +451,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolUpsertBeanBatch() = McpToolDefinition(
         name = "upsert_bean_batch",
         title = "Create or Update Coffee Bean Batch",
-        description = "Directly create a new bean batch (create_bean_batch), add a new batch to an existing bean (add_batch_to_bean), edit an existing batch's v3 archive metadata (edit_bean_batch), or update flavor notes (update_bean_flavor). Uses BeanInventory and BeanMetadataStore domain APIs for full BeanShelf sync compatibility. Requires write:beans scope.",
+        description = "Directly create a new bean batch (create_bean_batch), add a new batch to an existing bean (add_batch_to_bean), edit an existing batch's v3 archive metadata (edit_bean_batch), or update flavor notes (update_bean_flavor). Supports all v3 specialty archive fields including degassing/peak window (restDays, peakDays), farm, altitude, agtron, lotCode, and batch price/currency. Uses BeanInventory and BeanMetadataStore domain APIs for full BeanShelf sync compatibility. Requires write:beans scope.",
         requiredScope = OpenMcpScope.WRITE_BEANS,
         inputSchema = beanProposalInputSchema(),
         annotations = writeAnnotations,
@@ -1013,6 +1013,8 @@ internal class OpenHoyiToolRegistry(
         put("nextAdjustment", McpSchemaBuilder.string("Optional next-cup adjustment plan", maxLength = 4000))
     }
 
+    // Properties align 1:1 with AiActionProposalCoordinator.proposeBean; additionalProperties=true is kept for
+    // backwards compatibility with the legacy stringified `proposal` argument wrapper.
     private fun beanProposalInputSchema(): JSONObject = McpSchemaBuilder.obj(
         required = listOf("operation"),
         additionalProperties = true,
@@ -1020,24 +1022,33 @@ internal class OpenHoyiToolRegistry(
         put("operation", McpSchemaBuilder.string("Bean operation", enum = listOf("create_bean_batch", "add_batch_to_bean", "edit_bean_batch", "update_bean_flavor")))
         put("beanId", McpSchemaBuilder.string("Required for add_batch_to_bean / update_bean_flavor", maxLength = 80))
         put("batchId", McpSchemaBuilder.string("Required for edit_bean_batch", maxLength = 80))
-        put("beanName", McpSchemaBuilder.string("Bean display name", maxLength = 200))
+        put("beanName", McpSchemaBuilder.string("Bean display name (<=200 chars for create, <=120 for edit)", maxLength = 200))
         put("initialGrams", McpSchemaBuilder.number("Initial stock in grams (required for create_bean_batch & add_batch_to_bean)", minimum = 0.1, maximum = 100000.0))
-        put("flavorNotes", McpSchemaBuilder.string("Flavor notes", maxLength = 300))
+        put("flavorNotes", McpSchemaBuilder.string("Flavor notes", maxLength = BeanMetadataStore.MAX_FLAVOR_CHARS))
         put("purchasedOn", McpSchemaBuilder.string("YYYY-MM-DD purchase date"))
         put("roastedOn", McpSchemaBuilder.string("YYYY-MM-DD roast date"))
         put("openedOn", McpSchemaBuilder.string("YYYY-MM-DD open date"))
-        put("roaster", McpSchemaBuilder.string("Roaster name", maxLength = 80))
-        put("country", McpSchemaBuilder.string("Origin country", maxLength = 100))
-        put("region", McpSchemaBuilder.string("Origin region", maxLength = 120))
-        put("process", McpSchemaBuilder.string("Processing method", maxLength = 100))
-        put("variety", McpSchemaBuilder.string("Coffee variety", maxLength = 120))
-        put("roastLevel", McpSchemaBuilder.string("Roast level", maxLength = 24))
+        put("roaster", McpSchemaBuilder.string("Roaster name", maxLength = BeanMetadataStore.MAX_ROASTER_CHARS))
+        put("country", McpSchemaBuilder.string("Origin country", maxLength = BeanMetadataStore.MAX_COUNTRY_CHARS))
+        put("region", McpSchemaBuilder.string("Origin region", maxLength = BeanMetadataStore.MAX_REGION_CHARS))
+        put("farm", McpSchemaBuilder.string("Origin farm, estate, or washing station", maxLength = BeanMetadataStore.MAX_FARM_CHARS))
+        put("process", McpSchemaBuilder.string("Processing method", maxLength = BeanMetadataStore.MAX_PROCESS_CHARS))
+        put("variety", McpSchemaBuilder.string("Coffee variety", maxLength = BeanMetadataStore.MAX_VARIETY_CHARS))
+        put("altitude", McpSchemaBuilder.string("Growing altitude (e.g. 1800m or 1800-2000m)", maxLength = BeanMetadataStore.MAX_ALTITUDE_CHARS))
+        put("roastLevel", McpSchemaBuilder.string("Roast level", maxLength = BeanMetadataStore.MAX_ROAST_LEVEL_CHARS))
+        put("agtron", McpSchemaBuilder.integer("Agtron roast color score (1..150)", minimum = 1, maximum = BeanMetadataStore.MAX_AGTRON.toLong()))
+        put("restDays", McpSchemaBuilder.integer("Degassing / resting days from roast date (0..180; daysSinceRoast < restDays => RESTING, 0 = no resting period)", minimum = 0, maximum = BeanMetadataStore.MAX_REST_DAYS.toLong()))
+        put("peakDays", McpSchemaBuilder.integer("Peak flavor window end in total days from roast date, NOT restDays + peakDays (0..365; restDays..peakDays => PEAK, > peakDays => DECLINE)", minimum = 0, maximum = BeanMetadataStore.MAX_PEAK_DAYS.toLong()))
         put("brewStyle", McpSchemaBuilder.string("Preferred brew style", enum = listOf("ESP", "HAND", "OMNI")))
-        put("defaultDoseGrams", McpSchemaBuilder.number("Default dose in grams", minimum = 0.1, maximum = 1000.0))
-        put("storageStatus", McpSchemaBuilder.string("Storage status", enum = listOf("STOCK", "CHILLED", "FROZEN", "TRANSIT", "DONE")))
+        put("defaultDoseGrams", McpSchemaBuilder.number("Default dose in grams", minimum = 0.1, maximum = BeanMetadataStore.MAX_DOSE_MG / 1000.0))
         put("rating", McpSchemaBuilder.integer("Bean rating (1..5)", minimum = 1, maximum = 5))
-        put("brewNotes", McpSchemaBuilder.string("Brewing notes", maxLength = 2000))
-        put("remark", McpSchemaBuilder.string("Batch remark", maxLength = 500))
+        put("brewNotes", McpSchemaBuilder.string("Brewing notes", maxLength = BeanMetadataStore.MAX_BREW_NOTES_CHARS))
+        put("lotCode", McpSchemaBuilder.string("Batch lot / harvest code", maxLength = BeanMetadataStore.MAX_LOT_CODE_CHARS))
+        put("priceYuan", McpSchemaBuilder.number("Batch purchase price in major currency units (e.g. yuan, 0.01..1000000.0); alternative to priceCents (must match if both are provided)", minimum = 0.01, maximum = BeanMetadataStore.MAX_PRICE_CENTS / 100.0))
+        put("priceCents", McpSchemaBuilder.integer("Batch purchase price in minor currency units / cents (1..100000000); alternative to priceYuan (must match if both are provided)", minimum = 1, maximum = BeanMetadataStore.MAX_PRICE_CENTS))
+        put("currency", McpSchemaBuilder.string("ISO currency code for batch price (e.g. CNY, USD; default CNY when price is set)", maxLength = BeanMetadataStore.MAX_CURRENCY_CHARS))
+        put("storageStatus", McpSchemaBuilder.string("Storage status", enum = listOf("STOCK", "CHILLED", "FROZEN", "TRANSIT", "DONE")))
+        put("remark", McpSchemaBuilder.string("Batch remark", maxLength = BeanMetadataStore.MAX_REMARK_CHARS))
     }
 
     private fun curveProposalInputSchema(): JSONObject = McpSchemaBuilder.obj(
