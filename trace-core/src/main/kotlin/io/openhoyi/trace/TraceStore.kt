@@ -31,6 +31,12 @@ data class TraceAppInfo(
     }
 }
 
+/** Additional diagnostic payload included alongside trace segments during ZIP export. */
+class TraceExportEntry(
+    val name: String,
+    val content: ByteArray,
+)
+
 /** Filesystem seam for deterministic failure recovery tests; no caller/UI thread I/O. */
 open class TraceFileIo {
     open fun open(file: File): InputStream = file.inputStream()
@@ -58,9 +64,9 @@ class TraceStore(
     private val maxAgeMs: Long = TimeUnit.DAYS.toMillis(7),
     private val now: () -> Long = System::currentTimeMillis,
     private val io: TraceFileIo = TraceFileIo(),
+    val sessionId: String = java.util.UUID.randomUUID().toString(),
 ) : AutoCloseable {
     init { require(queueCapacity > 0 && maxFileBytes > 0 && maxFiles > 0 && maxTotalBytes > 0 && maxAgeMs > 0) }
-    private val sessionId = java.util.UUID.randomUUID().toString()
     private val retentionEvictedFiles = AtomicLong()
     private val dropped = AtomicLong()
     private val errors = AtomicLong()
@@ -118,22 +124,38 @@ class TraceStore(
         } catch (_: RejectedExecutionException) { dropped.incrementAndGet() }
     }
 
-    fun export(open: () -> OutputStream, done: (Throwable?) -> Unit) {
+    fun export(open: () -> OutputStream, done: (Throwable?) -> Unit) =
+        export(open, { emptyList() }, done)
+
+    fun export(
+        open: () -> OutputStream,
+        extraEntries: () -> List<TraceExportEntry>,
+        done: (Throwable?) -> Unit,
+    ) {
         worker.execute {
             var failure: Throwable? = null
             try {
                 prepare()
                 trim()
+                val extras = collectSafeExtraEntries(extraEntries)
                 // No writer can interleave with this snapshot because both use the same queue.
                 open().use { output ->
                 ZipOutputStream(output).use { zip ->
                     zip.putNextEntry(ZipEntry("metadata.json"))
+                    val extrasField = if (extras.isEmpty()) "" else {
+                        ",\"extraEntries\":[" + extras.joinToString(",") { quote(it.name) } + "]"
+                    }
                     zip.write(("{\"schema\":1,\"sessionId\":${quote(sessionId)},\"retentionEvictedFiles\":${retentionEvictedFiles.get()},\"dropped\":${dropped.get()},\"errors\":${errors.get()}," +
-                        "\"lastError\":${quote(lastError)},\"lastSequence\":$sequence,\"exporterApp\":${appJson()}}").toByteArray(Charsets.UTF_8))
+                        "\"lastError\":${quote(lastError)},\"lastSequence\":$sequence,\"exporterApp\":${appJson()}$extrasField}").toByteArray(Charsets.UTF_8))
                     zip.closeEntry()
                     segments().forEach { file ->
                         zip.putNextEntry(ZipEntry(file.name.removeSuffix(".gz")))
                         input(file).use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                    extras.forEach { extra ->
+                        zip.putNextEntry(ZipEntry(extra.name))
+                        zip.write(extra.content)
                         zip.closeEntry()
                     }
                 }
@@ -141,6 +163,28 @@ class TraceStore(
             } catch (error: Throwable) { failed(error); failure = error }
             try { done(failure) } catch (error: Throwable) { failed(error) }
         }
+    }
+
+    private fun collectSafeExtraEntries(provider: () -> List<TraceExportEntry>): List<TraceExportEntry> {
+        val raw = try { provider() } catch (_: Throwable) { return emptyList() }
+        if (raw.isEmpty()) return emptyList()
+        val seen = HashSet<String>()
+        val result = ArrayList<TraceExportEntry>(raw.size)
+        for (entry in raw) {
+            if (isSafeExtraEntryName(entry.name) && seen.add(entry.name)) {
+                result += entry
+            }
+        }
+        return result
+    }
+
+    private fun isSafeExtraEntryName(name: String): Boolean {
+        if (name.isEmpty() || name.length > 256) return false
+        if (name == "metadata.json" || name.startsWith("/") || name.endsWith("/") || '\\' in name) return false
+        if (name.any { it < ' ' || it == '\u007f' }) return false
+        if (name.split('/').any { it.isEmpty() || it == "." || it == ".." }) return false
+        if (namePattern.matches(name)) return false
+        return true
     }
 
     // Repeated per record so rotation cannot discard the only version marker. Old records
@@ -291,20 +335,5 @@ class TraceStore(
     override fun close() { worker.shutdown() }
     fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = worker.awaitTermination(timeout, unit)
 
-    private fun quote(value: String): String = buildString {
-        append('"')
-        value.forEach { c ->
-            when (c) {
-                '"' -> append("\\\"")
-                '\\' -> append("\\\\")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                '\b' -> append("\\b")
-                '\u000c' -> append("\\f")
-                else -> if (c < ' ' || c.isSurrogate()) append("\\u${c.code.toString(16).padStart(4, '0')}") else append(c)
-            }
-        }
-        append('"')
-    }
+    private fun quote(value: String): String = TraceJson.quote(value)
 }

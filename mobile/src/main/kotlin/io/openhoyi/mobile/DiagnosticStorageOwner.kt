@@ -8,10 +8,20 @@ internal class DiagnosticStorageOwner(app: MobileApplication) {
     private val handler = Handler(Looper.getMainLooper())
     val controller = DiagnosticStorageController { clear, done ->
         val callback: (io.openhoyi.trace.TraceStore.StorageInfo?, Throwable?) -> Unit = { info, failure ->
-            if (clear && failure == null) DiagnosticLogShare.clearCache(app)
+            var clearCrashFailed = false
+            if (clear && failure == null) {
+                clearCrashFailed = !app.crashReports.clear()
+                DiagnosticLogShare.clearCache(app)
+            }
+            val crashBytes = app.crashReports.storageBytes()
+            val effectiveFailure = failure ?: if (clearCrashFailed) {
+                java.io.IOException("Failed to clear crash reports")
+            } else {
+                null
+            }
             handler.post {
-                done(if (failure != null) Result.failure(failure)
-                    else if (info != null) Result.success(info.bytes)
+                done(if (effectiveFailure != null) Result.failure(effectiveFailure)
+                    else if (info != null) Result.success(info.bytes + crashBytes)
                     else Result.failure(IllegalStateException("Missing diagnostic storage result")))
             }
         }

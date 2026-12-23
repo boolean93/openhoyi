@@ -7,10 +7,16 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
-import io.openhoyi.trace.TraceStore
+import io.openhoyi.trace.CrashContext
+import io.openhoyi.trace.CrashDeviceInfo
+import io.openhoyi.trace.CrashReportStore
 import io.openhoyi.trace.TraceAppInfo
+import io.openhoyi.trace.TraceExportEntry
+import io.openhoyi.trace.TraceStore
+import io.openhoyi.trace.UncaughtExceptionRecorder
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 
 /** Process-owned writer, independent of Activity and service restarts. */
 class MobileApplication : Application() {
@@ -63,6 +69,7 @@ class MobileApplication : Application() {
             if (!aiMockOwnerInitializationAllowed(true, packageName, process)) return
             MockFirmwareVm.attachApplication(this)
         }
+        installCrashHandler()
         if (BuildConfig.MOCK_MODE) visibility.observe("mock-lifecycle-diagnostics") {
             android.util.Log.i("OpenHoyiLifecycle", if (it) "visible" else "hidden")
         }
@@ -125,9 +132,49 @@ class MobileApplication : Application() {
         })
     }
 
-    val logs: TraceStore by lazy { TraceStore(File(filesDir, "traces"), appInfo = TraceAppInfo(
+    private val traceSessionId: String = UUID.randomUUID().toString()
+    private val traceAppInfo: TraceAppInfo = TraceAppInfo(
         BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong(), BuildConfig.BUILD_TYPE,
-    )) }
+    )
+
+    val logs: TraceStore by lazy {
+        TraceStore(File(filesDir, "traces"), appInfo = traceAppInfo, sessionId = traceSessionId)
+    }
+
+    internal val crashReports: CrashReportStore by lazy {
+        CrashReportStore(File(filesDir, "crashes"))
+    }
+
+    private fun installCrashHandler() {
+        runCatching {
+            val store = crashReports
+            val context = CrashContext(
+                appInfo = traceAppInfo,
+                sessionId = traceSessionId,
+                processName = ownProcessName(),
+                deviceInfo = CrashDeviceInfo(
+                    apiLevel = android.os.Build.VERSION.SDK_INT,
+                    release = android.os.Build.VERSION.RELEASE.orEmpty(),
+                    brand = android.os.Build.BRAND.orEmpty(),
+                    manufacturer = android.os.Build.MANUFACTURER.orEmpty(),
+                    model = android.os.Build.MODEL.orEmpty(),
+                ),
+                isMainThread = { thread -> thread === Looper.getMainLooper().thread },
+            )
+            UncaughtExceptionRecorder.installOnce { thread, throwable ->
+                store.recordCrash(thread, throwable, context)
+            }
+        }
+    }
+
+    private fun collectDiagnosticAttachments(): List<TraceExportEntry> {
+        val entries = mutableListOf<TraceExportEntry>()
+        runCatching { entries.addAll(crashReports.exportEntries()) }
+        runCatching { ProcessExitReasonCollector.collectExportEntry(this) }
+            .getOrNull()
+            ?.let { entries.add(it) }
+        return entries
+    }
     val curves: CurveLibrary by lazy {
         val factory = FactoryCurveCatalog.load(assets.open("factory_curves_v3.tsv"))
         val proof = runCatching {
@@ -554,7 +601,10 @@ class MobileApplication : Application() {
     fun export(uri: Uri, onResult: ((String, Boolean) -> Unit)? = null) {
         logs.record("ui.export")
         try {
-            logs.export({ contentResolver.openOutputStream(uri, "wt") ?: error("No output stream") }) { error ->
+            logs.export(
+                open = { contentResolver.openOutputStream(uri, "wt") ?: error("No output stream") },
+                extraEntries = ::collectDiagnosticAttachments,
+            ) { error ->
                 val message = if (error == null) "操作记录已导出" else "导出失败：${error.javaClass.simpleName}"
                 logs.record("export.finished", mapOf("message" to message))
                 Handler(Looper.getMainLooper()).post {
@@ -580,10 +630,13 @@ class MobileApplication : Application() {
         val tmpFile = File(dir, "$fileName.tmp")
         val finalFile = File(dir, fileName)
         try {
-            logs.export({
-                check(dir.mkdirs() || dir.isDirectory) { "Cannot create diagnostic share directory" }
-                FileOutputStream(tmpFile)
-            }) { error ->
+            logs.export(
+                open = {
+                    check(dir.mkdirs() || dir.isDirectory) { "Cannot create diagnostic share directory" }
+                    FileOutputStream(tmpFile)
+                },
+                extraEntries = ::collectDiagnosticAttachments,
+            ) { error ->
                 val result = if (error != null) {
                     runCatching { tmpFile.delete() }
                     Result.failure(error)
