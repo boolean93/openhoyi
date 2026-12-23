@@ -429,6 +429,9 @@ internal class LeverRecipeRefreshAndVmChecks(private val test: Instrumentation) 
         }
 
         try {
+            // Allow any startup foreground-service intent (e.g., BeanShelf Sync / Open MCP keepalive)
+            // to complete startForeground() before stopping MobileService.
+            SystemClock.sleep(1_000L)
             // Stop any existing MobileService, clear transient mock recovery prefs (restored in finally),
             // configure clean FACTORY_UNCONFIGURED_SCHEDULE preset & enable firmware VM.
             test.runOnMainSync { context.stopService(Intent(context, MobileService::class.java)) }
@@ -587,7 +590,146 @@ internal class LeverRecipeRefreshAndVmChecks(private val test: Instrumentation) 
                     s.snapshot.coffee is IdleTelemetry
             }
 
-            return "FIRMWARE_VM_CHECKS_PASSED spacingMs=$spacingMs reply83=${reply83.third.take(11)} pr264IdleSyncs=0 leverThenBrew=true pr264Temp=$targetBrewC pr261ExplicitReadback=true"
+            // 7) BLE v2 (trackCoffeeDelivery = true) standby delay & temperature end-to-end on real STM32F103 VM:
+            //    Fresh connection receives only bootstrap 0x83 0x01 during SYNCHRONIZING (latestOrdinaryCoffeeSettings == null).
+            //    Verify initial StandbyDelay & StandbyTemperature write -> post-write 0x01 refresh -> confirmed via post-READY 0x83,
+            //    plus cross-reconnection bootstrap baseline on a fresh generation.
+            test.runOnMainSync {
+                if (bound) {
+                    context.unbindService(conn)
+                    bound = false
+                }
+                context.stopService(Intent(context, MobileService::class.java))
+            }
+            MockFirmwareVm.releaseDrivers()
+            SystemClock.sleep(300L)
+            vmStoreClass.getDeclaredMethod("setPreset", Context::class.java, vmPresetClass).invoke(vmStore, context, factoryPreset)
+            vmStoreClass.getDeclaredMethod("setEnabled", Context::class.java, Boolean::class.javaPrimitiveType).invoke(vmStore, context, true)
+
+            val v2State = AtomicReference(DeviceState.DISCONNECTED)
+            val v2HubRef = AtomicReference<NativeDeviceHub?>(null)
+            fun awaitV2(stage: String, timeoutMs: Long = 15_000L, predicate: (NativeDeviceHub) -> Boolean) {
+                val deadline = SystemClock.elapsedRealtime() + timeoutMs
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    var ok = false
+                    onMain {
+                        val h = v2HubRef.get()
+                        if (h != null) ok = predicate(h)
+                    }
+                    if (ok) return
+                    SystemClock.sleep(50)
+                }
+                error("Firmware VM BLE v2 timeout at stage: $stage (state=${v2State.get()})")
+            }
+            fun runV2StandbyWrite(stage: String, change: MachineSettingChange) {
+                val writeDone = CountDownLatch(1)
+                val writeRes = AtomicReference<OperationResult?>(null)
+                val writeCut = AtomicReference<CoffeeReadbackEvidence.Setting?>(null)
+                onMain {
+                    val h = requireNotNull(v2HubRef.get())
+                    h.writeSettingWithEvidence(change, { true }) { res, ev ->
+                        writeRes.set(res)
+                        writeCut.set(ev)
+                        if (res is OperationResult.Success) {
+                            h.refreshBoilerSettings({ true }) { _, _ -> }
+                        }
+                        writeDone.countDown()
+                    }
+                }
+                check(writeDone.await(5, TimeUnit.SECONDS)) { "VM BLE v2 $stage write callback timeout" }
+                check(writeRes.get() is OperationResult.Success) { "VM BLE v2 $stage write failed: ${writeRes.get()}" }
+                val cut = requireNotNull(writeCut.get()) { "VM BLE v2 $stage missing readback cut" }
+                awaitV2("$stage-confirmed", 10_000L) { h ->
+                    val ordinary = h.latestOrdinaryCoffeeSettings ?: return@awaitV2 false
+                    val cursor = h.coffeeReadbackCursor ?: return@awaitV2 false
+                    cut.evaluate(change, ordinary.value, ordinary, cursor, SystemClock.elapsedRealtime()) ==
+                        CoffeeReadbackEvidence.Setting.Observation.MATCH
+                }
+            }
+            var v2InitialDelay = 0
+            var v2TargetDelay = 0
+            var v2TargetTemp = 0
+            var v2ReconnectDelay = 0
+            try {
+                onMain {
+                    val drivers = requireNotNull(MockFirmwareVm.createDrivers(context)) { "Failed to create VM drivers for BLE v2" }
+                    val h = NativeDeviceHub(
+                        context = context,
+                        onState = { role, state -> if (role == DeviceRole.COFFEE) v2State.set(state) },
+                        trackCoffeeDelivery = true,
+                        detachedDrivers = drivers,
+                    )
+                    v2HubRef.set(h)
+                    h.connectCoffee(
+                        MockFirmwareVm.COFFEE_ADDRESS,
+                        CoffeeAuthentication(LocalDateTime.now(), CoffeeConnectionGuidance.FACTORY_DEFAULT_PASSWORD),
+                    )
+                }
+                awaitV2("v2-bootstrap-ready", 15_000L) { h ->
+                    v2State.get() == DeviceState.READY &&
+                        h.preheatSettingsBaseline != null &&
+                        h.latestNativeIdle != null
+                }
+                var initialTemp = 0
+                onMain {
+                    val h = requireNotNull(v2HubRef.get())
+                    check(h.latestOrdinaryCoffeeSettings == null) {
+                        "Expected BLE v2 bootstrap 0x83 to leave latestOrdinaryCoffeeSettings null before any post-READY 0x83"
+                    }
+                    val baseline = requireNotNull(h.preheatSettingsBaseline).value
+                    v2InitialDelay = baseline.standbyMinutes
+                    initialTemp = baseline.standbyTemperatureC
+                    v2TargetDelay = if (v2InitialDelay == 30) 60 else 30
+                    v2TargetTemp = if (initialTemp == 65) 70 else 65
+                }
+                // Initial StandbyDelay on bootstrap-only connection (repro of user bug).
+                runV2StandbyWrite("standby-delay-bootstrap", MachineSettingChange.StandbyDelay(v2TargetDelay, initialTemp))
+                // Wait for fresh idle, then StandbyTemperature.
+                awaitV2("v2-idle-after-delay", 6_000L) { h -> h.latestNativeIdle != null }
+                runV2StandbyWrite("standby-temp-after-delay", MachineSettingChange.StandbyTemperature(v2TargetTemp, v2TargetDelay))
+
+                // Disconnect & reconnect: verify new generation bootstrap 0x83 satisfies both hasNewStandbyCompanionBaseline and StandbyDelay write.
+                val priorSource = AtomicReference<CoffeeReadbackSource?>(null)
+                onMain {
+                    val h = requireNotNull(v2HubRef.get())
+                    priorSource.set(requireNotNull(h.coffeeReadbackCursor).source)
+                    h.disconnectCoffee()
+                }
+                awaitV2("v2-disconnected", 5_000L) { v2State.get() == DeviceState.DISCONNECTED }
+                onMain {
+                    val h = requireNotNull(v2HubRef.get())
+                    h.connectCoffee(
+                        MockFirmwareVm.COFFEE_ADDRESS,
+                        CoffeeAuthentication(LocalDateTime.now(), CoffeeConnectionGuidance.FACTORY_DEFAULT_PASSWORD),
+                    )
+                }
+                awaitV2("v2-reconnected-bootstrap-ready", 15_000L) { h ->
+                    v2State.get() == DeviceState.READY &&
+                        h.preheatSettingsBaseline != null &&
+                        h.preheatSettingsBaseline?.cursor?.source !== priorSource.get() &&
+                        h.latestNativeIdle != null
+                }
+                onMain {
+                    val h = requireNotNull(v2HubRef.get())
+                    check(h.latestOrdinaryCoffeeSettings == null) {
+                        "Expected reconnected BLE v2 bootstrap 0x83 to leave latestOrdinaryCoffeeSettings null"
+                    }
+                    val baseline = requireNotNull(h.preheatSettingsBaseline)
+                    check(baseline.value.standbyMinutes == v2TargetDelay && baseline.value.standbyTemperatureC == v2TargetTemp) {
+                        "Expected VM EEPROM to persist standby=${v2TargetDelay}m/${v2TargetTemp}C, got ${baseline.value.standbyMinutes}m/${baseline.value.standbyTemperatureC}C"
+                    }
+                    check(hasNewStandbyCompanionBaseline(priorSource.get(), baseline.value, baseline, SystemClock.elapsedRealtime())) {
+                        "Expected cross-connection bootstrap 0x83 to satisfy hasNewStandbyCompanionBaseline"
+                    }
+                    v2ReconnectDelay = if (v2TargetDelay == 15) 120 else 15
+                }
+                runV2StandbyWrite("standby-delay-reconnected", MachineSettingChange.StandbyDelay(v2ReconnectDelay, v2TargetTemp))
+            } finally {
+                onMain { v2HubRef.getAndSet(null)?.close() }
+                MockFirmwareVm.releaseDrivers()
+            }
+
+            return "FIRMWARE_VM_CHECKS_PASSED spacingMs=$spacingMs reply83=${reply83.third.take(11)} pr264IdleSyncs=0 leverThenBrew=true pr264Temp=$targetBrewC pr261ExplicitReadback=true v2Standby=${v2InitialDelay}->${v2TargetDelay}m/${v2TargetTemp}C->${v2ReconnectDelay}m"
         } finally {
             test.runOnMainSync {
                 app.visibility.stopped("firmware-vm-check", changingConfiguration = false)

@@ -1041,8 +1041,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     }
     private fun standbyCompanionBaseline():Settings? =
         if (!trackCoffeeDelivery) lastSettings
-        else latestOrdinaryCoffeeSettings?.takeIf {
-            it.value === lastSettings && SettingsFreshness.isFresh(it.receivedAtMs,clock())
+        else preheatSettingsBaseline?.takeIf {
+            it.value === lastSettings && SettingsFreshness.isFresh(it.capturedAtMs,clock())
         }?.value
     private fun canWriteSetting(change: MachineSettingChange): Boolean =
         canControlWithFreshSettings() && when(change) {

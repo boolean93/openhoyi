@@ -76,6 +76,10 @@ class MachineSettingsPresentationTest {
         assertTrue(overview.contains("萃取 93 °C · 蒸汽 125 °C"))
         assertTrue(overview.contains("运行模式 咖啡馆 · 供水 水箱"))
         assertTrue(overview.contains("自动待机 30 分钟 · 累计 128 杯"))
+        assertTrue(presentation.overview(settings.copy(standbyMinutes = 60)).contains("自动待机 1 小时 · 累计 128 杯"))
+        assertTrue(presentation.overview(settings.copy(standbyMinutes = 120)).contains("自动待机 2 小时 · 累计 128 杯"))
+        assertTrue(presentation.overview(settings.copy(standbyMinutes = 0)).contains("自动待机 永不 · 累计 128 杯"))
+        assertTrue(presentation.overview(settings.copy(standbyMinutes = 45)).contains("自动待机 45 分钟 · 累计 128 杯"))
         assertFalse(overview.contains("已应用"))
         assertEquals("尚未收到机器设置", presentation.overview(null))
         assertEquals("尚未收到机器设置", presentation.settings(null))
@@ -84,6 +88,25 @@ class MachineSettingsPresentationTest {
         assertEquals("机器模式：变压 · 跟随", presentation.leverMode(settings.copy(flags = 0x80)))
         assertEquals("机器模式：变流 · 快速", presentation.leverMode(settings.copy(flags = 0xC0)))
         assertEquals("机器模式：变流 · 慢速", presentation.leverMode(settings.copy(flags = 0x40)))
+    }
+
+    @Test fun standbyDelayFormatsHoursMinutesNeverAndUnknownConsistently() {
+        assertEquals("未知", presentation.standbyDelay(null))
+        assertEquals("永不", presentation.standbyDelay(0))
+        assertEquals("15 分钟", presentation.standbyDelay(15))
+        assertEquals("30 分钟", presentation.standbyDelay(30))
+        assertEquals("45 分钟", presentation.standbyDelay(45))
+        assertEquals("1 小时", presentation.standbyDelay(60))
+        assertEquals("2 小时", presentation.standbyDelay(120))
+
+        val ids = MachineSettingsPresentation { id, args ->
+            if (args.isEmpty()) "res:$id" else "res:$id:${args.joinToString(",")}"
+        }
+        assertEquals("res:${R.string.settings_unknown}", ids.standbyDelay(null))
+        assertEquals("res:${R.string.machine_settings_standby_never}", ids.standbyDelay(0))
+        assertEquals("res:${R.string.machine_settings_standby_60}", ids.standbyDelay(60))
+        assertEquals("res:${R.string.machine_settings_standby_120}", ids.standbyDelay(120))
+        assertEquals("res:${R.string.machine_settings_minutes}:45", ids.standbyDelay(45))
     }
 
     @Test fun weeklyScheduleRequiresBothPartsAndKeepsUnknownEnabledMaskRaw() {

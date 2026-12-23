@@ -165,8 +165,8 @@ internal class MachineSettingsWriteQueue {
         inFlight?.intent?.slot?.let { put(it, Feedback.CONFIRMING) }
     }
 
-    fun clearNotices() {
-        notices.clear()
+    fun clearNotices(slots: Set<Slot>? = null) {
+        if (slots == null) notices.clear() else notices.keys.removeAll(slots)
     }
 
     fun enqueue(intent: Intent, observed: Settings?): Boolean {

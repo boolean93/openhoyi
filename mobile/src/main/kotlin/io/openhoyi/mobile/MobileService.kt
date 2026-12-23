@@ -2548,8 +2548,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (removed) pumpRoutineSettings()
         return removed
     }
-    internal fun clearMachineSettingQueueNotices() {
-        routineSettingQueue.clearNotices()
+    internal fun clearMachineSettingQueueNotices(slots: Set<MachineSettingsWriteQueue.Slot>? = null) {
+        routineSettingQueue.clearNotices(slots)
     }
 
     internal fun submitMachineSetting(change: MachineSettingChange): String? {
@@ -3005,10 +3005,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
 
         // A genuinely new authenticated connection may establish its own baseline for a *new*
         // explicit write. It cannot advance the old operation, even if the value happens to match.
-        val priorSource=prior.source ?: return false
-        val frame=current.latestOrdinaryCoffeeSettings ?: return false
-        return priorSource !== frame.cursor.source && frame.value === observed &&
-            SettingsFreshness.isFresh(frame.receivedAtMs,elapsedNow())
+        return hasNewStandbyCompanionBaseline(
+            priorSource = prior.source,
+            observed = observed,
+            baseline = current.preheatSettingsBaseline,
+            nowMs = elapsedNow(),
+        )
     }
     private fun changeTemperatureInBackground(current:NativeDeviceHub,address:String,change:MachineSettingChange):String? {
         fun paired(intent:MachineSettingChange?) = intent is MachineSettingChange.StandbyDelay ||
@@ -5905,3 +5907,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
     }
 }
+
+internal fun hasNewStandbyCompanionBaseline(
+    priorSource: CoffeeReadbackSource?,
+    observed: Settings,
+    baseline: io.openhoyi.session.NativeCoffeeSample<Settings>?,
+    nowMs: Long,
+): Boolean = priorSource != null && baseline != null &&
+    priorSource !== baseline.cursor.source &&
+    baseline.value === observed &&
+    SettingsFreshness.isFresh(baseline.capturedAtMs, nowMs)
