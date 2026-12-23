@@ -790,7 +790,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             if (position >= 0 && position !in curveList.firstVisiblePosition..curveList.lastVisiblePosition)
                 curveList.setSelection(position)
             if (useAfterSave && library.canStart(item)) {
-                host.useCurve(item.id, slot = 7)
+                host.scheduleUseCurveFromResult(item.id, slot = 7)
             }
         }
         // The collection already reads IME insets during resize; apply chrome changes after measure.

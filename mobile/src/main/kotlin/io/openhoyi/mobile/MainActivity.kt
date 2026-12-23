@@ -40,6 +40,8 @@ class MainActivity : ThemedActivity() {
     private var extractionSlot = 7
     private var libraryPreview: ExtractionLibraryPreview? = null
     private var pendingShow = false
+    private val pendingResultCurve = PendingResultCurveRoute()
+    private val consumePendingResultCurveAction = Runnable { consumePendingResultCurve() }
     private var pendingAiCurveReference: String? = null
     private var aiCurveReturnToChat = false
     private var pageId = View.generateViewId()
@@ -708,6 +710,7 @@ class MainActivity : ThemedActivity() {
     }
 
     override fun onStop() {
+        clearPendingResultCurve()
         if (!isChangingConfigurations) leaveCurvePreparation()
         serviceBinding.stop()
         super.onStop()
@@ -733,6 +736,7 @@ class MainActivity : ThemedActivity() {
     }
 
     override fun onDestroy() {
+        clearPendingResultCurve()
         coffeeWizard?.dismiss()
         coffeeWizard = null
         revokeShortcutStart()
@@ -769,6 +773,7 @@ class MainActivity : ThemedActivity() {
         scaleSettingsReturn = true
     }
     internal fun select(next: TaskDestination) {
+        clearPendingResultCurve()
         if (extractionVisible && extractionNavigationLocked) return
         if (aiCurveReturnToChat && next != TaskDestination.CURVES) {
             aiCurveReturnToChat = false
@@ -1084,7 +1089,26 @@ class MainActivity : ThemedActivity() {
         trackDialog(AppDialog.show(dialog))
     }
 
+    internal fun scheduleUseCurveFromResult(profileId: String, slot: Int = 7) {
+        if (!pendingResultCurve.schedule(profileId, slot)) return
+        window.decorView.removeCallbacks(consumePendingResultCurveAction)
+        window.decorView.post(consumePendingResultCurveAction)
+    }
+
+    private fun clearPendingResultCurve() {
+        pendingResultCurve.clear()
+        window?.decorView?.removeCallbacks(consumePendingResultCurveAction)
+    }
+
+    private fun consumePendingResultCurve() {
+        val ready = !isFinishing && !isDestroyed && !supportFragmentManager.isStateSaved
+        val request = pendingResultCurve.takeReady(ready) ?: return
+        window.decorView.removeCallbacks(consumePendingResultCurveAction)
+        useCurve(request.profileId, request.slot)
+    }
+
     internal fun useCurve(profileId: String, slot: Int = 7) {
+        clearPendingResultCurve()
         extractionSwitchBlockedMessage()?.let { reason ->
             showExtractionSwitchBlockedDialog(reason)
             return
@@ -1103,6 +1127,7 @@ class MainActivity : ThemedActivity() {
     }
 
     internal fun openCurveWithReference(curveId: String?, referenceShotId: String) {
+        clearPendingResultCurve()
         extractionSwitchBlockedMessage()?.let { reason ->
             showExtractionSwitchBlockedDialog(reason)
             return
@@ -1125,6 +1150,7 @@ class MainActivity : ThemedActivity() {
     fun showExtraction(slot: Int = 7) = showExtraction(slot, freshPreparation = false)
 
     private fun showExtraction(slot: Int, freshPreparation: Boolean) {
+        clearPendingResultCurve()
         revokeShortcutStart()
         val wireSlot = routeShortcut(slot) ?: return
         manualEntryId = null
@@ -1190,6 +1216,7 @@ class MainActivity : ThemedActivity() {
     override fun onPostResume() {
         super.onPostResume()
         if (pendingShow) showCurrent()
+        consumePendingResultCurve()
         manualGate.observe(onManualGateChanged)
         scheduleManualExtraction()
         // ComponentActivity marks its lifecycle RESUMED after this callback returns.
@@ -1200,6 +1227,7 @@ class MainActivity : ThemedActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        clearPendingResultCurve()
         // Ordinary navigation must also unwind the chat relationship, not merely hide its flag.
         if (aiCurveReturnToChat && !(intent.hasExtra(AiCurveLibraryRoute.EXTRA_CARD) &&
                 intent.getBooleanExtra(AiCurveLibraryRoute.EXTRA_RETURN_TO_CHAT, false))) {
@@ -1284,6 +1312,7 @@ class MainActivity : ThemedActivity() {
     }
 
     private fun navigateBack() {
+        clearPendingResultCurve()
         if (extractionVisible && extractionNavigationLocked) return
         revokeShortcutStart()
         if (returnToAiCurveChat()) return
@@ -1316,5 +1345,33 @@ class MainActivity : ThemedActivity() {
         private const val STATE_EXTRACTION_SLOT = "task.extraction_slot"
         private const val STATE_LIBRARY_PREVIEW = "task.library_preview"
         private const val STATE_LIBRARY_PREVIEW_TRACE = "traceId"
+    }
+}
+
+/**
+ * Holds a deferred curve-switch request produced inside a Fragment's ActivityResult callback so
+ * [MainActivity] never commits a Fragment transaction synchronously inside FragmentManager's
+ * ON_START dispatch (`FragmentManager.dispatchStateChange`).
+ */
+internal class PendingResultCurveRoute {
+    data class Request(val profileId: String, val slot: Int)
+
+    private var pending: Request? = null
+
+    fun schedule(profileId: String, slot: Int = 7): Boolean {
+        if (profileId.isBlank()) return false
+        pending = Request(profileId, slot)
+        return true
+    }
+
+    fun clear() {
+        pending = null
+    }
+
+    fun takeReady(canDispatch: Boolean): Request? {
+        if (!canDispatch) return null
+        val next = pending ?: return null
+        pending = null
+        return next
     }
 }

@@ -43,7 +43,7 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
         if (result.resultCode != android.app.Activity.RESULT_OK) return@registerForActivityResult
         val curveId = result.data?.getStringExtra(BeanPreparationActivity.RESULT_START_CURVE_ID)?.takeIf { it.isNotBlank() }
         if (curveId != null && isAdded) {
-            host.useCurve(curveId, slot = 7)
+            host.scheduleUseCurveFromResult(curveId, slot = 7)
         }
     }
     internal fun showSource(journal: Boolean) {
