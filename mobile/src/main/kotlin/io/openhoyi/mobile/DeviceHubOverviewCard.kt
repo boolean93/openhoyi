@@ -12,6 +12,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.openhoyi.session.DeviceState
@@ -134,16 +135,16 @@ internal class DeviceHubOverviewCard(
         ).apply {
             tag = "settings/devices/hub-tiles"
         }
-        coffeeTile = buildTile("coffee", activity.getString(R.string.home_coffee)) {
+        coffeeTile = buildTile("coffee", R.drawable.ic_device_espresso_machine, activity.getString(R.string.home_coffee)) {
             openHub(DeviceHubSection.COFFEE, true)
         }
-        scaleTile = buildTile("scale", activity.getString(R.string.scale_title)) {
+        scaleTile = buildTile("scale", R.drawable.ic_device_coffee_scale, activity.getString(R.string.scale_title)) {
             openHub(DeviceHubSection.SCALE, true)
         }
-        printerTile = buildTile("printer", activity.getString(R.string.device_hub_tile_printer)) {
+        printerTile = buildTile("printer", R.drawable.ic_device_label_printer, activity.getString(R.string.device_hub_tile_printer)) {
             openHub(DeviceHubSection.LABEL_PRINTER, true)
         }
-        lanTile = buildTile("lan", activity.getString(R.string.device_hub_tile_lan)) {
+        lanTile = buildTile("lan", R.drawable.ic_device_bean_sync, activity.getString(R.string.device_hub_tile_lan)) {
             openHub(currentLanTarget, true)
         }
         listOf(coffeeTile, scaleTile, printerTile, lanTile).forEach { tileGrid.addView(it.container) }
@@ -186,9 +187,9 @@ internal class DeviceHubOverviewCard(
         latestService = null
     }
 
-    private fun buildTile(key: String, label: String, onClick: () -> Unit): TileViews {
+    private fun buildTile(key: String, iconRes: Int, label: String, onClick: () -> Unit): TileViews {
         val container = style.column("settings/devices/tile/$key").apply {
-            minimumHeight = style.dp(58)
+            minimumHeight = style.dp(60)
             gravity = Gravity.CENTER_VERTICAL
             setPadding(style.dp(14), style.dp(11), style.dp(12), style.dp(11))
             background = RippleDrawable(
@@ -203,32 +204,43 @@ internal class DeviceHubOverviewCard(
         val labelRow = style.row().apply {
             gravity = Gravity.CENTER_VERTICAL
         }
-        val dot = View(activity).apply {
+        val icon = ImageView(activity).apply {
+            setImageResource(iconRes)
+            imageTintList = ColorStateList.valueOf(style.ink)
+            alpha = 0.85f
+            scaleType = ImageView.ScaleType.FIT_CENTER
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         val title = style.text(
             label,
-            TaskProductVisualStyle.Type(12, 500, 17),
+            TaskProductVisualStyle.Type(13, 500, 18),
             "settings/devices/tile/$key/title",
-            secondary = true,
         ).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        labelRow.addView(dot, LinearLayout.LayoutParams(style.dp(6), style.dp(6)).apply { marginEnd = style.dp(6) })
+        labelRow.addView(icon, LinearLayout.LayoutParams(style.dp(18), style.dp(18)).apply { marginEnd = style.dp(6) })
         labelRow.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         container.addView(labelRow, LinearLayout.LayoutParams(-1, -2))
 
+        val statusRow = style.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val dot = View(activity).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         val status = style.text(
             "",
-            TaskProductVisualStyle.Type(14, 550, 20),
+            TaskProductVisualStyle.Type(13, 550, 19),
             "settings/devices/tile/$key/status",
         ).apply {
             fontFeatureSettings = "tnum"
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        style.add(container, status, 3)
+        statusRow.addView(dot, LinearLayout.LayoutParams(style.dp(6), style.dp(6)).apply { marginEnd = style.dp(6) })
+        statusRow.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        container.addView(statusRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
 
         return TileViews(container, dot, title, status)
     }

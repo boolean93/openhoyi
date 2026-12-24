@@ -49,9 +49,11 @@
     <string name="device_hub_coffee_auto_title">Auto-Reconnect</string>
     <string name="device_hub_coffee_auto_desc">Reconnect in foreground; manual disconnect pauses for 5 min</string>
     <string name="device_hub_coffee_auto_off_meta">Auto-reconnect off</string>
-    <string name="device_hub_coffee_more_maintenance">More Info &amp; Maintenance</string>
+    <string name="device_hub_coffee_info_maintenance_title">Device Info &amp; Maintenance</string>
     <string name="device_hub_coffee_raw_diagnostics">Raw Status Diagnostics</string>
-    <string name="device_hub_coffee_raw_diagnostics_hide">Hide Raw Status</string>
+    <string name="device_hub_coffee_raw_diagnostics_desc">Inspect live low-level machine readback</string>
+    <string name="device_hub_action_view">View</string>
+    <string name="device_hub_action_reset">Reset</string>
     <string name="device_hub_coffee_firmware_label">Firmware Version</string>
     <string name="device_hub_coffee_firmware_desc">Read-only; wireless updates are not supported</string>
     <string name="device_hub_coffee_alarm_label">Machine Alarms</string>

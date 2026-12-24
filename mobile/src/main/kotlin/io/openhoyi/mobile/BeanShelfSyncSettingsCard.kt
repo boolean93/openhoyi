@@ -12,6 +12,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -60,8 +61,19 @@ internal class BeanShelfSyncSettingsCard(
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
     private val tickHandler = Handler(Looper.getMainLooper())
 
+    private val heroIconTile: FrameLayout
     private val masterSwitch: HoyiSwitch
     private val statusIndicator = DeviceHubChrome.statusIndicator(activity, style, "settings/sync/status-text")
+    private val endpointLine: SettingsWrappingActions
+    private val endpointText = style.text("", TaskProductVisualStyle.Type(13, 400, 19), "settings/sync/endpoint-value", secondary = true).apply {
+        fontFeatureSettings = "tnum"
+    }
+    private val heroSubView = style.text(
+        activity.getString(R.string.device_hub_beanshelf_hero_sub),
+        TaskProductVisualStyle.Type(13, 400, 19),
+        "settings/sync/subtitle",
+        secondary = true,
+    )
     private val copyBtn = DeviceHubChrome.ghostButton(activity, style, "settings/sync/copy-endpoint").apply {
         text = activity.getString(R.string.device_hub_lan_copy)
         setPadding(style.dp(8), style.dp(4), style.dp(8), style.dp(4))
@@ -135,7 +147,8 @@ internal class BeanShelfSyncSettingsCard(
     }
 
     init {
-        // Frameless Hero directly on workspace
+        // Frameless Hero directly on workspace: 44dp icon tile + [Title + ● Status] + second-line endpoint/copy or subtitle + right switch
+        heroIconTile = DeviceHubChrome.heroIconTile(activity, style, R.drawable.ic_device_bean_sync, photo = false)
         masterSwitch = HoyiSwitch(activity).apply {
             tag = "product/settings/sync/enabled"
             visual.switch(this, 48)
@@ -145,38 +158,38 @@ internal class BeanShelfSyncSettingsCard(
             contentDescription = activity.getString(R.string.beanshelf_sync_toggle_title)
             setOnCheckedChangeListener { _, checked -> onMasterToggleChanged(checked) }
         }
-        val titleRow = style.row("settings/sync/toggle-row").apply {
-            gravity = Gravity.CENTER_VERTICAL
+        val titleLine = SettingsWrappingActions(activity, style.dp(10)).apply {
+            tag = "settings/sync/status-row"
+            centerRows = true
             addView(
                 style.text(
                     activity.getString(R.string.device_hub_beanshelf_title),
                     TaskProductVisualStyle.Type(22, 700, 28),
                     "settings/sync/title",
                 ),
-                LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) },
             )
-            addView(masterSwitch, LinearLayout.LayoutParams(-2, -2))
+            addView(statusIndicator.row)
         }
         copyBtn.setOnClickListener { copyCurrentEndpoint() }
-        val statusStrip = SettingsWrappingActions(activity, style.dp(8)).apply {
-            tag = "settings/sync/status-row"
+        endpointLine = SettingsWrappingActions(activity, style.dp(6)).apply {
             centerRows = true
-            addView(statusIndicator.row)
+            visibility = View.GONE
+            addView(endpointText)
             addView(copyBtn)
         }
-        val heroSub = style.text(
-            activity.getString(R.string.device_hub_beanshelf_hero_sub),
-            TaskProductVisualStyle.Type(13, 400, 19),
-            "settings/sync/subtitle",
-            secondary = true,
-        )
-        val hero = style.column("settings/sync/hero").apply {
-            setPadding(style.dp(2), style.dp(2), style.dp(2), style.dp(10))
-            addView(titleRow, LinearLayout.LayoutParams(-1, -2))
-            addView(statusStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
-            style.add(this, heroSub, 4)
+        val textCol = style.column().apply {
+            addView(titleLine, LinearLayout.LayoutParams(-1, -2))
+            addView(endpointLine, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
+            style.add(this, heroSubView, 4)
         }
-        parent.addView(hero, LinearLayout.LayoutParams(-1, -2))
+        val heroRow = style.row("settings/sync/toggle-row").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(style.dp(2), style.dp(2), style.dp(2), style.dp(12))
+            addView(heroIconTile, LinearLayout.LayoutParams(style.dp(44), style.dp(44)).apply { marginEnd = style.dp(12) })
+            addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
+            addView(masterSwitch, LinearLayout.LayoutParams(-2, -2))
+        }
+        parent.addView(heroRow, LinearLayout.LayoutParams(-1, -2))
         parent.addView(copyFeedback, LinearLayout.LayoutParams(-1, -2))
         style.add(parent, errorLine, 4)
         parent.addView(pendingContainer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(10) })
@@ -239,6 +252,7 @@ internal class BeanShelfSyncSettingsCard(
     }
 
     override fun setPhotoMode(photo: Boolean) {
+        DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
     }
 
@@ -420,20 +434,18 @@ internal class BeanShelfSyncSettingsCard(
         val lan = state.lanIp?.takeIf(String::isNotBlank)
         currentEndpoint = if (running) "${lan ?: "127.0.0.1"}:${state.boundPort}" else ""
 
-        val statusLabel = if (running) {
-            "${activity.getString(R.string.device_hub_status_running)} · $currentEndpoint"
-        } else {
-            activity.getString(R.string.device_hub_status_off)
-        }
         DeviceHubChrome.styleStatus(
             statusIndicator,
             activity,
             style,
             warning,
-            statusLabel,
+            activity.getString(if (running) R.string.device_hub_status_running else R.string.device_hub_status_off),
             if (running) DeviceHubChrome.StatusTone.LIVE else DeviceHubChrome.StatusTone.NEUTRAL,
             alwaysMutedText = !running,
         )
+        endpointLine.visibility = if (running) View.VISIBLE else View.GONE
+        heroSubView.visibility = if (running) View.GONE else View.VISIBLE
+        if (running) DeviceHubChrome.updateText(endpointText, currentEndpoint)
         copyBtn.visibility = if (running) View.VISIBLE else View.GONE
         if (!running) copyFeedback.visibility = View.GONE
 

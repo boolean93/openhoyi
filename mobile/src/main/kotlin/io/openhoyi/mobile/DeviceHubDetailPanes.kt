@@ -17,8 +17,10 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.openhoyi.printer.DetectedMedia
@@ -170,9 +172,33 @@ internal object DeviceHubChrome {
         }
     }
 
+    fun heroIconTile(context: Context, style: TaskProductVisualStyle, iconRes: Int, photo: Boolean = false): FrameLayout =
+        FrameLayout(context).apply {
+            keepOwnBackdropTreatment()
+            applyHeroIconSurface(this, style, photo)
+            addView(
+                ImageView(context).apply {
+                    setImageResource(iconRes)
+                    imageTintList = ColorStateList.valueOf(style.ink)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+                FrameLayout.LayoutParams(style.dp(26), style.dp(26), Gravity.CENTER),
+            )
+        }
+
+    fun applyHeroIconSurface(tile: View, style: TaskProductVisualStyle, photo: Boolean) {
+        tile.background = style.shape(
+            if (photo) wallpaperTint(style.surface, 208) else style.surface,
+            outline = true,
+            radius = 12,
+        )
+    }
+
     /** Frameless Hero header sitting directly on the workspace background (zero card wrapper). */
     fun heroHeader(
         visual: SettingsVisualStyle,
+        iconTile: View,
         titleView: TextView,
         statusRow: View,
         subtitleView: TextView,
@@ -185,9 +211,14 @@ internal object DeviceHubChrome {
             addView(titleView)
             addView(statusRow)
         }
-        val left = style.column().apply {
+        val textCol = style.column().apply {
             addView(titleLine, LinearLayout.LayoutParams(-1, -2))
             style.add(this, subtitleView, 4)
+        }
+        val left = style.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(iconTile, LinearLayout.LayoutParams(style.dp(44), style.dp(44)).apply { marginEnd = style.dp(12) })
+            addView(textCol, LinearLayout.LayoutParams(0, -2, 1f))
         }
         return visual.pair(left, actionsView, tag, gapDp = 12).apply {
             setPadding(style.dp(2), style.dp(2), style.dp(2), style.dp(12))
@@ -284,6 +315,7 @@ internal object DeviceHubChrome {
         title: String,
         desc: String?,
         tag: String,
+        trailingText: String? = null,
         onClick: () -> Unit,
     ): LinearLayout {
         val row = style.row(tag).apply {
@@ -310,6 +342,14 @@ internal object DeviceHubChrome {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         row.addView(left, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+        if (!trailingText.isNullOrBlank()) {
+            row.addView(
+                style.text(trailingText, TaskProductVisualStyle.Type(13, 500, 18), secondary = true).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                },
+                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(4) },
+            )
+        }
         row.addView(chevron, LinearLayout.LayoutParams(style.dp(16), style.dp(16)))
         return row
     }
@@ -374,6 +414,7 @@ internal object DeviceHubChrome {
         button.stateListAnimator = null
         button.elevation = 0f
         button.isAllCaps = false
+        button.gravity = Gravity.CENTER
         button.minHeight = style.dp(48)
         button.minimumHeight = style.dp(48)
         button.minWidth = style.dp(48)
@@ -399,27 +440,23 @@ internal object DeviceHubChrome {
 
 /**
  * v3 Coffee Machine Detail Pane:
- * - Frameless Hero (`咖啡机` + quiet status dot + concise firmware/auto meta + restrained actions)
+ * - Frameless Hero (`44dp` icon tile + `咖啡机` + quiet status dot + concise firmware/auto meta + restrained actions)
  * - Fault alarm banner ONLY when an actual hardware alarm bit is active
- * - Single-layer card: Auto-reconnect switch + default-collapsed "更多信息与维护 ›"
- *   (firmware read-only, machine alarm, cup count + two-step verified reset, raw diagnostics, MAC)
- * - Machine parameters shortcut card intentionally removed (already first-level visible in Settings).
+ * - Card 1: Auto-reconnect switch
+ * - Card 2 (standalone flat card, NO folding): `设备信息与维护` heading + firmware, alarm, cup count + short `重置`,
+ *   and clickable `原始状态诊断` (`查看 ›` opening diagnostics dialog)
  */
 internal class CoffeeDetailPane(
     private val host: DeviceHubActivity,
     private val visual: SettingsVisualStyle,
     parent: LinearLayout,
-    initialShowReadback: Boolean,
 ) {
     private val style = visual.palette
     private val warning = ExtractionHistoryVisualStyle(host)
     private val app = host.application as MobileApplication
     private val presentation = MachineSettingsPresentation(host)
 
-    var showRawReadback: Boolean = initialShowReadback
-        private set
-    private var maintenanceExpanded: Boolean = initialShowReadback
-
+    private val heroIconTile: FrameLayout
     private val brewLockBanner: TextView
     private val faultBanner: TextView
     private val statusIndicator: DeviceHubChrome.StatusIndicator
@@ -432,8 +469,7 @@ internal class CoffeeDetailPane(
     private val autoReconnectSwitch: HoyiSwitch
     private var updatingAutoSwitch = false
 
-    private val maintenanceHeader: DeviceHubChrome.DisclosureHeader
-    private val maintenanceBody: LinearLayout
+    private val maintenanceCard: LinearLayout
     private val firmwareValue: TextView
     private val alarmIndicator: DeviceHubChrome.StatusIndicator
     private val cupCountDesc: TextView
@@ -441,14 +477,13 @@ internal class CoffeeDetailPane(
     private val cupResetBtn: Button
     private val recoveryCard: MachineRecoveryCard
     private val cupBlockedBanner: TextView
-    private val readbackToggleBtn: Button
-    private val rawReadbackText: TextView
     private val macDivider: View
     private val macRow: View
     private val macValue: TextView
     private var transientCupBlocked: String? = null
 
     init {
+        heroIconTile = DeviceHubChrome.heroIconTile(host, style, R.drawable.ic_device_espresso_machine, photo = false)
         val titleView = style.text(
             host.getString(R.string.home_coffee),
             TaskProductVisualStyle.Type(22, 700, 28),
@@ -471,7 +506,7 @@ internal class CoffeeDetailPane(
         headActions.addView(primaryConnBtn)
 
         parent.addView(
-            DeviceHubChrome.heroHeader(visual, titleView, statusIndicator.row, subtitleText, headActions, "device-hub/coffee/head"),
+            DeviceHubChrome.heroHeader(visual, heroIconTile, titleView, statusIndicator.row, subtitleText, headActions, "device-hub/coffee/head"),
             LinearLayout.LayoutParams(-1, -2),
         )
 
@@ -486,6 +521,7 @@ internal class CoffeeDetailPane(
         }
         style.add(parent, faultBanner, 8)
 
+        // Card 1: Auto-Reconnect only
         mainCard = DeviceHubChrome.cleanCard(style, "device-hub/coffee/status-card", photo = false)
         style.add(parent, mainCard, 4)
 
@@ -516,28 +552,30 @@ internal class CoffeeDetailPane(
             LinearLayout.LayoutParams(-1, -2),
         )
 
-        DeviceHubChrome.hairline(style, mainCard)
-
-        maintenanceHeader = DeviceHubChrome.disclosureRow(
-            host,
-            style,
-            host.getString(R.string.device_hub_coffee_more_maintenance),
-            "device-hub/coffee/maintenance-toggle",
-        ) {
-            maintenanceExpanded = !maintenanceExpanded
-            applyMaintenanceVisibility()
+        // Card 2: Standalone Flat Maintenance Card (No Folding!)
+        val maintenanceHeading = style.text(
+            host.getString(R.string.device_hub_coffee_info_maintenance_title),
+            TaskProductVisualStyle.Type(12, 500, 16),
+            "device-hub/coffee/maintenance-heading",
+            secondary = true,
+        ).apply {
+            setPadding(style.dp(4), 0, style.dp(4), 0)
         }
-        mainCard.addView(maintenanceHeader.row, LinearLayout.LayoutParams(-1, -2))
+        parent.addView(
+            maintenanceHeading,
+            LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = style.dp(16)
+                bottomMargin = style.dp(8)
+            },
+        )
 
-        maintenanceBody = style.column("device-hub/coffee/maintenance-body")
-        mainCard.addView(maintenanceBody, LinearLayout.LayoutParams(-1, -2))
-
-        DeviceHubChrome.hairline(style, maintenanceBody)
+        maintenanceCard = DeviceHubChrome.cleanCard(style, "device-hub/coffee/maintenance-card", photo = false)
+        parent.addView(maintenanceCard, LinearLayout.LayoutParams(-1, -2))
 
         firmwareValue = style.text("—", TaskProductVisualStyle.Type(14, 500, 20), "device-hub/coffee/firmware-value", secondary = true).apply {
             fontFeatureSettings = "tnum"
         }
-        maintenanceBody.addView(
+        maintenanceCard.addView(
             DeviceHubChrome.kvRow(
                 visual,
                 host.getString(R.string.device_hub_coffee_firmware_label),
@@ -547,10 +585,10 @@ internal class CoffeeDetailPane(
             ),
             LinearLayout.LayoutParams(-1, -2),
         )
-        DeviceHubChrome.hairline(style, maintenanceBody)
+        DeviceHubChrome.hairline(style, maintenanceCard)
 
         alarmIndicator = DeviceHubChrome.statusIndicator(host, style, "device-hub/coffee/alarm-value")
-        maintenanceBody.addView(
+        maintenanceCard.addView(
             DeviceHubChrome.kvRow(
                 visual,
                 host.getString(R.string.device_hub_coffee_alarm_label),
@@ -560,7 +598,7 @@ internal class CoffeeDetailPane(
             ),
             LinearLayout.LayoutParams(-1, -2),
         )
-        DeviceHubChrome.hairline(style, maintenanceBody)
+        DeviceHubChrome.hairline(style, maintenanceCard)
 
         val cupsLeft = style.column()
         style.add(cupsLeft, style.text(host.getString(R.string.device_hub_coffee_cups_label), TaskProductVisualStyle.Type(15, 500, 21)))
@@ -576,10 +614,10 @@ internal class CoffeeDetailPane(
         }
         style.add(cupsLeft, cupResetStatus, 2)
         cupResetBtn = DeviceHubChrome.ghostButton(host, style, "device-hub/coffee/cup-reset", danger = true).apply {
-            text = host.getString(R.string.machine_settings_cups_reset)
+            text = host.getString(R.string.device_hub_action_reset)
             setOnClickListener { confirmCupReset() }
         }
-        maintenanceBody.addView(
+        maintenanceCard.addView(
             visual.pair(cupsLeft, cupResetBtn, "device-hub/coffee/cups-row", gapDp = 12).apply {
                 minimumHeight = style.dp(54)
                 setPadding(0, style.dp(10), 0, style.dp(10))
@@ -595,42 +633,28 @@ internal class CoffeeDetailPane(
             onAcknowledge = { showRecoveryConfirmDialog() },
             onOpenMaintenance = { host.openSettingsMachineSection() },
         )
-        style.add(maintenanceBody, recoveryCard, 4)
+        style.add(maintenanceCard, recoveryCard, 4)
 
         cupBlockedBanner = DeviceHubChrome.warningBanner(style, warning, "device-hub/coffee/cup-blocked").apply {
             visibility = View.GONE
         }
-        style.add(maintenanceBody, cupBlockedBanner, 4)
+        style.add(maintenanceCard, cupBlockedBanner, 4)
 
-        DeviceHubChrome.hairline(style, maintenanceBody)
+        DeviceHubChrome.hairline(style, maintenanceCard)
 
-        readbackToggleBtn = DeviceHubChrome.ghostButton(host, style, "device-hub/coffee/readback-toggle").apply {
-            setOnClickListener {
-                showRawReadback = !showRawReadback
-                if (showRawReadback && !BuildConfig.MOCK_MODE) {
-                    host.currentService?.requestMachineSettingsReadback(includeMissingSchedule = true, force = true)
-                }
-                render(host.currentService)
-            }
-        }
-        maintenanceBody.addView(
-            DeviceHubChrome.kvRow(
-                visual,
+        maintenanceCard.addView(
+            DeviceHubChrome.clickableNavRow(
+                host,
+                style,
                 host.getString(R.string.device_hub_coffee_raw_diagnostics),
-                null,
-                readbackToggleBtn,
-                "device-hub/coffee/readback-row",
-            ),
+                host.getString(R.string.device_hub_coffee_raw_diagnostics_desc),
+                "device-hub/coffee/readback-toggle",
+                trailingText = host.getString(R.string.device_hub_action_view),
+            ) { showRawDiagnosticsDialog() },
             LinearLayout.LayoutParams(-1, -2),
         )
-        rawReadbackText = style.text("", TaskProductVisualStyle.Type(12, 400, 18), "device-hub/coffee/raw-readback", secondary = true).apply {
-            fontFeatureSettings = "tnum"
-            setPadding(0, style.dp(2), 0, style.dp(10))
-            visibility = View.GONE
-        }
-        maintenanceBody.addView(rawReadbackText, LinearLayout.LayoutParams(-1, -2))
 
-        macDivider = DeviceHubChrome.hairline(style, maintenanceBody)
+        macDivider = DeviceHubChrome.hairline(style, maintenanceCard)
         macValue = style.text("", TaskProductVisualStyle.Type(13, 400, 18), "device-hub/coffee/mac-value", secondary = true).apply {
             fontFeatureSettings = "tnum"
         }
@@ -641,18 +665,32 @@ internal class CoffeeDetailPane(
             macValue,
             "device-hub/coffee/mac-row",
         )
-        maintenanceBody.addView(macRow, LinearLayout.LayoutParams(-1, -2))
-
-        applyMaintenanceVisibility()
-    }
-
-    private fun applyMaintenanceVisibility() {
-        maintenanceBody.visibility = if (maintenanceExpanded) View.VISIBLE else View.GONE
-        maintenanceHeader.chevron.rotation = if (maintenanceExpanded) 90f else 0f
+        maintenanceCard.addView(macRow, LinearLayout.LayoutParams(-1, -2))
     }
 
     fun setPhotoMode(photo: Boolean) {
+        DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
+        DeviceHubChrome.applyCardSurface(maintenanceCard, style, photo)
+    }
+
+    private fun showRawDiagnosticsDialog() {
+        val svc = host.currentService
+        if (!BuildConfig.MOCK_MODE) {
+            svc?.requestMachineSettingsReadback(includeMissingSchedule = true, force = true)
+        }
+        val text = presentation.settings(svc?.snapshot?.settings)
+        val content = style.text(text, TaskProductVisualStyle.Type(13, 400, 20), "device-hub/coffee/raw-readback").apply {
+            fontFeatureSettings = "tnum"
+            setTextIsSelectable(true)
+            setPadding(style.dp(20), style.dp(12), style.dp(20), style.dp(12))
+        }
+        val dialog = AlertDialog.Builder(host)
+            .setTitle(R.string.device_hub_coffee_raw_diagnostics)
+            .setView(ScrollView(host).apply { addView(content) })
+            .setNegativeButton(R.string.machine_settings_done, null)
+            .create()
+        host.trackDialog(AppDialog.show(dialog, styleCustomBody = false, maxWidthDp = 560))
     }
 
     fun render(service: MobileService?) {
@@ -790,17 +828,6 @@ internal class CoffeeDetailPane(
         val blockedMsg = transientCupBlocked?.takeIf { recoveryGuide == null }.orEmpty()
         cupBlockedBanner.visibility = if (blockedMsg.isEmpty()) View.GONE else View.VISIBLE
         if (blockedMsg.isNotEmpty()) DeviceHubChrome.updateText(cupBlockedBanner, blockedMsg)
-
-        DeviceHubChrome.updateText(
-            readbackToggleBtn,
-            host.getString(if (showRawReadback) R.string.device_hub_coffee_raw_diagnostics_hide else R.string.device_hub_coffee_raw_diagnostics),
-        )
-        if (showRawReadback) {
-            DeviceHubChrome.updateText(rawReadbackText, presentation.settings(reported))
-            rawReadbackText.visibility = View.VISIBLE
-        } else {
-            rawReadbackText.visibility = View.GONE
-        }
 
         val rememberedMac = if (BuildConfig.MOCK_MODE) null else {
             host.getSharedPreferences(DeviceAutoConnectPreferences.PREFS_NAME, Context.MODE_PRIVATE)
@@ -940,6 +967,7 @@ internal class ScaleDetailPane(
     private val warning = ExtractionHistoryVisualStyle(host)
     private val app = host.application as MobileApplication
 
+    private val heroIconTile: FrameLayout
     private val brewLockBanner: TextView
     private val nonGramWarn: TextView
     private val statusIndicator: DeviceHubChrome.StatusIndicator
@@ -959,6 +987,7 @@ internal class ScaleDetailPane(
     private var updatingPrecision = false
 
     init {
+        heroIconTile = DeviceHubChrome.heroIconTile(host, style, R.drawable.ic_device_coffee_scale, photo = false)
         val titleView = style.text(
             host.getString(R.string.scale_title),
             TaskProductVisualStyle.Type(22, 700, 28),
@@ -981,7 +1010,7 @@ internal class ScaleDetailPane(
         headActions.addView(primaryConnBtn)
 
         parent.addView(
-            DeviceHubChrome.heroHeader(visual, titleView, statusIndicator.row, subtitleText, headActions, "device-hub/scale/head"),
+            DeviceHubChrome.heroHeader(visual, heroIconTile, titleView, statusIndicator.row, subtitleText, headActions, "device-hub/scale/head"),
             LinearLayout.LayoutParams(-1, -2),
         )
 
@@ -1088,6 +1117,7 @@ internal class ScaleDetailPane(
     }
 
     fun setPhotoMode(photo: Boolean) {
+        DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
     }
 
@@ -1238,6 +1268,7 @@ internal class LabelPrinterDetailPane(
     private val app = host.application as MobileApplication
     private val manager = app.labelPrinters
 
+    private val heroIconTile: FrameLayout
     private val titleText: TextView
     private val statusIndicator: DeviceHubChrome.StatusIndicator
     private val heroSub: TextView
@@ -1259,6 +1290,7 @@ internal class LabelPrinterDetailPane(
     private var unobserve: (() -> Unit)? = null
 
     init {
+        heroIconTile = DeviceHubChrome.heroIconTile(host, style, R.drawable.ic_device_label_printer, photo = false)
         titleText = style.text(
             host.getString(R.string.label_printer_settings_section),
             TaskProductVisualStyle.Type(22, 700, 28),
@@ -1294,7 +1326,7 @@ internal class LabelPrinterDetailPane(
         headActions.addView(unbindBtn)
 
         parent.addView(
-            DeviceHubChrome.heroHeader(visual, titleText, statusIndicator.row, heroSub, headActions, "device-hub/label/head"),
+            DeviceHubChrome.heroHeader(visual, heroIconTile, titleText, statusIndicator.row, heroSub, headActions, "device-hub/label/head"),
             LinearLayout.LayoutParams(-1, -2),
         )
 
@@ -1378,6 +1410,7 @@ internal class LabelPrinterDetailPane(
     }
 
     fun setPhotoMode(photo: Boolean) {
+        DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
     }
 
@@ -1563,6 +1596,7 @@ internal class ReceiptPrinterDetailPane(
     private var options: ShotPrintOptions = preferences.current()
     private var printingTest = false
 
+    private val heroIconTile: FrameLayout
     private val titleText: TextView
     private val statusIndicator: DeviceHubChrome.StatusIndicator
     private val selectBtn: Button
@@ -1584,6 +1618,7 @@ internal class ReceiptPrinterDetailPane(
     private var updatingControls = false
 
     init {
+        heroIconTile = DeviceHubChrome.heroIconTile(host, style, R.drawable.ic_device_receipt_printer, photo = false)
         titleText = style.text(
             host.getString(R.string.device_hub_receipt_title),
             TaskProductVisualStyle.Type(22, 700, 28),
@@ -1620,7 +1655,7 @@ internal class ReceiptPrinterDetailPane(
         actions.addView(testPrintBtn)
 
         parent.addView(
-            DeviceHubChrome.heroHeader(visual, titleText, statusIndicator.row, heroSub, actions, "device-hub/receipt/head"),
+            DeviceHubChrome.heroHeader(visual, heroIconTile, titleText, statusIndicator.row, heroSub, actions, "device-hub/receipt/head"),
             LinearLayout.LayoutParams(-1, -2),
         )
 
@@ -1769,6 +1804,7 @@ internal class ReceiptPrinterDetailPane(
         }
 
     fun setPhotoMode(photo: Boolean) {
+        DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
     }
 

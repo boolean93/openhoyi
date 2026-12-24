@@ -14,6 +14,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -64,8 +65,19 @@ internal class OpenMcpSettingsCard(
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
     private val tickHandler = Handler(Looper.getMainLooper())
 
+    private val heroIconTile: FrameLayout
     private val masterSwitch: HoyiSwitch
     private val statusIndicator = DeviceHubChrome.statusIndicator(activity, style, "settings/mcp/status-text")
+    private val endpointLine: SettingsWrappingActions
+    private val endpointText = style.text("", TaskProductVisualStyle.Type(13, 400, 19), "settings/mcp/endpoint-value", secondary = true).apply {
+        fontFeatureSettings = "tnum"
+    }
+    private val heroSubView = style.text(
+        activity.getString(R.string.device_hub_mcp_hero_sub),
+        TaskProductVisualStyle.Type(13, 400, 19),
+        "settings/mcp/subtitle",
+        secondary = true,
+    )
     private val copyEndpointBtn = DeviceHubChrome.ghostButton(activity, style, "settings/mcp/copy-endpoint").apply {
         text = activity.getString(R.string.device_hub_lan_copy)
         setPadding(style.dp(8), style.dp(4), style.dp(8), style.dp(4))
@@ -146,6 +158,7 @@ internal class OpenMcpSettingsCard(
     }
 
     init {
+        heroIconTile = DeviceHubChrome.heroIconTile(activity, style, R.drawable.ic_device_open_mcp, photo = false)
         masterSwitch = HoyiSwitch(activity).apply {
             tag = "product/settings/mcp/enabled"
             visual.switch(this, 48)
@@ -157,38 +170,38 @@ internal class OpenMcpSettingsCard(
                 if (!updatingToggle) owner.setEnabled(checked)
             }
         }
-        val titleRow = style.row("settings/mcp/toggle-row").apply {
-            gravity = Gravity.CENTER_VERTICAL
+        val titleLine = SettingsWrappingActions(activity, style.dp(10)).apply {
+            tag = "settings/mcp/status-row"
+            centerRows = true
             addView(
                 style.text(
                     activity.getString(R.string.device_hub_mcp_title),
                     TaskProductVisualStyle.Type(22, 700, 28),
                     "settings/mcp/title",
                 ),
-                LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) },
             )
-            addView(masterSwitch, LinearLayout.LayoutParams(-2, -2))
+            addView(statusIndicator.row)
         }
         copyEndpointBtn.setOnClickListener { copyText("OpenHOYI MCP Endpoint", currentEndpoint) }
-        val statusStrip = SettingsWrappingActions(activity, style.dp(8)).apply {
-            tag = "settings/mcp/status-row"
+        endpointLine = SettingsWrappingActions(activity, style.dp(6)).apply {
             centerRows = true
-            addView(statusIndicator.row)
+            visibility = View.GONE
+            addView(endpointText)
             addView(copyEndpointBtn)
         }
-        val heroSub = style.text(
-            activity.getString(R.string.device_hub_mcp_hero_sub),
-            TaskProductVisualStyle.Type(13, 400, 19),
-            "settings/mcp/subtitle",
-            secondary = true,
-        )
-        val hero = style.column("settings/mcp/hero").apply {
-            setPadding(style.dp(2), style.dp(2), style.dp(2), style.dp(10))
-            addView(titleRow, LinearLayout.LayoutParams(-1, -2))
-            addView(statusStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
-            style.add(this, heroSub, 4)
+        val textCol = style.column().apply {
+            addView(titleLine, LinearLayout.LayoutParams(-1, -2))
+            addView(endpointLine, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
+            style.add(this, heroSubView, 4)
         }
-        parent.addView(hero, LinearLayout.LayoutParams(-1, -2))
+        val heroRow = style.row("settings/mcp/toggle-row").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(style.dp(2), style.dp(2), style.dp(2), style.dp(12))
+            addView(heroIconTile, LinearLayout.LayoutParams(style.dp(44), style.dp(44)).apply { marginEnd = style.dp(12) })
+            addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
+            addView(masterSwitch, LinearLayout.LayoutParams(-2, -2))
+        }
+        parent.addView(heroRow, LinearLayout.LayoutParams(-1, -2))
         parent.addView(copyFeedback, LinearLayout.LayoutParams(-1, -2))
         style.add(parent, errorLine, 4)
         parent.addView(pendingContainer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(10) })
@@ -261,6 +274,7 @@ internal class OpenMcpSettingsCard(
     }
 
     override fun setPhotoMode(photo: Boolean) {
+        DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
     }
 
@@ -630,7 +644,7 @@ internal class OpenMcpSettingsCard(
         val running = state.running && currentEndpoint.isNotBlank()
         val shortEndpoint = currentEndpoint.removePrefix("http://")
         val statusLabel = when {
-            running -> "${activity.getString(R.string.device_hub_status_running)} · $shortEndpoint"
+            running -> activity.getString(R.string.device_hub_status_running)
             state.enabled && state.lastError != null -> activity.getString(R.string.open_mcp_status_error)
             else -> activity.getString(R.string.device_hub_status_off)
         }
@@ -648,6 +662,9 @@ internal class OpenMcpSettingsCard(
             statusTone,
             alwaysMutedText = statusTone == DeviceHubChrome.StatusTone.NEUTRAL,
         )
+        endpointLine.visibility = if (running) View.VISIBLE else View.GONE
+        heroSubView.visibility = if (running) View.GONE else View.VISIBLE
+        if (running) DeviceHubChrome.updateText(endpointText, shortEndpoint)
         copyEndpointBtn.visibility = if (running) View.VISIBLE else View.GONE
         if (!running) copyFeedback.visibility = View.GONE
 

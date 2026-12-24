@@ -59,7 +59,6 @@ class DeviceHubActivity : ThemedActivity() {
         const val EXTRA_OPEN_DETAIL = "device_hub_open_detail"
         private const val STATE_SECTION = "state_section"
         private const val STATE_PHONE_DETAIL = "state_phone_detail"
-        private const val STATE_RAW_READBACK = "state_raw_readback"
 
         internal fun intent(
             context: Context,
@@ -104,6 +103,8 @@ class DeviceHubActivity : ThemedActivity() {
     private data class MasterRowViews(
         val section: DeviceHubSection,
         val container: LinearLayout,
+        val iconFrame: FrameLayout,
+        val iconView: ImageView,
         val status: DeviceHubChrome.StatusIndicator,
         val meta: TextView,
     )
@@ -224,7 +225,6 @@ class DeviceHubActivity : ThemedActivity() {
             ?: DeviceHubRouting.initialHubSectionForKey(intent.getStringExtra(EXTRA_SECTION))
         phoneShowingDetail = savedInstanceState?.getBoolean(STATE_PHONE_DETAIL)
             ?: intent.getBooleanExtra(EXTRA_OPEN_DETAIL, false)
-        val initialRawReadback = savedInstanceState?.getBoolean(STATE_RAW_READBACK) ?: false
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -263,7 +263,7 @@ class DeviceHubActivity : ThemedActivity() {
         )
 
         val masterContent = buildMasterPane()
-        val detailHost = buildDetailHost(initialRawReadback)
+        val detailHost = buildDetailHost()
         workspace = DeviceHubResponsiveLayout(
             context = this,
             style = style,
@@ -351,7 +351,6 @@ class DeviceHubActivity : ThemedActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_SECTION, selectedSection.key)
         outState.putBoolean(STATE_PHONE_DETAIL, phoneShowingDetail)
-        if (::coffeePane.isInitialized) outState.putBoolean(STATE_RAW_READBACK, coffeePane.showRawReadback)
         super.onSaveInstanceState(outState)
     }
 
@@ -442,7 +441,7 @@ class DeviceHubActivity : ThemedActivity() {
             column.addView(heading, LinearLayout.LayoutParams(-1, -2))
         }
 
-        fun addMasterRow(section: DeviceHubSection, iconKind: String, titleRes: Int) {
+        fun addMasterRow(section: DeviceHubSection, iconRes: Int, titleRes: Int) {
             val container = style.row("device-hub/master/${section.key}").apply {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = style.dp(56)
@@ -451,9 +450,16 @@ class DeviceHubActivity : ThemedActivity() {
                 isFocusable = true
                 setOnClickListener { selectSection(section, openDetail = true) }
             }
+            val iconView = ImageView(this).apply {
+                setImageResource(iconRes)
+                imageTintList = ColorStateList.valueOf(style.ink)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                alpha = 0.78f
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
             val iconFrame = FrameLayout(this).apply {
                 addView(
-                    HomeVisualIcon(this@DeviceHubActivity, iconKind, style.ink, strokeDp = 1.6f),
+                    iconView,
                     FrameLayout.LayoutParams(style.dp(20), style.dp(20), Gravity.CENTER),
                 )
             }
@@ -472,29 +478,29 @@ class DeviceHubActivity : ThemedActivity() {
 
             val status = DeviceHubChrome.statusIndicator(this, style, "device-hub/master/${section.key}/badge", textSizeSp = 12)
 
-            container.addView(iconFrame, LinearLayout.LayoutParams(style.dp(30), style.dp(30)).apply { marginEnd = style.dp(8) })
+            container.addView(iconFrame, LinearLayout.LayoutParams(style.dp(32), style.dp(32)).apply { marginEnd = style.dp(10) })
             container.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
             container.addView(status.row, LinearLayout.LayoutParams(-2, -2))
             column.addView(container, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(2) })
-            masterRows[section] = MasterRowViews(section, container, status, meta)
+            masterRows[section] = MasterRowViews(section, container, iconFrame, iconView, status, meta)
         }
 
         // Group 1: 设备
         groupHeading(R.string.device_hub_group_devices, topDp = 0)
-        addMasterRow(DeviceHubSection.COFFEE, "coffeeMachine", R.string.home_coffee)
-        addMasterRow(DeviceHubSection.SCALE, "scale", R.string.scale_title)
-        addMasterRow(DeviceHubSection.LABEL_PRINTER, "print", R.string.label_printer_settings_section)
-        addMasterRow(DeviceHubSection.RECEIPT_PRINTER, "history", R.string.device_hub_receipt_title)
+        addMasterRow(DeviceHubSection.COFFEE, R.drawable.ic_device_espresso_machine, R.string.home_coffee)
+        addMasterRow(DeviceHubSection.SCALE, R.drawable.ic_device_coffee_scale, R.string.scale_title)
+        addMasterRow(DeviceHubSection.LABEL_PRINTER, R.drawable.ic_device_label_printer, R.string.label_printer_settings_section)
+        addMasterRow(DeviceHubSection.RECEIPT_PRINTER, R.drawable.ic_device_receipt_printer, R.string.device_hub_receipt_title)
 
         // Group 2: 局域网联动
         groupHeading(R.string.device_hub_group_lan, topDp = 12)
-        addMasterRow(DeviceHubSection.BEANSHELF, "retry", R.string.device_hub_beanshelf_title)
-        addMasterRow(DeviceHubSection.OPEN_MCP, "link", R.string.device_hub_mcp_title)
+        addMasterRow(DeviceHubSection.BEANSHELF, R.drawable.ic_device_bean_sync, R.string.device_hub_beanshelf_title)
+        addMasterRow(DeviceHubSection.OPEN_MCP, R.drawable.ic_device_open_mcp, R.string.device_hub_mcp_title)
 
         return column
     }
 
-    private fun buildDetailHost(initialRawReadback: Boolean): FrameLayout {
+    private fun buildDetailHost(): FrameLayout {
         val host = FrameLayout(this).apply {
             tag = "device-hub/detail-host"
             setPadding(style.dp(20), style.dp(16), style.dp(20), style.dp(24))
@@ -506,7 +512,7 @@ class DeviceHubActivity : ThemedActivity() {
                 host.addView(this, FrameLayout.LayoutParams(-1, -2))
             }
 
-        coffeePane = CoffeeDetailPane(this, visual, detailPane(DeviceHubSection.COFFEE), initialRawReadback)
+        coffeePane = CoffeeDetailPane(this, visual, detailPane(DeviceHubSection.COFFEE))
         scalePane = ScaleDetailPane(this, visual, detailPane(DeviceHubSection.SCALE))
         labelPane = LabelPrinterDetailPane(this, visual, detailPane(DeviceHubSection.LABEL_PRINTER))
         receiptPane = ReceiptPrinterDetailPane(this, visual, detailPane(DeviceHubSection.RECEIPT_PRINTER))
@@ -553,6 +559,16 @@ class DeviceHubActivity : ThemedActivity() {
                 contentBg,
                 style.shape(Color.WHITE, radius = 12),
             )
+            row.iconFrame.background = if (selected) {
+                style.shape(
+                    if (photoMode) wallpaperTint(style.selected, 150) else style.selected,
+                    outline = false,
+                    radius = 9,
+                )
+            } else {
+                null
+            }
+            row.iconView.alpha = if (selected) 1.0f else 0.78f
         }
         detailContainers.forEach { (section, container) ->
             container.visibility = if (section == selectedSection) View.VISIBLE else View.GONE

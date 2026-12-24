@@ -49,9 +49,11 @@
     <string name="device_hub_coffee_auto_title">自动重连</string>
     <string name="device_hub_coffee_auto_desc">回到前台自动恢复连接，手动断开后暂停 5 分钟</string>
     <string name="device_hub_coffee_auto_off_meta">自动重连已关闭</string>
-    <string name="device_hub_coffee_more_maintenance">更多信息与维护</string>
+    <string name="device_hub_coffee_info_maintenance_title">设备信息与维护</string>
     <string name="device_hub_coffee_raw_diagnostics">原始状态诊断</string>
-    <string name="device_hub_coffee_raw_diagnostics_hide">收起原始状态</string>
+    <string name="device_hub_coffee_raw_diagnostics_desc">查看机器底层实时读回数据</string>
+    <string name="device_hub_action_view">查看</string>
+    <string name="device_hub_action_reset">重置</string>
     <string name="device_hub_coffee_firmware_label">固件版本</string>
     <string name="device_hub_coffee_firmware_desc">只读展示，暂不支持无线升级</string>
     <string name="device_hub_coffee_alarm_label">机器告警</string>
