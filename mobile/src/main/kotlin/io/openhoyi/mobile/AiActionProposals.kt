@@ -62,6 +62,7 @@ internal class AiActionCard private constructor(
         val remark: String = "",
         val roastedOn: String? = null,
         val openedOn: String? = null,
+        val defaultCurveId: String = "",
     ) {
         companion object {
             fun from(
@@ -98,6 +99,7 @@ internal class AiActionCard private constructor(
                     remark = batchMeta.remark,
                     roastedOn = BeanMetadataStore.effectiveRoastedOn(batch, batchMeta)?.toString(),
                     openedOn = BeanMetadataStore.effectiveOpenedOn(batch, batchMeta)?.toString(),
+                    defaultCurveId = beanMeta.defaultCurveId,
                 )
             }
         }
@@ -134,10 +136,11 @@ internal class AiActionCard private constructor(
         val currency: String? = null,
         val storageStatus: String? = null,
         val remark: String? = null,
+        val defaultCurveId: String? = null,
         val editBaseline: BeanEditSnapshot? = null,
     ) {
         fun hasV3RoastFields(): Boolean = !roaster.isNullOrBlank() || !roastLevel.isNullOrBlank() ||
-            agtron != null || !brewStyle.isNullOrBlank() || defaultDoseMg != null
+            agtron != null || !brewStyle.isNullOrBlank() || defaultDoseMg != null || defaultCurveId != null
 
         fun hasV3OriginFields(): Boolean = !country.isNullOrBlank() || !region.isNullOrBlank() ||
             !farm.isNullOrBlank() || !altitude.isNullOrBlank() || !process.isNullOrBlank() ||
@@ -197,7 +200,7 @@ internal class AiActionCard private constructor(
         private val OPTIONAL_BEAN_V3_KEYS = setOf(
             "batchId", "roaster", "country", "region", "farm", "process", "variety", "altitude",
             "roastLevel", "agtron", "restDays", "peakDays", "brewStyle", "defaultDoseMg", "rating",
-            "brewNotes", "lotCode", "priceCents", "currency", "storageStatus", "remark",
+            "brewNotes", "lotCode", "priceCents", "currency", "storageStatus", "remark", "defaultCurveId",
         )
         private val ALLOWED_BEAN_PAYLOAD_KEYS = REQUIRED_BEAN_PAYLOAD_KEYS + OPTIONAL_BEAN_V3_KEYS
 
@@ -205,7 +208,7 @@ internal class AiActionCard private constructor(
             "beanName", "flavorNotes", "roaster", "country", "region", "farm", "process", "variety",
             "altitude", "roastLevel", "agtron", "restDays", "peakDays", "brewStyle", "defaultDoseMg",
             "rating", "brewNotes", "lotCode", "priceCents", "currency", "storageStatus", "remark",
-            "roastedOn", "openedOn",
+            "roastedOn", "openedOn", "defaultCurveId",
         )
 
         fun bean(proposal: BeanProposal): AiActionCard {
@@ -246,6 +249,7 @@ internal class AiActionCard private constructor(
             proposal.currency?.let { payloadObj.put("currency", it) }
             proposal.storageStatus?.let { payloadObj.put("storageStatus", it) }
             proposal.remark?.let { payloadObj.put("remark", it) }
+            proposal.defaultCurveId?.let { payloadObj.put("defaultCurveId", it) }
             val payload = payloadObj.toString()
             val baseline = when (kind) {
                 Kind.BEAN_CREATE -> null
@@ -394,6 +398,7 @@ internal class AiActionCard private constructor(
                 if (s.remark.isNotEmpty()) put("remark", s.remark)
                 s.roastedOn?.let { put("roastedOn", it) }
                 s.openedOn?.let { put("openedOn", it) }
+                if (s.defaultCurveId.isNotEmpty()) put("defaultCurveId", s.defaultCurveId)
             }
 
         private fun decodeBeanEditSnapshot(o: JSONObject): BeanEditSnapshot {
@@ -454,6 +459,9 @@ internal class AiActionCard private constructor(
             } ?: ""
             val roastedOn = strictOptString(o, "roastedOn")?.also { require(isValidIsoDate(it)) }
             val openedOn = strictOptString(o, "openedOn")?.also { require(isValidIsoDate(it)) }
+            val defaultCurveId = strictOptString(o, "defaultCurveId")?.also {
+                require(it.isEmpty() || isSafeSingleLine(it, BeanMetadataStore.MAX_CURVE_ID_CHARS))
+            } ?: ""
             return BeanEditSnapshot(
                 beanName = beanName,
                 flavorNotes = flavorNotes,
@@ -479,6 +487,7 @@ internal class AiActionCard private constructor(
                 remark = remark,
                 roastedOn = roastedOn,
                 openedOn = openedOn,
+                defaultCurveId = defaultCurveId,
             )
         }
 
@@ -526,6 +535,9 @@ internal class AiActionCard private constructor(
             val remark = strictOptString(p, "remark")?.also {
                 require(isSafeMultiLine(it, BeanMetadataStore.MAX_REMARK_CHARS))
             }
+            val defaultCurveId = strictOptString(p, "defaultCurveId")?.also {
+                require(it.isEmpty() || isSafeSingleLine(it, BeanMetadataStore.MAX_CURVE_ID_CHARS))
+            }
 
             require(isSafeSingleLine(beanName, if (kind == Kind.BEAN_EDIT) BeanMetadataStore.MAX_DISPLAY_NAME_CHARS else 200))
             flavor?.let { require(it == BeanMetadataStore.normalizeFlavor(it) && isSafeMultiLine(it, BeanMetadataStore.MAX_FLAVOR_CHARS)) }
@@ -542,7 +554,7 @@ internal class AiActionCard private constructor(
             val hasAnyV3 = listOf<Any?>(
                 batchId, roaster, country, region, farm, process, variety, altitude, roastLevel,
                 agtron, restDays, peakDays, brewStyle, defaultDoseMg, rating, brewNotes,
-                lotCode, priceCents, currency, storageStatus, remark,
+                lotCode, priceCents, currency, storageStatus, remark, defaultCurveId,
             ).any { it != null }
 
             var prevFlavor: String? = null
@@ -606,6 +618,7 @@ internal class AiActionCard private constructor(
                 currency = currency,
                 storageStatus = storageStatus,
                 remark = remark,
+                defaultCurveId = defaultCurveId,
                 editBaseline = editBaseline,
             )
         }
@@ -673,16 +686,22 @@ internal class AiActionProposalCoordinator(
     private val findUserSequence: (String) -> CurveSequenceDocument? = { null },
     private val findPresetSequence: (String) -> CurveSequenceDocument? = { null },
     private val findShot: (String) -> BrewJournal.Entry? = { null },
+    private val resolveBindableCurve: (String) -> String? = { null },
     private val selectedHistoryId: String? = null,
     private val otherPendingCount: () -> Int = { 0 },
 ) {
     private val pending = linkedMapOf<AiActionCard.Domain, AiActionCard>()
     private var activeEpoch: AiCurveWriteCoordinator.Epoch? = null
+    private var lastError: String? = null
+
+    @Synchronized
+    fun lastErrorMessage(): String? = lastError
 
     @Synchronized
     fun cancel() {
         pending.clear()
         activeEpoch = null
+        lastError = null
     }
 
     @Synchronized
@@ -697,7 +716,7 @@ internal class AiActionProposalCoordinator(
                 "roaster", "country", "region", "farm", "process", "variety", "altitude",
                 "roastLevel", "agtron", "restDays", "peakDays", "brewStyle", "defaultDoseGrams",
                 "rating", "brewNotes", "lotCode", "priceYuan", "priceCents", "currency",
-                "storageStatus", "remark",
+                "storageStatus", "remark", "defaultCurveId",
             )
             val allowed = when (op) {
                 "create_bean_batch" -> setOf("operation", "beanName", "initialGrams", "flavorNotes", "purchasedOn", "roastedOn", "openedOn") + v3OptionalKeys
@@ -706,7 +725,8 @@ internal class AiActionProposalCoordinator(
                 "edit_bean_batch" -> setOf("operation", "batchId", "beanName", "flavorNotes", "roastedOn", "openedOn") + v3OptionalKeys
                 else -> error("Unsupported operation")
             }
-            require(root.keys().asSequence().all { it in allowed }) { "Unexpected keys" }
+            val unexpected = root.keys().asSequence().filter { it !in allowed }.toList()
+            require(unexpected.isEmpty()) { "Unexpected keys: ${unexpected.joinToString(", ")}" }
             when (op) {
                 "create_bean_batch" -> {
                     val name = CurveDocumentJson.string(root, "beanName").trim()
@@ -717,6 +737,10 @@ internal class AiActionProposalCoordinator(
                     val roasted = optionalIsoDate(root, "roastedOn")
                     val opened = optionalIsoDate(root, "openedOn")
                     val v3 = parseOptionalBeanV3(root)
+                    val defaultCurveId = when (val curveEdit = parseDefaultCurveEdit(root)) {
+                        DefaultCurveEdit.Omitted, DefaultCurveEdit.Clear -> null
+                        is DefaultCurveEdit.Bind -> curveEdit.curveId
+                    }
                     AiActionCard.bean(
                         AiActionCard.BeanProposal(
                             operation = op,
@@ -748,6 +772,7 @@ internal class AiActionProposalCoordinator(
                             currency = v3.currency,
                             storageStatus = v3.storageStatus,
                             remark = v3.remark,
+                            defaultCurveId = defaultCurveId,
                         ),
                     )
                 }
@@ -761,6 +786,12 @@ internal class AiActionProposalCoordinator(
                     val opened = optionalIsoDate(root, "openedOn")
                     val previousFlavor = beanFlavor(bean.id)
                     val v3 = parseOptionalBeanV3(root)
+                    val existingCurveId = beanMetadata(bean.id).defaultCurveId
+                    val defaultCurveId = when (val curveEdit = parseDefaultCurveEdit(root)) {
+                        DefaultCurveEdit.Omitted -> null
+                        DefaultCurveEdit.Clear -> if (existingCurveId.isNotEmpty()) "" else null
+                        is DefaultCurveEdit.Bind -> curveEdit.curveId
+                    }
                     AiActionCard.bean(
                         AiActionCard.BeanProposal(
                             operation = op,
@@ -792,6 +823,7 @@ internal class AiActionProposalCoordinator(
                             currency = v3.currency,
                             storageStatus = v3.storageStatus,
                             remark = v3.remark,
+                            defaultCurveId = defaultCurveId,
                         ),
                     )
                 }
@@ -809,6 +841,11 @@ internal class AiActionProposalCoordinator(
                     val nextRoasted = optionalIsoDate(root, "roastedOn") ?: before.roastedOn
                     val nextOpened = optionalIsoDate(root, "openedOn") ?: before.openedOn
                     val v3 = parseOptionalBeanV3(root)
+                    val nextDefaultCurveId = when (val curveEdit = parseDefaultCurveEdit(root)) {
+                        DefaultCurveEdit.Omitted -> before.defaultCurveId
+                        DefaultCurveEdit.Clear -> ""
+                        is DefaultCurveEdit.Bind -> curveEdit.curveId
+                    }
                     val nextPriceCents = v3.priceCents ?: before.priceCents
                     val nextCurrency = when {
                         v3.currency != null -> v3.currency
@@ -840,8 +877,14 @@ internal class AiActionProposalCoordinator(
                         remark = v3.remark ?: before.remark,
                         roastedOn = nextRoasted,
                         openedOn = nextOpened,
+                        defaultCurveId = nextDefaultCurveId,
                     )
                     require(after != before) { "Bean edit draft must change at least one field" }
+                    val proposalDefaultCurveId = when {
+                        after.defaultCurveId.isNotEmpty() -> after.defaultCurveId
+                        before.defaultCurveId.isNotEmpty() -> ""
+                        else -> null
+                    }
                     AiActionCard.bean(
                         AiActionCard.BeanProposal(
                             operation = op,
@@ -874,6 +917,7 @@ internal class AiActionProposalCoordinator(
                             currency = after.currency.ifEmpty { null },
                             storageStatus = after.storageStatus.ifEmpty { null },
                             remark = after.remark.ifEmpty { null },
+                            defaultCurveId = proposalDefaultCurveId,
                             editBaseline = before,
                         ),
                     )
@@ -999,6 +1043,7 @@ internal class AiActionProposalCoordinator(
         argumentsJson: String,
         parse: (JSONObject) -> AiActionCard,
     ): AiCurveProposalStatus {
+        lastError = null
         if (activeEpoch != null && activeEpoch != epoch) {
             pending.clear()
             activeEpoch = null
@@ -1008,6 +1053,7 @@ internal class AiActionProposalCoordinator(
             return AiCurveProposalStatus.REQUIRES_CANCEL
         }
         if (argumentsJson.toByteArray(Charsets.UTF_8).size > AiActionCard.MAX_ARGUMENT_BYTES) {
+            lastError = "Payload exceeds maximum size (${AiActionCard.MAX_ARGUMENT_BYTES} bytes)."
             return AiCurveProposalStatus.INVALID_ARGUMENTS
         }
         return try {
@@ -1016,9 +1062,43 @@ internal class AiActionProposalCoordinator(
             activeEpoch = epoch
             pending[domain] = card
             AiCurveProposalStatus.AWAITING_EDITOR
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastError = e.message?.takeIf { it.isNotBlank() }
             AiCurveProposalStatus.INVALID_ARGUMENTS
         }
+    }
+
+    private sealed class DefaultCurveEdit {
+        data object Omitted : DefaultCurveEdit()
+        data object Clear : DefaultCurveEdit()
+        data class Bind(val curveId: String) : DefaultCurveEdit()
+    }
+
+    private fun parseDefaultCurveEdit(root: JSONObject): DefaultCurveEdit {
+        if (!root.has("defaultCurveId")) return DefaultCurveEdit.Omitted
+        if (root.isNull("defaultCurveId")) return DefaultCurveEdit.Clear
+        val raw = root.get("defaultCurveId")
+        require(raw is String) {
+            "Invalid defaultCurveId: must be a curve ID string or null to unbind."
+        }
+        require(raw.isNotEmpty()) {
+            "Invalid defaultCurveId '': empty string is not allowed; pass null to unbind, or an exact curve ID from list_curves / list_curve_sequences."
+        }
+        require(AiActionCard.isSafeSingleLine(raw, BeanMetadataStore.MAX_CURVE_ID_CHARS) && raw == raw.trim()) {
+            "Invalid defaultCurveId '$raw': expected an exact curve ID from list_curves / list_curve_sequences (or null to unbind)."
+        }
+        val validFormat = AiCurveDetail.validFactoryId(raw) ||
+            AiCurveDetail.validId(raw) ||
+            CurveSequenceDocument.isUserId(raw) ||
+            CurveSequenceDocument.isPresetId(raw)
+        require(validFormat) {
+            "Invalid defaultCurveId '$raw': expected factory-v3-001..100, draft-<UUID>, seq-<UUID>, or seq-preset-* (or null to unbind)."
+        }
+        val resolvedName = resolveBindableCurve(raw)
+        require(!resolvedName.isNullOrBlank()) {
+            "Curve '$raw' not found. Call list_curves or list_curve_sequences first to obtain an existing curve ID, or pass null to unbind."
+        }
+        return DefaultCurveEdit.Bind(raw)
     }
 
     private data class ParsedBeanV3(

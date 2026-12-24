@@ -327,6 +327,7 @@ class AiReadOnlyDataTest {
         val active = AiReadOnlyQuery.beans(
             batches, meta, prep, query = "Renamed", includeEmpty = false, offset = 0, limit = 10,
             batchMetadata = batchMeta, metadataAvailable = true, preparationAvailable = true,
+            curveNames = mapOf("factory-v3-002" to "SOE浅烘"),
         )
         assertEquals(1, active.getInt("total"))
         assertTrue(active.getBoolean("metadataAvailable"))
@@ -337,9 +338,31 @@ class AiReadOnlyDataTest {
         assertEquals("2026-11-12", item.getString("openedOn"))
         assertFalse(item.getBoolean("archived"))
         assertEquals("factory-v3-002", item.getString("defaultCurveId"))
+        assertEquals("SOE浅烘", item.getString("defaultCurveName"))
         assertEquals(18.5, item.getDouble("defaultDoseGrams"), 0.001)
         assertEquals("C40 16", item.getString("lastGrind"))
         assertEquals("Renamed Gesha", active.getJSONObject("currentPreparation").getString("beanName"))
+
+        val detail = AiReadOnlyQuery.beanDetail(
+            batchId = "batch-active",
+            batches = batches,
+            flavors = meta,
+            batchMetadata = batchMeta,
+            preparation = prep,
+            curveNames = mapOf("factory-v3-002" to "SOE浅烘"),
+        )
+        assertEquals("factory-v3-002", detail.getJSONObject("bean").getString("defaultCurveId"))
+        assertEquals("SOE浅烘", detail.getJSONObject("bean").getString("defaultCurveName"))
+
+        val detailUnresolved = AiReadOnlyQuery.beanDetail(
+            batchId = "batch-active",
+            batches = batches,
+            flavors = meta,
+            batchMetadata = batchMeta,
+            preparation = prep,
+        )
+        assertEquals("factory-v3-002", detailUnresolved.getJSONObject("bean").getString("defaultCurveId"))
+        assertFalse(detailUnresolved.getJSONObject("bean").has("defaultCurveName"))
 
         val withArchived = AiReadOnlyQuery.beans(
             batches, meta, null, query = "Original", includeEmpty = true, offset = 0, limit = 10,
