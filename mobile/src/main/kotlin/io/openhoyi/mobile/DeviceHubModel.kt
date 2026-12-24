@@ -161,6 +161,27 @@ internal object DeviceHubSummaryCalculator {
     }
 }
 
+/** Pure extraction-lock action availability for the on-demand Supvan label printer pane. */
+internal data class LabelPrinterActionState(
+    val primaryEnabled: Boolean,
+    val rebindEnabled: Boolean,
+    val unbindEnabled: Boolean,
+    val selfTestEnabled: Boolean,
+)
+
+internal object LabelPrinterActionPolicy {
+    fun evaluate(
+        extractionActive: Boolean,
+        connecting: Boolean,
+        isBound: Boolean,
+    ): LabelPrinterActionState = LabelPrinterActionState(
+        primaryEnabled = !extractionActive && !connecting,
+        rebindEnabled = isBound && !extractionActive,
+        unbindEnabled = isBound && !extractionActive,
+        selfTestEnabled = !extractionActive,
+    )
+}
+
 /** Builds a deterministic sample receipt model for the Device Hub thermal printer test action. */
 internal object ShotPrintTestReceiptFactory {
     fun buildTestModel(options: ShotPrintOptions, nowMs: Long = System.currentTimeMillis()): ShotPrintModel {

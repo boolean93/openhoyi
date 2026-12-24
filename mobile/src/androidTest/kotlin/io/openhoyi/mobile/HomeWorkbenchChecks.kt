@@ -116,17 +116,19 @@ internal class HomeWorkbenchChecks(private val test: Instrumentation) {
                     val settings=page.active("root:SETTINGS") as AppSettingsFragment
                     check(AppSettingsFragment::class.java.getDeclaredField("service").apply {isAccessible=true}.get(settings)===owner)
                     val heading=requireNotNull(activity.findViewById<View>(android.R.id.content).findViewWithTag<TextView>("settings/heading/devices"))
-                    complete(heading);check(heading.text.toString()==activity.getString(R.string.home_device_connection))
-                    val controls=requireNotNull(AppSettingsFragment::class.java.getDeclaredField("deviceControls").apply {isAccessible=true}.get(settings))
-                    @Suppress("UNCHECKED_CAST")
-                    val states=controls.javaClass.getDeclaredField("states").apply {isAccessible=true}.get(controls) as Map<io.openhoyi.session.DeviceRole,TextView>
-                    states.forEach {(role,status)->
-                        val row=requireNotNull(activity.findViewById<View>(android.R.id.content).findViewWithTag<View>("settings/devices/${role.name}"))
-                        val state=if(role==io.openhoyi.session.DeviceRole.COFFEE)owner.snapshot.coffeeState else owner.snapshot.scaleState
-                        complete(row);complete(status)
-                        check(status.text.toString()==activity.getString(R.string.application_mode_mock)+" · "+DeviceStatusText.label(activity,state))
+                    complete(heading);check(heading.text.toString()==activity.getString(R.string.device_hub_title))
+                    val contentRoot=activity.findViewById<View>(android.R.id.content)
+                    val overviewCard=requireNotNull(contentRoot.findViewWithTag<View>("settings/devices/overview-card"))
+                    val enterButton=requireNotNull(contentRoot.findViewWithTag<View>("settings/devices/hub-enter"))
+                    val summary=requireNotNull(contentRoot.findViewWithTag<TextView>("settings/devices/hub-summary"))
+                    complete(overviewCard);complete(enterButton);complete(summary)
+                    check(summary.text.isNotBlank())
+                    listOf("coffee", "scale").forEach { key ->
+                        val tile=requireNotNull(contentRoot.findViewWithTag<View>("settings/devices/tile/$key"))
+                        val status=requireNotNull(contentRoot.findViewWithTag<TextView>("settings/devices/tile/$key/status"))
+                        complete(tile);complete(status)
+                        check(status.text.isNotBlank())
                     }
-                    check(states.size==2)
                     invariant()
                 }
                 capture("devices-inline")

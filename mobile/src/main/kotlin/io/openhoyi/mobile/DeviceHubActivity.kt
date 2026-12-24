@@ -423,7 +423,8 @@ class DeviceHubActivity : ThemedActivity() {
         }
         fun tierHeader(titleRes: Int, hintRes: Int, topDp: Int) {
             val head = style.column().apply {
-                setPadding(style.dp(4), style.dp(topDp), style.dp(4), style.dp(6))
+                setPadding(style.dp(6), style.dp(topDp + 4), style.dp(6), style.dp(6))
+                protectPhotoSection(style)
             }
             head.addView(
                 style.text(getString(titleRes), TaskProductVisualStyle.Type(13, 700, 18), secondary = true),
@@ -441,6 +442,7 @@ class DeviceHubActivity : ThemedActivity() {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = style.dp(60)
                 setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
+                keepOwnBackdropTreatment()
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { selectSection(section, openDetail = true) }
@@ -512,6 +514,12 @@ class DeviceHubActivity : ThemedActivity() {
         receiptPane = ReceiptPrinterDetailPane(this, visual, detailPane(DeviceHubSection.RECEIPT_PRINTER))
         beanShelfHandle = beanShelfSyncCardBinder.attach(this, detailPane(DeviceHubSection.BEANSHELF), visual, ::trackDialog)
         openMcpHandle = openMcpCardBinder.attach(this, detailPane(DeviceHubSection.OPEN_MCP), visual, ::trackDialog)
+        listOf("settings/sync/card" to DeviceHubSection.BEANSHELF, "settings/mcp/card" to DeviceHubSection.OPEN_MCP).forEach { (cardTag, section) ->
+            detailContainers[section]?.findViewWithTag<View>(cardTag)?.apply {
+                keepOwnBackdropTreatment()
+                DeviceHubChrome.applySurface(this, style, photoMode)
+            }
+        }
         return host
     }
 
@@ -579,8 +587,11 @@ class DeviceHubActivity : ThemedActivity() {
         if (::scalePane.isInitialized) scalePane.setPhotoMode(photoMode)
         if (::labelPane.isInitialized) labelPane.setPhotoMode(photoMode)
         if (::receiptPane.isInitialized) receiptPane.setPhotoMode(photoMode)
-        detailContainers[DeviceHubSection.BEANSHELF]?.applySettingsGroupMaterials(splitMode, photoMode)
-        detailContainers[DeviceHubSection.OPEN_MCP]?.applySettingsGroupMaterials(splitMode, photoMode)
+        listOf("settings/sync/card" to DeviceHubSection.BEANSHELF, "settings/mcp/card" to DeviceHubSection.OPEN_MCP).forEach { (cardTag, section) ->
+            detailContainers[section]?.findViewWithTag<View>(cardTag)?.let { card ->
+                DeviceHubChrome.applySurface(card, style, photoMode)
+            }
+        }
     }
 
     private fun sectionTitle(section: DeviceHubSection): String = getString(
@@ -677,8 +688,7 @@ class DeviceHubActivity : ThemedActivity() {
             val ready = scaleState == DeviceState.READY
             val badgeText = when {
                 ready && scaleBattery != null -> "$scaleBattery%"
-                ready -> getString(R.string.home_connected)
-                else -> getString(R.string.device_hub_tile_disconnected)
+                else -> DeviceStatusText.scaleLabel(this, scaleState, snapshot?.scaleNonGramUnit)
             }
             DeviceHubChrome.updateText(row.badge, badgeText)
             DeviceHubChrome.stylePill(
@@ -926,7 +936,7 @@ class DeviceHubActivity : ThemedActivity() {
         val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.device_hub_service_menu_title)
             .setView(ScrollView(this).apply { addView(body) })
-            .setPositiveButton(R.string.machine_settings_done, null)
+            .setNegativeButton(R.string.machine_settings_done, null)
             .create()
         menuDialog = dialog
         trackDialog(AppDialog.show(dialog, styleCustomBody = false, maxWidthDp = 560))

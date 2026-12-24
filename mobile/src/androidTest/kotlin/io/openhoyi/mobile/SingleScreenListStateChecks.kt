@@ -357,12 +357,15 @@ internal class SingleScreenListStateChecks(private val test: Instrumentation) {
     }
     private fun scale(initial: Activity, evidence: MutableList<String>) {
         var activity = initial
-        fun owner(page:Activity)=(page as MainActivity).currentService
-        fun controls(page:Activity):SettingsDeviceControls {
-            val fragment=(page as MainActivity).supportFragmentManager.primaryNavigationFragment as AppSettingsFragment
-            return fragment.javaClass.getDeclaredField("deviceControls").apply {isAccessible=true}.get(fragment) as SettingsDeviceControls
+        fun owner(page: Activity) = (page as MainActivity).currentService
+        fun overview(page: Activity): DeviceHubOverviewCard {
+            val fragment = (page as MainActivity).supportFragmentManager.primaryNavigationFragment as AppSettingsFragment
+            return fragment.javaClass.getDeclaredField("deviceHubOverview").apply { isAccessible = true }.get(fragment) as DeviceHubOverviewCard
         }
-        fun rows(page:Activity)=controls(page).javaClass.getDeclaredField("candidates").apply {isAccessible=true}.get(controls(page)) as ViewGroup
+        fun scanCandidatesHost(hub: DeviceHubActivity): ViewGroup {
+            val dialog = DeviceHubActivity::class.java.getDeclaredField("activeScanDialog").apply { isAccessible = true }.get(hub) as DeviceHubBleScanDialog
+            return DeviceHubBleScanDialog::class.java.getDeclaredField("candidatesHost").apply { isAccessible = true }.get(dialog) as ViewGroup
+        }
         await { owner(activity) != null }
         val service = owner(activity) as MobileService
         val snapshotField = MobileService::class.java.getDeclaredField("snapshot").apply { isAccessible = true }
@@ -378,13 +381,11 @@ internal class SingleScreenListStateChecks(private val test: Instrumentation) {
         val fixtures = (1..40).map { index -> DiscoveredDevice(
             "02:00:00:00:10:${index.toString(16).padStart(2, '0')}", "UI-only synthetic scale $index", -50,
             DeviceRole.BOOKOO) }
-        fun render(page: Activity) {
-            controls(page).render(owner(page))
-        }
         fun localScroll(page: Activity): ScrollView = page.findViewById(R.id.m8_settings_scroll)
-        fun candidateRows(page: Activity) {
-            val buttons = views(rows(page) as View).filterIsInstance<Button>()
-            check(buttons.size == 40 && buttons.all { it.tag.toString().startsWith("product/devices/candidate/") })
+        fun assertOverviewReady(page: Activity) {
+            val content = page.findViewById<View>(android.R.id.content)
+            check(content.findViewWithTag<View>("settings/devices/overview-card")?.isShown == true)
+            check(content.findViewWithTag<View>("settings/devices/hub-tiles")?.isShown == true)
         }
         var primary: Throwable? = null
         var restoreFrame: MobileSnapshot? = null
@@ -395,19 +396,40 @@ internal class SingleScreenListStateChecks(private val test: Instrumentation) {
             }
         }
         try {
-            main { snapshotField.set(service, service.snapshot.copy(candidates = fixtures)); render(activity) }
-            await {
-                val actual=rows(activity).let { rows -> (0 until rows.childCount).mapNotNull { rows.getChildAt(it).tag as? String }
-                    .filter { it.startsWith("settings/devices/candidate/") } }
-                actual.size==fixtures.size && actual.toSet()==fixtures.map {"settings/devices/candidate/${it.address}"}.toSet()
+            main {
+                snapshotField.set(service, service.snapshot.copy(candidates = fixtures))
+                overview(activity).render(owner(activity))
+                assertOverviewReady(activity)
             }
-            main { candidateRows(activity) }
+            val hubMonitor = test.addMonitor(DeviceHubActivity::class.java.name, null, false)
+            var hub: DeviceHubActivity? = null
+            try {
+                main { activity.startActivity(DeviceHubActivity.intent(activity, DeviceHubSection.SCALE, openDetailOnPhone = true)) }
+                hub = requireNotNull(test.waitForMonitorWithTimeout(hubMonitor, 10000)) as DeviceHubActivity
+                await { hub.currentService === service }
+                main { hub.openBleScanDialog(DeviceRole.BOOKOO) }
+                await {
+                    val host = scanCandidatesHost(hub)
+                    val actual = (0 until host.childCount).mapNotNull { host.getChildAt(it).tag as? String }
+                        .filter { it.startsWith("device-hub/scan-dialog/candidate/") }
+                    actual.size == fixtures.size && actual.toSet() == fixtures.map { "device-hub/scan-dialog/candidate/${it.address}" }.toSet()
+                }
+                main {
+                    val buttons = views(scanCandidatesHost(hub)).filterIsInstance<Button>()
+                        .filter { it.tag?.toString()?.startsWith("product/devices/candidate/") == true }
+                    check(buttons.size == 40)
+                }
+            } finally {
+                test.removeMonitor(hubMonitor)
+                hub?.let { page -> main { if (!page.isDestroyed) page.finish() } }
+            }
+            await { activity.hasWindowFocus() && owner(activity) === service }
             val saved = swipeScroll(activity, localScroll(activity))
             activity = recreate(activity)
             await { owner(activity) === service && localScroll(activity).scrollY == saved }
             main {
                 SingleScreenPageChecks.verify(activity)
-                candidateRows(activity)
+                assertOverviewReady(activity)
                 check(service.snapshot.candidates == fixtures && service.snapshot.message === before.message && service.shotState == state)
             }
             evidence += "SettingsDocument recreate scrollY=$saved gesture=swipe syntheticCandidates=true noScan=true noConnect=true sameOwner=true"
@@ -417,7 +439,7 @@ internal class SingleScreenListStateChecks(private val test: Instrumentation) {
             await { owner(activity) === service && localScroll(activity).scrollY == saved }
             main {
                 SingleScreenPageChecks.verify(activity)
-                candidateRows(activity)
+                assertOverviewReady(activity)
                 check(service.snapshot.candidates == fixtures && service.snapshot.message === before.message && service.shotState == state)
             }
             evidence += "SettingsDocument tool-navigation-return scrollY=$saved gesture=swipe syntheticCandidates=true noScan=true noConnect=true sameOwner=true"

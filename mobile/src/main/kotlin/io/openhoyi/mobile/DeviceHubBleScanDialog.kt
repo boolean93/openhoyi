@@ -289,6 +289,7 @@ internal class DeviceHubBleScanDialog(
                 )))
             }
             val connectBtn = style.button(Button(host), primary = !alreadyReady, outline = alreadyReady).apply {
+                tag = "product/devices/candidate/${candidate.address}/connect"
                 text = host.getString(if (alreadyReady) R.string.home_connected else R.string.home_connect)
                 minHeight = style.dp(48)
                 minimumHeight = style.dp(48)

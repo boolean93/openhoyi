@@ -92,7 +92,7 @@
     <string name="device_hub_scale_cap_timer_local">Timer (Local)</string>
     <string name="device_hub_scale_cap_timer_hw">Hardware Timer</string>
 
-    <string name="device_hub_label_info_banner">On-demand peripheral: no idle connection needed. Connects on print (BLE preferred, bonded SPP fallback) and releases after 45 s idle or exit.</string>
+    <string name="device_hub_label_info_banner">On-demand peripheral: connects on print (BLE first, bonded SPP fallback) and releases after 45 s idle.</string>
     <string name="device_hub_label_badge_standby">Bound · Standby</string>
     <string name="device_hub_label_badge_unbound">Unbound</string>
     <string name="device_hub_label_badge_connected">Connected · 45s idle</string>

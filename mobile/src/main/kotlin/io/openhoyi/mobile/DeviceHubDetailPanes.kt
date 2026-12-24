@@ -32,6 +32,7 @@ internal object DeviceHubChrome {
     fun surfaceCard(style: TaskProductVisualStyle, tag: String, photo: Boolean): LinearLayout =
         style.column(tag).apply {
             setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(14))
+            keepOwnBackdropTreatment()
             applySurface(this, style, photo)
         }
 
@@ -46,13 +47,17 @@ internal object DeviceHubChrome {
     fun subPanel(style: TaskProductVisualStyle, tag: String? = null, photo: Boolean = false): LinearLayout =
         style.column(tag).apply {
             setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
-            background = style.shape(
-                if (photo) Color.TRANSPARENT else if (style.studio) style.page else style.surface,
-                outline = true,
-                radius = 12,
-            )
             keepOwnBackdropTreatment()
+            applySubPanelSurface(this, style, photo)
         }
+
+    fun applySubPanelSurface(panel: View, style: TaskProductVisualStyle, photo: Boolean) {
+        panel.background = style.shape(
+            if (photo) Color.TRANSPARENT else if (style.studio) style.page else style.surface,
+            outline = true,
+            radius = 12,
+        )
+    }
 
     fun banner(
         context: Context,
@@ -195,6 +200,8 @@ internal class CoffeeDetailPane(
     private val cupResetBtn: Button
     private val recoveryCard: MachineRecoveryCard
     private val cupBlockedBanner: TextView
+    private val autoBox: LinearLayout
+    private val hwList: LinearLayout
     private var transientCupBlocked: String? = null
 
     init {
@@ -238,7 +245,7 @@ internal class CoffeeDetailPane(
         headActions.addView(primaryConnBtn)
         statusCard.addView(visual.pair(headLeft, headActions, "device-hub/coffee/head", gapDp = 12), LinearLayout.LayoutParams(-1, -2))
 
-        val autoBox = DeviceHubChrome.subPanel(style, "device-hub/coffee/auto-panel")
+        autoBox = DeviceHubChrome.subPanel(style, "device-hub/coffee/auto-panel")
         autoReconnectSwitch = HoyiSwitch(host).apply {
             tag = "device-hub/coffee/auto-reconnect"
             visual.switch(this, 48)
@@ -329,7 +336,7 @@ internal class CoffeeDetailPane(
         }
         style.add(hwCard, cupBlockedBanner, 8)
 
-        val hwList = DeviceHubChrome.subPanel(style, "device-hub/coffee/hw-list")
+        hwList = DeviceHubChrome.subPanel(style, "device-hub/coffee/hw-list")
         firmwareValue = DeviceHubChrome.pill(style, "device-hub/coffee/firmware-value")
         hwList.addView(
             DeviceHubChrome.kvRow(
@@ -383,6 +390,7 @@ internal class CoffeeDetailPane(
 
     fun setPhotoMode(photo: Boolean) {
         listOf(statusCard, paramsCard, hwCard).forEach { DeviceHubChrome.applySurface(it, style, photo) }
+        listOf(autoBox, hwList).forEach { DeviceHubChrome.applySubPanelSurface(it, style, photo) }
     }
 
     fun render(service: MobileService?) {
@@ -664,6 +672,7 @@ internal class ScaleDetailPane(
     private var renderedCapKey = ""
 
     private val prefsCard: LinearLayout
+    private val prefsList: LinearLayout
     private val autoReconnectSwitch: HoyiSwitch
     private val precisionSwitch: HoyiSwitch
     private var updatingAutoSwitch = false
@@ -733,7 +742,7 @@ internal class ScaleDetailPane(
         }
         prefsCard.addView(visual.pair(prefsHeadLeft, openToolBtn, "device-hub/scale/prefs-head", gapDp = 12), LinearLayout.LayoutParams(-1, -2))
 
-        val prefsList = DeviceHubChrome.subPanel(style, "device-hub/scale/prefs-list")
+        prefsList = DeviceHubChrome.subPanel(style, "device-hub/scale/prefs-list")
         autoReconnectSwitch = HoyiSwitch(host).apply {
             tag = "device-hub/scale/auto-reconnect"
             visual.switch(this, 48)
@@ -791,6 +800,7 @@ internal class ScaleDetailPane(
 
     fun setPhotoMode(photo: Boolean) {
         listOf(statusCard, prefsCard).forEach { DeviceHubChrome.applySurface(it, style, photo) }
+        DeviceHubChrome.applySubPanelSurface(prefsList, style, photo)
     }
 
     fun render(service: MobileService?) {
@@ -924,6 +934,7 @@ internal class LabelPrinterDetailPane(
     private val unbindBtn: Button
 
     private val configCard: LinearLayout
+    private val configPanel: LinearLayout
     private val densityWrap: SettingsWrappingActions
     private val selfTestBtn: Button
 
@@ -972,6 +983,7 @@ internal class LabelPrinterDetailPane(
             minHeight = style.dp(48)
             minimumHeight = style.dp(48)
             setOnClickListener {
+                if (host.isExtractionActive(host.currentService) || manager.isExtractionActive()) return@setOnClickListener
                 manager.unbindPrinter()
                 host.refreshAll()
             }
@@ -989,7 +1001,7 @@ internal class LabelPrinterDetailPane(
 
         configCard = DeviceHubChrome.surfaceCard(style, "device-hub/label/config-card", photo = false)
         style.add(parent, configCard, 12)
-        val configPanel = DeviceHubChrome.subPanel(style, "device-hub/label/config-panel")
+        configPanel = DeviceHubChrome.subPanel(style, "device-hub/label/config-panel")
 
         densityWrap = SettingsWrappingActions(host, style.dp(6))
         configPanel.addView(
@@ -1034,6 +1046,7 @@ internal class LabelPrinterDetailPane(
 
     fun setPhotoMode(photo: Boolean) {
         listOf(statusCard, configCard).forEach { DeviceHubChrome.applySurface(it, style, photo) }
+        DeviceHubChrome.applySubPanelSurface(configPanel, style, photo)
     }
 
     fun close() {
@@ -1101,11 +1114,17 @@ internal class LabelPrinterDetailPane(
             else -> host.getString(R.string.device_hub_label_bind)
         }
         DeviceHubChrome.updateText(primaryBtn, primaryLabel)
-        primaryBtn.isEnabled = !extractionActive && snap.connectionState != LabelPrinterConnectionState.CONNECTING
+        val actionState = LabelPrinterActionPolicy.evaluate(
+            extractionActive = extractionActive,
+            connecting = snap.connectionState == LabelPrinterConnectionState.CONNECTING,
+            isBound = current.isBound,
+        )
+        primaryBtn.isEnabled = actionState.primaryEnabled
         rebindBtn.visibility = if (current.isBound) View.VISIBLE else View.GONE
-        rebindBtn.isEnabled = !extractionActive
+        rebindBtn.isEnabled = actionState.rebindEnabled
         unbindBtn.visibility = if (current.isBound) View.VISIBLE else View.GONE
-        selfTestBtn.isEnabled = !extractionActive
+        unbindBtn.isEnabled = actionState.unbindEnabled
+        selfTestBtn.isEnabled = actionState.selfTestEnabled
 
         val err = snap.lastError
         if (err != null) {
@@ -1216,6 +1235,7 @@ internal class ReceiptPrinterDetailPane(
     private val statusLine: TextView
 
     private val configCard: LinearLayout
+    private val configPanel: LinearLayout
     private val paperChoice: SettingsBinaryChoice
     private val signatureBtn: Button
     private val autoCutSwitch: HoyiSwitch
@@ -1276,7 +1296,8 @@ internal class ReceiptPrinterDetailPane(
 
         configCard = DeviceHubChrome.surfaceCard(style, "device-hub/receipt/config-card", photo = false)
         style.add(parent, configCard, 12)
-        val panel = DeviceHubChrome.subPanel(style, "device-hub/receipt/config-panel")
+        configPanel = DeviceHubChrome.subPanel(style, "device-hub/receipt/config-panel")
+        val panel = configPanel
 
         paperChoice = SettingsBinaryChoice(
             host,
@@ -1408,6 +1429,7 @@ internal class ReceiptPrinterDetailPane(
 
     fun setPhotoMode(photo: Boolean) {
         listOf(statusCard, configCard).forEach { DeviceHubChrome.applySurface(it, style, photo) }
+        DeviceHubChrome.applySubPanelSurface(configPanel, style, photo)
     }
 
     private fun saveOptions(next: ShotPrintOptions) {

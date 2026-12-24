@@ -1349,8 +1349,9 @@ internal class SettingsVisualMigrationChecks(private val test: Instrumentation) 
                     main { document.navigate(category.sections.first()) }
                     frames.committedFrame(document)
                     if ("maintenance" in category.sections) main {
+                        check(activity.findViewById<View>(android.R.id.content)
+                            .findViewWithTag<View>("settings/details/cups/action") == null)
                         val cases = listOf(
-                            Triple("cups", R.string.machine_settings_cups_title, R.string.machine_settings_cups_reset),
                             Triple("maintenance", R.string.settings_hig_diagnostic_storage, R.string.diagnostic_storage_clear),
                         )
                         for ((key, titleResource, actionResource) in cases) {

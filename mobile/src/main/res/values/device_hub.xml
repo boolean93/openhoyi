@@ -92,7 +92,7 @@
     <string name="device_hub_scale_cap_timer_local">硬件计时（本地替代）</string>
     <string name="device_hub_scale_cap_timer_hw">硬件计时</string>
 
-    <string name="device_hub_label_info_banner">按需短连接外设：平时无需保持在线。打印时自动建连（BLE 优先，自动回退已配对 SPP），空闲 45 秒或退出页面自动释放。</string>
+    <string name="device_hub_label_info_banner">按需短连外设：打印时自动建连（BLE 优先，回退已配对 SPP），空闲 45 秒或退页自动释放。</string>
     <string name="device_hub_label_badge_standby">已绑定 · 待命</string>
     <string name="device_hub_label_badge_unbound">未绑定</string>
     <string name="device_hub_label_badge_connected">已连 · 45s 释放</string>

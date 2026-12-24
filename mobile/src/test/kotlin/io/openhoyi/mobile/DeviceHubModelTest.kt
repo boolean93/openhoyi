@@ -163,4 +163,46 @@ class DeviceHubModelTest {
             DeviceHubSection.entries.filter { it.tier == DeviceHubTier.LAN_SERVICE },
         )
     }
+
+    @Test fun labelPrinterActionPolicyLocksUnbindAndAllPrintControlsDuringExtraction() {
+        val lockedBound = LabelPrinterActionPolicy.evaluate(
+            extractionActive = true,
+            connecting = false,
+            isBound = true,
+        )
+        assertFalse(lockedBound.primaryEnabled)
+        assertFalse(lockedBound.rebindEnabled)
+        assertFalse(lockedBound.unbindEnabled)
+        assertFalse(lockedBound.selfTestEnabled)
+
+        val idleBound = LabelPrinterActionPolicy.evaluate(
+            extractionActive = false,
+            connecting = false,
+            isBound = true,
+        )
+        assertTrue(idleBound.primaryEnabled)
+        assertTrue(idleBound.rebindEnabled)
+        assertTrue(idleBound.unbindEnabled)
+        assertTrue(idleBound.selfTestEnabled)
+
+        val connectingBound = LabelPrinterActionPolicy.evaluate(
+            extractionActive = false,
+            connecting = true,
+            isBound = true,
+        )
+        assertFalse(connectingBound.primaryEnabled)
+        assertTrue(connectingBound.rebindEnabled)
+        assertTrue(connectingBound.unbindEnabled)
+        assertTrue(connectingBound.selfTestEnabled)
+
+        val idleUnbound = LabelPrinterActionPolicy.evaluate(
+            extractionActive = false,
+            connecting = false,
+            isBound = false,
+        )
+        assertTrue(idleUnbound.primaryEnabled)
+        assertFalse(idleUnbound.rebindEnabled)
+        assertFalse(idleUnbound.unbindEnabled)
+        assertTrue(idleUnbound.selfTestEnabled)
+    }
 }

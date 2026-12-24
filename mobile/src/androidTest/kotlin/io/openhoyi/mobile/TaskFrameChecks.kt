@@ -78,12 +78,12 @@ internal class TaskFrameChecks(private val test: Instrumentation) {
             "protocol-support" to activity.getString(R.string.scale_offline_evidence)
         ) else listOf(
             "app-info" to BuildConfig.APPLICATION_ID,
-            "diagnostic-state" to activity.getString(R.string.settings_diagnostics_devices),
+            "hub-summary" to activity.getString(R.string.device_hub_title),
             "diagnostics" to activity.getString(R.string.app_settings_export)
         )
         fun targetFor(name: String, label: String): android.widget.TextView {
             val tag = when (name) {
-                "diagnostic-state" -> "product/settings/app/diagnostic-state"
+                "hub-summary" -> "settings/devices/hub-summary"
                 "diagnostics" -> "product/settings/app/export/action"
                 else -> null
             }
