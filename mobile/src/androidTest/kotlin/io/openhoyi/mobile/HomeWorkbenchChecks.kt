@@ -120,9 +120,7 @@ internal class HomeWorkbenchChecks(private val test: Instrumentation) {
                     val contentRoot=activity.findViewById<View>(android.R.id.content)
                     val overviewCard=requireNotNull(contentRoot.findViewWithTag<View>("settings/devices/overview-card"))
                     val enterButton=requireNotNull(contentRoot.findViewWithTag<View>("settings/devices/hub-enter"))
-                    val summary=requireNotNull(contentRoot.findViewWithTag<TextView>("settings/devices/hub-summary"))
-                    complete(overviewCard);complete(enterButton);complete(summary)
-                    check(summary.text.isNotBlank())
+                    complete(overviewCard);complete(enterButton)
                     listOf("coffee", "scale").forEach { key ->
                         val tile=requireNotNull(contentRoot.findViewWithTag<View>("settings/devices/tile/$key"))
                         val status=requireNotNull(contentRoot.findViewWithTag<TextView>("settings/devices/tile/$key/status"))

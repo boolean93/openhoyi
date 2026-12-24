@@ -775,8 +775,8 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
             lateinit var children: List<TextView>
             runOnMainSync {
                 children = listOf(
-                    requireNotNull(root.findViewWithTag("settings/devices/hub-summary")),
                     requireNotNull(root.findViewWithTag("settings/devices/tile/coffee/status")),
+                    requireNotNull(root.findViewWithTag("settings/devices/tile/scale/status")),
                 )
             }
             children

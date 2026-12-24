@@ -83,7 +83,7 @@ internal class TaskFrameChecks(private val test: Instrumentation) {
         )
         fun targetFor(name: String, label: String): android.widget.TextView {
             val tag = when (name) {
-                "hub-summary" -> "settings/devices/hub-summary"
+                "hub-summary" -> "settings/heading/devices"
                 "diagnostics" -> "product/settings/app/export/action"
                 else -> null
             }

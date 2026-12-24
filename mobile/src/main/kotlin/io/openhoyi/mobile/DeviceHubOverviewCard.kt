@@ -2,9 +2,12 @@ package io.openhoyi.mobile
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -14,12 +17,13 @@ import android.widget.TextView
 import io.openhoyi.session.DeviceState
 
 /**
- * Compact Settings-top entry card for the Device Management Center (~175dp target height).
+ * v3 minimalist Settings-top entry card for "设备与联动" (Devices & Links).
  *
- * Replaces the old stacked devices/scale/scan/printer/sync/mcp sections with:
- * - Header title + real-time summary + primary "Manage" CTA
- * - Extraction-active amber protection banner (only while brewing)
- * - 4 real-time quick-entry tiles (4 columns on wide rail layout, 2x2 on compact widths)
+ * Visual structure:
+ * - Single-layer surface card (`surface` + `1dp border`, zero nested rounded inner boxes)
+ * - Quiet header: section title + lightweight text action "管理全部 ›" (no summary sentence, no primary CTA)
+ * - Optional extraction-active amber protection banner (only while brewing)
+ * - 4-column hairline-divided strip (2×2 cross-hairline grid on narrow widths) showing incremental info only
  */
 internal class DeviceHubOverviewCard(
     private val activity: MainActivity,
@@ -45,14 +49,11 @@ internal class DeviceHubOverviewCard(
         val dot: View,
         val title: TextView,
         val status: TextView,
-        val subtitle: TextView,
         var dotColor: Int = Int.MIN_VALUE,
-        var statusIsAmberPill: Boolean = false,
     )
 
-    private lateinit var summaryText: TextView
     private lateinit var extractionBanner: TextView
-    private lateinit var tileGrid: DeviceOverviewTileGrid
+    private lateinit var tileGrid: DeviceOverviewStripGrid
     private lateinit var coffeeTile: TileViews
     private lateinit var scaleTile: TileViews
     private lateinit var printerTile: TileViews
@@ -61,7 +62,7 @@ internal class DeviceHubOverviewCard(
 
     fun attach(parent: LinearLayout, sectionHeading: View) {
         val card = style.column("settings/devices/overview-card").apply {
-            setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(14))
+            setPadding(0, 0, 0, 0)
             background = style.shape(style.surface, outline = true, radius = 16)
             markSettingsGroupMaterial(style)
         }
@@ -71,31 +72,26 @@ internal class DeviceHubOverviewCard(
         // while preserving the existing `settings/heading/devices` tag and accessibility heading.
         (sectionHeading.parent as? ViewGroup)?.removeView(sectionHeading)
         if (sectionHeading is TextView) {
-            style.apply(sectionHeading, TaskProductVisualStyle.Type(20, 700, 28))
+            style.apply(sectionHeading, TaskProductVisualStyle.Type(17, 700, 24))
             sectionHeading.setPadding(0, 0, 0, 0)
         }
-        summaryText = style.text(
-            "",
-            TaskProductVisualStyle.auxiliary,
-            "settings/devices/hub-summary",
-            secondary = true,
-        ).apply {
-            fontFeatureSettings = "tnum"
-        }
-        val titleColumn = style.column().apply {
-            addView(sectionHeading, LinearLayout.LayoutParams(-1, -2))
-            style.add(this, summaryText, 2)
-        }
-        val enterButton = style.button(Button(activity), primary = true).apply {
+        val enterButton = style.button(Button(activity), outline = false).apply {
             tag = "settings/devices/hub-enter"
-            text = activity.getString(R.string.device_hub_enter)
+            text = activity.getString(R.string.device_hub_manage_all)
+            asTaskTextAction()
+            setTextColor(style.muted)
             minHeight = style.dp(48)
             minimumHeight = style.dp(48)
-            setPadding(style.dp(14), style.dp(6), style.dp(12), style.dp(6))
-            HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true, iconSizeDp = 16, gapDp = 4)
+            setPadding(style.dp(8), style.dp(4), style.dp(2), style.dp(4))
+            HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true, iconSizeDp = 15, gapDp = 3)
             setOnClickListener { openHub(DeviceHubSection.COFFEE, false) }
         }
-        val headerRow = visual.pair(titleColumn, enterButton, "settings/devices/hub-header", gapDp = 12)
+        val headerRow = style.row("settings/devices/hub-header").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(style.dp(16), style.dp(4), style.dp(12), style.dp(4))
+            addView(sectionHeading, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+            addView(enterButton, LinearLayout.LayoutParams(-2, -2))
+        }
         card.addView(headerRow, LinearLayout.LayoutParams(-1, -2))
 
         extractionBanner = style.text(
@@ -106,16 +102,36 @@ internal class DeviceHubOverviewCard(
             setTextColor(warning.warningInk)
             background = GradientDrawable().apply {
                 setColor(warning.warningSurface)
-                cornerRadius = style.dp(12).toFloat()
+                cornerRadius = style.dp(10).toFloat()
                 setStroke(style.dp(1).coerceAtLeast(1), warning.warningBorder)
             }
             keepOwnBackdropTreatment()
-            setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+            setPadding(style.dp(12), style.dp(7), style.dp(12), style.dp(7))
             visibility = View.GONE
         }
-        style.add(card, extractionBanner, 10)
+        card.addView(
+            extractionBanner,
+            LinearLayout.LayoutParams(-1, -2).apply {
+                marginStart = style.dp(14)
+                marginEnd = style.dp(14)
+                bottomMargin = style.dp(10)
+            },
+        )
 
-        tileGrid = DeviceOverviewTileGrid(activity, style.dp(8), style.dp(620)).apply {
+        card.addView(
+            View(activity).apply {
+                setBackgroundColor(style.border)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            LinearLayout.LayoutParams(-1, style.dp(1).coerceAtLeast(1)),
+        )
+
+        tileGrid = DeviceOverviewStripGrid(
+            context = activity,
+            fourColumnMinWidthPx = style.dp(560),
+            dividerColor = style.border,
+            dividerWidthPx = style.dp(1).coerceAtLeast(1),
+        ).apply {
             tag = "settings/devices/hub-tiles"
         }
         coffeeTile = buildTile("coffee", activity.getString(R.string.home_coffee)) {
@@ -131,7 +147,7 @@ internal class DeviceHubOverviewCard(
             openHub(currentLanTarget, true)
         }
         listOf(coffeeTile, scaleTile, printerTile, lanTile).forEach { tileGrid.addView(it.container) }
-        card.addView(tileGrid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+        card.addView(tileGrid, LinearLayout.LayoutParams(-1, -2))
 
         unobserveLabel?.invoke()
         unobserveLabel = app.labelPrinters.observe { snap ->
@@ -152,7 +168,9 @@ internal class DeviceHubOverviewCard(
     fun setPhotoMode(photo: Boolean) {
         if (photoMode == photo) return
         photoMode = photo
-        applyTileSurfaces()
+        if (::tileGrid.isInitialized) {
+            tileGrid.setDividerColor(if (photo) wallpaperTint(style.border, 150) else style.border)
+        }
     }
 
     fun render(service: MobileService?) {
@@ -170,48 +188,49 @@ internal class DeviceHubOverviewCard(
 
     private fun buildTile(key: String, label: String, onClick: () -> Unit): TileViews {
         val container = style.column("settings/devices/tile/$key").apply {
-            minimumHeight = style.dp(56)
-            setPadding(style.dp(10), style.dp(9), style.dp(10), style.dp(9))
+            minimumHeight = style.dp(58)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(style.dp(14), style.dp(11), style.dp(12), style.dp(11))
+            background = RippleDrawable(
+                ColorStateList.valueOf(style.selected),
+                null,
+                GradientDrawable().apply { setColor(Color.WHITE) },
+            )
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
         }
-        val topRow = style.row().apply {
+        val labelRow = style.row().apply {
             gravity = Gravity.CENTER_VERTICAL
         }
         val dot = View(activity).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        val title = style.text(label, TaskProductVisualStyle.Type(14, 550, 20), "settings/devices/tile/$key/title")
-        val status = style.text("", TaskProductVisualStyle.Type(12, 500, 18), "settings/devices/tile/$key/status", secondary = true).apply {
-            fontFeatureSettings = "tnum"
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        val title = style.text(
+            label,
+            TaskProductVisualStyle.Type(12, 500, 17),
+            "settings/devices/tile/$key/title",
+            secondary = true,
+        ).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
-        topRow.addView(dot, LinearLayout.LayoutParams(style.dp(7), style.dp(7)).apply { marginEnd = style.dp(6) })
-        topRow.addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(4) })
-        topRow.addView(status, LinearLayout.LayoutParams(-2, -2))
-        container.addView(topRow, LinearLayout.LayoutParams(-1, -2))
+        labelRow.addView(dot, LinearLayout.LayoutParams(style.dp(6), style.dp(6)).apply { marginEnd = style.dp(6) })
+        labelRow.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        container.addView(labelRow, LinearLayout.LayoutParams(-1, -2))
 
-        val subtitle = style.text("", TaskProductVisualStyle.Type(12, 400, 18), "settings/devices/tile/$key/sub", secondary = true)
-        style.add(container, subtitle, 3)
+        val status = style.text(
+            "",
+            TaskProductVisualStyle.Type(14, 550, 20),
+            "settings/devices/tile/$key/status",
+        ).apply {
+            fontFeatureSettings = "tnum"
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        style.add(container, status, 3)
 
-        val views = TileViews(container, dot, title, status, subtitle)
-        applyTileSurface(views)
-        return views
-    }
-
-    private fun applyTileSurfaces() {
-        if (!::coffeeTile.isInitialized) return
-        listOf(coffeeTile, scaleTile, printerTile, lanTile).forEach(::applyTileSurface)
-    }
-
-    private fun applyTileSurface(tile: TileViews) {
-        val fill = if (photoMode) Color.TRANSPARENT else if (style.studio) style.page else style.surface
-        tile.container.background = RippleDrawable(
-            ColorStateList.valueOf(style.selected),
-            style.shape(fill, outline = true, radius = 12),
-            style.shape(Color.WHITE, radius = 12),
-        )
+        return TileViews(container, dot, title, status)
     }
 
     private fun setDotColor(tile: TileViews, color: Int) {
@@ -227,22 +246,8 @@ internal class DeviceHubOverviewCard(
         if (view.text.toString() != next) view.text = next
     }
 
-    private fun setStatusStyle(tile: TileViews, textColor: Int, amberPill: Boolean) {
-        if (tile.status.currentTextColor != textColor) tile.status.setTextColor(textColor)
-        if (tile.statusIsAmberPill != amberPill) {
-            tile.statusIsAmberPill = amberPill
-            if (amberPill) {
-                tile.status.background = GradientDrawable().apply {
-                    setColor(warning.warningSurface)
-                    cornerRadius = style.dp(999).toFloat()
-                    setStroke(style.dp(1).coerceAtLeast(1), warning.warningBorder)
-                }
-                tile.status.setPadding(style.dp(6), style.dp(1), style.dp(6), style.dp(1))
-            } else {
-                tile.status.background = null
-                tile.status.setPadding(0, 0, 0, 0)
-            }
-        }
+    private fun setStatusColor(tile: TileViews, color: Int) {
+        if (tile.status.currentTextColor != color) tile.status.setTextColor(color)
     }
 
     private fun readShotPrintOptions(): ShotPrintOptions {
@@ -254,100 +259,80 @@ internal class DeviceHubOverviewCard(
     }
 
     private fun renderAll() {
-        if (!::summaryText.isInitialized) return
+        if (!::coffeeTile.isInitialized) return
         val service = latestService
         val snapshot = service?.snapshot
         val extractionActive = app.activeExtractionUnsettledProvider() ||
             service?.let { it.manualShotActive || ShotGate.active(it.shotState) } == true
         val coffeeState = snapshot?.coffeeState ?: DeviceState.DISCONNECTED
         val scaleState = snapshot?.scaleState ?: DeviceState.DISCONNECTED
-        val brewTemp = snapshot?.settings?.brewTemperatureC
-            ?: (snapshot?.coffee as? io.openhoyi.protocol.IdleTelemetry)?.brewTemperatureHundredthsC?.div(100)
-        val steamTemp = snapshot?.settings?.steamTemperatureC
-            ?: (snapshot?.coffee as? io.openhoyi.protocol.IdleTelemetry)?.steamTemperatureHundredthsC?.div(100)
         val scaleBattery = if (scaleState == DeviceState.READY) {
             service?.settingsScaleBatteryAt(MobileMonotonicClock.elapsedRealtime())
         } else null
-        val scalePrefs = activity.getSharedPreferences("scale_tool", Context.MODE_PRIVATE)
-        val scaleOneDecimal = scalePrefs.getBoolean("one_decimal", false)
         val devicePrefs = activity.getSharedPreferences("devices", Context.MODE_PRIVATE)
         val scaleProtoId = devicePrefs.getString("scaleProtocol", null)
         val scaleModel = DeviceHubRouting.scaleProtocolDisplayName(scaleProtoId)
-            ?: activity.getString(R.string.device_hub_tile_scale_default_model)
+            ?: activity.getString(R.string.device_hub_scale_default_model)
 
         val labelSettings = app.labelPrinters.preferences.current()
         val receiptOptions = readShotPrintOptions()
         val bs = latestBeanShelf
         val mcp = latestOpenMcp
 
-        val input = DeviceHubSummaryInput(
-            coffeeState = coffeeState,
-            coffeeBrewTempC = brewTemp,
-            coffeeSteamTempC = steamTemp,
-            coffeeStandbyMinutes = snapshot?.settings?.standbyMinutes,
-            scaleState = scaleState,
-            scaleBatteryPercent = scaleBattery,
-            scaleModelLabel = scaleModel,
-            scaleOneDecimal = scaleOneDecimal,
-            labelBound = labelSettings.isBound,
-            labelDisplayName = labelSettings.boundModelHint ?: labelSettings.boundName,
-            labelConnected = latestLabel.isConnected,
-            labelDensityPreset = labelSettings.densityPreset,
-            receiptBound = !receiptOptions.printerAddress.isNullOrBlank(),
-            receiptPrinterName = receiptOptions.printerName,
-            receiptPaper = receiptOptions.paper,
-            beanShelfEnabled = bs?.enabled == true,
-            beanShelfRunning = bs?.running == true,
-            beanShelfPendingPairCount = bs?.pendingPairRequests?.size ?: 0,
-            openMcpEnabled = mcp?.enabled == true,
-            openMcpRunning = mcp?.running == true,
-            openMcpPendingPairCount = mcp?.pendingPairRequests?.size ?: 0,
-            openMcpPendingProposalCount = mcp?.pendingProposals?.size ?: 0,
-            extractionActive = extractionActive,
-        )
-        val summary = DeviceHubSummaryCalculator.compute(input)
-        currentLanTarget = summary.lanAttentionTarget
-
-        updateText(
-            summaryText,
-            activity.getString(
-                R.string.device_hub_summary_line,
-                summary.coreBleOnlineCount,
-                summary.configuredPrinterCount,
-                summary.lanRunningCount,
+        val summary = DeviceHubSummaryCalculator.compute(
+            DeviceHubSummaryInput(
+                coffeeState = coffeeState,
+                scaleState = scaleState,
+                scaleBatteryPercent = scaleBattery,
+                scaleModelLabel = scaleModel,
+                labelBound = labelSettings.isBound,
+                labelDisplayName = labelSettings.boundModelHint ?: labelSettings.boundName,
+                labelConnected = latestLabel.isConnected,
+                receiptBound = !receiptOptions.printerAddress.isNullOrBlank(),
+                receiptPrinterName = receiptOptions.printerName,
+                receiptPaper = receiptOptions.paper,
+                beanShelfEnabled = bs?.enabled == true,
+                beanShelfRunning = bs?.running == true,
+                beanShelfPendingPairCount = bs?.pendingPairRequests?.size ?: 0,
+                openMcpEnabled = mcp?.enabled == true,
+                openMcpRunning = mcp?.running == true,
+                openMcpPendingPairCount = mcp?.pendingPairRequests?.size ?: 0,
+                openMcpPendingProposalCount = mcp?.pendingProposals?.size ?: 0,
+                extractionActive = extractionActive,
             ),
         )
+        currentLanTarget = summary.lanAttentionTarget
+
         val bannerVis = if (extractionActive) View.VISIBLE else View.GONE
         if (extractionBanner.visibility != bannerVis) extractionBanner.visibility = bannerVis
 
         val okColor = activity.getColor(R.color.mobile_success)
         val warnColor = ScaleStudioChrome.toneColor(style, ScaleStatusTone.CAUTION)
-        val mutedDot = style.muted
+        val mutedDot = wallpaperTint(style.muted, 150)
         val dangerColor = activity.getColor(R.color.mobile_danger)
 
-        // 1. Coffee tile
+        // 1. Coffee tile: connected/disconnected only (no temperature duplicate)
         val coffeeReady = coffeeState == DeviceState.READY
         val coffeeConnecting = TaskShellDeviceStatus.connecting(coffeeState)
         setDotColor(coffeeTile, when {
             coffeeReady -> okColor
+            coffeeState == DeviceState.FAILED || coffeeState == DeviceState.UNSUPPORTED -> dangerColor
             coffeeConnecting -> warnColor
             else -> mutedDot
         })
-        val coffeeStatusLabel = when {
-            coffeeReady && brewTemp != null -> "${brewTemp}°C"
-            coffeeReady -> activity.getString(R.string.home_connected)
-            else -> activity.getString(R.string.device_hub_tile_disconnected)
+        val coffeeLabel = when {
+            coffeeReady -> activity.getString(R.string.device_hub_status_connected)
+            coffeeState == DeviceState.DISCONNECTED -> activity.getString(R.string.device_hub_status_disconnected)
+            else -> DeviceStatusText.coffeeLabel(activity, coffeeState, snapshot?.coffeeFailure)
         }
-        updateText(coffeeTile.status, coffeeStatusLabel)
-        setStatusStyle(coffeeTile, if (coffeeReady) style.ink else style.muted, amberPill = false)
-        val coffeeSub = if (coffeeReady || coffeeState == DeviceState.DISCONNECTED) {
-            activity.getString(R.string.device_hub_tile_coffee_sub)
-        } else {
-            DeviceStatusText.coffeeLabel(activity, coffeeState, snapshot?.coffeeFailure)
-        }
-        updateText(coffeeTile.subtitle, coffeeSub)
+        updateText(coffeeTile.status, coffeeLabel)
+        setStatusColor(coffeeTile, when {
+            coffeeReady -> style.ink
+            coffeeState == DeviceState.FAILED || coffeeState == DeviceState.UNSUPPORTED -> dangerColor
+            else -> style.muted
+        })
 
-        // 2. Scale tile
+        // 2. Scale tile: model name (e.g. Bookoo) when connected / 未连接
         val scaleReady = scaleState == DeviceState.READY
         val scaleConnecting = TaskShellDeviceStatus.connecting(scaleState)
         setDotColor(scaleTile, when {
@@ -355,48 +340,40 @@ internal class DeviceHubOverviewCard(
             scaleConnecting -> warnColor
             else -> mutedDot
         })
-        val scaleStatusLabel = when {
-            scaleReady && scaleBattery != null -> "${scaleBattery}%"
-            scaleReady -> activity.getString(R.string.home_connected)
-            else -> activity.getString(R.string.device_hub_tile_disconnected)
+        val scaleLabel = when {
+            scaleReady && summary.scaleLowBattery && scaleBattery != null -> "$scaleModel · $scaleBattery%"
+            scaleReady -> scaleModel
+            scaleState == DeviceState.DISCONNECTED -> activity.getString(R.string.device_hub_status_disconnected)
+            else -> DeviceStatusText.scaleConnectionLabel(activity, scaleState, snapshot?.scaleNonGramUnit)
         }
-        updateText(scaleTile.status, scaleStatusLabel)
-        setStatusStyle(
-            scaleTile,
-            when {
-                scaleReady && summary.scaleLowBattery -> dangerColor
-                scaleReady -> style.ink
-                else -> style.muted
-            },
-            amberPill = false,
-        )
-        val precisionText = activity.getString(
-            if (scaleOneDecimal) R.string.device_hub_tile_scale_precision_1 else R.string.device_hub_tile_scale_precision_2,
-        )
-        updateText(scaleTile.subtitle, activity.getString(R.string.device_hub_tile_scale_sub, scaleModel, precisionText))
+        updateText(scaleTile.status, scaleLabel)
+        setStatusColor(scaleTile, when {
+            scaleReady && summary.scaleLowBattery -> dangerColor
+            scaleReady -> style.ink
+            else -> style.muted
+        })
 
-        // 3. Printer tile (never red offline!)
+        // 3. Printer tile: model (e.g. T50 Pro) / 未绑定 / amber 暂锁
+        val boundPrinterName = (labelSettings.boundModelHint ?: labelSettings.boundName)
+            ?.takeIf(String::isNotBlank)
+            ?: receiptOptions.printerName?.takeIf(String::isNotBlank)
         setDotColor(printerTile, when {
             extractionActive -> warnColor
             latestLabel.isConnected -> okColor
             else -> mutedDot
         })
         if (extractionActive) {
-            updateText(printerTile.status, activity.getString(R.string.device_hub_tile_printer_locked))
-            setStatusStyle(printerTile, warning.warningInk, amberPill = true)
+            updateText(printerTile.status, activity.getString(R.string.device_hub_status_locked))
+            setStatusColor(printerTile, warning.warningInk)
+        } else if (boundPrinterName != null) {
+            updateText(printerTile.status, boundPrinterName)
+            setStatusColor(printerTile, style.ink)
         } else {
-            updateText(printerTile.status, activity.getString(R.string.device_hub_tile_printer_on_demand))
-            setStatusStyle(printerTile, style.muted, amberPill = false)
+            updateText(printerTile.status, activity.getString(R.string.device_hub_status_unbound))
+            setStatusColor(printerTile, style.muted)
         }
-        val labelName = (labelSettings.boundModelHint ?: labelSettings.boundName)
-            ?.takeIf(String::isNotBlank)
-            ?: activity.getString(R.string.device_hub_tile_printer_label_unbound)
-        updateText(
-            printerTile.subtitle,
-            activity.getString(R.string.device_hub_tile_printer_sub, labelName, receiptOptions.paper.key),
-        )
 
-        // 4. LAN services tile
+        // 4. LAN Links tile: 未开启 / 运行中 / amber attention count
         setDotColor(lanTile, when {
             summary.pendingProposalCount > 0 || summary.pendingPairCount > 0 -> warnColor
             summary.lanRunningCount > 0 -> okColor
@@ -405,33 +382,50 @@ internal class DeviceHubOverviewCard(
         when {
             summary.pendingProposalCount > 0 -> {
                 updateText(lanTile.status, activity.getString(R.string.device_hub_tile_lan_proposals, summary.pendingProposalCount))
-                setStatusStyle(lanTile, warning.warningInk, amberPill = true)
+                setStatusColor(lanTile, warning.warningInk)
             }
             summary.pendingPairCount > 0 -> {
                 updateText(lanTile.status, activity.getString(R.string.device_hub_tile_lan_pending, summary.pendingPairCount))
-                setStatusStyle(lanTile, warning.warningInk, amberPill = true)
+                setStatusColor(lanTile, warning.warningInk)
             }
             summary.lanRunningCount > 0 -> {
-                updateText(lanTile.status, activity.getString(R.string.device_hub_tile_lan_http))
-                setStatusStyle(lanTile, style.ink, amberPill = false)
+                updateText(lanTile.status, activity.getString(R.string.device_hub_status_running))
+                setStatusColor(lanTile, style.ink)
             }
             else -> {
-                updateText(lanTile.status, activity.getString(R.string.device_hub_tile_lan_off))
-                setStatusStyle(lanTile, style.muted, amberPill = false)
+                updateText(lanTile.status, activity.getString(R.string.device_hub_status_off))
+                setStatusColor(lanTile, style.muted)
             }
         }
-        updateText(lanTile.subtitle, activity.getString(R.string.device_hub_tile_lan_sub))
     }
 }
 
-/** 4-column grid on wide tablet settings panes, 2x2 grid on phones/narrow widths, equalizing row heights. */
-internal class DeviceOverviewTileGrid(
+/**
+ * 4-column hairline-divided strip on wide layouts (`>= 560dp`), 2×2 cross-hairline grid on narrow layouts.
+ * Draws crisp `1dp` dividers directly so cells remain flush on the single-layer parent card without nested boxes.
+ */
+internal class DeviceOverviewStripGrid(
     context: Context,
-    private val gap: Int,
     private val fourColumnMinWidthPx: Int,
+    dividerColor: Int,
+    private val dividerWidthPx: Int,
 ) : ViewGroup(context) {
     private var columns = 2
     private val rowHeights = mutableListOf<Int>()
+    private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = dividerColor
+        style = Paint.Style.FILL
+    }
+
+    init {
+        setWillNotDraw(false)
+    }
+
+    fun setDividerColor(color: Int) {
+        if (dividerPaint.color == color) return
+        dividerPaint.color = color
+        invalidate()
+    }
 
     override fun generateDefaultLayoutParams() = LayoutParams(-1, -2)
 
@@ -439,7 +433,8 @@ internal class DeviceOverviewTileGrid(
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val usable = (width - paddingLeft - paddingRight).coerceAtLeast(0)
         columns = if (usable >= fourColumnMinWidthPx) 4 else 2
-        val tileWidth = ((usable - gap * (columns - 1)).coerceAtLeast(0)) / columns
+        val totalDividersW = dividerWidthPx * (columns - 1)
+        val tileWidth = ((usable - totalDividersW).coerceAtLeast(0)) / columns
         val widthSpec = MeasureSpec.makeMeasureSpec(tileWidth, MeasureSpec.EXACTLY)
         val freeHeight = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         val visible = (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }
@@ -456,7 +451,7 @@ internal class DeviceOverviewTileGrid(
             row.forEach { child -> child.measure(widthSpec, exactH) }
             rowHeights += maxH
             totalHeight += maxH
-            if (rowIdx > 0) totalHeight += gap
+            if (rowIdx > 0) totalHeight += dividerWidthPx
         }
         setMeasuredDimension(
             resolveSize(width, widthMeasureSpec),
@@ -473,9 +468,47 @@ internal class DeviceOverviewTileGrid(
             row.forEach { child ->
                 val left = if (rtl) width - paddingRight - x - child.measuredWidth else paddingLeft + x
                 child.layout(left, y, left + child.measuredWidth, y + child.measuredHeight)
-                x += child.measuredWidth + gap
+                x += child.measuredWidth + dividerWidthPx
             }
-            y += rowHeights.getOrElse(rowIdx) { 0 } + gap
+            y += rowHeights.getOrElse(rowIdx) { 0 } + dividerWidthPx
+        }
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        val visible = (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }
+        if (visible.isEmpty()) return
+        val rows = visible.chunked(columns)
+        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        var y = paddingTop
+        rows.forEachIndexed { rowIdx, row ->
+            val rowH = rowHeights.getOrElse(rowIdx) { 0 }
+            // Vertical hairlines between columns in this row
+            var x = 0
+            for (colIdx in 0 until row.size - 1) {
+                x += row[colIdx].measuredWidth
+                val divLeft = if (rtl) width - paddingRight - x - dividerWidthPx else paddingLeft + x
+                canvas.drawRect(
+                    divLeft.toFloat(),
+                    y.toFloat(),
+                    (divLeft + dividerWidthPx).toFloat(),
+                    (y + rowH).toFloat(),
+                    dividerPaint,
+                )
+                x += dividerWidthPx
+            }
+            y += rowH
+            // Horizontal hairline between rows (2x2 mode)
+            if (rowIdx < rows.lastIndex) {
+                canvas.drawRect(
+                    paddingLeft.toFloat(),
+                    y.toFloat(),
+                    (width - paddingRight).toFloat(),
+                    (y + dividerWidthPx).toFloat(),
+                    dividerPaint,
+                )
+                y += dividerWidthPx
+            }
         }
     }
 }

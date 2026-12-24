@@ -1,21 +1,22 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.protocol.ScaleCapabilities
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
 
-internal enum class DeviceHubTier {
-    CORE_BLE,
-    ON_DEMAND,
-    LAN_SERVICE,
+/** v3 two-group human taxonomy for the Devices & Links workbench. */
+internal enum class DeviceHubGroup {
+    DEVICES,
+    LAN_LINKS,
 }
 
-internal enum class DeviceHubSection(val key: String, val tier: DeviceHubTier) {
-    COFFEE("coffee", DeviceHubTier.CORE_BLE),
-    SCALE("scale", DeviceHubTier.CORE_BLE),
-    LABEL_PRINTER("label", DeviceHubTier.ON_DEMAND),
-    RECEIPT_PRINTER("receipt", DeviceHubTier.ON_DEMAND),
-    BEANSHELF("beanshelf", DeviceHubTier.LAN_SERVICE),
-    OPEN_MCP("mcp", DeviceHubTier.LAN_SERVICE);
+internal enum class DeviceHubSection(val key: String, val group: DeviceHubGroup) {
+    COFFEE("coffee", DeviceHubGroup.DEVICES),
+    SCALE("scale", DeviceHubGroup.DEVICES),
+    LABEL_PRINTER("label", DeviceHubGroup.DEVICES),
+    RECEIPT_PRINTER("receipt", DeviceHubGroup.DEVICES),
+    BEANSHELF("beanshelf", DeviceHubGroup.LAN_LINKS),
+    OPEN_MCP("mcp", DeviceHubGroup.LAN_LINKS);
 
     companion object {
         fun fromKey(key: String?): DeviceHubSection? =
@@ -24,11 +25,11 @@ internal enum class DeviceHubSection(val key: String, val tier: DeviceHubTier) {
 }
 
 /**
- * Compatibility routing and responsive layout rules for the Device Management Center.
+ * Compatibility routing and responsive layout rules for Devices & Links.
  *
  * Cross-page compatibility guarantees:
  * - `"machine"` and `"schedule"` stay first-level in `AppSettingsFragment`.
- * - `"devices"` anchors the compact Device Hub overview card at the top of `AppSettingsFragment`.
+ * - `"devices"` anchors the compact Devices & Links strip card at the top of `AppSettingsFragment`.
  * - `"scale"`, `"printer"`, `"receipt"`, `"sync"`, `"mcp"` open `DeviceHubActivity` at the matching pane.
  */
 internal object DeviceHubRouting {
@@ -182,6 +183,25 @@ internal object LabelPrinterActionPolicy {
     )
 }
 
+/** Pure v3 action and copy policies shared across left rail and detail panes. */
+internal object DeviceHubV3Policy {
+    enum class ScaleSummaryKind { FULL, MANUAL_STOP, TARE_ONLY, READ_ONLY, UNBOUND }
+
+    fun receiptTestPrintEnabled(
+        extractionActive: Boolean,
+        printerAddress: String?,
+        printing: Boolean,
+    ): Boolean = !extractionActive && !printing && !printerAddress.isNullOrBlank()
+
+    fun scaleSummaryKind(capabilities: ScaleCapabilities?): ScaleSummaryKind = when {
+        capabilities == null -> ScaleSummaryKind.UNBOUND
+        capabilities.automaticTare && capabilities.supportsTargetWeight -> ScaleSummaryKind.FULL
+        capabilities.tare && capabilities.supportsTargetWeight -> ScaleSummaryKind.MANUAL_STOP
+        capabilities.tare -> ScaleSummaryKind.TARE_ONLY
+        else -> ScaleSummaryKind.READ_ONLY
+    }
+}
+
 /** Builds a deterministic sample receipt model for the Device Hub thermal printer test action. */
 internal object ShotPrintTestReceiptFactory {
     fun buildTestModel(options: ShotPrintOptions, nowMs: Long = System.currentTimeMillis()): ShotPrintModel {
@@ -213,7 +233,7 @@ internal object ShotPrintTestReceiptFactory {
         )
         return ShotPrintReceiptBuilder.build(
             entry = sampleEntry,
-            curveTitle = "OpenHOYI ESC/POS Test",
+            curveTitle = "OpenHOYI Test Receipt",
             points = samplePoints,
             notes = sampleNotes,
             recipeSummaryHeadline = "93 °C · 36.5 g · 3 stages",

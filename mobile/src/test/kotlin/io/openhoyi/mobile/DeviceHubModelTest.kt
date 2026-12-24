@@ -1,5 +1,6 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.protocol.ScaleCapabilities
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
 import org.junit.Assert.assertEquals
@@ -149,18 +150,55 @@ class DeviceHubModelTest {
         assertNull(model.tastingNote)
     }
 
-    @Test fun sectionsPreserveThreeSemanticTiers() {
+    @Test fun sectionsUseTwoHumanGroups() {
         assertEquals(
-            listOf(DeviceHubSection.COFFEE, DeviceHubSection.SCALE),
-            DeviceHubSection.entries.filter { it.tier == DeviceHubTier.CORE_BLE },
-        )
-        assertEquals(
-            listOf(DeviceHubSection.LABEL_PRINTER, DeviceHubSection.RECEIPT_PRINTER),
-            DeviceHubSection.entries.filter { it.tier == DeviceHubTier.ON_DEMAND },
+            listOf(
+                DeviceHubSection.COFFEE,
+                DeviceHubSection.SCALE,
+                DeviceHubSection.LABEL_PRINTER,
+                DeviceHubSection.RECEIPT_PRINTER,
+            ),
+            DeviceHubSection.entries.filter { it.group == DeviceHubGroup.DEVICES },
         )
         assertEquals(
             listOf(DeviceHubSection.BEANSHELF, DeviceHubSection.OPEN_MCP),
-            DeviceHubSection.entries.filter { it.tier == DeviceHubTier.LAN_SERVICE },
+            DeviceHubSection.entries.filter { it.group == DeviceHubGroup.LAN_LINKS },
+        )
+    }
+
+    @Test fun v3ReceiptTestPrintDisabledWhenUnboundExtractingOrPrinting() {
+        assertFalse(DeviceHubV3Policy.receiptTestPrintEnabled(extractionActive = false, printerAddress = null, printing = false))
+        assertFalse(DeviceHubV3Policy.receiptTestPrintEnabled(extractionActive = false, printerAddress = "   ", printing = false))
+        assertFalse(DeviceHubV3Policy.receiptTestPrintEnabled(extractionActive = true, printerAddress = "AA:BB:CC:DD:EE:FF", printing = false))
+        assertFalse(DeviceHubV3Policy.receiptTestPrintEnabled(extractionActive = false, printerAddress = "AA:BB:CC:DD:EE:FF", printing = true))
+        assertTrue(DeviceHubV3Policy.receiptTestPrintEnabled(extractionActive = false, printerAddress = "AA:BB:CC:DD:EE:FF", printing = false))
+    }
+
+    @Test fun v3ScaleSummaryKindReflectsCapabilityGapsHonestly() {
+        assertEquals(DeviceHubV3Policy.ScaleSummaryKind.UNBOUND, DeviceHubV3Policy.scaleSummaryKind(null))
+        assertEquals(
+            DeviceHubV3Policy.ScaleSummaryKind.FULL,
+            DeviceHubV3Policy.scaleSummaryKind(
+                ScaleCapabilities(weight = true, tare = true, automaticTare = true, validatedWeightControl = true),
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.ScaleSummaryKind.MANUAL_STOP,
+            DeviceHubV3Policy.scaleSummaryKind(
+                ScaleCapabilities(weight = true, tare = true, automaticTare = false, protocolSupportedWeightControl = true),
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.ScaleSummaryKind.TARE_ONLY,
+            DeviceHubV3Policy.scaleSummaryKind(
+                ScaleCapabilities(weight = true, tare = true, automaticTare = false, validatedWeightControl = false),
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.ScaleSummaryKind.READ_ONLY,
+            DeviceHubV3Policy.scaleSummaryKind(
+                ScaleCapabilities(weight = true, tare = false, automaticTare = false, validatedWeightControl = false),
+            ),
         )
     }
 

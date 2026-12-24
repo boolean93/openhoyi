@@ -546,18 +546,18 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 }
                 (if (button is HoyiSwitch) functionGrid else choiceGrid).addView(row)
             }
+            style.divider(controls, top = 4, bottom = 4)
+            style.add(controls, choiceGrid, 0)
             style.add(functionsCard, functionGrid, 4)
-            style.divider(functionsCard, top = 2, bottom = 2)
-            style.add(functionsCard, choiceGrid, 0)
-            style.divider(functionsCard, top = 2, bottom = 2)
+            style.divider(functionsCard, top = 4, bottom = 4)
             machineModes = MachineModeControls(host, settingsPanel = true) { change ->
                 submitSetting(change)
                 render()
             }.also { functionsCard.addView(it, LinearLayout.LayoutParams(-1,-2)) }
             body.addView(recoveryCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
             style.add(body, SettingsColumns(host, style, controls, functionsCard, org.json.JSONObject(),
-                firstFraction = .46f, gapDp = 14, minimumFirstWidth = { dp(345) }, minimumSecondWidth = { dp(380) },
-                stackGapDp = 12, onMeasuredSplit = { split ->
+                firstFraction = .48f, gapDp = 14, minimumFirstWidth = { dp(345) }, minimumSecondWidth = { dp(380) },
+                stackGapDp = 12, equalizeHeight = true, onMeasuredSplit = { split ->
                     grouped.forEach { it.setWideDraftLayout(split) }
                     val tablet = split && resources.configuration.smallestScreenWidthDp >= 600
                     grouped[1].setTabletQuantityAlignment(tablet)

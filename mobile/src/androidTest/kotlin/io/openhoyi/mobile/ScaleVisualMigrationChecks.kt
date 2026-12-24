@@ -1640,7 +1640,7 @@ internal class ScaleVisualMigrationChecks(private val test: Instrumentation) {
             val states = JSONObject()
             fun checkStatus(state: DeviceState, percent: Int?, label: String) {
                 await("settings scale battery: $label") {
-                    val expectedBase = DeviceStatusText.scaleLabel(hub, state, nonGramUnit = null)
+                    val expectedBase = DeviceStatusText.scaleConnectionLabel(hub, state, nonGramUnit = null)
                     val expected = if (state == DeviceState.READY && percent != null) "$expectedBase · $percent%" else expectedBase
                     status.text.toString() == expected
                 }
