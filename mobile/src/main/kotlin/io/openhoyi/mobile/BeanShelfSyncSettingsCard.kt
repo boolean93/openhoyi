@@ -6,105 +6,107 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.graphics.ColorUtils
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 internal interface BeanShelfSyncSettingsHandle {
     fun close()
+    fun setPhotoMode(photo: Boolean) {}
 }
 
 internal interface BeanShelfSyncCardBinder {
     fun attach(
-        activity: MainActivity,
+        activity: ThemedActivity,
         parent: LinearLayout,
         visual: SettingsVisualStyle,
+        trackDialog: (AlertDialog) -> Unit = { (activity as? MainActivity)?.trackDialog(it) },
     ): BeanShelfSyncSettingsHandle
 }
 
 internal val beanShelfSyncCardBinder: BeanShelfSyncCardBinder = object : BeanShelfSyncCardBinder {
     override fun attach(
-        activity: MainActivity,
+        activity: ThemedActivity,
         parent: LinearLayout,
         visual: SettingsVisualStyle,
-    ): BeanShelfSyncSettingsHandle = BeanShelfSyncSettingsCard(activity, parent, visual)
+        trackDialog: (AlertDialog) -> Unit,
+    ): BeanShelfSyncSettingsHandle = BeanShelfSyncSettingsCard(activity, parent, visual, trackDialog)
 }
 
 /**
- * Settings card mounted under `SettingsCategory.DEVICE` ("sync" section) right beside "printer",
- * exposing BeanShelf LAN Sync server controls, IP:Port fallback copy, 6-digit dynamic PIN +
- * countdown + offline pairing QR, pending pair request approval/rejection, paired devices list,
- * and last sync summary.
+ * v3 BeanShelf LAN Sync detail pane:
+ * - Frameless Hero (`豆仓同步` + quiet status dot & inline `运行中 · IP:Port` + lightweight `复制` + right switch)
+ * - No debug mDNS line, no redundant port pills, no nested gray boxes inside cards
+ * - Pending pairing approvals pinned at top; single-layer clean card for PIN/QR + paired devices + footer
  */
 internal class BeanShelfSyncSettingsCard(
-    private val activity: MainActivity,
+    private val activity: ThemedActivity,
     parent: LinearLayout,
     visual: SettingsVisualStyle,
+    private val trackDialog: (AlertDialog) -> Unit = { (activity as? MainActivity)?.trackDialog(it) },
 ) : BeanShelfSyncSettingsHandle {
     private val style = visual.palette
+    private val warning = ExtractionHistoryVisualStyle(activity)
     private val owner = (activity.application as MobileApplication).beanShelfSync
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
     private val tickHandler = Handler(Looper.getMainLooper())
 
-    private val card = style.column("settings/sync/card").apply {
-        markSettingsGroupMaterial(style)
-        setPadding(style.dp(16), style.dp(14), style.dp(16), style.dp(14))
-    }
+    private val heroIconTile: FrameLayout
     private val masterSwitch: HoyiSwitch
-    private val statusDotHost = LinearLayout(activity).apply { gravity = Gravity.CENTER }
-    private val statusText = style.text("", TaskProductVisualStyle.auxiliary, "settings/sync/status-text")
-    private val envBadge = style.text("", TaskProductVisualStyle.auxiliary, "settings/sync/env-badge").apply {
-        setPadding(style.dp(8), style.dp(2), style.dp(8), style.dp(2))
-        background = style.shape(style.selected, outline = true, radius = 999)
+    private val statusIndicator = DeviceHubChrome.statusIndicator(activity, style, "settings/sync/status-text")
+    private val endpointLine: SettingsWrappingActions
+    private val endpointText = style.text("", TaskProductVisualStyle.Type(13, 400, 19), "settings/sync/endpoint-value", secondary = true).apply {
         fontFeatureSettings = "tnum"
     }
-    private val mdnsText = style.text("", TaskProductVisualStyle.auxiliary, "settings/sync/mdns-status", secondary = true)
-    private val errorLine = style.text("", TaskProductVisualStyle.auxiliary, "settings/sync/error").apply {
-        setTextColor(activity.getColor(R.color.mobile_danger))
+    private val heroSubView = style.text(
+        activity.getString(R.string.device_hub_beanshelf_hero_sub),
+        TaskProductVisualStyle.Type(13, 400, 19),
+        "settings/sync/subtitle",
+        secondary = true,
+    )
+    private val copyBtn = DeviceHubChrome.ghostButton(activity, style, "settings/sync/copy-endpoint").apply {
+        text = activity.getString(R.string.device_hub_lan_copy)
+        setPadding(style.dp(8), style.dp(4), style.dp(8), style.dp(4))
+        visibility = View.GONE
+    }
+    private val copyFeedback = style.text("", TaskProductVisualStyle.Type(12, 400, 17), "settings/sync/copy-feedback").apply {
+        setTextColor(style.accent)
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        setPadding(style.dp(2), 0, style.dp(2), style.dp(6))
+        visibility = View.GONE
+    }
+    private val errorLine = DeviceHubChrome.warningBanner(style, warning, "settings/sync/error", isDanger = true).apply {
         visibility = View.GONE
     }
     private val pendingContainer = style.column("settings/sync/pending-container").apply { visibility = View.GONE }
-    private val endpointBox = style.column("settings/sync/endpoint-box").apply {
-        background = style.shape(style.page, outline = true, radius = 12)
-        setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
-        keepOwnBackdropTreatment()
+
+    private val mainCard = DeviceHubChrome.cleanCard(style, "settings/sync/card", photo = false)
+    private val offRow = style.column("settings/sync/off-banner").apply {
+        setPadding(0, style.dp(12), 0, style.dp(12))
         visibility = View.GONE
     }
-    private val endpointValue = style.text("", TaskProductVisualStyle.body, "settings/sync/endpoint-value").apply {
-        fontFeatureSettings = "tnum"
-    }
-    private val copyBtn = style.button(Button(activity), outline = true).apply {
-        tag = "settings/sync/copy-endpoint"
-        text = activity.getString(R.string.beanshelf_sync_copy_endpoint)
-        minHeight = style.dp(48)
-        minimumHeight = style.dp(48)
-        HomeVisualIcon.buttonIcon(this, "copy", iconSizeDp = 18, gapDp = 6)
-    }
-    private val copyFeedback = style.text("", TaskProductVisualStyle.auxiliary, "settings/sync/copy-feedback").apply {
-        setTextColor(style.accent)
-        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    private val enabledContent = style.column("settings/sync/enabled-content")
+
+    private val pairingSection = style.column("settings/sync/pairing-box").apply {
+        setPadding(0, style.dp(12), 0, style.dp(12))
         visibility = View.GONE
     }
-    private val pairingBox = style.column("settings/sync/pairing-box").apply {
-        background = style.shape(style.page, outline = true, radius = 12)
-        setPadding(style.dp(12), style.dp(12), style.dp(12), style.dp(12))
-        keepOwnBackdropTreatment()
-        visibility = View.GONE
-    }
+    private val pairingDivider: View
     private val pinDisplay = style.text("", TaskProductVisualStyle.Type(28, 700, 34), "settings/sync/pin-value").apply {
         fontFeatureSettings = "tnum"
         letterSpacing = 0.14f
     }
-    private val pinCountdown = style.text("", TaskProductVisualStyle.auxiliary, "settings/sync/pin-countdown", secondary = true).apply {
+    private val pinCountdown = style.text("", TaskProductVisualStyle.Type(12, 400, 17), "settings/sync/pin-countdown", secondary = true).apply {
         fontFeatureSettings = "tnum"
     }
     private val qrPx = style.dp(124)
@@ -121,16 +123,12 @@ internal class BeanShelfSyncSettingsCard(
         scaleType = ImageView.ScaleType.FIT_CENTER
     }
     private val pairedList = style.column("settings/sync/paired-list")
-    private val lastSyncText = style.text("", TaskProductVisualStyle.auxiliary, "settings/sync/last-sync", secondary = true)
-    private val refreshBtn = style.button(Button(activity), outline = true).apply {
-        tag = "settings/sync/refresh-broadcast"
-        text = activity.getString(R.string.beanshelf_sync_refresh_action)
-        minHeight = style.dp(48)
-        minimumHeight = style.dp(48)
-        HomeVisualIcon.buttonIcon(this, "retry", iconSizeDp = 18, gapDp = 6)
+    private val lastSyncText = style.text("", TaskProductVisualStyle.Type(12, 400, 17), "settings/sync/last-sync", secondary = true)
+    private val refreshBtn = DeviceHubChrome.ghostButton(activity, style, "settings/sync/refresh-broadcast").apply {
+        text = activity.getString(R.string.device_hub_lan_refresh)
     }
 
-    private val observerKey = "settings-sync-card-${System.identityHashCode(card)}"
+    private val observerKey = "settings-sync-card-${System.identityHashCode(mainCard)}"
     private var updatingToggle = false
     private var latestState: BeanShelfSyncOwner.UiState? = null
     private var lastQrUri: String? = null
@@ -149,24 +147,8 @@ internal class BeanShelfSyncSettingsCard(
     }
 
     init {
-        style.add(parent, card)
-
-        val toggleRow = style.row("settings/sync/toggle-row").apply {
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = style.dp(52)
-        }
-        val titleCol = style.column()
-        style.add(titleCol, style.text(activity.getString(R.string.beanshelf_sync_toggle_title), TaskProductVisualStyle.body))
-        style.add(
-            titleCol,
-            style.text(
-                activity.getString(R.string.beanshelf_sync_subtitle),
-                TaskProductVisualStyle.auxiliary,
-                "settings/sync/subtitle",
-                secondary = true,
-            ),
-            2,
-        )
+        // Frameless Hero directly on workspace: 44dp icon tile + [Title + ● Status] + second-line endpoint/copy or subtitle + right switch
+        heroIconTile = DeviceHubChrome.heroIconTile(activity, style, R.drawable.ic_device_bean_sync, photo = false)
         masterSwitch = HoyiSwitch(activity).apply {
             tag = "product/settings/sync/enabled"
             visual.switch(this, 48)
@@ -176,70 +158,102 @@ internal class BeanShelfSyncSettingsCard(
             contentDescription = activity.getString(R.string.beanshelf_sync_toggle_title)
             setOnCheckedChangeListener { _, checked -> onMasterToggleChanged(checked) }
         }
-        toggleRow.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
-        toggleRow.addView(masterSwitch, LinearLayout.LayoutParams(-2, -2))
-        card.addView(toggleRow, LinearLayout.LayoutParams(-1, -2))
-
-        val statusRow = style.row("settings/sync/status-row").apply { gravity = Gravity.CENTER_VERTICAL }
-        statusRow.addView(statusDotHost, LinearLayout.LayoutParams(style.dp(10), style.dp(10)).apply { marginEnd = style.dp(8) })
-        statusRow.addView(statusText, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
-        statusRow.addView(envBadge, LinearLayout.LayoutParams(-2, -2))
-        card.addView(statusRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
-
-        style.add(card, mdnsText, 4)
-        style.add(card, errorLine, 6)
-        card.addView(pendingContainer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
-
-        val endpointRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
-        val endpointTextCol = style.column()
-        style.add(
-            endpointTextCol,
-            style.text(activity.getString(R.string.beanshelf_sync_endpoint_label), TaskProductVisualStyle.auxiliary, secondary = true),
-        )
-        style.add(endpointTextCol, endpointValue, 2)
+        val titleLine = SettingsWrappingActions(activity, style.dp(10)).apply {
+            tag = "settings/sync/status-row"
+            centerRows = true
+            addView(
+                style.text(
+                    activity.getString(R.string.device_hub_beanshelf_title),
+                    TaskProductVisualStyle.Type(22, 700, 28),
+                    "settings/sync/title",
+                ),
+            )
+            addView(statusIndicator.row)
+        }
         copyBtn.setOnClickListener { copyCurrentEndpoint() }
-        endpointRow.addView(endpointTextCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
-        endpointRow.addView(copyBtn, LinearLayout.LayoutParams(-2, -2))
-        endpointBox.addView(endpointRow, LinearLayout.LayoutParams(-1, -2))
-        style.add(endpointBox, copyFeedback, 4)
-        card.addView(endpointBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        endpointLine = SettingsWrappingActions(activity, style.dp(6)).apply {
+            centerRows = true
+            visibility = View.GONE
+            addView(endpointText)
+            addView(copyBtn)
+        }
+        val textCol = style.column().apply {
+            addView(titleLine, LinearLayout.LayoutParams(-1, -2))
+            addView(endpointLine, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
+            style.add(this, heroSubView, 4)
+        }
+        val heroRow = style.row("settings/sync/toggle-row").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(style.dp(2), style.dp(2), style.dp(2), style.dp(12))
+            addView(heroIconTile, LinearLayout.LayoutParams(style.dp(44), style.dp(44)).apply { marginEnd = style.dp(12) })
+            addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
+            addView(masterSwitch, LinearLayout.LayoutParams(-2, -2))
+        }
+        parent.addView(heroRow, LinearLayout.LayoutParams(-1, -2))
+        parent.addView(copyFeedback, LinearLayout.LayoutParams(-1, -2))
+        style.add(parent, errorLine, 4)
+        parent.addView(pendingContainer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(10) })
 
-        style.add(pairingBox, style.text(activity.getString(R.string.beanshelf_sync_pin_title), TaskProductVisualStyle.action))
+        // Single-layer clean card
+        style.add(parent, mainCard, 4)
+
+        style.add(offRow, style.text(activity.getString(R.string.device_hub_beanshelf_off_title), TaskProductVisualStyle.Type(15, 500, 21)))
         style.add(
-            pairingBox,
-            style.text(activity.getString(R.string.beanshelf_sync_pin_hint), TaskProductVisualStyle.auxiliary, secondary = true),
+            offRow,
+            style.text(activity.getString(R.string.device_hub_beanshelf_off_banner), TaskProductVisualStyle.Type(12, 400, 17), secondary = true),
+            3,
+        )
+        mainCard.addView(offRow, LinearLayout.LayoutParams(-1, -2))
+
+        mainCard.addView(enabledContent, LinearLayout.LayoutParams(-1, -2))
+
+        style.add(pairingSection, style.text(activity.getString(R.string.beanshelf_sync_pin_title), TaskProductVisualStyle.Type(15, 550, 21)))
+        style.add(
+            pairingSection,
+            style.text(activity.getString(R.string.beanshelf_sync_pin_hint), TaskProductVisualStyle.Type(12, 400, 17), secondary = true),
             2,
         )
         val pairingRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
         val pinCol = style.column()
-        val refreshPinBtn = style.button(Button(activity), outline = true).apply {
-            tag = "settings/sync/refresh-pin"
+        val refreshPinBtn = DeviceHubChrome.outlineButton(activity, style, "settings/sync/refresh-pin").apply {
             text = activity.getString(R.string.beanshelf_sync_pin_refresh)
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            HomeVisualIcon.buttonIcon(this, "retry", iconSizeDp = 18, gapDp = 6)
             setOnClickListener { owner.rotatePairingPin() }
         }
         style.add(pinCol, pinDisplay, 6)
         style.add(pinCol, pinCountdown, 4)
-        pinCol.addView(refreshPinBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(8) })
+        pinCol.addView(refreshPinBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(10) })
 
         qrFrame.addView(qrImage, LinearLayout.LayoutParams(qrPx, qrPx))
         pairingRow.addView(pinCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
         pairingRow.addView(qrFrame, LinearLayout.LayoutParams(-2, -2))
-        pairingBox.addView(pairingRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
-        card.addView(pairingBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        pairingSection.addView(pairingRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+        enabledContent.addView(pairingSection, LinearLayout.LayoutParams(-1, -2))
 
-        style.divider(card, 12, 10)
-        style.add(card, style.text(activity.getString(R.string.beanshelf_sync_paired_title), TaskProductVisualStyle.action))
-        card.addView(pairedList, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+        pairingDivider = DeviceHubChrome.hairline(style, enabledContent)
 
-        style.divider(card, 10, 10)
-        style.add(card, lastSyncText)
+        val pairedSection = style.column().apply { setPadding(0, style.dp(12), 0, style.dp(8)) }
+        style.add(pairedSection, style.text(activity.getString(R.string.beanshelf_sync_paired_title), TaskProductVisualStyle.Type(15, 550, 21)))
+        pairedSection.addView(pairedList, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+        enabledContent.addView(pairedSection, LinearLayout.LayoutParams(-1, -2))
+
+        DeviceHubChrome.hairline(style, enabledContent)
+
         refreshBtn.setOnClickListener { owner.refreshNetworkAndBroadcast() }
-        card.addView(refreshBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        val footer = style.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(52)
+            setPadding(0, style.dp(6), 0, style.dp(6))
+            addView(lastSyncText, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+            addView(refreshBtn, LinearLayout.LayoutParams(-2, -2))
+        }
+        enabledContent.addView(footer, LinearLayout.LayoutParams(-1, -2))
 
         owner.observe(observerKey, ::renderState)
+    }
+
+    override fun setPhotoMode(photo: Boolean) {
+        DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
+        DeviceHubChrome.applyCardSurface(mainCard, style, photo)
     }
 
     override fun close() {
@@ -313,37 +327,40 @@ internal class BeanShelfSyncSettingsCard(
         pendingContainer.visibility = View.VISIBLE
         state.pendingPairRequests.forEachIndexed { idx, req ->
             val banner = style.column("settings/sync/pending/$idx").apply {
-                background = style.shape(style.selected, outline = true, radius = 12)
-                setPadding(style.dp(12), style.dp(12), style.dp(12), style.dp(12))
+                background = GradientDrawable().apply {
+                    setColor(warning.warningSurface)
+                    cornerRadius = style.dp(14).toFloat()
+                    setStroke(style.dp(1).coerceAtLeast(1), warning.warningBorder)
+                }
+                setPadding(style.dp(14), style.dp(12), style.dp(14), style.dp(12))
                 keepOwnBackdropTreatment()
             }
-            style.add(banner, style.text(activity.getString(R.string.beanshelf_sync_pending_title), TaskProductVisualStyle.action))
+            style.add(
+                banner,
+                style.text(activity.getString(R.string.beanshelf_sync_pending_title), TaskProductVisualStyle.action).apply {
+                    setTextColor(warning.warningInk)
+                },
+            )
             val devName = req.clientDeviceName.ifBlank { req.clientId }
             style.add(
                 banner,
                 style.text(
                     activity.getString(R.string.beanshelf_sync_pending_body, devName, req.confirmationPin),
-                    TaskProductVisualStyle.body,
-                ),
+                    TaskProductVisualStyle.auxiliary,
+                ).apply { setTextColor(warning.warningInk) },
                 4,
             )
-            val btnRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
-            val approveBtn = style.button(Button(activity), primary = true).apply {
-                tag = "settings/sync/pending/approve/${req.pairSessionId}"
+            val btnRow = SettingsWrappingActions(activity, style.dp(8))
+            val approveBtn = DeviceHubChrome.primaryButton(activity, style, "settings/sync/pending/approve/${req.pairSessionId}").apply {
                 text = activity.getString(R.string.beanshelf_sync_pending_approve)
-                minHeight = style.dp(48)
-                minimumHeight = style.dp(48)
                 setOnClickListener { owner.approvePairing(req.pairSessionId) }
             }
-            val rejectBtn = style.button(Button(activity), outline = true).apply {
-                tag = "settings/sync/pending/reject/${req.pairSessionId}"
+            val rejectBtn = DeviceHubChrome.outlineButton(activity, style, "settings/sync/pending/reject/${req.pairSessionId}").apply {
                 text = activity.getString(R.string.beanshelf_sync_pending_reject)
-                minHeight = style.dp(48)
-                minimumHeight = style.dp(48)
                 setOnClickListener { owner.rejectPairing(req.pairSessionId) }
             }
-            btnRow.addView(approveBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
-            btnRow.addView(rejectBtn, LinearLayout.LayoutParams(0, -2, 1f))
+            btnRow.addView(approveBtn)
+            btnRow.addView(rejectBtn)
             banner.addView(btnRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
             pendingContainer.addView(
                 banner,
@@ -359,20 +376,22 @@ internal class BeanShelfSyncSettingsCard(
                 pairedList,
                 style.text(
                     activity.getString(R.string.beanshelf_sync_paired_empty),
-                    TaskProductVisualStyle.auxiliary,
+                    TaskProductVisualStyle.Type(13, 400, 18),
                     "settings/sync/paired-empty",
                     secondary = true,
-                ),
+                ).apply { setPadding(0, style.dp(4), 0, style.dp(4)) },
             )
             return
         }
         state.pairedDevices.forEachIndexed { idx, device ->
+            if (idx > 0) DeviceHubChrome.hairline(style, pairedList)
             val row = style.row("settings/sync/paired/${device.clientId}").apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, style.dp(6), 0, style.dp(6))
+                minimumHeight = style.dp(52)
+                setPadding(0, style.dp(8), 0, style.dp(8))
             }
             val infoCol = style.column()
-            style.add(infoCol, style.text(device.deviceName, TaskProductVisualStyle.body))
+            style.add(infoCol, style.text(device.deviceName, TaskProductVisualStyle.Type(14, 500, 20)))
             val syncLine = if (device.lastSyncMs > 0L) {
                 val ts = timeFormat.format(Date(device.lastSyncMs))
                 val base = activity.getString(R.string.beanshelf_sync_paired_last_sync, ts)
@@ -380,21 +399,14 @@ internal class BeanShelfSyncSettingsCard(
             } else {
                 activity.getString(R.string.beanshelf_sync_paired_never_synced)
             }
-            style.add(infoCol, style.text(syncLine, TaskProductVisualStyle.auxiliary, secondary = true), 2)
-            val unpairBtn = style.button(Button(activity), primary = false, outline = false).apply {
-                tag = "settings/sync/unpair/${device.clientId}"
+            style.add(infoCol, style.text(syncLine, TaskProductVisualStyle.Type(12, 400, 17), secondary = true), 2)
+            val unpairBtn = DeviceHubChrome.ghostButton(activity, style, "settings/sync/unpair/${device.clientId}", danger = true).apply {
                 text = activity.getString(R.string.beanshelf_sync_unpair)
-                setTextColor(activity.getColor(R.color.mobile_danger))
-                minHeight = style.dp(48)
-                minimumHeight = style.dp(48)
                 setOnClickListener { confirmUnpair(device) }
             }
             row.addView(infoCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
             row.addView(unpairBtn, LinearLayout.LayoutParams(-2, -2))
-            pairedList.addView(
-                row,
-                LinearLayout.LayoutParams(-1, -2).apply { if (idx > 0) topMargin = style.dp(4) },
-            )
+            pairedList.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
     }
 
@@ -407,7 +419,7 @@ internal class BeanShelfSyncSettingsCard(
                 owner.unpairDevice(device.clientId)
             }
             .create()
-        activity.trackDialog(AppDialog.show(confirm))
+        trackDialog(AppDialog.show(confirm))
     }
 
     private fun renderState(state: BeanShelfSyncOwner.UiState) {
@@ -418,28 +430,24 @@ internal class BeanShelfSyncSettingsCard(
         }
         updatingToggle = false
 
-        statusDotHost.removeAllViews()
-        val dotColor = if (state.running) style.accent else ColorUtils.setAlphaComponent(style.muted, 140)
-        statusDotHost.addView(HomeVisualIcon(activity, "statusDot", dotColor), LinearLayout.LayoutParams(style.dp(10), style.dp(10)))
-        statusText.text = activity.getString(
-            if (state.running) R.string.beanshelf_sync_status_running else R.string.beanshelf_sync_status_stopped,
-        )
-        val displayPort = if (state.boundPort > 0) state.boundPort else beanShelfSyncDefaultPort(state.serverAppId, BuildConfig.MOCK_MODE)
-        envBadge.text = activity.getString(
-            if (BuildConfig.MOCK_MODE || state.serverAppId.endsWith(".mock")) {
-                R.string.beanshelf_sync_env_mock
-            } else {
-                R.string.beanshelf_sync_env_formal
-            },
-            displayPort,
-        )
+        val running = state.running && state.boundPort > 0
+        val lan = state.lanIp?.takeIf(String::isNotBlank)
+        currentEndpoint = if (running) "${lan ?: "127.0.0.1"}:${state.boundPort}" else ""
 
-        mdnsText.visibility = if (state.running) View.VISIBLE else View.GONE
-        mdnsText.text = if (state.nsdRegistered && state.nsdServiceName.isNotBlank()) {
-            activity.getString(R.string.beanshelf_sync_mdns_online, state.nsdServiceName)
-        } else {
-            activity.getString(R.string.beanshelf_sync_mdns_offline)
-        }
+        DeviceHubChrome.styleStatus(
+            statusIndicator,
+            activity,
+            style,
+            warning,
+            activity.getString(if (running) R.string.device_hub_status_running else R.string.device_hub_status_off),
+            if (running) DeviceHubChrome.StatusTone.LIVE else DeviceHubChrome.StatusTone.NEUTRAL,
+            alwaysMutedText = !running,
+        )
+        endpointLine.visibility = if (running) View.VISIBLE else View.GONE
+        heroSubView.visibility = if (running) View.GONE else View.VISIBLE
+        if (running) DeviceHubChrome.updateText(endpointText, currentEndpoint)
+        copyBtn.visibility = if (running) View.VISIBLE else View.GONE
+        if (!running) copyFeedback.visibility = View.GONE
 
         if (!state.lastError.isNullOrBlank()) {
             errorLine.text = state.lastError
@@ -448,19 +456,15 @@ internal class BeanShelfSyncSettingsCard(
             errorLine.visibility = View.GONE
         }
 
+        val showExpanded = state.enabled || state.running || state.pendingPairRequests.isNotEmpty()
+        offRow.visibility = if (showExpanded) View.GONE else View.VISIBLE
+        enabledContent.visibility = if (showExpanded) View.VISIBLE else View.GONE
+
         renderPendingRequests(state)
 
-        if (state.running && state.boundPort > 0) {
-            endpointBox.visibility = View.VISIBLE
-            pairingBox.visibility = View.VISIBLE
-            val lan = state.lanIp
-            currentEndpoint = if (!lan.isNullOrBlank()) "$lan:${state.boundPort}" else "127.0.0.1:${state.boundPort}"
-            endpointValue.text = if (!lan.isNullOrBlank()) {
-                currentEndpoint
-            } else {
-                activity.getString(R.string.beanshelf_sync_endpoint_unavailable, state.boundPort)
-            }
-
+        if (running) {
+            pairingSection.visibility = View.VISIBLE
+            pairingDivider.visibility = View.VISIBLE
             if (state.activePin.isNullOrBlank() && !autoPinEnsured) {
                 autoPinEnsured = true
                 owner.ensurePairingPin()
@@ -471,10 +475,8 @@ internal class BeanShelfSyncSettingsCard(
             tickHandler.postDelayed(ticker, 1000L)
         } else {
             autoPinEnsured = false
-            currentEndpoint = ""
-            endpointBox.visibility = View.GONE
-            pairingBox.visibility = View.GONE
-            copyFeedback.visibility = View.GONE
+            pairingSection.visibility = View.GONE
+            pairingDivider.visibility = View.GONE
             tickHandler.removeCallbacks(ticker)
         }
 
@@ -485,7 +487,7 @@ internal class BeanShelfSyncSettingsCard(
             activity.getString(
                 R.string.beanshelf_sync_last_sync_summary,
                 ts,
-                state.lastSyncSummary.ifBlank { activity.getString(R.string.beanshelf_sync_status_running) },
+                state.lastSyncSummary.ifBlank { activity.getString(R.string.device_hub_status_running) },
             )
         } else {
             activity.getString(R.string.beanshelf_sync_last_sync_none)

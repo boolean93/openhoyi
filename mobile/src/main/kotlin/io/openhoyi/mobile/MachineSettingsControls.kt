@@ -546,18 +546,18 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 }
                 (if (button is HoyiSwitch) functionGrid else choiceGrid).addView(row)
             }
+            style.divider(controls, top = 4, bottom = 4)
+            style.add(controls, choiceGrid, 0)
             style.add(functionsCard, functionGrid, 4)
-            style.divider(functionsCard, top = 2, bottom = 2)
-            style.add(functionsCard, choiceGrid, 0)
-            style.divider(functionsCard, top = 2, bottom = 2)
+            style.divider(functionsCard, top = 4, bottom = 4)
             machineModes = MachineModeControls(host, settingsPanel = true) { change ->
                 submitSetting(change)
                 render()
             }.also { functionsCard.addView(it, LinearLayout.LayoutParams(-1,-2)) }
             body.addView(recoveryCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
             style.add(body, SettingsColumns(host, style, controls, functionsCard, org.json.JSONObject(),
-                firstFraction = .46f, gapDp = 14, minimumFirstWidth = { dp(345) }, minimumSecondWidth = { dp(380) },
-                stackGapDp = 12, onMeasuredSplit = { split ->
+                firstFraction = .48f, gapDp = 14, minimumFirstWidth = { dp(345) }, minimumSecondWidth = { dp(380) },
+                stackGapDp = 12, equalizeHeight = true, onMeasuredSplit = { split ->
                     grouped.forEach { it.setWideDraftLayout(split) }
                     val tablet = split && resources.configuration.smallestScreenWidthDp >= 600
                     grouped[1].setTabletQuantityAlignment(tablet)
@@ -569,26 +569,30 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             body.addView(settings)
             standbySection.removeView(standbyCard)
             style.add(documentSections.getValue("schedule"), standbyCard)
-            controlsPane.removeView(maintenanceSection);maintenanceSection.visibility=View.VISIBLE
-            val maintRecovery = MachineRecoveryCard(
-                context = host,
-                style = style,
-                onConnect = { openSection("devices") },
-                onRefreshReadback = { refreshReadback() },
-                onAcknowledge = { showRecoveryConfirmDialog() },
-                onOpenMaintenance = { openSection("maintenance") },
-            ).also { maintenanceRecoveryCard = it }
-            val maintWarning = ExtractionHistoryVisualStyle(host)
-            val maintBanner = style.text("", TaskProductVisualStyle.auxiliary, "settings/maintenance/blocked-banner").apply {
-                setTextColor(maintWarning.warningInk)
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                background = style.shape(maintWarning.warningSurface, outline = true, radius = 12)
-                keepOwnBackdropTreatment()
-                visibility = View.GONE
-            }.also { maintenanceBlockedBanner = it }
-            maintenanceSection.addView(maintRecovery, 0, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-            maintenanceSection.addView(maintBanner, 1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-            documentSections.getValue("maintenance").addView(maintenanceSection)
+            controlsPane.removeView(maintenanceSection)
+            val maintenanceTarget = documentSections["maintenance"]
+            if (maintenanceTarget != null) {
+                maintenanceSection.visibility = View.VISIBLE
+                val maintRecovery = MachineRecoveryCard(
+                    context = host,
+                    style = style,
+                    onConnect = { openSection("devices") },
+                    onRefreshReadback = { refreshReadback() },
+                    onAcknowledge = { showRecoveryConfirmDialog() },
+                    onOpenMaintenance = { openSection("maintenance") },
+                ).also { maintenanceRecoveryCard = it }
+                val maintWarning = ExtractionHistoryVisualStyle(host)
+                val maintBanner = style.text("", TaskProductVisualStyle.auxiliary, "settings/maintenance/blocked-banner").apply {
+                    setTextColor(maintWarning.warningInk)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    background = style.shape(maintWarning.warningSurface, outline = true, radius = 12)
+                    keepOwnBackdropTreatment()
+                    visibility = View.GONE
+                }.also { maintenanceBlockedBanner = it }
+                maintenanceSection.addView(maintRecovery, 0, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+                maintenanceSection.addView(maintBanner, 1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+                maintenanceTarget.addView(maintenanceSection)
+            }
         } else         if (embedded) {
             overview.visibility = View.GONE
             tabsScroll.visibility = View.GONE

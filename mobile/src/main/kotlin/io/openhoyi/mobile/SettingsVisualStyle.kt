@@ -246,7 +246,9 @@ internal class SettingsWrappingActions(context: Context, private val gap: Int) :
 internal class SettingsColumns(context:Context,private val style:TaskProductVisualStyle,val first:View,val second:View,
     private val evidence:JSONObject, private val firstFraction:Float=.4f,
     private val minimumFirstWidth:(()->Int)?=null, private val minimumSecondWidth:(()->Int)?=null,
-    private val stackGapDp: Int = 24, private val gapDp: Int = 24, private val onMeasuredSplit: (Boolean) -> Unit = {}):ViewGroup(context) {
+    private val stackGapDp: Int = 24, private val gapDp: Int = 24,
+    private val equalizeHeight: Boolean = false,
+    private val onMeasuredSplit: (Boolean) -> Unit = {}):ViewGroup(context) {
     private var split=false
     var compactDeviceStack = false
     init {addView(first);addView(second)}
@@ -263,6 +265,11 @@ internal class SettingsColumns(context:Context,private val style:TaskProductVisu
         first.measure(MeasureSpec.makeMeasureSpec(firstWidth,MeasureSpec.EXACTLY),free)
         second.measure(MeasureSpec.makeMeasureSpec(secondWidth,MeasureSpec.EXACTLY),free)
         val natural=if(split)maxOf(first.measuredHeight,second.measuredHeight) else first.measuredHeight+style.dp(if (compactDeviceStack) 0 else stackGapDp)+second.measuredHeight
+        if (split && equalizeHeight) {
+            val exactH = MeasureSpec.makeMeasureSpec(natural, MeasureSpec.EXACTLY)
+            if (first.measuredHeight != natural) first.measure(MeasureSpec.makeMeasureSpec(firstWidth, MeasureSpec.EXACTLY), exactH)
+            if (second.measuredHeight != natural) second.measure(MeasureSpec.makeMeasureSpec(secondWidth, MeasureSpec.EXACTLY), exactH)
+        }
         evidence.put("split",split).put("actualWidthPx",width).put("leftWidthPx",firstWidth).put("rightWidthPx",secondWidth).put("naturalHeightPx",natural)
         setMeasuredDimension(resolveSize(width,widthMeasureSpec),resolveSize(natural,heightMeasureSpec))
     }
@@ -271,7 +278,7 @@ internal class SettingsColumns(context:Context,private val style:TaskProductVisu
             val left=if(layoutDirection==LAYOUT_DIRECTION_RTL)width-start-view.measuredWidth else start
             view.layout(left,top,left+view.measuredWidth,top+view.measuredHeight)
         }
-        place(first,0,0);place(second,if(split)first.measuredWidth+style.dp(24) else 0,if(split)0 else first.measuredHeight+style.dp(if (compactDeviceStack) 0 else stackGapDp))
+        place(first,0,0);place(second,if(split)first.measuredWidth+style.dp(gapDp) else 0,if(split)0 else first.measuredHeight+style.dp(if (compactDeviceStack) 0 else stackGapDp))
     }
 }
 

@@ -75,11 +75,20 @@ internal class ScaleVisualMigrationChecks(private val test: Instrumentation) {
     private fun root(activity: Activity): View = activity.findViewById(android.R.id.content)
     private fun field(owner: Any, name: String): Any? {
         val page = (owner as? MainActivity)?.supportFragmentManager?.primaryNavigationFragment
+        if (owner is DeviceHubActivity) {
+            if (name == "owner") return owner.currentService
+            if (name == "rows") {
+                val dialog = DeviceHubActivity::class.java.getDeclaredField("activeScanDialog").apply { isAccessible = true }.get(owner) as? DeviceHubBleScanDialog
+                if (dialog != null) {
+                    return DeviceHubBleScanDialog::class.java.getDeclaredField("candidatesHost").apply { isAccessible = true }.get(dialog)
+                }
+                return owner.findViewById<View>(android.R.id.content).findViewWithTag<View>("device-hub/master-list")
+            }
+        }
         if(owner is MainActivity && page is AppSettingsFragment) {
             if(name=="owner")return owner.currentService
             if(name=="rows") {
-                val controls=page.javaClass.getDeclaredField("deviceControls").apply {isAccessible=true}.get(page) as SettingsDeviceControls
-                return controls.javaClass.getDeclaredField("candidates").apply {isAccessible=true}.get(controls)
+                return owner.findViewById<View>(android.R.id.content).findViewWithTag<View>("settings/devices/hub-tiles")
             }
         }
         val target = page?.takeIf { runCatching { it.javaClass.getDeclaredField(name) }.isSuccess } ?: owner
@@ -594,10 +603,14 @@ internal class ScaleVisualMigrationChecks(private val test: Instrumentation) {
         } finally {test.removeMonitor(monitor)}
     }
     private fun render(activity:Activity) {main {
+        if (activity is DeviceHubActivity) {
+            activity.refreshAll()
+            return@main
+        }
         if(activity is MainActivity && activity.supportFragmentManager.primaryNavigationFragment is AppSettingsFragment) {
             val page=activity.supportFragmentManager.primaryNavigationFragment as AppSettingsFragment
-            val controls=page.javaClass.getDeclaredField("deviceControls").apply {isAccessible=true}.get(page) as SettingsDeviceControls
-            controls.render(activity.currentService)
+            val overview=page.javaClass.getDeclaredField("deviceHubOverview").apply {isAccessible=true}.get(page) as DeviceHubOverviewCard
+            overview.render(activity.currentService)
             return@main
         }
         val owner=(activity as? MainActivity)?.let {MainPageTestHost(test,it).active("root:SCALE")} ?: activity
@@ -1514,22 +1527,35 @@ internal class ScaleVisualMigrationChecks(private val test: Instrumentation) {
                     .put("fadeMs",documentScroll.scrollBarFadeDuration)
             }
         } finally {main {if(observingScroll) documentScroll.viewTreeObserver.removeOnScrollChangedListener(scrollObserver)}}
-        fun checkCandidates(values: List<io.openhoyi.bluetooth.DiscoveredDevice>) {
+        fun checkCandidates(target: DeviceHubActivity, values: List<io.openhoyi.bluetooth.DiscoveredDevice>) {
+            val hostView = field(target, "rows") as View
             values.forEach { candidate ->
-                val row = tagged(activity, "product/devices/candidate/${candidate.address}/connect") as Button
-                reveal(activity, row)
+                val row = requireNotNull(hostView.findViewWithTag<Button>("product/devices/candidate/${candidate.address}/connect"))
                 main {
-                    val text=nodes(row.parent as View).filterIsInstance<TextView>().joinToString(" ") {it.text}
+                    val card = requireNotNull(hostView.findViewWithTag<View>("device-hub/scan-dialog/candidate/${candidate.address}"))
+                    val text = nodes(card).filterIsInstance<TextView>().joinToString(" ") { it.text }
                     check(text.contains(candidate.advertisedName) && text.contains(candidate.address))
                     if (candidate.scaleProtocolId == io.openhoyi.session.FelicitaReadOnlyScaleProtocolAdapter.id)
-                        check(text.contains(activity.getString(R.string.scale_read_only_live)))
+                        check(text.contains(target.getString(R.string.scale_tag_read_only_weight)))
                 }
             }
         }
-        checkCandidates(candidates(3)); state("main-three-rows-reachable")
-        setCandidates(scope,activity,emptyList());state("empty")
-        setCandidates(scope,activity,candidates(3,true));checkCandidates(candidates(3,true));state("long-name")
-        setCandidates(scope,activity,candidates(40))
+        val hubMonitor = test.addMonitor(DeviceHubActivity::class.java.name, null, false)
+        var hub: DeviceHubActivity? = null
+        try {
+            main { host.openSettingsSection("scale") }
+            hub = requireNotNull(test.waitForMonitorWithTimeout(hubMonitor, 10000)) as DeviceHubActivity
+            await("device hub bound for candidate checks") { hub.currentService === scope.ownerService }
+            main { hub.openBleScanDialog(io.openhoyi.session.DeviceRole.BOOKOO) }
+            setCandidates(scope, hub, candidates(3)); checkCandidates(hub, candidates(3)); state("main-three-rows-reachable")
+            setCandidates(scope, hub, emptyList()); state("empty")
+            setCandidates(scope, hub, candidates(3, true)); checkCandidates(hub, candidates(3, true)); state("long-name")
+            setCandidates(scope, hub, candidates(40))
+        } finally {
+            test.removeMonitor(hubMonitor)
+            hub?.let { page -> main { if (!page.isDestroyed) page.finish() } }
+        }
+        await("return to settings document after device hub") { activity.hasWindowFocus() && !root(activity).isLayoutRequested }
         var scroll=tagged(activity,"settings/document/scroll") as ScrollView
         main {check(scroll.canScrollVertically(1))}
         val beforeFolder=File(folder,"forty-gesture").apply {check(isDirectory || mkdirs())}
@@ -1577,7 +1603,10 @@ internal class ScaleVisualMigrationChecks(private val test: Instrumentation) {
         main {check(scroll.scrollY==saved)}
         activity=recreate(activity);render(activity);frames.committedFrame(root(activity))
         scroll=tagged(activity,"settings/document/scroll") as ScrollView
-        main {check(scroll.scrollY==saved);check(nodes(field(activity,"rows") as View).filterIsInstance<Button>().size==40)}
+        main {
+            check(scroll.scrollY == saved)
+            check(tagged(activity, "settings/devices/overview-card").isShown)
+        }
         state("forty-recreated")
         val monitor=test.addMonitor(ScaleSettingsActivity::class.java.name,null,false)
         var settings:Activity?=null
@@ -1594,80 +1623,82 @@ internal class ScaleVisualMigrationChecks(private val test: Instrumentation) {
     }
     private fun batteryStatus(scope: Scope, activity: Activity, directory: File, screen: String): JSONObject {
         val host = activity as MainActivity
-        main {
-            check((host.resources.configuration.smallestScreenWidthDp >= 600) == (screen == "tablet"))
-            host.openSettingsSection("scale")
-        }
-        val status = tagged(host, "settings/devices/status/BOOKOO") as TextView
-        val change = tagged(host, "settings/devices/change/BOOKOO") as Button
-        val states = JSONObject()
-        fun checkStatus(state: DeviceState, percent: Int?, label: String) {
-            await("settings scale battery: $label") {
-                val connectedText = DeviceStatusText.label(host, state)
-                val visible = status.text.toString()
-                visible.startsWith(connectedText) &&
-                    visible.contains('\uFFFC') == (percent != null) &&
-                    (percent == null || visible.endsWith(host.getString(R.string.settings_scale_battery_percent, percent)))
-            }
-            reveal(host, status)
+        val hubMonitor = test.addMonitor(DeviceHubActivity::class.java.name, null, false)
+        var hub: DeviceHubActivity? = null
+        try {
             main {
-                val layout = requireNotNull(status.layout)
-                val value = status.text
-                if (percent != null) {
-                    check(layout.lineCount == 1 && layout.getEllipsisCount(0) == 0 && layout.getLineEnd(0) == value.length)
-                    val image = (value as android.text.Spanned).getSpans(0, value.length, android.text.style.ImageSpan::class.java)
-                    check(image.size == 1 && image.single().drawable.bounds.width() > 0)
-                    check(status.contentDescription?.contains(host.getString(R.string.settings_scale_battery_percent, percent)) == true)
-                    if (screen == "phone") check(change.isShown)
-                    if (change.isShown) {
-                        check(change.text == host.getString(R.string.home_visual_change))
-                        check(change.height >= HoyiUi.dp(host, 48) && whole(observation(change)))
+                check((host.resources.configuration.smallestScreenWidthDp >= 600) == (screen == "tablet"))
+                host.openSettingsSection("scale")
+            }
+            hub = requireNotNull(test.waitForMonitorWithTimeout(hubMonitor, 10000)) as DeviceHubActivity
+            await("device hub scale detail ready") {
+                hub.hasWindowFocus() && hub.currentService === scope.ownerService &&
+                    root(hub).findViewWithTag<View>("device-hub/scale/status-pill")?.isShown == true
+            }
+            val status = tagged(hub, "device-hub/scale/status-pill") as TextView
+            val change = tagged(hub, "device-hub/scale/change") as Button
+            val states = JSONObject()
+            fun checkStatus(state: DeviceState, percent: Int?, label: String) {
+                await("settings scale battery: $label") {
+                    val expectedBase = DeviceStatusText.scaleConnectionLabel(hub, state, nonGramUnit = null)
+                    val expected = if (state == DeviceState.READY && percent != null) "$expectedBase · $percent%" else expectedBase
+                    status.text.toString() == expected
+                }
+                reveal(hub, status)
+                main {
+                    val layout = requireNotNull(status.layout)
+                    if (percent != null && state == DeviceState.READY) {
+                        check(layout.lineCount == 1 && layout.getEllipsisCount(0) == 0 && layout.getLineEnd(0) == status.text.length)
+                        check(change.isShown && change.height >= HoyiUi.dp(hub, 48) && whole(observation(change)))
                         val changeBounds = Rect(); val statusBounds = Rect()
                         check(change.getGlobalVisibleRect(changeBounds) && status.getGlobalVisibleRect(statusBounds))
                         check(!Rect.intersects(changeBounds, statusBounds)) { "Battery squeezed or overlaps Change" }
                     }
-                } else check(status.contentDescription == null)
-                states.put(label, JSONObject().put("lineCount", layout.lineCount)
-                    .put("changeVisible", change.isShown).put("percent", percent ?: JSONObject.NULL))
+                    states.put(label, JSONObject().put("lineCount", layout.lineCount)
+                        .put("changeVisible", change.isShown).put("percent", percent ?: JSONObject.NULL))
+                }
             }
+            fun offer(battery: Int, at: Long): ScaleObservation {
+                val packet = ByteArray(20).apply {
+                    this[0] = 3; this[1] = 11; this[6] = 43; this[9] = 25; this[10] = 43
+                    this[13] = battery.toByte()
+                    this[19] = take(19).fold(0) { sum, byte -> sum xor (byte.toInt() and 255) }.toByte()
+                }
+                val decoded = (io.openhoyi.protocol.ScaleObservationDecoder.bookoo(packet, at)
+                    as io.openhoyi.protocol.DecodeResult.Valid).value
+                return decoded.copy(evidence = ScaleEvidence.LIVE_READ_ONLY,
+                    capabilities = ScaleCapabilities(deviceFlow = true, battery = true)).also {
+                    scope.offer(DeviceState.READY, it)
+                }
+            }
+            scope.offer(DeviceState.READY, null)
+            checkStatus(DeviceState.READY, null, "awaiting")
+            offer(0, 100000L)
+            checkStatus(DeviceState.READY, 0, "valid-zero")
+            offer(100, 100000L)
+            checkStatus(DeviceState.READY, 100, "full")
+            val sample = offer(62, 100000L)
+            checkStatus(DeviceState.READY, 62, "visible")
+            frames.screenshot(hub, root(hub), File(directory, "battery-visible.png")) { JSONObject() }
+            offer(255, 100000L)
+            checkStatus(DeviceState.READY, null, "invalid")
+            offer(62, 100000L)
+            checkStatus(DeviceState.READY, 62, "before-stale")
+            scope.advance(101501L)
+            checkStatus(DeviceState.READY, null, "stale")
+            scope.offer(DeviceState.CONNECTING, null)
+            checkStatus(DeviceState.CONNECTING, null, "switch")
+            scope.offer(DeviceState.READY,
+                sample.copy(capabilities = ScaleCapabilities(), batteryPercent = null, receivedAtMs = 101501L))
+            checkStatus(DeviceState.READY, null, "unsupported")
+            frames.screenshot(hub, root(hub), File(directory, "battery-hidden.png")) { JSONObject() }
+            scope.offer(DeviceState.DISCONNECTED, null)
+            checkStatus(DeviceState.DISCONNECTED, null, "disconnected")
+            return states
+        } finally {
+            test.removeMonitor(hubMonitor)
+            hub?.let { page -> main { if (!page.isDestroyed) page.finish() } }
         }
-        fun offer(battery: Int, at: Long): ScaleObservation {
-            val packet = ByteArray(20).apply {
-                this[0] = 3; this[1] = 11; this[6] = 43; this[9] = 25; this[10] = 43
-                this[13] = battery.toByte()
-                this[19] = take(19).fold(0) { sum, byte -> sum xor (byte.toInt() and 255) }.toByte()
-            }
-            val decoded = (io.openhoyi.protocol.ScaleObservationDecoder.bookoo(packet, at)
-                as io.openhoyi.protocol.DecodeResult.Valid).value
-            return decoded.copy(evidence = ScaleEvidence.LIVE_READ_ONLY,
-                capabilities = ScaleCapabilities(deviceFlow = true, battery = true)).also {
-                scope.offer(DeviceState.READY, it)
-            }
-        }
-        scope.offer(DeviceState.READY, null)
-        checkStatus(DeviceState.READY, null, "awaiting")
-        offer(0, 100000L)
-        checkStatus(DeviceState.READY, 0, "valid-zero")
-        offer(100, 100000L)
-        checkStatus(DeviceState.READY, 100, "full")
-        val sample = offer(62, 100000L)
-        checkStatus(DeviceState.READY, 62, "visible")
-        frames.screenshot(host, root(host), File(directory, "battery-visible.png")) { JSONObject() }
-        offer(255, 100000L)
-        checkStatus(DeviceState.READY, null, "invalid")
-        offer(62, 100000L)
-        checkStatus(DeviceState.READY, 62, "before-stale")
-        scope.advance(101501L)
-        checkStatus(DeviceState.READY, null, "stale")
-        scope.offer(DeviceState.CONNECTING, null)
-        checkStatus(DeviceState.CONNECTING, null, "switch")
-        scope.offer(DeviceState.READY,
-            sample.copy(capabilities = ScaleCapabilities(), batteryPercent = null, receivedAtMs = 101501L))
-        checkStatus(DeviceState.READY, null, "unsupported")
-        frames.screenshot(host, root(host), File(directory, "battery-hidden.png")) { JSONObject() }
-        scope.offer(DeviceState.DISCONNECTED, null)
-        checkStatus(DeviceState.DISCONNECTED, null, "disconnected")
-        return states
     }
 
     fun run(arguments:Bundle):Int {

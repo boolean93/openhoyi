@@ -43,26 +43,7 @@ class AppSettingsFragment : Fragment() {
     private var documentState: Bundle? = null
     private var pendingSection: String? = null
     private var machineState: Bundle? = null
-    private var deviceControls: SettingsDeviceControls? = null
-    private var unobserveLabelPrinter: (() -> Unit)? = null
-    private var beanShelfSyncCard: BeanShelfSyncSettingsHandle? = null
-    private var openMcpCard: OpenMcpSettingsHandle? = null
-    private var diagnosticState: TextView? = null
-    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (result.isNotEmpty() && result.values.all { it }) {
-            if(BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)manualBleScanAgain() else deviceControls?.resumeScan()
-        }
-        else deviceControls?.error(getString(R.string.home_permission_required))
-    }
-    private val bluetooth = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            if(BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)manualBleScanAgain() else deviceControls?.resumeScan()
-        }
-        else deviceControls?.error(getString(R.string.coffee_guide_bluetooth_required))
-    }
-    private fun manualBleScanAgain() {
-        context?.let { android.widget.Toast.makeText(it,R.string.manual_real_ble_scan_again,android.widget.Toast.LENGTH_SHORT).show() }
-    }
+    private var deviceHubOverview: DeviceHubOverviewCard? = null
     fun openSection(key: String) { val current=document;if(current==null)pendingSection=key else current.navigate(key) }
     override fun onSaveInstanceState(outState: Bundle) {
         document?.save(outState)
@@ -95,31 +76,12 @@ class AppSettingsFragment : Fragment() {
     private val refreshCapabilities = object : Runnable {
         override fun run() { serviceObserver(service); refreshHandler.postDelayed(this, 500) }
     }
-    private var scaleCapabilities: TextView? = null
     private val serviceObserver: (MobileService?) -> Unit = {
         service = it
-        deviceControls?.render(it)
+        deviceHubOverview?.render(it)
         fun badge(state: String?): String? = SettingsOperationFeedback.badge(state)?.let(::getString)
         document?.setStatus("machine",badge(it?.machineSettingStatusState?.name))
         document?.setStatus("schedule",badge(it?.scheduleWriteState?.name))
-        document?.setStatus("maintenance",badge(it?.cupResetState?.name))
-        val current = it?.snapshot
-        val diagnosticText = listOf(
-            FirmwarePresentation(requireContext()).describe(it?.coffeeFirmware, current?.coffeeState ?: io.openhoyi.session.DeviceState.DISCONNECTED, BuildConfig.MOCK_MODE, current?.coffeeFailure),
-            MachineAlarms(requireContext()).describe(current?.alarmBits, current?.alarmAt, android.os.SystemClock.elapsedRealtime())
-        ).joinToString("\n")
-        diagnosticState?.let { view -> if(view.text.toString()!=diagnosticText)view.text=diagnosticText }
-        val snapshot = it?.snapshot
-        val realScale = !BuildConfig.MOCK_MODE || it?.isFirmwareVmActive == true
-        val actual = snapshot?.scaleCapabilities?.takeIf { snapshot.scaleState == io.openhoyi.session.DeviceState.READY && realScale }
-        val capabilitiesText = ScaleCapabilityPresentation.detailLines(
-            context = requireContext(),
-            capabilities = actual,
-            evidence = snapshot?.scaleObservation?.evidence,
-            disconnectedAsNoDevice = false,
-            nonGramUnit = snapshot?.scaleNonGramUnit?.takeIf { realScale },
-        )
-        scaleCapabilities?.let {view->if(view.text.toString()!=capabilitiesText)view.text=capabilitiesText}
     }
     private val export = registerForActivityResult(object : ActivityResultContracts.CreateDocument("application/zip") {
         override fun createIntent(context: android.content.Context, input: String): Intent =
@@ -156,13 +118,9 @@ class AppSettingsFragment : Fragment() {
         val ai = root.section("ai", getString(R.string.ai_title))
         style.add(ai, AiSettingsCard.create(activity, style).also { it.markSettingsGroupMaterial(style, raiseOnWide = false) })
         val sections = linkedMapOf(
-            "devices" to root.section("devices", getString(R.string.home_device_connection)),
+            "devices" to root.section("devices", getString(R.string.device_hub_title)),
             "machine" to root.section("machine", getString(R.string.settings_section_machine)),
             "schedule" to root.section("schedule", getString(R.string.settings_section_schedule)),
-            "scale" to root.section("scale", getString(R.string.scale_title)),
-            "printer" to root.section("printer", getString(R.string.label_printer_settings_section)),
-            "sync" to root.section("sync", getString(R.string.beanshelf_sync_section)),
-            "mcp" to root.section("mcp", getString(R.string.open_mcp_section)),
             "shortcuts" to root.section("shortcuts", getString(R.string.shortcut_start_settings_title)),
             "recipe-dock" to root.section("recipe-dock", getString(R.string.settings_category_extraction_dock)),
             "chart" to root.section("chart", getString(R.string.fixed_chart_section)),
@@ -171,31 +129,18 @@ class AppSettingsFragment : Fragment() {
             "feedback" to root.section("feedback", getString(R.string.settings_section_feedback)),
             "maintenance" to root.section("maintenance", getString(R.string.settings_section_maintenance)),
             "about" to root.section("about", getString(R.string.settings_section_about)))
-        val scanSection = root.arrangeDeviceOverview()
         val diagnostics = sections.getValue("maintenance")
-        val cupGroup = style.column()
         val serviceGroup = style.column()
-        val cupDetails = root.disclosure(cupGroup, "cups", getString(R.string.machine_settings_cups_title), flat = true)
         val maintenanceDetails = root.disclosure(serviceGroup, "maintenance",
             getString(R.string.settings_hig_diagnostic_storage), flat = true)
 
-        val connectionControls = SettingsDeviceControls(activity, visual, { permissions.launch(it) }, {
-            bluetooth.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
-        }).also { controls ->
-            controls.errorChanged={ failed->document?.setStatus("devices",if(failed)getString(R.string.settings_state_unknown) else null) }
+        val overview = DeviceHubOverviewCard(activity, visual) { section, openDetailOnPhone ->
+            activity.openDeviceHub(section, openDetailOnPhone)
         }
-        deviceControls = connectionControls
-        val scale = connectionControls.create(sections.getValue("devices"), scanSection, sections.getValue("scale"))
-        unobserveLabelPrinter?.invoke()
-        unobserveLabelPrinter = LabelPrinterSettingsCard.attach(activity, sections.getValue("printer"), style) {
-            permissions.launch(it)
-        }
-        beanShelfSyncCard?.close()
-        beanShelfSyncCard = beanShelfSyncCardBinder.attach(activity, sections.getValue("sync"), visual)
-        openMcpCard?.close()
-        openMcpCard = openMcpCardBinder.attach(activity, sections.getValue("mcp"), visual)
-        visual.divider(scale)
-        scale.getChildAt(scale.childCount - 1).tag = "settings/devices/scale-separator"
+        overview.attach(sections.getValue("devices"), root.sectionHeading("devices"))
+        deviceHubOverview = overview
+        root.presentDevicePhoto = overview::setPhotoMode
+
         machineState = state?.getBundle("machineControls") ?: machineState
         val machine = sections.getValue("machine")
         val machineSummary = style.text("", TaskProductVisualStyle.auxiliary, "settings-machine-summary").apply {
@@ -212,33 +157,8 @@ class AppSettingsFragment : Fragment() {
                 if (machineSummary.text.toString() != value) machineSummary.text = value
                 machineSummary.visibility = if (value.isBlank()) View.GONE else View.VISIBLE
             }
-            it.cupCountChanged = { value -> root.setDisclosureValue("cups", value) }
-            it.create(machine,machineState,embedded=true,documentSections=sections + ("maintenance" to cupDetails))
+            it.create(machine,machineState,embedded=true,documentSections=sections - "maintenance")
             it.attachReadbackAction(machineHeaderActions)
-        }
-        scaleCapabilities=style.text(getString(R.string.scale_capability_no_device),
-            TaskProductVisualStyle.auxiliary, "settings/devices/scale-capabilities", secondary = true)
-        val prefs = activity.getSharedPreferences("scale_tool", android.content.Context.MODE_PRIVATE)
-        val scalePrecision = HoyiSwitch(activity).apply {
-            text = getString(R.string.scale_precision_short)
-            isChecked = prefs.getBoolean("one_decimal", false)
-            visual.switch(this, 48)
-            tag = "product/settings/scale/precision"
-            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("one_decimal", checked).apply() }
-        }.also(scale::addView)
-        val scaleDetails = root.disclosure(scale, "scale", getString(R.string.settings_category_scale_capabilities))
-        scaleCapabilities?.let { style.add(scaleDetails, it) }
-        style.add(scaleDetails, style.text(getString(R.string.scale_precision_off_hint), TaskProductVisualStyle.auxiliary, secondary = true))
-        val scaleTool = HoyiUi.button(activity, scale, getString(R.string.settings_category_scale_tool)) { activity.openScaleFromSettings() }
-        val scaleGuide = scale.findViewWithTag<android.widget.Button>("settings/details/scale/action")
-        root.presentDeviceMaterial = connectionControls::presentCardMaterial
-        root.presentDeviceWidth = { wide, heading ->
-            connectionControls.presentTablet(wide, heading, scalePrecision, scaleGuide, scaleTool)
-        }
-        listOf(R.string.scale_timer_title to R.string.scale_timer_help, R.string.scale_operation_limits to R.string.scale_active_guard,
-            R.string.scale_protocol_support to R.string.scale_offline_evidence).forEach { (title, detail) ->
-            style.add(scaleDetails,style.text(getString(title),TaskProductVisualStyle.action),16)
-            style.add(scaleDetails,style.text(getString(detail),TaskProductVisualStyle.auxiliary,secondary=true),8)
         }
         val shortcutSection = sections.getValue("shortcuts")
         val shortcutPreferences = ShortcutStartPreferences(activity)
@@ -391,9 +311,6 @@ class AppSettingsFragment : Fragment() {
         MockBleSameIdQaRow.attach(activity, diagnosticsCard, style)
         MockFirmwareVm.attachSettingsRow(activity, diagnosticsCard, style)
         MockScaleBatteryQa.attachSettingsRow(activity, diagnosticsCard, style)
-        diagnosticState = style.text("", TaskProductVisualStyle.auxiliary,
-            "product/settings/app/diagnostic-state", secondary = true)
-        style.add(maintenanceDetails, requireNotNull(diagnosticState), 4)
         style.add(maintenanceDetails, style.text(getString(R.string.app_settings_export_hint),
             TaskProductVisualStyle.auxiliary, secondary = true), 4)
         val shareAction = visual.action(Button(activity).apply {
@@ -454,16 +371,11 @@ class AppSettingsFragment : Fragment() {
         exportStatus = style.text("", TaskProductVisualStyle.auxiliary, "product/settings/app/export/result").apply {
             visibility = View.GONE; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }.also { style.add(diagnosticsCard, it, 6) }
-        val detailsGrid = SettingsWideGrid(activity, style, 2, 220, 570, 10).apply {
-            addView(cupGroup)
-            addView(serviceGroup)
-        }
         style.divider(diagnosticsCard, 8, 0)
-        style.add(diagnosticsCard, detailsGrid)
+        style.add(diagnosticsCard, serviceGroup)
         diagnosticStorageCard = DiagnosticStorageCard(activity, maintenanceDetails, visual, confirmClear = true).apply {
             storageSummaryChanged = { value -> root.setDisclosureValue("maintenance", value) }
         }
-        deviceControls?.addShutdown(maintenanceDetails)
         root.finishSections()
         pendingSection?.let { root.navigate(it); pendingSection=null }
         return root
@@ -484,7 +396,6 @@ class AppSettingsFragment : Fragment() {
     override fun onPause() {
         stopShortcutPreferenceObserver?.invoke(); stopShortcutPreferenceObserver = null
         refreshHandler.removeCallbacks(refreshCapabilities)
-        deviceControls?.close()
         machineControls?.stop()
         feedbackCard?.pausePreview(); feedbackCard?.stop(); languageCard?.close(); fontSizeCard?.close(); appearanceCard?.close()
         updateCard?.pause(); communitySponsorCard?.pause(); backupCard?.pause(); diagnosticStorageCard?.pause()
@@ -507,10 +418,8 @@ class AppSettingsFragment : Fragment() {
         machineControls?.let { controls -> machineState = Bundle().also { controls.save(it) } }
         documentState=Bundle().also { document?.save(it) }
         shortcutToggle = null; shortcutError = null; shortcutRetry = null
-        document=null; deviceControls?.close(); deviceControls=null
-        unobserveLabelPrinter?.invoke(); unobserveLabelPrinter = null
-        beanShelfSyncCard?.close(); beanShelfSyncCard = null
-        openMcpCard?.close(); openMcpCard = null
+        document=null
+        deviceHubOverview?.close(); deviceHubOverview = null
         machineControls = null
         feedbackCard = null; languageCard = null; fontSizeCard = null; appearanceCard = null; navigationVisibilityCard = null; exportStatus = null; shareExportAction = null; shareExportBusy = false
         updateCard?.close(); updateCard = null

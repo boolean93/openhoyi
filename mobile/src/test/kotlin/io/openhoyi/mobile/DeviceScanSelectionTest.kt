@@ -35,17 +35,26 @@ class DeviceScanSelectionTest {
         assertFalse(selection.includes(DeviceRole.COFFEE))
     }
     @Test fun permissionAndBluetoothCallbacksResumeRatherThanResetSelection() {
-        val source=File("src/main/kotlin/io/openhoyi/mobile/AppSettingsFragment.kt").readText()
-        assertEquals(2,Regex("deviceControls\\?\\.resumeScan\\(\\)").findAll(source).count())
-        assertFalse(source.contains("deviceControls?.scan()"))
-        val controls=File("src/main/kotlin/io/openhoyi/mobile/SettingsDeviceControls.kt").readText()
-        val resume=controls.substringAfter("fun resumeScan() {").substringBefore("fun render(")
+        val hubSource = File("src/main/kotlin/io/openhoyi/mobile/DeviceHubActivity.kt").readText()
+        assertEquals(2, Regex("activeScanDialog\\?\\.resumeAfterSystemAction\\(\\)").findAll(hubSource).count())
+        val scanDialog = File("src/main/kotlin/io/openhoyi/mobile/DeviceHubBleScanDialog.kt").readText()
+        val resumeDialog = scanDialog.substringAfter("fun startScan() {").substringBefore("fun resumeAfterSystemAction(")
+        assertFalse(resumeDialog.contains("showAll"))
+        assertFalse(resumeDialog.contains("showRole"))
+        assertTrue(resumeDialog.contains("bleActionsAllowed"))
+        val startCore = hubSource.substringAfter("internal fun startCoreBleScan(").substringBefore("internal fun reconnectRememberedCoffee(")
+        assertTrue(startCore.contains("if (Build.VERSION.SDK_INT < 31)"))
+        assertTrue(startCore.contains("device_scan_enable_location"))
+        assertTrue(startCore.indexOf("device_scan_enable_location") < startCore.indexOf("svc.scan("))
+
+        val controls = File("src/main/kotlin/io/openhoyi/mobile/SettingsDeviceControls.kt").readText()
+        val resume = controls.substringAfter("fun resumeScan() {").substringBefore("fun render(")
         assertFalse(resume.contains("showAll"))
         assertFalse(resume.contains("showRole"))
         assertTrue(resume.contains("if(!allowed())"))
         assertTrue(resume.contains("if(Build.VERSION.SDK_INT<31)"))
         assertTrue(resume.contains("if(!enabled){error(host.getString(R.string.device_scan_enable_location));return}"))
-        assertTrue(resume.indexOf("if(!enabled)")<resume.indexOf("ensureServiceForScan"))
+        assertTrue(resume.indexOf("if(!enabled)") < resume.indexOf("ensureServiceForScan"))
     }
     @Test fun locationHintIsAccurateShortAndLocalized() {
         fun hint(folder:String):String {

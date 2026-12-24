@@ -1,0 +1,246 @@
+package io.openhoyi.mobile
+
+import io.openhoyi.protocol.ScaleCapabilities
+import io.openhoyi.session.DeviceRole
+import io.openhoyi.session.DeviceState
+
+/** v3 two-group human taxonomy for the Devices & Links workbench. */
+internal enum class DeviceHubGroup {
+    DEVICES,
+    LAN_LINKS,
+}
+
+internal enum class DeviceHubSection(val key: String, val group: DeviceHubGroup) {
+    COFFEE("coffee", DeviceHubGroup.DEVICES),
+    SCALE("scale", DeviceHubGroup.DEVICES),
+    LABEL_PRINTER("label", DeviceHubGroup.DEVICES),
+    RECEIPT_PRINTER("receipt", DeviceHubGroup.DEVICES),
+    BEANSHELF("beanshelf", DeviceHubGroup.LAN_LINKS),
+    OPEN_MCP("mcp", DeviceHubGroup.LAN_LINKS);
+
+    companion object {
+        fun fromKey(key: String?): DeviceHubSection? =
+            entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * Compatibility routing and responsive layout rules for Devices & Links.
+ *
+ * Cross-page compatibility guarantees:
+ * - `"machine"` and `"schedule"` stay first-level in `AppSettingsFragment`.
+ * - `"devices"` anchors the compact Devices & Links strip card at the top of `AppSettingsFragment`.
+ * - `"scale"`, `"printer"`, `"receipt"`, `"sync"`, `"mcp"` open `DeviceHubActivity` at the matching pane.
+ */
+internal object DeviceHubRouting {
+    const val SPLIT_BREAKPOINT_DP = 800
+
+    fun hubSectionForSettingsRoute(key: String): DeviceHubSection? = when (key) {
+        "scale" -> DeviceHubSection.SCALE
+        "printer", "label" -> DeviceHubSection.LABEL_PRINTER
+        "receipt" -> DeviceHubSection.RECEIPT_PRINTER
+        "sync", "beanshelf" -> DeviceHubSection.BEANSHELF
+        "mcp" -> DeviceHubSection.OPEN_MCP
+        else -> null
+    }
+
+    fun initialHubSectionForKey(key: String?): DeviceHubSection = when (key) {
+        "devices", "coffee" -> DeviceHubSection.COFFEE
+        "scale" -> DeviceHubSection.SCALE
+        "printer", "label" -> DeviceHubSection.LABEL_PRINTER
+        "receipt" -> DeviceHubSection.RECEIPT_PRINTER
+        "sync", "beanshelf" -> DeviceHubSection.BEANSHELF
+        "mcp" -> DeviceHubSection.OPEN_MCP
+        else -> DeviceHubSection.COFFEE
+    }
+
+    fun usesSplitPane(usableWidthDp: Int): Boolean = usableWidthDp >= SPLIT_BREAKPOINT_DP
+
+    fun overviewTileColumns(usableWidthDp: Int): Int =
+        if (usableWidthDp >= SPLIT_BREAKPOINT_DP) 4 else 2
+
+    fun scaleProtocolDisplayName(protocolId: String?): String? = when (protocolId) {
+        "bookoo" -> "Bookoo"
+        "bookoo-ultra-legacy" -> "Bookoo Ultra"
+        "felicita-ascii-legacy", "felicita-ascii-read-only" -> "Felicita"
+        "timemore-dot" -> "Timemore DOT"
+        "timemore-basic-link" -> "Timemore Basic 3"
+        "timemore-esp" -> "Timemore ESP"
+        "timemore-legacy-read-only" -> "Timemore Legacy"
+        "acaia-ap-legacy" -> "Acaia Pearl/Lunar"
+        "acaia-a-legacy" -> "Acaia"
+        "difluid-ee-legacy" -> "DiFluid"
+        "difluid-dd-legacy" -> "DiFluid Ti"
+        null, "" -> null
+        else -> protocolId
+    }
+}
+
+/** Pure auto-connect preference key mapping, aligned with `DeviceAutoConnectOwner`. */
+internal object DeviceAutoConnectPreferences {
+    const val PREFS_NAME = "devices"
+    const val KEY_COFFEE_AUTO = "coffeeAutoEnabled"
+    const val KEY_SCALE_AUTO = "scaleAutoEnabled"
+
+    fun keyFor(role: DeviceRole): String =
+        if (role == DeviceRole.COFFEE) KEY_COFFEE_AUTO else KEY_SCALE_AUTO
+
+    fun isEnabled(
+        readBoolean: (String, Boolean) -> Boolean,
+        role: DeviceRole,
+        manualRealBleExistingId: Boolean = false,
+    ): Boolean = !manualRealBleExistingId && readBoolean(keyFor(role), true)
+}
+
+internal data class DeviceHubSummaryInput(
+    val coffeeState: DeviceState = DeviceState.DISCONNECTED,
+    val coffeeBrewTempC: Int? = null,
+    val coffeeSteamTempC: Int? = null,
+    val coffeeStandbyMinutes: Int? = null,
+    val scaleState: DeviceState = DeviceState.DISCONNECTED,
+    val scaleBatteryPercent: Int? = null,
+    val scaleModelLabel: String? = null,
+    val scaleOneDecimal: Boolean = false,
+    val labelBound: Boolean = false,
+    val labelDisplayName: String? = null,
+    val labelConnected: Boolean = false,
+    val labelDensityPreset: Int = 2,
+    val receiptBound: Boolean = false,
+    val receiptPrinterName: String? = null,
+    val receiptPaper: ThermalPaperSpec = ThermalPaperSpec.PAPER_80MM,
+    val beanShelfEnabled: Boolean = false,
+    val beanShelfRunning: Boolean = false,
+    val beanShelfPendingPairCount: Int = 0,
+    val openMcpEnabled: Boolean = false,
+    val openMcpRunning: Boolean = false,
+    val openMcpPendingPairCount: Int = 0,
+    val openMcpPendingProposalCount: Int = 0,
+    val extractionActive: Boolean = false,
+)
+
+internal data class DeviceHubSummary(
+    val coreBleOnlineCount: Int,
+    val configuredPrinterCount: Int,
+    val lanRunningCount: Int,
+    val pendingPairCount: Int,
+    val pendingProposalCount: Int,
+    val lanAttentionTarget: DeviceHubSection,
+    val scaleLowBattery: Boolean,
+    val bleActionsLocked: Boolean,
+    val printerActionsLocked: Boolean,
+)
+
+internal object DeviceHubSummaryCalculator {
+    const val LOW_BATTERY_THRESHOLD_PERCENT = 20
+
+    fun compute(input: DeviceHubSummaryInput): DeviceHubSummary {
+        val coreOnline = (if (input.coffeeState == DeviceState.READY) 1 else 0) +
+            (if (input.scaleState == DeviceState.READY) 1 else 0)
+        val printers = (if (input.labelBound) 1 else 0) + (if (input.receiptBound) 1 else 0)
+        val lanRunning = (if (input.beanShelfRunning) 1 else 0) + (if (input.openMcpRunning) 1 else 0)
+        val pendingPairs = (input.beanShelfPendingPairCount.coerceAtLeast(0)) +
+            (input.openMcpPendingPairCount.coerceAtLeast(0))
+        val pendingProposals = input.openMcpPendingProposalCount.coerceAtLeast(0)
+        val lanTarget = when {
+            pendingProposals > 0 || input.openMcpPendingPairCount > 0 -> DeviceHubSection.OPEN_MCP
+            input.beanShelfPendingPairCount > 0 -> DeviceHubSection.BEANSHELF
+            input.openMcpRunning && !input.beanShelfRunning -> DeviceHubSection.OPEN_MCP
+            else -> DeviceHubSection.BEANSHELF
+        }
+        return DeviceHubSummary(
+            coreBleOnlineCount = coreOnline,
+            configuredPrinterCount = printers,
+            lanRunningCount = lanRunning,
+            pendingPairCount = pendingPairs,
+            pendingProposalCount = pendingProposals,
+            lanAttentionTarget = lanTarget,
+            scaleLowBattery = input.scaleBatteryPercent != null &&
+                input.scaleBatteryPercent in 0..LOW_BATTERY_THRESHOLD_PERCENT,
+            bleActionsLocked = input.extractionActive,
+            printerActionsLocked = input.extractionActive,
+        )
+    }
+}
+
+/** Pure extraction-lock action availability for the on-demand Supvan label printer pane. */
+internal data class LabelPrinterActionState(
+    val primaryEnabled: Boolean,
+    val rebindEnabled: Boolean,
+    val unbindEnabled: Boolean,
+    val selfTestEnabled: Boolean,
+)
+
+internal object LabelPrinterActionPolicy {
+    fun evaluate(
+        extractionActive: Boolean,
+        connecting: Boolean,
+        isBound: Boolean,
+    ): LabelPrinterActionState = LabelPrinterActionState(
+        primaryEnabled = !extractionActive && !connecting,
+        rebindEnabled = isBound && !extractionActive,
+        unbindEnabled = isBound && !extractionActive,
+        selfTestEnabled = !extractionActive,
+    )
+}
+
+/** Pure v3 action and copy policies shared across left rail and detail panes. */
+internal object DeviceHubV3Policy {
+    enum class ScaleSummaryKind { FULL, MANUAL_STOP, TARE_ONLY, READ_ONLY, UNBOUND }
+
+    fun receiptTestPrintEnabled(
+        extractionActive: Boolean,
+        printerAddress: String?,
+        printing: Boolean,
+    ): Boolean = !extractionActive && !printing && !printerAddress.isNullOrBlank()
+
+    fun scaleSummaryKind(capabilities: ScaleCapabilities?): ScaleSummaryKind = when {
+        capabilities == null -> ScaleSummaryKind.UNBOUND
+        capabilities.automaticTare && capabilities.supportsTargetWeight -> ScaleSummaryKind.FULL
+        capabilities.tare && capabilities.supportsTargetWeight -> ScaleSummaryKind.MANUAL_STOP
+        capabilities.tare -> ScaleSummaryKind.TARE_ONLY
+        else -> ScaleSummaryKind.READ_ONLY
+    }
+}
+
+/** Builds a deterministic sample receipt model for the Device Hub thermal printer test action. */
+internal object ShotPrintTestReceiptFactory {
+    fun buildTestModel(options: ShotPrintOptions, nowMs: Long = System.currentTimeMillis()): ShotPrintModel {
+        val sampleEntry = ShotHistory.Entry(
+            id = "test-receipt",
+            curveId = "test-curve",
+            startedAtMs = nowMs,
+            endedAtMs = nowMs + 28_000L,
+            elapsedMs = 28_000L,
+            status = ShotHistory.Status.ENDED,
+            reason = null,
+            weightHundredthsGram = 3650,
+            observedRunning = true,
+            observedMachineElapsedSeconds = 28,
+        )
+        val samplePoints = listOf(
+            ShotPoint(0L, 15, 25, 0, 9300, null, null, brewing = true),
+            ShotPoint(4_000L, 35, 32, 40, 9300, 0, 0, brewing = true),
+            ShotPoint(8_000L, 90, 22, 120, 9310, 450, 120, brewing = true),
+            ShotPoint(16_000L, 88, 18, 320, 9300, 1850, 180, brewing = true),
+            ShotPoint(24_000L, 72, 15, 490, 9280, 3150, 150, brewing = true),
+            ShotPoint(28_000L, 55, 12, 580, 9260, 3650, 110, brewing = true),
+        )
+        val sampleNotes = BrewJournal.Notes(
+            beanName = "Ethiopia Guji Washed",
+            doseMg = 18_000L,
+            grind = "1.8",
+            taste = "Jasmine, bergamot, silky finish",
+        )
+        return ShotPrintReceiptBuilder.build(
+            entry = sampleEntry,
+            curveTitle = "OpenHOYI Test Receipt",
+            points = samplePoints,
+            notes = sampleNotes,
+            recipeSummaryHeadline = "93 °C · 36.5 g · 3 stages",
+            recipeAdvice = "Balanced extraction test receipt",
+            statusBadge = null,
+            options = options,
+            beanFlavor = "Floral · Citrus · Honey",
+        )
+    }
+}

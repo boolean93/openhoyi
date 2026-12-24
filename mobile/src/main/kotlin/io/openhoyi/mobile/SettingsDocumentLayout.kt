@@ -39,12 +39,7 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
     private var brewingCard: LinearLayout? = null
     private var brewingCardAnchor: LinearLayout? = null
     private val brewingRows = mutableMapOf<String, View>()
-    private var pairedDevices: SettingsColumns? = null
-    var presentDeviceWidth: (Boolean, View) -> Unit = { _, _ -> }
-    var presentDeviceMaterial: (Boolean, Boolean, Boolean) -> Unit = { _, _, _ -> }
-    private var compactDevices = false
-    private var deviceRowDivider: View? = null
-    private var scanning: View? = null
+    var presentDevicePhoto: (Boolean) -> Unit = {}
     private val headerBackdrop = Any()
     private val indexBody = style.column("settings/document/category-rail")
     private val compact = style.column("settings/document/category-grid")
@@ -155,8 +150,7 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
         compact.background = if (rail) null else style.shape(
             if (photo) Color.TRANSPARENT else style.surface, outline = true, radius = 12)
         body.applySettingsGroupMaterials(rail, photo)
-        pairedDevices?.background = if (compactDevices && !photo) settingsRaisedGroup(host, style) else null
-        presentDeviceMaterial(rail, compactDevices, photo)
+        presentDevicePhoto(photo)
         updateBrewingMaterial(rail)
     }
 
@@ -202,36 +196,7 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
             sections["maintenance"]?.block?.findViewWithTag<View>("settings/maintenance/diagnostics-card")?.apply {
                 setPadding(paddingLeft, paddingTop, paddingRight, style.dp(if (compactDevice) 14 else 10))
             }
-            compactDevices = compactDevice
-            deviceRowDivider?.visibility = if (compactDevice) VISIBLE else GONE
-            pairedDevices?.apply {
-                compactDeviceStack = compactDevice
-                if (compactDevice) {
-                    protectRoundedBackdropContent(style.surface, style.dp(16), photoFill = photoSurface, photoOnly = true)
-                } else {
-                    setTag(R.id.page_backdrop_content, null)
-                }
-            }
-            sections.getValue("devices").block.apply {
-                val inset = style.dp(if (compactDevice) 0 else 10)
-                setPadding(inset, 0, inset, style.dp(if (compactDevice) 0 else 14))
-                if (compactDevice) sections.getValue("devices").heading.setPaddingRelative(
-                    style.dp(16), style.dp(8), style.dp(16), style.dp(8))
-                else sections.getValue("devices").heading.setPaddingRelative(0, style.dp(8), 0, style.dp(8))
-            }
-            (deviceRowDivider?.layoutParams as? LayoutParams)?.apply {
-                marginStart = style.dp(16); marginEnd = style.dp(16)
-            }
-            val scale = sections.getValue("scale")
-            val deviceInset = style.dp(if (compactDevice) 0 else 10)
-            scale.block.setPadding(deviceInset, 0, deviceInset, style.dp(if (compactDevice) 0 else 14))
-            sections["printer"]?.block?.setPadding(deviceInset, 0, deviceInset, style.dp(if (compactDevice) 0 else 14))
-            sections["sync"]?.block?.setPadding(deviceInset, 0, deviceInset, style.dp(if (compactDevice) 0 else 14))
-            sections["mcp"]?.block?.setPadding(deviceInset, 0, deviceInset, style.dp(if (compactDevice) 0 else 14))
-            scanning?.setPadding(deviceInset, 0, deviceInset, style.dp(12))
-            presentDeviceWidth(compactDevice, scale.heading)
             renderGroupMaterials(rail)
-            disclosureRenders["scale"]?.invoke()
             updateButtons()
         }
         if (previousWidth != MeasureSpec.getSize(widthMeasureSpec)) restoring = true
@@ -288,32 +253,7 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
         return style.column().also { block.addView(it, LayoutParams(-1, -2)) }
     }
 
-    /** Only structural reparenting at creation, before listeners ever run. */
-    fun arrangeDeviceOverview(): LinearLayout {
-        val devices = sections.getValue("devices").block
-        val scale = sections.getValue("scale").block
-        val at = body.indexOfChild(devices)
-        body.removeView(devices)
-        body.removeView(scale)
-        deviceRowDivider = hairline().apply {
-            visibility = GONE
-            devices.addView(this, LayoutParams(-1, style.dp(1)).apply {
-                marginStart = style.dp(8); marginEnd = style.dp(8)
-            })
-        }
-        pairedDevices = SettingsColumns(host, style, devices, scale, org.json.JSONObject(), firstFraction = .5f,
-            minimumFirstWidth = { style.dp(300) }, minimumSecondWidth = { style.dp(250) }, stackGapDp = 3).apply {
-            tag = "settings/devices/overview"
-            body.addView(this, at, LayoutParams(-1, -2))
-        }
-        return style.column("settings/devices/scan-section").apply {
-            protectRoundedBackdropContent(style.surface, style.dp(12), leaveBottomPaddingVisible = true,
-                photoFill = photoSurface, photoOnly = true)
-            setPadding(style.dp(10), 0, style.dp(10), style.dp(12))
-            body.addView(this, at + 1, LayoutParams(-1, -2))
-            scanning = this
-        }
-    }
+    internal fun sectionHeading(key: String): View = sections.getValue(key).heading
 
     fun machineStatus(status: TextView): LinearLayout {
         val section = sections.getValue("machine")
@@ -381,8 +321,7 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
 
     /** Build each panel once; reorder before attachment so View identity survives category taps. */
     fun finishSections() {
-        val ordered = listOfNotNull(pairedDevices, scanning, sections["printer"]?.block, sections["sync"]?.block, sections["mcp"]?.block) + SettingsCategory.entries
-            .filter { it != SettingsCategory.DEVICE }
+        val ordered = SettingsCategory.entries
             .flatMap { it.sections }.map { sections.getValue(it).block }
         check(ordered.size == body.childCount)
         body.removeAllViews()
@@ -426,43 +365,14 @@ internal class SettingsDocumentLayout(private val host: MainActivity, state: Bun
         val content = style.column("settings/details/$key/content").apply {
             if (flat) setPaddingRelative(style.dp(12), style.dp(4), style.dp(12), style.dp(8))
         }
-        val normalMinWidth = header.minimumWidth
-        val normalExplicitMinWidth = header.minWidth
-        val tabletGuideIcon = lazy {
-            val icon = HomeVisualIcon.drawable(host, "info", style.accent)
-            val layer = android.graphics.drawable.LayerDrawable(arrayOf(icon)).apply {
-                val size = style.dp(24) // The existing glyph's actual ring occupies 18dp of its viewport.
-                setLayerSize(0, size, size)
-                setLayerGravity(0, Gravity.CENTER)
-            }
-            RippleDrawable(ColorStateList.valueOf(style.selected), layer, style.shape(Color.WHITE, radius = 8))
-        }
         fun render() {
             val expanded = key in disclosureKeys
             content.visibility = if (expanded) VISIBLE else GONE
             val value = disclosureValues[key]?.takeIf { !expanded && it.isNotBlank() }
-            val label = if (compactDevices && key == "scale") host.getString(R.string.settings_device_guide_short) else title
-            val caption = if (value == null) label else if (flat) "$label · $value" else "$label   $value"
-            val iconOnly = compactDevices && key == "scale"
-            val rendered = if (iconOnly) "" else caption + if (expanded) "  ▾" else "  ›"
+            val caption = if (value == null) title else if (flat) "$title · $value" else "$title   $value"
+            val rendered = caption + if (expanded) "  ▾" else "  ›"
             if (header.text.toString() != rendered) header.text = rendered
             if (header.contentDescription != caption) header.contentDescription = caption
-            if (key == "scale") {
-                if (iconOnly) {
-                    // Keep the old action column width; a glyph alone must not pull precision
-                    // and the neighboring actions out of the approved positions.
-                    val width = maxOf(style.dp(48), kotlin.math.ceil(header.paint.measureText("$label  ›")).toInt() +
-                        header.paddingStart + header.paddingEnd)
-                    header.minWidth = width
-                    header.minimumWidth = width
-                    header.tooltipText = caption
-                    if (header.background !== tabletGuideIcon.value) header.background = tabletGuideIcon.value
-                } else {
-                    header.minWidth = normalExplicitMinWidth
-                    header.minimumWidth = normalMinWidth
-                    header.tooltipText = null
-                }
-            }
             ViewCompat.setStateDescription(header, host.getString(
                 if (expanded) R.string.settings_category_expanded else R.string.settings_category_collapsed))
         }

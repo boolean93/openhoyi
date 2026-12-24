@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_hub_title">设备与联动</string>
+    <string name="device_hub_manage_all">管理全部</string>
+    <string name="device_hub_more_desc">后台服务与诊断</string>
+
+    <string name="device_hub_extraction_overview_lock">萃取进行中：蓝牙断开与打印连接已暂锁</string>
+    <string name="device_hub_extraction_ble_lock">萃取进行中：已暂锁断开、扫描与切换操作，保障机器通信稳定。</string>
+    <string name="device_hub_extraction_scan_lock">萃取进行中：已暂锁扫描与切换电子秤，仅允许失联时重连当前咖啡机。</string>
+    <string name="device_hub_extraction_receipt_lock">萃取进行中：已暂锁蓝牙小票打印，历史详情中仍可导出 PDF 或图片。</string>
+
+    <string name="device_hub_group_devices">设备</string>
+    <string name="device_hub_group_lan">局域网联动</string>
+
+    <string name="device_hub_status_connected">已连接</string>
+    <string name="device_hub_status_disconnected">未连接</string>
+    <string name="device_hub_status_bound">已绑定</string>
+    <string name="device_hub_status_unbound">未绑定</string>
+    <string name="device_hub_status_running">运行中</string>
+    <string name="device_hub_status_off">未开启</string>
+    <string name="device_hub_status_locked">暂锁</string>
+    <string name="device_hub_status_normal">正常</string>
+
+    <string name="device_hub_tile_printer">打印机</string>
+    <string name="device_hub_tile_lan">局域网联动</string>
+    <string name="device_hub_tile_lan_proposals">%1$d 提案</string>
+    <string name="device_hub_tile_lan_pending">%1$d 待确认</string>
+
+    <string name="device_hub_scan_connect">扫描连接</string>
+    <string name="device_hub_action_change">更换</string>
+    <string name="device_hub_action_disconnect">断开</string>
+    <string name="device_hub_scan_dialog_title">扫描附近设备</string>
+    <string name="device_hub_scan_dialog_subtitle">查找附近的咖啡机与电子秤；打印机在各自页面内按需连接。</string>
+    <string name="device_hub_scan_dialog_empty">暂未发现附近的咖啡机或电子秤</string>
+    <string name="device_hub_scan_dialog_help">找不到咖啡机？查看连接帮助</string>
+
+    <string name="device_hub_service_menu_title">后台服务与诊断</string>
+    <string name="device_hub_service_menu_subtitle">管理设备后台服务与导出诊断日志。</string>
+    <string name="device_hub_service_fg_title">后台设备服务</string>
+    <string name="device_hub_service_fg_desc">维持咖啡机与电子秤连接和局域网联动</string>
+    <string name="device_hub_service_fg_running">运行中</string>
+    <string name="device_hub_service_fg_stopped">未启动</string>
+    <string name="device_hub_service_export_title">导出诊断日志</string>
+    <string name="device_hub_service_export_desc">打包通信日志 ZIP 便于排查问题</string>
+    <string name="device_hub_service_shutdown_title">关闭后台设备服务</string>
+    <string name="device_hub_service_shutdown_desc">停止后台服务并断开当前已连接设备</string>
+
+    <string name="device_hub_coffee_firmware_short">固件 %1$s</string>
+    <string name="device_hub_coffee_auto_title">自动重连</string>
+    <string name="device_hub_coffee_auto_desc">回到前台自动恢复连接，手动断开后暂停 5 分钟</string>
+    <string name="device_hub_coffee_auto_off_meta">自动重连已关闭</string>
+    <string name="device_hub_coffee_info_maintenance_title">设备信息与维护</string>
+    <string name="device_hub_coffee_raw_diagnostics">原始状态诊断</string>
+    <string name="device_hub_coffee_raw_diagnostics_desc">查看机器底层实时读回数据</string>
+    <string name="device_hub_action_view">查看</string>
+    <string name="device_hub_action_reset">重置</string>
+    <string name="device_hub_coffee_firmware_label">固件版本</string>
+    <string name="device_hub_coffee_firmware_desc">只读展示，暂不支持无线升级</string>
+    <string name="device_hub_coffee_alarm_label">机器告警</string>
+    <string name="device_hub_coffee_alarm_desc">实时监测水位、温度与传感器状态</string>
+    <string name="device_hub_coffee_cups_label">累计萃取杯数</string>
+    <string name="device_hub_coffee_cups_desc">重置需二次核对当前杯数</string>
+    <string name="device_hub_coffee_mac_label">设备地址</string>
+
+    <string name="device_hub_scale_auto_title">自动重连</string>
+    <string name="device_hub_scale_auto_desc">回到前台自动连接已绑定电子秤，手动断开后暂停 5 分钟</string>
+    <string name="device_hub_scale_precision_title">显示精度</string>
+    <string name="device_hub_scale_precision_desc">开启显示 0.1 g，关闭显示 0.01 g</string>
+    <string name="device_hub_scale_open_page">打开称重页</string>
+    <string name="device_hub_scale_open_page_desc">进入实时称重、去皮与流速监测</string>
+    <string name="device_hub_scale_view_caps">查看支持能力</string>
+    <string name="device_hub_scale_default_model">电子秤</string>
+    <string name="device_hub_scale_summary_full">支持自动去皮与按重停机</string>
+    <string name="device_hub_scale_summary_manual_stop">支持远程去皮与按重停机（需手动去皮）</string>
+    <string name="device_hub_scale_summary_tare_only">支持远程去皮，暂不支持按重停机</string>
+    <string name="device_hub_scale_summary_read_only">仅支持实时称重，需在秤上手动去皮</string>
+    <string name="device_hub_scale_summary_unbound">连接后自动识别型号与支持能力</string>
+    <string name="device_hub_scale_cap_weight">实时称重</string>
+    <string name="device_hub_scale_cap_tare">远程去皮</string>
+    <string name="device_hub_scale_cap_auto_tare">自动去皮</string>
+    <string name="device_hub_scale_cap_target_stop">按重停机</string>
+    <string name="device_hub_scale_cap_flow">设备流速</string>
+    <string name="device_hub_scale_cap_battery">电量显示</string>
+    <string name="device_hub_scale_cap_timer_local">计时（本机替代）</string>
+    <string name="device_hub_scale_cap_timer_hw">硬件计时</string>
+    <string name="device_hub_cap_supported">支持</string>
+    <string name="device_hub_cap_unsupported">不支持</string>
+
+    <string name="device_hub_label_hero_sub">打印时自动连接，平时不占蓝牙</string>
+    <string name="device_hub_label_choose">选择打印机</string>
+    <string name="device_hub_label_test_connect">测试连接</string>
+    <string name="device_hub_label_test_connect_desc">检查蓝牙通信与当前纸卷状态</string>
+    <string name="device_hub_label_paper_label">纸卷规格</string>
+    <string name="device_hub_label_density_desc">共 4 档，1 档最浅、4 档最深</string>
+    <string name="device_hub_label_self_test_title">打印自检签</string>
+    <string name="device_hub_label_self_test_desc">检验走纸偏移与浓度表现</string>
+    <string name="device_hub_label_sub_unbound">标签打印</string>
+
+    <string name="device_hub_receipt_title">热敏小票机</string>
+    <string name="device_hub_receipt_hero_sub">从系统已配对蓝牙选择，打印后自动断开</string>
+    <string name="device_hub_receipt_choose">选择打印机</string>
+    <string name="device_hub_receipt_change">更换打印机</string>
+    <string name="device_hub_receipt_test_print">打印测试小票</string>
+    <string name="device_hub_receipt_test_mock">Mock 模式仅模拟展示，未发送真实小票</string>
+    <string name="device_hub_receipt_width_title">纸张宽度</string>
+    <string name="device_hub_receipt_width_80">80mm 宽幅</string>
+    <string name="device_hub_receipt_width_58">58mm 便携</string>
+    <string name="device_hub_receipt_signature_shared">与标签打印机共享（最多 32 字）</string>
+    <string name="device_hub_receipt_auto_cut_desc">打印完成后自动切纸</string>
+    <string name="device_hub_receipt_content_desc">58mm 纸宽下按优先级自动精简</string>
+    <string name="device_hub_receipt_sub_unbound">80/58mm 小票</string>
+
+    <string name="device_hub_beanshelf_title">豆仓同步</string>
+    <string name="device_hub_beanshelf_side_sub">局域网同步</string>
+    <string name="device_hub_beanshelf_hero_sub">同一 Wi-Fi 下与手机「豆仓」双向同步豆库与出杯记录</string>
+    <string name="device_hub_beanshelf_off_title">服务未开启</string>
+    <string name="device_hub_beanshelf_off_banner">开启右上角开关后，手机豆仓即可在同一局域网内连接本机。</string>
+    <string name="device_hub_lan_copy">复制</string>
+    <string name="device_hub_lan_refresh">刷新网络</string>
+
+    <string name="device_hub_mcp_title">开放 MCP</string>
+    <string name="device_hub_mcp_side_sub">AI 接入</string>
+    <string name="device_hub_mcp_hero_sub">向局域网内受信任的 AI 工具开放只读数据与提案，不开放硬件控制</string>
+    <string name="device_hub_mcp_off_title">服务未开启</string>
+    <string name="device_hub_mcp_off_banner">开启右上角开关后，允许局域网 AI 客户端请求授权接入。</string>
+    <string name="device_hub_mcp_add_short">手动添加</string>
+</resources>

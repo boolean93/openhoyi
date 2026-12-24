@@ -760,8 +760,21 @@ class MainActivity : ThemedActivity() {
     private var extractionOrigin:TaskDestination?=null
     private var settingsOrigin:TaskDestination?=null
     private var scaleSettingsReturn = false
+    internal fun openDeviceHub(
+        section: DeviceHubSection = DeviceHubSection.COFFEE,
+        openDetailOnPhone: Boolean = false,
+    ) {
+        if (extractionVisible && extractionNavigationLocked) return
+        startActivity(DeviceHubActivity.intent(this, section, openDetailOnPhone))
+    }
+
     internal fun openSettingsSection(key: String) {
         if (extractionVisible && extractionNavigationLocked) return
+        val hubTarget = DeviceHubRouting.hubSectionForSettingsRoute(key)
+        if (hubTarget != null) {
+            startActivity(DeviceHubActivity.intent(this, hubTarget, openDetailOnPhone = true))
+            return
+        }
         val origin=destination.takeIf {it!=TaskDestination.SETTINGS}
         select(TaskDestination.SETTINGS)
         if(origin!=null)settingsOrigin=origin

@@ -56,6 +56,7 @@
         <activity android:name=".PassiveExtractionHostActivity" android:exported="false" />
         <activity android:name=".MachineSettingsActivity" android:exported="false" />
         <activity android:name=".AppSettingsActivity" android:exported="false" />
+        <activity android:name=".DeviceHubActivity" android:exported="false" />
         <activity android:name=".BackgroundSettingsActivity" android:exported="false" />
         <activity android:name=".ScaleActivity" android:exported="false" />
         <activity android:name=".DeviceConnectionActivity" android:exported="false" />
