@@ -1042,6 +1042,19 @@ class AiChatActivity : ThemedActivity() {
                     findUserSequence = { id -> app.curveSequencesResult.getOrNull()?.find(id) },
                     findPresetSequence = { id -> app.curves.find(id)?.sequenceDocument?.takeIf { it.isPreset } },
                     findShot = { id -> app.journalResult.getOrNull()?.find(id) },
+                    resolveBindableCurve = { id ->
+                        when {
+                            AiCurveDetail.validFactoryId(id) ->
+                                app.curves.find(id)?.takeIf { it.id == id && it.factoryCurve != null }?.name
+                            AiCurveDetail.validId(id) ->
+                                app.customCurvesResult.getOrNull()?.find(id)?.takeIf { it.id == id }?.name
+                            CurveSequenceDocument.isUserId(id) ->
+                                app.curveSequencesResult.getOrNull()?.find(id)?.takeIf { it.id == id }?.name
+                            CurveSequenceDocument.isPresetId(id) ->
+                                app.curves.find(id)?.sequenceDocument?.takeIf { it.id == id && it.isPreset }?.name
+                            else -> null
+                        }
+                    },
                     selectedHistoryId = selectedHistoryId,
                     otherPendingCount = { if (coordinator?.pending(curveEpoch()) != null) 1 else 0 },
                 ).also { actionCoordinator = it }

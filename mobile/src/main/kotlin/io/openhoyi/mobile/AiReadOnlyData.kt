@@ -161,6 +161,10 @@ internal class LocalAiReadOnlyData(
                 }
             }
             val preparation = prepResult.getOrNull()
+            val neededCurveIds = batches.mapNotNullTo(linkedSetOf()) {
+                flavors[it.batch.bean.id]?.defaultCurveId?.takeIf(String::isNotBlank)
+            }
+            val curveNames = readOnlyCurveNames(neededCurveIds)
             AiReadOnlyQuery.beans(
                 batches = batches,
                 flavors = flavors,
@@ -173,6 +177,7 @@ internal class LocalAiReadOnlyData(
                 metadataAvailable = metadataAvailable,
                 preparationAvailable = prepResult.isSuccess,
                 storageStatus = storageStatus,
+                curveNames = curveNames,
             )
         }
     }
@@ -196,6 +201,9 @@ internal class LocalAiReadOnlyData(
                     }).current()
                 }
             }
+            val targetBeanId = batches.firstOrNull { it.batch.id == batchId }?.batch?.bean?.id
+            val neededCurveIds = flavors[targetBeanId]?.defaultCurveId?.takeIf(String::isNotBlank)?.let(::setOf).orEmpty()
+            val curveNames = readOnlyCurveNames(neededCurveIds)
             AiReadOnlyQuery.beanDetail(
                 batchId = batchId,
                 batches = batches,
@@ -204,6 +212,7 @@ internal class LocalAiReadOnlyData(
                 preparation = prepResult.getOrNull(),
                 metadataAvailable = metadataAvailable,
                 preparationAvailable = prepResult.isSuccess,
+                curveNames = curveNames,
             )
         }
     }
@@ -259,6 +268,37 @@ internal class LocalAiReadOnlyData(
             presetSlots = presetSlots,
             serviceBound = state != null,
         )
+    }
+
+    private fun readOnlyCurveNames(neededIds: Set<String>): Map<String, String> {
+        if (neededIds.isEmpty()) return emptyMap()
+        val names = linkedMapOf<String, String>()
+        if (neededIds.any(AiCurveDetail::validFactoryId)) {
+            runCatching {
+                context.assets.open("factory_curves_v3.tsv").use(FactoryCurveCatalog::load)
+            }.getOrDefault(emptyList()).forEach { curve ->
+                if (curve.id in neededIds) names[curve.id] = curve.name
+            }
+        }
+        if (neededIds.any(AiCurveDetail::validId)) {
+            runCatching {
+                readBounded(File(context.filesDir, "custom_curves_v1.json"))?.let { text ->
+                    CustomCurveStore(object : CustomCurveStore.Storage {
+                        override fun read() = text
+                        override fun write(value: String) { error("Read-only capability") }
+                    }).list()
+                }.orEmpty()
+            }.getOrDefault(emptyList()).forEach { doc ->
+                if (doc.id in neededIds) names[doc.id] = doc.name
+            }
+        }
+        if (neededIds.any(CurveSequenceDocument::isSequenceId)) {
+            val (sequences, _) = readOnlySequencesWithStatus()
+            sequences.forEach { seq ->
+                if (seq.id in neededIds) names[seq.id] = seq.name
+            }
+        }
+        return names
     }
 
     private fun readOnlyBeanMetadata(): Pair<BeanMetadataStore?, Boolean> {
@@ -558,6 +598,7 @@ internal object AiReadOnlyQuery {
         preparationAvailable: Boolean = true,
         storageStatus: String? = null,
         today: LocalDate = LocalDate.now(),
+        curveNames: Map<String, String> = emptyMap(),
     ): JSONObject {
         if (!validQuery(query) || !validStorageStatus(storageStatus)) return JSONObject(invalidArguments())
         val trimmed = query.trim()
@@ -617,6 +658,7 @@ internal object AiReadOnlyQuery {
                 bMeta = batchMetadata[item.batch.id],
                 today = today,
                 fullText = false,
+                curveNames = curveNames,
             )
         }
     }
@@ -630,6 +672,7 @@ internal object AiReadOnlyQuery {
         metadataAvailable: Boolean = true,
         preparationAvailable: Boolean = true,
         today: LocalDate = LocalDate.now(),
+        curveNames: Map<String, String> = emptyMap(),
     ): JSONObject {
         if (batchId.isBlank() || !validBeanId(batchId)) return JSONObject(invalidArguments())
         val item = batches.firstOrNull { it.batch.id == batchId }
@@ -642,6 +685,7 @@ internal object AiReadOnlyQuery {
             bMeta = bMeta,
             today = today,
             fullText = true,
+            curveNames = curveNames,
         )
         return JSONObject()
             .put("status", "available")
@@ -677,6 +721,7 @@ internal object AiReadOnlyQuery {
         bMeta: BeanMetadataStore.BatchMetadata?,
         today: LocalDate,
         fullText: Boolean,
+        curveNames: Map<String, String> = emptyMap(),
     ): JSONObject {
         val batch = item.batch
         val effectiveName = meta?.displayName?.takeIf { it.isNotBlank() } ?: batch.bean.name
@@ -687,6 +732,7 @@ internal object AiReadOnlyQuery {
         val archived = bMeta?.archived == true ||
             effectiveStatus == BeanMetadataStore.STATUS_DONE ||
             effectiveStatus == BeanMetadataStore.STATUS_FROZEN
+        val defaultCurveId = meta?.defaultCurveId?.takeIf { it.isNotBlank() }?.take(80)
         val obj = JSONObject()
             .put("batchId", batch.id.take(80))
             .put("beanId", batch.bean.id.take(80))
@@ -699,9 +745,12 @@ internal object AiReadOnlyQuery {
             .put("purchasedOn", batch.purchasedOn?.toString() ?: JSONObject.NULL)
             .put("roastedOn", effectiveRoastedOn ?: JSONObject.NULL)
             .put("openedOn", effectiveOpenedOn ?: JSONObject.NULL)
-            .put("defaultCurveId", meta?.defaultCurveId?.takeIf { it.isNotBlank() }?.take(80) ?: JSONObject.NULL)
+            .put("defaultCurveId", defaultCurveId ?: JSONObject.NULL)
             .put("defaultDoseGrams", meta?.defaultDoseMg?.div(1000.0) ?: JSONObject.NULL)
             .put("lastGrind", meta?.lastGrind?.takeIf { it.isNotBlank() }?.take(80) ?: JSONObject.NULL)
+        defaultCurveId?.let { id -> curveNames[id]?.takeIf { it.isNotBlank() } }?.let { name ->
+            obj.put("defaultCurveName", name.take(100))
+        }
 
         // Sparse v3 bean fields
         if (meta != null) {

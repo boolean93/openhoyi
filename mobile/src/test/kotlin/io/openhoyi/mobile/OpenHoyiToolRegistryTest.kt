@@ -95,6 +95,61 @@ class OpenHoyiToolRegistryTest {
             override fun machineContext() = """{"status":"available"}"""
         }
 
+        val factoryCurves = listOf(
+            FactoryCurve(
+                id = "factory-v3-002",
+                category = "light",
+                name = "SOE浅烘",
+                tips = "",
+                iconPath = "",
+                flowMl = 75,
+                weightTenthsGram = 0,
+                weightCompensationTenthsGram = 0,
+                preinfusionSeconds = 5,
+                temperatureC = 93,
+                pressureLogic = false,
+                variableFlowLogic = false,
+                segmentCount = 3,
+                targets = listOf(30, 90, 60),
+                segmentFlowMl = listOf(15, 45, 15),
+                firstDurationSeconds = 5,
+            ),
+            FactoryCurve(
+                id = "factory-v3-035",
+                category = "light",
+                name = "浅烘花香SOE",
+                tips = "",
+                iconPath = "",
+                flowMl = 75,
+                weightTenthsGram = 0,
+                weightCompensationTenthsGram = 0,
+                preinfusionSeconds = 5,
+                temperatureC = 93,
+                pressureLogic = false,
+                variableFlowLogic = false,
+                segmentCount = 3,
+                targets = listOf(20, 90, 60),
+                segmentFlowMl = listOf(16, 44, 15),
+                firstDurationSeconds = 6,
+            ),
+        ).associate { curve ->
+            curve.id to CurveLibraryItem(
+                id = curve.id,
+                name = curve.name,
+                category = "浅烘",
+                details = "",
+                controlProfile = null,
+                factoryCurve = curve,
+            )
+        }
+        val presetSeq = CurveSequenceDocument(
+            id = "seq-preset-light-five-pour",
+            name = "浅烘五段手冲",
+            targetHundredthsGram = 0,
+            mode = CurveSequenceDocument.Mode.AUTO_POUR,
+            autoPour = CurveSequenceDocument.AutoPourConfig(),
+        )
+
         val registry = OpenHoyiToolRegistry(
             readOnlyDataProvider = { fakeReadOnly },
             journalProvider = { journal },
@@ -103,8 +158,8 @@ class OpenHoyiToolRegistryTest {
             beanPreparationProvider = { beanPrep },
             customCurvesProvider = { curveStore },
             curveSequencesProvider = { seqStore },
-            factoryCurveFinder = { null },
-            presetSequenceFinder = { null },
+            factoryCurveFinder = { id -> factoryCurves[id] },
+            presetSequenceFinder = { id -> presetSeq.takeIf { it.id == id } },
             shotReviewReader = { id -> if (id == "shot-001") ShotReviewResult(ShotReviewStatus.READY, "Line1\nLine2\nLine3") else null },
             eventLog = eventLog,
             proposalInbox = inbox,
@@ -307,9 +362,9 @@ class OpenHoyiToolRegistryTest {
             "operation", "beanId", "batchId", "beanName", "initialGrams", "flavorNotes",
             "purchasedOn", "roastedOn", "openedOn",
             "roaster", "country", "region", "farm", "process", "variety", "altitude",
-            "roastLevel", "agtron", "restDays", "peakDays", "brewStyle", "defaultDoseGrams",
-            "rating", "brewNotes", "lotCode", "priceYuan", "priceCents", "currency",
-            "storageStatus", "remark",
+            "roastLevel", "agtron", "restDays", "peakDays", "brewStyle", "defaultCurveId",
+            "defaultDoseGrams", "rating", "brewNotes", "lotCode", "priceYuan", "priceCents",
+            "currency", "storageStatus", "remark",
         )
 
         for (toolName in listOf("propose_bean_entry", "upsert_bean_batch")) {
@@ -369,6 +424,15 @@ class OpenHoyiToolRegistryTest {
             val currency = props.getJSONObject("currency")
             assertEquals("string", currency.getString("type"))
             assertEquals(BeanMetadataStore.MAX_CURRENCY_CHARS, currency.getInt("maxLength"))
+
+            val defaultCurveId = props.getJSONObject("defaultCurveId")
+            val curveType = defaultCurveId.getJSONArray("type")
+            assertEquals(listOf("string", "null"), (0 until curveType.length()).map(curveType::getString))
+            assertEquals(BeanMetadataStore.MAX_CURVE_ID_CHARS, defaultCurveId.getInt("maxLength"))
+            val curveDesc = defaultCurveId.getString("description")
+            assertTrue(curveDesc.contains("factory-v3-"))
+            assertTrue(curveDesc.contains("draft-"))
+            assertTrue(curveDesc.contains("null"))
         }
     }
 
@@ -471,5 +535,287 @@ class OpenHoyiToolRegistryTest {
         val queuedProposal = requireNotNull(decodedCard.beanProposal())
         assertEquals(10, queuedProposal.restDays)
         assertEquals(45, queuedProposal.peakDays)
+    }
+
+    @Test
+    fun beanDefaultCurveBindingRebindingUnbindingValidationAndProposalsWork() {
+        val f = newFixture()
+
+        // Seed a local custom curve (draft-UUID) and a local user sequence (seq-UUID)
+        val localCurve = CustomCurveDocument(
+            id = "draft-11111111-1111-1111-1111-111111111111",
+            name = "自建浅烘变压",
+            temperatureC = 93,
+            targetHundredthsGram = 3600,
+            controlMode = CustomCurveDocument.ControlMode.PRESSURE,
+            stages = listOf(
+                CustomCurveDocument.Stage(30, 100),
+                CustomCurveDocument.Stage(90, 400),
+            ),
+        )
+        f.curveStore.save(localCurve)
+
+        val localSeq = CurveSequenceDocument(
+            id = CurveSequenceDocument.newId(),
+            name = "自建三段手冲",
+            targetHundredthsGram = 0,
+            mode = CurveSequenceDocument.Mode.AUTO_POUR,
+            autoPour = CurveSequenceDocument.AutoPourConfig(pours = 3, waterPerPourMl = 60),
+        )
+        f.seqStore.save(localSeq)
+
+        // 1. Create bean batch bound to factory curve factory-v3-035
+        val createdFactory = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "create_bean_batch")
+                    .put("beanName", "埃塞 班莎 花魁")
+                    .put("initialGrams", 200.0)
+                    .put("defaultCurveId", "factory-v3-035"),
+            ).contentText,
+        )
+        assertEquals("saved", createdFactory.getString("status"))
+        assertEquals("factory-v3-035", createdFactory.getString("defaultCurveId"))
+        assertEquals("浅烘花香SOE", createdFactory.getString("defaultCurveName"))
+        val beanId = createdFactory.getString("beanId")
+        val batchId = createdFactory.getString("batchId")
+        assertEquals("factory-v3-035", f.beanMeta.defaultCurveIdOf(beanId))
+
+        // 2. Edit another field while OMITTING defaultCurveId -> MUST preserve existing binding
+        val editedOther = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "edit_bean_batch")
+                    .put("batchId", batchId)
+                    .put("roaster", "治光师"),
+            ).contentText,
+        )
+        assertEquals("saved", editedOther.getString("status"))
+        assertEquals("factory-v3-035", f.beanMeta.defaultCurveIdOf(beanId))
+        assertEquals("factory-v3-035", editedOther.getString("defaultCurveId"))
+        assertEquals("浅烘花香SOE", editedOther.getString("defaultCurveName"))
+
+        // 3. Rebind to local custom curve (draft-UUID) via edit_bean_batch
+        val reboundLocal = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "edit_bean_batch")
+                    .put("batchId", batchId)
+                    .put("defaultCurveId", localCurve.id),
+            ).contentText,
+        )
+        assertEquals("saved", reboundLocal.getString("status"))
+        assertEquals(localCurve.id, f.beanMeta.defaultCurveIdOf(beanId))
+        assertEquals(localCurve.id, reboundLocal.getString("defaultCurveId"))
+        assertEquals("自建浅烘变压", reboundLocal.getString("defaultCurveName"))
+
+        // 4. Rebind to local sequence (seq-UUID) & preset sequence (seq-preset-*)
+        val reboundSeq = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "edit_bean_batch")
+                    .put("batchId", batchId)
+                    .put("defaultCurveId", localSeq.id),
+            ).contentText,
+        )
+        assertEquals(localSeq.id, reboundSeq.getString("defaultCurveId"))
+        assertEquals("自建三段手冲", reboundSeq.getString("defaultCurveName"))
+
+        val reboundPreset = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "edit_bean_batch")
+                    .put("batchId", batchId)
+                    .put("defaultCurveId", "seq-preset-light-five-pour"),
+            ).contentText,
+        )
+        assertEquals("seq-preset-light-five-pour", reboundPreset.getString("defaultCurveId"))
+        assertEquals("浅烘五段手冲", reboundPreset.getString("defaultCurveName"))
+
+        // 5. Explicitly unbind with null via edit_bean_batch
+        val unbound = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "edit_bean_batch")
+                    .put("batchId", batchId)
+                    .put("defaultCurveId", JSONObject.NULL),
+            ).contentText,
+        )
+        assertEquals("saved", unbound.getString("status"))
+        assertNull(f.beanMeta.defaultCurveIdOf(beanId))
+        assertTrue(unbound.isNull("defaultCurveId"))
+        assertTrue(unbound.isNull("defaultCurveName"))
+
+        // Unbinding again when already unbound with no other changes is rejected as no-op
+        val noOpUnbind = runCatching {
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "edit_bean_batch")
+                    .put("batchId", batchId)
+                    .put("defaultCurveId", JSONObject.NULL),
+            )
+        }
+        assertTrue(noOpUnbind.isFailure)
+
+        // 6. Legacy stringified `proposal` wrapper compatibility (bind & unbind)
+        val wrappedBind = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject().put(
+                    "proposal",
+                    JSONObject()
+                        .put("operation", "edit_bean_batch")
+                        .put("batchId", batchId)
+                        .put("defaultCurveId", "factory-v3-002")
+                        .toString(),
+                ),
+            ).contentText,
+        )
+        assertEquals("factory-v3-002", wrappedBind.getString("defaultCurveId"))
+        assertEquals("SOE浅烘", wrappedBind.getString("defaultCurveName"))
+
+        // 7. add_batch_to_bean: omitting defaultCurveId preserves existing; setting updates; null clears
+        val addedKeep = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "add_batch_to_bean")
+                    .put("beanId", beanId)
+                    .put("initialGrams", 150.0),
+            ).contentText,
+        )
+        assertEquals("factory-v3-002", addedKeep.getString("defaultCurveId"))
+        assertEquals("factory-v3-002", f.beanMeta.defaultCurveIdOf(beanId))
+
+        val addedClear = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "add_batch_to_bean")
+                    .put("beanId", beanId)
+                    .put("initialGrams", 120.0)
+                    .put("defaultCurveId", JSONObject.NULL),
+            ).contentText,
+        )
+        assertTrue(addedClear.isNull("defaultCurveId"))
+        assertNull(f.beanMeta.defaultCurveIdOf(beanId))
+
+        // 8. create_bean_batch with local custom curve and with explicit null
+        val createdLocal = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "create_bean_batch")
+                    .put("beanName", "巴拿马 瑰夏")
+                    .put("initialGrams", 100.0)
+                    .put("defaultCurveId", localCurve.id),
+            ).contentText,
+        )
+        assertEquals(localCurve.id, createdLocal.getString("defaultCurveId"))
+        assertEquals("自建浅烘变压", createdLocal.getString("defaultCurveName"))
+
+        val createdNull = JSONObject(
+            f.call(
+                "upsert_bean_batch",
+                JSONObject()
+                    .put("operation", "create_bean_batch")
+                    .put("beanName", "肯尼亚 AA")
+                    .put("initialGrams", 250.0)
+                    .put("defaultCurveId", JSONObject.NULL),
+            ).contentText,
+        )
+        assertTrue(createdNull.isNull("defaultCurveId"))
+        assertNull(f.beanMeta.defaultCurveIdOf(createdNull.getString("beanId")))
+
+        // 9. Reject invalid / nonexistent / empty / wrong-type defaultCurveId with clear messages
+        val invalidCases = listOf(
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", ""),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", "   "),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", "factory-v3-099"),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", "factory-v3-999"),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", "draft-00000000-0000-0000-0000-000000000000"),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", "draft-not-a-uuid"),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", "seq-00000000-0000-0000-0000-000000000000"),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", "seq-preset-missing"),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", "manual"),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", " factory-v3-035 "),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", 35),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", true),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", JSONArray().put("factory-v3-035")),
+            JSONObject().put("operation", "edit_bean_batch").put("batchId", batchId).put("defaultCurveId", JSONObject().put("id", "factory-v3-035")),
+            JSONObject().put("operation", "update_bean_flavor").put("beanId", beanId).put("flavorNotes", "花香").put("defaultCurveId", "factory-v3-035"),
+        )
+        for (bad in invalidCases) {
+            val result = runCatching { f.call("upsert_bean_batch", bad) }
+            assertTrue("Expected failure for $bad", result.isFailure)
+            val err = result.exceptionOrNull()
+            assertTrue("Expected IllegalArgumentException for $bad, got $err", err is IllegalArgumentException)
+            assertTrue("Expected non-blank diagnostic message for $bad", !err?.message.isNullOrBlank())
+        }
+
+        // 10. propose_bean_entry queues defaultCurveId bind & unbind without mutating BeanMetadataStore
+        val proposedBind = JSONObject(
+            f.call(
+                "propose_bean_entry",
+                JSONObject()
+                    .put("operation", "edit_bean_batch")
+                    .put("batchId", batchId)
+                    .put("defaultCurveId", "factory-v3-035"),
+            ).contentText,
+        )
+        assertEquals("queued_for_review", proposedBind.getString("status"))
+        assertFalse(proposedBind.getBoolean("saved"))
+        assertEquals("factory-v3-035", proposedBind.getString("defaultCurveId"))
+        assertEquals("浅烘花香SOE", proposedBind.getString("defaultCurveName"))
+        assertNull(f.beanMeta.defaultCurveIdOf(beanId)) // NOT mutated yet
+
+        val queuedBindEntry = f.inbox.find(proposedBind.getString("proposalId"))!!
+        assertTrue(queuedBindEntry.summary.contains("浅烘花香SOE"))
+        val decodedBind = requireNotNull(AiActionCard.decode(JSONObject(queuedBindEntry.cardJson)).beanProposal())
+        assertEquals("factory-v3-035", decodedBind.defaultCurveId)
+        assertEquals("", decodedBind.editBaseline?.defaultCurveId)
+
+        // Bind directly first, then propose unbind via null
+        f.beanMeta.setDefaultCurveId(beanId, "factory-v3-035")
+        val proposedUnbind = JSONObject(
+            f.call(
+                "propose_bean_entry",
+                JSONObject()
+                    .put("operation", "edit_bean_batch")
+                    .put("batchId", batchId)
+                    .put("defaultCurveId", JSONObject.NULL),
+            ).contentText,
+        )
+        assertEquals("queued_for_review", proposedUnbind.getString("status"))
+        assertTrue(proposedUnbind.isNull("defaultCurveId"))
+        assertTrue(proposedUnbind.isNull("defaultCurveName"))
+        assertEquals("factory-v3-035", f.beanMeta.defaultCurveIdOf(beanId)) // still bound until user confirms
+
+        val queuedUnbindEntry = f.inbox.find(proposedUnbind.getString("proposalId"))!!
+        assertTrue(queuedUnbindEntry.summary.contains("curve=unbind"))
+        val decodedUnbind = requireNotNull(AiActionCard.decode(JSONObject(queuedUnbindEntry.cardJson)).beanProposal())
+        assertEquals("", decodedUnbind.defaultCurveId)
+        assertEquals("factory-v3-035", decodedUnbind.editBaseline?.defaultCurveId)
+        assertTrue(decodedUnbind.hasV3RoastFields())
+
+        // propose_bean_entry add_batch_to_bean omitting defaultCurveId echoes preserved binding
+        val proposedAddKeep = JSONObject(
+            f.call(
+                "propose_bean_entry",
+                JSONObject()
+                    .put("operation", "add_batch_to_bean")
+                    .put("beanId", beanId)
+                    .put("initialGrams", 100.0),
+            ).contentText,
+        )
+        assertEquals("factory-v3-035", proposedAddKeep.getString("defaultCurveId"))
+        assertEquals("浅烘花香SOE", proposedAddKeep.getString("defaultCurveName"))
     }
 }

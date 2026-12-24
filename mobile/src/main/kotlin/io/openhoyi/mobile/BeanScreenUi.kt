@@ -668,7 +668,7 @@ internal fun ThemedActivity.showBeanCurvePickerDialog(
     currentCurveId: String?,
     allowClear: Boolean = true,
     onSelected: (String?) -> Unit,
-) {
+): android.app.AlertDialog {
     val app = application as MobileApplication
     val startable = app.curves.items.filter { app.curves.canStart(it) }
     val items = app.curveUsageResult.getOrNull()?.let { ledger ->
@@ -690,6 +690,7 @@ internal fun ThemedActivity.showBeanCurvePickerDialog(
         onSelected(ids[index])
     }
     if (this is MainActivity) trackDialog(dialog)
+    return dialog
 }
 
 internal object BeanEventTimeFormat {

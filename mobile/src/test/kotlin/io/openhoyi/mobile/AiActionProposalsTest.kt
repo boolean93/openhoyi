@@ -615,6 +615,102 @@ class AiActionProposalsTest {
         assertFalse(editDraft.commit { })
     }
 
+    @Test fun beanDefaultCurveProposalSupportsBindUnbindBaselineConcurrencyAndLegacyDecode() {
+        val bean = Bean("bean-curve", "Ethiopia Guji")
+        val batch = io.openhoyi.bean.BeanBatch("batch-curve", bean, 200_000L, roastedOn = java.time.LocalDate.of(2026, 12, 5))
+        var currentBeanMeta = BeanMetadataStore.Metadata(
+            displayName = "古吉 水洗",
+            defaultCurveId = "factory-v3-035",
+        )
+        val currentBatchMeta = BeanMetadataStore.BatchMetadata()
+        val localCurveId = "draft-22222222-2222-2222-2222-222222222222"
+        val curves = mapOf(
+            "factory-v3-035" to "浅烘花香SOE",
+            localCurveId to "自建浅烘",
+        )
+        val coordinator = AiActionProposalCoordinator(
+            findBean = { id -> bean.takeIf { it.id == id } },
+            findBatch = { id -> batch.takeIf { it.id == id } },
+            beanMetadata = { id -> if (id == bean.id) currentBeanMeta else BeanMetadataStore.Metadata() },
+            batchMetadata = { id -> if (id == batch.id) currentBatchMeta else BeanMetadataStore.BatchMetadata() },
+            resolveBindableCurve = { id -> curves[id] },
+        )
+
+        // 1. Propose rebinding to local custom curve
+        val rebindJson = JSONObject()
+            .put("operation", "edit_bean_batch")
+            .put("batchId", batch.id)
+            .put("defaultCurveId", localCurveId)
+            .toString()
+        assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeBean(rebindJson, epoch))
+        val rebindCard = AiActionCard.decode(coordinator.snapshot(epoch).single().encode())
+        val rebindProposal = requireNotNull(rebindCard.beanProposal())
+        assertEquals("factory-v3-035", rebindProposal.editBaseline?.defaultCurveId)
+        assertEquals(localCurveId, rebindProposal.defaultCurveId)
+
+        val draft = AiActionEditorDrafts.BeanDraft(
+            proposal = rebindProposal,
+            beanExists = { it == bean.id },
+            originCurrent = { true },
+            currentEditSnapshot = { id ->
+                batch.takeIf { it.id == id }?.let { AiActionCard.BeanEditSnapshot.from(it, currentBeanMeta, currentBatchMeta) }
+            },
+        )
+        assertTrue(draft.available())
+        // Concurrent defaultCurveId change invalidates the staged edit draft
+        currentBeanMeta = currentBeanMeta.copy(defaultCurveId = "")
+        assertFalse(draft.available())
+
+        // 2. Editing another field while bean has a stale/deleted curve ID preserves it without failing validation
+        coordinator.cancel()
+        currentBeanMeta = currentBeanMeta.copy(defaultCurveId = "draft-99999999-9999-9999-9999-999999999999")
+        val editOtherJson = JSONObject()
+            .put("operation", "edit_bean_batch")
+            .put("batchId", batch.id)
+            .put("roaster", "Sey")
+            .toString()
+        assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeBean(editOtherJson, epoch))
+        val preserved = requireNotNull(AiActionCard.decode(coordinator.snapshot(epoch).single().encode()).beanProposal())
+        assertEquals("draft-99999999-9999-9999-9999-999999999999", preserved.defaultCurveId)
+        assertEquals("Sey", preserved.roaster)
+
+        // 3. Unbinding a stale/deleted curve ID via null succeeds
+        coordinator.cancel()
+        val clearStaleJson = JSONObject()
+            .put("operation", "edit_bean_batch")
+            .put("batchId", batch.id)
+            .put("defaultCurveId", JSONObject.NULL)
+            .toString()
+        assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeBean(clearStaleJson, epoch))
+        val cleared = requireNotNull(AiActionCard.decode(coordinator.snapshot(epoch).single().encode()).beanProposal())
+        assertEquals("", cleared.defaultCurveId)
+        assertEquals("draft-99999999-9999-9999-9999-999999999999", cleared.editBaseline?.defaultCurveId)
+
+        // 4. Backward compatibility: legacy card without defaultCurveId key still decodes cleanly
+        val legacyCard = AiActionCard.bean(
+            AiActionCard.BeanProposal(
+                operation = "edit_bean_batch",
+                beanId = bean.id,
+                beanName = "古吉 水洗",
+                initialMg = null,
+                flavorNotes = null,
+                purchasedOn = null,
+                roastedOn = "2026-12-05",
+                openedOn = null,
+                batchId = batch.id,
+                roaster = "April",
+                editBaseline = AiActionCard.BeanEditSnapshot(beanName = "古吉 水洗", roastedOn = "2026-12-05"),
+            ),
+        )
+        val encodedLegacy = legacyCard.encode()
+        assertFalse(encodedLegacy.getString("payload").contains("defaultCurveId"))
+        assertFalse(encodedLegacy.getString("baseline").contains("defaultCurveId"))
+        val decodedLegacy = AiActionCard.decode(encodedLegacy)
+        assertEquals(legacyCard, decodedLegacy)
+        assertNull(decodedLegacy.beanProposal()?.defaultCurveId)
+        assertEquals("", decodedLegacy.beanProposal()?.editBaseline?.defaultCurveId)
+    }
+
     @Test fun koogSessionDispatchesBeanInventoryStorageStatusAndBeanDetail() = runBlocking {
         val dispatched = mutableListOf<String>()
         val data = object : AiReadOnlyData {

@@ -211,4 +211,34 @@ class BeanMetadataStoreTest {
             BeanMetadataStore(MemoryStorage(badKey))
         }
     }
+
+    @Test
+    fun editBeanProfilePersistsPreservesAndClearsDefaultCurveWithoutPollutingSyncTimestamps() {
+        val storage = MemoryStorage()
+        val store = BeanMetadataStore(storage, clock = { 1_766_300_000_000L })
+
+        store.editBeanProfile("bean-1", updatedAtMs = 1_766_300_000_000L) {
+            it.copy(roaster = "治光师", defaultCurveId = "factory-v3-035")
+        }
+        assertEquals("factory-v3-035", BeanMetadataStore(storage).defaultCurveIdOf("bean-1"))
+        val tsAfterCreate = BeanMetadataStore(storage).metadataOf("bean-1").updatedAt
+        assertEquals(1_766_300_000_000L, tsAfterCreate["roaster"])
+        assertNull(tsAfterCreate["defaultCurveId"])
+
+        // Editing defaultCurveId alone persists & does not bump unrelated BeanShelf LWW field timestamps
+        store.editBeanProfile("bean-1", updatedAtMs = 1_766_400_000_000L) {
+            it.copy(defaultCurveId = "draft-11111111-1111-1111-1111-111111111111")
+        }
+        val afterRebind = BeanMetadataStore(storage).metadataOf("bean-1")
+        assertEquals("draft-11111111-1111-1111-1111-111111111111", afterRebind.defaultCurveId)
+        assertEquals(tsAfterCreate, afterRebind.updatedAt)
+
+        // Clearing defaultCurveId to "" removes it from serialized JSON while preserving other fields
+        store.editBeanProfile("bean-1", updatedAtMs = 1_766_500_000_000L) {
+            it.copy(defaultCurveId = "")
+        }
+        assertNull(BeanMetadataStore(storage).defaultCurveIdOf("bean-1"))
+        assertEquals("治光师", BeanMetadataStore(storage).metadataOf("bean-1").roaster)
+        assertEquals(false, storage.raw!!.contains("defaultCurveId"))
+    }
 }

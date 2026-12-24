@@ -39,6 +39,7 @@ class BeanEntryActivity : ThemedActivity() {
     private var batchId = UUID.randomUUID().toString()
     private var newBeanId = UUID.randomUUID().toString()
     private var dateDialog: DatePickerDialog? = null
+    private var curveDialog: android.app.AlertDialog? = null
     private var expiredDialog: android.app.AlertDialog? = null
     private var saved = false
     private var section = 0
@@ -55,6 +56,8 @@ class BeanEntryActivity : ThemedActivity() {
     // v3 accordion & selection state
     private var selectedRoastLevel: String = ""
     private var selectedBrewStyle: String = ""
+    private var selectedDefaultCurveId: String = ""
+    private var defaultCurveExplicitlySet: Boolean = false
     private var selectedStorageStatus: String = ""
     private var draftCurrency: String = ""
     private var selectedRating: Int? = null
@@ -77,6 +80,8 @@ class BeanEntryActivity : ThemedActivity() {
         }
         selectedRoastLevel = savedInstanceState?.getString("selectedRoastLevel").orEmpty()
         selectedBrewStyle = savedInstanceState?.getString("selectedBrewStyle").orEmpty()
+        selectedDefaultCurveId = savedInstanceState?.getString("selectedDefaultCurveId").orEmpty()
+        defaultCurveExplicitlySet = savedInstanceState?.getBoolean("defaultCurveExplicitlySet") ?: false
         selectedStorageStatus = savedInstanceState?.getString("selectedStorageStatus").orEmpty()
         draftCurrency = savedInstanceState?.getString("draftCurrency").orEmpty()
         selectedRating = savedInstanceState?.getInt("selectedRating", 0)?.takeIf { it in 1..5 }
@@ -109,12 +114,14 @@ class BeanEntryActivity : ThemedActivity() {
         if (savedInstanceState == null && editingBatch != null && editingMeta != null && editingBatchMeta != null) {
             selectedRoastLevel = editingMeta.roastLevel
             selectedBrewStyle = editingMeta.brewStyle
+            selectedDefaultCurveId = editingMeta.defaultCurveId
             selectedStorageStatus = BeanMetadataStore.effectiveStorageStatus(editingBatchMeta)
             draftCurrency = editingBatchMeta.currency
             selectedRating = editingMeta.rating
             newNameDraft = app.beanDisplayNameFor(editingBatch.batch.bean.id, editingBatch.batch.bean.name)
             newFlavorDraft = editingMeta.flavorNotes
-            accordionExpanded[0] = BeanArchiveVisibility.hasRoastCardData(editingMeta, editingBatchMeta)
+            accordionExpanded[0] = BeanArchiveVisibility.hasRoastCardData(editingMeta, editingBatchMeta) ||
+                editingMeta.defaultCurveId.isNotBlank()
             accordionExpanded[1] = BeanArchiveVisibility.hasOriginCardData(editingMeta, editingBatchMeta)
             accordionExpanded[2] = editingMeta.restDays != null || editingMeta.peakDays != null ||
                 editingBatchMeta.priceCents != null || editingMeta.rating != null ||
@@ -144,6 +151,7 @@ class BeanEntryActivity : ThemedActivity() {
                 newFlavorDraft = aiProposal.flavorNotes.orEmpty()
                 selectedRoastLevel = aiProposal.roastLevel.orEmpty()
                 selectedBrewStyle = aiProposal.brewStyle.orEmpty()
+                aiProposal.defaultCurveId?.let { selectedDefaultCurveId = it }
                 selectedStorageStatus = aiProposal.storageStatus ?: selectedStorageStatus
                 draftCurrency = aiProposal.currency.orEmpty()
                 selectedRating = aiProposal.rating
@@ -164,6 +172,10 @@ class BeanEntryActivity : ThemedActivity() {
                 }
                 aiProposal.roastLevel?.let { selectedRoastLevel = it }
                 aiProposal.brewStyle?.let { selectedBrewStyle = it }
+                aiProposal.defaultCurveId?.let {
+                    selectedDefaultCurveId = it
+                    defaultCurveExplicitlySet = true
+                }
                 aiProposal.storageStatus?.let { selectedStorageStatus = it }
                 aiProposal.currency?.let { draftCurrency = it }
                 aiProposal.rating?.let { selectedRating = it }
@@ -485,6 +497,48 @@ class BeanEntryActivity : ThemedActivity() {
             styleFieldLabel(it)
             style.unit(it, "g", "bean-entry", "defaultDose")
         }
+        val defaultCurveValueText = style.visual.text(
+            "",
+            TaskProductVisualStyle.body,
+            "product/form/bean-entry/default-curve/value",
+        )
+        fun refreshDefaultCurveRow() {
+            val curveId = selectedDefaultCurveId.takeIf(String::isNotBlank)
+            val curveName = curveId?.let { id ->
+                runCatching { app.curves.find(id)?.name }.getOrNull()
+                    ?: app.historicalCurveName(id)
+                    ?: id
+            }
+            defaultCurveValueText.text = curveName ?: getString(R.string.beans_default_curve_unset)
+            defaultCurveValueText.setTextColor(if (curveName != null) style.visual.ink else style.visual.muted)
+        }
+        val defaultCurveRow = style.visual.row("product/form/bean-entry/default-curve").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(48)
+            isClickable = true
+            isFocusable = true
+            style.visual.clickable(this)
+            setPadding(style.dp(2), style.dp(8), style.dp(2), style.dp(8))
+            setOnClickListener {
+                curveDialog?.dismiss()
+                curveDialog = showBeanCurvePickerDialog(selectedDefaultCurveId.ifBlank { null }, allowClear = true) { pickedId ->
+                    selectedDefaultCurveId = pickedId.orEmpty()
+                    defaultCurveExplicitlySet = true
+                    refreshDefaultCurveRow()
+                    refreshAccordionSummaries()
+                }
+            }
+        }
+        val defaultCurveCol = style.visual.column()
+        style.visual.add(
+            defaultCurveCol,
+            style.visual.text(getString(R.string.beans_default_curve_label), TaskProductVisualStyle.auxiliary, secondary = true),
+        )
+        style.visual.add(defaultCurveCol, defaultCurveValueText, 2)
+        defaultCurveRow.addView(defaultCurveCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+        defaultCurveRow.addView(HomeVisualIcon(this, "chevron", style.visual.muted), LinearLayout.LayoutParams(style.dp(18), style.dp(18)))
+        accRoast.addView(defaultCurveRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+        refreshDefaultCurveRow()
 
         // Accordion 2: Origin & Terroir
         val accOrigin = createAccordion(1, R.string.bean_v3_accordion_origin, "origin")
@@ -630,6 +684,7 @@ class BeanEntryActivity : ThemedActivity() {
                 agtronField.text.toString().isNotBlank(),
                 selectedBrewStyle.isNotBlank(),
                 defaultDoseField.text.toString().isNotBlank(),
+                selectedDefaultCurveId.isNotBlank(),
             ).count { it }
             val c1 = listOf(
                 countryField.text.toString().isNotBlank(),
@@ -882,6 +937,11 @@ class BeanEntryActivity : ThemedActivity() {
                             roastLevel = if (preserveExistingBlank && selectedRoastLevel.isEmpty()) prev.roastLevel else selectedRoastLevel,
                             agtron = agtronVal ?: if (isEditMode) null else prev.agtron,
                             brewStyle = if (preserveExistingBlank && selectedBrewStyle.isEmpty()) prev.brewStyle else selectedBrewStyle,
+                            defaultCurveId = when {
+                                isEditMode -> selectedDefaultCurveId
+                                preserveExistingBlank && !defaultCurveExplicitlySet && selectedDefaultCurveId.isEmpty() -> prev.defaultCurveId
+                                else -> selectedDefaultCurveId
+                            },
                             defaultDoseMg = defaultDoseVal ?: if (isEditMode) null else prev.defaultDoseMg,
                             country = if (preserveExistingBlank && countryVal.isEmpty()) prev.country else countryVal,
                             region = if (preserveExistingBlank && regionVal.isEmpty()) prev.region else regionVal,
@@ -983,6 +1043,7 @@ class BeanEntryActivity : ThemedActivity() {
             val hasV3Input = normalizedFlavor.isNotEmpty() ||
                 roasterVal.isNotEmpty() || selectedRoastLevel.isNotEmpty() || agtronVal != null ||
                 selectedBrewStyle.isNotEmpty() || defaultDoseVal != null ||
+                selectedDefaultCurveId.isNotEmpty() || defaultCurveExplicitlySet ||
                 countryVal.isNotEmpty() || regionVal.isNotEmpty() || farmVal.isNotEmpty() ||
                 altitudeVal.isNotEmpty() || processVal.isNotEmpty() || varietyVal.isNotEmpty() ||
                 lotCodeVal.isNotEmpty() || restDaysVal != null || peakDaysVal != null ||
@@ -1056,6 +1117,8 @@ class BeanEntryActivity : ThemedActivity() {
         expiredDialog = null
         dateDialog?.dismiss()
         dateDialog = null
+        curveDialog?.dismiss()
+        curveDialog = null
         super.onDestroy()
     }
 
@@ -1082,6 +1145,8 @@ class BeanEntryActivity : ThemedActivity() {
         })
         outState.putString("selectedRoastLevel", selectedRoastLevel)
         outState.putString("selectedBrewStyle", selectedBrewStyle)
+        outState.putString("selectedDefaultCurveId", selectedDefaultCurveId)
+        outState.putBoolean("defaultCurveExplicitlySet", defaultCurveExplicitlySet)
         outState.putString("selectedStorageStatus", selectedStorageStatus)
         outState.putString("draftCurrency", draftCurrency)
         outState.putInt("selectedRating", selectedRating ?: 0)

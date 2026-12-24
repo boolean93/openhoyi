@@ -95,6 +95,8 @@ internal class AiActionCardView(
                     if (cents == null || cents <= 0L) return ""
                     return BeanArchivePresentation.formatMoney(cents, currency)
                 }
+                fun curveWord(id: String?): String =
+                    id?.takeIf(String::isNotBlank)?.let(resolveCurveName).orEmpty()
                 if (card.kind == AiActionCard.Kind.BEAN_EDIT && p.editBaseline != null) {
                     val b = p.editBaseline
                     fun diffRow(en: String, zh: String, oldVal: String, newVal: String) {
@@ -108,6 +110,7 @@ internal class AiActionCardView(
                     diffRow("Roast", "烘焙度", b.roastLevel, p.roastLevel.orEmpty())
                     diffRow("Agtron", "色值", b.agtron?.let { "#$it" }.orEmpty(), p.agtron?.let { "#$it" }.orEmpty())
                     diffRow("Style", "冲煮定位", styleWord(b.brewStyle), styleWord(p.brewStyle))
+                    diffRow("Default curve", "常用曲线", curveWord(b.defaultCurveId), curveWord(p.defaultCurveId))
                     diffRow("Default dose", "默认粉重",
                         b.defaultDoseMg?.let { "${BeanQuantity.formatGrams(it)} g" }.orEmpty(),
                         p.defaultDoseMg?.let { "${BeanQuantity.formatGrams(it)} g" }.orEmpty())
@@ -141,6 +144,10 @@ internal class AiActionCardView(
                     )
                     if (roastLine.isNotEmpty()) {
                         addRow(roastLine.joinToString(" · "), TaskProductVisualStyle.auxiliary, secondary = false)
+                    }
+                    if (p.defaultCurveId != null) {
+                        val target = curveWord(p.defaultCurveId).ifBlank { words("(clear)", "（清空）") }
+                        addRow(words("Default curve: ", "常用曲线：") + target, TaskProductVisualStyle.auxiliary, secondary = false)
                     }
                     val originLine = listOfNotNull(
                         p.country, p.region, p.farm, p.altitude, p.process, p.variety, p.lotCode,

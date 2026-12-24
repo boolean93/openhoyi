@@ -420,7 +420,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolProposeBeanEntry() = McpToolDefinition(
         name = "propose_bean_entry",
         title = "Propose Bean / Batch Entry Draft (Requires App Confirmation)",
-        description = "Queue a bean creation, new batch addition, v3 batch edit, or flavor update proposal in the OpenHOYI Pending Proposals inbox. Supports all v3 specialty archive fields including degassing/peak window (restDays, peakDays), farm, altitude, agtron, lotCode, and batch price/currency. Never saves silently; user confirms in the native Bean Entry editor.",
+        description = "Queue a bean creation, new batch addition, v3 batch edit, or flavor update proposal in the OpenHOYI Pending Proposals inbox. Supports all v3 specialty archive fields including degassing/peak window (restDays, peakDays), farm, altitude, agtron, lotCode, batch price/currency, and defaultCurveId binding/unbinding (factory-v3-*, local draft-*, seq-*, seq-preset-*; pass null to unbind, omit to keep existing). Never saves silently; user confirms in the native Bean Entry editor.",
         requiredScope = OpenMcpScope.PROPOSE,
         inputSchema = beanProposalInputSchema(),
         annotations = proposeAnnotations,
@@ -438,20 +438,28 @@ internal class OpenHoyiToolRegistry(
         )
         auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.PROPOSE, "propose_bean_entry", proposal.batchId ?: proposal.beanId ?: proposal.beanName, entry.summary, "queued")
         onInboxOrAuditChanged()
-        McpToolResult(
-            JSONObject()
-                .put("status", "queued_for_review")
-                .put("saved", false)
-                .put("proposalId", entry.proposalId)
-                .put("operation", proposal.operation)
-                .toString(),
-        )
+        val resultJson = JSONObject()
+            .put("status", "queued_for_review")
+            .put("saved", false)
+            .put("proposalId", entry.proposalId)
+            .put("operation", proposal.operation)
+        if (proposal.operation != "update_bean_flavor") {
+            val effectiveCurveId = when {
+                proposal.defaultCurveId != null -> proposal.defaultCurveId.takeIf(String::isNotBlank)
+                proposal.operation == "add_batch_to_bean" -> beanMetadataProvider().defaultCurveIdOf(proposal.beanId)
+                else -> null
+            }
+            resultJson
+                .put("defaultCurveId", effectiveCurveId ?: JSONObject.NULL)
+                .put("defaultCurveName", effectiveCurveId?.let(::resolveBindableCurveName) ?: JSONObject.NULL)
+        }
+        McpToolResult(resultJson.toString())
     }
 
     private fun toolUpsertBeanBatch() = McpToolDefinition(
         name = "upsert_bean_batch",
         title = "Create or Update Coffee Bean Batch",
-        description = "Directly create a new bean batch (create_bean_batch), add a new batch to an existing bean (add_batch_to_bean), edit an existing batch's v3 archive metadata (edit_bean_batch), or update flavor notes (update_bean_flavor). Supports all v3 specialty archive fields including degassing/peak window (restDays, peakDays), farm, altitude, agtron, lotCode, and batch price/currency. Uses BeanInventory and BeanMetadataStore domain APIs for full BeanShelf sync compatibility. Requires write:beans scope.",
+        description = "Directly create a new bean batch (create_bean_batch), add a new batch to an existing bean (add_batch_to_bean), edit an existing batch's v3 archive metadata (edit_bean_batch), or update flavor notes (update_bean_flavor). Supports all v3 specialty archive fields including degassing/peak window (restDays, peakDays), farm, altitude, agtron, lotCode, batch price/currency, and defaultCurveId binding/unbinding (factory-v3-*, local draft-*, seq-*, seq-preset-*; pass null to unbind, omit to keep existing). Uses BeanInventory and BeanMetadataStore domain APIs for full BeanShelf sync compatibility. Requires write:beans scope.",
         requiredScope = OpenMcpScope.WRITE_BEANS,
         inputSchema = beanProposalInputSchema(),
         annotations = writeAnnotations,
@@ -477,12 +485,15 @@ internal class OpenHoyiToolRegistry(
                 )
                 inv.addBatch(eventId, batch, now)
                 applyBeanProposalMetadata(meta, beanId, batchId, proposal, now)
+                val savedCurveId = meta.defaultCurveIdOf(beanId)
                 JSONObject()
                     .put("status", "saved")
                     .put("operation", proposal.operation)
                     .put("beanId", beanId)
                     .put("batchId", batchId)
                     .put("balanceGrams", batch.initialMg / 1000.0)
+                    .put("defaultCurveId", savedCurveId ?: JSONObject.NULL)
+                    .put("defaultCurveName", savedCurveId?.let(::resolveBindableCurveName) ?: JSONObject.NULL)
             }
             "add_batch_to_bean" -> {
                 val beanId = requireNotNull(proposal.beanId)
@@ -500,12 +511,15 @@ internal class OpenHoyiToolRegistry(
                 )
                 inv.addBatch(eventId, batch, now)
                 applyBeanProposalMetadata(meta, beanId, batchId, proposal, now)
+                val savedCurveId = meta.defaultCurveIdOf(beanId)
                 JSONObject()
                     .put("status", "saved")
                     .put("operation", proposal.operation)
                     .put("beanId", beanId)
                     .put("batchId", batchId)
                     .put("balanceGrams", batch.initialMg / 1000.0)
+                    .put("defaultCurveId", savedCurveId ?: JSONObject.NULL)
+                    .put("defaultCurveName", savedCurveId?.let(::resolveBindableCurveName) ?: JSONObject.NULL)
             }
             "update_bean_flavor" -> {
                 val beanId = requireNotNull(proposal.beanId)
@@ -522,11 +536,14 @@ internal class OpenHoyiToolRegistry(
                 applyBeanProposalMetadata(meta, beanId, batchId, proposal, now)
                 proposal.roastedOn?.let { meta.setRoastedOnOverride(batchId, LocalDate.parse(it), now) }
                 proposal.openedOn?.let { meta.setOpenedOn(batchId, LocalDate.parse(it)) }
+                val savedCurveId = meta.defaultCurveIdOf(beanId)
                 JSONObject()
                     .put("status", "saved")
                     .put("operation", proposal.operation)
                     .put("beanId", beanId)
                     .put("batchId", batchId)
+                    .put("defaultCurveId", savedCurveId ?: JSONObject.NULL)
+                    .put("defaultCurveName", savedCurveId?.let(::resolveBindableCurveName) ?: JSONObject.NULL)
             }
             else -> throw IllegalArgumentException("Unsupported operation: ${proposal.operation}")
         }
@@ -878,6 +895,26 @@ internal class OpenHoyiToolRegistry(
         return coordinator.propose(normalizedJson, AiCurveWriteCoordinator.Epoch("mcp", 1L))
     }
 
+    private fun resolveBindableCurveName(id: String): String? = when {
+        AiCurveDetail.validFactoryId(id) ->
+            factoryCurveFinder(id)
+                ?.takeIf { it.id == id && it.factoryCurve != null && it.customDocument == null && it.sequenceDocument == null }
+                ?.name
+        AiCurveDetail.validId(id) ->
+            customCurvesProvider().find(id)
+                ?.takeIf { it.id == id }
+                ?.name
+        CurveSequenceDocument.isUserId(id) ->
+            curveSequencesProvider().find(id)
+                ?.takeIf { it.id == id }
+                ?.name
+        CurveSequenceDocument.isPresetId(id) ->
+            presetSequenceFinder(id)
+                ?.takeIf { it.id == id }
+                ?.name
+        else -> null
+    }
+
     private fun buildValidatedBeanCard(args: JSONObject): AiActionCard {
         val normalizedJson = unwrapProposalArgument(args)
         val inv = inventoryProvider()
@@ -891,12 +928,17 @@ internal class OpenHoyiToolRegistry(
             findUserSequence = { null },
             findPresetSequence = { null },
             findShot = { null },
+            resolveBindableCurve = ::resolveBindableCurveName,
         )
         val status = coordinator.proposeBean(normalizedJson, AiCurveWriteCoordinator.Epoch("mcp", 1L))
         if (status != AiCurveProposalStatus.AWAITING_EDITOR) {
-            throw IllegalArgumentException(
-                "Invalid bean payload (status=${status.wire}). Ensure operation is create_bean_batch / add_batch_to_bean / edit_bean_batch / update_bean_flavor, required IDs come from list_beans, and at least one field changes.",
-            )
+            val detail = coordinator.lastErrorMessage()
+            val message = if (detail != null) {
+                "Invalid bean payload (status=${status.wire}): $detail"
+            } else {
+                "Invalid bean payload (status=${status.wire}). Ensure operation is create_bean_batch / add_batch_to_bean / edit_bean_batch / update_bean_flavor, required IDs come from list_beans, and at least one field changes."
+            }
+            throw IllegalArgumentException(message)
         }
         return requireNotNull(coordinator.snapshot(AiCurveWriteCoordinator.Epoch("mcp", 1L)).firstOrNull())
     }
@@ -950,6 +992,7 @@ internal class OpenHoyiToolRegistry(
         meta.editBeanProfile(beanId, now) { cur ->
             cur.copy(
                 flavorNotes = p.flavorNotes ?: cur.flavorNotes,
+                defaultCurveId = p.defaultCurveId ?: cur.defaultCurveId,
                 roaster = p.roaster ?: cur.roaster,
                 country = p.country ?: cur.country,
                 region = p.region ?: cur.region,
@@ -997,6 +1040,15 @@ internal class OpenHoyiToolRegistry(
         p.initialMg?.let { parts += "${it / 1000.0}g" }
         p.roaster?.let { parts += it }
         p.storageStatus?.let { parts += it }
+        val prevCurve = p.editBaseline?.defaultCurveId.orEmpty()
+        val nextCurve = p.defaultCurveId
+        if (nextCurve != null && (p.operation != "edit_bean_batch" || nextCurve != prevCurve)) {
+            parts += if (nextCurve.isEmpty()) {
+                "curve=unbind"
+            } else {
+                "curve=${resolveBindableCurveName(nextCurve) ?: nextCurve}"
+            }
+        }
         return parts.joinToString(" · ")
     }
 
@@ -1040,6 +1092,13 @@ internal class OpenHoyiToolRegistry(
         put("restDays", McpSchemaBuilder.integer("Degassing / resting days from roast date (0..180; daysSinceRoast < restDays => RESTING, 0 = no resting period)", minimum = 0, maximum = BeanMetadataStore.MAX_REST_DAYS.toLong()))
         put("peakDays", McpSchemaBuilder.integer("Peak flavor window end in total days from roast date, NOT restDays + peakDays (0..365; restDays..peakDays => PEAK, > peakDays => DECLINE)", minimum = 0, maximum = BeanMetadataStore.MAX_PEAK_DAYS.toLong()))
         put("brewStyle", McpSchemaBuilder.string("Preferred brew style", enum = listOf("ESP", "HAND", "OMNI")))
+        put(
+            "defaultCurveId",
+            McpSchemaBuilder.nullableString(
+                "Default brew curve or sequence ID to bind to this bean (supports factory-v3-001..100, local custom draft-<UUID>, and curve sequence seq-<UUID> / seq-preset-* from list_curves / list_curve_sequences). Pass null to unbind; omit to preserve existing binding; empty string '' is rejected. Supported on create_bean_batch, add_batch_to_bean, and edit_bean_batch.",
+                maxLength = BeanMetadataStore.MAX_CURVE_ID_CHARS,
+            ),
+        )
         put("defaultDoseGrams", McpSchemaBuilder.number("Default dose in grams", minimum = 0.1, maximum = BeanMetadataStore.MAX_DOSE_MG / 1000.0))
         put("rating", McpSchemaBuilder.integer("Bean rating (1..5)", minimum = 1, maximum = 5))
         put("brewNotes", McpSchemaBuilder.string("Brewing notes", maxLength = BeanMetadataStore.MAX_BREW_NOTES_CHARS))
