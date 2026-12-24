@@ -624,19 +624,13 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
                     check(controls.count { it.tag == "settings/machine/target-step/-1" } == 1 &&
                         controls.count { it.tag == "settings/machine/target-step/1" } == 1)
                 }
-                val explanation = root.findViewWithTag<Button>("settings/details/scale/action")
-                val tablet = root.findViewWithTag<View>("settings/document/category-sidebar").isShown &&
-                    page.resources.configuration.smallestScreenWidthDp >= 600
-                check(explanation.text.isEmpty() == tablet && !explanation.contentDescription.isNullOrBlank())
+                check(root.findViewWithTag<View>("settings/devices/overview-card").isShown)
+                check(root.findViewWithTag<Button>("settings/devices/hub-enter").isShown)
                 val input = descendants(root).filterIsInstance<EditText>().first()
                 val originalDraft = input.text.toString()
                 input.setText("94")
                 scaleIndex.performClick(); check(summary.isAttachedToWindow)
                 machineIndex.performClick(); check(input.text.toString() == "94")
-                val precision = descendants(root).filterIsInstance<android.widget.Switch>()
-                    .single { it.tag == "product/settings/scale/precision" }
-                precision.performClick()
-                check(prefs.getBoolean("one_decimal", false) == !originalPrecision)
                 page.openScaleFromSettings(); page.showExtraction()
                 page.onBackPressedDispatcher.onBackPressed()
                 check(page.supportFragmentManager.primaryNavigationFragment is ScaleFragment)
@@ -777,14 +771,13 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
 
     private fun checkSettingsLabelsStayIdle(host: MainPageTestHost) {
         val root = requireNotNull(host.select(TaskDestination.SETTINGS).view)
-        val scanTitles = listOf(R.string.settings_device_nearby, R.string.settings_category_scan_nearby)
-            .map(host.activity::getString)
         val watched = test.run {
             lateinit var children: List<TextView>
             runOnMainSync {
-                children = listOf(descendants(root).filterIsInstance<TextView>()
-                    .single { it.isShown && it.text.toString() in scanTitles },
-                    requireNotNull(root.findViewWithTag("product/devices/coffee/retry")))
+                children = listOf(
+                    requireNotNull(root.findViewWithTag("settings/devices/hub-summary")),
+                    requireNotNull(root.findViewWithTag("settings/devices/tile/coffee/status")),
+                )
             }
             children
         }

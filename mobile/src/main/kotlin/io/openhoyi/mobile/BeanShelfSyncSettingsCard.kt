@@ -25,30 +25,32 @@ internal interface BeanShelfSyncSettingsHandle {
 
 internal interface BeanShelfSyncCardBinder {
     fun attach(
-        activity: MainActivity,
+        activity: ThemedActivity,
         parent: LinearLayout,
         visual: SettingsVisualStyle,
+        trackDialog: (AlertDialog) -> Unit = { (activity as? MainActivity)?.trackDialog(it) },
     ): BeanShelfSyncSettingsHandle
 }
 
 internal val beanShelfSyncCardBinder: BeanShelfSyncCardBinder = object : BeanShelfSyncCardBinder {
     override fun attach(
-        activity: MainActivity,
+        activity: ThemedActivity,
         parent: LinearLayout,
         visual: SettingsVisualStyle,
-    ): BeanShelfSyncSettingsHandle = BeanShelfSyncSettingsCard(activity, parent, visual)
+        trackDialog: (AlertDialog) -> Unit,
+    ): BeanShelfSyncSettingsHandle = BeanShelfSyncSettingsCard(activity, parent, visual, trackDialog)
 }
 
 /**
- * Settings card mounted under `SettingsCategory.DEVICE` ("sync" section) right beside "printer",
- * exposing BeanShelf LAN Sync server controls, IP:Port fallback copy, 6-digit dynamic PIN +
+ * BeanShelf LAN Sync server controls, IP:Port fallback copy, 6-digit dynamic PIN +
  * countdown + offline pairing QR, pending pair request approval/rejection, paired devices list,
- * and last sync summary.
+ * and last sync summary. Collapses to a concise explanation when disabled.
  */
 internal class BeanShelfSyncSettingsCard(
-    private val activity: MainActivity,
+    private val activity: ThemedActivity,
     parent: LinearLayout,
     visual: SettingsVisualStyle,
+    private val trackDialog: (AlertDialog) -> Unit = { (activity as? MainActivity)?.trackDialog(it) },
 ) : BeanShelfSyncSettingsHandle {
     private val style = visual.palette
     private val owner = (activity.application as MobileApplication).beanShelfSync
@@ -122,6 +124,17 @@ internal class BeanShelfSyncSettingsCard(
     }
     private val pairedList = style.column("settings/sync/paired-list")
     private val lastSyncText = style.text("", TaskProductVisualStyle.auxiliary, "settings/sync/last-sync", secondary = true)
+    private val offBanner = style.text(
+        activity.getString(R.string.device_hub_beanshelf_off_banner),
+        TaskProductVisualStyle.auxiliary,
+        "settings/sync/off-banner",
+    ).apply {
+        background = style.shape(style.selected, outline = true, radius = 12)
+        setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
+        keepOwnBackdropTreatment()
+        visibility = View.GONE
+    }
+    private val enabledContent = style.column("settings/sync/enabled-content")
     private val refreshBtn = style.button(Button(activity), outline = true).apply {
         tag = "settings/sync/refresh-broadcast"
         text = activity.getString(R.string.beanshelf_sync_refresh_action)
@@ -188,7 +201,9 @@ internal class BeanShelfSyncSettingsCard(
 
         style.add(card, mdnsText, 4)
         style.add(card, errorLine, 6)
-        card.addView(pendingContainer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        style.add(card, offBanner, 10)
+        card.addView(enabledContent, LinearLayout.LayoutParams(-1, -2))
+        enabledContent.addView(pendingContainer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
 
         val endpointRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
         val endpointTextCol = style.column()
@@ -202,7 +217,7 @@ internal class BeanShelfSyncSettingsCard(
         endpointRow.addView(copyBtn, LinearLayout.LayoutParams(-2, -2))
         endpointBox.addView(endpointRow, LinearLayout.LayoutParams(-1, -2))
         style.add(endpointBox, copyFeedback, 4)
-        card.addView(endpointBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        enabledContent.addView(endpointBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
 
         style.add(pairingBox, style.text(activity.getString(R.string.beanshelf_sync_pin_title), TaskProductVisualStyle.action))
         style.add(
@@ -228,16 +243,16 @@ internal class BeanShelfSyncSettingsCard(
         pairingRow.addView(pinCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
         pairingRow.addView(qrFrame, LinearLayout.LayoutParams(-2, -2))
         pairingBox.addView(pairingRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
-        card.addView(pairingBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        enabledContent.addView(pairingBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
 
-        style.divider(card, 12, 10)
-        style.add(card, style.text(activity.getString(R.string.beanshelf_sync_paired_title), TaskProductVisualStyle.action))
-        card.addView(pairedList, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+        style.divider(enabledContent, 12, 10)
+        style.add(enabledContent, style.text(activity.getString(R.string.beanshelf_sync_paired_title), TaskProductVisualStyle.action))
+        enabledContent.addView(pairedList, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
 
-        style.divider(card, 10, 10)
-        style.add(card, lastSyncText)
+        style.divider(enabledContent, 10, 10)
+        style.add(enabledContent, lastSyncText)
         refreshBtn.setOnClickListener { owner.refreshNetworkAndBroadcast() }
-        card.addView(refreshBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        enabledContent.addView(refreshBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
 
         owner.observe(observerKey, ::renderState)
     }
@@ -407,7 +422,7 @@ internal class BeanShelfSyncSettingsCard(
                 owner.unpairDevice(device.clientId)
             }
             .create()
-        activity.trackDialog(AppDialog.show(confirm))
+        trackDialog(AppDialog.show(confirm))
     }
 
     private fun renderState(state: BeanShelfSyncOwner.UiState) {
@@ -447,6 +462,10 @@ internal class BeanShelfSyncSettingsCard(
         } else {
             errorLine.visibility = View.GONE
         }
+
+        val showExpanded = state.enabled || state.running || state.pendingPairRequests.isNotEmpty()
+        offBanner.visibility = if (showExpanded) View.GONE else View.VISIBLE
+        enabledContent.visibility = if (showExpanded) View.VISIBLE else View.GONE
 
         renderPendingRequests(state)
 

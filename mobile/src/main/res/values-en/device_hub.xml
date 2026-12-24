@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_hub_title">Device Hub</string>
+    <string name="device_hub_enter">Manage</string>
+    <string name="device_hub_summary_line">%1$d core online · %2$d on-demand · %3$d LAN active</string>
+    <string name="device_hub_back_overview">Back to Device Hub</string>
+    <string name="device_hub_extraction_overview_lock">Brewing active: Bluetooth disconnect and printer connections are locked for stability.</string>
+    <string name="device_hub_extraction_ble_lock">Brewing active: disconnecting, scanning, and switching devices are locked to protect machine communication.</string>
+    <string name="device_hub_extraction_scan_lock">Brewing active: scanning and scale switching are locked; only reconnecting the active espresso machine is permitted.</string>
+    <string name="device_hub_extraction_receipt_lock">Brewing active: Classic Bluetooth receipt output is temporarily locked (PDF and PNG export remain available in History).</string>
+
+    <string name="device_hub_tile_coffee_sub">Core BLE · Firmware</string>
+    <string name="device_hub_tile_scale_sub">%1$s · %2$s</string>
+    <string name="device_hub_tile_scale_precision_1">0.1 g</string>
+    <string name="device_hub_tile_scale_precision_2">0.01 g</string>
+    <string name="device_hub_tile_scale_default_model">BLE Scale</string>
+    <string name="device_hub_tile_printer">Printers</string>
+    <string name="device_hub_tile_printer_on_demand">On demand</string>
+    <string name="device_hub_tile_printer_locked">Locked</string>
+    <string name="device_hub_tile_printer_sub">%1$s · %2$s</string>
+    <string name="device_hub_tile_printer_label_unbound">No label printer</string>
+    <string name="device_hub_tile_lan">LAN Services</string>
+    <string name="device_hub_tile_lan_sub">BeanShelf · OpenMCP</string>
+    <string name="device_hub_tile_lan_http">HTTP</string>
+    <string name="device_hub_tile_lan_off">Off</string>
+    <string name="device_hub_tile_lan_proposals">%1$d pending</string>
+    <string name="device_hub_tile_lan_pending">%1$d pair</string>
+    <string name="device_hub_tile_disconnected">Offline</string>
+
+    <string name="device_hub_tier_core_ble">Core BLE Devices</string>
+    <string name="device_hub_tier_core_ble_hint">Persistent BLE · Auto keep-alive</string>
+    <string name="device_hub_tier_on_demand">On-Demand Peripherals</string>
+    <string name="device_hub_tier_on_demand_hint">Connect on print · No idle link</string>
+    <string name="device_hub_tier_lan">LAN Services</string>
+    <string name="device_hub_tier_lan_hint">Local HTTP server</string>
+    <string name="device_hub_tier_on_demand_lock_hint">Printer scan and connect locked while brewing</string>
+
+    <string name="device_hub_scan_action">Scan Nearby</string>
+    <string name="device_hub_more_desc">Background device service and diagnostics</string>
+    <string name="device_hub_scan_dialog_title">Scan Nearby Bluetooth</string>
+    <string name="device_hub_scan_dialog_subtitle">Scans core BLE devices only (espresso machine and scale). Printers connect on demand in their own panes.</string>
+    <string name="device_hub_scan_dialog_empty">No nearby espresso machine or scale found yet</string>
+    <string name="device_hub_scan_dialog_help">Cannot find the machine? Open help</string>
+
+    <string name="device_hub_service_menu_title">Background Service &amp; Diagnostics</string>
+    <string name="device_hub_service_menu_subtitle">Manage the persistent BLE foreground service and export wire-level traces.</string>
+    <string name="device_hub_service_fg_title">Background BLE Service</string>
+    <string name="device_hub_service_fg_desc">Maintains live machine/scale telemetry and LAN keep-alive</string>
+    <string name="device_hub_service_fg_running">Running</string>
+    <string name="device_hub_service_fg_stopped">Stopped</string>
+    <string name="device_hub_service_export_title">Export BLE Diagnostics</string>
+    <string name="device_hub_service_export_desc">Package wire-level trace ZIP for troubleshooting</string>
+    <string name="device_hub_service_shutdown_title">Stop Background Device Service</string>
+    <string name="device_hub_service_shutdown_desc">Stops the persistent BLE service and disconnects active devices</string>
+
+    <string name="device_hub_coffee_auto_title">Foreground Auto-Reconnect</string>
+    <string name="device_hub_coffee_auto_desc">Reconnect automatically in foreground; manual disconnect pauses for 5 min</string>
+    <string name="device_hub_coffee_auto_on_meta">Auto-reconnect on</string>
+    <string name="device_hub_coffee_auto_off_meta">Auto-reconnect off</string>
+    <string name="device_hub_coffee_change">Change</string>
+    <string name="device_hub_coffee_mac_meta">Persistent BLE · MAC %1$s</string>
+    <string name="device_hub_coffee_temp_meta">Brew %1$d°C · Steam %2$d°C</string>
+    <string name="device_hub_coffee_firmware_badge">FW %1$s</string>
+    <string name="device_hub_coffee_params_title">Machine Parameters &amp; Schedule</string>
+    <string name="device_hub_coffee_params_desc">Kept first-level in Settings · Brew %1$s · Steam %2$s · Standby %3$s</string>
+    <string name="device_hub_coffee_params_desc_empty">Kept first-level in Settings for boiler temps, heating switches, and 7-day schedule</string>
+    <string name="device_hub_coffee_params_action">Adjust in Settings</string>
+    <string name="device_hub_coffee_hw_title">Hardware Info &amp; Maintenance</string>
+    <string name="device_hub_coffee_hw_subtitle">Read-only firmware version, live 0x83 alarms, raw readback, and cup counter</string>
+    <string name="device_hub_coffee_readback_show">Show 0x83 Readback</string>
+    <string name="device_hub_coffee_readback_hide">Hide 0x83 Readback</string>
+    <string name="device_hub_coffee_firmware_label">Firmware Version (Read-Only)</string>
+    <string name="device_hub_coffee_firmware_desc">Wireless OTA updates are not supported</string>
+    <string name="device_hub_coffee_alarm_label">Live Machine Alarms</string>
+    <string name="device_hub_coffee_alarm_desc">Decoded from 0x83 status flags</string>
+    <string name="device_hub_coffee_cups_label">Cumulative Cup Count</string>
+    <string name="device_hub_coffee_cups_desc">Reset requires two-step manual confirmation</string>
+
+    <string name="device_hub_scale_auto_title">Foreground Auto-Reconnect</string>
+    <string name="device_hub_scale_auto_desc">Automatically rediscover and reconnect the bound scale in foreground; manual disconnect pauses for 5 min</string>
+    <string name="device_hub_scale_change">Change Scale</string>
+    <string name="device_hub_scale_prefs_title">Scale Preferences &amp; Tools</string>
+    <string name="device_hub_scale_prefs_subtitle">Supports Bookoo / Felicita / Timemore / Acaia / DiFluid</string>
+    <string name="device_hub_scale_open_tool">Open Scale Tool</string>
+    <string name="device_hub_scale_protocol_meta">Persistent BLE (single slot) · Protocol %1$s</string>
+    <string name="device_hub_scale_cap_weight">Live Weight</string>
+    <string name="device_hub_scale_cap_tare">Remote Tare</string>
+    <string name="device_hub_scale_cap_auto_tare">Auto Tare</string>
+    <string name="device_hub_scale_cap_target_stop">Stop at Weight</string>
+    <string name="device_hub_scale_cap_flow">Device Flow</string>
+    <string name="device_hub_scale_cap_battery">Battery</string>
+    <string name="device_hub_scale_cap_timer_local">Timer (Local)</string>
+    <string name="device_hub_scale_cap_timer_hw">Hardware Timer</string>
+
+    <string name="device_hub_label_info_banner">On-demand peripheral: no idle connection needed. Connects on print (BLE preferred, bonded SPP fallback) and releases after 45 s idle or exit.</string>
+    <string name="device_hub_label_badge_standby">Bound · Standby</string>
+    <string name="device_hub_label_badge_unbound">Unbound</string>
+    <string name="device_hub_label_badge_connected">Connected · 45s idle</string>
+    <string name="device_hub_label_badge_connecting">Connecting</string>
+    <string name="device_hub_label_check_connect">Check Connection</string>
+    <string name="device_hub_label_disconnect">Disconnect</string>
+    <string name="device_hub_label_bind">Bind Printer</string>
+    <string name="device_hub_label_rebind">Change Binding</string>
+    <string name="device_hub_label_density_desc">Level 1 lightest, Level 4 darkest</string>
+    <string name="device_hub_label_self_test_title">Calibration Self-Test</string>
+    <string name="device_hub_label_self_test_desc">Print a 203 DPI alignment target to verify offset and density (preview and PNG export stay available while brewing)</string>
+    <string name="device_hub_label_meta_density">%1$s · Density %2$d/4</string>
+    <string name="device_hub_label_meta_unbound">Supvan T50 Pro series · On-demand</string>
+
+    <string name="device_hub_receipt_title">Thermal Receipt Printer</string>
+    <string name="device_hub_receipt_short_title">Receipt Printer</string>
+    <string name="device_hub_receipt_info_banner">On-demand peripheral: chooses from system-paired Bluetooth devices only (never calls Classic BT discovery) and closes the socket immediately after printing.</string>
+    <string name="device_hub_receipt_badge_spp">SPP</string>
+    <string name="device_hub_receipt_badge_standby">On-demand · Auto-close</string>
+    <string name="device_hub_receipt_badge_unbound">Not Selected</string>
+    <string name="device_hub_receipt_subtitle">Supports Bluetooth SPP (ESC/POS), Android System PDF, and 2x PNG export</string>
+    <string name="device_hub_receipt_select">Select Paired Printer</string>
+    <string name="device_hub_receipt_test_print">Print Test Receipt</string>
+    <string name="device_hub_receipt_test_mock">Mock build simulates output without opening a Bluetooth receipt socket</string>
+    <string name="device_hub_receipt_signature_shared">Shared with label printer (up to 32 chars)</string>
+    <string name="device_hub_receipt_width_desc">80mm (576 dots) / 58mm (384 dots)</string>
+    <string name="device_hub_receipt_auto_cut_desc">Automatically cut paper after printing on supported models</string>
+    <string name="device_hub_receipt_content_title">Receipt Sections</string>
+    <string name="device_hub_receipt_content_desc">58mm compact layout trims by priority when space is tight</string>
+    <string name="device_hub_receipt_meta">%1$s · %2$s ESC/POS</string>
+    <string name="device_hub_receipt_meta_unbound">80/58mm ESC/POS · No printer</string>
+
+    <string name="device_hub_beanshelf_off_banner">When enabled, broadcasts a local HTTP sync server on LAN for two-way BeanShelf sync without affecting Bluetooth.</string>
+    <string name="device_hub_beanshelf_meta_running">%1$d paired · LAN sync ready</string>
+    <string name="device_hub_beanshelf_meta_off">Two-way LAN sync with BeanShelf</string>
+    <string name="device_hub_mcp_off_banner">When enabled, exposes read-only telemetry and reviewable curve/bean proposals to trusted LAN AI clients without affecting Bluetooth.</string>
+    <string name="device_hub_mcp_meta_running">%1$d SSE · %2$d clients</string>
+    <string name="device_hub_mcp_meta_off">Read-only telemetry &amp; proposals for AI tools</string>
+</resources>

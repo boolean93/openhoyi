@@ -1,0 +1,166 @@
+package io.openhoyi.mobile
+
+import io.openhoyi.session.DeviceRole
+import io.openhoyi.session.DeviceState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DeviceHubModelTest {
+    @Test fun legacySettingsRoutesPreserveFirstLevelMachineAndSchedule() {
+        assertNull(DeviceHubRouting.hubSectionForSettingsRoute("devices"))
+        assertNull(DeviceHubRouting.hubSectionForSettingsRoute("machine"))
+        assertNull(DeviceHubRouting.hubSectionForSettingsRoute("schedule"))
+        assertNull(DeviceHubRouting.hubSectionForSettingsRoute("maintenance"))
+        assertNull(DeviceHubRouting.hubSectionForSettingsRoute("appearance"))
+        assertNull(DeviceHubRouting.hubSectionForSettingsRoute("ai"))
+
+        assertEquals(DeviceHubSection.SCALE, DeviceHubRouting.hubSectionForSettingsRoute("scale"))
+        assertEquals(DeviceHubSection.LABEL_PRINTER, DeviceHubRouting.hubSectionForSettingsRoute("printer"))
+        assertEquals(DeviceHubSection.RECEIPT_PRINTER, DeviceHubRouting.hubSectionForSettingsRoute("receipt"))
+        assertEquals(DeviceHubSection.BEANSHELF, DeviceHubRouting.hubSectionForSettingsRoute("sync"))
+        assertEquals(DeviceHubSection.OPEN_MCP, DeviceHubRouting.hubSectionForSettingsRoute("mcp"))
+    }
+
+    @Test fun initialHubSectionResolvesAliasesAndDefaultsToCoffee() {
+        assertEquals(DeviceHubSection.COFFEE, DeviceHubRouting.initialHubSectionForKey("devices"))
+        assertEquals(DeviceHubSection.COFFEE, DeviceHubRouting.initialHubSectionForKey("coffee"))
+        assertEquals(DeviceHubSection.SCALE, DeviceHubRouting.initialHubSectionForKey("scale"))
+        assertEquals(DeviceHubSection.LABEL_PRINTER, DeviceHubRouting.initialHubSectionForKey("label"))
+        assertEquals(DeviceHubSection.LABEL_PRINTER, DeviceHubRouting.initialHubSectionForKey("printer"))
+        assertEquals(DeviceHubSection.RECEIPT_PRINTER, DeviceHubRouting.initialHubSectionForKey("receipt"))
+        assertEquals(DeviceHubSection.BEANSHELF, DeviceHubRouting.initialHubSectionForKey("sync"))
+        assertEquals(DeviceHubSection.OPEN_MCP, DeviceHubRouting.initialHubSectionForKey("mcp"))
+        assertEquals(DeviceHubSection.COFFEE, DeviceHubRouting.initialHubSectionForKey(null))
+        assertEquals(DeviceHubSection.COFFEE, DeviceHubRouting.initialHubSectionForKey("unknown"))
+    }
+
+    @Test fun responsiveBreakpointsMatch800DpContract() {
+        assertFalse(DeviceHubRouting.usesSplitPane(360))
+        assertFalse(DeviceHubRouting.usesSplitPane(799))
+        assertTrue(DeviceHubRouting.usesSplitPane(800))
+        assertTrue(DeviceHubRouting.usesSplitPane(1280))
+
+        assertEquals(2, DeviceHubRouting.overviewTileColumns(390))
+        assertEquals(2, DeviceHubRouting.overviewTileColumns(799))
+        assertEquals(4, DeviceHubRouting.overviewTileColumns(800))
+        assertEquals(4, DeviceHubRouting.overviewTileColumns(1024))
+    }
+
+    @Test fun summaryComputesCountsAttentionAndExtractionLocks() {
+        val summary = DeviceHubSummaryCalculator.compute(
+            DeviceHubSummaryInput(
+                coffeeState = DeviceState.READY,
+                scaleState = DeviceState.READY,
+                scaleBatteryPercent = 18,
+                labelBound = true,
+                receiptBound = true,
+                beanShelfRunning = true,
+                beanShelfPendingPairCount = 1,
+                openMcpRunning = true,
+                openMcpPendingProposalCount = 2,
+                extractionActive = true,
+            ),
+        )
+        assertEquals(2, summary.coreBleOnlineCount)
+        assertEquals(2, summary.configuredPrinterCount)
+        assertEquals(2, summary.lanRunningCount)
+        assertEquals(1, summary.pendingPairCount)
+        assertEquals(2, summary.pendingProposalCount)
+        assertEquals(DeviceHubSection.OPEN_MCP, summary.lanAttentionTarget)
+        assertTrue(summary.scaleLowBattery)
+        assertTrue(summary.bleActionsLocked)
+        assertTrue(summary.printerActionsLocked)
+    }
+
+    @Test fun summaryTargetsBeanShelfWhenBeanShelfHasPendingPairAndNoMcpPending() {
+        val summary = DeviceHubSummaryCalculator.compute(
+            DeviceHubSummaryInput(
+                coffeeState = DeviceState.DISCONNECTED,
+                scaleState = DeviceState.CONNECTING,
+                scaleBatteryPercent = 85,
+                labelBound = false,
+                receiptBound = true,
+                beanShelfRunning = true,
+                beanShelfPendingPairCount = 1,
+                openMcpRunning = false,
+                extractionActive = false,
+            ),
+        )
+        assertEquals(0, summary.coreBleOnlineCount)
+        assertEquals(1, summary.configuredPrinterCount)
+        assertEquals(1, summary.lanRunningCount)
+        assertEquals(DeviceHubSection.BEANSHELF, summary.lanAttentionTarget)
+        assertFalse(summary.scaleLowBattery)
+        assertFalse(summary.bleActionsLocked)
+        assertFalse(summary.printerActionsLocked)
+    }
+
+    @Test fun autoConnectPreferencesExposeCoffeeAndScaleKeysAndManualOverride() {
+        assertEquals("coffeeAutoEnabled", DeviceAutoConnectPreferences.keyFor(DeviceRole.COFFEE))
+        assertEquals("scaleAutoEnabled", DeviceAutoConnectPreferences.keyFor(DeviceRole.BOOKOO))
+
+        val store = mutableMapOf<String, Boolean>()
+        val read: (String, Boolean) -> Boolean = { key, default -> store[key] ?: default }
+
+        assertTrue(DeviceAutoConnectPreferences.isEnabled(read, DeviceRole.COFFEE))
+        assertTrue(DeviceAutoConnectPreferences.isEnabled(read, DeviceRole.BOOKOO))
+
+        store["coffeeAutoEnabled"] = false
+        assertFalse(DeviceAutoConnectPreferences.isEnabled(read, DeviceRole.COFFEE))
+        assertTrue(DeviceAutoConnectPreferences.isEnabled(read, DeviceRole.BOOKOO))
+
+        store["coffeeAutoEnabled"] = true
+        assertFalse(DeviceAutoConnectPreferences.isEnabled(read, DeviceRole.COFFEE, manualRealBleExistingId = true))
+    }
+
+    @Test fun thermalReceiptPreferencesAndTestReceiptFactoryHonorOptions() {
+        val map = mutableMapOf<String, String?>()
+        val prefs = ShotPrintPreferences(object : ShotPrintPreferences.Storage {
+            override fun read(key: String): String? = map[key]
+            override fun write(values: Map<String, String?>): Boolean {
+                values.forEach { (k, v) -> if (v == null) map.remove(k) else map[k] = v }
+                return true
+            }
+        })
+
+        val saved = ShotPrintOptions(
+            paper = ThermalPaperSpec.PAPER_58MM,
+            shopSignature = "HOYI LAB",
+            includeBeanFlavor = true,
+            includeNotes = false,
+            includeRecipeInfo = true,
+            compactPriority = CompactTextPriority.RECIPE_INFO,
+            autoCut = false,
+            printerAddress = "AA:BB:CC:DD:EE:FF",
+            printerName = "GP-58MB",
+        )
+        assertTrue(prefs.save(saved))
+        val restored = prefs.current()
+        assertEquals(saved, restored)
+
+        val model = ShotPrintTestReceiptFactory.buildTestModel(restored, nowMs = 1_700_000_000_000L)
+        assertEquals("HOYI LAB", model.shopSignature)
+        assertEquals(CompactTextPriority.RECIPE_INFO, model.compactPriority)
+        assertTrue(model.hasChartSamples)
+        assertEquals("Floral · Citrus · Honey", model.beanFlavor)
+        assertNull(model.tastingNote)
+    }
+
+    @Test fun sectionsPreserveThreeSemanticTiers() {
+        assertEquals(
+            listOf(DeviceHubSection.COFFEE, DeviceHubSection.SCALE),
+            DeviceHubSection.entries.filter { it.tier == DeviceHubTier.CORE_BLE },
+        )
+        assertEquals(
+            listOf(DeviceHubSection.LABEL_PRINTER, DeviceHubSection.RECEIPT_PRINTER),
+            DeviceHubSection.entries.filter { it.tier == DeviceHubTier.ON_DEMAND },
+        )
+        assertEquals(
+            listOf(DeviceHubSection.BEANSHELF, DeviceHubSection.OPEN_MCP),
+            DeviceHubSection.entries.filter { it.tier == DeviceHubTier.LAN_SERVICE },
+        )
+    }
+}

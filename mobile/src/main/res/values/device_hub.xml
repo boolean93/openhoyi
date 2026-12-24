@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_hub_title">设备管理中心</string>
+    <string name="device_hub_enter">进入管理</string>
+    <string name="device_hub_summary_line">%1$d 台常驻在线 · %2$d 台按需外设 · %3$d 项局域网服务运行中</string>
+    <string name="device_hub_back_overview">返回设备管理中心总览</string>
+    <string name="device_hub_extraction_overview_lock">当前正在萃取中：蓝牙断开与打印外设建连已自动保护锁定</string>
+    <string name="device_hub_extraction_ble_lock">当前正在萃取中：为保障咖啡机通信与过程完整性，已锁定断开、扫描与切换操作。</string>
+    <string name="device_hub_extraction_scan_lock">正在萃取中：已暂锁扫描与切换电子秤，仅允许失联时重连当前咖啡机。</string>
+    <string name="device_hub_extraction_receipt_lock">当前正在萃取，为保障蓝牙稳定，已暂锁经典蓝牙小票输出（仍可在历史详情中导出系统 PDF 或高清 PNG）。</string>
+
+    <string name="device_hub_tile_coffee_sub">常驻 BLE · 固件/维护</string>
+    <string name="device_hub_tile_scale_sub">%1$s · %2$s</string>
+    <string name="device_hub_tile_scale_precision_1">1 位小数</string>
+    <string name="device_hub_tile_scale_precision_2">2 位小数</string>
+    <string name="device_hub_tile_scale_default_model">BLE 电子秤</string>
+    <string name="device_hub_tile_printer">打印外设</string>
+    <string name="device_hub_tile_printer_on_demand">按需</string>
+    <string name="device_hub_tile_printer_locked">暂锁</string>
+    <string name="device_hub_tile_printer_sub">%1$s · %2$s 小票</string>
+    <string name="device_hub_tile_printer_label_unbound">标签机未绑定</string>
+    <string name="device_hub_tile_lan">局域网互联</string>
+    <string name="device_hub_tile_lan_sub">豆仓同步 · 开放 MCP</string>
+    <string name="device_hub_tile_lan_http">HTTP</string>
+    <string name="device_hub_tile_lan_off">已停用</string>
+    <string name="device_hub_tile_lan_proposals">%1$d 提案</string>
+    <string name="device_hub_tile_lan_pending">%1$d 待确认</string>
+    <string name="device_hub_tile_disconnected">未连</string>
+
+    <string name="device_hub_tier_core_ble">常驻核心设备</string>
+    <string name="device_hub_tier_core_ble_hint">后台高频 BLE · 自动保持在线</string>
+    <string name="device_hub_tier_on_demand">按需外设</string>
+    <string name="device_hub_tier_on_demand_hint">用时直连 · 无需常驻</string>
+    <string name="device_hub_tier_lan">局域网互联服务</string>
+    <string name="device_hub_tier_lan_hint">本机 HTTP 服务端</string>
+    <string name="device_hub_tier_on_demand_lock_hint">萃取中已暂锁打印外设扫描与建连</string>
+
+    <string name="device_hub_scan_action">扫描附近设备</string>
+    <string name="device_hub_more_desc">后台设备服务与排障</string>
+    <string name="device_hub_scan_dialog_title">扫描附近蓝牙设备</string>
+    <string name="device_hub_scan_dialog_subtitle">仅扫描常驻 BLE 核心外设（咖啡机 / 电子秤）；打印外设在各自详情页按需建连。</string>
+    <string name="device_hub_scan_dialog_empty">暂未发现附近可连接的咖啡机或电子秤</string>
+    <string name="device_hub_scan_dialog_help">找不到咖啡机？查看排障指南</string>
+
+    <string name="device_hub_service_menu_title">后台设备服务与排障</string>
+    <string name="device_hub_service_menu_subtitle">集中管理常驻 BLE 前台服务与线级诊断日志。</string>
+    <string name="device_hub_service_fg_title">后台 BLE 前台服务</string>
+    <string name="device_hub_service_fg_desc">维持咖啡机/电子秤实时遥测与局域网保活</string>
+    <string name="device_hub_service_fg_running">运行中</string>
+    <string name="device_hub_service_fg_stopped">未启动</string>
+    <string name="device_hub_service_export_title">导出 BLE 诊断日志</string>
+    <string name="device_hub_service_export_desc">打包线级通信 Trace ZIP 以便排障</string>
+    <string name="device_hub_service_shutdown_title">关闭后台设备服务</string>
+    <string name="device_hub_service_shutdown_desc">彻底停止常驻 BLE 服务并断开当前已连设备</string>
+
+    <string name="device_hub_coffee_auto_title">前台自动重连</string>
+    <string name="device_hub_coffee_auto_desc">回到前台自动恢复连接；手动断开后暂停 5 分钟</string>
+    <string name="device_hub_coffee_auto_on_meta">自动重连开</string>
+    <string name="device_hub_coffee_auto_off_meta">自动重连关</string>
+    <string name="device_hub_coffee_change">更换设备</string>
+    <string name="device_hub_coffee_mac_meta">常驻后台高频 BLE · MAC %1$s</string>
+    <string name="device_hub_coffee_temp_meta">冲煮 %1$d°C · 蒸汽 %2$d°C</string>
+    <string name="device_hub_coffee_firmware_badge">固件 %1$s</string>
+    <string name="device_hub_coffee_params_title">机器参数与待机计划</string>
+    <string name="device_hub_coffee_params_desc">已保留在设置页一级可见 · 冲煮 %1$s · 蒸汽 %2$s · 待机 %3$s</string>
+    <string name="device_hub_coffee_params_desc_empty">已保留在设置页一级可见，可直调锅炉温度、功能开关与 7 日周计划</string>
+    <string name="device_hub_coffee_params_action">前往设置页调节</string>
+    <string name="device_hub_coffee_hw_title">设备信息与硬件维护</string>
+    <string name="device_hub_coffee_hw_subtitle">查看固件版本、实时机器告警、0x83 读回与累计萃取杯数</string>
+    <string name="device_hub_coffee_readback_show">查看 0x83 读回</string>
+    <string name="device_hub_coffee_readback_hide">收起 0x83 读回</string>
+    <string name="device_hub_coffee_firmware_label">固件版本（只读）</string>
+    <string name="device_hub_coffee_firmware_desc">暂不支持无线 OTA 升级</string>
+    <string name="device_hub_coffee_alarm_label">实时机器告警</string>
+    <string name="device_hub_coffee_alarm_desc">来自 0x83 状态位解析</string>
+    <string name="device_hub_coffee_cups_label">累计萃取杯数</string>
+    <string name="device_hub_coffee_cups_desc">重置需两步手输当前准确杯数校验</string>
+
+    <string name="device_hub_scale_auto_title">前台自动重连</string>
+    <string name="device_hub_scale_auto_desc">App 前台自动发现并重连已绑定电子秤；手动断开后暂停 5 分钟</string>
+    <string name="device_hub_scale_change">更换电子秤</string>
+    <string name="device_hub_scale_prefs_title">电子秤偏好与工具</string>
+    <string name="device_hub_scale_prefs_subtitle">支持 Bookoo / Felicita / Timemore / Acaia / DiFluid</string>
+    <string name="device_hub_scale_open_tool">打开秤工具</string>
+    <string name="device_hub_scale_protocol_meta">常驻后台高频 BLE（单槽位互斥）· 协议 %1$s</string>
+    <string name="device_hub_scale_cap_weight">实时称重</string>
+    <string name="device_hub_scale_cap_tare">远程去皮</string>
+    <string name="device_hub_scale_cap_auto_tare">自动去皮</string>
+    <string name="device_hub_scale_cap_target_stop">目标重量停机</string>
+    <string name="device_hub_scale_cap_flow">设备流速</string>
+    <string name="device_hub_scale_cap_battery">电量回传</string>
+    <string name="device_hub_scale_cap_timer_local">硬件计时（本地替代）</string>
+    <string name="device_hub_scale_cap_timer_hw">硬件计时</string>
+
+    <string name="device_hub_label_info_banner">按需短连接外设：平时无需保持在线。打印时自动建连（BLE 优先，自动回退已配对 SPP），空闲 45 秒或退出页面自动释放。</string>
+    <string name="device_hub_label_badge_standby">已绑定 · 待命</string>
+    <string name="device_hub_label_badge_unbound">未绑定</string>
+    <string name="device_hub_label_badge_connected">已连 · 45s 释放</string>
+    <string name="device_hub_label_badge_connecting">连接中</string>
+    <string name="device_hub_label_check_connect">临时连接检查</string>
+    <string name="device_hub_label_disconnect">主动断开</string>
+    <string name="device_hub_label_bind">绑定打印机</string>
+    <string name="device_hub_label_rebind">更换绑定</string>
+    <string name="device_hub_label_density_desc">1 档最浅，4 档最深</string>
+    <string name="device_hub_label_self_test_title">校准自检页</string>
+    <string name="device_hub_label_self_test_desc">打印 203 DPI 对齐标尺，检验偏移与浓度（萃取期仍可在打印页预览或导出 PNG）</string>
+    <string name="device_hub_label_meta_density">%1$s · 浓度 %2$d/4</string>
+    <string name="device_hub_label_meta_unbound">硕方 T50 Pro 系列 · 按需直连</string>
+
+    <string name="device_hub_receipt_title">热敏小票打印机</string>
+    <string name="device_hub_receipt_short_title">热敏小票机</string>
+    <string name="device_hub_receipt_info_banner">按需短连接外设：仅从系统已配对蓝牙设备中选择（严禁经典蓝牙扫描），发完光栅数据即关闭 Socket。</string>
+    <string name="device_hub_receipt_badge_spp">按需 SPP</string>
+    <string name="device_hub_receipt_badge_standby">按需直连 · 发完即断</string>
+    <string name="device_hub_receipt_badge_unbound">未选择</string>
+    <string name="device_hub_receipt_subtitle">支持蓝牙 SPP（ESC/POS）/ 系统打印 PDF / 2× 高清 PNG</string>
+    <string name="device_hub_receipt_select">选择已配对打印机</string>
+    <string name="device_hub_receipt_test_print">打印测试小票</string>
+    <string name="device_hub_receipt_test_mock">Mock 模式仅模拟展示，未发送真实蓝牙小票</string>
+    <string name="device_hub_receipt_signature_shared">与标签打印机共享（最多 32 字）</string>
+    <string name="device_hub_receipt_width_desc">80mm（576 dots）/ 58mm（384 dots）</string>
+    <string name="device_hub_receipt_auto_cut_desc">支持切刀机型打印完成后自动切纸</string>
+    <string name="device_hub_receipt_content_title">小票包含内容</string>
+    <string name="device_hub_receipt_content_desc">58mm 纸宽空间不足时按紧凑优先级裁剪</string>
+    <string name="device_hub_receipt_meta">%1$s · %2$s ESC/POS</string>
+    <string name="device_hub_receipt_meta_unbound">80/58mm ESC/POS · 未选择设备</string>
+
+    <string name="device_hub_beanshelf_off_banner">开启后将在同局域网广播同步服务，由豆仓 App 主动发起 5 步双向同步（不影响蓝牙通信）。</string>
+    <string name="device_hub_beanshelf_meta_running">已配对 %1$d 台 · 局域网同步就绪</string>
+    <string name="device_hub_beanshelf_meta_off">与豆仓 App 局域网双向同步</string>
+    <string name="device_hub_mcp_off_banner">开启后允许局域网内受信任的 AI 客户端读取只读遥测或投递曲线/豆子提案（不影响蓝牙通信）。</string>
+    <string name="device_hub_mcp_meta_running">%1$d 个活跃 SSE · %2$d 个授权客户端</string>
+    <string name="device_hub_mcp_meta_off">面向外部 AI 工具开放只读遥测与提案</string>
+</resources>

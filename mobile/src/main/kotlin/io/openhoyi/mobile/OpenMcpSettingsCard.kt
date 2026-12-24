@@ -30,30 +30,32 @@ internal interface OpenMcpSettingsHandle {
 
 internal interface OpenMcpCardBinder {
     fun attach(
-        activity: MainActivity,
+        activity: ThemedActivity,
         parent: LinearLayout,
         visual: SettingsVisualStyle,
+        trackDialog: (AlertDialog) -> Unit = { (activity as? MainActivity)?.trackDialog(it) },
     ): OpenMcpSettingsHandle
 }
 
 internal val openMcpCardBinder: OpenMcpCardBinder = object : OpenMcpCardBinder {
     override fun attach(
-        activity: MainActivity,
+        activity: ThemedActivity,
         parent: LinearLayout,
         visual: SettingsVisualStyle,
-    ): OpenMcpSettingsHandle = OpenMcpSettingsCard(activity, parent, visual)
+        trackDialog: (AlertDialog) -> Unit,
+    ): OpenMcpSettingsHandle = OpenMcpSettingsCard(activity, parent, visual, trackDialog)
 }
 
 /**
- * Settings card mounted under SettingsCategory.DEVICE ("mcp" section) beside "sync".
- * Independent toggle and port from BeanShelf LAN Sync; supports both BeanShelf-style
- * mDNS + 6-digit PIN pairing and manual Bearer Token / MCP JSON generation, Scope
- * management, external pending proposals inbox, and local write audit log.
+ * OpenMCP HTTP + SSE server controls. Independent toggle and port from BeanShelf LAN Sync;
+ * supports both mDNS + 6-digit PIN pairing and manual Bearer Token / MCP JSON generation,
+ * Scope management, external pending proposals inbox, and local write audit log.
  */
 internal class OpenMcpSettingsCard(
-    private val activity: MainActivity,
+    private val activity: ThemedActivity,
     parent: LinearLayout,
     private val visual: SettingsVisualStyle,
+    private val trackDialog: (AlertDialog) -> Unit = { (activity as? MainActivity)?.trackDialog(it) },
 ) : OpenMcpSettingsHandle {
     private val style = visual.palette
     private val owner = (activity.application as MobileApplication).openMcp
@@ -135,6 +137,17 @@ internal class OpenMcpSettingsCard(
     private val proposalsSection = style.column("settings/mcp/proposals-section").apply { visibility = View.GONE }
     private val proposalsTitle = style.text("", TaskProductVisualStyle.action, "settings/mcp/proposals-title")
     private val proposalsList = style.column("settings/mcp/proposals-list")
+    private val offBanner = style.text(
+        activity.getString(R.string.device_hub_mcp_off_banner),
+        TaskProductVisualStyle.auxiliary,
+        "settings/mcp/off-banner",
+    ).apply {
+        background = style.shape(style.selected, outline = true, radius = 12)
+        setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
+        keepOwnBackdropTreatment()
+        visibility = View.GONE
+    }
+    private val enabledContent = style.column("settings/mcp/enabled-content")
     private val auditBtn = style.button(Button(activity), outline = true).apply {
         tag = "settings/mcp/audit-log"
         text = activity.getString(R.string.open_mcp_audit_button)
@@ -208,7 +221,14 @@ internal class OpenMcpSettingsCard(
 
         style.add(card, mdnsText, 4)
         style.add(card, errorLine, 6)
-        card.addView(pendingContainer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        style.add(card, offBanner, 10)
+        card.addView(enabledContent, LinearLayout.LayoutParams(-1, -2))
+        enabledContent.addView(pendingContainer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+
+        // Pin external pending proposals near the top when enabled (per Device Hub v2 spec).
+        style.add(proposalsSection, proposalsTitle)
+        proposalsSection.addView(proposalsList, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+        enabledContent.addView(proposalsSection, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
 
         val endpointRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
         val endpointTextCol = style.column()
@@ -222,7 +242,7 @@ internal class OpenMcpSettingsCard(
         endpointRow.addView(copyEndpointBtn, LinearLayout.LayoutParams(-2, -2))
         endpointBox.addView(endpointRow, LinearLayout.LayoutParams(-1, -2))
         style.add(endpointBox, copyFeedback, 4)
-        card.addView(endpointBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        enabledContent.addView(endpointBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
 
         style.add(pairingBox, style.text(activity.getString(R.string.open_mcp_pin_title), TaskProductVisualStyle.action))
         style.add(
@@ -248,9 +268,9 @@ internal class OpenMcpSettingsCard(
         pairingRow.addView(pinCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
         pairingRow.addView(qrFrame, LinearLayout.LayoutParams(-2, -2))
         pairingBox.addView(pairingRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
-        card.addView(pairingBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        enabledContent.addView(pairingBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
 
-        style.divider(card, 12, 10)
+        style.divider(enabledContent, 12, 10)
         val clientsHeader = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
         clientsHeader.addView(
             style.text(activity.getString(R.string.open_mcp_clients_title), TaskProductVisualStyle.action),
@@ -258,21 +278,16 @@ internal class OpenMcpSettingsCard(
         )
         addManualBtn.setOnClickListener { showCreateClientDialog() }
         clientsHeader.addView(addManualBtn, LinearLayout.LayoutParams(-2, -2))
-        card.addView(clientsHeader, LinearLayout.LayoutParams(-1, -2))
-        card.addView(clientsList, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+        enabledContent.addView(clientsHeader, LinearLayout.LayoutParams(-1, -2))
+        enabledContent.addView(clientsList, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
 
-        style.divider(proposalsSection, 12, 10)
-        style.add(proposalsSection, proposalsTitle)
-        proposalsSection.addView(proposalsList, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
-        card.addView(proposalsSection, LinearLayout.LayoutParams(-1, -2))
-
-        style.divider(card, 12, 10)
+        style.divider(enabledContent, 12, 10)
         val footerRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
         auditBtn.setOnClickListener { showAuditDialog() }
         refreshBtn.setOnClickListener { owner.refreshNetworkAndBroadcast() }
         footerRow.addView(auditBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
         footerRow.addView(refreshBtn, LinearLayout.LayoutParams(0, -2, 1f))
-        card.addView(footerRow, LinearLayout.LayoutParams(-1, -2))
+        enabledContent.addView(footerRow, LinearLayout.LayoutParams(-1, -2))
 
         owner.observe(observerKey, ::renderState)
     }
@@ -457,14 +472,23 @@ internal class OpenMcpSettingsCard(
         proposalsSection.visibility = View.VISIBLE
         proposalsTitle.text = activity.getString(R.string.open_mcp_proposals_title, state.pendingProposals.size)
         state.pendingProposals.forEachIndexed { idx, entry ->
+            val warning = ExtractionHistoryVisualStyle(activity)
             val box = style.column("settings/mcp/proposal/$idx").apply {
-                background = style.shape(style.selected, outline = true, radius = 10)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(warning.warningSurface)
+                    cornerRadius = style.dp(12).toFloat()
+                    setStroke(style.dp(1).coerceAtLeast(1), warning.warningBorder)
+                }
                 setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
                 keepOwnBackdropTreatment()
             }
-            style.add(box, style.text("${entry.title} · ${entry.clientName}", TaskProductVisualStyle.body))
+            style.add(box, style.text("${entry.title} · ${entry.clientName}", TaskProductVisualStyle.body).apply {
+                setTextColor(warning.warningInk)
+            })
             if (entry.summary.isNotBlank()) {
-                style.add(box, style.text(entry.summary, TaskProductVisualStyle.auxiliary, secondary = true), 2)
+                style.add(box, style.text(entry.summary, TaskProductVisualStyle.auxiliary).apply {
+                    setTextColor(warning.warningInk)
+                }, 2)
             }
             val btnRow = style.row().apply { gravity = Gravity.END }
             val reviewBtn = style.button(Button(activity), primary = true).apply {
@@ -478,7 +502,7 @@ internal class OpenMcpSettingsCard(
                             .setMessage(R.string.open_mcp_proposal_expired)
                             .setPositiveButton(android.R.string.ok, null)
                             .create()
-                            .also { it.show(); visual.dialog(it) }
+                            .also { trackDialog(AppDialog.show(it)) }
                     }
                 }
             }
@@ -549,7 +573,7 @@ internal class OpenMcpSettingsCard(
                 showCreatedTokenDialog(created)
             }
             .create()
-            .also { it.show(); visual.dialog(it) }
+            .also { trackDialog(AppDialog.show(it)) }
     }
 
     private fun showCreatedTokenDialog(created: OpenMcpOwner.CreatedManualClient) {
@@ -576,7 +600,7 @@ internal class OpenMcpSettingsCard(
             }
             .setNegativeButton(android.R.string.ok, null)
             .create()
-            .also { it.show(); visual.dialog(it) }
+            .also { trackDialog(AppDialog.show(it)) }
     }
 
     private fun showEditScopesDialog(client: OpenMcpClientStore.ClientRecord) {
@@ -593,7 +617,7 @@ internal class OpenMcpSettingsCard(
                 owner.updateClientScopes(client.clientId, selected.toSet())
             }
             .create()
-            .also { it.show(); visual.dialog(it) }
+            .also { trackDialog(AppDialog.show(it)) }
     }
 
     private fun confirmRevoke(client: OpenMcpClientStore.ClientRecord) {
@@ -605,7 +629,7 @@ internal class OpenMcpSettingsCard(
                 owner.revokeClient(client.clientId)
             }
             .create()
-            .also { it.show(); visual.dialog(it) }
+            .also { trackDialog(AppDialog.show(it)) }
     }
 
     private fun showAuditDialog() {
@@ -627,7 +651,7 @@ internal class OpenMcpSettingsCard(
             .setView(ScrollView(activity).apply { addView(tv) })
             .setPositiveButton(android.R.string.ok, null)
             .create()
-            .also { it.show(); visual.dialog(it) }
+            .also { trackDialog(AppDialog.show(it)) }
     }
 
     private fun renderState(state: OpenMcpOwner.UiState) {
@@ -667,6 +691,11 @@ internal class OpenMcpSettingsCard(
         } else {
             errorLine.visibility = View.GONE
         }
+
+        val showExpanded = state.enabled || state.running || state.pendingPairRequests.isNotEmpty() || state.pendingProposals.isNotEmpty()
+        offBanner.visibility = if (showExpanded) View.GONE else View.VISIBLE
+        enabledContent.visibility = if (showExpanded) View.VISIBLE else View.GONE
+        mdnsText.visibility = if (state.running) View.VISIBLE else View.GONE
 
         currentEndpoint = state.endpointUrl
         endpointValue.text = currentEndpoint

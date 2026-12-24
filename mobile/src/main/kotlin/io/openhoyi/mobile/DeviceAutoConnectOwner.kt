@@ -51,7 +51,14 @@ internal class DeviceAutoConnectOwner(private val app:MobileApplication) {
         val soonest=delays.minOrNull() ?: return
         handler.postDelayed(pauseExpiry,soonest+50L)
     }
-    fun enabled(role:DeviceRole)=!BuildConfig.MANUAL_REAL_BLE_EXISTING_ID && prefs.getBoolean(if(role==DeviceRole.COFFEE)"coffeeAutoEnabled" else "scaleAutoEnabled",true)
+    fun enabled(role:DeviceRole)=DeviceAutoConnectPreferences.isEnabled(prefs::getBoolean,role,BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)
+    fun setEnabled(role:DeviceRole,enabled:Boolean) {
+        if(BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)return
+        prefs.edit().putBoolean(DeviceAutoConnectPreferences.keyFor(role),enabled).apply()
+        if(enabled)pause(role,false)
+        onChanged?.invoke()
+        if(enabled)refresh(notify=true)
+    }
     fun paused(role:DeviceRole):Boolean {
         val stored=DeviceAutoConnectSessionStore.isSuppressed(sessionPrefs,role)
         if(!stored || BuildConfig.MOCK_MODE || BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)return stored
