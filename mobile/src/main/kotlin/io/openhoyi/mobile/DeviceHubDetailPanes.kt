@@ -410,16 +410,20 @@ internal object DeviceHubChrome {
     }
 
     fun applySegmentedChip(button: Button, style: TaskProductVisualStyle, selected: Boolean) {
+        style.apply(button, TaskProductVisualStyle.Type(13, if (selected) 550 else 400, 18), !selected)
         button.backgroundTintList = null
         button.stateListAnimator = null
         button.elevation = 0f
         button.isAllCaps = false
         button.gravity = Gravity.CENTER
+        button.textAlignment = View.TEXT_ALIGNMENT_CENTER
+        button.setCompoundDrawablesRelative(null, null, null, null)
+        button.compoundDrawablePadding = 0
         button.minHeight = style.dp(48)
         button.minimumHeight = style.dp(48)
         button.minWidth = style.dp(48)
+        button.minimumWidth = style.dp(48)
         button.setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
-        style.apply(button, TaskProductVisualStyle.Type(13, if (selected) 550 else 400, 18), !selected)
         button.setTextColor(if (selected) style.ink else style.muted)
         val bg = GradientDrawable().apply {
             setColor(if (selected) style.selected else Color.TRANSPARENT)
@@ -615,6 +619,13 @@ internal class CoffeeDetailPane(
         style.add(cupsLeft, cupResetStatus, 2)
         cupResetBtn = DeviceHubChrome.ghostButton(host, style, "device-hub/coffee/cup-reset", danger = true).apply {
             text = host.getString(R.string.device_hub_action_reset)
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = style.dp(48)
+            minimumHeight = style.dp(48)
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_END
+            setPaddingRelative(style.dp(16), 0, 0, 0)
             setOnClickListener { confirmCupReset() }
         }
         maintenanceCard.addView(
