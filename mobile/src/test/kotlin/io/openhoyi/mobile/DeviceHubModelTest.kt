@@ -330,6 +330,18 @@ class DeviceHubModelTest {
         val vectorXml = vectorFile.readText()
         assertTrue(vectorXml.contains("android:width=\"24dp\""))
         assertTrue(vectorXml.contains("android:height=\"24dp\""))
+
+        val metrics = DeviceHubV3Policy.topBarScanPillPaddingDp
+        assertTrue(metrics.startDp >= 12)
+        assertTrue(metrics.endDp >= 14)
+        assertTrue(metrics.verticalDp > metrics.insetYDp)
+
+        val scanStyleBlock = hubSource.substringAfter("private fun applyTopScanStyle(photo: Boolean) {")
+            .substringBefore("/** Frameless 2-group left rail")
+        val bgAssignIndex = scanStyleBlock.indexOf("topScanBtn.background =")
+        val paddingAssignIndex = scanStyleBlock.indexOf("topScanBtn.setPaddingRelative(")
+        assertTrue(bgAssignIndex >= 0)
+        assertTrue(paddingAssignIndex > bgAssignIndex)
     }
 
     @Test fun coffeeReadbackSnapshotGroupsFieldsWithoutDuplicatingHeroOrMaintenance() {

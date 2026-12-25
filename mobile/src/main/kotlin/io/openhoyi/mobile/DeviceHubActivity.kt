@@ -410,7 +410,6 @@ class DeviceHubActivity : ThemedActivity() {
             minimumWidth = style.dp(48)
             minHeight = style.dp(48)
             minimumHeight = style.dp(48)
-            setPadding(style.dp(12), style.dp(6), style.dp(14), style.dp(6))
             HomeVisualIcon.buttonIcon(this, "bluetooth", iconSizeDp = 16, gapDp = 5, strokeDp = 1.4f)
             setOnClickListener {
                 if (!bleActionsAllowed(service)) return@setOnClickListener
@@ -447,7 +446,8 @@ class DeviceHubActivity : ThemedActivity() {
 
     private fun applyTopScanStyle(photo: Boolean) {
         if (!::topScanBtn.isInitialized) return
-        val insetY = style.dp(6)
+        val metrics = DeviceHubV3Policy.topBarScanPillPaddingDp
+        val insetY = style.dp(metrics.insetYDp)
         val radius = style.dp(18).toFloat()
         val fill = GradientDrawable().apply {
             setColor(if (photo) wallpaperTint(style.surface, 176) else Color.TRANSPARENT)
@@ -462,6 +462,14 @@ class DeviceHubActivity : ThemedActivity() {
             ColorStateList.valueOf(style.selected),
             InsetDrawable(fill, 0, insetY, 0, insetY),
             InsetDrawable(mask, 0, insetY, 0, insetY),
+        )
+        // InsetDrawable reports (0, insetY, 0, insetY) intrinsic padding, which View.setBackground()
+        // applies by zeroing horizontal padding. Re-apply explicit pill padding after every assignment.
+        topScanBtn.setPaddingRelative(
+            style.dp(metrics.startDp),
+            style.dp(metrics.verticalDp),
+            style.dp(metrics.endDp),
+            style.dp(metrics.verticalDp),
         )
     }
 

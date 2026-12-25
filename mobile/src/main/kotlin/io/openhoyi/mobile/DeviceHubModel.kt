@@ -297,6 +297,15 @@ internal object DeviceHubV3Policy {
         val enabled: Boolean,
     )
 
+    data class TopBarScanPillPaddingDp(
+        val insetYDp: Int = 6,
+        val startDp: Int = 14,
+        val endDp: Int = 16,
+        val verticalDp: Int = 10,
+    )
+
+    val topBarScanPillPaddingDp = TopBarScanPillPaddingDp()
+
     /**
      * Top-bar BLE scan entry stays visible regardless of how many devices are already bound or connected,
      * and disables only while core BLE actions are locked (e.g. during an unsettled extraction).
