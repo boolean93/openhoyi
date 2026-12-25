@@ -81,28 +81,31 @@
   window.addEventListener('hashchange', () => revealDetails(window.location.hash));
   revealDetails(window.location.hash);
 
-  const compare = document.querySelector('[data-compare]');
-  if (compare) {
-    const buttons = Array.from(compare.querySelectorAll('[data-metric]'));
+  const bindSwitch = (rootSel, btnSel, key) => {
+    const root = document.querySelector(rootSel);
+    if (!root) return;
+    const buttons = Array.from(root.querySelectorAll(btnSel));
     buttons.forEach((button) => { button.hidden = false; });
-    const select = (metric) => {
-      compare.dataset.active = metric;
+    const select = (value) => {
+      root.dataset.active = value;
       buttons.forEach((button) => {
-        button.setAttribute('aria-pressed', String(button.dataset.metric === metric));
+        button.setAttribute('aria-pressed', String(button.dataset[key] === value));
       });
     };
     buttons.forEach((button, index) => {
-      button.addEventListener('click', () => select(button.dataset.metric));
+      button.addEventListener('click', () => select(button.dataset[key]));
       button.addEventListener('keydown', (event) => {
         if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
         event.preventDefault();
         const step = event.key === 'ArrowRight' ? 1 : -1;
         const next = buttons[(index + step + buttons.length) % buttons.length];
         next.focus();
-        select(next.dataset.metric);
+        select(next.dataset[key]);
       });
     });
-  }
+  };
+  bindSwitch('[data-bean-menu]', '[data-menu-view]', 'menuView');
+  bindSwitch('[data-compare]', '[data-metric]', 'metric');
 
   const viewer = document.querySelector('#image-viewer');
   if (!viewer || typeof viewer.showModal !== 'function') return;
@@ -133,9 +136,14 @@
       returnFocus = link;
       focusX = Number(link.dataset.focusX) || 1200;
       focusY = Number(link.dataset.focusY) || 700;
+      const nativeW = Number(link.dataset.imageWidth) || 2560;
+      const nativeH = Number(link.dataset.imageHeight) || 1600;
       title.textContent = link.dataset.imageTitle;
+      viewer.style.setProperty('--viewer-native-w', `${nativeW}px`);
+      image.width = nativeW;
+      image.height = nativeH;
       image.src = link.href;
-      image.alt = `${link.dataset.imageTitle}，模拟器平板尺寸界面，使用模拟数据，非真机截图`;
+      image.alt = `${link.dataset.imageTitle}，精选演示数据界面截图`;
       original.href = link.href;
       resetScale();
       viewer.showModal();

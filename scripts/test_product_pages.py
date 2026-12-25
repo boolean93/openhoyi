@@ -35,6 +35,16 @@ SCREEN_CAPTURE_DATES = {
 }
 
 
+BEAN_MENU_REVISION = "20261225"
+BEAN_MENU_ASSETS = {
+    "studio-light.png": (2560, 1572),
+    "oled-dark.png": (2560, 1572),
+    "detail-overlay.png": (2560, 1572),
+    "wallpaper-2beans.png": (2560, 1572),
+    "phone-portrait.png": (1080, 1760),
+}
+
+
 class Page(HTMLParser):
     def __init__(self, text):
         super().__init__(convert_charrefs=True)
@@ -149,6 +159,54 @@ class ProductPagesTest(unittest.TestCase):
             self.assertIn(title, features)
         for highlight in ("粕谷哲十段萃", "A1 黑白二维码卡片", "蓝牙热敏打印机", "APK 瘦身 38.7%"):
             self.assertIn(highlight, features)
+
+    def test_today_bean_menu_section(self):
+        menu = self.section("bean-menu")
+        for text in (
+            "今日豆单",
+            "实体豆盒陈列",
+            "零点单流程",
+            "零库存后台感",
+            "Studio 瓷白",
+            "OLED 夜间",
+            "详情与开冲",
+            "照片壁纸双盒",
+            "D+NN 圆点点阵",
+            "最后一杯",
+            "冲这一支 →",
+            "拉动咖啡机物理拨杆自动切入实时萃取",
+            "手机竖屏",
+        ):
+            self.assertIn(text, menu)
+        views = [a.get("data-menu-view") for tag, a in self.page.tags
+                 if tag == "button" and "data-menu-view" in a]
+        self.assertEqual(views, ["light", "dark", "detail", "wallpaper"])
+        view_buttons = [a for tag, a in self.page.tags
+                        if tag == "button" and "data-menu-view" in a]
+        self.assertTrue(all("hidden" in a for a in view_buttons))
+        for view in views:
+            self.assertIn(f'data-menu-panel="{view}"', menu)
+        self.assertIn('href="#bean-menu"', self.html)
+        menu_dir = SITE / "assets/bean-menu"
+        on_disk = {p.name for p in menu_dir.glob("*.png")}
+        self.assertEqual(on_disk, set(BEAN_MENU_ASSETS))
+        for filename, expected_size in BEAN_MENU_ASSETS.items():
+            with self.subTest(bean_menu_asset=filename):
+                asset = menu_dir / filename
+                self.assertEqual(self.png_size(asset), expected_size)
+                ref = f"./assets/bean-menu/{filename}?v={BEAN_MENU_REVISION}"
+                self.assertIn(ref, menu)
+                self.assertIn(f'width="{expected_size[0]}" height="{expected_size[1]}"', menu)
+        for forbidden_qa in (
+            "QA-R3-Claim",
+            "QA06b-LowStock10g",
+            "老用户历史冲煮豆",
+            "实余160g",
+            "SharedPreferences",
+            "View.GONE",
+            "PR #350",
+        ):
+            self.assertNotIn(forbidden_qa, self.html)
 
     def test_bean_archive_and_beanshelf_sync_sections(self):
         beans = self.section("beans")
@@ -407,11 +465,15 @@ class ProductPagesTest(unittest.TestCase):
     def test_screens_are_real_interface_and_fully_traceable(self):
         screens = {s["name"]: s for s in self.provenance["screens"]}
         self.assertEqual(set(screens), set(SCREENS))
-        # Seven entry points open the six originals; the home screen appears in the viewer default.
-        shots = [(urlsplit(a.get("href", "")).path.rsplit("/", 1)[-1],
-                  int(a.get("data-focus-x", 0)), int(a.get("data-focus-y", 0)))
-                 for tag, a in self.page.tags if tag == "a" and "data-view-image" in a]
+        # Seven entry points open the six provenance originals; five more open Today's Bean Menu captures.
+        all_shots = [(urlsplit(a.get("href", "")).path,
+                      int(a.get("data-focus-x", 0)), int(a.get("data-focus-y", 0)))
+                     for tag, a in self.page.tags if tag == "a" and "data-view-image" in a]
+        shots = [(path.rsplit("/", 1)[-1], x, y) for path, x, y in all_shots if "/assets/screens/" in path]
+        menu_shots = [(path.rsplit("/", 1)[-1], x, y) for path, x, y in all_shots if "/assets/bean-menu/" in path]
+        self.assertEqual(len(shots) + len(menu_shots), len(all_shots))
         self.assertEqual(len(shots), 7)
+        self.assertEqual(len(menu_shots), len(BEAN_MENU_ASSETS))
         for name, x, y in shots:
             with self.subTest(image=name):
                 key = name.replace(".png", "")
@@ -419,6 +481,11 @@ class ProductPagesTest(unittest.TestCase):
                 rev = SCREEN_REVISIONS[key]
                 self.assertIn(f"./assets/screens/originals/{name}?v={rev}", self.page.links)
                 self.assertTrue(0 <= x <= screen["width"] and 0 <= y <= screen["height"])
+        for name, x, y in menu_shots:
+            with self.subTest(bean_menu_image=name):
+                w, h = BEAN_MENU_ASSETS[name]
+                self.assertIn(f"./assets/bean-menu/{name}?v={BEAN_MENU_REVISION}", self.page.links)
+                self.assertTrue(0 <= x <= w and 0 <= y <= h)
         for name in SCREENS:
             with self.subTest(display=name):
                 rev = SCREEN_REVISIONS[name]
@@ -489,7 +556,7 @@ class ProductPagesTest(unittest.TestCase):
             self.assertTrue(asset.is_file(), path)
             width, height = int(attrs["width"]), int(attrs["height"])
             source_width, source_height = self.png_size(asset)
-            if path.startswith(("./assets/screens/", "./assets/sponsor/", "./assets/community/")):
+            if path.startswith(("./assets/screens/", "./assets/bean-menu/", "./assets/sponsor/", "./assets/community/")):
                 self.assertEqual((width, height), (source_width, source_height), path)
             else:
                 # Brand icons are rendered below intrinsic size; keep the aspect ratio exact.
