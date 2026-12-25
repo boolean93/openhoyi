@@ -127,6 +127,9 @@ internal class BeanShelfSyncSettingsCard(
     private val refreshBtn = DeviceHubChrome.ghostButton(activity, style, "settings/sync/refresh-broadcast").apply {
         text = activity.getString(R.string.device_hub_lan_refresh)
     }
+    private val refreshPinBtn = DeviceHubChrome.outlineButton(activity, style, "settings/sync/refresh-pin").apply {
+        text = activity.getString(R.string.beanshelf_sync_pin_refresh)
+    }
 
     private val observerKey = "settings-sync-card-${System.identityHashCode(mainCard)}"
     private var updatingToggle = false
@@ -215,10 +218,7 @@ internal class BeanShelfSyncSettingsCard(
         )
         val pairingRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
         val pinCol = style.column()
-        val refreshPinBtn = DeviceHubChrome.outlineButton(activity, style, "settings/sync/refresh-pin").apply {
-            text = activity.getString(R.string.beanshelf_sync_pin_refresh)
-            setOnClickListener { owner.rotatePairingPin() }
-        }
+        refreshPinBtn.setOnClickListener { owner.rotatePairingPin() }
         style.add(pinCol, pinDisplay, 6)
         style.add(pinCol, pinCountdown, 4)
         pinCol.addView(refreshPinBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(10) })
@@ -254,6 +254,9 @@ internal class BeanShelfSyncSettingsCard(
     override fun setPhotoMode(photo: Boolean) {
         DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
+        DeviceHubChrome.applyGhostButtonStyle(copyBtn, activity, style, photo)
+        DeviceHubChrome.applyGhostButtonStyle(refreshBtn, activity, style, photo)
+        DeviceHubChrome.applyOutlineButtonStyle(refreshPinBtn, activity, style, photo)
     }
 
     override fun close() {

@@ -36,6 +36,9 @@ internal enum class DeviceHubSection(val key: String, val group: DeviceHubGroup)
  */
 internal object DeviceHubRouting {
     const val SPLIT_BREAKPOINT_DP = 800
+    const val WIDE_SPLIT_BREAKPOINT_DP = 900
+    const val MASTER_RAIL_WIDTH_DP = 280
+    const val WIDE_MASTER_RAIL_WIDTH_DP = 304
 
     fun hubSectionForSettingsRoute(key: String): DeviceHubSection? = when (key) {
         "scale" -> DeviceHubSection.SCALE
@@ -57,6 +60,9 @@ internal object DeviceHubRouting {
     }
 
     fun usesSplitPane(usableWidthDp: Int): Boolean = usableWidthDp >= SPLIT_BREAKPOINT_DP
+
+    fun masterRailWidthDp(usableWidthDp: Int): Int =
+        if (usableWidthDp >= WIDE_SPLIT_BREAKPOINT_DP) WIDE_MASTER_RAIL_WIDTH_DP else MASTER_RAIL_WIDTH_DP
 
     fun overviewTileColumns(usableWidthDp: Int): Int =
         if (usableWidthDp >= SPLIT_BREAKPOINT_DP) 4 else 2
@@ -292,19 +298,91 @@ internal object DeviceHubV3Policy {
         )
     }
 
+    const val STROKE_WIDTH_PX = 1
+    const val ACTION_GROUP_GAP_DP = 8
+    const val PARAMS_CARD_PADDING_H_DP = 18
+    const val PARAMS_CARD_PADDING_V_DP = 4
+    const val PARAMS_COLUMN_GAP_DP = 36
+    const val PARAMS_GROUP_TOP_DP = 14
+    const val PARAMS_GROUP_BOTTOM_DP = 6
+
     data class TopBarScanActionState(
         val visible: Boolean,
         val enabled: Boolean,
     )
 
     data class TopBarScanPillPaddingDp(
-        val insetYDp: Int = 6,
-        val startDp: Int = 14,
-        val endDp: Int = 16,
-        val verticalDp: Int = 10,
-    )
+        val touchHeightDp: Int = 48,
+        val insetYDp: Int = 7,
+        val radiusDp: Int = 17,
+        val startDp: Int = 12,
+        val endDp: Int = 14,
+        val verticalDp: Int = 7,
+        val iconSizeDp: Int = 14,
+        val iconGapDp: Int = 5,
+        val iconStrokeDp: Float = 1.35f,
+        val textSizeSp: Int = 13,
+        val textWeight: Int = 550,
+        val lineHeightSp: Int = 18,
+        val marginEndDp: Int = 4,
+    ) {
+        val visualHeightDp: Int get() = touchHeightDp - insetYDp * 2
+    }
+
+    data class ActionButtonSpec(
+        val touchHeightDp: Int,
+        val insetYDp: Int,
+        val radiusDp: Int,
+        val paddingHDp: Int,
+        val strokePx: Int,
+        val textSizeSp: Int,
+        val textWeight: Int,
+        val lineHeightSp: Int,
+    ) {
+        val visualHeightDp: Int get() = touchHeightDp - insetYDp * 2
+    }
 
     val topBarScanPillPaddingDp = TopBarScanPillPaddingDp()
+    val primaryButtonSpec = ActionButtonSpec(
+        touchHeightDp = 48,
+        insetYDp = 6,
+        radiusDp = 10,
+        paddingHDp = 16,
+        strokePx = 0,
+        textSizeSp = 14,
+        textWeight = 550,
+        lineHeightSp = 18,
+    )
+    val secondaryButtonSpec = ActionButtonSpec(
+        touchHeightDp = 48,
+        insetYDp = 6,
+        radiusDp = 10,
+        paddingHDp = 14,
+        strokePx = STROKE_WIDTH_PX,
+        textSizeSp = 14,
+        textWeight = 550,
+        lineHeightSp = 18,
+    )
+    val cardSecondaryButtonSpec = ActionButtonSpec(
+        touchHeightDp = 48,
+        insetYDp = 7,
+        radiusDp = 9,
+        paddingHDp = 13,
+        strokePx = STROKE_WIDTH_PX,
+        textSizeSp = 13,
+        textWeight = 550,
+        lineHeightSp = 18,
+    )
+    val ghostButtonSpec = ActionButtonSpec(
+        touchHeightDp = 48,
+        insetYDp = 6,
+        radiusDp = 10,
+        paddingHDp = 12,
+        strokePx = 0,
+        textSizeSp = 14,
+        textWeight = 500,
+        lineHeightSp = 18,
+    )
 
     /**
      * Top-bar BLE scan entry stays visible regardless of how many devices are already bound or connected,

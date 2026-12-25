@@ -12,7 +12,6 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.location.LocationManager
 import android.net.Uri
@@ -260,10 +259,10 @@ class DeviceHubActivity : ThemedActivity() {
         root.addView(topBar, LinearLayout.LayoutParams(-1, -2))
         root.addView(
             View(this).apply {
-                setBackgroundColor(style.border)
+                setBackgroundColor(DeviceHubChrome.hairlineColor(this@DeviceHubActivity))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             },
-            LinearLayout.LayoutParams(-1, style.dp(1).coerceAtLeast(1)),
+            LinearLayout.LayoutParams(-1, DeviceHubV3Policy.STROKE_WIDTH_PX),
         )
 
         val masterContent = buildMasterPane()
@@ -394,23 +393,20 @@ class DeviceHubActivity : ThemedActivity() {
             ellipsize = TextUtils.TruncateAt.END
             ViewCompat.setAccessibilityHeading(this, true)
         }
+        val scanSpec = DeviceHubV3Policy.topBarScanPillPaddingDp
         topScanBtn = Button(this).apply {
             tag = "device-hub/action/scan"
             text = getString(R.string.device_hub_action_scan)
             contentDescription = getString(R.string.device_hub_scan_dialog_title)
-            isAllCaps = false
-            backgroundTintList = null
-            stateListAnimator = null
-            elevation = 0f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            style.apply(this, TaskProductVisualStyle.Type(13, 550, 18))
-            gravity = Gravity.CENTER
-            minWidth = style.dp(48)
-            minimumWidth = style.dp(48)
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            HomeVisualIcon.buttonIcon(this, "bluetooth", iconSizeDp = 16, gapDp = 5, strokeDp = 1.4f)
+            HomeVisualIcon.buttonIcon(
+                this,
+                "bluetooth",
+                iconSizeDp = scanSpec.iconSizeDp,
+                gapDp = scanSpec.iconGapDp,
+                strokeDp = scanSpec.iconStrokeDp,
+            )
             setOnClickListener {
                 if (!bleActionsAllowed(service)) return@setOnClickListener
                 openBleScanDialog(null)
@@ -439,38 +435,14 @@ class DeviceHubActivity : ThemedActivity() {
         }
         bar.addView(backBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply { marginEnd = style.dp(4) })
         bar.addView(headerTitle, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
-        bar.addView(topScanBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(2) })
+        bar.addView(topScanBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(scanSpec.marginEndDp) })
         bar.addView(moreBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)))
         return bar
     }
 
     private fun applyTopScanStyle(photo: Boolean) {
         if (!::topScanBtn.isInitialized) return
-        val metrics = DeviceHubV3Policy.topBarScanPillPaddingDp
-        val insetY = style.dp(metrics.insetYDp)
-        val radius = style.dp(18).toFloat()
-        val fill = GradientDrawable().apply {
-            setColor(if (photo) wallpaperTint(style.surface, 176) else Color.TRANSPARENT)
-            cornerRadius = radius
-            setStroke(style.dp(1).coerceAtLeast(1), style.border)
-        }
-        val mask = GradientDrawable().apply {
-            setColor(Color.WHITE)
-            cornerRadius = radius
-        }
-        topScanBtn.background = RippleDrawable(
-            ColorStateList.valueOf(style.selected),
-            InsetDrawable(fill, 0, insetY, 0, insetY),
-            InsetDrawable(mask, 0, insetY, 0, insetY),
-        )
-        // InsetDrawable reports (0, insetY, 0, insetY) intrinsic padding, which View.setBackground()
-        // applies by zeroing horizontal padding. Re-apply explicit pill padding after every assignment.
-        topScanBtn.setPaddingRelative(
-            style.dp(metrics.startDp),
-            style.dp(metrics.verticalDp),
-            style.dp(metrics.endDp),
-            style.dp(metrics.verticalDp),
-        )
+        DeviceHubChrome.applyTopBarScanButtonStyle(topScanBtn, this, style, photo)
     }
 
     /** Frameless 2-group left rail (`设备` + `局域网联动`), zero engineering subtitles or mint pills. */
@@ -597,7 +569,7 @@ class DeviceHubActivity : ThemedActivity() {
                 GradientDrawable().apply {
                     setColor(if (photoMode) wallpaperTint(style.surface, 208) else style.surface)
                     cornerRadius = style.dp(12).toFloat()
-                    setStroke(style.dp(1).coerceAtLeast(1), style.border)
+                    setStroke(DeviceHubV3Policy.STROKE_WIDTH_PX, DeviceHubChrome.cardStrokeColor(this@DeviceHubActivity, photoMode))
                 }
             } else {
                 null
@@ -665,7 +637,6 @@ class DeviceHubActivity : ThemedActivity() {
         if (::topScanBtn.isInitialized) {
             topScanBtn.visibility = if (scanAction.visible) View.VISIBLE else View.GONE
             topScanBtn.isEnabled = scanAction.enabled
-            topScanBtn.alpha = if (scanAction.enabled) 1f else 0.42f
         }
 
         val coffeeState = snapshot?.coffeeState ?: DeviceState.DISCONNECTED
@@ -860,15 +831,15 @@ class DeviceHubActivity : ThemedActivity() {
         DeviceHubChrome.hairline(style, panel)
 
         var menuDialog: AlertDialog? = null
-        val exportActions = SettingsWrappingActions(this, style.dp(8))
-        val shareBtn = DeviceHubChrome.outlineButton(this, style).apply {
+        val exportActions = SettingsWrappingActions(this, style.dp(DeviceHubV3Policy.ACTION_GROUP_GAP_DP))
+        val shareBtn = DeviceHubChrome.cardSecondaryButton(this, style).apply {
             text = getString(R.string.settings_hig_share_zip)
             setOnClickListener {
                 menuDialog?.dismiss()
                 shareDiagnosticZip()
             }
         }
-        val saveBtn = DeviceHubChrome.outlineButton(this, style).apply {
+        val saveBtn = DeviceHubChrome.cardSecondaryButton(this, style).apply {
             text = getString(R.string.settings_hig_export_zip)
             setOnClickListener {
                 menuDialog?.dismiss()
@@ -892,7 +863,6 @@ class DeviceHubActivity : ThemedActivity() {
         val shutdownBtn = DeviceHubChrome.ghostButton(this, style, "device-hub/service-menu/shutdown", danger = true).apply {
             text = getString(R.string.home_shutdown)
             isEnabled = running && allowed
-            alpha = if (isEnabled) 1f else 0.45f
             setOnClickListener {
                 val current = service
                 if (current == null || !bleActionsAllowed(current)) {
@@ -1200,7 +1170,7 @@ internal class DeviceHubResponsiveLayout(
         addView(masterContent, LayoutParams(-1, -2))
     }
     private val divider = View(context).apply {
-        setBackgroundColor(style.border)
+        setBackgroundColor(DeviceHubChrome.hairlineColor(context))
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val detailScroll = ScrollView(context).apply {
@@ -1212,12 +1182,13 @@ internal class DeviceHubResponsiveLayout(
     }
 
     private var split: Boolean? = null
+    private var railWidthDp: Int = DeviceHubRouting.MASTER_RAIL_WIDTH_DP
     private var phoneShowingDetail = false
 
     init {
         orientation = HORIZONTAL
-        addView(masterScroll, LayoutParams(style.dp(280), -1))
-        addView(divider, LayoutParams(style.dp(1).coerceAtLeast(1), -1))
+        addView(masterScroll, LayoutParams(style.dp(railWidthDp), -1))
+        addView(divider, LayoutParams(DeviceHubV3Policy.STROKE_WIDTH_PX, -1))
         addView(detailScroll, LayoutParams(0, -1, 1f))
     }
 
@@ -1235,10 +1206,13 @@ internal class DeviceHubResponsiveLayout(
         val widthPx = MeasureSpec.getSize(widthMeasureSpec)
         val usableDp = (widthPx / resources.displayMetrics.density).toInt()
         val nextSplit = DeviceHubRouting.usesSplitPane(usableDp)
-        if (split != nextSplit) {
+        val nextRailWidthDp = DeviceHubRouting.masterRailWidthDp(usableDp)
+        val splitChanged = split != nextSplit
+        if (splitChanged || railWidthDp != nextRailWidthDp) {
             split = nextSplit
+            railWidthDp = nextRailWidthDp
             applyVisibility()
-            onSplitChanged(nextSplit)
+            if (splitChanged) onSplitChanged(nextSplit)
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
@@ -1250,7 +1224,7 @@ internal class DeviceHubResponsiveLayout(
             divider.visibility = VISIBLE
             detailScroll.visibility = VISIBLE
             (masterScroll.layoutParams as LayoutParams).apply {
-                width = style.dp(280)
+                width = style.dp(railWidthDp)
                 weight = 0f
             }
             (detailScroll.layoutParams as LayoutParams).apply {

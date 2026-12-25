@@ -52,6 +52,11 @@ class DeviceHubModelTest {
         assertEquals(2, DeviceHubRouting.overviewTileColumns(799))
         assertEquals(4, DeviceHubRouting.overviewTileColumns(800))
         assertEquals(4, DeviceHubRouting.overviewTileColumns(1024))
+
+        assertEquals(280, DeviceHubRouting.masterRailWidthDp(800))
+        assertEquals(280, DeviceHubRouting.masterRailWidthDp(899))
+        assertEquals(304, DeviceHubRouting.masterRailWidthDp(900))
+        assertEquals(304, DeviceHubRouting.masterRailWidthDp(1280))
     }
 
     @Test fun summaryComputesCountsAttentionAndExtractionLocks() {
@@ -332,16 +337,71 @@ class DeviceHubModelTest {
         assertTrue(vectorXml.contains("android:height=\"24dp\""))
 
         val metrics = DeviceHubV3Policy.topBarScanPillPaddingDp
-        assertTrue(metrics.startDp >= 12)
-        assertTrue(metrics.endDp >= 14)
-        assertTrue(metrics.verticalDp > metrics.insetYDp)
+        val legalWeights = setOf(300, 400, 500, 550, 700)
+        assertEquals(48, metrics.touchHeightDp)
+        assertEquals(34, metrics.visualHeightDp)
+        assertEquals(17, metrics.radiusDp)
+        assertEquals(12, metrics.startDp)
+        assertEquals(14, metrics.endDp)
+        assertEquals(7, metrics.verticalDp)
+        assertEquals(14, metrics.iconSizeDp)
+        assertEquals(4, metrics.marginEndDp)
+        assertTrue(metrics.textWeight in legalWeights)
 
         val scanStyleBlock = hubSource.substringAfter("private fun applyTopScanStyle(photo: Boolean) {")
             .substringBefore("/** Frameless 2-group left rail")
-        val bgAssignIndex = scanStyleBlock.indexOf("topScanBtn.background =")
-        val paddingAssignIndex = scanStyleBlock.indexOf("topScanBtn.setPaddingRelative(")
+        assertTrue(scanStyleBlock.contains("DeviceHubChrome.applyTopBarScanButtonStyle("))
+        assertFalse(hubSource.contains("topScanBtn.alpha"))
+
+        val panesSource = File("src/main/kotlin/io/openhoyi/mobile/DeviceHubDetailPanes.kt").readText()
+        val topScanFn = panesSource.substringAfter("fun applyTopBarScanButtonStyle(")
+            .substringBefore("fun cleanCard(")
+        val bgAssignIndex = topScanFn.indexOf("button.background =")
+        val paddingAssignIndex = topScanFn.indexOf("button.setPaddingRelative(")
         assertTrue(bgAssignIndex >= 0)
         assertTrue(paddingAssignIndex > bgAssignIndex)
+
+        // Scheme B button family specs: 36dp/34dp visual heights, 48dp touch, 1px hairline stroke, legal weights
+        assertEquals(1, DeviceHubV3Policy.STROKE_WIDTH_PX)
+        assertEquals(8, DeviceHubV3Policy.ACTION_GROUP_GAP_DP)
+        assertEquals(18, DeviceHubV3Policy.PARAMS_CARD_PADDING_H_DP)
+        assertEquals(4, DeviceHubV3Policy.PARAMS_CARD_PADDING_V_DP)
+        assertEquals(36, DeviceHubV3Policy.PARAMS_COLUMN_GAP_DP)
+        assertEquals(14, DeviceHubV3Policy.PARAMS_GROUP_TOP_DP)
+        assertEquals(6, DeviceHubV3Policy.PARAMS_GROUP_BOTTOM_DP)
+
+        val primary = DeviceHubV3Policy.primaryButtonSpec
+        assertEquals(48, primary.touchHeightDp)
+        assertEquals(36, primary.visualHeightDp)
+        assertEquals(10, primary.radiusDp)
+        assertEquals(16, primary.paddingHDp)
+        assertEquals(0, primary.strokePx)
+        assertTrue(primary.textWeight in legalWeights)
+
+        val secondary = DeviceHubV3Policy.secondaryButtonSpec
+        assertEquals(48, secondary.touchHeightDp)
+        assertEquals(36, secondary.visualHeightDp)
+        assertEquals(10, secondary.radiusDp)
+        assertEquals(14, secondary.paddingHDp)
+        assertEquals(1, secondary.strokePx)
+        assertTrue(secondary.textWeight in legalWeights)
+
+        val cardSecondary = DeviceHubV3Policy.cardSecondaryButtonSpec
+        assertEquals(48, cardSecondary.touchHeightDp)
+        assertEquals(34, cardSecondary.visualHeightDp)
+        assertEquals(9, cardSecondary.radiusDp)
+        assertEquals(13, cardSecondary.paddingHDp)
+        assertEquals(1, cardSecondary.strokePx)
+        assertTrue(cardSecondary.textWeight in legalWeights)
+
+        val ghost = DeviceHubV3Policy.ghostButtonSpec
+        assertEquals(48, ghost.touchHeightDp)
+        assertEquals(36, ghost.visualHeightDp)
+        assertEquals(10, ghost.radiusDp)
+        assertEquals(12, ghost.paddingHDp)
+        assertEquals(0, ghost.strokePx)
+        assertEquals(500, ghost.textWeight)
+        assertTrue(ghost.textWeight in legalWeights)
     }
 
     @Test fun coffeeReadbackSnapshotGroupsFieldsWithoutDuplicatingHeroOrMaintenance() {
