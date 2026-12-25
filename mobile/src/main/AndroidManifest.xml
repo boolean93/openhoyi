@@ -64,6 +64,7 @@
         <activity android:name=".ScaleSettingsActivity" android:exported="false" />
         <activity android:name=".HistoryActivity" android:exported="false" />
         <activity android:name=".BeanInventoryActivity" android:exported="false" />
+        <activity android:name=".TodayBeanMenuActivity" android:exported="false" />
         <activity android:name=".BeanPreparationActivity" android:exported="false" />
         <activity android:name=".BeanBatchActivity" android:exported="false" />
         <activity android:name=".BeanEntryActivity" android:exported="false" />

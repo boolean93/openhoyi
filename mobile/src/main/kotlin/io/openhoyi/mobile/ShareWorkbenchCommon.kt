@@ -752,7 +752,12 @@ internal class ShareEqualPairRow(context: Context, private val gap: Int) : Linea
 }
 
 /** Natural wrapping flow layout for toggle chips. */
-internal class ShareChipFlowLayout(context: Context, private val hGap: Int, private val vGap: Int) : ViewGroup(context) {
+internal class ShareChipFlowLayout(
+    context: Context,
+    private val hGap: Int,
+    private val vGap: Int,
+    private val maxRows: Int = Int.MAX_VALUE,
+) : ViewGroup(context) {
     override fun generateDefaultLayoutParams() = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -770,6 +775,7 @@ internal class ShareChipFlowLayout(context: Context, private val hGap: Int, priv
         var y = 0
         var rowH = 0
         var widestRow = 0
+        var rowCount = 1
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             if (child.visibility == GONE) continue
@@ -777,6 +783,8 @@ internal class ShareChipFlowLayout(context: Context, private val hGap: Int, priv
             val cw = child.measuredWidth
             if (x > 0 && x + cw > maxWidth) {
                 widestRow = max(widestRow, (x - hGap).coerceAtLeast(0))
+                if (rowCount >= maxRows) break
+                rowCount++
                 y += rowH + vGap
                 x = 0
                 rowH = 0
@@ -797,10 +805,22 @@ internal class ShareChipFlowLayout(context: Context, private val hGap: Int, priv
         var x = 0
         var y = 0
         var rowH = 0
+        var rowCount = 1
+        var overflow = false
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             if (child.visibility == GONE) continue
+            if (overflow) {
+                child.layout(0, 0, 0, 0)
+                continue
+            }
             if (x > 0 && x + child.measuredWidth > available) {
+                if (rowCount >= maxRows) {
+                    overflow = true
+                    child.layout(0, 0, 0, 0)
+                    continue
+                }
+                rowCount++
                 y += rowH + vGap
                 x = 0
                 rowH = 0

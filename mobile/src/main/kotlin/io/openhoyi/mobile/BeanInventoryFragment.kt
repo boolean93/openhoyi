@@ -156,6 +156,26 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 maxWidth = HoyiUi.dp(host, 200)
                 layoutParams = LinearLayout.LayoutParams(-2, -2)
             }
+            inventoryLink(this, getString(R.string.today_menu_title)) {
+                startActivity(Intent(host, TodayBeanMenuActivity::class.java))
+            }.apply {
+                tag = "product/inventory/today-menu"
+                contentDescription = getString(R.string.today_menu_open_cd)
+                if (productStyle.studio) {
+                    productStyle.button(this, outline = true)
+                    background = android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(productStyle.selected),
+                        productStyle.shape(productStyle.surface, outline = true, radius = 999),
+                        productStyle.shape(android.graphics.Color.WHITE, radius = 999),
+                    )
+                    StudioCapsuleGeometry.applyTo(this, heightDp = 48f, verticalPaddingDp = 8, baseTextMarginDp = 12f, leadingIconDp = 16f)
+                }
+                HomeVisualIcon.buttonIcon(this, "todayMenu", iconSizeDp = 16)
+                maxWidth = HoyiUi.dp(host, 200)
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                    marginStart = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
+                }
+            }
             inventoryLink(this, getString(R.string.beans_ledger)) {
                 startActivity(Intent(host, BeanLedgerActivity::class.java))
             }.apply {
@@ -196,6 +216,22 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 tag = "product/inventory/ai-entry"
                 productStyle.button(this, outline = true)
                 HomeVisualIcon.buttonIcon(this, "spark", iconSizeDp = 16)
+                keepOwnBackdropTreatment()
+            }
+            HoyiUi.button(host, dock, getString(R.string.today_menu_title)) {
+                startActivity(Intent(host, TodayBeanMenuActivity::class.java))
+            }.apply {
+                tag = "product/inventory/today-menu"
+                contentDescription = getString(R.string.today_menu_open_cd)
+                productStyle.button(this, outline = true)
+                if (productStyle.studio) {
+                    background = android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(productStyle.selected),
+                        productStyle.shape(productStyle.surface, outline = true, radius = 999),
+                        productStyle.shape(android.graphics.Color.WHITE, radius = 999),
+                    )
+                }
+                HomeVisualIcon.buttonIcon(this, "todayMenu", iconSizeDp = 16)
                 keepOwnBackdropTreatment()
             }
             collection = null; selectedBatchId = null; detailRequested = false

@@ -82,7 +82,8 @@ internal object StudioCapsuleGeometry {
 
 /** Minimalist SF-Symbol / Lucide-inspired action glyphs rendered in 24x24 space for Studio mode. */
 internal object StudioActionIcons {
-    fun supports(kind: String): Boolean = kind == "spark" || kind == "compare" || kind == "edit" || kind == "share"
+    fun supports(kind: String): Boolean =
+        kind == "spark" || kind == "compare" || kind == "edit" || kind == "share" || kind == "todayMenu"
 
     fun draw(canvas: Canvas, kind: String, tint: Int): Boolean {
         if (!supports(kind)) return false
@@ -174,6 +175,24 @@ internal object StudioActionIcons {
                     lineTo(18.5f, 11.5f)
                 }
                 canvas.drawPath(tray, strokePaint)
+            }
+            "todayMenu" -> {
+                // Minimalist tasting deck: overlapping front & back rounded bean cards
+                val backCard = android.graphics.Path().apply {
+                    moveTo(6.5f, 6.2f)
+                    lineTo(6.5f, 4.8f)
+                    quadTo(6.5f, 3.2f, 8.1f, 3.2f)
+                    lineTo(18.4f, 3.2f)
+                    quadTo(20.0f, 3.2f, 20.0f, 4.8f)
+                    lineTo(20.0f, 16.4f)
+                    quadTo(20.0f, 18.0f, 18.4f, 18.0f)
+                    lineTo(17.5f, 18.0f)
+                }
+                canvas.drawPath(backCard, strokePaint)
+                canvas.drawRoundRect(RectF(4.0f, 6.2f, 16.8f, 20.8f), 2.2f, 2.2f, strokePaint)
+                canvas.drawLine(4.6f, 11.4f, 16.2f, 11.4f, strokePaint)
+                canvas.drawLine(7.0f, 15.0f, 13.8f, 15.0f, strokePaint)
+                canvas.drawLine(7.0f, 17.8f, 11.6f, 17.8f, strokePaint)
             }
         }
         return true
@@ -283,13 +302,14 @@ internal class StudioDotMatrixView(
     private var dotPitchSp: Float = 4.5f,
     private var dotColor: Int = Color.WHITE,
     private val alignStart: Boolean = false,
+    private val dimAlpha: Int? = null,
 ) : View(context) {
     private val isLightInk: Boolean get() = Color.luminance(dotColor) < 0.5f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = if (isLightInk) Color.BLACK else dotColor
     }
     private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(if (isLightInk) 30 else 24,
+        color = Color.argb(dimAlpha ?: if (isLightInk) 30 else 24,
             Color.red(dotColor), Color.green(dotColor), Color.blue(dotColor))
     }
 
@@ -306,7 +326,7 @@ internal class StudioDotMatrixView(
         if (dotColor == color) return
         dotColor = color
         paint.color = if (isLightInk) Color.BLACK else color
-        dimPaint.color = Color.argb(if (isLightInk) 30 else 24,
+        dimPaint.color = Color.argb(dimAlpha ?: if (isLightInk) 30 else 24,
             Color.red(color), Color.green(color), Color.blue(color))
         invalidate()
     }
@@ -388,12 +408,15 @@ internal class StudioDotMatrixView(
             '7' to arrayOf("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
             '8' to arrayOf("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
             '9' to arrayOf("01110", "10001", "10001", "01111", "00001", "10001", "01110"),
+            'D' to arrayOf("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
+            '+' to arrayOf("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
             '.' to arrayOf("00", "00", "00", "00", "00", "11", "11"),
             ':' to arrayOf("00", "11", "11", "00", "11", "11", "00"),
             '-' to arrayOf("0000", "0000", "0000", "1111", "0000", "0000", "0000"),
             '—' to arrayOf("00000", "00000", "00000", "11111", "00000", "00000", "00000"),
             ' ' to arrayOf("00", "00", "00", "00", "00", "00", "00"),
         )
+        internal fun glyphOrNull(ch: Char): Array<String>? = GLYPHS[ch]
         private fun glyph(ch: Char): Array<String> = GLYPHS[ch] ?: GLYPHS['—']!!
     }
 }
@@ -406,6 +429,26 @@ internal object StudioMorandiPalette {
     val softBlush = 0xFFDFB4B8.toInt()
     val mistLavender = 0xFFBEB7D8.toInt()
     val swatches = intArrayOf(dustyBlue, sageGreen, warmOat, softBlush, mistLavender)
+
+    // Nocturnal OLED low-glare matte Morandi glazes paired 1:1 with [swatches].
+    val nocturnalDustyBlue = 0xFF2F3D4D.toInt()
+    val nocturnalSageGreen = 0xFF323F2E.toInt()
+    val nocturnalWarmOat = 0xFF473D30.toInt()
+    val nocturnalSoftBlush = 0xFF4A3337.toInt()
+    val nocturnalMistLavender = 0xFF3A354B.toInt()
+    val nocturnalSwatches = intArrayOf(
+        nocturnalDustyBlue,
+        nocturnalSageGreen,
+        nocturnalWarmOat,
+        nocturnalSoftBlush,
+        nocturnalMistLavender,
+    )
+
+    private fun seedIndex(seed: String, size: Int): Int {
+        val h = seed.hashCode()
+        val positive = if (h == Int.MIN_VALUE) 0 else abs(h)
+        return positive % size
+    }
 
     fun forCurve(item: CurveLibraryItem): Int {
         if (item.sequenceDocument != null) return sageGreen
@@ -437,7 +480,9 @@ internal object StudioMorandiPalette {
         return (draft?.stages?.size ?: factory?.segmentCount ?: captured?.parameters?.segmentCount ?: 1).coerceAtLeast(1)
     }
 
-    fun forSeed(seed: String): Int = swatches[abs(seed.hashCode()) % swatches.size]
+    fun forSeed(seed: String): Int = swatches[seedIndex(seed, swatches.size)]
+
+    fun forSeedNocturnal(seed: String): Int = nocturnalSwatches[seedIndex(seed, nocturnalSwatches.size)]
 }
 
 /** Square Morandi recipe/bean cover card with top-left mode label and giant translucent stage watermark. */

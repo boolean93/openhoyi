@@ -1,6 +1,6 @@
 {
   "source": "mobile/src/main/res/values/strings.xml",
-  "sha256": "a1a5ef890eabf1bf951a0359512b9787a64116527f33c2dfcb2271181834676f",
+  "sha256": "63814646a69fab801b194bb51321d711acde8a51d25783a2812818581168b919",
   "strings": {
     "app_name": "OpenHOYI",
     "theme_dark_mode": "深色模式",
@@ -1345,6 +1345,31 @@
     "open_mcp_audit_button": "写入审计日志",
     "open_mcp_audit_button_count": "写入审计日志 (%1$d)",
     "open_mcp_audit_empty": "暂无外部 MCP 提案或写入记录。",
-    "open_mcp_refresh_action": "刷新地址与广播"
+    "open_mcp_refresh_action": "刷新地址与广播",
+    "today_menu_title": "今日豆单",
+    "today_menu_open_cd": "打开今日豆单全屏展示",
+    "today_menu_on_shelf_count": "今日在架 · %1$d 支",
+    "today_menu_empty_count": "今日暂无在架豆",
+    "today_menu_manage": "管理",
+    "today_menu_exit": "退出",
+    "today_menu_close_cd": "关闭",
+    "today_menu_last_cup": "最后一杯",
+    "today_menu_phase_resting": "养豆中",
+    "today_menu_phase_peak": "赏味期内",
+    "today_menu_phase_decline": "风味渐柔",
+    "today_menu_carousel_hint": "左右轻滑浏览全部 %1$d 支在架豆 · 轻点任意豆盒查看详情或开冲",
+    "today_menu_empty_title": "今日吧台暂无可展示的豆子",
+    "today_menu_empty_subtitle": "豆库中未归档且有余量的豆子会自动出现在这里，也可以在「管理」中恢复已隐藏的豆子。",
+    "today_menu_empty_manage_action": "管理在架豆",
+    "today_menu_empty_return_beans": "返回豆库",
+    "today_menu_spec_origin_altitude": "产区 / 海拔",
+    "today_menu_detail_brew_hint": "自动带入该豆与常用曲线 · 进入备豆 / 萃取",
+    "today_menu_brew_this_cta": "冲这一支 →",
+    "today_menu_manage_title": "管理今日豆单",
+    "today_menu_manage_signature_label": "吧台署名（仅用于豆单顶栏）",
+    "today_menu_manage_filter_label": "在架豆单筛选（勾选对客人可见，不影响豆库归档）",
+    "today_menu_manage_no_eligible": "豆库中暂无未归档且有余量的在架豆。",
+    "today_menu_manage_hint": "口粮豆或测试批次可低调隐藏",
+    "today_menu_manage_done": "完成"
   }
 }

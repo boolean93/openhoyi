@@ -239,6 +239,15 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
             "curve" -> { line(3f,3f,3f,21f); line(3f,21f,22f,21f); line(4f,18f,9f,11f); line(9f,11f,13f,15f); line(13f,15f,20f,6f) }
             "history" -> { canvas.drawRoundRect(RectF(5f,3f,20f,22f),2f,2f,paint); line(9f,8f,16f,8f); line(9f,12f,16f,12f); line(9f,16f,14f,16f) }
             "bean" -> { canvas.drawOval(RectF(4f,2f,20f,22f),paint); canvas.drawPath(Path().apply { moveTo(14f,3f); cubicTo(5f,10f,19f,13f,10f,21f) },paint) }
+            "todayMenu" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(7f, 6f); lineTo(7f, 4f); lineTo(20f, 4f); lineTo(20f, 18f); lineTo(17f, 18f)
+                }, paint)
+                canvas.drawRoundRect(RectF(4f, 6f, 17f, 21f), 2f, 2f, paint)
+                line(4.5f, 11.5f, 16.5f, 11.5f)
+                line(7f, 15f, 14f, 15f)
+                line(7f, 18f, 12f, 18f)
+            }
             "scale" -> { canvas.drawPath(Path().apply { moveTo(5f,10f); lineTo(19f,10f); lineTo(22f,21f); lineTo(2f,21f); close() },paint); line(6f,5f,18f,5f); line(8f,2f,16f,2f) }
             "settings" -> { canvas.drawCircle(12f,12f,7f,paint); canvas.drawCircle(12f,12f,2.5f,paint); for (index in 0..7) { val angle=Math.PI*index/4; line((12+7*kotlin.math.cos(angle)).toFloat(),(12+7*kotlin.math.sin(angle)).toFloat(),(12+10*kotlin.math.cos(angle)).toFloat(),(12+10*kotlin.math.sin(angle)).toFloat()) } }
         }

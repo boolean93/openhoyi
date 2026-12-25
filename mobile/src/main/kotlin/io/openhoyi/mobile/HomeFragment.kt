@@ -180,11 +180,54 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             if (!phoneHome || !HoyiUi.dark(host)) clipChildren = false
         }
         val shortcutOutset = dp(if (phoneHome) 3 else if (shortHome) 0 else 6)
-        root.addView(ScrollView(host).apply {
+        val todayMenuButton = FrameLayout(host).apply {
+            tag = "product/home/today-menu"
+            contentDescription = getString(R.string.today_menu_open_cd)
+            tooltipText = getString(R.string.today_menu_title)
+            minimumWidth = dp(48)
+            minimumHeight = dp(48)
+            isClickable = true
+            isFocusable = true
+            keepOwnBackdropTreatment()
+            val visual = FrameLayout(host).apply {
+                alpha = 0.72f
+                isDuplicateParentStateEnabled = true
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(productStyle.selected),
+                    null,
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(android.graphics.Color.WHITE)
+                    },
+                )
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                addView(
+                    HomeVisualIcon(host, "todayMenu", productStyle.muted, strokeDp = 1.6f),
+                    FrameLayout.LayoutParams(dp(22), dp(22), android.view.Gravity.CENTER),
+                )
+            }
+            addView(visual, FrameLayout.LayoutParams(dp(40), dp(40), android.view.Gravity.CENTER))
+            setOnClickListener { startActivity(Intent(host, TodayBeanMenuActivity::class.java)) }
+        }
+        val pageScroll = ScrollView(host).apply {
             tag = "product/home/page-scroll"
             isFillViewport = true
             addView(content, android.widget.FrameLayout.LayoutParams(-1, -2))
-        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        if (!phoneHome && !shortHome) {
+            val viewportHost = FrameLayout(host)
+            viewportHost.addView(pageScroll, FrameLayout.LayoutParams(-1, -1))
+            viewportHost.addView(
+                todayMenuButton,
+                FrameLayout.LayoutParams(dp(48), dp(48), android.view.Gravity.TOP or android.view.Gravity.END).apply {
+                    topMargin = dp(6)
+                    marginEnd = dp(16)
+                },
+            )
+            root.addView(viewportHost, LinearLayout.LayoutParams(-1, 0, 1f))
+        } else {
+            root.addView(pageScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
         emergencyStop = Button(host).apply {
             text = getString(R.string.home_stop)
             isAllCaps = false
@@ -297,13 +340,18 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         // Landscape mode controls live immediately above the shortcut cards.
         val machineRow = if (!phoneHome) machineHeading.apply {
             tag = "product/home/machine-status"
-        } else MachineModeHeader(host, machineHeading, machineModes)
+        } else MachineModeHeader(host, machineHeading, machineModes, trailingAction = todayMenuButton)
         content.addView(machineRow, LinearLayout.LayoutParams(-1, -2))
         machineHeading.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
-        val boilerRow = MachineHomeView(host, compactLandscape, onOpenAi = {
-            // Navigation only: never selects a recipe or invokes a machine command.
-            startActivity(Intent(host, AiChatActivity::class.java))
-        }).apply { tag = "product/home/boilers" }
+        val boilerRow = MachineHomeView(
+            host,
+            compactLandscape,
+            onOpenAi = {
+                // Navigation only: never selects a recipe or invokes a machine command.
+                startActivity(Intent(host, AiChatActivity::class.java))
+            },
+            compactTopAction = if (!phoneHome && shortHome) todayMenuButton else null,
+        ).apply { tag = "product/home/boilers" }
         content.addView(boilerRow, LinearLayout.LayoutParams(-1, -2).apply {
             if (spaciousHome) topMargin = dp(8)
         })

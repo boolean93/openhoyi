@@ -9,7 +9,10 @@ import android.widget.LinearLayout
 
 /** Pure home layout: live controls and readings stay outside the machine illustration. */
 internal class MachineHomeView(
-    context: Context, private val compactLandscape: Boolean, private val onOpenAi: (() -> Unit)? = null,
+    context: Context,
+    private val compactLandscape: Boolean,
+    private val onOpenAi: (() -> Unit)? = null,
+    private val compactTopAction: View? = null,
 ) : LinearLayout(context) {
     private var landscapeHeightBudget: Int? = null
     var naturalLandscapeHeight: Int = 0
@@ -151,7 +154,18 @@ internal class MachineHomeView(
             })
             setOnClickListener { open() }
         }
-        return heroCol
+        val overlayAction = compactTopAction ?: return heroCol
+        return android.widget.FrameLayout(context).apply {
+            addView(heroCol, android.widget.FrameLayout.LayoutParams(-1, -1))
+            addView(
+                overlayAction,
+                android.widget.FrameLayout.LayoutParams(
+                    overlayAction.minimumWidth,
+                    overlayAction.minimumHeight,
+                    Gravity.TOP or Gravity.END,
+                ),
+            )
+        }
     }
 
     fun portraitDialLimit(): Int? = if (inlinePortrait)
