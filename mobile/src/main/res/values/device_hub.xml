@@ -13,6 +13,7 @@
     <string name="device_hub_group_lan">局域网联动</string>
 
     <string name="device_hub_status_connected">已连接</string>
+    <string name="device_hub_status_connected_asleep">已连接 · 已休眠</string>
     <string name="device_hub_status_disconnected">未连接</string>
     <string name="device_hub_status_bound">已绑定</string>
     <string name="device_hub_status_unbound">未绑定</string>
@@ -27,7 +28,8 @@
     <string name="device_hub_tile_lan_pending">%1$d 待确认</string>
 
     <string name="device_hub_scan_connect">扫描连接</string>
-    <string name="device_hub_action_change">更换</string>
+    <string name="device_hub_action_scan">扫描</string>
+    <string name="device_hub_action_change">扫描更换</string>
     <string name="device_hub_action_disconnect">断开</string>
     <string name="device_hub_scan_dialog_title">扫描附近设备</string>
     <string name="device_hub_scan_dialog_subtitle">查找附近的咖啡机与电子秤；打印机在各自页面内按需连接。</string>
@@ -46,6 +48,7 @@
     <string name="device_hub_service_shutdown_desc">停止后台服务并断开当前已连接设备</string>
 
     <string name="device_hub_coffee_firmware_short">固件 %1$s</string>
+    <string name="device_hub_coffee_asleep_hint">蓝牙已连接，需拨动咖啡机拨杆唤醒</string>
     <string name="device_hub_coffee_auto_title">自动重连</string>
     <string name="device_hub_coffee_auto_desc">回到前台自动恢复连接，手动断开后暂停 5 分钟</string>
     <string name="device_hub_coffee_auto_off_meta">自动重连已关闭</string>

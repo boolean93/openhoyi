@@ -15,6 +15,7 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.openhoyi.protocol.IdleTelemetry
 import io.openhoyi.session.DeviceState
 
 /**
@@ -323,25 +324,47 @@ internal class DeviceHubOverviewCard(
         val mutedDot = wallpaperTint(style.muted, 150)
         val dangerColor = activity.getColor(R.color.mobile_danger)
 
-        // 1. Coffee tile: connected/disconnected only (no temperature duplicate)
-        val coffeeReady = coffeeState == DeviceState.READY
+        // 1. Coffee tile: connected/asleep/disconnected aligned with TaskShellDeviceStatus
+        val displayCoffeeIdle = LiveTelemetry.machineDisplay(
+            snapshot?.coffee,
+            coffeeState,
+            snapshot?.coffeeAt,
+            MobileMonotonicClock.elapsedRealtime(),
+        ) as? IdleTelemetry
+        val coffeeDisplay = DeviceHubV3Policy.coffeeDisplayState(
+            coffeeState = coffeeState,
+            sleepNowState = service?.sleepNowState,
+            freshSleepRaw = displayCoffeeIdle?.sleepStateRaw,
+            lastSleepRaw = (snapshot?.coffee as? IdleTelemetry)?.sleepStateRaw,
+        )
         val coffeeConnecting = TaskShellDeviceStatus.connecting(coffeeState)
-        setDotColor(coffeeTile, when {
-            coffeeReady -> okColor
-            coffeeState == DeviceState.FAILED || coffeeState == DeviceState.UNSUPPORTED -> dangerColor
-            coffeeConnecting -> warnColor
-            else -> mutedDot
+        setDotColor(coffeeTile, when (coffeeDisplay) {
+            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> okColor
+            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> mutedDot
+            DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> warnColor
+            DeviceHubV3Policy.CoffeeDisplayState.NOT_READY -> when {
+                coffeeState == DeviceState.FAILED || coffeeState == DeviceState.UNSUPPORTED -> dangerColor
+                coffeeConnecting -> warnColor
+                else -> mutedDot
+            }
         })
-        val coffeeLabel = when {
-            coffeeReady -> activity.getString(R.string.device_hub_status_connected)
-            coffeeState == DeviceState.DISCONNECTED -> activity.getString(R.string.device_hub_status_disconnected)
-            else -> DeviceStatusText.coffeeLabel(activity, coffeeState, snapshot?.coffeeFailure)
+        val coffeeLabel = when (coffeeDisplay) {
+            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> activity.getString(R.string.device_hub_status_connected)
+            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> activity.getString(R.string.task_shell_machine_asleep)
+            DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> activity.getString(R.string.sleep_entering)
+            DeviceHubV3Policy.CoffeeDisplayState.NOT_READY ->
+                if (coffeeState == DeviceState.DISCONNECTED) activity.getString(R.string.device_hub_status_disconnected)
+                else DeviceStatusText.coffeeLabel(activity, coffeeState, snapshot?.coffeeFailure)
         }
         updateText(coffeeTile.status, coffeeLabel)
-        setStatusColor(coffeeTile, when {
-            coffeeReady -> style.ink
-            coffeeState == DeviceState.FAILED || coffeeState == DeviceState.UNSUPPORTED -> dangerColor
-            else -> style.muted
+        setStatusColor(coffeeTile, when (coffeeDisplay) {
+            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> style.ink
+            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP,
+            DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> style.muted
+            DeviceHubV3Policy.CoffeeDisplayState.NOT_READY -> when {
+                coffeeState == DeviceState.FAILED || coffeeState == DeviceState.UNSUPPORTED -> dangerColor
+                else -> style.muted
+            }
         })
 
         // 2. Scale tile: model name (e.g. Bookoo) when connected / 未连接

@@ -3,6 +3,8 @@ package io.openhoyi.mobile
 import io.openhoyi.protocol.ScaleCapabilities
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
+import io.openhoyi.session.SleepNowTracker
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -242,5 +244,89 @@ class DeviceHubModelTest {
         assertFalse(idleUnbound.rebindEnabled)
         assertFalse(idleUnbound.unbindEnabled)
         assertTrue(idleUnbound.selfTestEnabled)
+    }
+
+    @Test fun topBarScanActionAlwaysVisibleAndHonorsExtractionGate() {
+        val idle = DeviceHubV3Policy.topBarScanAction(bleActionsAllowed = true)
+        assertTrue(idle.visible)
+        assertTrue(idle.enabled)
+
+        val extracting = DeviceHubV3Policy.topBarScanAction(bleActionsAllowed = false)
+        assertTrue(extracting.visible)
+        assertFalse(extracting.enabled)
+    }
+
+    @Test fun coffeeDisplayStateAlignsWithSleepAndConnectionState() {
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.NOT_READY,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.DISCONNECTED,
+                sleepNowState = SleepNowTracker.State.CONFIRMED,
+                freshSleepRaw = null,
+                lastSleepRaw = 1,
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.READY,
+                sleepNowState = SleepNowTracker.State.IDLE,
+                freshSleepRaw = 0,
+                lastSleepRaw = 0,
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.READY,
+                sleepNowState = SleepNowTracker.State.WAITING_ASLEEP,
+                freshSleepRaw = 0,
+                lastSleepRaw = 0,
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.READY,
+                sleepNowState = SleepNowTracker.State.IDLE,
+                freshSleepRaw = 1,
+                lastSleepRaw = 1,
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.READY,
+                sleepNowState = SleepNowTracker.State.CONFIRMED,
+                freshSleepRaw = null,
+                lastSleepRaw = 1,
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.READY,
+                sleepNowState = SleepNowTracker.State.CONFIRMED,
+                freshSleepRaw = 0,
+                lastSleepRaw = 0,
+            ),
+        )
+    }
+
+    @Test fun topBarUsesAlwaysVisibleScanEntryAndVectorOverflowIcon() {
+        val hubSource = File("src/main/kotlin/io/openhoyi/mobile/DeviceHubActivity.kt").readText()
+        val topBarBlock = hubSource.substringAfter("private fun buildTopBar(): LinearLayout {")
+            .substringBefore("private fun applyTopScanStyle(")
+        assertTrue(topBarBlock.contains("device-hub/action/scan"))
+        assertTrue(topBarBlock.contains("openBleScanDialog(null)"))
+        assertTrue(topBarBlock.contains("device-hub/action/more"))
+        assertTrue(topBarBlock.contains("R.drawable.ic_more_vert"))
+        assertFalse(topBarBlock.contains("text = \"···\""))
+
+        val vectorFile = File("src/main/res/drawable/ic_more_vert.xml")
+        assertTrue(vectorFile.isFile)
+        val vectorXml = vectorFile.readText()
+        assertTrue(vectorXml.contains("android:width=\"24dp\""))
+        assertTrue(vectorXml.contains("android:height=\"24dp\""))
     }
 }

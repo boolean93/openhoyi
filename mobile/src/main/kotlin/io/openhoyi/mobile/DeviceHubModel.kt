@@ -3,6 +3,7 @@ package io.openhoyi.mobile
 import io.openhoyi.protocol.ScaleCapabilities
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
+import io.openhoyi.session.SleepNowTracker
 
 /** v3 two-group human taxonomy for the Devices & Links workbench. */
 internal enum class DeviceHubGroup {
@@ -186,6 +187,42 @@ internal object LabelPrinterActionPolicy {
 /** Pure v3 action and copy policies shared across left rail and detail panes. */
 internal object DeviceHubV3Policy {
     enum class ScaleSummaryKind { FULL, MANUAL_STOP, TARE_ONLY, READ_ONLY, UNBOUND }
+
+    enum class CoffeeDisplayState { NOT_READY, CONNECTED, ENTERING_SLEEP, ASLEEP }
+
+    data class TopBarScanActionState(
+        val visible: Boolean,
+        val enabled: Boolean,
+    )
+
+    /**
+     * Top-bar BLE scan entry stays visible regardless of how many devices are already bound or connected,
+     * and disables only while core BLE actions are locked (e.g. during an unsettled extraction).
+     */
+    fun topBarScanAction(bleActionsAllowed: Boolean): TopBarScanActionState = TopBarScanActionState(
+        visible = true,
+        enabled = bleActionsAllowed,
+    )
+
+    /**
+     * Aligns Devices & Links coffee status with `TaskShellDeviceStatus` / `SleepPresentation`:
+     * BLE stays connected (`DeviceState.READY`) while the machine is asleep (`sleepStateRaw == 1`),
+     * so UI surfaces report sleep rather than claiming plain active connection.
+     */
+    fun coffeeDisplayState(
+        coffeeState: DeviceState,
+        sleepNowState: SleepNowTracker.State?,
+        freshSleepRaw: Int?,
+        lastSleepRaw: Int?,
+    ): CoffeeDisplayState = when {
+        coffeeState != DeviceState.READY -> CoffeeDisplayState.NOT_READY
+        sleepNowState == SleepNowTracker.State.WRITING ||
+            sleepNowState == SleepNowTracker.State.WAITING_ASLEEP -> CoffeeDisplayState.ENTERING_SLEEP
+        freshSleepRaw == 1 ||
+            (sleepNowState == SleepNowTracker.State.CONFIRMED && freshSleepRaw == null && lastSleepRaw == 1) ->
+            CoffeeDisplayState.ASLEEP
+        else -> CoffeeDisplayState.CONNECTED
+    }
 
     fun receiptTestPrintEnabled(
         extractionActive: Boolean,

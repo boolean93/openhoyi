@@ -13,6 +13,7 @@
     <string name="device_hub_group_lan">LAN Links</string>
 
     <string name="device_hub_status_connected">Connected</string>
+    <string name="device_hub_status_connected_asleep">Connected · Asleep</string>
     <string name="device_hub_status_disconnected">Disconnected</string>
     <string name="device_hub_status_bound">Bound</string>
     <string name="device_hub_status_unbound">Unbound</string>
@@ -27,7 +28,8 @@
     <string name="device_hub_tile_lan_pending">%1$d pair</string>
 
     <string name="device_hub_scan_connect">Scan &amp; Connect</string>
-    <string name="device_hub_action_change">Change</string>
+    <string name="device_hub_action_scan">Scan</string>
+    <string name="device_hub_action_change">Scan &amp; Switch</string>
     <string name="device_hub_action_disconnect">Disconnect</string>
     <string name="device_hub_scan_dialog_title">Scan Nearby Devices</string>
     <string name="device_hub_scan_dialog_subtitle">Finds nearby espresso machines and scales. Printers connect on demand on their own pages.</string>
@@ -46,6 +48,7 @@
     <string name="device_hub_service_shutdown_desc">Stops the background service and disconnects active devices</string>
 
     <string name="device_hub_coffee_firmware_short">Firmware %1$s</string>
+    <string name="device_hub_coffee_asleep_hint">Bluetooth connected; use the machine lever to wake</string>
     <string name="device_hub_coffee_auto_title">Auto-Reconnect</string>
     <string name="device_hub_coffee_auto_desc">Reconnect in foreground; manual disconnect pauses for 5 min</string>
     <string name="device_hub_coffee_auto_off_meta">Auto-reconnect off</string>

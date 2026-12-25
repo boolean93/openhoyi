@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.location.LocationManager
 import android.net.Uri
@@ -27,6 +28,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -35,6 +37,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
+import io.openhoyi.protocol.IdleTelemetry
 import io.openhoyi.session.DeviceConnectionGate
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
@@ -43,7 +46,7 @@ import io.openhoyi.session.DeviceState
  * v3 minimalist "设备与联动" (Devices & Links) workbench.
  *
  * Layout:
- * - Always single-line top bar (back + title + circular `···` menu; zero top-bar scan CTA or summary line)
+ * - Always single-line top bar (back + title + compact scan pill + clean vector overflow icon)
  * - Tablet landscape (`usableWidthDp >= 800`): frameless 2-group left rail (280dp) + weight=1 right detail workspace
  * - Phone portrait (`usableWidthDp < 800`): L1 frameless list -> L2 detail drill-down
  * - Continuous unified translucent backdrop for top bar, left rail, and detail pane under photo wallpaper
@@ -98,6 +101,7 @@ class DeviceHubActivity : ThemedActivity() {
 
     private lateinit var topBar: LinearLayout
     private lateinit var headerTitle: TextView
+    private lateinit var topScanBtn: Button
     private lateinit var workspace: DeviceHubResponsiveLayout
 
     private data class MasterRowViews(
@@ -354,22 +358,23 @@ class DeviceHubActivity : ThemedActivity() {
         super.onSaveInstanceState(outState)
     }
 
-    /** Always single-line top bar: back + title + lightweight circular `···` button. */
+    /** Always single-line top bar: back + title + always-reachable scan pill + clean vector overflow icon. */
     private fun buildTopBar(): LinearLayout {
         val bar = style.row("device-hub/top-bar").apply {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = style.dp(56)
-            setPadding(style.dp(8), style.dp(4), style.dp(12), style.dp(4))
+            setPadding(style.dp(8), style.dp(4), style.dp(8), style.dp(4))
             setBackgroundColor(style.page)
             keepOwnBackdropTreatment()
         }
-        val backBtn = ImageView(this).apply {
+        val backBtn = ImageButton(this).apply {
             tag = "device-hub/action/back"
             setImageDrawable(HomeVisualIcon.drawable(this@DeviceHubActivity, "back", style.ink))
             contentDescription = getString(R.string.ui_back)
             scaleType = ImageView.ScaleType.CENTER
-            isClickable = true
-            isFocusable = true
+            setPadding(0, 0, 0, 0)
+            minimumWidth = style.dp(48)
+            minimumHeight = style.dp(48)
             background = RippleDrawable(
                 ColorStateList.valueOf(style.selected),
                 null,
@@ -389,29 +394,43 @@ class DeviceHubActivity : ThemedActivity() {
             ellipsize = TextUtils.TruncateAt.END
             ViewCompat.setAccessibilityHeading(this, true)
         }
-        val moreBtn = Button(this).apply {
-            tag = "device-hub/action/more"
-            text = "···"
-            contentDescription = getString(R.string.device_hub_more_desc)
+        topScanBtn = Button(this).apply {
+            tag = "device-hub/action/scan"
+            text = getString(R.string.device_hub_action_scan)
+            contentDescription = getString(R.string.device_hub_scan_dialog_title)
             isAllCaps = false
             backgroundTintList = null
             stateListAnimator = null
             elevation = 0f
-            style.apply(this, TaskProductVisualStyle.Type(16, 700, 20))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            style.apply(this, TaskProductVisualStyle.Type(13, 550, 18))
             gravity = Gravity.CENTER
             minWidth = style.dp(48)
             minimumWidth = style.dp(48)
             minHeight = style.dp(48)
             minimumHeight = style.dp(48)
-            setPadding(0, 0, 0, 0)
-            val circle = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.TRANSPARENT)
-                setStroke(style.dp(1).coerceAtLeast(1), style.border)
+            setPadding(style.dp(12), style.dp(6), style.dp(14), style.dp(6))
+            HomeVisualIcon.buttonIcon(this, "bluetooth", iconSizeDp = 16, gapDp = 5, strokeDp = 1.4f)
+            setOnClickListener {
+                if (!bleActionsAllowed(service)) return@setOnClickListener
+                openBleScanDialog(null)
             }
+        }
+        applyTopScanStyle(photoMode)
+
+        val moreBtn = ImageButton(this).apply {
+            tag = "device-hub/action/more"
+            setImageResource(R.drawable.ic_more_vert)
+            imageTintList = ColorStateList.valueOf(style.ink)
+            contentDescription = getString(R.string.device_hub_more_desc)
+            scaleType = ImageView.ScaleType.CENTER
+            setPadding(0, 0, 0, 0)
+            minimumWidth = style.dp(48)
+            minimumHeight = style.dp(48)
             background = RippleDrawable(
                 ColorStateList.valueOf(style.selected),
-                circle,
+                null,
                 GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Color.WHITE)
@@ -421,8 +440,29 @@ class DeviceHubActivity : ThemedActivity() {
         }
         bar.addView(backBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply { marginEnd = style.dp(4) })
         bar.addView(headerTitle, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+        bar.addView(topScanBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(2) })
         bar.addView(moreBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)))
         return bar
+    }
+
+    private fun applyTopScanStyle(photo: Boolean) {
+        if (!::topScanBtn.isInitialized) return
+        val insetY = style.dp(6)
+        val radius = style.dp(18).toFloat()
+        val fill = GradientDrawable().apply {
+            setColor(if (photo) wallpaperTint(style.surface, 176) else Color.TRANSPARENT)
+            cornerRadius = radius
+            setStroke(style.dp(1).coerceAtLeast(1), style.border)
+        }
+        val mask = GradientDrawable().apply {
+            setColor(Color.WHITE)
+            cornerRadius = radius
+        }
+        topScanBtn.background = RippleDrawable(
+            ColorStateList.valueOf(style.selected),
+            InsetDrawable(fill, 0, insetY, 0, insetY),
+            InsetDrawable(mask, 0, insetY, 0, insetY),
+        )
     }
 
     /** Frameless 2-group left rail (`设备` + `局域网联动`), zero engineering subtitles or mint pills. */
@@ -586,6 +626,7 @@ class DeviceHubActivity : ThemedActivity() {
     private fun applyPhotoPresentation() {
         // Continuous unified backdrop protection: zero patchy per-group or per-row white cards
         topBar.setBackgroundColor(if (photoMode) wallpaperTint(style.surface, 198) else style.page)
+        applyTopScanStyle(photoMode)
         workspace.setPhotoMode(photoMode)
         applySelectionUi()
         if (::coffeePane.isInitialized) coffeePane.setPhotoMode(photoMode)
@@ -612,8 +653,26 @@ class DeviceHubActivity : ThemedActivity() {
         val svc = service
         val snapshot = svc?.snapshot
         val extractionActive = isExtractionActive(svc)
+        val scanAction = DeviceHubV3Policy.topBarScanAction(bleActionsAllowed(svc))
+        if (::topScanBtn.isInitialized) {
+            topScanBtn.visibility = if (scanAction.visible) View.VISIBLE else View.GONE
+            topScanBtn.isEnabled = scanAction.enabled
+            topScanBtn.alpha = if (scanAction.enabled) 1f else 0.42f
+        }
 
         val coffeeState = snapshot?.coffeeState ?: DeviceState.DISCONNECTED
+        val displayCoffeeIdle = LiveTelemetry.machineDisplay(
+            snapshot?.coffee,
+            coffeeState,
+            snapshot?.coffeeAt,
+            MobileMonotonicClock.elapsedRealtime(),
+        ) as? IdleTelemetry
+        val coffeeDisplay = DeviceHubV3Policy.coffeeDisplayState(
+            coffeeState = coffeeState,
+            sleepNowState = svc?.sleepNowState,
+            freshSleepRaw = displayCoffeeIdle?.sleepStateRaw,
+            lastSleepRaw = (snapshot?.coffee as? IdleTelemetry)?.sleepStateRaw,
+        )
         val scaleState = snapshot?.scaleState ?: DeviceState.DISCONNECTED
         val scaleBattery = if (scaleState == DeviceState.READY) {
             svc?.settingsScaleBatteryAt(MobileMonotonicClock.elapsedRealtime())
@@ -634,17 +693,23 @@ class DeviceHubActivity : ThemedActivity() {
 
         // Left rail: Coffee
         masterRows[DeviceHubSection.COFFEE]?.let { row ->
-            val ready = coffeeState == DeviceState.READY
-            val label = when {
-                ready -> getString(R.string.device_hub_status_connected)
-                coffeeState == DeviceState.DISCONNECTED -> getString(R.string.device_hub_status_disconnected)
-                else -> DeviceStatusText.coffeeLabel(this, coffeeState, snapshot?.coffeeFailure)
+            val label = when (coffeeDisplay) {
+                DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> getString(R.string.device_hub_status_connected)
+                DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> getString(R.string.task_shell_machine_asleep)
+                DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> getString(R.string.sleep_entering)
+                DeviceHubV3Policy.CoffeeDisplayState.NOT_READY ->
+                    if (coffeeState == DeviceState.DISCONNECTED) getString(R.string.device_hub_status_disconnected)
+                    else DeviceStatusText.coffeeLabel(this, coffeeState, snapshot?.coffeeFailure)
             }
-            val tone = when {
-                ready -> DeviceHubChrome.StatusTone.LIVE
-                coffeeState == DeviceState.FAILED || coffeeState == DeviceState.UNSUPPORTED -> DeviceHubChrome.StatusTone.DANGER
-                TaskShellDeviceStatus.connecting(coffeeState) -> DeviceHubChrome.StatusTone.WARN
-                else -> DeviceHubChrome.StatusTone.NEUTRAL
+            val tone = when (coffeeDisplay) {
+                DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> DeviceHubChrome.StatusTone.LIVE
+                DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> DeviceHubChrome.StatusTone.NEUTRAL
+                DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> DeviceHubChrome.StatusTone.WARN
+                DeviceHubV3Policy.CoffeeDisplayState.NOT_READY -> when {
+                    coffeeState == DeviceState.FAILED || coffeeState == DeviceState.UNSUPPORTED -> DeviceHubChrome.StatusTone.DANGER
+                    TaskShellDeviceStatus.connecting(coffeeState) -> DeviceHubChrome.StatusTone.WARN
+                    else -> DeviceHubChrome.StatusTone.NEUTRAL
+                }
             }
             DeviceHubChrome.styleStatus(row.status, this, style, warning, label, tone, alwaysMutedText = true)
             val fw = svc?.coffeeFirmware?.let { "v${it.major}.${it.minor}.${it.patch}" }

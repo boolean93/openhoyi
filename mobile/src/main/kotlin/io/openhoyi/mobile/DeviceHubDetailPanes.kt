@@ -25,6 +25,7 @@ import android.widget.TextView
 import android.widget.Toast
 import io.openhoyi.printer.DetectedMedia
 import io.openhoyi.printer.TransportKind
+import io.openhoyi.protocol.IdleTelemetry
 import io.openhoyi.protocol.ScaleCapabilities
 import io.openhoyi.session.CupResetTracker
 import io.openhoyi.session.DeviceRole
@@ -713,24 +714,49 @@ internal class CoffeeDetailPane(
 
         brewLockBanner.visibility = if (extractionActive) View.VISIBLE else View.GONE
 
-        val statusLabel = when {
-            ready -> host.getString(R.string.device_hub_status_connected)
-            state == DeviceState.DISCONNECTED -> host.getString(R.string.device_hub_status_disconnected)
-            else -> DeviceStatusText.coffeeLabel(host, state, snapshot?.coffeeFailure)
+        val displayCoffeeIdle = LiveTelemetry.machineDisplay(
+            snapshot?.coffee,
+            state,
+            snapshot?.coffeeAt,
+            MobileMonotonicClock.elapsedRealtime(),
+        ) as? IdleTelemetry
+        val coffeeDisplay = DeviceHubV3Policy.coffeeDisplayState(
+            coffeeState = state,
+            sleepNowState = service?.sleepNowState,
+            freshSleepRaw = displayCoffeeIdle?.sleepStateRaw,
+            lastSleepRaw = (snapshot?.coffee as? IdleTelemetry)?.sleepStateRaw,
+        )
+
+        val statusLabel = when (coffeeDisplay) {
+            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> host.getString(R.string.device_hub_status_connected)
+            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> host.getString(R.string.device_hub_status_connected_asleep)
+            DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> host.getString(R.string.sleep_entering)
+            DeviceHubV3Policy.CoffeeDisplayState.NOT_READY ->
+                if (state == DeviceState.DISCONNECTED) host.getString(R.string.device_hub_status_disconnected)
+                else DeviceStatusText.coffeeLabel(host, state, snapshot?.coffeeFailure)
         }
-        val statusTone = when {
-            ready -> DeviceHubChrome.StatusTone.LIVE
-            state == DeviceState.FAILED || state == DeviceState.UNSUPPORTED -> DeviceHubChrome.StatusTone.DANGER
-            TaskShellDeviceStatus.connecting(state) -> DeviceHubChrome.StatusTone.WARN
-            else -> DeviceHubChrome.StatusTone.NEUTRAL
+        val statusTone = when (coffeeDisplay) {
+            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> DeviceHubChrome.StatusTone.LIVE
+            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> DeviceHubChrome.StatusTone.NEUTRAL
+            DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> DeviceHubChrome.StatusTone.WARN
+            DeviceHubV3Policy.CoffeeDisplayState.NOT_READY -> when {
+                state == DeviceState.FAILED || state == DeviceState.UNSUPPORTED -> DeviceHubChrome.StatusTone.DANGER
+                TaskShellDeviceStatus.connecting(state) -> DeviceHubChrome.StatusTone.WARN
+                else -> DeviceHubChrome.StatusTone.NEUTRAL
+            }
         }
         DeviceHubChrome.styleStatus(statusIndicator, host, style, warning, statusLabel, statusTone)
 
         val fw = service?.coffeeFirmware
         val fwShort = fw?.let { "v${it.major}.${it.minor}.${it.patch}" }
         val autoOn = app.autoConnect.enabled(DeviceRole.COFFEE)
+        val fwSegment = fwShort?.let { host.getString(R.string.device_hub_coffee_firmware_short, it) }
         val subText = when {
-            fwShort != null -> host.getString(R.string.device_hub_coffee_firmware_short, fwShort)
+            coffeeDisplay == DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> listOfNotNull(
+                fwSegment,
+                host.getString(R.string.device_hub_coffee_asleep_hint),
+            ).joinToString(" · ")
+            fwSegment != null -> fwSegment
             !autoOn -> host.getString(R.string.device_hub_coffee_auto_off_meta)
             else -> ""
         }
