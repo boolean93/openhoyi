@@ -267,6 +267,153 @@ class OpenMcpServerLoopbackTest {
         }
     }
 
+    @Test
+    fun controlScopesAreDefaultOffAndStrictlyIsolated() {
+        assertEquals(setOf(OpenMcpScope.READ), OpenMcpScope.DEFAULT_SCOPES)
+        assertFalse(OpenMcpScope.CONTROL_DEVICE in OpenMcpScope.DEFAULT_SCOPES)
+        assertFalse(OpenMcpScope.CONTROL_POWER in OpenMcpScope.DEFAULT_SCOPES)
+        assertEquals(OpenMcpScope.CONTROL_DEVICE, OpenMcpScope.fromWire("control:device"))
+        assertEquals(OpenMcpScope.CONTROL_POWER, OpenMcpScope.fromWire("control:power"))
+
+        val legacyParsed = OpenMcpScope.parseList(listOf("read", "propose", "write:notes", "write:beans", "write:curves"))
+        assertFalse(OpenMcpScope.CONTROL_DEVICE in legacyParsed)
+        assertFalse(OpenMcpScope.CONTROL_POWER in legacyParsed)
+        assertEquals(setOf(OpenMcpScope.READ), OpenMcpScope.parseList(emptyList()))
+
+        val delegate = FakeDelegate()
+        delegate.tools += McpToolDefinition(
+            name = "disconnect_device",
+            title = "Disconnect Device",
+            description = "Disconnect Bluetooth link",
+            requiredScope = OpenMcpScope.CONTROL_DEVICE,
+            inputSchema = McpSchemaBuilder.obj(required = listOf("device")) {
+                put("device", McpSchemaBuilder.string("device", enum = listOf("coffee", "scale")))
+            },
+            annotations = McpToolAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = true),
+        ) { args, _ -> McpToolResult(JSONObject().put("status", "disconnected").put("device", args.getString("device")).toString()) }
+        delegate.tools += McpToolDefinition(
+            name = "sleep_coffee_machine",
+            title = "Sleep Coffee Machine",
+            description = "Send idle sleep command",
+            requiredScope = OpenMcpScope.CONTROL_POWER,
+            inputSchema = McpSchemaBuilder.obj(),
+            annotations = McpToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = true),
+        ) { _, _ -> McpToolResult(JSONObject().put("status", "sleep_requested").toString()) }
+
+        delegate.addClient(
+            "c-legacy",
+            "LegacyClient",
+            "tok_legacy",
+            setOf(OpenMcpScope.READ, OpenMcpScope.PROPOSE, OpenMcpScope.WRITE_NOTES, OpenMcpScope.WRITE_BEANS, OpenMcpScope.WRITE_CURVES),
+        )
+        delegate.addClient("c-dev", "DeviceOnly", "tok_dev", setOf(OpenMcpScope.READ, OpenMcpScope.CONTROL_DEVICE))
+        delegate.addClient("c-pwr", "PowerOnly", "tok_pwr", setOf(OpenMcpScope.READ, OpenMcpScope.CONTROL_POWER))
+
+        val host = OpenMcpServerHost(delegate, OpenEventLog())
+        val port = host.start(InetAddress.getByName("127.0.0.1"), 0)
+        try {
+            // /v1/mcp-pair/hello advertises both new scopes
+            val hello = JSONObject(httpGet("http://127.0.0.1:$port${OpenMcpProtocol.PATH_PAIR_HELLO}").second)
+            val avail = (0 until hello.getJSONArray("availableScopes").length())
+                .map { hello.getJSONArray("availableScopes").getString(it) }
+                .toSet()
+            assertTrue("control:device" in avail)
+            assertTrue("control:power" in avail)
+
+            // Default approval grants READ only even if client requested control scopes
+            val pin = host.ensureActivePin().pin
+            val reqResp = JSONObject(
+                httpPost(
+                    "http://127.0.0.1:$port${OpenMcpProtocol.PATH_PAIR_REQUEST}",
+                    JSONObject()
+                        .put("pin", pin)
+                        .put("clientId", "req-ctrl")
+                        .put("clientDeviceName", "Agent")
+                        .put("requestedScopes", JSONArray(listOf("read", "control:device", "control:power")))
+                        .toString(),
+                ).second,
+            )
+            val sid = reqResp.getString("pairSessionId")
+            assertTrue(host.approvePairRequest(sid))
+            val poll = JSONObject(httpGet("http://127.0.0.1:$port${OpenMcpProtocol.PATH_PAIR_POLL}?pairSessionId=$sid").second)
+            val grantedArr = poll.getJSONArray("grantedScopes")
+            assertEquals(1, grantedArr.length())
+            assertEquals("read", grantedArr.getString(0))
+
+            // Legacy client with all old write scopes sees neither control tool and gets -32003 on both
+            val legacyList = JSONObject(
+                httpPost(
+                    "http://127.0.0.1:$port${OpenMcpProtocol.PATH_MCP}",
+                    """{"jsonrpc":"2.0","id":10,"method":"tools/list"}""",
+                    headers = mapOf("Authorization" to "Bearer tok_legacy"),
+                ).second,
+            ).getJSONObject("result").getJSONArray("tools")
+            assertEquals(0, legacyList.length())
+
+            val legacyDisc = JSONObject(
+                httpPost(
+                    "http://127.0.0.1:$port${OpenMcpProtocol.PATH_MCP}",
+                    """{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"disconnect_device","arguments":{"device":"scale"}}}""",
+                    headers = mapOf("Authorization" to "Bearer tok_legacy"),
+                ).second,
+            )
+            assertEquals(-32003, legacyDisc.getJSONObject("error").getInt("code"))
+            assertTrue(legacyDisc.getJSONObject("error").getString("message").contains("control:device"))
+
+            val legacySleep = JSONObject(
+                httpPost(
+                    "http://127.0.0.1:$port${OpenMcpProtocol.PATH_MCP}",
+                    """{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"sleep_coffee_machine","arguments":{}}}""",
+                    headers = mapOf("Authorization" to "Bearer tok_legacy"),
+                ).second,
+            )
+            assertEquals(-32003, legacySleep.getJSONObject("error").getInt("code"))
+            assertTrue(legacySleep.getJSONObject("error").getString("message").contains("control:power"))
+
+            // control:device client sees only disconnect_device and is rejected on sleep_coffee_machine
+            val devList = JSONObject(
+                httpPost(
+                    "http://127.0.0.1:$port${OpenMcpProtocol.PATH_MCP}",
+                    """{"jsonrpc":"2.0","id":13,"method":"tools/list"}""",
+                    headers = mapOf("Authorization" to "Bearer tok_dev"),
+                ).second,
+            ).getJSONObject("result").getJSONArray("tools")
+            assertEquals(1, devList.length())
+            assertEquals("disconnect_device", devList.getJSONObject(0).getString("name"))
+
+            val devSleep = JSONObject(
+                httpPost(
+                    "http://127.0.0.1:$port${OpenMcpProtocol.PATH_MCP}",
+                    """{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"sleep_coffee_machine","arguments":{}}}""",
+                    headers = mapOf("Authorization" to "Bearer tok_dev"),
+                ).second,
+            )
+            assertEquals(-32003, devSleep.getJSONObject("error").getInt("code"))
+
+            // control:power client sees only sleep_coffee_machine and is rejected on disconnect_device
+            val pwrList = JSONObject(
+                httpPost(
+                    "http://127.0.0.1:$port${OpenMcpProtocol.PATH_MCP}",
+                    """{"jsonrpc":"2.0","id":15,"method":"tools/list"}""",
+                    headers = mapOf("Authorization" to "Bearer tok_pwr"),
+                ).second,
+            ).getJSONObject("result").getJSONArray("tools")
+            assertEquals(1, pwrList.length())
+            assertEquals("sleep_coffee_machine", pwrList.getJSONObject(0).getString("name"))
+
+            val pwrDisc = JSONObject(
+                httpPost(
+                    "http://127.0.0.1:$port${OpenMcpProtocol.PATH_MCP}",
+                    """{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"disconnect_device","arguments":{"device":"coffee"}}}""",
+                    headers = mapOf("Authorization" to "Bearer tok_pwr"),
+                ).second,
+            )
+            assertEquals(-32003, pwrDisc.getJSONObject("error").getInt("code"))
+        } finally {
+            host.stop()
+        }
+    }
+
     private fun httpGet(url: String, headers: Map<String, String> = emptyMap()): Pair<Int, String> {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "GET"

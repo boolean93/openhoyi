@@ -67,7 +67,9 @@ object OpenMcpProtocol {
             "Call get_curve_document before replacing or copying a curve. " +
             "UNKNOWN shot status is not a confirmed completed extraction. " +
             "All propose_* tools queue drafts for in-app user confirmation and never save silently. " +
-            "No machine hardware control commands are exposed."
+            "Device control is strictly limited to gated Bluetooth transport disconnect (disconnect_device, requires control:device) " +
+            "and gated idle coffee machine sleep (sleep_coffee_machine, requires control:power). " +
+            "Heating, brewing start/stop, emergency stop, and machine setting writes are never exposed."
 
     private val secureRandom = SecureRandom()
 
@@ -101,7 +103,9 @@ enum class OpenMcpScope(val wire: String) {
     PROPOSE("propose"),
     WRITE_NOTES("write:notes"),
     WRITE_BEANS("write:beans"),
-    WRITE_CURVES("write:curves");
+    WRITE_CURVES("write:curves"),
+    CONTROL_DEVICE("control:device"),
+    CONTROL_POWER("control:power");
 
     companion object {
         val DEFAULT_SCOPES: Set<OpenMcpScope> = setOf(READ)
