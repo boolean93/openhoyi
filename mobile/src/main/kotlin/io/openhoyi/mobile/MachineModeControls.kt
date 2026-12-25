@@ -134,24 +134,40 @@ internal class MachineModeControls(context: Context, private val submit: (Machin
 }
 
 /** Keeps the machine heading in place; narrow windows put controls below it. */
-internal class MachineModeHeader(context: Context, private val heading: LinearLayout,
-    private val controls: MachineModeControls) : LinearLayout(context) {
+internal class MachineModeHeader(
+    context: Context,
+    private val heading: LinearLayout,
+    private val controls: MachineModeControls,
+    private val trailingAction: View? = null,
+) : LinearLayout(context) {
+    private val trailingRow = if (trailingAction != null) LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END
+        isBaselineAligned = false
+        addView(controls, LayoutParams(-2, -2))
+        addView(trailingAction, LayoutParams(trailingAction.minimumWidth, trailingAction.minimumHeight).apply {
+            marginStart = (resources.displayMetrics.density * 4).toInt()
+        })
+    } else null
+
     init {
         tag = "product/home/machine-status"; gravity = android.view.Gravity.CENTER_VERTICAL
         isBaselineAligned = false
         addView(heading, LayoutParams(0, -2, 1f))
-        addView(controls, LayoutParams(-2, -2))
+        addView(trailingRow ?: controls, LayoutParams(-2, -2))
     }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val rightView: View = trailingRow ?: controls
         gravity = android.view.Gravity.CENTER_VERTICAL or
             (if (heading.visibility == View.GONE) android.view.Gravity.END else android.view.Gravity.START)
         val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-        heading.measure(free, free); controls.measure(free, free)
+        heading.measure(free, free); rightView.measure(free, free)
         val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-        val stacked = (if (heading.visibility == View.GONE) 0 else heading.measuredWidth) + controls.measuredWidth + (resources.displayMetrics.density * 12).toInt() > available
+        val stacked = (if (heading.visibility == View.GONE) 0 else heading.measuredWidth) + rightView.measuredWidth + (resources.displayMetrics.density * 12).toInt() > available
         orientation = if (stacked) VERTICAL else HORIZONTAL
         (heading.layoutParams as LayoutParams).apply { width = if (stacked) -1 else 0; weight = if (stacked) 0f else 1f }
-        (controls.layoutParams as LayoutParams).apply {
+        (rightView.layoutParams as LayoutParams).apply {
             width = if (stacked) -1 else -2; marginStart = if (stacked) 0 else (resources.displayMetrics.density * 12).toInt()
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
