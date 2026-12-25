@@ -17,6 +17,7 @@ import androidx.core.graphics.ColorUtils
 import io.openhoyi.bean.BeanBatch
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.roundToInt
 
 internal enum class BeanBentoModule {
     ROAST,
@@ -320,42 +321,106 @@ internal object BeanArchivePresentation {
 }
 
 /**
- * Monochrome 6-segment micro roast scale matching Scheme B prototype.
- * Highlights the active roast tier index (0..5) using theme-adaptive ink/border tokens.
+ * Monochrome 6-dot micro roast scale.
+ * - Standard tier (0..5): passed dots medium opacity, active tier rendered as a horizontal pill.
+ * - Omni balanced mode: middle 4 dots lit (○ ● ● ● ● ○) to represent omni-roast versatility.
  */
+internal sealed class RoastScaleSpec {
+    data class Tier(val index: Int) : RoastScaleSpec()
+    data object Omni : RoastScaleSpec()
+}
+
 internal class RoastScaleMicroView(
     context: Context,
     private val style: TaskProductVisualStyle,
     private val activeIndex: Int,
+    private val omni: Boolean = false,
 ) : View(context) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
+    private val density = resources.displayMetrics.density
+
+    constructor(
+        context: Context,
+        style: TaskProductVisualStyle,
+        spec: RoastScaleSpec,
+    ) : this(
+        context = context,
+        style = style,
+        activeIndex = (spec as? RoastScaleSpec.Tier)?.index ?: -1,
+        omni = spec is RoastScaleSpec.Omni,
+    )
+
+    private fun dotSizePx(): Float = 4.5f * density
+    private fun activeWidthPx(): Float = 9.5f * density
+    private fun gapPx(): Float = 3.5f * density
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val w = style.dp(74)
-        val h = style.dp(10)
-        setMeasuredDimension(resolveSize(w, widthMeasureSpec), resolveSize(h, heightMeasureSpec))
+        val count = DOT_COUNT
+        val dot = dotSizePx()
+        val gap = gapPx()
+        val hasCapsule = !omni && activeIndex in 0 until count
+        val totalW = (count * dot + (count - 1) * gap + if (hasCapsule) (activeWidthPx() - dot) else 0f)
+            .roundToInt()
+            .coerceAtLeast(1)
+        val totalH = (10f * density).roundToInt().coerceAtLeast(dot.roundToInt())
+        setMeasuredDimension(resolveSize(totalW, widthMeasureSpec), resolveSize(totalH, heightMeasureSpec))
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val count = 6
-        val gap = style.dp(3).toFloat()
-        val segW = ((width - gap * (count - 1)) / count).coerceAtLeast(2f)
-        val radius = style.dp(2).toFloat()
-        val inactiveColor = ColorUtils.setAlphaComponent(style.ink, 44)
+        val count = DOT_COUNT
+        val dot = dotSizePx()
+        val activeW = activeWidthPx()
+        val gap = gapPx()
+        val radius = dot / 2f
+        val top = ((height - dot) / 2f).coerceAtLeast(0f)
+        val bottom = top + dot
+        val inactiveColor = ColorUtils.setAlphaComponent(style.ink, 38)
         val passedColor = ColorUtils.setAlphaComponent(style.ink, 115)
+        val omniColor = ColorUtils.setAlphaComponent(style.ink, 194)
+        var x = 0f
         for (i in 0 until count) {
-            val left = i * (segW + gap)
-            val top = if (i == activeIndex) 0f else height * 0.25f
-            val bottom = if (i == activeIndex) height.toFloat() else height * 0.75f
+            val isActiveTier = !omni && i == activeIndex
+            val segW = if (isActiveTier) activeW else dot
             fillPaint.color = when {
-                i == activeIndex -> style.accent
+                omni -> if (i in OMNI_LIT_RANGE) omniColor else inactiveColor
+                isActiveTier -> style.accent
                 activeIndex >= 0 && i < activeIndex -> passedColor
                 else -> inactiveColor
             }
-            rect.set(left, top, left + segW, bottom)
+            rect.set(x, top, x + segW, bottom)
             canvas.drawRoundRect(rect, radius, radius, fillPaint)
+            x += segW + gap
+        }
+    }
+
+    companion object {
+        const val DOT_COUNT = 6
+        val OMNI_LIT_RANGE = 1..4
+
+        /**
+         * Parses roast level strings into a 6-dot [RoastScaleSpec].
+         * Supports canonical keys (浅烘..超深烘), Omni/全能 balanced roasts, and common aliases.
+         */
+        fun parseSpec(raw: String?): RoastScaleSpec? {
+            val text = raw?.trim().orEmpty()
+            if (text.isEmpty()) return null
+            val canonical = BeanArchivePresentation.roastLevelIndex(text)
+            if (canonical >= 0) return RoastScaleSpec.Tier(canonical)
+            val lower = text.lowercase(Locale.ROOT)
+            if (lower.contains("omni") || text.contains("全能")) {
+                return RoastScaleSpec.Omni
+            }
+            return when {
+                text.contains("超深") || lower.contains("extra dark") || lower.contains("french") || lower.contains("italian") -> RoastScaleSpec.Tier(5)
+                text.contains("中深") || lower.contains("medium-dark") || lower.contains("medium dark") || lower.contains("full city") -> RoastScaleSpec.Tier(3)
+                text.contains("中浅") || lower.contains("light-medium") || lower.contains("light medium") || lower.contains("medium-light") || lower.contains("medium light") -> RoastScaleSpec.Tier(1)
+                text.contains("浅烘") || text.contains("浅度") || Regex("\\blight\\b").containsMatchIn(lower) -> RoastScaleSpec.Tier(0)
+                text.contains("深烘") || text.contains("深度") || Regex("\\bdark\\b").containsMatchIn(lower) -> RoastScaleSpec.Tier(4)
+                text.contains("中烘") || text.contains("中度") || Regex("\\bmedium\\b").containsMatchIn(lower) -> RoastScaleSpec.Tier(2)
+                else -> null
+            }
         }
     }
 }
@@ -747,8 +812,8 @@ internal object BeanBentoCards {
         val agtronText = meta.agtron?.let { context.getString(R.string.bean_v3_agtron_value, it) }
         if (roastLabel != null || agtronText != null) {
             val combined = listOfNotNull(roastLabel, agtronText).joinToString(" · ")
-            val idx = BeanArchivePresentation.roastLevelIndex(meta.roastLevel)
-            val micro = if (idx >= 0) RoastScaleMicroView(context, style, idx) else null
+            val roastSpec = RoastScaleMicroView.parseSpec(meta.roastLevel)
+            val micro = roastSpec?.let { RoastScaleMicroView(context, style, it) }
             addKvRow(context, style, card, R.string.bean_v3_roast_level, combined, trailing = micro, numericValue = agtronText != null)
         }
         BeanArchivePresentation.brewStyleLabel(context, meta.brewStyle)?.let { styleLabel ->
