@@ -69,7 +69,7 @@ internal class DeviceHubBleScanDialog(
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(warning.warningSurface)
                 cornerRadius = style.dp(12).toFloat()
-                setStroke(style.dp(1).coerceAtLeast(1), warning.warningBorder)
+                setStroke(DeviceHubV3Policy.STROKE_WIDTH_PX, warning.warningBorder)
             }
             setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
             visibility = View.GONE
@@ -80,11 +80,8 @@ internal class DeviceHubBleScanDialog(
         statusText = style.text("", TaskProductVisualStyle.auxiliary, "device-hub/scan-dialog/status", secondary = true).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        rescanBtn = style.button(Button(host), outline = true).apply {
-            tag = "device-hub/scan-dialog/rescan"
+        rescanBtn = DeviceHubChrome.cardSecondaryButton(host, style, "device-hub/scan-dialog/rescan").apply {
             text = host.getString(R.string.home_scan)
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
             setOnClickListener { startScan() }
         }
         val statusLeft = style.row().apply {
@@ -254,7 +251,11 @@ internal class DeviceHubBleScanDialog(
                 ignoreCase = true,
             )
             val card = style.column("device-hub/scan-dialog/candidate/${candidate.address}").apply {
-                background = style.shape(style.page, outline = true, radius = 12)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(style.page)
+                    cornerRadius = style.dp(12).toFloat()
+                    setStroke(DeviceHubV3Policy.STROKE_WIDTH_PX, DeviceHubChrome.cardStrokeColor(host, photo = false))
+                }
                 setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
             }
             val words = style.column()
@@ -276,7 +277,7 @@ internal class DeviceHubBleScanDialog(
                     style.add(words, ScaleCapabilityPresentation.buildChipStrip(host, style, tags), 6)
                 }
             }
-            val actions = SettingsWrappingActions(host, style.dp(6))
+            val actions = SettingsWrappingActions(host, style.dp(DeviceHubV3Policy.ACTION_GROUP_GAP_DP))
             val rememberedCoffee = host.getSharedPreferences(DeviceAutoConnectPreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
                 .getString("coffee", null)
             val canConnect = if (candidate.candidateRole == DeviceRole.BOOKOO) {
@@ -288,11 +289,12 @@ internal class DeviceHubBleScanDialog(
                     candidate.address,
                 )))
             }
-            val connectBtn = style.button(Button(host), primary = !alreadyReady, outline = alreadyReady).apply {
-                tag = "product/devices/candidate/${candidate.address}/connect"
+            val connectBtn = (if (alreadyReady) {
+                DeviceHubChrome.cardSecondaryButton(host, style, "product/devices/candidate/${candidate.address}/connect")
+            } else {
+                DeviceHubChrome.primaryButton(host, style, "product/devices/candidate/${candidate.address}/connect")
+            }).apply {
                 text = host.getString(if (alreadyReady) R.string.home_connected else R.string.home_connect)
-                minHeight = style.dp(48)
-                minimumHeight = style.dp(48)
                 isEnabled = canConnect
                 setOnClickListener {
                     val svc = host.currentService ?: return@setOnClickListener
@@ -315,10 +317,8 @@ internal class DeviceHubBleScanDialog(
             }
             actions.addView(connectBtn)
             if (candidate.candidateRole == DeviceRole.COFFEE && !BuildConfig.MOCK_MODE && !alreadyReady) {
-                val pwdBtn = style.button(Button(host), outline = true).apply {
+                val pwdBtn = DeviceHubChrome.cardSecondaryButton(host, style).apply {
                     text = host.getString(R.string.home_connect_with_password)
-                    minHeight = style.dp(48)
-                    minimumHeight = style.dp(48)
                     isEnabled = canConnect
                     setOnClickListener { showPasswordDialog(candidate.address) }
                 }

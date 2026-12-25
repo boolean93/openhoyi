@@ -1,8 +1,12 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.protocol.ByteFrame
 import io.openhoyi.protocol.ScaleCapabilities
+import io.openhoyi.protocol.Settings
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
+import io.openhoyi.session.SleepNowTracker
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -48,6 +52,11 @@ class DeviceHubModelTest {
         assertEquals(2, DeviceHubRouting.overviewTileColumns(799))
         assertEquals(4, DeviceHubRouting.overviewTileColumns(800))
         assertEquals(4, DeviceHubRouting.overviewTileColumns(1024))
+
+        assertEquals(280, DeviceHubRouting.masterRailWidthDp(800))
+        assertEquals(280, DeviceHubRouting.masterRailWidthDp(899))
+        assertEquals(304, DeviceHubRouting.masterRailWidthDp(900))
+        assertEquals(304, DeviceHubRouting.masterRailWidthDp(1280))
     }
 
     @Test fun summaryComputesCountsAttentionAndExtractionLocks() {
@@ -242,5 +251,230 @@ class DeviceHubModelTest {
         assertFalse(idleUnbound.rebindEnabled)
         assertFalse(idleUnbound.unbindEnabled)
         assertTrue(idleUnbound.selfTestEnabled)
+    }
+
+    @Test fun topBarScanActionAlwaysVisibleAndHonorsExtractionGate() {
+        val idle = DeviceHubV3Policy.topBarScanAction(bleActionsAllowed = true)
+        assertTrue(idle.visible)
+        assertTrue(idle.enabled)
+
+        val extracting = DeviceHubV3Policy.topBarScanAction(bleActionsAllowed = false)
+        assertTrue(extracting.visible)
+        assertFalse(extracting.enabled)
+    }
+
+    @Test fun coffeeDisplayStateAlignsWithSleepAndConnectionState() {
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.NOT_READY,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.DISCONNECTED,
+                sleepNowState = SleepNowTracker.State.CONFIRMED,
+                freshSleepRaw = null,
+                lastSleepRaw = 1,
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.READY,
+                sleepNowState = SleepNowTracker.State.IDLE,
+                freshSleepRaw = 0,
+                lastSleepRaw = 0,
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.READY,
+                sleepNowState = SleepNowTracker.State.WAITING_ASLEEP,
+                freshSleepRaw = 0,
+                lastSleepRaw = 0,
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.READY,
+                sleepNowState = SleepNowTracker.State.IDLE,
+                freshSleepRaw = 1,
+                lastSleepRaw = 1,
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.READY,
+                sleepNowState = SleepNowTracker.State.CONFIRMED,
+                freshSleepRaw = null,
+                lastSleepRaw = 1,
+            ),
+        )
+        assertEquals(
+            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED,
+            DeviceHubV3Policy.coffeeDisplayState(
+                coffeeState = DeviceState.READY,
+                sleepNowState = SleepNowTracker.State.CONFIRMED,
+                freshSleepRaw = 0,
+                lastSleepRaw = 0,
+            ),
+        )
+    }
+
+    @Test fun topBarUsesAlwaysVisibleScanEntryAndVectorOverflowIcon() {
+        val hubSource = File("src/main/kotlin/io/openhoyi/mobile/DeviceHubActivity.kt").readText()
+        val topBarBlock = hubSource.substringAfter("private fun buildTopBar(): LinearLayout {")
+            .substringBefore("private fun applyTopScanStyle(")
+        assertTrue(topBarBlock.contains("device-hub/action/scan"))
+        assertTrue(topBarBlock.contains("openBleScanDialog(null)"))
+        assertTrue(topBarBlock.contains("device-hub/action/more"))
+        assertTrue(topBarBlock.contains("R.drawable.ic_more_vert"))
+        assertFalse(topBarBlock.contains("text = \"···\""))
+
+        val vectorFile = File("src/main/res/drawable/ic_more_vert.xml")
+        assertTrue(vectorFile.isFile)
+        val vectorXml = vectorFile.readText()
+        assertTrue(vectorXml.contains("android:width=\"24dp\""))
+        assertTrue(vectorXml.contains("android:height=\"24dp\""))
+
+        val metrics = DeviceHubV3Policy.topBarScanPillPaddingDp
+        val legalWeights = setOf(300, 400, 500, 550, 700)
+        assertEquals(48, metrics.touchHeightDp)
+        assertEquals(34, metrics.visualHeightDp)
+        assertEquals(17, metrics.radiusDp)
+        assertEquals(12, metrics.startDp)
+        assertEquals(14, metrics.endDp)
+        assertEquals(7, metrics.verticalDp)
+        assertEquals(14, metrics.iconSizeDp)
+        assertEquals(4, metrics.marginEndDp)
+        assertTrue(metrics.textWeight in legalWeights)
+
+        val scanStyleBlock = hubSource.substringAfter("private fun applyTopScanStyle(photo: Boolean) {")
+            .substringBefore("/** Frameless 2-group left rail")
+        assertTrue(scanStyleBlock.contains("DeviceHubChrome.applyTopBarScanButtonStyle("))
+        assertFalse(hubSource.contains("topScanBtn.alpha"))
+
+        val panesSource = File("src/main/kotlin/io/openhoyi/mobile/DeviceHubDetailPanes.kt").readText()
+        val topScanFn = panesSource.substringAfter("fun applyTopBarScanButtonStyle(")
+            .substringBefore("fun cleanCard(")
+        val bgAssignIndex = topScanFn.indexOf("button.background =")
+        val paddingAssignIndex = topScanFn.indexOf("button.setPaddingRelative(")
+        assertTrue(bgAssignIndex >= 0)
+        assertTrue(paddingAssignIndex > bgAssignIndex)
+
+        // Scheme B button family specs: 36dp/34dp visual heights, 48dp touch, 1px hairline stroke, legal weights
+        assertEquals(1, DeviceHubV3Policy.STROKE_WIDTH_PX)
+        assertEquals(8, DeviceHubV3Policy.ACTION_GROUP_GAP_DP)
+        assertEquals(18, DeviceHubV3Policy.PARAMS_CARD_PADDING_H_DP)
+        assertEquals(4, DeviceHubV3Policy.PARAMS_CARD_PADDING_V_DP)
+        assertEquals(36, DeviceHubV3Policy.PARAMS_COLUMN_GAP_DP)
+        assertEquals(14, DeviceHubV3Policy.PARAMS_GROUP_TOP_DP)
+        assertEquals(6, DeviceHubV3Policy.PARAMS_GROUP_BOTTOM_DP)
+
+        val primary = DeviceHubV3Policy.primaryButtonSpec
+        assertEquals(48, primary.touchHeightDp)
+        assertEquals(36, primary.visualHeightDp)
+        assertEquals(10, primary.radiusDp)
+        assertEquals(16, primary.paddingHDp)
+        assertEquals(0, primary.strokePx)
+        assertTrue(primary.textWeight in legalWeights)
+
+        val secondary = DeviceHubV3Policy.secondaryButtonSpec
+        assertEquals(48, secondary.touchHeightDp)
+        assertEquals(36, secondary.visualHeightDp)
+        assertEquals(10, secondary.radiusDp)
+        assertEquals(14, secondary.paddingHDp)
+        assertEquals(1, secondary.strokePx)
+        assertTrue(secondary.textWeight in legalWeights)
+
+        val cardSecondary = DeviceHubV3Policy.cardSecondaryButtonSpec
+        assertEquals(48, cardSecondary.touchHeightDp)
+        assertEquals(34, cardSecondary.visualHeightDp)
+        assertEquals(9, cardSecondary.radiusDp)
+        assertEquals(13, cardSecondary.paddingHDp)
+        assertEquals(1, cardSecondary.strokePx)
+        assertTrue(cardSecondary.textWeight in legalWeights)
+
+        val ghost = DeviceHubV3Policy.ghostButtonSpec
+        assertEquals(48, ghost.touchHeightDp)
+        assertEquals(36, ghost.visualHeightDp)
+        assertEquals(10, ghost.radiusDp)
+        assertEquals(12, ghost.paddingHDp)
+        assertEquals(0, ghost.strokePx)
+        assertEquals(500, ghost.textWeight)
+        assertTrue(ghost.textWeight in legalWeights)
+    }
+
+    @Test fun coffeeReadbackSnapshotGroupsFieldsWithoutDuplicatingHeroOrMaintenance() {
+        assertNull(DeviceHubV3Policy.coffeeReadbackSnapshot(null))
+
+        // Firmware 1.1.3 (< 1.1.4) omits filterInstalled
+        val v113 = Settings(
+            firmwareMajor = 1,
+            firmwareMinor = 1,
+            firmwarePatch = 3,
+            flags = 0x20 or 0x10 or 0x01, // brewHeating + steamHeating + sleepSchedule, tank, pressure constant, cafe, light off
+            brewTemperatureC = 93,
+            brewCompensationTenthsC = 5,
+            steamTemperatureC = 120,
+            standbyMinutes = 30,
+            standbyTemperatureC = 80,
+            cupCount = 42,
+            filterFlags = 0x02,
+            raw = ByteFrame(ByteArray(13)),
+        )
+        val snap113 = DeviceHubV3Policy.coffeeReadbackSnapshot(v113)!!
+        assertNull(snap113.filterInstalled)
+        assertEquals(
+            listOf(
+                DeviceHubV3Policy.CoffeeParamGroupKey.TEMPERATURE_HEATING,
+                DeviceHubV3Policy.CoffeeParamGroupKey.WATER_MODE,
+                DeviceHubV3Policy.CoffeeParamGroupKey.SLEEP_STANDBY,
+            ),
+            snap113.groups.map { it.key },
+        )
+        val allEntries = snap113.groups.flatMap { it.items }.associate { it.key to it.value }
+        assertEquals(12, allEntries.size)
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Celsius(93), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.BREW_TEMP])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.TenthsCelsius(5), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.BREW_COMPENSATION])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Celsius(120), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.STEAM_TEMP])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Toggle(true), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.BREW_HEATING])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Toggle(true), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.STEAM_HEATING])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.WaterSupply(false), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.WATER_SUPPLY])
+        assertEquals(
+            DeviceHubV3Policy.CoffeeParamValue.LeverMode(DeviceHubV3Policy.CoffeeLeverModeValue.PRESSURE_CONSTANT),
+            allEntries[DeviceHubV3Policy.CoffeeParamItemKey.LEVER_MODE],
+        )
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.RunMode(false), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.RUN_MODE])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Toggle(false), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.LIGHTING])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Toggle(true), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.SLEEP_SCHEDULE])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.StandbyMinutes(30), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.STANDBY_DELAY])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Celsius(80), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.STANDBY_TEMP])
+
+        // Firmware 1.1.4+ reports filterInstalled and flow-fast + piped + studio + lighting
+        val v114 = v113.copy(
+            firmwarePatch = 4,
+            flags = 0x80 or 0x40 or 0x08 or 0x04 or 0x02,
+            filterFlags = 0x02,
+        )
+        val snap114 = DeviceHubV3Policy.coffeeReadbackSnapshot(v114)!!
+        assertEquals(true, snap114.filterInstalled)
+        val entries114 = snap114.groups.flatMap { it.items }.associate { it.key to it.value }
+        assertEquals(
+            DeviceHubV3Policy.CoffeeParamValue.LeverMode(DeviceHubV3Policy.CoffeeLeverModeValue.FLOW_FAST),
+            entries114[DeviceHubV3Policy.CoffeeParamItemKey.LEVER_MODE],
+        )
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.WaterSupply(true), entries114[DeviceHubV3Policy.CoffeeParamItemKey.WATER_SUPPLY])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.RunMode(true), entries114[DeviceHubV3Policy.CoffeeParamItemKey.RUN_MODE])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Toggle(true), entries114[DeviceHubV3Policy.CoffeeParamItemKey.LIGHTING])
+    }
+
+    @Test fun coffeeDetailPaneRemovesRawDiagnosticsModalAndDuplicateFirmwareRow() {
+        val panesSource = File("src/main/kotlin/io/openhoyi/mobile/DeviceHubDetailPanes.kt").readText()
+        assertFalse(panesSource.contains("showRawDiagnosticsDialog"))
+        assertFalse(panesSource.contains("device-hub/coffee/readback-toggle"))
+        assertFalse(panesSource.contains("device-hub/coffee/raw-readback"))
+        assertFalse(panesSource.contains("device-hub/coffee/firmware-row"))
+        assertTrue(panesSource.contains("device-hub/coffee/params-card"))
+        assertTrue(panesSource.contains("device-hub/coffee/filter-row"))
     }
 }
