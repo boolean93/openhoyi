@@ -36,9 +36,9 @@
     <string name="scale_owner_required">请先在连接管理中授权蓝牙并启用蓝牙</string>
     <string name="scale_owner_failed">蓝牙会话尚未启动，请打开连接管理</string>
     <string name="scale_connection_manager">管理连接</string>
-    <string name="scale_offline_evidence">BOOKOO、Felicita、DiFluid 与 TIMEMORE ESP 支持按重停机；其余已接入型号支持实时称重，其中支持去皮的型号可远程去皮（Acaia AP 仅支持手动去皮）。旧 Felicita 绑定保持只读，重新选择可启用去皮与按重停机。</string>
+    <string name="scale_offline_evidence">BOOKOO、Felicita、DiFluid 与 TIMEMORE ESP 支持按重停机；其余已接入型号支持实时称重，带目标液重配方会自动按设定水量停机并照常记录称重，支持去皮的型号可远程去皮（Acaia AP 仅支持手动去皮）。旧 Felicita 绑定保持只读，重新选择可启用去皮与按重停机。</string>
     <string name="scale_documented_live">已连接 · 实时称重（社区协议）</string>
-    <string name="scale_capability_documented">社区协议（待实机验收）</string>
+    <string name="scale_capability_documented">社区协议支持</string>
     <string name="scale_control_unverified">当前连接不支持目标液重，请重新选秤</string>
     <string name="scale_secondary_value">次传感器 %1$s g（实验性）</string>
     <string name="scale_settings_subtitle">仅调整本 App 的显示；不发送设备设置命令</string>

@@ -794,7 +794,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal val shortcutConfigurationRevision get() = shortcutConfiguration.revision
     var snapshot = MobileSnapshot()
         private set(value) {
-            shortcutConfiguration.observe(listOf(value.settings, value.coffeeState, value.scaleState, value.scaleCapabilities))
+            shortcutConfiguration.observe(listOf(value.settings, value.coffeeState, value.scaleState,
+                value.scaleCapabilities, value.scaleObservation?.eligibleForTargetWeight))
             if (value.coffeeState != DeviceState.READY || value.coffee is io.openhoyi.protocol.ExtractionTelemetry)
                 autoPreheatIntent?.invalidate()
             if (value.coffee is io.openhoyi.protocol.ExtractionTelemetry)
@@ -4022,6 +4023,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         return null
     }
+    internal val scaleWeightControlActive: Boolean
+        get() = MissingScaleFallback.weightControlActive(
+            scaleState = snapshot.scaleState,
+            scaleObservation = snapshot.scaleObservation,
+            mockMode = mock != null,
+        )
+
     private fun selectedCurve(profileId: String, slot: Int): CurveProfile? {
         fixtureCurveLibrary?.let {
             return profileId.takeIf { id -> id == fixtureCurveId && slot == 7 }
@@ -4034,7 +4042,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 .getString(PresetSlots.key(slot), null), (application as MobileApplication).curves)
         else null
         return profileId.takeIf { it == selectedId }?.let {
-            (application as MobileApplication).curves.resolve(it, snapshot.scaleState == DeviceState.READY, slot)
+            (application as MobileApplication).curves.resolve(it, scaleWeightControlActive, slot)
         }
     }
     /** Trusted 0x83 brew temperature compensation (tenths of °C) for the active connection, or null when unavailable. */

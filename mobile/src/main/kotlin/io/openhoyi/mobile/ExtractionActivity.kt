@@ -34,7 +34,7 @@ class ExtractionActivity : ThemedActivity() {
             val owner = service
             if (id != null && owner != null) {
                 val profile = (application as MobileApplication).curves.resolve(id,
-                    owner.snapshot.scaleState == DeviceState.READY, presetSlot)
+                    owner.scaleWeightControlActive, presetSlot)
                 profile?.let { owner.useCurveForPreheat(id, it.scaleMode, presetSlot)?.let { message ->
                     PreheatToast.show(this, message)
                 } }
@@ -87,6 +87,9 @@ class ExtractionActivity : ThemedActivity() {
     private lateinit var alarmStatus: TextView
     private lateinit var preheatRecoveryBanner: LinearLayout
     private lateinit var preheatRecoveryMessage: TextView
+    private lateinit var missingScaleBanner: LinearLayout
+    private lateinit var missingScaleMessage: TextView
+    private lateinit var missingScaleConnectButton: Button
     private var lastPreheatRecoveryFeedback: String? = null
     private lateinit var chart: ExtractionOverlayView
     private lateinit var referenceStatus: TextView
@@ -380,6 +383,44 @@ class ExtractionActivity : ThemedActivity() {
         }
         content.addView(preheatRecoveryBanner, content.indexOfChild(workspace),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        missingScaleBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            tag = "product/extraction/missing-scale"
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(visual.warningSurface)
+                setStroke(dp(1), visual.warningBorder)
+                cornerRadius = dp(10).toFloat()
+            }
+            keepOwnBackdropTreatment()
+            visibility = View.GONE
+            missingScaleMessage = TextView(this@ExtractionActivity).apply {
+                textSize = 13f
+                setTextColor(visual.warningInk)
+            }
+            addView(missingScaleMessage, LinearLayout.LayoutParams(0, -2, 1f))
+            missingScaleConnectButton = Button(this@ExtractionActivity).apply {
+                text = getString(R.string.extraction_missing_scale_connect_action)
+                tag = "product/extraction/missing-scale-connect"
+                isAllCaps = false
+                textSize = 13f
+                setTextColor(visual.warningInk)
+                background = null
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                setPadding(dp(10), dp(4), dp(6), dp(4))
+                setOnClickListener {
+                    startActivity(Intent(this@ExtractionActivity, ScaleActivity::class.java))
+                }
+            }
+            addView(missingScaleConnectButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        }
+        content.addView(missingScaleBanner, content.indexOfChild(workspace),
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         val actionDock = TaskActionDock(this, edgeInsetDp = 0)
         workspace.setFooter(actionDock)
         scaleReadout = ExtractionScaleReadoutView(this, visual)
@@ -549,7 +590,7 @@ class ExtractionActivity : ThemedActivity() {
                 }
                 val library = (application as MobileApplication).curves
                 val current = selected()?.let {
-                    library.resolve(it.id, owner.snapshot.scaleState == DeviceState.READY, presetSlot)
+                    library.resolve(it.id, owner.scaleWeightControlActive, presetSlot)
                 }
                 if (current != expected) {
                     toast(getString(R.string.extraction_choose_startable))
@@ -565,7 +606,7 @@ class ExtractionActivity : ThemedActivity() {
         val owner = service ?: run { toast(getString(R.string.service_unavailable)); return }
         val library = (application as MobileApplication).curves
         val item = selected()
-        val profile = item?.let { library.resolve(it.id, owner.snapshot.scaleState == DeviceState.READY, presetSlot) }
+        val profile = item?.let { library.resolve(it.id, owner.scaleWeightControlActive, presetSlot) }
         val blocked = owner.extractionStartBlock(profile, item != null && profile == null)
         if (!ExtractionStartAction.permit(blocked, ::toast)) { render(); return }
         requireNotNull(profile)
@@ -576,7 +617,10 @@ class ExtractionActivity : ThemedActivity() {
             else toast(block)
             render();return
         }
-        val missingScale = MissingScaleFallback.warningFor(item, profile, owner.snapshot.scaleState)
+        val missingScale = MissingScaleFallback.warningFor(
+            item, profile, owner.snapshot.scaleState,
+            scaleWeightControlActive = owner.scaleWeightControlActive,
+        )?.takeIf { it.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED }
         if (missingScale != null) {
             confirmStartWithoutScale(profile, missingScale)
             render()
@@ -591,7 +635,7 @@ class ExtractionActivity : ThemedActivity() {
         val owner = service ?: return
         val profile = selected()?.let {
             (application as MobileApplication).curves.resolve(it.id,
-                owner.snapshot.scaleState == DeviceState.READY, presetSlot)
+                owner.scaleWeightControlActive, presetSlot)
         } ?: run { toast(getString(R.string.extraction_choose_startable)); return }
         if(expected!=null && expected!=profile) {toast(getString(R.string.extraction_choose_startable));return}
         val corrected = owner.currentCorrectedBrewTemperature()
@@ -603,7 +647,7 @@ class ExtractionActivity : ThemedActivity() {
             .setPositiveButton(if (BuildConfig.MOCK_MODE) getString(R.string.extraction_mock_prepare_start) else getString(R.string.extraction_real_prepare_start)) { _, _ ->
                 if(service!==owner || !visible) {toast(getString(R.string.service_unavailable));return@setPositiveButton}
                 val current=selected()?.let { (application as MobileApplication).curves.resolve(it.id,
-                    owner.snapshot.scaleState==DeviceState.READY,presetSlot) }
+                    owner.scaleWeightControlActive,presetSlot) }
                 if(current!=profile)toast(getString(R.string.extraction_choose_startable))
                 else owner.prepareBrew(profile.id, profile.scaleMode, presetSlot)?.let(::toast)
                 render()
@@ -645,7 +689,8 @@ class ExtractionActivity : ThemedActivity() {
         chooseBeans.visibility=if(active) View.GONE else View.VISIBLE
         val item = selected()
         val library = (application as MobileApplication).curves
-        val profile = item?.let { library.resolve(it.id, snapshot.scaleState == DeviceState.READY, presetSlot) }
+        val weightControlActive = owner?.scaleWeightControlActive == true
+        val profile = item?.let { library.resolve(it.id, weightControlActive, presetSlot) }
         val blocked = if (owner == null) getString(R.string.service_unavailable)
             else owner.extractionStartBlock(profile, item != null && profile == null)
         val unknownAdvice = if (state == ExtractionState.OUTCOME_UNKNOWN && snapshot.coffeeState != io.openhoyi.session.DeviceState.READY)
@@ -795,8 +840,11 @@ class ExtractionActivity : ThemedActivity() {
             setColor(visual.warningSurface); setStroke(dp(1), visual.warningBorder); cornerRadius = dp(12).toFloat()
         } else null
         val coffeeMissing = snapshot.coffeeState != DeviceState.READY
-        val missingScaleWarning = MissingScaleFallback.warningFor(item, profile, snapshot.scaleState)
-        val requiredScaleMissing = missingScaleWarning != null
+        val missingScaleWarning = MissingScaleFallback.warningFor(
+            item, profile, snapshot.scaleState,
+            scaleWeightControlActive = weightControlActive,
+        )
+        val requiredScaleMissing = missingScaleWarning?.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED
         connectDevices.visibility = if (!ShotGate.active(state) && owner?.manualShotActive != true &&
             (coffeeMissing || requiredScaleMissing))
             View.VISIBLE else View.GONE
@@ -978,6 +1026,30 @@ class ExtractionActivity : ThemedActivity() {
             preheatRecoveryMessage.show(
                 lastPreheatRecoveryFeedback ?: owner?.machineWriteSafetyMessage ?: getString(R.string.machine_recovery_brew_wait)
             )
+        }
+        val showStart = !stopAction.visible && !observeOnly
+        val showMissingScaleBanner = !observeOnly && !showPreheatRecovery && missingScaleWarning != null &&
+            when (missingScaleWarning.reason) {
+                MissingScaleFallback.Reason.SCALE_DISCONNECTED ->
+                    showStart && snapshot.coffeeState == DeviceState.READY
+                MissingScaleFallback.Reason.SCALE_NO_WEIGHT_CONTROL ->
+                    !outcomeUnknown && (showStart || (active && owner?.manualShotActive != true))
+            }
+        missingScaleBanner.visibility = if (showMissingScaleBanner) View.VISIBLE else View.GONE
+        if (showMissingScaleBanner && missingScaleWarning != null) {
+            val isDisconnected = missingScaleWarning.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED
+            missingScaleConnectButton.visibility = if (isDisconnected) View.VISIBLE else View.GONE
+            val vPad = if (isDisconnected) dp(8) else dp(6)
+            val endPad = if (isDisconnected) dp(8) else dp(12)
+            if (missingScaleBanner.paddingTop != vPad || missingScaleBanner.paddingRight != endPad) {
+                missingScaleBanner.setPadding(dp(12), vPad, endPad, vPad)
+            }
+            missingScaleMessage.show(getString(
+                if (isDisconnected) R.string.extraction_missing_scale_banner
+                else R.string.extraction_non_control_scale_banner,
+                number(missingScaleWarning.targetHundredthsGram),
+                missingScaleWarning.fallbackWaterMl,
+            ))
         }
     }
     private fun TextView.show(value: String) {

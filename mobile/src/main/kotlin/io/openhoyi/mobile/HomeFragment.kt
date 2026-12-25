@@ -1230,7 +1230,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             else -> getString(R.string.home_curve_prepare)
         })
         browseCurvesButton.visibility = View.VISIBLE
-        val profile = displayed?.let { library.resolve(it.id, s.scaleState == DeviceState.READY) }
+        val profile = displayed?.let { library.resolve(it.id, owner?.scaleWeightControlActive == true) }
         temperatureSummary.show(getString(R.string.task_brew_temperature,
             owner?.currentCorrectedBrewTemperature()?.let(::number) ?: "—", profile?.temperatureC?.toString() ?: "—"))
         val doseResult = app.beanPreparationResult
