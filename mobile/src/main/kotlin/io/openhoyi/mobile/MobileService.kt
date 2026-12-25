@@ -2177,6 +2177,70 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         return true
     }
+
+    /** Main-thread snapshot for Open MCP gated disconnect/sleep evaluation. Read-only. */
+    internal fun mcpDeviceSnapshot(): OpenMcpDeviceSnapshot {
+        val snap = snapshot
+        val targetWeightActive =
+            (activeShotTargetHundredthsGram ?: 0) > 0 ||
+                (rightLeverAutoActive && rightLeverAutoTargetHundredthsGram > 0) ||
+                ((sequenceController?.takeIf { it.active }?.document?.targetHundredthsGram ?: 0) > 0)
+        val mockRuntime = mock
+        val sleepSupported = snap.coffeeState == DeviceState.READY &&
+            (mockRuntime != null || coffeeFirmware != null)
+        return OpenMcpDeviceSnapshot(
+            serviceAvailable = running,
+            mockMode = mockRuntime != null,
+            coffeeState = snap.coffeeState,
+            scaleState = snap.scaleState,
+            coffeeAutoReconnectPaused = autoConnect.paused(DeviceRole.COFFEE),
+            scaleAutoReconnectPaused = autoConnect.paused(DeviceRole.BOOKOO),
+            coffeeTelemetry = snap.coffee,
+            coffeeTelemetryAtMs = snap.coffeeAt,
+            nowMonotonicMs = elapsedNow(),
+            shotState = shotState,
+            manualShotActive = manualShotActive,
+            scalePreflight = scalePreflight,
+            sequenceActive = sequenceController?.active == true,
+            targetWeightActive = targetWeightActive,
+            preheatActive = brewPreparation.active || mockRuntime?.preheatActive == true,
+            tareState = tareState,
+            cupResetBusy = cupResetBusy,
+            scheduleBusy = scheduleBusy,
+            splitWriteOwned = machineOperations?.splitOwned == true,
+            settingWriteState = blockingSettingWriteState,
+            sleepNowState = sleepNowState,
+            machineControlSafetyMessage = machineControlSafetyMessage,
+            settingWriteUnresolved = settingWriteUnresolved,
+            sleepNowUnresolved = sleepNowUnresolved,
+            sleepSupported = sleepSupported,
+        )
+    }
+
+    /**
+     * Main-thread disconnect invoked only after [GatedOpenMcpDeviceController] passes all safety gates.
+     * Real BLE reuses [disconnect] verbatim (which disconnects the hub session and pauses auto-reconnect);
+     * Mock mode updates the deterministic fixture state and pauses auto-reconnect so QA can verify E2E.
+     */
+    internal fun mcpDisconnectDevice(role: DeviceRole): Boolean {
+        val mockRuntime = mock
+        if (mockRuntime != null) {
+            if (role == DeviceRole.COFFEE) {
+                mockRuntime.coffeeState = DeviceState.DISCONNECTED
+                mockRuntime.coffeeFailure = null
+                autoConnect.pause(DeviceRole.COFFEE, true)
+                refreshMock(mockRuntime)
+                event(ResourceMessage(R.string.service_disconnect, getString(R.string.home_coffee)), "mcp.mock.disconnect.coffee")
+            } else {
+                mockRuntime.scaleConnected = false
+                autoConnect.pause(DeviceRole.BOOKOO, true)
+                refreshMock(mockRuntime)
+                event(ResourceMessage(R.string.service_disconnect, getString(R.string.home_scale)), "mcp.mock.disconnect.scale")
+            }
+            return true
+        }
+        return disconnect(role)
+    }
     /** UI intent revocation only; it cannot authorize, cancel or replay a machine operation. */
     private fun interruptUpdateInstallation() {
         (application as? MobileApplication)?.let { app -> runCatching { app.releaseUpdates.interruptInstallLease() } }

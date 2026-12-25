@@ -14,11 +14,15 @@ import io.openhoyi.mcp.OpenMcpPairingQrCodec
 import io.openhoyi.mcp.OpenMcpProtocol
 import io.openhoyi.mcp.OpenMcpScope
 import io.openhoyi.mcp.OpenMcpServerHost
+import io.openhoyi.session.DeviceRole
+import io.openhoyi.session.SleepNowTracker
 import org.json.JSONObject
 import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 internal fun openMcpDefaultPort(appId: String, mockMode: Boolean): Int =
     if (mockMode || appId.endsWith(".mock")) {
@@ -206,6 +210,35 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
         })
     }
 
+    private val deviceController: OpenMcpDeviceController by lazy {
+        GatedOpenMcpDeviceController(
+            snapshotProvider = {
+                runOnMainSync {
+                    activeService?.mcpDeviceSnapshot() ?: OpenMcpDeviceSnapshot(
+                        serviceAvailable = false,
+                        coffeeAutoReconnectPaused = app.autoConnectOrNull?.paused(DeviceRole.COFFEE) == true,
+                        scaleAutoReconnectPaused = app.autoConnectOrNull?.paused(DeviceRole.BOOKOO) == true,
+                    )
+                }
+            },
+            disconnectCoffeeAction = {
+                runOnMainSync { activeService?.mcpDisconnectDevice(DeviceRole.COFFEE) == true }
+            },
+            disconnectScaleAction = {
+                runOnMainSync { activeService?.mcpDisconnectDevice(DeviceRole.BOOKOO) == true }
+            },
+            sleepCoffeeAction = {
+                runOnMainSync { activeService?.enterSleepNow() ?: "Mobile device service unavailable" }
+            },
+            disconnectLabelPrinterAction = {
+                app.labelPrinters.disconnectForMcp()
+            },
+            postSleepStateProvider = {
+                runOnMainSync { activeService?.sleepNowState ?: SleepNowTracker.State.IDLE }
+            },
+        )
+    }
+
     private val toolRegistry by lazy {
         OpenHoyiToolRegistry(
             readOnlyDataProvider = {
@@ -231,6 +264,7 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
                 serverHost.emitBusinessEvent(type, shotId, proposalId, summary)
             },
             onInboxOrAuditChanged = { publishState() },
+            deviceController = deviceController,
         )
     }
 
@@ -292,6 +326,7 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
         )
     }
 
+    @Volatile private var activeService: MobileService? = null
     @Volatile private var pendingRequests: List<OpenMcpServerHost.PendingPairRequest> = emptyList()
     @Volatile private var nsdRegistered = false
     @Volatile private var nsdServiceName = ""
@@ -319,6 +354,7 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
     }
 
     fun serviceCreated(service: MobileService) {
+        activeService = service
         if (prefs.enabled) {
             startServerInternal()
         } else {
@@ -327,11 +363,28 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
     }
 
     fun serviceDestroyed(service: MobileService) {
+        if (activeService === service) {
+            activeService = null
+        }
         if (!prefs.enabled) {
             stopServerInternal()
         } else {
             publishState()
         }
+    }
+
+    private fun <T> runOnMainSync(timeoutMs: Long = 3_000L, block: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) return block()
+        val latch = CountDownLatch(1)
+        var outcome: Result<T>? = null
+        mainHandler.post {
+            outcome = runCatching(block)
+            latch.countDown()
+        }
+        check(latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+            "Timed out waiting for main thread device operation"
+        }
+        return requireNotNull(outcome).getOrThrow()
     }
 
     fun setEnabled(enabled: Boolean) {

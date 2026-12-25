@@ -43,11 +43,14 @@ internal class OpenHoyiToolRegistry(
     private val onBusinessEvent: (type: String, shotId: String?, proposalId: String?, summary: JSONObject) -> Unit,
     private val onInboxOrAuditChanged: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
+    private val deviceController: OpenMcpDeviceController = UnavailableOpenMcpDeviceController,
 ) {
     private val readAnnotations = McpToolAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false)
     private val proposeAnnotations = McpToolAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = false, openWorldHint = false)
     private val writeAnnotations = McpToolAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = false, openWorldHint = false)
     private val destructiveWriteAnnotations = McpToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = false, openWorldHint = false)
+    private val disconnectAnnotations = McpToolAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false)
+    private val powerControlAnnotations = McpToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = true, openWorldHint = false)
 
     fun allTools(): List<McpToolDefinition> = listOf(
         // ---- A. Device Status & Context (Read) ----
@@ -79,6 +82,9 @@ internal class OpenHoyiToolRegistry(
         toolSaveCurveSequence(),
         // ---- Proposal status ----
         toolGetProposalStatus(),
+        // ---- E. Gated Device Disconnect & Coffee Sleep Control ----
+        toolDisconnectDevice(),
+        toolSleepCoffeeMachine(),
     )
 
     // =========================================================================
@@ -880,6 +886,209 @@ internal class OpenHoyiToolRegistry(
                 .put("resolvedAtMs", entry.resolvedAtMs ?: JSONObject.NULL)
                 .toString(),
         )
+    }
+
+    // =========================================================================
+    // E. Gated Device Disconnect & Coffee Machine Sleep Control
+    // =========================================================================
+
+    private fun toolDisconnectDevice() = McpToolDefinition(
+        name = "disconnect_device",
+        title = "Disconnect Bluetooth Device",
+        description = "Safely disconnect a Bluetooth device link managed by OpenHOYI. " +
+            "Does NOT send hardware power, stop, heating, or setting commands. " +
+            "Supported device values: 'coffee' (HOYI coffee machine BLE; pauses automatic reconnection for 5 minutes), " +
+            "'scale' (Bluetooth scale BLE; pauses automatic reconnection for 5 minutes), " +
+            "'label_printer' (Supvan T50 Pro on-demand BLE/RFCOMM session), " +
+            "'receipt_printer' (ephemeral Bluetooth Classic SPP receipt printer; reports no persistent connection). " +
+            "Refuses disconnecting coffee or scale while an extraction (including target-weight mode), preheat, tare, or machine write is active, " +
+            "and refuses disconnecting the label printer while printing. Already-disconnected devices return idempotent status without error. " +
+            "Requires control:device scope.",
+        requiredScope = OpenMcpScope.CONTROL_DEVICE,
+        inputSchema = McpSchemaBuilder.obj(required = listOf("device")) {
+            put(
+                "device",
+                McpSchemaBuilder.string(
+                    "Target Bluetooth device type to disconnect",
+                    enum = OpenMcpDeviceKind.ALL_WIRES,
+                ),
+            )
+        },
+        annotations = disconnectAnnotations,
+    ) { args, ctx ->
+        if (OpenMcpScope.CONTROL_DEVICE !in ctx.grantedScopes) {
+            return@McpToolDefinition McpToolResult(
+                JSONObject()
+                    .put("status", "forbidden")
+                    .put("requiredScope", OpenMcpScope.CONTROL_DEVICE.wire)
+                    .put("message", "Tool 'disconnect_device' requires scope '${OpenMcpScope.CONTROL_DEVICE.wire}'.")
+                    .toString(),
+                isError = true,
+            )
+        }
+        val rawDevice = reqString(args, "device", "Valid values: ${OpenMcpDeviceKind.ALL_WIRES.joinToString(", ")}.")
+        val device = OpenMcpDeviceKind.fromWire(rawDevice)
+            ?: throw IllegalArgumentException(
+                "Unsupported device '$rawDevice'. Valid values: ${OpenMcpDeviceKind.ALL_WIRES.joinToString(", ")}.",
+            )
+        when (val outcome = deviceController.disconnectDevice(device)) {
+            is OpenMcpDisconnectOutcome.Disconnected -> {
+                auditLog.record(
+                    ctx.clientId,
+                    ctx.clientName,
+                    OpenMcpScope.CONTROL_DEVICE,
+                    "disconnect_device",
+                    device.wire,
+                    "disconnected from ${outcome.previousState} (autoReconnectPaused=${outcome.autoReconnectPaused})",
+                    "disconnected",
+                )
+                onInboxOrAuditChanged()
+                McpToolResult(
+                    JSONObject()
+                        .put("status", "disconnected")
+                        .put("device", device.wire)
+                        .put("disconnected", true)
+                        .put("alreadyDisconnected", false)
+                        .put("previousState", outcome.previousState)
+                        .put("currentState", outcome.currentState)
+                        .put("autoReconnectPaused", outcome.autoReconnectPaused)
+                        .put("autoReconnectPauseMs", outcome.autoReconnectPauseMs ?: JSONObject.NULL)
+                        .put("message", outcome.message)
+                        .toString(),
+                )
+            }
+            is OpenMcpDisconnectOutcome.AlreadyDisconnected -> {
+                McpToolResult(
+                    JSONObject()
+                        .put("status", "already_disconnected")
+                        .put("device", device.wire)
+                        .put("disconnected", false)
+                        .put("alreadyDisconnected", true)
+                        .put("currentState", "DISCONNECTED")
+                        .put("autoReconnectPaused", outcome.autoReconnectPaused)
+                        .put("message", outcome.message)
+                        .toString(),
+                )
+            }
+            is OpenMcpDisconnectOutcome.NoPersistentConnection -> {
+                McpToolResult(
+                    JSONObject()
+                        .put("status", "no_persistent_connection")
+                        .put("device", device.wire)
+                        .put("disconnected", false)
+                        .put("alreadyDisconnected", true)
+                        .put("persistentConnection", false)
+                        .put("message", outcome.message)
+                        .toString(),
+                )
+            }
+            is OpenMcpDisconnectOutcome.Rejected -> {
+                auditLog.record(
+                    ctx.clientId,
+                    ctx.clientName,
+                    OpenMcpScope.CONTROL_DEVICE,
+                    "disconnect_device",
+                    device.wire,
+                    "rejected: ${outcome.reason}",
+                    "rejected",
+                )
+                onInboxOrAuditChanged()
+                val json = JSONObject()
+                    .put("status", "rejected")
+                    .put("device", device.wire)
+                    .put("disconnected", false)
+                    .put("reason", outcome.reason)
+                    .put("message", outcome.message)
+                outcome.extractionState?.let { json.put("extractionState", it) }
+                outcome.deviceState?.let { json.put("deviceState", it) }
+                McpToolResult(json.toString(), isError = true)
+            }
+        }
+    }
+
+    private fun toolSleepCoffeeMachine() = McpToolDefinition(
+        name = "sleep_coffee_machine",
+        title = "Put Coffee Machine to Sleep (Idle Only)",
+        description = "Send the existing gated immediate-sleep command to the connected HOYI coffee machine. " +
+            "Permitted ONLY when the machine is READY, reporting fresh awake IDLE telemetry, has no blocking alarms (alarmBits & 0xBFFF == 0), " +
+            "and no extraction, preheating, or machine write/recovery transaction is active. " +
+            "Returns idempotent already_asleep when the machine is already sleeping. " +
+            "Important: sending sleep does NOT disconnect the BLE link; call disconnect_device(device='coffee') separately if full BLE disconnection is needed. " +
+            "Never starts heating, extraction, emergency stop, or modifies schedules/settings. Requires control:power scope.",
+        requiredScope = OpenMcpScope.CONTROL_POWER,
+        inputSchema = McpSchemaBuilder.obj(),
+        annotations = powerControlAnnotations,
+    ) { _, ctx ->
+        if (OpenMcpScope.CONTROL_POWER !in ctx.grantedScopes) {
+            return@McpToolDefinition McpToolResult(
+                JSONObject()
+                    .put("status", "forbidden")
+                    .put("requiredScope", OpenMcpScope.CONTROL_POWER.wire)
+                    .put("message", "Tool 'sleep_coffee_machine' requires scope '${OpenMcpScope.CONTROL_POWER.wire}'.")
+                    .toString(),
+                isError = true,
+            )
+        }
+        when (val outcome = deviceController.sleepCoffeeMachine()) {
+            is OpenMcpSleepOutcome.SleepRequested -> {
+                auditLog.record(
+                    ctx.clientId,
+                    ctx.clientName,
+                    OpenMcpScope.CONTROL_POWER,
+                    "sleep_coffee_machine",
+                    "coffee",
+                    "sleep requested (${outcome.sleepNowState})",
+                    "sent",
+                )
+                onInboxOrAuditChanged()
+                McpToolResult(
+                    JSONObject()
+                        .put("status", "sleep_requested")
+                        .put("sleepSent", true)
+                        .put("alreadyAsleep", false)
+                        .put("coffeeState", outcome.coffeeState)
+                        .put("sleepNowState", outcome.sleepNowState)
+                        .put("bleRemainsConnected", true)
+                        .put("message", outcome.message)
+                        .toString(),
+                )
+            }
+            is OpenMcpSleepOutcome.AlreadyAsleep -> {
+                McpToolResult(
+                    JSONObject()
+                        .put("status", "already_asleep")
+                        .put("sleepSent", false)
+                        .put("alreadyAsleep", true)
+                        .put("coffeeState", outcome.coffeeState)
+                        .put("bleRemainsConnected", true)
+                        .put("message", outcome.message)
+                        .toString(),
+                )
+            }
+            is OpenMcpSleepOutcome.Rejected -> {
+                auditLog.record(
+                    ctx.clientId,
+                    ctx.clientName,
+                    OpenMcpScope.CONTROL_POWER,
+                    "sleep_coffee_machine",
+                    "coffee",
+                    "rejected: ${outcome.reason}",
+                    "rejected",
+                )
+                onInboxOrAuditChanged()
+                val json = JSONObject()
+                    .put("status", "rejected")
+                    .put("sleepSent", false)
+                    .put("reason", outcome.reason)
+                    .put("message", outcome.message)
+                outcome.coffeeState?.let { json.put("coffeeState", it) }
+                outcome.extractionState?.let { json.put("extractionState", it) }
+                outcome.alarmBits?.let { json.put("alarmBits", it) }
+                outcome.firstBlockingAlarmBit?.let { json.put("firstBlockingAlarmBit", it) }
+                outcome.sleepNowState?.let { json.put("sleepNowState", it) }
+                McpToolResult(json.toString(), isError = true)
+            }
+        }
     }
 
     // =========================================================================

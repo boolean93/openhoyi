@@ -1362,6 +1362,8 @@
     <string name="open_mcp_scope_write_notes">写入复盘 (write:notes)：直接更新单杯研磨度、评分与口感笔记</string>
     <string name="open_mcp_scope_write_beans">写入豆仓 (write:beans)：建豆、改档案、设待冲、调整/扣减库存</string>
     <string name="open_mcp_scope_write_curves">写入曲线 (write:curves)：直接保存本机草稿曲线/编排（不改工厂曲线）</string>
+    <string name="open_mcp_scope_control_device">设备断连 (control:device)：断开蓝牙设备连接（咖啡机/电子秤/标签机），不发机器控制指令</string>
+    <string name="open_mcp_scope_control_power">咖啡机休眠 (control:power)：仅在待机无阻断告警时发送立即休眠（不含加热/启停/调参）</string>
     <string name="open_mcp_proposals_title">待审外部提案（%1$d）</string>
     <string name="open_mcp_proposal_review">查看并确认</string>
     <string name="open_mcp_proposal_dismiss">忽略</string>

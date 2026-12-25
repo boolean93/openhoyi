@@ -733,6 +733,8 @@
     <string name="open_mcp_revoke_client">"Revoke"</string>
     <string name="open_mcp_revoke_message">"Revoke \"%1$s\"? Its Bearer token will immediately stop working and active SSE connections will close."</string>
     <string name="open_mcp_revoke_title">"Revoke Client Access"</string>
+    <string name="open_mcp_scope_control_device">"Disconnect devices (control:device): disconnect Bluetooth links (coffee/scale/label printer); sends no machine commands"</string>
+    <string name="open_mcp_scope_control_power">"Machine sleep (control:power): send idle sleep-now command only when safe (no heating/brew/settings)"</string>
     <string name="open_mcp_scope_propose">"Propose (propose): queue curve/bean/review drafts for explicit in-app confirmation"</string>
     <string name="open_mcp_scope_read">"Read (read): status, history, samples, beans, curves, SSE events &amp; live telemetry"</string>
     <string name="open_mcp_scope_write_beans">"Write beans (write:beans): create/edit beans, prepared dose, and adjust/consume stock"</string>
