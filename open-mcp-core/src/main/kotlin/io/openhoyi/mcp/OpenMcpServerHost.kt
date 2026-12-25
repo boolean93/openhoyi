@@ -131,8 +131,9 @@ class OpenMcpServerHost(
         shotId: String? = null,
         proposalId: String? = null,
         summary: JSONObject = JSONObject(),
+        occurredAtMs: Long = clock(),
     ): OpenEvent {
-        val event = eventLog.append(type, shotId, proposalId, summary, clock())
+        val event = eventLog.append(type, shotId, proposalId, summary, occurredAtMs)
         if (httpServer.isRunning()) {
             sseHub.broadcastBusinessEvent(event)
         }
@@ -549,7 +550,9 @@ class OpenMcpServerHost(
                             .put(
                                 "description",
                                 "Sequenced stream of completed shots (shot.completed), brew note updates (shot.updated), " +
-                                    "reverted shots (shot.reverted), and proposal resolutions (proposal.resolved). Supports SSE Last-Event-ID replay.",
+                                    "reverted shots (shot.reverted), proposal resolutions (proposal.resolved), " +
+                                    "denoised device connectivity changes (device.online, device.offline), " +
+                                    "and machine alarm transitions (alarm.raised, alarm.cleared). Supports SSE Last-Event-ID replay.",
                             )
                             .put("mimeType", "application/json"),
                     )
@@ -559,7 +562,10 @@ class OpenMcpServerHost(
                             .put("name", "OpenHOYI Live Telemetry")
                             .put(
                                 "description",
-                                "Throttled ~1 Hz live machine & scale telemetry stream (pressure, flow, water, compensated temperature, weight, brewing state).",
+                                "Throttled ~1 Hz live machine & scale telemetry stream with denoised connection/sleep status " +
+                                    "(coffeeStatus/coffeeState, scaleStatus/scaleState, sleepState, asleep, telemetryFresh, telemetryAgeMs), " +
+                                    "pressure, flow, water, compensated temperature, weight, brewing state, and structured machine alarms " +
+                                    "(alarmBits, alarmHex, alarmFresh, alarmAgeMs, alarmBlocking, alarms, activeBlockingAlarms).",
                             )
                             .put("mimeType", "application/json"),
                     )

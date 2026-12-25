@@ -58,6 +58,7 @@ internal class LocalAiReadOnlyData(
     context: Context,
     private val selectedHistoryId: String? = null,
     private val authorizedShotId: String? = null,
+    private val normalizedViewProvider: ((MobileSnapshot, Long, Long) -> OpenMcpDeviceStateNormalizer.NormalizedView)? = null,
     private val snapshot: () -> MobileSnapshot?,
 ) : AiReadOnlyData {
     private val context = context.applicationContext
@@ -65,7 +66,9 @@ internal class LocalAiReadOnlyData(
     override fun currentStatus(): String = safe {
         val state = snapshot() ?: return@safe unavailable()
         val now = MobileMonotonicClock.elapsedRealtime()
-        AiReadOnlyQuery.currentStatus(state, now, System.currentTimeMillis())
+        val epoch = System.currentTimeMillis()
+        val normalized = normalizedViewProvider?.invoke(state, now, epoch)
+        AiReadOnlyQuery.currentStatus(state, now, epoch, normalized)
     }
 
     override fun curves(query: String, offset: Int, limit: Int): String {
@@ -246,6 +249,11 @@ internal class LocalAiReadOnlyData(
 
     private fun buildMachineContext(state: MobileSnapshot?): String = safe {
         val now = MobileMonotonicClock.elapsedRealtime()
+        val epoch = System.currentTimeMillis()
+        val normalized = state?.let {
+            normalizedViewProvider?.invoke(it, now, epoch)
+                ?: OpenMcpDeviceStateNormalizer.normalizeStateless(it, now)
+        }
         val connected = state != null && state.coffeeState == DeviceState.READY
         val settings = state?.settings?.takeIf { connected && SettingsFreshness.isFresh(state.settingsAt, now) }
         val sleepFresh = connected && state != null &&
@@ -259,7 +267,7 @@ internal class LocalAiReadOnlyData(
         val alarmBits = state?.let { LiveTelemetry.alarmBits(it.alarmBits, it.coffeeState, it.alarmAt, now) }
         val presetSlots = readOnlyPresetSlots()
         AiReadOnlyQuery.machineContext(
-            connectionState = state?.coffeeState?.name ?: "UNKNOWN",
+            connectionState = normalized?.coffee?.connectionState ?: "UNKNOWN",
             settings = settings,
             settingsAgeMs = state?.settingsAt?.let { if (it >= 0 && now >= it) now - it else null },
             weeklySleep = weeklySleep,
@@ -267,6 +275,8 @@ internal class LocalAiReadOnlyData(
             alarmBits = alarmBits,
             presetSlots = presetSlots,
             serviceBound = state != null,
+            connectionStatus = normalized?.coffee?.status?.wire ?: "unknown",
+            alarmSnapshot = normalized?.coffee?.alarms,
         )
     }
 
@@ -918,8 +928,9 @@ internal object AiReadOnlyQuery {
         state: MobileSnapshot,
         now: Long,
         capturedAtEpochMs: Long,
+        normalizedView: OpenMcpDeviceStateNormalizer.NormalizedView? = null,
     ): JSONObject {
-        fun age(at: Long?): Any = if (at != null && at >= 0 && now >= at) now - at else JSONObject.NULL
+        val view = normalizedView ?: OpenMcpDeviceStateNormalizer.normalizeStateless(state, now)
         val machine = LiveTelemetry.machine(state.coffee, state.coffeeState, state.coffeeAt, now)
         val scale = LiveTelemetry.scale(state.scaleObservation, state.scaleState, now)
         val settingsAvailable = BrewSettingsEvidence.isAvailable(
@@ -930,44 +941,52 @@ internal object AiReadOnlyQuery {
         )
         val compensationTenthsC = state.settings?.takeIf { settingsAvailable }?.brewCompensationTenthsC
         val correctedBrewC = BrewTemperatureDisplay.correctedOrNull(machine, compensationTenthsC)?.div(100.0)
-        val machineJson = JSONObject().put("connectionState", state.coffeeState.name)
-            .put("ageMs", age(state.coffeeAt)).put("fresh", machine != null)
+        val coffeeNorm = view.coffee
+        val scaleNorm = view.scale
+        val machineJson = JSONObject()
+            .put("connectionStatus", coffeeNorm.status.wire)
+            .put("connectionState", coffeeNorm.connectionState)
+            .put("ageMs", coffeeNorm.telemetryAgeMs ?: JSONObject.NULL)
+            .put("telemetryAgeMs", coffeeNorm.telemetryAgeMs ?: JSONObject.NULL)
+            .put("fresh", coffeeNorm.telemetryFresh)
+            .put("telemetryFresh", coffeeNorm.telemetryFresh)
             .put("observedMode", when (machine) {
                 is IdleTelemetry -> "idle"
                 is ExtractionTelemetry -> "extraction"
                 else -> "unknown"
             })
+            .put("brewing", machine is ExtractionTelemetry)
+            .put("sleepState", coffeeNorm.sleepState)
+            .put("asleep", coffeeNorm.asleep ?: JSONObject.NULL)
         when (machine) {
             is IdleTelemetry -> machineJson
                 .put("brewTemperatureC", correctedBrewC ?: JSONObject.NULL)
                 .put("brewPressureBar", machine.brewPressureTenthsBar / 10.0)
                 .put("steamTemperatureC", machine.steamTemperatureHundredthsC / 100.0)
                 .put("steamPressureBar", machine.steamPressureTenthsBar / 10.0)
-                .put("sleepState", when (machine.sleepStateRaw) {
-                    0 -> "awake"
-                    1 -> "asleep"
-                    else -> "unknown"
-                })
-                .put("asleep", when (machine.sleepStateRaw) {
-                    0 -> false
-                    1 -> true
-                    else -> JSONObject.NULL
-                })
             is ExtractionTelemetry -> machineJson
                 .put("brewTemperatureC", correctedBrewC ?: JSONObject.NULL)
                 .put("brewPressureBar", machine.pressureTenthsBar / 10.0)
-                .put("sleepState", "awake")
-                .put("asleep", false)
-            else -> machineJson
-                .put("sleepState", "unknown")
-                .put("asleep", JSONObject.NULL)
+                .put("machineFlowMlPerSecond", machine.flowTenthsMlPerSecond / 10.0)
+                .put("waterMl", machine.totalWaterTenthsMl / 10.0)
+                .put("machineElapsedSeconds", machine.elapsedSeconds)
+            else -> Unit
         }
+        OpenMcpDeviceStateNormalizer.writeAlarmFields(machineJson, coffeeNorm.alarms)
+        val scaleBattery = scale?.takeIf { it.capabilities.battery }?.batteryPercent?.takeIf { it in 0..100 }
+        val scaleJson = JSONObject()
+            .put("connectionStatus", scaleNorm.status.wire)
+            .put("connectionState", scaleNorm.connectionState)
+            .put("ageMs", scaleNorm.telemetryAgeMs ?: JSONObject.NULL)
+            .put("telemetryAgeMs", scaleNorm.telemetryAgeMs ?: JSONObject.NULL)
+            .put("fresh", scaleNorm.telemetryFresh)
+            .put("telemetryFresh", scaleNorm.telemetryFresh)
+            .put("weightGrams", scale?.hundredthsGram?.div(100.0) ?: JSONObject.NULL)
+            .put("flowGramsPerSecond", scale?.deviceFlowHundredths?.div(100.0) ?: JSONObject.NULL)
+            .put("batteryPercent", scaleBattery ?: JSONObject.NULL)
         return JSONObject().put("status", "available").put("capturedAtEpochMs", capturedAtEpochMs)
             .put("machine", machineJson)
-            .put("scale", JSONObject().put("connectionState", state.scaleState.name)
-                .put("ageMs", age(state.scaleObservation?.receivedAtMs))
-                .put("fresh", scale != null)
-                .put("weightGrams", scale?.hundredthsGram?.div(100.0) ?: JSONObject.NULL))
+            .put("scale", scaleJson)
     }
 
     fun machineContext(
@@ -979,6 +998,8 @@ internal object AiReadOnlyQuery {
         alarmBits: Int?,
         presetSlots: List<PresetSlotSummary>,
         serviceBound: Boolean = true,
+        connectionStatus: String? = null,
+        alarmSnapshot: OpenMcpDeviceStateNormalizer.AlarmSnapshot? = null,
     ): JSONObject {
         val settingsJson = if (settings == null) {
             JSONObject().put("fresh", false).put("ageMs", settingsAgeMs ?: JSONObject.NULL)
@@ -1034,15 +1055,23 @@ internal object AiReadOnlyQuery {
                 .put("curveId", slot.curveId?.take(80) ?: JSONObject.NULL)
                 .put("name", slot.name?.take(100) ?: JSONObject.NULL)
         })
-        return JSONObject()
+        val effectiveAlarmSnapshot = alarmSnapshot ?: OpenMcpDeviceStateNormalizer.buildAlarmSnapshot(
+            coffeeState = if (alarmBits != null) DeviceState.READY else DeviceState.DISCONNECTED,
+            rawAlarmBits = alarmBits,
+            alarmAtMs = if (alarmBits != null) 0L else null,
+            nowMono = 0L,
+        )
+        val out = JSONObject()
             .put("status", "available")
             .put("capturedAtEpochMs", System.currentTimeMillis())
             .put("serviceBound", serviceBound)
+            .put("connectionStatus", connectionStatus ?: connectionState.lowercase(Locale.ROOT))
             .put("connectionState", connectionState)
             .put("settings", settingsJson)
             .put("weeklySleepSchedule", sleepJson)
             .put("presetSlots", slotsJson)
             .put("dataOnly", true)
+        return OpenMcpDeviceStateNormalizer.writeAlarmFields(out, effectiveAlarmSnapshot)
     }
 
     private fun <T> page(

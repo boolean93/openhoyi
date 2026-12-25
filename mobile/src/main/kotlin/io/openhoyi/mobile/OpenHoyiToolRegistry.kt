@@ -94,7 +94,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolCurrentStatus() = McpToolDefinition(
         name = "get_current_status",
         title = "Get Current Machine & Scale Status",
-        description = "Read live connection status, sleepState ('awake'/'asleep'/'unknown') and asleep (true/false/null), current pressure (bar), compensated brew temperature (°C), machine flow (mL/s), water (mL), Bluetooth scale weight (g), flow (g/s), battery, active extraction state, and machine alarms. Returns unavailable if the mobile service snapshot is not active.",
+        description = "Read denoised connection status (connectionStatus: 'ready'/'asleep'/'offline'/'disconnected'/'unsupported'; connectionState: 'READY'/'ASLEEP'/'OFFLINE'/'DISCONNECTED'/'UNSUPPORTED'), sleepState ('awake'/'asleep'/'unknown') and asleep (true/false/null), telemetryFresh and telemetryAgeMs, observedMode ('idle'/'extraction'/'unknown'), brewing flag, brew/steam pressure (bar) and compensated temperature (°C), extraction flow (mL/s), water (mL), machineElapsedSeconds, structured machine alarms (alarmBits, alarmHex, alarmFresh, alarmAgeMs, alarmBlocking, alarms with English/Chinese messages, activeBlockingAlarms), and Bluetooth scale status, weight (g), flow (g/s), and batteryPercent. Returns unavailable if the mobile service snapshot is not active.",
         requiredScope = OpenMcpScope.READ,
         inputSchema = McpSchemaBuilder.obj(),
         annotations = readAnnotations,
@@ -105,7 +105,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolMachineContext() = McpToolDefinition(
         name = "get_machine_context",
         title = "Get Machine Target Settings & Preset Slots",
-        description = "Read machine target settings (brew/steam temperatures, heating, run/lever/water mode, standby, weekly sleep schedule, cup count) and Home preset slots A-D. Check fresh=true before assuming settings reflect latest machine state.",
+        description = "Read denoised machine connection status, target settings (brew/steam temperatures, heating, run/lever/water mode, standby, weekly sleep schedule, cup count), structured machine alarms (alarmBits, alarmHex, alarmFresh, alarmAgeMs, alarmBlocking, alarms, activeBlockingAlarms), and Home preset slots A-D. Check fresh=true before assuming settings reflect latest machine state.",
         requiredScope = OpenMcpScope.READ,
         inputSchema = McpSchemaBuilder.obj(),
         annotations = readAnnotations,
@@ -249,7 +249,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolListRecentEvents() = McpToolDefinition(
         name = "list_recent_events",
         title = "List Recent OpenHOYI Events",
-        description = "Read sequenced business events (shot.completed, shot.updated, shot.reverted, proposal.resolved) after an optional sequence cursor sinceSeq. Useful alongside or as fallback to SSE openhoyi://events.",
+        description = "Read sequenced business events (shot.completed, shot.updated, shot.reverted, proposal.resolved, device.online, device.offline, alarm.raised, alarm.cleared) after an optional sequence cursor sinceSeq. Useful alongside or as fallback to SSE openhoyi://events.",
         requiredScope = OpenMcpScope.READ,
         inputSchema = McpSchemaBuilder.obj {
             put("sinceSeq", McpSchemaBuilder.integer("Return events with seq > sinceSeq (default 0)", minimum = 0))
@@ -1405,12 +1405,18 @@ internal class OpenHoyiToolRegistry(
          * Builds the live telemetry payload pushed over SSE `openhoyi://telemetry/live` (~1Hz)
          * and returned by `resources/read` on `openhoyi://telemetry/live`.
          */
-        fun buildLiveTelemetryJson(state: MobileSnapshot?, nowMonotonicMs: Long, nowEpochMs: Long): JSONObject {
+        fun buildLiveTelemetryJson(
+            state: MobileSnapshot?,
+            nowMonotonicMs: Long,
+            nowEpochMs: Long,
+            normalizedView: OpenMcpDeviceStateNormalizer.NormalizedView? = null,
+        ): JSONObject {
             if (state == null) {
                 return JSONObject()
                     .put("status", "unavailable")
                     .put("timestampMs", nowEpochMs)
             }
+            val view = normalizedView ?: OpenMcpDeviceStateNormalizer.normalizeStateless(state, nowMonotonicMs)
             val machine = LiveTelemetry.machine(state.coffee, state.coffeeState, state.coffeeAt, nowMonotonicMs)
             val scale = LiveTelemetry.scale(state.scaleObservation, state.scaleState, nowMonotonicMs)
             val settingsAvailable = io.openhoyi.session.BrewSettingsEvidence.isAvailable(
@@ -1424,16 +1430,26 @@ internal class OpenHoyiToolRegistry(
             val extraction = machine as? io.openhoyi.protocol.ExtractionTelemetry
             val idle = machine as? io.openhoyi.protocol.IdleTelemetry
             val brewing = extraction != null
-            return JSONObject()
+            val coffeeNorm = view.coffee
+            val scaleNorm = view.scale
+            val json = JSONObject()
                 .put("status", "available")
                 .put("timestampMs", nowEpochMs)
-                .put("coffeeState", state.coffeeState.name)
-                .put("scaleState", state.scaleState.name)
+                .put("coffeeStatus", coffeeNorm.status.wire)
+                .put("coffeeState", coffeeNorm.connectionState)
+                .put("scaleStatus", scaleNorm.status.wire)
+                .put("scaleState", scaleNorm.connectionState)
+                .put("telemetryFresh", coffeeNorm.telemetryFresh)
+                .put("telemetryAgeMs", coffeeNorm.telemetryAgeMs ?: JSONObject.NULL)
+                .put("scaleFresh", scaleNorm.telemetryFresh)
+                .put("scaleAgeMs", scaleNorm.telemetryAgeMs ?: JSONObject.NULL)
                 .put("observedMode", when {
                     extraction != null -> "extraction"
                     idle != null -> "idle"
                     else -> "unknown"
                 })
+                .put("sleepState", coffeeNorm.sleepState)
+                .put("asleep", coffeeNorm.asleep ?: JSONObject.NULL)
                 .put("brewing", brewing)
                 .put(
                     "pressureBar",
@@ -1449,7 +1465,7 @@ internal class OpenHoyiToolRegistry(
                 .put("machineElapsedSeconds", extraction?.elapsedSeconds ?: JSONObject.NULL)
                 .put("scaleWeightGrams", scale?.hundredthsGram?.div(100.0) ?: JSONObject.NULL)
                 .put("scaleFlowGramsPerSecond", scale?.deviceFlowHundredths?.div(100.0) ?: JSONObject.NULL)
-                .put("alarmBits", state.alarmBits ?: JSONObject.NULL)
+            return OpenMcpDeviceStateNormalizer.writeAlarmFields(json, coffeeNorm.alarms)
         }
     }
 }

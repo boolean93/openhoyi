@@ -210,6 +210,11 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
         })
     }
 
+    internal val stateNormalizer: OpenMcpDeviceStateNormalizer = OpenMcpDeviceStateNormalizer()
+    private val deadlineLock = Any()
+    private var pendingDeadlineRunnable: Runnable? = null
+    private var pendingDeadlineAtMonoMs: Long = Long.MAX_VALUE
+
     private val deviceController: OpenMcpDeviceController by lazy {
         GatedOpenMcpDeviceController(
             snapshotProvider = {
@@ -242,7 +247,14 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
     private val toolRegistry by lazy {
         OpenHoyiToolRegistry(
             readOnlyDataProvider = {
-                LocalAiReadOnlyData(app, selectedHistoryId = null, authorizedShotId = null) {
+                LocalAiReadOnlyData(
+                    context = app,
+                    selectedHistoryId = null,
+                    authorizedShotId = null,
+                    normalizedViewProvider = { snap, nowMono, nowEpoch ->
+                        observeSnapshotForMcp(snap, nowMono, nowEpoch).view
+                    },
+                ) {
                     app.latestSnapshotProvider()
                 }
             },
@@ -316,11 +328,18 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
 
                 override fun listAllTools(): List<McpToolDefinition> = toolRegistry.allTools()
 
-                override fun readLiveTelemetryJson(): JSONObject = OpenHoyiToolRegistry.buildLiveTelemetryJson(
-                    state = app.latestSnapshotProvider(),
-                    nowMonotonicMs = MobileMonotonicClock.elapsedRealtime(),
-                    nowEpochMs = System.currentTimeMillis(),
-                )
+                override fun readLiveTelemetryJson(): JSONObject {
+                    val snap = app.latestSnapshotProvider()
+                    val nowMono = MobileMonotonicClock.elapsedRealtime()
+                    val nowEpoch = System.currentTimeMillis()
+                    val obs = snap?.let { observeSnapshotForMcp(it, nowMono, nowEpoch) }
+                    return OpenHoyiToolRegistry.buildLiveTelemetryJson(
+                        state = snap,
+                        nowMonotonicMs = nowMono,
+                        nowEpochMs = nowEpoch,
+                        normalizedView = obs?.view,
+                    )
+                }
             },
             eventLog = eventLog,
         )
@@ -662,12 +681,85 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
     }
 
     fun onLiveSnapshotUpdated(snapshot: MobileSnapshot) {
-        if (!serverHost.isRunning() || !serverHost.hasTelemetrySubscribers()) return
+        if (!prefs.enabled && !serverHost.isRunning()) return
         val nowMono = MobileMonotonicClock.elapsedRealtime()
-        if (nowMono - lastTelemetrySentAtMs < 1_000L) return
+        val nowEpoch = System.currentTimeMillis()
+        val obs = observeSnapshotForMcp(snapshot, nowMono, nowEpoch)
+        if (!serverHost.isRunning() || !serverHost.hasTelemetrySubscribers()) return
+        if (!obs.semanticChanged && nowMono - lastTelemetrySentAtMs < 1_000L) return
         lastTelemetrySentAtMs = nowMono
-        val payload = OpenHoyiToolRegistry.buildLiveTelemetryJson(snapshot, nowMono, System.currentTimeMillis())
+        val payload = OpenHoyiToolRegistry.buildLiveTelemetryJson(snapshot, nowMono, nowEpoch, obs.view)
         serverHost.broadcastLiveTelemetry(payload)
+    }
+
+    private fun observeSnapshotForMcp(
+        snapshot: MobileSnapshot,
+        nowMono: Long,
+        nowEpoch: Long,
+    ): OpenMcpDeviceStateNormalizer.ObservationResult {
+        val coffeeManualPaused = app.autoConnectOrNull?.paused(DeviceRole.COFFEE) == true
+        val scaleManualPaused = app.autoConnectOrNull?.paused(DeviceRole.BOOKOO) == true
+        val obs = stateNormalizer.observe(
+            snapshot = snapshot,
+            coffeeManualDisconnect = coffeeManualPaused,
+            scaleManualDisconnect = scaleManualPaused,
+            nowMonotonicMs = nowMono,
+            nowEpochMs = nowEpoch,
+        )
+        if (prefs.enabled || serverHost.isRunning()) {
+            for (ev in obs.events) {
+                serverHost.emitBusinessEvent(
+                    type = ev.type,
+                    summary = ev.summary,
+                    occurredAtMs = ev.occurredAtMs,
+                )
+            }
+            scheduleStateDeadline(obs.nextDeadlineMonotonicMs, nowMono)
+        }
+        return obs
+    }
+
+    private fun scheduleStateDeadline(deadlineMonoMs: Long?, nowMono: Long) {
+        synchronized(deadlineLock) {
+            if (deadlineMonoMs == null) {
+                pendingDeadlineRunnable?.let(mainHandler::removeCallbacks)
+                pendingDeadlineRunnable = null
+                pendingDeadlineAtMonoMs = Long.MAX_VALUE
+                return
+            }
+            if (pendingDeadlineRunnable != null && deadlineMonoMs >= pendingDeadlineAtMonoMs) {
+                return
+            }
+            pendingDeadlineRunnable?.let(mainHandler::removeCallbacks)
+            val delayMs = (deadlineMonoMs - nowMono).coerceAtLeast(1L)
+            val runnable = Runnable {
+                synchronized(deadlineLock) {
+                    pendingDeadlineRunnable = null
+                    pendingDeadlineAtMonoMs = Long.MAX_VALUE
+                }
+                if (!prefs.enabled && !serverHost.isRunning()) return@Runnable
+                val snap = app.latestSnapshotProvider() ?: return@Runnable
+                val tickMono = MobileMonotonicClock.elapsedRealtime()
+                val tickEpoch = System.currentTimeMillis()
+                val obs = observeSnapshotForMcp(snap, tickMono, tickEpoch)
+                if (obs.semanticChanged && serverHost.isRunning() && serverHost.hasTelemetrySubscribers()) {
+                    lastTelemetrySentAtMs = tickMono
+                    val payload = OpenHoyiToolRegistry.buildLiveTelemetryJson(snap, tickMono, tickEpoch, obs.view)
+                    serverHost.broadcastLiveTelemetry(payload)
+                }
+            }
+            pendingDeadlineRunnable = runnable
+            pendingDeadlineAtMonoMs = deadlineMonoMs
+            mainHandler.postDelayed(runnable, delayMs)
+        }
+    }
+
+    private fun cancelStateDeadline() {
+        synchronized(deadlineLock) {
+            pendingDeadlineRunnable?.let(mainHandler::removeCallbacks)
+            pendingDeadlineRunnable = null
+            pendingDeadlineAtMonoMs = Long.MAX_VALUE
+        }
     }
 
     // ---- Internal lifecycle ----
@@ -695,11 +787,15 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
             publishStateLocked()
         }
         if (prefs.enabled && serverHost.isRunning()) {
+            app.latestSnapshotProvider()?.let { snap ->
+                observeSnapshotForMcp(snap, MobileMonotonicClock.elapsedRealtime(), System.currentTimeMillis())
+            }
             requestKeepaliveService()
         }
     }
 
     private fun stopServerInternal() {
+        cancelStateDeadline()
         synchronized(lock) {
             nsdAdvertiser.stop()
             nsdRegistered = false

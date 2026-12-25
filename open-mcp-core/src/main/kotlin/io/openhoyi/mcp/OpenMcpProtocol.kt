@@ -57,6 +57,10 @@ object OpenMcpProtocol {
     const val EVENT_SHOT_UPDATED = "shot.updated"
     const val EVENT_SHOT_REVERTED = "shot.reverted"
     const val EVENT_PROPOSAL_RESOLVED = "proposal.resolved"
+    const val EVENT_DEVICE_ONLINE = "device.online"
+    const val EVENT_DEVICE_OFFLINE = "device.offline"
+    const val EVENT_ALARM_RAISED = "alarm.raised"
+    const val EVENT_ALARM_CLEARED = "alarm.cleared"
 
     const val SERVER_INSTRUCTIONS =
         "OpenHOYI is an Android espresso & pour-over companion app for HOYI coffee machines, Bluetooth scales, " +
