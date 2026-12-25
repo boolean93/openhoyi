@@ -6,7 +6,7 @@ package io.openhoyi.session
  */
 object CoffeeAlarmPolicy {
     fun firstBlockingBit(bits: Int): Int? {
-        val blocking = bits and 0xBFFF
+        val blocking = bits and CoffeeAlarmCatalog.BLOCKING_MASK
         return if (blocking == 0) null else blocking.countTrailingZeroBits()
     }
 

@@ -414,6 +414,63 @@ class OpenMcpServerLoopbackTest {
         }
     }
 
+    @Test
+    fun resourcesAdvertiseAndDeliverDeviceConnectivityAndAlarmBusinessEvents() {
+        val delegate = FakeDelegate()
+        delegate.addClient("c-read", "Reader", "tok_read_ev", setOf(OpenMcpScope.READ))
+        val host = OpenMcpServerHost(delegate, OpenEventLog())
+        val port = host.start(InetAddress.getByName("127.0.0.1"), 0)
+        try {
+            val resList = JSONObject(
+                httpPost(
+                    "http://127.0.0.1:$port${OpenMcpProtocol.PATH_MCP}",
+                    """{"jsonrpc":"2.0","id":20,"method":"resources/list"}""",
+                    headers = mapOf("Authorization" to "Bearer tok_read_ev"),
+                ).second,
+            ).getJSONObject("result").getJSONArray("resources")
+            val byUri = (0 until resList.length())
+                .map { resList.getJSONObject(it) }
+                .associateBy { it.getString("uri") }
+            val eventsDesc = byUri.getValue(OpenMcpProtocol.RESOURCE_EVENTS).getString("description")
+            assertTrue(eventsDesc.contains(OpenMcpProtocol.EVENT_DEVICE_ONLINE))
+            assertTrue(eventsDesc.contains(OpenMcpProtocol.EVENT_DEVICE_OFFLINE))
+            assertTrue(eventsDesc.contains(OpenMcpProtocol.EVENT_ALARM_RAISED))
+            assertTrue(eventsDesc.contains(OpenMcpProtocol.EVENT_ALARM_CLEARED))
+
+            val telDesc = byUri.getValue(OpenMcpProtocol.RESOURCE_TELEMETRY_LIVE).getString("description")
+            assertTrue(telDesc.contains("alarmFresh"))
+            assertTrue(telDesc.contains("activeBlockingAlarms"))
+
+            host.emitBusinessEvent(
+                type = OpenMcpProtocol.EVENT_DEVICE_ONLINE,
+                summary = JSONObject().put("device", "coffee").put("status", "ready"),
+                occurredAtMs = 1_700_000_001_000L,
+            )
+            host.emitBusinessEvent(
+                type = OpenMcpProtocol.EVENT_ALARM_RAISED,
+                summary = JSONObject().put("device", "coffee").put("code", "C11").put("blocking", true),
+                occurredAtMs = 1_700_000_002_000L,
+            )
+
+            val readEvents = JSONObject(
+                httpPost(
+                    "http://127.0.0.1:$port${OpenMcpProtocol.PATH_MCP}",
+                    """{"jsonrpc":"2.0","id":21,"method":"resources/read","params":{"uri":"${OpenMcpProtocol.RESOURCE_EVENTS}"}}""",
+                    headers = mapOf("Authorization" to "Bearer tok_read_ev"),
+                ).second,
+            ).getJSONObject("result").getJSONArray("contents").getJSONObject(0).getString("text")
+            val parsed = JSONObject(readEvents)
+            val events = parsed.getJSONArray("events")
+            assertEquals(2, events.length())
+            assertEquals(OpenMcpProtocol.EVENT_DEVICE_ONLINE, events.getJSONObject(0).getString("type"))
+            assertEquals(1_700_000_001_000L, events.getJSONObject(0).getLong("occurredAtMs"))
+            assertEquals(OpenMcpProtocol.EVENT_ALARM_RAISED, events.getJSONObject(1).getString("type"))
+            assertEquals("C11", events.getJSONObject(1).getJSONObject("summary").getString("code"))
+        } finally {
+            host.stop()
+        }
+    }
+
     private fun httpGet(url: String, headers: Map<String, String> = emptyMap()): Pair<Int, String> {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "GET"

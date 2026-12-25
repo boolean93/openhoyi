@@ -46,8 +46,8 @@
 
 - `POST /v1/mcp`：JSON-RPC 2.0（`initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/read`、`resources/subscribe`、`resources/unsubscribe`）。`tools/list` 按当前 Token 的已授 Scope 动态裁剪，且每个工具带 `inputSchema` 与 `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint` 等）。调用未授权 Scope 的工具返回 JSON-RPC 错误码 `-32003`（`Forbidden`）。
 - `GET /v1/mcp`（`Accept: text/event-stream`）：SSE 长连接流（独立连接池，不占用短请求线程池，每 25s 心跳）：
-  - `openhoyi://events`：持久化业务事件流（`shot.completed`、`shot.updated`、`shot.reverted`、`proposal.resolved`），带单调序号 `id: <seq>`，重连带 `Last-Event-ID` 自动补推断线漏掉的事件。
-  - `openhoyi://telemetry/live`：萃取中 ~1 Hz 节流实时遥测流（需通过 `resources/subscribe` 或查询参数 `?telemetry=1` 订阅；慢客户端自动丢弃旧帧保最新帧）。
+  - `openhoyi://events`：持久化业务事件流（`shot.completed`、`shot.updated`、`shot.reverted`、`proposal.resolved`、`device.online`、`device.offline`、`alarm.raised`、`alarm.cleared`），带单调序号 `id: <seq>`，重连带 `Last-Event-ID` 自动补推断线漏掉的事件。
+  - `openhoyi://telemetry/live`：~1 Hz 节流实时遥测流（需通过 `resources/subscribe` 或查询参数 `?telemetry=1` 订阅；慢客户端自动丢弃旧帧保最新帧），包含去噪连接/休眠语义与结构化机器告警。
 - `DELETE /v1/mcp`：主动销毁 `Mcp-Session-Id` 会话与关联 SSE 连接。
 
 ## 4. Scope 与全量工具
@@ -95,7 +95,7 @@
   - 成功发送休眠：`status="sleep_requested"`, `sleepSent=true`, `alreadyAsleep=false`, `coffeeState="READY"`, `sleepNowState`, `bleRemainsConnected=true`, `message`（明确提示：**仅发送休眠指令，不等同于断开 BLE 连接；如需彻底断连请另调 `disconnect_device(device="coffee")`**）
   - 已处于休眠态（幂等）：`status="already_asleep"`, `sleepSent=false`, `alreadyAsleep=true`, `bleRemainsConnected=true`
 - **状态可观测性（`get_current_status`）**：
-  - `machine` 对象向后兼容地提供 `sleepState`（`"awake"` / `"asleep"` / `"unknown"`）与 `asleep`（`false` / `true` / `null`），调用方可在休眠前后直接区分空闲清醒与空闲休眠，同时不改变既有 `connectionState` 与 `observedMode`（`"idle"` / `"extraction"` / `"unknown"`）语义。
+  - `machine` 对象向后兼容地提供 `sleepState`（`"awake"` / `"asleep"` / `"unknown"`）与 `asleep`（`false` / `true` / `null`），以及去噪连接状态 `connectionStatus` / `connectionState` 与结构化告警字段；调用方可在休眠前后直接区分空闲清醒、空闲休眠（新鲜或静默）与离线失联，详见第 6 节。
 
 ### 5.4 活跃态拦截与错误码矩阵
 
@@ -115,3 +115,84 @@
 | 已断开 / 已休眠 | 幂等：`already_disconnected` (`isError=false`) | 幂等：`already_disconnected` (`isError=false`) | 幂等：`already_disconnected` (`isError=false`) | 幂等：`already_asleep` (`isError=false`) |
 | 标签机正在打印 / 正在连接握手 | 不涉及 | 不涉及 | 拒绝：`print_in_progress` / `connecting_in_progress` | 不涉及 |
 | 服务未启动 | 幂等：`already_disconnected` | 幂等：`already_disconnected` | 幂等：`already_disconnected` | 拒绝：`service_unavailable` |
+
+## 6. 连接状态去噪、结构化告警与设备业务事件规范
+
+为消除底层 BLE 重连抖动与原始位图带来的外部 Agent 误判，MCP 输出侧通过纯 Kotlin 状态归一化器（`OpenMcpDeviceStateNormalizer`）统一处理 `get_current_status`、`get_machine_context`、`openhoyi://telemetry/live` 与 `openhoyi://events` / `list_recent_events`，**不修改底层 BLE / `DeviceSession` 状态机**。
+
+### 6.1 连接状态去噪与归一化（咖啡机与电子秤）
+
+- **过渡态彻底过滤**：底层 BLE 握手与重连过程态（`CONNECTING`、`DISCOVERING`、`SUBSCRIBING`、`INITIALIZING`、`SYNCHRONIZING`）及瞬态 `FAILED` **永不外泄**到 MCP 输出字段或事件流。
+- **离线防抖与手动断连**：
+  - **防抖窗口（10s，`DEFAULT_OFFLINE_DEBOUNCE_MS = 10_000`）**：设备曾在线时，意外断连/重连抖动在 10s 内恢复则保持原在线态（`telemetryFresh=false`，不伪造读数）且不产生上下线事件；超过 10s 未恢复则一次收敛为 `offline` / `OFFLINE` 并发出单条 `device.offline`，后续 `DISCONNECTED` ↔ `FAILED` ↔ `SYNCHRONIZING` 重试循环不再抖动、不重复发事件。
+  - **显式手动断连**：通过 `disconnect_device` 或 App 手动断连（`autoReconnectPaused=true` 且底层 `DISCONNECTED`）立即收敛为 `disconnected` / `DISCONNECTED`，不等待 10s 防抖。
+- **遥测新鲜度与陈旧 `READY` 修正（15s，`DEFAULT_STALE_TELEMETRY_MS = 15_000`）**：
+  - 实时读数新鲜度仍严格沿用 **1.5s**（`fresh` / `telemetryFresh`）；1.5s~15s 宽限覆盖正常 `0x01` 设置回读约 3s 间隙。
+  - 超过 **15s** 无新遥测帧时，严格区分三种真实场景，**不再将长时间无帧误报为正常活跃在线 `READY`**：
+
+| 真实场景 | `connectionStatus` / `coffeeStatus` | `connectionState` / `coffeeState` | `sleepState` / `asleep` | `telemetryFresh` (`fresh`) | 说明 |
+|---|---|---|---|---|---|
+| 正常在线且遥测新鲜（≤ 1.5s） | `"ready"` | `"READY"` | `"awake"`/`false`（或未知 raw 时 `"unknown"`/`null`） | `true` | 活跃待机或萃取中 |
+| 正常在线短暂回读间隙（1.5s–15s） | `"ready"` | `"READY"` | `"unknown"` / `null` | `false` | 实时读数置 `null`，不误报离线 |
+| 物理休眠且持续发 `0x40(sleep=1)`（≤ 15s） | `"asleep"` | `"READY"` *(兼容 PR #348)* | `"asleep"` / `true` | ≤ 1.5s 为 `true` | BLE 在线且机器休眠 |
+| **物理静默休眠（`sleep=1` 后 > 15s 无新帧，如 33 分钟）** | **`"asleep"`** | **`"ASLEEP"`** | **`"asleep"` / `true`** | **`false`** | 明确表达休眠+遥测过期，不再误报 `READY`，不误发 `device.offline` |
+| **非休眠长时间无新遥测帧（> 15s）** | **`"offline"`** | **`"OFFLINE"`** | `"unknown"` / `null` | **`false`** | 归一化为离线并附 `telemetryAgeMs`，触发 `device.offline(reason="telemetry_stale")` |
+| 意外断连/重试超时（≥ 10s） | `"offline"` | `"OFFLINE"` | `"unknown"` / `null` | `false` | 离线重试抖动全部折叠为稳定 `offline` |
+| 未连接 / 手动断连 | `"disconnected"` | `"DISCONNECTED"` | `"unknown"` / `null` | `false` | 稳定已断开状态 |
+| 协议/固件不支持 | `"unsupported"` | `"UNSUPPORTED"` | `"unknown"` / `null` | `false` | 不可控状态 |
+
+蓝牙电子秤（`scale`）采用同等过渡态过滤、10s 防抖、15s 陈旧判定与手动断连语义（状态域为 `ready` / `offline` / `disconnected` / `unsupported`），零破坏既有 `weightGrams` / `flowGramsPerSecond` / `batteryPercent` 读数。
+
+### 6.2 结构化告警与时效语义（单一事实源 `CoffeeAlarmCatalog`）
+
+App（`MachineAlarms`）与 MCP 共享 `:device-session` 中的纯 Kotlin 位表 `CoffeeAlarmCatalog` 及 `CoffeeAlarmPolicy.BLOCKING_MASK`（`0xBFFF`）：
+- **阻断告警（`blocking=true`, `severity="blocking"`）**：bits 0–13（`C1`–`C14`）及未知高位 `bit15`（`0x8000` / `32768`）。
+- **非阻断预警（`blocking=false`, `severity="warning"`）**：仅 bit 14（`0x4000` / `16384` / `C16` 水箱液位尾水预警，跳过 `C15` 沿用历史编号）。
+
+`get_current_status`（`machine` 对象内）、`openhoyi://telemetry/live` 与 `get_machine_context` 统一输出以下字段（以 `9216 = 0x2400 = C11 | C14` 为例）：
+
+```json
+{
+  "alarmBits": 9216,
+  "alarmHex": "0x2400",
+  "alarmFresh": true,
+  "alarmAgeMs": 320,
+  "alarmBlocking": true,
+  "activeBlockingAlarms": ["C11", "C14"],
+  "alarms": [
+    {
+      "bit": 10,
+      "mask": 1024,
+      "code": "C11",
+      "key": "water_tank_empty",
+      "blocking": true,
+      "severity": "blocking",
+      "message": "Water tank empty",
+      "localizedMessage": "水箱缺水"
+    },
+    {
+      "bit": 13,
+      "mask": 8192,
+      "code": "C14",
+      "key": "steam_hot_water_lever_triggered",
+      "blocking": true,
+      "severity": "blocking",
+      "message": "Steam/hot water lever accidentally triggered; return to OFF",
+      "localizedMessage": "蒸汽/热水拨杆误触发；推回 OFF 档"
+    }
+  ]
+}
+```
+
+- **时效与阻断区分（重点：萃取中 `0x80` 帧不含告警位）**：
+  - `alarmBits` 仅来自 `0x40` 待机帧，萃取期间仅收到 `0x80` 帧时 `alarmBits` 保留萃取前最后一次 `0x40` 观测值，同时 `alarmAgeMs` 基于最近 `0x40` 时间戳持续增长，超过 1500ms 后 `alarmFresh` 变为 `false`。
+  - **`alarmBlocking` 与 `activeBlockingAlarms` 仅在 `alarmFresh=true` 且存在阻断位时反映当前有效阻断**；当 `alarmFresh=false`（陈旧历史位）或仅置位 `C16`（`16384`）时，`alarmBlocking=false` 且 `activeBlockingAlarms=[]`，而 `alarms` 仍保留最近观测位的解码语义以便排查，客户端应以 `alarmFresh` 与 `activeBlockingAlarms` 区分实时阻断与历史旧位。
+
+### 6.3 去噪设备与告警业务事件（`openhoyi://events` / `list_recent_events`）
+
+| 事件类型 | 触发条件 | 关键 `summary` 字段 | 防抖 / 防误报保证 |
+|---|---|---|---|
+| `device.online` | 咖啡机或电子秤从离线/断开进入在线态（`ready` 或 `asleep`） | `device`（`"coffee"`/`"scale"`）、`status`、`previousStatus`、`message`、`localizedMessage`；咖啡机另含 `sleepState`、`asleep` | 10s 防抖窗口内恢复不重发；重连过渡态不触发 |
+| `device.offline` | 咖啡机或电子秤真实离线（意外断连超过 10s、非休眠遥测超时 > 15s、显式手动断连或固件不支持） | `device`、`status`、`previousStatus`、`reason`（`"connection_lost"`/`"telemetry_stale"`/`"disconnected"`/`"unsupported"`）、`telemetryAgeMs`、`message`、`localizedMessage` | 离线重试循环零重复；物理静默休眠不误发离线 |
+| `alarm.raised` | 新鲜 `0x40` 帧中某告警位从 `0` 置 `1`（覆盖阻断告警与 `C16` 非阻断预警） | `device="coffee"`、`bit`、`mask`、`code`、`key`、`blocking`、`severity`、`message`、`localizedMessage`、`alarmBits`、`alarmHex` | 连续相同 `0x40` 帧不重复触发；10s 防抖内短暂断连重连不重发 |
+| `alarm.cleared` | 新鲜 `0x40` 帧中已触发告警位从 `1` 复归 `0` | 同 `alarm.raised`（其中 `alarmBits`/`alarmHex` 为复归后的当前掩码） | 萃取中仅收 `0x80` 帧导致 `alarmFresh=false` 时**绝不误发 `alarm.cleared`**；断连离线不误发 `alarm.cleared` |
