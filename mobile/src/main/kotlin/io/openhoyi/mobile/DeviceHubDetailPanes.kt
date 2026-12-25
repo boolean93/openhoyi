@@ -5,9 +5,12 @@ import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputFilter
@@ -15,16 +18,17 @@ import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.openhoyi.printer.DetectedMedia
 import io.openhoyi.printer.TransportKind
+import io.openhoyi.protocol.IdleTelemetry
 import io.openhoyi.protocol.ScaleCapabilities
 import io.openhoyi.session.CupResetTracker
 import io.openhoyi.session.DeviceRole
@@ -123,6 +127,190 @@ internal object DeviceHubChrome {
         }
     }
 
+    fun isDark(context: Context): Boolean =
+        context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    fun hairlineColor(context: Context): Int =
+        if (isDark(context)) 0x13FFFFFF else 0x130D0D0F
+
+    fun cardStrokeColor(context: Context, photo: Boolean): Int = when {
+        isDark(context) && photo -> 0x1CFFFFFF
+        isDark(context) -> 0x16FFFFFF
+        photo -> 0x140D0D0F
+        else -> 0x110D0D0F
+    }
+
+    fun heroIconStrokeColor(context: Context, photo: Boolean): Int = when {
+        isDark(context) && photo -> 0x1CFFFFFF
+        isDark(context) -> 0x14FFFFFF
+        photo -> 0x140D0D0F
+        else -> 0x110D0D0F
+    }
+
+    private fun disabledFillColor(context: Context, photo: Boolean): Int = when {
+        isDark(context) && photo -> 0x12FFFFFF
+        isDark(context) -> 0xFF18181B.toInt()
+        photo -> 0x0D0D0D0F
+        else -> 0xFFE8E8E3.toInt()
+    }
+
+    private fun disabledTextColor(context: Context, photo: Boolean): Int = when {
+        isDark(context) && photo -> 0x59FFFFFF
+        isDark(context) -> 0xFF5A5A60.toInt()
+        photo -> 0x590D0D0F
+        else -> 0xFF9C9CA2.toInt()
+    }
+
+    private fun subtleFillColor(context: Context, photo: Boolean): Int = when {
+        isDark(context) && photo -> 0x1FFFFFFF
+        isDark(context) -> 0x0EFFFFFF
+        photo -> 0xADFFFFFF.toInt()
+        else -> 0xDBFFFFFF.toInt()
+    }
+
+    private fun subtleStrokeColor(context: Context, photo: Boolean): Int = when {
+        isDark(context) && photo -> 0x29FFFFFF
+        isDark(context) -> 0x21FFFFFF
+        photo -> 0x1F0D0D0F
+        else -> 0x1A0D0D0F
+    }
+
+    private fun subtleTextColor(context: Context, photo: Boolean): Int = when {
+        isDark(context) && photo -> 0xFFFFFFFF.toInt()
+        isDark(context) -> 0xFFF5F5F7.toInt()
+        else -> 0xFF0D0D0F.toInt()
+    }
+
+    private fun subtleRippleColor(context: Context): Int =
+        if (isDark(context)) 0xFF26262C.toInt() else 0xFFE6E6E1.toInt()
+
+    private fun cardSecondaryFillColor(context: Context, photo: Boolean): Int = when {
+        isDark(context) && photo -> 0x1FFFFFFF
+        isDark(context) -> 0xFF1E1E22.toInt()
+        photo -> 0xADFFFFFF.toInt()
+        else -> 0xFFF7F7F5.toInt()
+    }
+
+    private fun cardSecondaryStrokeColor(context: Context, photo: Boolean): Int = when {
+        isDark(context) && photo -> 0x29FFFFFF
+        isDark(context) -> 0x20FFFFFF
+        photo -> 0x1F0D0D0F
+        else -> 0x180D0D0F
+    }
+
+    private fun dangerTextColor(context: Context): Int =
+        if (isDark(context)) 0xFFF07569.toInt() else 0xFFB9382C.toInt()
+
+    private fun dangerRippleColor(context: Context): Int =
+        if (isDark(context)) 0x21F07569 else 0x14B9382C
+
+    private fun ghostTextColor(context: Context, photo: Boolean): Int = when {
+        isDark(context) && photo -> 0xFFD4D4DA.toInt()
+        isDark(context) -> 0xFFA1A1A8.toInt()
+        photo -> 0xFF4D4C49.toInt()
+        else -> 0xFF58585E.toInt()
+    }
+
+    private fun ghostRippleColor(context: Context): Int =
+        if (isDark(context)) 0x14FFFFFF else 0x0F0D0D0F
+
+    private fun pillShape(
+        fillColor: Int,
+        radiusPx: Float,
+        strokeColor: Int = Color.TRANSPARENT,
+        strokePx: Int = 0,
+    ): GradientDrawable = GradientDrawable().apply {
+        setColor(fillColor)
+        cornerRadius = radiusPx
+        if (strokePx > 0 && strokeColor != Color.TRANSPARENT) {
+            setStroke(strokePx, strokeColor)
+        }
+    }
+
+    private fun insetButtonBackground(
+        enabledFill: Int,
+        enabledStroke: Int,
+        strokePx: Int,
+        rippleColor: Int,
+        disabledFill: Int?,
+        radiusPx: Float,
+        insetYPx: Int,
+    ): StateListDrawable {
+        val enabledDrawable = RippleDrawable(
+            ColorStateList.valueOf(rippleColor),
+            InsetDrawable(pillShape(enabledFill, radiusPx, enabledStroke, strokePx), 0, insetYPx, 0, insetYPx),
+            InsetDrawable(pillShape(Color.WHITE, radiusPx), 0, insetYPx, 0, insetYPx),
+        )
+        val disabledDrawable = if (disabledFill != null) {
+            InsetDrawable(pillShape(disabledFill, radiusPx), 0, insetYPx, 0, insetYPx)
+        } else {
+            InsetDrawable(pillShape(Color.TRANSPARENT, radiusPx), 0, insetYPx, 0, insetYPx)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(-android.R.attr.state_enabled), disabledDrawable)
+            addState(intArrayOf(), enabledDrawable)
+        }
+    }
+
+    private fun resetButtonChrome(button: Button, style: TaskProductVisualStyle, spec: DeviceHubV3Policy.ActionButtonSpec) {
+        style.apply(button, TaskProductVisualStyle.Type(spec.textSizeSp, spec.textWeight, spec.lineHeightSp))
+        button.isAllCaps = false
+        button.backgroundTintList = null
+        button.stateListAnimator = null
+        button.elevation = 0f
+        button.gravity = Gravity.CENTER
+        button.alpha = 1f
+        val touchPx = style.dp(spec.touchHeightDp)
+        button.minWidth = touchPx
+        button.minimumWidth = touchPx
+        button.minHeight = touchPx
+        button.minimumHeight = touchPx
+    }
+
+    fun applyTopBarScanButtonStyle(
+        button: Button,
+        context: Context,
+        style: TaskProductVisualStyle,
+        photo: Boolean,
+    ) {
+        val spec = DeviceHubV3Policy.topBarScanPillPaddingDp
+        style.apply(button, TaskProductVisualStyle.Type(spec.textSizeSp, spec.textWeight, spec.lineHeightSp))
+        button.isAllCaps = false
+        button.backgroundTintList = null
+        button.stateListAnimator = null
+        button.elevation = 0f
+        button.gravity = Gravity.CENTER
+        button.alpha = 1f
+        val touchPx = style.dp(spec.touchHeightDp)
+        button.minWidth = touchPx
+        button.minimumWidth = touchPx
+        button.minHeight = touchPx
+        button.minimumHeight = touchPx
+        button.setTextColor(
+            ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(disabledTextColor(context, photo), subtleTextColor(context, photo)),
+            ),
+        )
+        button.background = insetButtonBackground(
+            enabledFill = subtleFillColor(context, photo),
+            enabledStroke = subtleStrokeColor(context, photo),
+            strokePx = DeviceHubV3Policy.STROKE_WIDTH_PX,
+            rippleColor = subtleRippleColor(context),
+            disabledFill = disabledFillColor(context, photo),
+            radiusPx = style.dp(spec.radiusDp).toFloat(),
+            insetYPx = style.dp(spec.insetYDp),
+        )
+        // InsetDrawable reports (0, insetY, 0, insetY) intrinsic padding which View.setBackground()
+        // applies by clobbering horizontal padding to 0. Re-apply explicit pill padding every time.
+        button.setPaddingRelative(
+            style.dp(spec.startDp),
+            style.dp(spec.verticalDp),
+            style.dp(spec.endDp),
+            style.dp(spec.verticalDp),
+        )
+    }
+
     fun cleanCard(style: TaskProductVisualStyle, tag: String, photo: Boolean): LinearLayout =
         style.column(tag).apply {
             setPadding(style.dp(16), style.dp(2), style.dp(16), style.dp(2))
@@ -131,19 +319,21 @@ internal object DeviceHubChrome {
         }
 
     fun applyCardSurface(card: View, style: TaskProductVisualStyle, photo: Boolean) {
-        card.background = style.shape(
-            if (photo) wallpaperTint(style.surface, 208) else style.surface,
-            outline = true,
-            radius = 16,
+        val fill = if (photo) wallpaperTint(style.surface, 208) else style.surface
+        card.background = pillShape(
+            fillColor = fill,
+            radiusPx = style.dp(16).toFloat(),
+            strokeColor = cardStrokeColor(card.context, photo),
+            strokePx = DeviceHubV3Policy.STROKE_WIDTH_PX,
         )
     }
 
     fun hairline(style: TaskProductVisualStyle, parent: LinearLayout, tag: String? = null): View =
         View(parent.context).apply {
             this.tag = tag
-            setBackgroundColor(style.border)
+            setBackgroundColor(hairlineColor(parent.context))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            parent.addView(this, LinearLayout.LayoutParams(-1, style.dp(1).coerceAtLeast(1)))
+            parent.addView(this, LinearLayout.LayoutParams(-1, DeviceHubV3Policy.STROKE_WIDTH_PX))
         }
 
     fun warningBanner(
@@ -160,14 +350,14 @@ internal object DeviceHubChrome {
             background = GradientDrawable().apply {
                 setColor(wallpaperTint(danger, 26))
                 cornerRadius = style.dp(12).toFloat()
-                setStroke(style.dp(1).coerceAtLeast(1), wallpaperTint(danger, 92))
+                setStroke(DeviceHubV3Policy.STROKE_WIDTH_PX, wallpaperTint(danger, 92))
             }
         } else {
             setTextColor(warning.warningInk)
             background = GradientDrawable().apply {
                 setColor(warning.warningSurface)
                 cornerRadius = style.dp(12).toFloat()
-                setStroke(style.dp(1).coerceAtLeast(1), warning.warningBorder)
+                setStroke(DeviceHubV3Policy.STROKE_WIDTH_PX, warning.warningBorder)
             }
         }
     }
@@ -188,10 +378,12 @@ internal object DeviceHubChrome {
         }
 
     fun applyHeroIconSurface(tile: View, style: TaskProductVisualStyle, photo: Boolean) {
-        tile.background = style.shape(
-            if (photo) wallpaperTint(style.surface, 208) else style.surface,
-            outline = true,
-            radius = 12,
+        val fill = if (photo) wallpaperTint(style.surface, 208) else style.surface
+        tile.background = pillShape(
+            fillColor = fill,
+            radiusPx = style.dp(12).toFloat(),
+            strokeColor = heroIconStrokeColor(tile.context, photo),
+            strokePx = DeviceHubV3Policy.STROKE_WIDTH_PX,
         )
     }
 
@@ -354,31 +546,179 @@ internal object DeviceHubChrome {
         return row
     }
 
-    fun primaryButton(context: Context, style: TaskProductVisualStyle, tag: String? = null): Button =
-        style.button(Button(context), primary = true).apply {
+    fun applyPrimaryButtonStyle(
+        button: Button,
+        context: Context,
+        style: TaskProductVisualStyle,
+        photo: Boolean = false,
+    ) {
+        val spec = DeviceHubV3Policy.primaryButtonSpec
+        resetButtonChrome(button, style, spec)
+        val dark = isDark(context)
+        val enabledFill = if (dark) 0xFFFFFFFF.toInt() else 0xFF111113.toInt()
+        val enabledText = if (dark) 0xFF0D0D0F.toInt() else 0xFFFFFFFF.toInt()
+        val ripple = if (dark) 0x260D0D0F else 0x33FFFFFF
+        button.setTextColor(
+            ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(disabledTextColor(context, photo), enabledText),
+            ),
+        )
+        button.background = insetButtonBackground(
+            enabledFill = enabledFill,
+            enabledStroke = Color.TRANSPARENT,
+            strokePx = spec.strokePx,
+            rippleColor = ripple,
+            disabledFill = disabledFillColor(context, photo),
+            radiusPx = style.dp(spec.radiusDp).toFloat(),
+            insetYPx = style.dp(spec.insetYDp),
+        )
+        button.setPaddingRelative(
+            style.dp(spec.paddingHDp),
+            style.dp(spec.insetYDp),
+            style.dp(spec.paddingHDp),
+            style.dp(spec.insetYDp),
+        )
+    }
+
+    fun applyOutlineButtonStyle(
+        button: Button,
+        context: Context,
+        style: TaskProductVisualStyle,
+        photo: Boolean = false,
+        danger: Boolean = false,
+    ) {
+        val spec = DeviceHubV3Policy.secondaryButtonSpec
+        resetButtonChrome(button, style, spec)
+        button.setTextColor(
+            ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(
+                    disabledTextColor(context, photo),
+                    if (danger) dangerTextColor(context) else subtleTextColor(context, photo),
+                ),
+            ),
+        )
+        button.background = insetButtonBackground(
+            enabledFill = subtleFillColor(context, photo),
+            enabledStroke = subtleStrokeColor(context, photo),
+            strokePx = spec.strokePx,
+            rippleColor = if (danger) dangerRippleColor(context) else subtleRippleColor(context),
+            disabledFill = disabledFillColor(context, photo),
+            radiusPx = style.dp(spec.radiusDp).toFloat(),
+            insetYPx = style.dp(spec.insetYDp),
+        )
+        button.setPaddingRelative(
+            style.dp(spec.paddingHDp),
+            style.dp(spec.insetYDp),
+            style.dp(spec.paddingHDp),
+            style.dp(spec.insetYDp),
+        )
+    }
+
+    fun applyCardSecondaryButtonStyle(
+        button: Button,
+        context: Context,
+        style: TaskProductVisualStyle,
+        photo: Boolean = false,
+        danger: Boolean = false,
+    ) {
+        val spec = DeviceHubV3Policy.cardSecondaryButtonSpec
+        resetButtonChrome(button, style, spec)
+        button.setTextColor(
+            ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(
+                    disabledTextColor(context, photo),
+                    if (danger) dangerTextColor(context) else subtleTextColor(context, photo),
+                ),
+            ),
+        )
+        button.background = insetButtonBackground(
+            enabledFill = cardSecondaryFillColor(context, photo),
+            enabledStroke = cardSecondaryStrokeColor(context, photo),
+            strokePx = spec.strokePx,
+            rippleColor = if (danger) dangerRippleColor(context) else subtleRippleColor(context),
+            disabledFill = disabledFillColor(context, photo),
+            radiusPx = style.dp(spec.radiusDp).toFloat(),
+            insetYPx = style.dp(spec.insetYDp),
+        )
+        button.setPaddingRelative(
+            style.dp(spec.paddingHDp),
+            style.dp(spec.insetYDp),
+            style.dp(spec.paddingHDp),
+            style.dp(spec.insetYDp),
+        )
+    }
+
+    fun applyGhostButtonStyle(
+        button: Button,
+        context: Context,
+        style: TaskProductVisualStyle,
+        photo: Boolean = false,
+        danger: Boolean = false,
+    ) {
+        val spec = DeviceHubV3Policy.ghostButtonSpec
+        resetButtonChrome(button, style, spec)
+        button.setTextColor(
+            ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(
+                    disabledTextColor(context, photo),
+                    if (danger) dangerTextColor(context) else ghostTextColor(context, photo),
+                ),
+            ),
+        )
+        button.background = insetButtonBackground(
+            enabledFill = Color.TRANSPARENT,
+            enabledStroke = Color.TRANSPARENT,
+            strokePx = spec.strokePx,
+            rippleColor = if (danger) dangerRippleColor(context) else ghostRippleColor(context),
+            disabledFill = null,
+            radiusPx = style.dp(spec.radiusDp).toFloat(),
+            insetYPx = style.dp(spec.insetYDp),
+        )
+        button.setPaddingRelative(
+            style.dp(spec.paddingHDp),
+            style.dp(spec.insetYDp),
+            style.dp(spec.paddingHDp),
+            style.dp(spec.insetYDp),
+        )
+    }
+
+    fun primaryButton(context: Context, style: TaskProductVisualStyle, tag: String? = null, photo: Boolean = false): Button =
+        Button(context).apply {
             this.tag = tag
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            setPadding(style.dp(16), style.dp(6), style.dp(16), style.dp(6))
+            applyPrimaryButtonStyle(this, context, style, photo)
         }
 
-    fun outlineButton(context: Context, style: TaskProductVisualStyle, tag: String? = null): Button =
-        style.button(Button(context), outline = true).apply {
+    fun outlineButton(context: Context, style: TaskProductVisualStyle, tag: String? = null, photo: Boolean = false): Button =
+        Button(context).apply {
             this.tag = tag
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            setPadding(style.dp(14), style.dp(6), style.dp(14), style.dp(6))
+            applyOutlineButtonStyle(this, context, style, photo)
         }
 
-    fun ghostButton(context: Context, style: TaskProductVisualStyle, tag: String? = null, danger: Boolean = false): Button =
-        style.button(Button(context), outline = false).apply {
-            this.tag = tag
-            asTaskTextAction()
-            setTextColor(if (danger) context.getColor(R.color.mobile_danger) else style.muted)
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            setPadding(style.dp(10), style.dp(6), style.dp(10), style.dp(6))
-        }
+    fun cardSecondaryButton(
+        context: Context,
+        style: TaskProductVisualStyle,
+        tag: String? = null,
+        photo: Boolean = false,
+        danger: Boolean = false,
+    ): Button = Button(context).apply {
+        this.tag = tag
+        applyCardSecondaryButtonStyle(this, context, style, photo, danger)
+    }
+
+    fun ghostButton(
+        context: Context,
+        style: TaskProductVisualStyle,
+        tag: String? = null,
+        danger: Boolean = false,
+        photo: Boolean = false,
+    ): Button = Button(context).apply {
+        this.tag = tag
+        applyGhostButtonStyle(this, context, style, photo, danger)
+    }
 
     fun styleRestrainedButton(
         button: Button,
@@ -387,26 +727,13 @@ internal object DeviceHubChrome {
         primary: Boolean,
         ghost: Boolean = false,
         danger: Boolean = false,
+        photo: Boolean = false,
     ) {
         when {
-            primary -> {
-                style.button(button, primary = true)
-                button.setPadding(style.dp(16), style.dp(6), style.dp(16), style.dp(6))
-            }
-            ghost -> {
-                style.button(button, outline = false)
-                button.asTaskTextAction()
-                button.setTextColor(if (danger) context.getColor(R.color.mobile_danger) else style.muted)
-                button.setPadding(style.dp(10), style.dp(6), style.dp(10), style.dp(6))
-            }
-            else -> {
-                style.button(button, outline = true)
-                if (danger) button.setTextColor(context.getColor(R.color.mobile_danger))
-                button.setPadding(style.dp(14), style.dp(6), style.dp(14), style.dp(6))
-            }
+            primary -> applyPrimaryButtonStyle(button, context, style, photo)
+            ghost -> applyGhostButtonStyle(button, context, style, photo, danger)
+            else -> applyOutlineButtonStyle(button, context, style, photo, danger)
         }
-        button.minHeight = style.dp(48)
-        button.minimumHeight = style.dp(48)
     }
 
     fun applySegmentedChip(button: Button, style: TaskProductVisualStyle, selected: Boolean) {
@@ -423,18 +750,21 @@ internal object DeviceHubChrome {
         button.minimumHeight = style.dp(48)
         button.minWidth = style.dp(48)
         button.minimumWidth = style.dp(48)
-        button.setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
         button.setTextColor(if (selected) style.ink else style.muted)
-        val bg = GradientDrawable().apply {
-            setColor(if (selected) style.selected else Color.TRANSPARENT)
-            cornerRadius = style.dp(10).toFloat()
-            setStroke(style.dp(1).coerceAtLeast(1), if (selected) style.accent else style.border)
-        }
+        val insetY = style.dp(6)
+        val radius = style.dp(10).toFloat()
+        val bg = pillShape(
+            fillColor = if (selected) style.selected else Color.TRANSPARENT,
+            radiusPx = radius,
+            strokeColor = if (selected) style.accent else cardStrokeColor(button.context, photo = false),
+            strokePx = DeviceHubV3Policy.STROKE_WIDTH_PX,
+        )
         button.background = RippleDrawable(
             ColorStateList.valueOf(style.selected),
-            bg,
-            style.shape(Color.WHITE, radius = 10),
+            InsetDrawable(bg, 0, insetY, 0, insetY),
+            InsetDrawable(pillShape(Color.WHITE, radius), 0, insetY, 0, insetY),
         )
+        button.setPaddingRelative(style.dp(12), insetY, style.dp(12), insetY)
     }
 
     fun updateText(view: TextView, next: String) {
@@ -443,12 +773,71 @@ internal object DeviceHubChrome {
 }
 
 /**
+ * Responsive 2-column (`>= 480dp`) / 1-column (`< 480dp`) key-value parameter grid for inline machine readback.
+ * Uses clean horizontal gutter without nested card borders to preserve the v3 minimalist aesthetic.
+ */
+internal class DeviceHubParameterGrid(
+    context: Context,
+    private val twoColumnMinWidthPx: Int,
+    private val columnGapPx: Int,
+) : ViewGroup(context) {
+    private var columns = 1
+    private val rowHeights = mutableListOf<Int>()
+
+    override fun generateDefaultLayoutParams() = LayoutParams(-1, -2)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val usable = (width - paddingLeft - paddingRight).coerceAtLeast(0)
+        columns = if (usable >= twoColumnMinWidthPx) 2 else 1
+        val totalGap = columnGapPx * (columns - 1)
+        val cellWidth = ((usable - totalGap).coerceAtLeast(0)) / columns
+        val widthSpec = MeasureSpec.makeMeasureSpec(cellWidth, MeasureSpec.EXACTLY)
+        val freeHeight = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        val visible = (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }
+        rowHeights.clear()
+        var totalHeight = 0
+        visible.chunked(columns).forEach { row ->
+            var maxH = 0
+            row.forEach { child ->
+                child.measure(widthSpec, freeHeight)
+                maxH = maxOf(maxH, child.measuredHeight)
+            }
+            val exactH = MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.EXACTLY)
+            row.forEach { child -> child.measure(widthSpec, exactH) }
+            rowHeights += maxH
+            totalHeight += maxH
+        }
+        setMeasuredDimension(
+            resolveSize(width, widthMeasureSpec),
+            resolveSize(totalHeight + paddingTop + paddingBottom, heightMeasureSpec),
+        )
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val visible = (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }
+        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        var y = paddingTop
+        visible.chunked(columns).forEachIndexed { rowIdx, row ->
+            var x = 0
+            row.forEach { child ->
+                val left = if (rtl) width - paddingRight - x - child.measuredWidth else paddingLeft + x
+                child.layout(left, y, left + child.measuredWidth, y + child.measuredHeight)
+                x += child.measuredWidth + columnGapPx
+            }
+            y += rowHeights.getOrElse(rowIdx) { 0 }
+        }
+    }
+}
+
+/**
  * v3 Coffee Machine Detail Pane:
- * - Frameless Hero (`44dp` icon tile + `咖啡机` + quiet status dot + concise firmware/auto meta + restrained actions)
+ * - Frameless Hero (`44dp` icon tile + `咖啡机` + quiet status dot + firmware/asleep meta + restrained actions)
  * - Fault alarm banner ONLY when an actual hardware alarm bit is active
  * - Card 1: Auto-reconnect switch
- * - Card 2 (standalone flat card, NO folding): `设备信息与维护` heading + firmware, alarm, cup count + short `重置`,
- *   and clickable `原始状态诊断` (`查看 ›` opening diagnostics dialog)
+ * - Card 2: Structured inline active machine parameters (3 semantic groups, 2-column responsive grid on wide screens,
+ *   clean empty placeholder before readback arrives; zero redundant popup dialog or hero/maintenance duplication)
+ * - Card 3: Standalone flat `设备信息与维护` card (alarm, cup count + short `重置`, conditional filter status, optional MAC)
  */
 internal class CoffeeDetailPane(
     private val host: DeviceHubActivity,
@@ -468,19 +857,26 @@ internal class CoffeeDetailPane(
     private val changeBtn: Button
     private val primaryConnBtn: Button
     private var primaryConnWasPrimary: Boolean? = null
+    private var photoMode = false
 
     private val mainCard: LinearLayout
     private val autoReconnectSwitch: HoyiSwitch
     private var updatingAutoSwitch = false
 
+    private val paramsCard: LinearLayout
+    private var renderedParamsState: DeviceHubV3Policy.CoffeeReadbackSnapshot? = null
+    private var paramsRenderedOnce = false
+
     private val maintenanceCard: LinearLayout
-    private val firmwareValue: TextView
     private val alarmIndicator: DeviceHubChrome.StatusIndicator
     private val cupCountDesc: TextView
     private val cupResetStatus: TextView
     private val cupResetBtn: Button
     private val recoveryCard: MachineRecoveryCard
     private val cupBlockedBanner: TextView
+    private val filterDivider: View
+    private val filterRow: View
+    private val filterValue: TextView
     private val macDivider: View
     private val macRow: View
     private val macValue: TextView
@@ -498,7 +894,7 @@ internal class CoffeeDetailPane(
             fontFeatureSettings = "tnum"
         }
 
-        val headActions = SettingsWrappingActions(host, style.dp(6))
+        val headActions = SettingsWrappingActions(host, style.dp(DeviceHubV3Policy.ACTION_GROUP_GAP_DP))
         changeBtn = DeviceHubChrome.outlineButton(host, style, "device-hub/coffee/change").apply {
             text = host.getString(R.string.device_hub_action_change)
             setOnClickListener { host.openBleScanDialog(DeviceRole.COFFEE) }
@@ -556,7 +952,35 @@ internal class CoffeeDetailPane(
             LinearLayout.LayoutParams(-1, -2),
         )
 
-        // Card 2: Standalone Flat Maintenance Card (No Folding!)
+        // Card 2: Structured Inline Active Machine Parameters (No modal popup)
+        val paramsHeading = style.text(
+            host.getString(R.string.device_hub_coffee_params_title),
+            TaskProductVisualStyle.Type(12, 500, 16),
+            "device-hub/coffee/params-heading",
+            secondary = true,
+        ).apply {
+            setPadding(style.dp(4), 0, style.dp(4), 0)
+        }
+        parent.addView(
+            paramsHeading,
+            LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = style.dp(16)
+                bottomMargin = style.dp(8)
+            },
+        )
+
+        paramsCard = DeviceHubChrome.cleanCard(style, "device-hub/coffee/params-card", photo = false).apply {
+            setPadding(
+                style.dp(DeviceHubV3Policy.PARAMS_CARD_PADDING_H_DP),
+                style.dp(DeviceHubV3Policy.PARAMS_CARD_PADDING_V_DP),
+                style.dp(DeviceHubV3Policy.PARAMS_CARD_PADDING_H_DP),
+                style.dp(DeviceHubV3Policy.PARAMS_CARD_PADDING_V_DP),
+            )
+        }
+        parent.addView(paramsCard, LinearLayout.LayoutParams(-1, -2))
+        renderParamsCard(null)
+
+        // Card 3: Standalone Flat Maintenance Card (No Folding, No Duplicate Firmware)
         val maintenanceHeading = style.text(
             host.getString(R.string.device_hub_coffee_info_maintenance_title),
             TaskProductVisualStyle.Type(12, 500, 16),
@@ -575,21 +999,6 @@ internal class CoffeeDetailPane(
 
         maintenanceCard = DeviceHubChrome.cleanCard(style, "device-hub/coffee/maintenance-card", photo = false)
         parent.addView(maintenanceCard, LinearLayout.LayoutParams(-1, -2))
-
-        firmwareValue = style.text("—", TaskProductVisualStyle.Type(14, 500, 20), "device-hub/coffee/firmware-value", secondary = true).apply {
-            fontFeatureSettings = "tnum"
-        }
-        maintenanceCard.addView(
-            DeviceHubChrome.kvRow(
-                visual,
-                host.getString(R.string.device_hub_coffee_firmware_label),
-                host.getString(R.string.device_hub_coffee_firmware_desc),
-                firmwareValue,
-                "device-hub/coffee/firmware-row",
-            ),
-            LinearLayout.LayoutParams(-1, -2),
-        )
-        DeviceHubChrome.hairline(style, maintenanceCard)
 
         alarmIndicator = DeviceHubChrome.statusIndicator(host, style, "device-hub/coffee/alarm-value")
         maintenanceCard.addView(
@@ -617,15 +1026,8 @@ internal class CoffeeDetailPane(
             visibility = View.GONE
         }
         style.add(cupsLeft, cupResetStatus, 2)
-        cupResetBtn = DeviceHubChrome.ghostButton(host, style, "device-hub/coffee/cup-reset", danger = true).apply {
+        cupResetBtn = DeviceHubChrome.cardSecondaryButton(host, style, "device-hub/coffee/cup-reset", danger = true).apply {
             text = host.getString(R.string.device_hub_action_reset)
-            minWidth = 0
-            minimumWidth = 0
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_END
-            setPaddingRelative(style.dp(16), 0, 0, 0)
             setOnClickListener { confirmCupReset() }
         }
         maintenanceCard.addView(
@@ -651,19 +1053,16 @@ internal class CoffeeDetailPane(
         }
         style.add(maintenanceCard, cupBlockedBanner, 4)
 
-        DeviceHubChrome.hairline(style, maintenanceCard)
-
-        maintenanceCard.addView(
-            DeviceHubChrome.clickableNavRow(
-                host,
-                style,
-                host.getString(R.string.device_hub_coffee_raw_diagnostics),
-                host.getString(R.string.device_hub_coffee_raw_diagnostics_desc),
-                "device-hub/coffee/readback-toggle",
-                trailingText = host.getString(R.string.device_hub_action_view),
-            ) { showRawDiagnosticsDialog() },
-            LinearLayout.LayoutParams(-1, -2),
-        )
+        filterDivider = DeviceHubChrome.hairline(style, maintenanceCard).apply { visibility = View.GONE }
+        filterValue = style.text("", TaskProductVisualStyle.Type(14, 500, 20), "device-hub/coffee/filter-value", secondary = true)
+        filterRow = DeviceHubChrome.kvRow(
+            visual,
+            host.getString(R.string.device_hub_coffee_filter_label),
+            null,
+            filterValue,
+            "device-hub/coffee/filter-row",
+        ).apply { visibility = View.GONE }
+        maintenanceCard.addView(filterRow, LinearLayout.LayoutParams(-1, -2))
 
         macDivider = DeviceHubChrome.hairline(style, maintenanceCard)
         macValue = style.text("", TaskProductVisualStyle.Type(13, 400, 18), "device-hub/coffee/mac-value", secondary = true).apply {
@@ -680,28 +1079,141 @@ internal class CoffeeDetailPane(
     }
 
     fun setPhotoMode(photo: Boolean) {
+        photoMode = photo
         DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
+        DeviceHubChrome.applyCardSurface(paramsCard, style, photo)
         DeviceHubChrome.applyCardSurface(maintenanceCard, style, photo)
+        DeviceHubChrome.applyOutlineButtonStyle(changeBtn, host, style, photo)
+        DeviceHubChrome.styleRestrainedButton(
+            primaryConnBtn,
+            host,
+            style,
+            primary = primaryConnWasPrimary == true,
+            ghost = primaryConnWasPrimary != true,
+            photo = photo,
+        )
+        DeviceHubChrome.applyCardSecondaryButtonStyle(cupResetBtn, host, style, photo, danger = true)
     }
 
-    private fun showRawDiagnosticsDialog() {
-        val svc = host.currentService
-        if (!BuildConfig.MOCK_MODE) {
-            svc?.requestMachineSettingsReadback(includeMissingSchedule = true, force = true)
+    private fun renderParamsCard(readback: DeviceHubV3Policy.CoffeeReadbackSnapshot?) {
+        if (paramsRenderedOnce && renderedParamsState == readback) return
+        paramsRenderedOnce = true
+        renderedParamsState = readback
+        paramsCard.removeAllViews()
+
+        if (readback == null) {
+            val empty = style.text(
+                host.getString(R.string.device_hub_coffee_params_empty),
+                TaskProductVisualStyle.Type(13, 400, 19),
+                "device-hub/coffee/params-empty",
+                secondary = true,
+            ).apply {
+                setPadding(0, style.dp(14), 0, style.dp(14))
+            }
+            paramsCard.addView(empty, LinearLayout.LayoutParams(-1, -2))
+            return
         }
-        val text = presentation.settings(svc?.snapshot?.settings)
-        val content = style.text(text, TaskProductVisualStyle.Type(13, 400, 20), "device-hub/coffee/raw-readback").apply {
-            fontFeatureSettings = "tnum"
-            setTextIsSelectable(true)
-            setPadding(style.dp(20), style.dp(12), style.dp(20), style.dp(12))
+
+        readback.groups.forEachIndexed { groupIdx, group ->
+            if (groupIdx > 0) DeviceHubChrome.hairline(style, paramsCard)
+            val groupTitle = style.text(
+                host.getString(
+                    when (group.key) {
+                        DeviceHubV3Policy.CoffeeParamGroupKey.TEMPERATURE_HEATING -> R.string.device_hub_coffee_group_temp
+                        DeviceHubV3Policy.CoffeeParamGroupKey.WATER_MODE -> R.string.device_hub_coffee_group_mode
+                        DeviceHubV3Policy.CoffeeParamGroupKey.SLEEP_STANDBY -> R.string.device_hub_coffee_group_standby
+                    },
+                ),
+                TaskProductVisualStyle.Type(12, 550, 16),
+                "device-hub/coffee/params-group/${group.key.name}",
+                secondary = true,
+            ).apply {
+                setPadding(
+                    0,
+                    style.dp(DeviceHubV3Policy.PARAMS_GROUP_TOP_DP),
+                    0,
+                    style.dp(DeviceHubV3Policy.PARAMS_GROUP_BOTTOM_DP),
+                )
+            }
+            paramsCard.addView(groupTitle, LinearLayout.LayoutParams(-1, -2))
+
+            val grid = DeviceHubParameterGrid(
+                context = host,
+                twoColumnMinWidthPx = style.dp(480),
+                columnGapPx = style.dp(DeviceHubV3Policy.PARAMS_COLUMN_GAP_DP),
+            ).apply {
+                tag = "device-hub/coffee/params-grid/${group.key.name}"
+                setPadding(0, 0, 0, style.dp(8))
+            }
+            group.items.forEach { entry ->
+                val labelView = style.text(
+                    paramLabel(entry.key),
+                    TaskProductVisualStyle.Type(13, 400, 18),
+                    secondary = true,
+                )
+                val mutedValue = entry.value is DeviceHubV3Policy.CoffeeParamValue.Toggle && !entry.value.enabled
+                val valueView = style.text(
+                    paramValueText(entry.value),
+                    TaskProductVisualStyle.Type(14, 550, 19),
+                    "device-hub/coffee/param/${entry.key.name}",
+                    secondary = mutedValue,
+                ).apply {
+                    fontFeatureSettings = "tnum"
+                }
+                val cell = visual.pair(
+                    labelView,
+                    valueView,
+                    "device-hub/coffee/param-cell/${entry.key.name}",
+                    gapDp = 10,
+                ).apply {
+                    minimumHeight = style.dp(36)
+                    setPadding(0, style.dp(7), 0, style.dp(7))
+                }
+                grid.addView(cell)
+            }
+            paramsCard.addView(grid, LinearLayout.LayoutParams(-1, -2))
         }
-        val dialog = AlertDialog.Builder(host)
-            .setTitle(R.string.device_hub_coffee_raw_diagnostics)
-            .setView(ScrollView(host).apply { addView(content) })
-            .setNegativeButton(R.string.machine_settings_done, null)
-            .create()
-        host.trackDialog(AppDialog.show(dialog, styleCustomBody = false, maxWidthDp = 560))
+    }
+
+    private fun paramLabel(key: DeviceHubV3Policy.CoffeeParamItemKey): String = host.getString(
+        when (key) {
+            DeviceHubV3Policy.CoffeeParamItemKey.BREW_TEMP -> R.string.device_hub_coffee_param_brew_temp
+            DeviceHubV3Policy.CoffeeParamItemKey.BREW_COMPENSATION -> R.string.device_hub_coffee_param_brew_comp
+            DeviceHubV3Policy.CoffeeParamItemKey.STEAM_TEMP -> R.string.device_hub_coffee_param_steam_temp
+            DeviceHubV3Policy.CoffeeParamItemKey.BREW_HEATING -> R.string.device_hub_coffee_param_brew_heat
+            DeviceHubV3Policy.CoffeeParamItemKey.STEAM_HEATING -> R.string.device_hub_coffee_param_steam_heat
+            DeviceHubV3Policy.CoffeeParamItemKey.WATER_SUPPLY -> R.string.device_hub_coffee_param_water
+            DeviceHubV3Policy.CoffeeParamItemKey.LEVER_MODE -> R.string.device_hub_coffee_param_lever_mode
+            DeviceHubV3Policy.CoffeeParamItemKey.RUN_MODE -> R.string.device_hub_coffee_param_run_mode
+            DeviceHubV3Policy.CoffeeParamItemKey.LIGHTING -> R.string.device_hub_coffee_param_light
+            DeviceHubV3Policy.CoffeeParamItemKey.SLEEP_SCHEDULE -> R.string.device_hub_coffee_param_sleep_schedule
+            DeviceHubV3Policy.CoffeeParamItemKey.STANDBY_DELAY -> R.string.device_hub_coffee_param_standby_delay
+            DeviceHubV3Policy.CoffeeParamItemKey.STANDBY_TEMP -> R.string.device_hub_coffee_param_standby_temp
+        },
+    )
+
+    private fun paramValueText(value: DeviceHubV3Policy.CoffeeParamValue): String = when (value) {
+        is DeviceHubV3Policy.CoffeeParamValue.Celsius -> "${value.value} °C"
+        is DeviceHubV3Policy.CoffeeParamValue.TenthsCelsius -> "${value.tenths / 10.0} °C"
+        is DeviceHubV3Policy.CoffeeParamValue.Toggle -> host.getString(if (value.enabled) R.string.setting_on else R.string.setting_off)
+        is DeviceHubV3Policy.CoffeeParamValue.WaterSupply -> host.getString(if (value.piped) R.string.setting_water_piped else R.string.setting_water_tank)
+        is DeviceHubV3Policy.CoffeeParamValue.LeverMode -> host.getString(
+            when (value.mode) {
+                DeviceHubV3Policy.CoffeeLeverModeValue.PRESSURE_CONSTANT -> R.string.device_hub_coffee_mode_pressure_constant
+                DeviceHubV3Policy.CoffeeLeverModeValue.PRESSURE_FOLLOW -> R.string.device_hub_coffee_mode_pressure_follow
+                DeviceHubV3Policy.CoffeeLeverModeValue.FLOW_SLOW -> R.string.device_hub_coffee_mode_flow_slow
+                DeviceHubV3Policy.CoffeeLeverModeValue.FLOW_FAST -> R.string.device_hub_coffee_mode_flow_fast
+            },
+        )
+        is DeviceHubV3Policy.CoffeeParamValue.RunMode -> host.getString(if (value.studio) R.string.setting_run_studio else R.string.setting_run_cafe)
+        is DeviceHubV3Policy.CoffeeParamValue.StandbyMinutes -> when (value.minutes) {
+            0 -> host.getString(R.string.machine_settings_standby_never)
+            60 -> host.getString(R.string.settings_one_hour)
+            120 -> host.getString(R.string.settings_two_hours)
+            15, 30 -> host.getString(R.string.machine_settings_minutes, value.minutes.toString())
+            else -> host.getString(R.string.settings_readback_standby_nonpreset, value.minutes.toString())
+        }
     }
 
     fun render(service: MobileService?) {
@@ -713,24 +1225,49 @@ internal class CoffeeDetailPane(
 
         brewLockBanner.visibility = if (extractionActive) View.VISIBLE else View.GONE
 
-        val statusLabel = when {
-            ready -> host.getString(R.string.device_hub_status_connected)
-            state == DeviceState.DISCONNECTED -> host.getString(R.string.device_hub_status_disconnected)
-            else -> DeviceStatusText.coffeeLabel(host, state, snapshot?.coffeeFailure)
+        val displayCoffeeIdle = LiveTelemetry.machineDisplay(
+            snapshot?.coffee,
+            state,
+            snapshot?.coffeeAt,
+            MobileMonotonicClock.elapsedRealtime(),
+        ) as? IdleTelemetry
+        val coffeeDisplay = DeviceHubV3Policy.coffeeDisplayState(
+            coffeeState = state,
+            sleepNowState = service?.sleepNowState,
+            freshSleepRaw = displayCoffeeIdle?.sleepStateRaw,
+            lastSleepRaw = (snapshot?.coffee as? IdleTelemetry)?.sleepStateRaw,
+        )
+
+        val statusLabel = when (coffeeDisplay) {
+            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> host.getString(R.string.device_hub_status_connected)
+            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> host.getString(R.string.device_hub_status_connected_asleep)
+            DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> host.getString(R.string.sleep_entering)
+            DeviceHubV3Policy.CoffeeDisplayState.NOT_READY ->
+                if (state == DeviceState.DISCONNECTED) host.getString(R.string.device_hub_status_disconnected)
+                else DeviceStatusText.coffeeLabel(host, state, snapshot?.coffeeFailure)
         }
-        val statusTone = when {
-            ready -> DeviceHubChrome.StatusTone.LIVE
-            state == DeviceState.FAILED || state == DeviceState.UNSUPPORTED -> DeviceHubChrome.StatusTone.DANGER
-            TaskShellDeviceStatus.connecting(state) -> DeviceHubChrome.StatusTone.WARN
-            else -> DeviceHubChrome.StatusTone.NEUTRAL
+        val statusTone = when (coffeeDisplay) {
+            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> DeviceHubChrome.StatusTone.LIVE
+            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> DeviceHubChrome.StatusTone.NEUTRAL
+            DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> DeviceHubChrome.StatusTone.WARN
+            DeviceHubV3Policy.CoffeeDisplayState.NOT_READY -> when {
+                state == DeviceState.FAILED || state == DeviceState.UNSUPPORTED -> DeviceHubChrome.StatusTone.DANGER
+                TaskShellDeviceStatus.connecting(state) -> DeviceHubChrome.StatusTone.WARN
+                else -> DeviceHubChrome.StatusTone.NEUTRAL
+            }
         }
         DeviceHubChrome.styleStatus(statusIndicator, host, style, warning, statusLabel, statusTone)
 
         val fw = service?.coffeeFirmware
         val fwShort = fw?.let { "v${it.major}.${it.minor}.${it.patch}" }
         val autoOn = app.autoConnect.enabled(DeviceRole.COFFEE)
+        val fwSegment = fwShort?.let { host.getString(R.string.device_hub_coffee_firmware_short, it) }
         val subText = when {
-            fwShort != null -> host.getString(R.string.device_hub_coffee_firmware_short, fwShort)
+            coffeeDisplay == DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> listOfNotNull(
+                fwSegment,
+                host.getString(R.string.device_hub_coffee_asleep_hint),
+            ).joinToString(" · ")
+            fwSegment != null -> fwSegment
             !autoOn -> host.getString(R.string.device_hub_coffee_auto_off_meta)
             else -> ""
         }
@@ -755,6 +1292,7 @@ internal class CoffeeDetailPane(
                 style,
                 primary = connIsPrimary,
                 ghost = !connIsPrimary,
+                photo = photoMode,
             )
         }
         val connLabel = if (ready) {
@@ -787,10 +1325,12 @@ internal class CoffeeDetailPane(
         autoReconnectSwitch.isEnabled = !BuildConfig.MANUAL_REAL_BLE_EXISTING_ID
         updatingAutoSwitch = false
 
-        // Collapsed maintenance details
-        val fwDescribe = FirmwarePresentation(host).describe(fw, state, BuildConfig.MOCK_MODE, snapshot?.coffeeFailure)
-        DeviceHubChrome.updateText(firmwareValue, fwShort ?: fwDescribe)
+        // Structured inline active machine parameters (no modal dialog)
+        val reported = snapshot?.settings
+        val readback = DeviceHubV3Policy.coffeeReadbackSnapshot(reported.takeIf { ready })
+        renderParamsCard(readback)
 
+        // Flat maintenance details
         DeviceHubChrome.styleStatus(
             alarmIndicator,
             host,
@@ -806,7 +1346,6 @@ internal class CoffeeDetailPane(
         )
 
         val simulatedMock = BuildConfig.MOCK_MODE && service?.isFirmwareVmActive != true
-        val reported = snapshot?.settings
         val cupCountFresh = ready && service?.machineSettingsFresh == true
         val cupsText = reported?.cupCount?.takeIf { cupCountFresh }?.let {
             host.resources.getQuantityString(R.plurals.settings_maintenance_cup_count, it, it)
@@ -832,13 +1371,23 @@ internal class CoffeeDetailPane(
             reported?.cupCount?.let { it > 0 && it == idle?.cupCount } == true &&
             service?.cupResetState != CupResetTracker.State.UNKNOWN &&
             service?.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP)
-        cupResetBtn.alpha = if (cupResetBtn.isEnabled) 1f else 0.45f
 
         val recoveryGuide = if (simulatedMock) null else service?.machineRecoveryGuide()
         recoveryCard.present(recoveryGuide, presentation)
         val blockedMsg = transientCupBlocked?.takeIf { recoveryGuide == null }.orEmpty()
         cupBlockedBanner.visibility = if (blockedMsg.isEmpty()) View.GONE else View.VISIBLE
         if (blockedMsg.isNotEmpty()) DeviceHubChrome.updateText(cupBlockedBanner, blockedMsg)
+
+        val filterInstalled = readback?.filterInstalled
+        val showFilter = filterInstalled != null
+        filterDivider.visibility = if (showFilter) View.VISIBLE else View.GONE
+        filterRow.visibility = if (showFilter) View.VISIBLE else View.GONE
+        if (filterInstalled != null) {
+            DeviceHubChrome.updateText(
+                filterValue,
+                host.getString(if (filterInstalled) R.string.settings_filter_installed else R.string.settings_filter_absent),
+            )
+        }
 
         val rememberedMac = if (BuildConfig.MOCK_MODE) null else {
             host.getSharedPreferences(DeviceAutoConnectPreferences.PREFS_NAME, Context.MODE_PRIVATE)
@@ -986,6 +1535,7 @@ internal class ScaleDetailPane(
     private val changeBtn: Button
     private val primaryConnBtn: Button
     private var primaryConnWasPrimary: Boolean? = null
+    private var photoMode = false
 
     private val mainCard: LinearLayout
     private val autoReconnectSwitch: HoyiSwitch
@@ -1009,7 +1559,7 @@ internal class ScaleDetailPane(
             fontFeatureSettings = "tnum"
         }
 
-        val headActions = SettingsWrappingActions(host, style.dp(6))
+        val headActions = SettingsWrappingActions(host, style.dp(DeviceHubV3Policy.ACTION_GROUP_GAP_DP))
         changeBtn = DeviceHubChrome.outlineButton(host, style, "device-hub/scale/change").apply {
             text = host.getString(R.string.device_hub_action_change)
             setOnClickListener { host.openBleScanDialog(DeviceRole.BOOKOO) }
@@ -1128,8 +1678,18 @@ internal class ScaleDetailPane(
     }
 
     fun setPhotoMode(photo: Boolean) {
+        photoMode = photo
         DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
+        DeviceHubChrome.applyOutlineButtonStyle(changeBtn, host, style, photo)
+        DeviceHubChrome.styleRestrainedButton(
+            primaryConnBtn,
+            host,
+            style,
+            primary = primaryConnWasPrimary == true,
+            ghost = primaryConnWasPrimary != true,
+            photo = photo,
+        )
     }
 
     fun render(service: MobileService?) {
@@ -1185,6 +1745,7 @@ internal class ScaleDetailPane(
                 style,
                 primary = connIsPrimary,
                 ghost = !connIsPrimary,
+                photo = photoMode,
             )
         }
         DeviceHubChrome.updateText(
@@ -1315,7 +1876,7 @@ internal class LabelPrinterDetailPane(
             secondary = true,
         )
 
-        val headActions = SettingsWrappingActions(host, style.dp(6))
+        val headActions = SettingsWrappingActions(host, style.dp(DeviceHubV3Policy.ACTION_GROUP_GAP_DP))
         chooseBtn = DeviceHubChrome.primaryButton(host, style, "device-hub/label/choose").apply {
             text = host.getString(R.string.device_hub_label_choose)
             setOnClickListener { openPicker() }
@@ -1423,6 +1984,11 @@ internal class LabelPrinterDetailPane(
     fun setPhotoMode(photo: Boolean) {
         DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
+        DeviceHubChrome.applyPrimaryButtonStyle(chooseBtn, host, style, photo)
+        DeviceHubChrome.applyOutlineButtonStyle(rebindBtn, host, style, photo)
+        DeviceHubChrome.applyGhostButtonStyle(unbindBtn, host, style, photo, danger = true)
+        DeviceHubChrome.applyOutlineButtonStyle(selfTestBtn, host, style, photo)
+        DeviceHubChrome.applyGhostButtonStyle(primaryBtn, host, style, photo)
     }
 
     fun close() {
@@ -1497,7 +2063,6 @@ internal class LabelPrinterDetailPane(
         rebindBtn.isEnabled = actionState.rebindEnabled
         unbindBtn.visibility = if (current.isBound) View.VISIBLE else View.GONE
         unbindBtn.isEnabled = actionState.unbindEnabled
-        unbindBtn.alpha = if (actionState.unbindEnabled) 1f else 0.45f
         selfTestBtn.isEnabled = actionState.selfTestEnabled
 
         testConnDivider.visibility = if (current.isBound) View.VISIBLE else View.GONE
@@ -1612,6 +2177,7 @@ internal class ReceiptPrinterDetailPane(
     private val statusIndicator: DeviceHubChrome.StatusIndicator
     private val selectBtn: Button
     private var selectWasPrimary: Boolean? = null
+    private var photoMode = false
     private val testPrintBtn: Button
     private val extractionBanner: TextView
     private val statusLine: TextView
@@ -1643,7 +2209,7 @@ internal class ReceiptPrinterDetailPane(
             secondary = true,
         )
 
-        val actions = SettingsWrappingActions(host, style.dp(6))
+        val actions = SettingsWrappingActions(host, style.dp(DeviceHubV3Policy.ACTION_GROUP_GAP_DP))
         selectBtn = DeviceHubChrome.primaryButton(host, style, "device-hub/receipt/select").apply {
             setOnClickListener {
                 if (host.isExtractionActive(host.currentService)) return@setOnClickListener
@@ -1815,8 +2381,19 @@ internal class ReceiptPrinterDetailPane(
         }
 
     fun setPhotoMode(photo: Boolean) {
+        photoMode = photo
         DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
+        DeviceHubChrome.styleRestrainedButton(
+            selectBtn,
+            host,
+            style,
+            primary = selectWasPrimary == true,
+            photo = photo,
+        )
+        DeviceHubChrome.applyOutlineButtonStyle(testPrintBtn, host, style, photo)
+        DeviceHubChrome.applyGhostButtonStyle(signatureBtn, host, style, photo)
+        DeviceHubChrome.applyGhostButtonStyle(compactPriorityBtn, host, style, photo)
     }
 
     private fun saveOptions(next: ShotPrintOptions) {
@@ -1862,7 +2439,7 @@ internal class ReceiptPrinterDetailPane(
         val selectPrimary = !hasPrinter
         if (selectWasPrimary != selectPrimary) {
             selectWasPrimary = selectPrimary
-            DeviceHubChrome.styleRestrainedButton(selectBtn, host, style, primary = selectPrimary)
+            DeviceHubChrome.styleRestrainedButton(selectBtn, host, style, primary = selectPrimary, photo = photoMode)
         }
         DeviceHubChrome.updateText(
             selectBtn,
@@ -1876,7 +2453,6 @@ internal class ReceiptPrinterDetailPane(
             printing = printingTest,
         )
         testPrintBtn.isEnabled = canTestPrint
-        testPrintBtn.alpha = if (canTestPrint) 1f else 0.42f
 
         updatingControls = true
         paperChoice.present(options.paper == ThermalPaperSpec.PAPER_58MM)

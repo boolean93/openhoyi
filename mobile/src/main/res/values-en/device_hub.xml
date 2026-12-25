@@ -13,6 +13,7 @@
     <string name="device_hub_group_lan">LAN Links</string>
 
     <string name="device_hub_status_connected">Connected</string>
+    <string name="device_hub_status_connected_asleep">Connected · Asleep</string>
     <string name="device_hub_status_disconnected">Disconnected</string>
     <string name="device_hub_status_bound">Bound</string>
     <string name="device_hub_status_unbound">Unbound</string>
@@ -27,7 +28,8 @@
     <string name="device_hub_tile_lan_pending">%1$d pair</string>
 
     <string name="device_hub_scan_connect">Scan &amp; Connect</string>
-    <string name="device_hub_action_change">Change</string>
+    <string name="device_hub_action_scan">Scan</string>
+    <string name="device_hub_action_change">Scan &amp; Switch</string>
     <string name="device_hub_action_disconnect">Disconnect</string>
     <string name="device_hub_scan_dialog_title">Scan Nearby Devices</string>
     <string name="device_hub_scan_dialog_subtitle">Finds nearby espresso machines and scales. Printers connect on demand on their own pages.</string>
@@ -46,20 +48,38 @@
     <string name="device_hub_service_shutdown_desc">Stops the background service and disconnects active devices</string>
 
     <string name="device_hub_coffee_firmware_short">Firmware %1$s</string>
+    <string name="device_hub_coffee_asleep_hint">Bluetooth connected; use the machine lever to wake</string>
     <string name="device_hub_coffee_auto_title">Auto-Reconnect</string>
     <string name="device_hub_coffee_auto_desc">Reconnect in foreground; manual disconnect pauses for 5 min</string>
     <string name="device_hub_coffee_auto_off_meta">Auto-reconnect off</string>
+    <string name="device_hub_coffee_params_title">Active Machine Parameters</string>
+    <string name="device_hub_coffee_params_empty">Active parameters load automatically once the coffee machine connects.</string>
+    <string name="device_hub_coffee_group_temp">Temperature &amp; Heating</string>
+    <string name="device_hub_coffee_group_mode">Water &amp; Mode</string>
+    <string name="device_hub_coffee_group_standby">Sleep &amp; Standby</string>
+    <string name="device_hub_coffee_param_brew_temp">Brew Temp</string>
+    <string name="device_hub_coffee_param_brew_comp">Temp Offset</string>
+    <string name="device_hub_coffee_param_steam_temp">Steam Temp</string>
+    <string name="device_hub_coffee_param_brew_heat">Brew Heating</string>
+    <string name="device_hub_coffee_param_steam_heat">Steam Heating</string>
+    <string name="device_hub_coffee_param_water">Water Supply</string>
+    <string name="device_hub_coffee_param_lever_mode">Machine Mode</string>
+    <string name="device_hub_coffee_param_run_mode">Operating Mode</string>
+    <string name="device_hub_coffee_param_light">Lighting</string>
+    <string name="device_hub_coffee_param_sleep_schedule">Sleep Schedule</string>
+    <string name="device_hub_coffee_param_standby_delay">Auto Standby</string>
+    <string name="device_hub_coffee_param_standby_temp">Standby Temp</string>
+    <string name="device_hub_coffee_mode_pressure_constant">Pressure · Constant</string>
+    <string name="device_hub_coffee_mode_pressure_follow">Pressure · Follow</string>
+    <string name="device_hub_coffee_mode_flow_slow">Flow · Slow</string>
+    <string name="device_hub_coffee_mode_flow_fast">Flow · Fast</string>
     <string name="device_hub_coffee_info_maintenance_title">Device Info &amp; Maintenance</string>
-    <string name="device_hub_coffee_raw_diagnostics">Raw Status Diagnostics</string>
-    <string name="device_hub_coffee_raw_diagnostics_desc">Inspect live low-level machine readback</string>
-    <string name="device_hub_action_view">View</string>
     <string name="device_hub_action_reset">Reset</string>
-    <string name="device_hub_coffee_firmware_label">Firmware Version</string>
-    <string name="device_hub_coffee_firmware_desc">Read-only; wireless updates are not supported</string>
     <string name="device_hub_coffee_alarm_label">Machine Alarms</string>
     <string name="device_hub_coffee_alarm_desc">Live water, temperature, and sensor monitoring</string>
     <string name="device_hub_coffee_cups_label">Cumulative Cup Count</string>
     <string name="device_hub_coffee_cups_desc">Reset requires two-step manual confirmation</string>
+    <string name="device_hub_coffee_filter_label">Filter Status</string>
     <string name="device_hub_coffee_mac_label">Device Address</string>
 
     <string name="device_hub_scale_auto_title">Auto-Reconnect</string>

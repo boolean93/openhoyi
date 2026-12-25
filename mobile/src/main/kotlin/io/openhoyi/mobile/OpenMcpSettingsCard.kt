@@ -139,6 +139,9 @@ internal class OpenMcpSettingsCard(
     private val refreshBtn = DeviceHubChrome.ghostButton(activity, style, "settings/mcp/refresh-broadcast").apply {
         text = activity.getString(R.string.device_hub_lan_refresh)
     }
+    private val refreshPinBtn = DeviceHubChrome.outlineButton(activity, style, "settings/mcp/refresh-pin").apply {
+        text = activity.getString(R.string.open_mcp_pin_refresh)
+    }
 
     private val observerKey = "settings-mcp-card-${System.identityHashCode(mainCard)}"
     private var updatingToggle = false
@@ -231,10 +234,7 @@ internal class OpenMcpSettingsCard(
         )
         val pairingRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
         val pinCol = style.column()
-        val refreshPinBtn = DeviceHubChrome.outlineButton(activity, style, "settings/mcp/refresh-pin").apply {
-            text = activity.getString(R.string.open_mcp_pin_refresh)
-            setOnClickListener { owner.rotatePairingPin() }
-        }
+        refreshPinBtn.setOnClickListener { owner.rotatePairingPin() }
         style.add(pinCol, pinDisplay, 6)
         style.add(pinCol, pinCountdown, 4)
         pinCol.addView(refreshPinBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(10) })
@@ -276,6 +276,11 @@ internal class OpenMcpSettingsCard(
     override fun setPhotoMode(photo: Boolean) {
         DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
+        DeviceHubChrome.applyGhostButtonStyle(copyEndpointBtn, activity, style, photo)
+        DeviceHubChrome.applyOutlineButtonStyle(addManualBtn, activity, style, photo)
+        DeviceHubChrome.applyOutlineButtonStyle(refreshPinBtn, activity, style, photo)
+        DeviceHubChrome.applyGhostButtonStyle(auditBtn, activity, style, photo)
+        DeviceHubChrome.applyGhostButtonStyle(refreshBtn, activity, style, photo)
     }
 
     override fun close() {
