@@ -943,10 +943,24 @@ internal object AiReadOnlyQuery {
                 .put("brewPressureBar", machine.brewPressureTenthsBar / 10.0)
                 .put("steamTemperatureC", machine.steamTemperatureHundredthsC / 100.0)
                 .put("steamPressureBar", machine.steamPressureTenthsBar / 10.0)
+                .put("sleepState", when (machine.sleepStateRaw) {
+                    0 -> "awake"
+                    1 -> "asleep"
+                    else -> "unknown"
+                })
+                .put("asleep", when (machine.sleepStateRaw) {
+                    0 -> false
+                    1 -> true
+                    else -> JSONObject.NULL
+                })
             is ExtractionTelemetry -> machineJson
                 .put("brewTemperatureC", correctedBrewC ?: JSONObject.NULL)
                 .put("brewPressureBar", machine.pressureTenthsBar / 10.0)
-            else -> Unit
+                .put("sleepState", "awake")
+                .put("asleep", false)
+            else -> machineJson
+                .put("sleepState", "unknown")
+                .put("asleep", JSONObject.NULL)
         }
         return JSONObject().put("status", "available").put("capturedAtEpochMs", capturedAtEpochMs)
             .put("machine", machineJson)

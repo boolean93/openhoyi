@@ -228,7 +228,7 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
                 runOnMainSync { activeService?.mcpDisconnectDevice(DeviceRole.BOOKOO) == true }
             },
             sleepCoffeeAction = {
-                runOnMainSync { activeService?.enterSleepNow() ?: "Mobile device service unavailable" }
+                runOnMainSync { invokeServiceSleep(activeService) { it.enterSleepNow() } }
             },
             disconnectLabelPrinterAction = {
                 app.labelPrinters.disconnectForMcp()
@@ -845,4 +845,21 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
         }
         fallback
     }.getOrNull()
+
+    companion object {
+        internal const val SERVICE_UNAVAILABLE_MESSAGE = "Mobile device service unavailable"
+
+        /**
+         * Bridges nullable [MobileService] to a nullable-error sleep function where `null` means success.
+         * Never use `service?.enterSleepNow() ?: error` because a `null` success return would be
+         * misclassified as service unavailability.
+         */
+        internal fun <S> invokeServiceSleep(
+            service: S?,
+            enterSleep: (S) -> String?,
+        ): String? {
+            val svc = service ?: return SERVICE_UNAVAILABLE_MESSAGE
+            return enterSleep(svc)
+        }
+    }
 }

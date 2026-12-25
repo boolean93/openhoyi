@@ -94,7 +94,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolCurrentStatus() = McpToolDefinition(
         name = "get_current_status",
         title = "Get Current Machine & Scale Status",
-        description = "Read live connection status, current pressure (bar), compensated brew temperature (°C), machine flow (mL/s), water (mL), Bluetooth scale weight (g), flow (g/s), battery, active extraction state, and machine alarms. Returns unavailable if the mobile service snapshot is not active.",
+        description = "Read live connection status, sleepState ('awake'/'asleep'/'unknown') and asleep (true/false/null), current pressure (bar), compensated brew temperature (°C), machine flow (mL/s), water (mL), Bluetooth scale weight (g), flow (g/s), battery, active extraction state, and machine alarms. Returns unavailable if the mobile service snapshot is not active.",
         requiredScope = OpenMcpScope.READ,
         inputSchema = McpSchemaBuilder.obj(),
         annotations = readAnnotations,

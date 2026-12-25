@@ -2032,6 +2032,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 mock.coffeeState = DeviceState.READY
                 mock.coffeeFailure = null
                 mock.hasPairedCoffeeOnce = true
+                autoConnect.pause(DeviceRole.COFFEE, false)
                 refreshMock(mock)
                 event(ResourceMessage(R.string.service_coffee_mock), "mock.connect.ready")
             } else {
@@ -2122,7 +2123,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (io.openhoyi.session.ScaleSelectionPolicy.adapter(protocolId) == null) {
             event(ResourceMessage(R.string.scale_protocol_unsupported)); return
         }
-        if (mock != null) { event(ResourceMessage(R.string.service_scale_mock), "mock.connect"); return }
+        if (mock != null) {
+            applyMockScaleReconnect(mock, { autoConnect.pause(DeviceRole.BOOKOO, it) }) { refreshMock(mock) }
+            event(ResourceMessage(R.string.service_scale_mock), "mock.connect")
+            return
+        }
         if (manualShotActive) { event(ResourceMessage(R.string.service_scale_manual_block)); return }
         manualDeviceUse()
         if (ShotGate.active(shotState)) { event(ResourceMessage(R.string.service_scale_shot_block)); return }
@@ -2225,16 +2230,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal fun mcpDisconnectDevice(role: DeviceRole): Boolean {
         val mockRuntime = mock
         if (mockRuntime != null) {
-            if (role == DeviceRole.COFFEE) {
-                mockRuntime.coffeeState = DeviceState.DISCONNECTED
-                mockRuntime.coffeeFailure = null
-                autoConnect.pause(DeviceRole.COFFEE, true)
+            applyMockMcpDisconnect(mockRuntime, role, { r, paused -> autoConnect.pause(r, paused) }) {
                 refreshMock(mockRuntime)
+            }
+            if (role == DeviceRole.COFFEE) {
                 event(ResourceMessage(R.string.service_disconnect, getString(R.string.home_coffee)), "mcp.mock.disconnect.coffee")
             } else {
-                mockRuntime.scaleConnected = false
-                autoConnect.pause(DeviceRole.BOOKOO, true)
-                refreshMock(mockRuntime)
                 event(ResourceMessage(R.string.service_disconnect, getString(R.string.home_scale)), "mcp.mock.disconnect.scale")
             }
             return true

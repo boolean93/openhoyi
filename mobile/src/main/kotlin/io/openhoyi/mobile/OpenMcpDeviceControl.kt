@@ -497,3 +497,29 @@ internal class GatedOpenMcpDeviceController(
         )
     }
 }
+
+internal fun applyMockMcpDisconnect(
+    mock: MockDeviceRuntime,
+    role: DeviceRole,
+    setPaused: (DeviceRole, Boolean) -> Unit,
+    refresh: () -> Unit,
+) {
+    if (role == DeviceRole.COFFEE) {
+        mock.coffeeState = DeviceState.DISCONNECTED
+        mock.coffeeFailure = null
+    } else {
+        mock.scaleConnected = false
+    }
+    setPaused(role, true)
+    refresh()
+}
+
+internal fun applyMockScaleReconnect(
+    mock: MockDeviceRuntime,
+    setPaused: (Boolean) -> Unit,
+    refresh: () -> Unit,
+) {
+    mock.scaleConnected = true
+    setPaused(false)
+    refresh()
+}

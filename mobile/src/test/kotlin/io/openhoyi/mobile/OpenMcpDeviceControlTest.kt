@@ -646,4 +646,153 @@ class OpenMcpDeviceControlTest {
             assertEquals(0, h.sleepCalls)
         }
     }
+
+    @Test
+    fun invokeServiceSleepBridgeDistinguishesNullSuccessFromMissingServiceAndError() {
+        // 1. Service present and enterSleepNow() returns null -> success (never misclassified as unavailable!)
+        val okService = Any()
+        assertEquals(null, OpenMcpOwner.invokeServiceSleep(okService) { null })
+
+        // Verify full end-to-end through GatedOpenMcpDeviceController using invokeServiceSleep
+        var sleepInvoked = 0
+        val controller = GatedOpenMcpDeviceController(
+            snapshotProvider = { readyIdleSnapshot() },
+            disconnectCoffeeAction = { false },
+            disconnectScaleAction = { false },
+            sleepCoffeeAction = {
+                OpenMcpOwner.invokeServiceSleep(okService) {
+                    sleepInvoked++
+                    null
+                }
+            },
+            disconnectLabelPrinterAction = { McpLabelDisconnectResult.AlreadyDisconnected },
+            postSleepStateProvider = { SleepNowTracker.State.CONFIRMED },
+        )
+        val okOutcome = controller.sleepCoffeeMachine()
+        assertTrue("Expected SleepRequested when enterSleepNow returns null", okOutcome is OpenMcpSleepOutcome.SleepRequested)
+        assertEquals(1, sleepInvoked)
+        assertEquals("CONFIRMED", (okOutcome as OpenMcpSleepOutcome.SleepRequested).sleepNowState)
+
+        // 2. Service present and enterSleepNow() returns error string -> rejected with exact message
+        assertEquals("Machine busy", OpenMcpOwner.invokeServiceSleep(okService) { "Machine busy" })
+        val errController = GatedOpenMcpDeviceController(
+            snapshotProvider = { readyIdleSnapshot() },
+            disconnectCoffeeAction = { false },
+            disconnectScaleAction = { false },
+            sleepCoffeeAction = { OpenMcpOwner.invokeServiceSleep(okService) { "Machine busy" } },
+            disconnectLabelPrinterAction = { McpLabelDisconnectResult.AlreadyDisconnected },
+        )
+        val errOutcome = errController.sleepCoffeeMachine()
+        assertTrue(errOutcome is OpenMcpSleepOutcome.Rejected)
+        assertEquals("sleep_rejected", (errOutcome as OpenMcpSleepOutcome.Rejected).reason)
+        assertEquals("Machine busy", errOutcome.message)
+
+        // 3. Service is null -> returns Mobile device service unavailable
+        assertEquals(
+            OpenMcpOwner.SERVICE_UNAVAILABLE_MESSAGE,
+            OpenMcpOwner.invokeServiceSleep<Any>(null) { error("must not invoke") },
+        )
+    }
+
+    @Test
+    fun mockScaleDisconnectThenReconnectRestoresConnectedStateAndClearsPause() {
+        val mock = MockDeviceRuntime { "" }
+        assertEquals(DeviceState.READY, mock.sample(1_000L).scaleState)
+
+        var scalePaused = false
+        var refreshCount = 0
+        applyMockMcpDisconnect(
+            mock = mock,
+            role = io.openhoyi.session.DeviceRole.BOOKOO,
+            setPaused = { role, paused ->
+                assertEquals(io.openhoyi.session.DeviceRole.BOOKOO, role)
+                scalePaused = paused
+            },
+            refresh = { refreshCount++ },
+        )
+        assertFalse(mock.scaleConnected)
+        assertTrue(scalePaused)
+        assertEquals(1, refreshCount)
+        assertEquals(DeviceState.DISCONNECTED, mock.sample(2_000L).scaleState)
+
+        // Reconnecting Mock scale restores scaleConnected=true, clears pause, and refreshes snapshot
+        applyMockScaleReconnect(
+            mock = mock,
+            setPaused = { paused -> scalePaused = paused },
+            refresh = { refreshCount++ },
+        )
+        assertTrue(mock.scaleConnected)
+        assertFalse(scalePaused)
+        assertEquals(2, refreshCount)
+        val restored = mock.sample(3_000L)
+        assertEquals(DeviceState.READY, restored.scaleState)
+        assertNotNull(restored.scaleObservation)
+    }
+
+    @Test
+    fun currentStatusExposesBackwardCompatibleSleepStateFields() {
+        val now = 10_000L
+        val awakeStatus = AiReadOnlyQuery.currentStatus(
+            state = MobileSnapshot(
+                coffeeState = DeviceState.READY,
+                coffee = idleTelemetry(sleepStateRaw = 0),
+                coffeeAt = 9_500L,
+            ),
+            now = now,
+            capturedAtEpochMs = 1_700_000_000_000L,
+        ).getJSONObject("machine")
+        assertEquals("READY", awakeStatus.getString("connectionState"))
+        assertEquals("idle", awakeStatus.getString("observedMode"))
+        assertEquals("awake", awakeStatus.getString("sleepState"))
+        assertFalse(awakeStatus.getBoolean("asleep"))
+
+        val asleepStatus = AiReadOnlyQuery.currentStatus(
+            state = MobileSnapshot(
+                coffeeState = DeviceState.READY,
+                coffee = idleTelemetry(sleepStateRaw = 1),
+                coffeeAt = 9_500L,
+            ),
+            now = now,
+            capturedAtEpochMs = 1_700_000_000_000L,
+        ).getJSONObject("machine")
+        assertEquals("READY", asleepStatus.getString("connectionState"))
+        assertEquals("idle", asleepStatus.getString("observedMode"))
+        assertEquals("asleep", asleepStatus.getString("sleepState"))
+        assertTrue(asleepStatus.getBoolean("asleep"))
+
+        val unknownSleepStatus = AiReadOnlyQuery.currentStatus(
+            state = MobileSnapshot(
+                coffeeState = DeviceState.READY,
+                coffee = idleTelemetry(sleepStateRaw = 2),
+                coffeeAt = 9_500L,
+            ),
+            now = now,
+            capturedAtEpochMs = 1_700_000_000_000L,
+        ).getJSONObject("machine")
+        assertEquals("idle", unknownSleepStatus.getString("observedMode"))
+        assertEquals("unknown", unknownSleepStatus.getString("sleepState"))
+        assertTrue(unknownSleepStatus.isNull("asleep"))
+
+        val extractionStatus = AiReadOnlyQuery.currentStatus(
+            state = MobileSnapshot(
+                coffeeState = DeviceState.READY,
+                coffee = extractionTelemetry(),
+                coffeeAt = 9_500L,
+            ),
+            now = now,
+            capturedAtEpochMs = 1_700_000_000_000L,
+        ).getJSONObject("machine")
+        assertEquals("extraction", extractionStatus.getString("observedMode"))
+        assertEquals("awake", extractionStatus.getString("sleepState"))
+        assertFalse(extractionStatus.getBoolean("asleep"))
+
+        val disconnectedStatus = AiReadOnlyQuery.currentStatus(
+            state = MobileSnapshot(coffeeState = DeviceState.DISCONNECTED),
+            now = now,
+            capturedAtEpochMs = 1_700_000_000_000L,
+        ).getJSONObject("machine")
+        assertEquals("unknown", disconnectedStatus.getString("observedMode"))
+        assertEquals("unknown", disconnectedStatus.getString("sleepState"))
+        assertTrue(disconnectedStatus.isNull("asleep"))
+    }
 }

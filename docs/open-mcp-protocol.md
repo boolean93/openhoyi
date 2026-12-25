@@ -94,6 +94,8 @@
 - **正常返回（`isError=false`）**：
   - 成功发送休眠：`status="sleep_requested"`, `sleepSent=true`, `alreadyAsleep=false`, `coffeeState="READY"`, `sleepNowState`, `bleRemainsConnected=true`, `message`（明确提示：**仅发送休眠指令，不等同于断开 BLE 连接；如需彻底断连请另调 `disconnect_device(device="coffee")`**）
   - 已处于休眠态（幂等）：`status="already_asleep"`, `sleepSent=false`, `alreadyAsleep=true`, `bleRemainsConnected=true`
+- **状态可观测性（`get_current_status`）**：
+  - `machine` 对象向后兼容地提供 `sleepState`（`"awake"` / `"asleep"` / `"unknown"`）与 `asleep`（`false` / `true` / `null`），调用方可在休眠前后直接区分空闲清醒与空闲休眠，同时不改变既有 `connectionState` 与 `observedMode`（`"idle"` / `"extraction"` / `"unknown"`）语义。
 
 ### 5.4 活跃态拦截与错误码矩阵
 
