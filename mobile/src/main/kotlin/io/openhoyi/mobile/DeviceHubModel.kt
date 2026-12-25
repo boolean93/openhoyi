@@ -1,6 +1,7 @@
 package io.openhoyi.mobile
 
 import io.openhoyi.protocol.ScaleCapabilities
+import io.openhoyi.protocol.Settings
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
 import io.openhoyi.session.SleepNowTracker
@@ -189,6 +190,107 @@ internal object DeviceHubV3Policy {
     enum class ScaleSummaryKind { FULL, MANUAL_STOP, TARE_ONLY, READ_ONLY, UNBOUND }
 
     enum class CoffeeDisplayState { NOT_READY, CONNECTED, ENTERING_SLEEP, ASLEEP }
+
+    enum class CoffeeParamGroupKey {
+        TEMPERATURE_HEATING,
+        WATER_MODE,
+        SLEEP_STANDBY,
+    }
+
+    enum class CoffeeParamItemKey {
+        BREW_TEMP,
+        BREW_COMPENSATION,
+        STEAM_TEMP,
+        BREW_HEATING,
+        STEAM_HEATING,
+        WATER_SUPPLY,
+        LEVER_MODE,
+        RUN_MODE,
+        LIGHTING,
+        SLEEP_SCHEDULE,
+        STANDBY_DELAY,
+        STANDBY_TEMP,
+    }
+
+    enum class CoffeeLeverModeValue {
+        PRESSURE_CONSTANT,
+        PRESSURE_FOLLOW,
+        FLOW_SLOW,
+        FLOW_FAST,
+    }
+
+    sealed interface CoffeeParamValue {
+        data class Celsius(val value: Int) : CoffeeParamValue
+        data class TenthsCelsius(val tenths: Int) : CoffeeParamValue
+        data class Toggle(val enabled: Boolean) : CoffeeParamValue
+        data class WaterSupply(val piped: Boolean) : CoffeeParamValue
+        data class LeverMode(val mode: CoffeeLeverModeValue) : CoffeeParamValue
+        data class RunMode(val studio: Boolean) : CoffeeParamValue
+        data class StandbyMinutes(val minutes: Int) : CoffeeParamValue
+    }
+
+    data class CoffeeParamEntry(
+        val key: CoffeeParamItemKey,
+        val value: CoffeeParamValue,
+    )
+
+    data class CoffeeParamGroup(
+        val key: CoffeeParamGroupKey,
+        val items: List<CoffeeParamEntry>,
+    )
+
+    data class CoffeeReadbackSnapshot(
+        val groups: List<CoffeeParamGroup>,
+        val filterInstalled: Boolean?,
+    )
+
+    /**
+     * Projects decoded 0x83 `Settings` into structured, non-duplicated inline groups for `CoffeeDetailPane`.
+     * Firmware version stays in the Hero subtitle and cumulative cup count stays in Maintenance.
+     */
+    fun coffeeReadbackSnapshot(settings: Settings?): CoffeeReadbackSnapshot? {
+        if (settings == null) return null
+        val pressure = settings.flags and 0x80 != 0
+        val flow = settings.flags and 0x40 != 0
+        val leverMode = when {
+            flow && pressure -> CoffeeLeverModeValue.FLOW_FAST
+            flow -> CoffeeLeverModeValue.FLOW_SLOW
+            pressure -> CoffeeLeverModeValue.PRESSURE_FOLLOW
+            else -> CoffeeLeverModeValue.PRESSURE_CONSTANT
+        }
+        return CoffeeReadbackSnapshot(
+            groups = listOf(
+                CoffeeParamGroup(
+                    key = CoffeeParamGroupKey.TEMPERATURE_HEATING,
+                    items = listOf(
+                        CoffeeParamEntry(CoffeeParamItemKey.BREW_TEMP, CoffeeParamValue.Celsius(settings.brewTemperatureC)),
+                        CoffeeParamEntry(CoffeeParamItemKey.BREW_COMPENSATION, CoffeeParamValue.TenthsCelsius(settings.brewCompensationTenthsC)),
+                        CoffeeParamEntry(CoffeeParamItemKey.STEAM_TEMP, CoffeeParamValue.Celsius(settings.steamTemperatureC)),
+                        CoffeeParamEntry(CoffeeParamItemKey.BREW_HEATING, CoffeeParamValue.Toggle(settings.flags and 0x20 != 0)),
+                        CoffeeParamEntry(CoffeeParamItemKey.STEAM_HEATING, CoffeeParamValue.Toggle(settings.flags and 0x10 != 0)),
+                    ),
+                ),
+                CoffeeParamGroup(
+                    key = CoffeeParamGroupKey.WATER_MODE,
+                    items = listOf(
+                        CoffeeParamEntry(CoffeeParamItemKey.WATER_SUPPLY, CoffeeParamValue.WaterSupply(settings.flags and 0x02 != 0)),
+                        CoffeeParamEntry(CoffeeParamItemKey.LEVER_MODE, CoffeeParamValue.LeverMode(leverMode)),
+                        CoffeeParamEntry(CoffeeParamItemKey.RUN_MODE, CoffeeParamValue.RunMode(settings.flags and 0x04 != 0)),
+                        CoffeeParamEntry(CoffeeParamItemKey.LIGHTING, CoffeeParamValue.Toggle(settings.flags and 0x08 != 0)),
+                    ),
+                ),
+                CoffeeParamGroup(
+                    key = CoffeeParamGroupKey.SLEEP_STANDBY,
+                    items = listOf(
+                        CoffeeParamEntry(CoffeeParamItemKey.SLEEP_SCHEDULE, CoffeeParamValue.Toggle(settings.flags and 0x01 != 0)),
+                        CoffeeParamEntry(CoffeeParamItemKey.STANDBY_DELAY, CoffeeParamValue.StandbyMinutes(settings.standbyMinutes)),
+                        CoffeeParamEntry(CoffeeParamItemKey.STANDBY_TEMP, CoffeeParamValue.Celsius(settings.standbyTemperatureC)),
+                    ),
+                ),
+            ),
+            filterInstalled = settings.filterInstalled,
+        )
+    }
 
     data class TopBarScanActionState(
         val visible: Boolean,

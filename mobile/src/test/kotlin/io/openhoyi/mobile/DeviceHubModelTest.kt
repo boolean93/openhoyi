@@ -1,6 +1,8 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.protocol.ByteFrame
 import io.openhoyi.protocol.ScaleCapabilities
+import io.openhoyi.protocol.Settings
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.DeviceState
 import io.openhoyi.session.SleepNowTracker
@@ -328,5 +330,79 @@ class DeviceHubModelTest {
         val vectorXml = vectorFile.readText()
         assertTrue(vectorXml.contains("android:width=\"24dp\""))
         assertTrue(vectorXml.contains("android:height=\"24dp\""))
+    }
+
+    @Test fun coffeeReadbackSnapshotGroupsFieldsWithoutDuplicatingHeroOrMaintenance() {
+        assertNull(DeviceHubV3Policy.coffeeReadbackSnapshot(null))
+
+        // Firmware 1.1.3 (< 1.1.4) omits filterInstalled
+        val v113 = Settings(
+            firmwareMajor = 1,
+            firmwareMinor = 1,
+            firmwarePatch = 3,
+            flags = 0x20 or 0x10 or 0x01, // brewHeating + steamHeating + sleepSchedule, tank, pressure constant, cafe, light off
+            brewTemperatureC = 93,
+            brewCompensationTenthsC = 5,
+            steamTemperatureC = 120,
+            standbyMinutes = 30,
+            standbyTemperatureC = 80,
+            cupCount = 42,
+            filterFlags = 0x02,
+            raw = ByteFrame(ByteArray(13)),
+        )
+        val snap113 = DeviceHubV3Policy.coffeeReadbackSnapshot(v113)!!
+        assertNull(snap113.filterInstalled)
+        assertEquals(
+            listOf(
+                DeviceHubV3Policy.CoffeeParamGroupKey.TEMPERATURE_HEATING,
+                DeviceHubV3Policy.CoffeeParamGroupKey.WATER_MODE,
+                DeviceHubV3Policy.CoffeeParamGroupKey.SLEEP_STANDBY,
+            ),
+            snap113.groups.map { it.key },
+        )
+        val allEntries = snap113.groups.flatMap { it.items }.associate { it.key to it.value }
+        assertEquals(12, allEntries.size)
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Celsius(93), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.BREW_TEMP])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.TenthsCelsius(5), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.BREW_COMPENSATION])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Celsius(120), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.STEAM_TEMP])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Toggle(true), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.BREW_HEATING])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Toggle(true), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.STEAM_HEATING])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.WaterSupply(false), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.WATER_SUPPLY])
+        assertEquals(
+            DeviceHubV3Policy.CoffeeParamValue.LeverMode(DeviceHubV3Policy.CoffeeLeverModeValue.PRESSURE_CONSTANT),
+            allEntries[DeviceHubV3Policy.CoffeeParamItemKey.LEVER_MODE],
+        )
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.RunMode(false), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.RUN_MODE])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Toggle(false), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.LIGHTING])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Toggle(true), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.SLEEP_SCHEDULE])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.StandbyMinutes(30), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.STANDBY_DELAY])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Celsius(80), allEntries[DeviceHubV3Policy.CoffeeParamItemKey.STANDBY_TEMP])
+
+        // Firmware 1.1.4+ reports filterInstalled and flow-fast + piped + studio + lighting
+        val v114 = v113.copy(
+            firmwarePatch = 4,
+            flags = 0x80 or 0x40 or 0x08 or 0x04 or 0x02,
+            filterFlags = 0x02,
+        )
+        val snap114 = DeviceHubV3Policy.coffeeReadbackSnapshot(v114)!!
+        assertEquals(true, snap114.filterInstalled)
+        val entries114 = snap114.groups.flatMap { it.items }.associate { it.key to it.value }
+        assertEquals(
+            DeviceHubV3Policy.CoffeeParamValue.LeverMode(DeviceHubV3Policy.CoffeeLeverModeValue.FLOW_FAST),
+            entries114[DeviceHubV3Policy.CoffeeParamItemKey.LEVER_MODE],
+        )
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.WaterSupply(true), entries114[DeviceHubV3Policy.CoffeeParamItemKey.WATER_SUPPLY])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.RunMode(true), entries114[DeviceHubV3Policy.CoffeeParamItemKey.RUN_MODE])
+        assertEquals(DeviceHubV3Policy.CoffeeParamValue.Toggle(true), entries114[DeviceHubV3Policy.CoffeeParamItemKey.LIGHTING])
+    }
+
+    @Test fun coffeeDetailPaneRemovesRawDiagnosticsModalAndDuplicateFirmwareRow() {
+        val panesSource = File("src/main/kotlin/io/openhoyi/mobile/DeviceHubDetailPanes.kt").readText()
+        assertFalse(panesSource.contains("showRawDiagnosticsDialog"))
+        assertFalse(panesSource.contains("device-hub/coffee/readback-toggle"))
+        assertFalse(panesSource.contains("device-hub/coffee/raw-readback"))
+        assertFalse(panesSource.contains("device-hub/coffee/firmware-row"))
+        assertTrue(panesSource.contains("device-hub/coffee/params-card"))
+        assertTrue(panesSource.contains("device-hub/coffee/filter-row"))
     }
 }

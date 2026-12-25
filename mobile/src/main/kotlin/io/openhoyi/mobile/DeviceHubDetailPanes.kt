@@ -15,12 +15,12 @@ import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.openhoyi.printer.DetectedMedia
@@ -444,12 +444,71 @@ internal object DeviceHubChrome {
 }
 
 /**
+ * Responsive 2-column (`>= 480dp`) / 1-column (`< 480dp`) key-value parameter grid for inline machine readback.
+ * Uses clean horizontal gutter without nested card borders to preserve the v3 minimalist aesthetic.
+ */
+internal class DeviceHubParameterGrid(
+    context: Context,
+    private val twoColumnMinWidthPx: Int,
+    private val columnGapPx: Int,
+) : ViewGroup(context) {
+    private var columns = 1
+    private val rowHeights = mutableListOf<Int>()
+
+    override fun generateDefaultLayoutParams() = LayoutParams(-1, -2)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val usable = (width - paddingLeft - paddingRight).coerceAtLeast(0)
+        columns = if (usable >= twoColumnMinWidthPx) 2 else 1
+        val totalGap = columnGapPx * (columns - 1)
+        val cellWidth = ((usable - totalGap).coerceAtLeast(0)) / columns
+        val widthSpec = MeasureSpec.makeMeasureSpec(cellWidth, MeasureSpec.EXACTLY)
+        val freeHeight = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        val visible = (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }
+        rowHeights.clear()
+        var totalHeight = 0
+        visible.chunked(columns).forEach { row ->
+            var maxH = 0
+            row.forEach { child ->
+                child.measure(widthSpec, freeHeight)
+                maxH = maxOf(maxH, child.measuredHeight)
+            }
+            val exactH = MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.EXACTLY)
+            row.forEach { child -> child.measure(widthSpec, exactH) }
+            rowHeights += maxH
+            totalHeight += maxH
+        }
+        setMeasuredDimension(
+            resolveSize(width, widthMeasureSpec),
+            resolveSize(totalHeight + paddingTop + paddingBottom, heightMeasureSpec),
+        )
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val visible = (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }
+        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        var y = paddingTop
+        visible.chunked(columns).forEachIndexed { rowIdx, row ->
+            var x = 0
+            row.forEach { child ->
+                val left = if (rtl) width - paddingRight - x - child.measuredWidth else paddingLeft + x
+                child.layout(left, y, left + child.measuredWidth, y + child.measuredHeight)
+                x += child.measuredWidth + columnGapPx
+            }
+            y += rowHeights.getOrElse(rowIdx) { 0 }
+        }
+    }
+}
+
+/**
  * v3 Coffee Machine Detail Pane:
- * - Frameless Hero (`44dp` icon tile + `咖啡机` + quiet status dot + concise firmware/auto meta + restrained actions)
+ * - Frameless Hero (`44dp` icon tile + `咖啡机` + quiet status dot + firmware/asleep meta + restrained actions)
  * - Fault alarm banner ONLY when an actual hardware alarm bit is active
  * - Card 1: Auto-reconnect switch
- * - Card 2 (standalone flat card, NO folding): `设备信息与维护` heading + firmware, alarm, cup count + short `重置`,
- *   and clickable `原始状态诊断` (`查看 ›` opening diagnostics dialog)
+ * - Card 2: Structured inline active machine parameters (3 semantic groups, 2-column responsive grid on wide screens,
+ *   clean empty placeholder before readback arrives; zero redundant popup dialog or hero/maintenance duplication)
+ * - Card 3: Standalone flat `设备信息与维护` card (alarm, cup count + short `重置`, conditional filter status, optional MAC)
  */
 internal class CoffeeDetailPane(
     private val host: DeviceHubActivity,
@@ -474,14 +533,20 @@ internal class CoffeeDetailPane(
     private val autoReconnectSwitch: HoyiSwitch
     private var updatingAutoSwitch = false
 
+    private val paramsCard: LinearLayout
+    private var renderedParamsState: DeviceHubV3Policy.CoffeeReadbackSnapshot? = null
+    private var paramsRenderedOnce = false
+
     private val maintenanceCard: LinearLayout
-    private val firmwareValue: TextView
     private val alarmIndicator: DeviceHubChrome.StatusIndicator
     private val cupCountDesc: TextView
     private val cupResetStatus: TextView
     private val cupResetBtn: Button
     private val recoveryCard: MachineRecoveryCard
     private val cupBlockedBanner: TextView
+    private val filterDivider: View
+    private val filterRow: View
+    private val filterValue: TextView
     private val macDivider: View
     private val macRow: View
     private val macValue: TextView
@@ -557,7 +622,28 @@ internal class CoffeeDetailPane(
             LinearLayout.LayoutParams(-1, -2),
         )
 
-        // Card 2: Standalone Flat Maintenance Card (No Folding!)
+        // Card 2: Structured Inline Active Machine Parameters (No modal popup)
+        val paramsHeading = style.text(
+            host.getString(R.string.device_hub_coffee_params_title),
+            TaskProductVisualStyle.Type(12, 500, 16),
+            "device-hub/coffee/params-heading",
+            secondary = true,
+        ).apply {
+            setPadding(style.dp(4), 0, style.dp(4), 0)
+        }
+        parent.addView(
+            paramsHeading,
+            LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = style.dp(16)
+                bottomMargin = style.dp(8)
+            },
+        )
+
+        paramsCard = DeviceHubChrome.cleanCard(style, "device-hub/coffee/params-card", photo = false)
+        parent.addView(paramsCard, LinearLayout.LayoutParams(-1, -2))
+        renderParamsCard(null)
+
+        // Card 3: Standalone Flat Maintenance Card (No Folding, No Duplicate Firmware)
         val maintenanceHeading = style.text(
             host.getString(R.string.device_hub_coffee_info_maintenance_title),
             TaskProductVisualStyle.Type(12, 500, 16),
@@ -576,21 +662,6 @@ internal class CoffeeDetailPane(
 
         maintenanceCard = DeviceHubChrome.cleanCard(style, "device-hub/coffee/maintenance-card", photo = false)
         parent.addView(maintenanceCard, LinearLayout.LayoutParams(-1, -2))
-
-        firmwareValue = style.text("—", TaskProductVisualStyle.Type(14, 500, 20), "device-hub/coffee/firmware-value", secondary = true).apply {
-            fontFeatureSettings = "tnum"
-        }
-        maintenanceCard.addView(
-            DeviceHubChrome.kvRow(
-                visual,
-                host.getString(R.string.device_hub_coffee_firmware_label),
-                host.getString(R.string.device_hub_coffee_firmware_desc),
-                firmwareValue,
-                "device-hub/coffee/firmware-row",
-            ),
-            LinearLayout.LayoutParams(-1, -2),
-        )
-        DeviceHubChrome.hairline(style, maintenanceCard)
 
         alarmIndicator = DeviceHubChrome.statusIndicator(host, style, "device-hub/coffee/alarm-value")
         maintenanceCard.addView(
@@ -652,19 +723,16 @@ internal class CoffeeDetailPane(
         }
         style.add(maintenanceCard, cupBlockedBanner, 4)
 
-        DeviceHubChrome.hairline(style, maintenanceCard)
-
-        maintenanceCard.addView(
-            DeviceHubChrome.clickableNavRow(
-                host,
-                style,
-                host.getString(R.string.device_hub_coffee_raw_diagnostics),
-                host.getString(R.string.device_hub_coffee_raw_diagnostics_desc),
-                "device-hub/coffee/readback-toggle",
-                trailingText = host.getString(R.string.device_hub_action_view),
-            ) { showRawDiagnosticsDialog() },
-            LinearLayout.LayoutParams(-1, -2),
-        )
+        filterDivider = DeviceHubChrome.hairline(style, maintenanceCard).apply { visibility = View.GONE }
+        filterValue = style.text("", TaskProductVisualStyle.Type(14, 500, 20), "device-hub/coffee/filter-value", secondary = true)
+        filterRow = DeviceHubChrome.kvRow(
+            visual,
+            host.getString(R.string.device_hub_coffee_filter_label),
+            null,
+            filterValue,
+            "device-hub/coffee/filter-row",
+        ).apply { visibility = View.GONE }
+        maintenanceCard.addView(filterRow, LinearLayout.LayoutParams(-1, -2))
 
         macDivider = DeviceHubChrome.hairline(style, maintenanceCard)
         macValue = style.text("", TaskProductVisualStyle.Type(13, 400, 18), "device-hub/coffee/mac-value", secondary = true).apply {
@@ -683,26 +751,123 @@ internal class CoffeeDetailPane(
     fun setPhotoMode(photo: Boolean) {
         DeviceHubChrome.applyHeroIconSurface(heroIconTile, style, photo)
         DeviceHubChrome.applyCardSurface(mainCard, style, photo)
+        DeviceHubChrome.applyCardSurface(paramsCard, style, photo)
         DeviceHubChrome.applyCardSurface(maintenanceCard, style, photo)
     }
 
-    private fun showRawDiagnosticsDialog() {
-        val svc = host.currentService
-        if (!BuildConfig.MOCK_MODE) {
-            svc?.requestMachineSettingsReadback(includeMissingSchedule = true, force = true)
+    private fun renderParamsCard(readback: DeviceHubV3Policy.CoffeeReadbackSnapshot?) {
+        if (paramsRenderedOnce && renderedParamsState == readback) return
+        paramsRenderedOnce = true
+        renderedParamsState = readback
+        paramsCard.removeAllViews()
+
+        if (readback == null) {
+            val empty = style.text(
+                host.getString(R.string.device_hub_coffee_params_empty),
+                TaskProductVisualStyle.Type(13, 400, 19),
+                "device-hub/coffee/params-empty",
+                secondary = true,
+            ).apply {
+                setPadding(0, style.dp(14), 0, style.dp(14))
+            }
+            paramsCard.addView(empty, LinearLayout.LayoutParams(-1, -2))
+            return
         }
-        val text = presentation.settings(svc?.snapshot?.settings)
-        val content = style.text(text, TaskProductVisualStyle.Type(13, 400, 20), "device-hub/coffee/raw-readback").apply {
-            fontFeatureSettings = "tnum"
-            setTextIsSelectable(true)
-            setPadding(style.dp(20), style.dp(12), style.dp(20), style.dp(12))
+
+        readback.groups.forEachIndexed { groupIdx, group ->
+            if (groupIdx > 0) DeviceHubChrome.hairline(style, paramsCard)
+            val groupTitle = style.text(
+                host.getString(
+                    when (group.key) {
+                        DeviceHubV3Policy.CoffeeParamGroupKey.TEMPERATURE_HEATING -> R.string.device_hub_coffee_group_temp
+                        DeviceHubV3Policy.CoffeeParamGroupKey.WATER_MODE -> R.string.device_hub_coffee_group_mode
+                        DeviceHubV3Policy.CoffeeParamGroupKey.SLEEP_STANDBY -> R.string.device_hub_coffee_group_standby
+                    },
+                ),
+                TaskProductVisualStyle.Type(12, 550, 16),
+                "device-hub/coffee/params-group/${group.key.name}",
+                secondary = true,
+            ).apply {
+                setPadding(0, style.dp(12), 0, style.dp(4))
+            }
+            paramsCard.addView(groupTitle, LinearLayout.LayoutParams(-1, -2))
+
+            val grid = DeviceHubParameterGrid(
+                context = host,
+                twoColumnMinWidthPx = style.dp(480),
+                columnGapPx = style.dp(24),
+            ).apply {
+                tag = "device-hub/coffee/params-grid/${group.key.name}"
+                setPadding(0, 0, 0, style.dp(8))
+            }
+            group.items.forEach { entry ->
+                val labelView = style.text(
+                    paramLabel(entry.key),
+                    TaskProductVisualStyle.Type(13, 400, 18),
+                    secondary = true,
+                )
+                val mutedValue = entry.value is DeviceHubV3Policy.CoffeeParamValue.Toggle && !entry.value.enabled
+                val valueView = style.text(
+                    paramValueText(entry.value),
+                    TaskProductVisualStyle.Type(14, 550, 19),
+                    "device-hub/coffee/param/${entry.key.name}",
+                    secondary = mutedValue,
+                ).apply {
+                    fontFeatureSettings = "tnum"
+                }
+                val cell = visual.pair(
+                    labelView,
+                    valueView,
+                    "device-hub/coffee/param-cell/${entry.key.name}",
+                    gapDp = 10,
+                ).apply {
+                    minimumHeight = style.dp(36)
+                    setPadding(0, style.dp(7), 0, style.dp(7))
+                }
+                grid.addView(cell)
+            }
+            paramsCard.addView(grid, LinearLayout.LayoutParams(-1, -2))
         }
-        val dialog = AlertDialog.Builder(host)
-            .setTitle(R.string.device_hub_coffee_raw_diagnostics)
-            .setView(ScrollView(host).apply { addView(content) })
-            .setNegativeButton(R.string.machine_settings_done, null)
-            .create()
-        host.trackDialog(AppDialog.show(dialog, styleCustomBody = false, maxWidthDp = 560))
+    }
+
+    private fun paramLabel(key: DeviceHubV3Policy.CoffeeParamItemKey): String = host.getString(
+        when (key) {
+            DeviceHubV3Policy.CoffeeParamItemKey.BREW_TEMP -> R.string.device_hub_coffee_param_brew_temp
+            DeviceHubV3Policy.CoffeeParamItemKey.BREW_COMPENSATION -> R.string.device_hub_coffee_param_brew_comp
+            DeviceHubV3Policy.CoffeeParamItemKey.STEAM_TEMP -> R.string.device_hub_coffee_param_steam_temp
+            DeviceHubV3Policy.CoffeeParamItemKey.BREW_HEATING -> R.string.device_hub_coffee_param_brew_heat
+            DeviceHubV3Policy.CoffeeParamItemKey.STEAM_HEATING -> R.string.device_hub_coffee_param_steam_heat
+            DeviceHubV3Policy.CoffeeParamItemKey.WATER_SUPPLY -> R.string.device_hub_coffee_param_water
+            DeviceHubV3Policy.CoffeeParamItemKey.LEVER_MODE -> R.string.device_hub_coffee_param_lever_mode
+            DeviceHubV3Policy.CoffeeParamItemKey.RUN_MODE -> R.string.device_hub_coffee_param_run_mode
+            DeviceHubV3Policy.CoffeeParamItemKey.LIGHTING -> R.string.device_hub_coffee_param_light
+            DeviceHubV3Policy.CoffeeParamItemKey.SLEEP_SCHEDULE -> R.string.device_hub_coffee_param_sleep_schedule
+            DeviceHubV3Policy.CoffeeParamItemKey.STANDBY_DELAY -> R.string.device_hub_coffee_param_standby_delay
+            DeviceHubV3Policy.CoffeeParamItemKey.STANDBY_TEMP -> R.string.device_hub_coffee_param_standby_temp
+        },
+    )
+
+    private fun paramValueText(value: DeviceHubV3Policy.CoffeeParamValue): String = when (value) {
+        is DeviceHubV3Policy.CoffeeParamValue.Celsius -> "${value.value} °C"
+        is DeviceHubV3Policy.CoffeeParamValue.TenthsCelsius -> "${value.tenths / 10.0} °C"
+        is DeviceHubV3Policy.CoffeeParamValue.Toggle -> host.getString(if (value.enabled) R.string.setting_on else R.string.setting_off)
+        is DeviceHubV3Policy.CoffeeParamValue.WaterSupply -> host.getString(if (value.piped) R.string.setting_water_piped else R.string.setting_water_tank)
+        is DeviceHubV3Policy.CoffeeParamValue.LeverMode -> host.getString(
+            when (value.mode) {
+                DeviceHubV3Policy.CoffeeLeverModeValue.PRESSURE_CONSTANT -> R.string.device_hub_coffee_mode_pressure_constant
+                DeviceHubV3Policy.CoffeeLeverModeValue.PRESSURE_FOLLOW -> R.string.device_hub_coffee_mode_pressure_follow
+                DeviceHubV3Policy.CoffeeLeverModeValue.FLOW_SLOW -> R.string.device_hub_coffee_mode_flow_slow
+                DeviceHubV3Policy.CoffeeLeverModeValue.FLOW_FAST -> R.string.device_hub_coffee_mode_flow_fast
+            },
+        )
+        is DeviceHubV3Policy.CoffeeParamValue.RunMode -> host.getString(if (value.studio) R.string.setting_run_studio else R.string.setting_run_cafe)
+        is DeviceHubV3Policy.CoffeeParamValue.StandbyMinutes -> when (value.minutes) {
+            0 -> host.getString(R.string.machine_settings_standby_never)
+            60 -> host.getString(R.string.settings_one_hour)
+            120 -> host.getString(R.string.settings_two_hours)
+            15, 30 -> host.getString(R.string.machine_settings_minutes, value.minutes.toString())
+            else -> host.getString(R.string.settings_readback_standby_nonpreset, value.minutes.toString())
+        }
     }
 
     fun render(service: MobileService?) {
@@ -813,10 +978,12 @@ internal class CoffeeDetailPane(
         autoReconnectSwitch.isEnabled = !BuildConfig.MANUAL_REAL_BLE_EXISTING_ID
         updatingAutoSwitch = false
 
-        // Collapsed maintenance details
-        val fwDescribe = FirmwarePresentation(host).describe(fw, state, BuildConfig.MOCK_MODE, snapshot?.coffeeFailure)
-        DeviceHubChrome.updateText(firmwareValue, fwShort ?: fwDescribe)
+        // Structured inline active machine parameters (no modal dialog)
+        val reported = snapshot?.settings
+        val readback = DeviceHubV3Policy.coffeeReadbackSnapshot(reported.takeIf { ready })
+        renderParamsCard(readback)
 
+        // Flat maintenance details
         DeviceHubChrome.styleStatus(
             alarmIndicator,
             host,
@@ -832,7 +999,6 @@ internal class CoffeeDetailPane(
         )
 
         val simulatedMock = BuildConfig.MOCK_MODE && service?.isFirmwareVmActive != true
-        val reported = snapshot?.settings
         val cupCountFresh = ready && service?.machineSettingsFresh == true
         val cupsText = reported?.cupCount?.takeIf { cupCountFresh }?.let {
             host.resources.getQuantityString(R.plurals.settings_maintenance_cup_count, it, it)
@@ -865,6 +1031,17 @@ internal class CoffeeDetailPane(
         val blockedMsg = transientCupBlocked?.takeIf { recoveryGuide == null }.orEmpty()
         cupBlockedBanner.visibility = if (blockedMsg.isEmpty()) View.GONE else View.VISIBLE
         if (blockedMsg.isNotEmpty()) DeviceHubChrome.updateText(cupBlockedBanner, blockedMsg)
+
+        val filterInstalled = readback?.filterInstalled
+        val showFilter = filterInstalled != null
+        filterDivider.visibility = if (showFilter) View.VISIBLE else View.GONE
+        filterRow.visibility = if (showFilter) View.VISIBLE else View.GONE
+        if (filterInstalled != null) {
+            DeviceHubChrome.updateText(
+                filterValue,
+                host.getString(if (filterInstalled) R.string.settings_filter_installed else R.string.settings_filter_absent),
+            )
+        }
 
         val rememberedMac = if (BuildConfig.MOCK_MODE) null else {
             host.getSharedPreferences(DeviceAutoConnectPreferences.PREFS_NAME, Context.MODE_PRIVATE)
