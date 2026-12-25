@@ -18,6 +18,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -32,6 +33,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.Window
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
@@ -43,6 +45,7 @@ import android.widget.ScrollView
 import android.widget.Space
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.roundToInt
@@ -219,8 +222,18 @@ class TodayBeanMenuActivity : ThemedActivity() {
         if (hasFocus) applyImmersiveSystemBars()
     }
 
-    private fun applyImmersiveSystemBars() {
-        val controller = WindowInsetsControllerCompat(window, window.decorView)
+    private fun applyImmersiveSystemBars(targetWindow: Window = window) {
+        WindowCompat.setDecorFitsSystemWindows(targetWindow, false)
+        @Suppress("DEPRECATION")
+        run {
+            targetWindow.statusBarColor = Color.TRANSPARENT
+            targetWindow.navigationBarColor = Color.TRANSPARENT
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            targetWindow.isStatusBarContrastEnforced = false
+            targetWindow.isNavigationBarContrastEnforced = false
+        }
+        val controller = WindowInsetsControllerCompat(targetWindow, targetWindow.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
         controller.isAppearanceLightStatusBars = !dark
@@ -498,14 +511,25 @@ class TodayBeanMenuActivity : ThemedActivity() {
 
     private fun refreshTopChromeStyle() {
         val palette = resolvePalette()
+        val isPhone = resources.configuration.screenWidthDp <= TodayBeanMenuLayoutPolicy.PHONE_MAX_WIDTH_DP
+        val sidePad = style.dp(if (isPhone) 16 else 24)
         signatureView.setTextColor(palette.ink)
         countView.setTextColor(palette.muted)
         if (wallpaperActive) {
-            topChrome.background = GradientDrawable().apply {
-                setColor(wallpaperTint(if (dark) 0xFF161618.toInt() else Color.WHITE, 180))
+            topChrome.setPadding(sidePad, style.dp(8), sidePad, style.dp(10))
+            topChrome.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                TodayMenuChromeScrim.colors(dark),
+            )
+            if (::deckHost.isInitialized) {
+                deckHost.setPadding(sidePad, style.dp(2), sidePad, style.dp(if (isPhone) 16 else 20))
             }
         } else {
+            topChrome.setPadding(sidePad, style.dp(8), sidePad, style.dp(4))
             topChrome.background = null
+            if (::deckHost.isInitialized) {
+                deckHost.setPadding(sidePad, style.dp(6), sidePad, style.dp(if (isPhone) 16 else 20))
+            }
         }
     }
 
@@ -877,7 +901,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
             tag = "today-menu/card/${item.batchId}/dot-matrix"
         }
         dotColumn.addView(dotMatrix, LinearLayout.LayoutParams(-2, -2))
-        buildPhaseRow(item, palette)?.let { phaseRow ->
+        buildPhaseRow(item, palette, reserveBaselineSpace = true)?.let { phaseRow ->
             dotColumn.addView(phaseRow, LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(7) })
         }
         sleeveBottom.addView(dotColumn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
@@ -990,7 +1014,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
             },
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(8) },
         )
-        buildPhaseRow(item, palette)?.let { phaseRow ->
+        buildPhaseRow(item, palette, reserveBaselineSpace = !item.isLastCup)?.let { phaseRow ->
             sleeve.addView(phaseRow, LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(6) })
         }
         if (item.isLastCup) {
@@ -1050,11 +1074,22 @@ class TodayBeanMenuActivity : ThemedActivity() {
         return card
     }
 
-    private fun buildPhaseRow(item: TodayBeanMenuItem, palette: DeckPalette): View? {
-        val label = phaseLabelForMenu(item) ?: return null
+    private fun buildPhaseRow(
+        item: TodayBeanMenuItem,
+        palette: DeckPalette,
+        reserveBaselineSpace: Boolean = false,
+    ): View? {
+        val visibilityState = TodayBeanMenuLogic.phaseRowVisibility(item.hasMenuPhase, reserveBaselineSpace)
+        if (visibilityState == TodayBeanMenuLogic.PhaseRowVisibility.GONE) return null
+        val isPlaceholder = visibilityState == TodayBeanMenuLogic.PhaseRowVisibility.INVISIBLE_PLACEHOLDER
+        val label = if (isPlaceholder) " " else (phaseLabelForMenu(item) ?: return null)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            if (isPlaceholder) {
+                visibility = View.INVISIBLE
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
         }
         val dotSize = style.dp(6)
         val dot = View(this).apply {
@@ -1079,6 +1114,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
             styledText(label, 11f, 500, palette.sleeveSub).apply {
                 setSingleLine(true)
                 ellipsize = TextUtils.TruncateAt.END
+                if (isPlaceholder) importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             },
             LinearLayout.LayoutParams(-2, -2),
         )
@@ -1416,8 +1452,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
             }
             applyImmersiveSystemBars()
         }
-        dialog.show()
-        styleModalWindow(dialog, maxWidthDp = 520, dimAmount = 0.36f)
+        showImmersiveDialog(dialog, maxWidthDp = 520, dimAmount = 0.36f, allowImeInput = false)
         activeDetailDialog = dialog
     }
 
@@ -1463,6 +1498,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
         val sheet = LinearLayout(this).apply {
             tag = "today-menu/manage/sheet"
             orientation = LinearLayout.VERTICAL
+            isFocusableInTouchMode = true
             setPadding(style.dp(20), style.dp(16), style.dp(20), style.dp(18))
             background = GradientDrawable().apply {
                 setColor(palette.modalSurface)
@@ -1634,11 +1670,39 @@ class TodayBeanMenuActivity : ThemedActivity() {
             if (activeManageDialog === dialog) activeManageDialog = null
             applyImmersiveSystemBars()
         }
-        dialog.show()
-        styleModalWindow(dialog, maxWidthDp = 440, dimAmount = 0.36f)
-        dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        sheet.requestFocus()
+        showImmersiveDialog(dialog, maxWidthDp = 440, dimAmount = 0.36f, allowImeInput = true)
         activeManageDialog = dialog
+    }
+
+    private fun showImmersiveDialog(
+        dialog: AlertDialog,
+        maxWidthDp: Int,
+        dimAmount: Float,
+        allowImeInput: Boolean,
+    ) {
+        // Keep the dialog window non-focusable during initial attach so WindowManager does not
+        // flash the system navigation/gesture bar before the dialog applies immersive insets.
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        dialog.show()
+        styleModalWindow(dialog, maxWidthDp = maxWidthDp, dimAmount = dimAmount)
+        dialog.window?.let { win ->
+            applyImmersiveSystemBars(win)
+            applyImmersiveSystemBars(window)
+            win.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            if (allowImeInput) {
+                win.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+                @Suppress("DEPRECATION")
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            }
+            runCatching { windowManager.updateViewLayout(win.decorView, win.attributes) }
+            win.decorView.post {
+                if (dialog.isShowing) {
+                    applyImmersiveSystemBars(win)
+                    applyImmersiveSystemBars(window)
+                }
+            }
+        }
     }
 
     private fun styleModalWindow(dialog: AlertDialog, maxWidthDp: Int, dimAmount: Float) {

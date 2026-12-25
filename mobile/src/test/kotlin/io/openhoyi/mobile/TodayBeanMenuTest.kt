@@ -340,4 +340,44 @@ class TodayBeanMenuTest {
             assertTrue(dy in -2f..2f)
         }
     }
+
+    @Test
+    fun phaseRowVisibilityReservesBaselineOnCardsAndStaysCompactOnDetail() {
+        assertEquals(
+            TodayBeanMenuLogic.PhaseRowVisibility.VISIBLE,
+            TodayBeanMenuLogic.phaseRowVisibility(hasMenuPhase = true, reserveBaselineSpace = true),
+        )
+        assertEquals(
+            TodayBeanMenuLogic.PhaseRowVisibility.VISIBLE,
+            TodayBeanMenuLogic.phaseRowVisibility(hasMenuPhase = true, reserveBaselineSpace = false),
+        )
+        assertEquals(
+            TodayBeanMenuLogic.PhaseRowVisibility.INVISIBLE_PLACEHOLDER,
+            TodayBeanMenuLogic.phaseRowVisibility(hasMenuPhase = false, reserveBaselineSpace = true),
+        )
+        assertEquals(
+            TodayBeanMenuLogic.PhaseRowVisibility.GONE,
+            TodayBeanMenuLogic.phaseRowVisibility(hasMenuPhase = false, reserveBaselineSpace = false),
+        )
+    }
+
+    @Test
+    fun wallpaperChromeScrimFadesSmoothlyToTransparentInLightAndDarkModes() {
+        listOf(false, true).forEach { dark ->
+            val colors = TodayMenuChromeScrim.colors(dark)
+            assertEquals(3, colors.size)
+            val topAlpha = (colors[0] ushr 24) and 0xFF
+            val midAlpha = (colors[1] ushr 24) and 0xFF
+            val bottomAlpha = (colors[2] ushr 24) and 0xFF
+            assertTrue("Top scrim must preserve contrast", topAlpha >= 0xA0)
+            assertTrue("Scrim alpha must decay monotonically", topAlpha > midAlpha && midAlpha > bottomAlpha)
+            assertEquals("Bottom of scrim must fade to fully transparent to avoid hard edge", 0, bottomAlpha)
+
+            // RGB stays pure white in light mode and pure black in dark mode
+            val expectedRgb = if (dark) 0x000000 else 0xFFFFFF
+            colors.forEach { argb ->
+                assertEquals(expectedRgb, argb and 0x00FFFFFF)
+            }
+        }
+    }
 }

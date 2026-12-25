@@ -155,6 +155,22 @@ internal object TodayBeanMenuLogic {
     const val MAX_CARD_FLAVOR_CHIPS = 5
     const val MAX_DETAIL_STORY_CHARS = 300
 
+    enum class PhaseRowVisibility {
+        VISIBLE,
+        INVISIBLE_PLACEHOLDER,
+        GONE,
+    }
+
+    /**
+     * Keeps dot-matrix baselines horizontally aligned across neighboring cards when a bean lacks a
+     * menu phase label, while keeping detail sheets compact without empty placeholder text.
+     */
+    fun phaseRowVisibility(hasMenuPhase: Boolean, reserveBaselineSpace: Boolean): PhaseRowVisibility = when {
+        hasMenuPhase -> PhaseRowVisibility.VISIBLE
+        reserveBaselineSpace -> PhaseRowVisibility.INVISIBLE_PLACEHOLDER
+        else -> PhaseRowVisibility.GONE
+    }
+
     data class BatchSource(
         val balance: BatchBalance,
         val beanMeta: BeanMetadataStore.Metadata,
@@ -506,4 +522,24 @@ internal object TodayMenuBurnInShift {
         val safe = Math.floorMod(stepIndex, OFFSETS_DP.size)
         return OFFSETS_DP[safe]
     }
+}
+
+/**
+ * Top-to-bottom soft alpha gradient scrim for the photo-wallpaper top chrome bar.
+ * Preserves crisp text legibility at the top while feathering smoothly to 0% alpha at the bottom
+ * so no hard horizontal cut line appears across the wallpaper (zero RenderEffect blur).
+ */
+internal object TodayMenuChromeScrim {
+    private val LIGHT_COLORS = intArrayOf(
+        0xB8FFFFFF.toInt(),
+        0x59FFFFFF,
+        0x00FFFFFF,
+    )
+    private val DARK_COLORS = intArrayOf(
+        0xC2000000.toInt(),
+        0x5E000000,
+        0x00000000,
+    )
+
+    fun colors(dark: Boolean): IntArray = (if (dark) DARK_COLORS else LIGHT_COLORS).copyOf()
 }
