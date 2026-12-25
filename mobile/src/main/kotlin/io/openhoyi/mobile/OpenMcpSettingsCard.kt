@@ -366,9 +366,9 @@ internal class OpenMcpSettingsCard(
                 ).apply { setTextColor(warning.warningInk) },
                 4,
             )
-            // Default only READ checked per security baseline; user can explicitly check requested write scopes.
+            // Default only READ checked per security baseline; user can explicitly check requested write/control scopes.
             val selectedScopes = linkedSetOf(OpenMcpScope.READ)
-            val checkboxes = buildScopeCheckboxes(selectedScopes, defaultOnlyRead = true)
+            val checkboxes = buildScopeCheckboxes(selectedScopes, defaultOnlyRead = true, textColor = warning.warningInk)
             banner.addView(checkboxes, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
 
             val btnRow = SettingsWrappingActions(activity, style.dp(8))
@@ -504,6 +504,7 @@ internal class OpenMcpSettingsCard(
     private fun buildScopeCheckboxes(
         selected: MutableSet<OpenMcpScope>,
         defaultOnlyRead: Boolean,
+        textColor: Int = style.ink,
     ): LinearLayout {
         val container = style.column()
         val entries = listOf(
@@ -512,14 +513,19 @@ internal class OpenMcpSettingsCard(
             OpenMcpScope.WRITE_NOTES to activity.getString(R.string.open_mcp_scope_write_notes),
             OpenMcpScope.WRITE_BEANS to activity.getString(R.string.open_mcp_scope_write_beans),
             OpenMcpScope.WRITE_CURVES to activity.getString(R.string.open_mcp_scope_write_curves),
+            OpenMcpScope.CONTROL_DEVICE to activity.getString(R.string.open_mcp_scope_control_device),
+            OpenMcpScope.CONTROL_POWER to activity.getString(R.string.open_mcp_scope_control_power),
         )
         for ((scope, label) in entries) {
             val cb = CheckBox(activity).apply {
+                tag = "settings/mcp/scope/${scope.wire}"
                 text = label
+                style.apply(this, TaskProductVisualStyle.Type(14, 400, 20))
                 isChecked = if (scope == OpenMcpScope.READ) true else (!defaultOnlyRead && scope in selected)
                 isEnabled = scope != OpenMcpScope.READ
-                setTextColor(style.ink)
-                minHeight = style.dp(44)
+                setTextColor(textColor)
+                minHeight = style.dp(48)
+                minimumHeight = style.dp(48)
                 setOnCheckedChangeListener { _, checked ->
                     if (checked) selected += scope else selected -= scope
                 }

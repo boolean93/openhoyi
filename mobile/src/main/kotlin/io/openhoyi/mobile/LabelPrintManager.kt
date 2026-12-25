@@ -424,6 +424,62 @@ internal class LabelPrintManager(private val app: MobileApplication) {
         }
     }
 
+    /**
+     * Synchronous, bounded disconnect for Open MCP (`disconnect_device`, device=`label_printer`).
+     * Never called on the Android main thread; refuses to interrupt an active print or handshake.
+     */
+    internal fun disconnectForMcp(timeoutMs: Long = 3_000L): McpLabelDisconnectResult {
+        val current = snapshot
+        if (activePrintJob?.isActive == true || current.isPrinting) {
+            return McpLabelDisconnectResult.PrintInProgress
+        }
+        if (current.connectionState == LabelPrinterConnectionState.CONNECTING) {
+            return McpLabelDisconnectResult.ConnectingInProgress
+        }
+        if (current.connectionState == LabelPrinterConnectionState.DISCONNECTED && activeTransport == null) {
+            return McpLabelDisconnectResult.AlreadyDisconnected
+        }
+        cancelIdleTimer()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var outcome: McpLabelDisconnectResult = McpLabelDisconnectResult.AlreadyDisconnected
+        scope.launch {
+            try {
+                opMutex.withLock {
+                    if (activePrintJob?.isActive == true || snapshot.isPrinting) {
+                        outcome = McpLabelDisconnectResult.PrintInProgress
+                        return@withLock
+                    }
+                    if (snapshot.connectionState == LabelPrinterConnectionState.CONNECTING) {
+                        outcome = McpLabelDisconnectResult.ConnectingInProgress
+                        return@withLock
+                    }
+                    val hadTransport = activeTransport != null || snapshot.isConnected
+                    if (hadTransport) {
+                        trace("printer.disconnect reason=mcp_disconnect")
+                        closeActiveTransportLocked()
+                        publish(
+                            LabelPrinterSnapshot(
+                                connectionState = LabelPrinterConnectionState.DISCONNECTED,
+                            ),
+                        )
+                        outcome = McpLabelDisconnectResult.Disconnected
+                    } else {
+                        outcome = McpLabelDisconnectResult.AlreadyDisconnected
+                    }
+                }
+            } catch (e: Exception) {
+                outcome = McpLabelDisconnectResult.Failed(e.message ?: e.javaClass.simpleName)
+            } finally {
+                latch.countDown()
+            }
+        }
+        return if (latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            outcome
+        } else {
+            McpLabelDisconnectResult.Failed("Timed out waiting to disconnect label printer")
+        }
+    }
+
     private suspend fun queryDeviceStateLocked(
         transport: LabelPrinterTransport,
         info: PrinterDeviceInfo?,

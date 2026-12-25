@@ -2032,6 +2032,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 mock.coffeeState = DeviceState.READY
                 mock.coffeeFailure = null
                 mock.hasPairedCoffeeOnce = true
+                autoConnect.pause(DeviceRole.COFFEE, false)
                 refreshMock(mock)
                 event(ResourceMessage(R.string.service_coffee_mock), "mock.connect.ready")
             } else {
@@ -2122,7 +2123,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (io.openhoyi.session.ScaleSelectionPolicy.adapter(protocolId) == null) {
             event(ResourceMessage(R.string.scale_protocol_unsupported)); return
         }
-        if (mock != null) { event(ResourceMessage(R.string.service_scale_mock), "mock.connect"); return }
+        if (mock != null) {
+            applyMockScaleReconnect(mock, { autoConnect.pause(DeviceRole.BOOKOO, it) }) { refreshMock(mock) }
+            event(ResourceMessage(R.string.service_scale_mock), "mock.connect")
+            return
+        }
         if (manualShotActive) { event(ResourceMessage(R.string.service_scale_manual_block)); return }
         manualDeviceUse()
         if (ShotGate.active(shotState)) { event(ResourceMessage(R.string.service_scale_shot_block)); return }
@@ -2176,6 +2181,66 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             autoConnect.pause(DeviceRole.BOOKOO,true)
         }
         return true
+    }
+
+    /** Main-thread snapshot for Open MCP gated disconnect/sleep evaluation. Read-only. */
+    internal fun mcpDeviceSnapshot(): OpenMcpDeviceSnapshot {
+        val snap = snapshot
+        val targetWeightActive =
+            (activeShotTargetHundredthsGram ?: 0) > 0 ||
+                (rightLeverAutoActive && rightLeverAutoTargetHundredthsGram > 0) ||
+                ((sequenceController?.takeIf { it.active }?.document?.targetHundredthsGram ?: 0) > 0)
+        val mockRuntime = mock
+        val sleepSupported = snap.coffeeState == DeviceState.READY &&
+            (mockRuntime != null || coffeeFirmware != null)
+        return OpenMcpDeviceSnapshot(
+            serviceAvailable = running,
+            mockMode = mockRuntime != null,
+            coffeeState = snap.coffeeState,
+            scaleState = snap.scaleState,
+            coffeeAutoReconnectPaused = autoConnect.paused(DeviceRole.COFFEE),
+            scaleAutoReconnectPaused = autoConnect.paused(DeviceRole.BOOKOO),
+            coffeeTelemetry = snap.coffee,
+            coffeeTelemetryAtMs = snap.coffeeAt,
+            nowMonotonicMs = elapsedNow(),
+            shotState = shotState,
+            manualShotActive = manualShotActive,
+            scalePreflight = scalePreflight,
+            sequenceActive = sequenceController?.active == true,
+            targetWeightActive = targetWeightActive,
+            preheatActive = brewPreparation.active || mockRuntime?.preheatActive == true,
+            tareState = tareState,
+            cupResetBusy = cupResetBusy,
+            scheduleBusy = scheduleBusy,
+            splitWriteOwned = machineOperations?.splitOwned == true,
+            settingWriteState = blockingSettingWriteState,
+            sleepNowState = sleepNowState,
+            machineControlSafetyMessage = machineControlSafetyMessage,
+            settingWriteUnresolved = settingWriteUnresolved,
+            sleepNowUnresolved = sleepNowUnresolved,
+            sleepSupported = sleepSupported,
+        )
+    }
+
+    /**
+     * Main-thread disconnect invoked only after [GatedOpenMcpDeviceController] passes all safety gates.
+     * Real BLE reuses [disconnect] verbatim (which disconnects the hub session and pauses auto-reconnect);
+     * Mock mode updates the deterministic fixture state and pauses auto-reconnect so QA can verify E2E.
+     */
+    internal fun mcpDisconnectDevice(role: DeviceRole): Boolean {
+        val mockRuntime = mock
+        if (mockRuntime != null) {
+            applyMockMcpDisconnect(mockRuntime, role, { r, paused -> autoConnect.pause(r, paused) }) {
+                refreshMock(mockRuntime)
+            }
+            if (role == DeviceRole.COFFEE) {
+                event(ResourceMessage(R.string.service_disconnect, getString(R.string.home_coffee)), "mcp.mock.disconnect.coffee")
+            } else {
+                event(ResourceMessage(R.string.service_disconnect, getString(R.string.home_scale)), "mcp.mock.disconnect.scale")
+            }
+            return true
+        }
+        return disconnect(role)
     }
     /** UI intent revocation only; it cannot authorize, cancel or replay a machine operation. */
     private fun interruptUpdateInstallation() {
