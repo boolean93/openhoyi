@@ -1008,7 +1008,9 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         try {
             if (simulatedMock) return
             val owner = service ?: return
-            if (change is MachineSettingChange.BrewHeating && canSoftInterceptPreheatForBrewBoiler(owner)) {
+            if ((change is MachineSettingChange.BrewHeating || change is MachineSettingChange.SteamHeating) &&
+                canSoftInterceptPreheatForBrewBoiler(owner)
+            ) {
                 val identity = owner.boilerDialDisplayIdentity
                 confirmBoilerChangeDuringPreheat(owner) {
                     val blocked = owner.cancelPreheatAndApplySetting(change)
@@ -1194,8 +1196,10 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val brewRecovery=owner?.settingWriteState==SettingsWriteTracker.State.UNKNOWN && owner.pendingSetting is MachineSettingChange.BrewHeating
         val steamRecovery=owner?.settingWriteState==SettingsWriteTracker.State.UNKNOWN && owner.pendingSetting is MachineSettingChange.SteamHeating
         val softPreheatBrew = canSoftInterceptPreheatForBrewBoiler(owner, s, now)
+        val softPreheatReady = softPreheatBrew && owner?.brewPreparationState == BrewPreparation.State.READY
         fun allowSwitchOrObservation(toggle:HoyiSwitch,recovery:Boolean,brew:Boolean) {
-            val admit=(boilerEditable || (brew && softPreheatBrew)) && !recovery
+            val softAllowed = softPreheatBrew && (brew || softPreheatReady)
+            val admit=(boilerEditable || softAllowed) && !recovery
             val observation=if(!admit && !simulatedMock)owner?.captureBoilerReadbackRetry(recovery,brew) else null
             toggle.readbackRetry=observation?.let { retry ->
                 {if(service===owner) {retry();render()}}
@@ -1203,11 +1207,13 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             if(owner?.usesAutomaticBoilerSettingsSync==true) {
                 toggle.authoritativeToggleIdentity={
                     service?.takeIf {it===owner}?.let { current ->
-                        current.freshBoilerInteraction(brew) ?: if (brew && canSoftInterceptPreheatForBrewBoiler(current)) "preheat-soft-brew-toggle" else null
+                        current.freshBoilerInteraction(brew) ?: if (canSoftInterceptPreheatForBrewBoiler(current) &&
+                            (brew || current.brewPreparationState == BrewPreparation.State.READY)
+                        ) "preheat-soft-boiler-toggle" else null
                     }
                 }
                 toggle.drawnToggleIdentity=if(admit) {
-                    owner.freshBoilerInteraction(brew) ?: if (brew && softPreheatBrew) "preheat-soft-brew-toggle" else null
+                    owner.freshBoilerInteraction(brew) ?: if (softAllowed) "preheat-soft-boiler-toggle" else null
                 } else null
             } else {toggle.authoritativeToggleIdentity=null;toggle.drawnToggleIdentity=null}
             toggle.isEnabled=admit || observation!=null
@@ -1227,9 +1233,14 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         renderingBoilerSwitch = true
         try {
             fun project(toggle: HoyiSwitch, brew: Boolean, checked: Boolean?) {
+                val showPreheatOccupied = HomeBoilerPreheatLabelPolicy.showOccupiedLabel(
+                    preparationState = owner?.brewPreparationState ?: BrewPreparation.State.IDLE,
+                    preheatOccupied = preheatOccupied,
+                    softInterceptAvailable = softPreheatBrew && (brew || softPreheatReady),
+                )
                 val label = HomeBoilerSwitchPresentation.label(brew, checked,
                     owner?.pendingSetting, owner?.settingWriteState, owner?.boilerSettingsRecoveryBusy==true,
-                    owner?.boilerReadbackReconnecting==true, preheatOccupied,
+                    owner?.boilerReadbackReconnecting==true, showPreheatOccupied,
                     heatingAdmission.reason.takeUnless { simulatedMock })
                 val state = getString(label)
                 val heading = getString(if (brew) R.string.home_brew_boiler else R.string.home_steam_boiler)

@@ -15,6 +15,13 @@ import android.widget.TextView
 /** In-app transient feedback matching the chosen dark, rounded design. */
 internal object PreheatToast {
     private const val TAG = "product/preheat/toast"
+
+    fun dismiss(activity: Activity) {
+        if (activity.isDestroyed) return
+        val root = activity.window?.decorView as? ViewGroup ?: return
+        root.findViewWithTag<View>(TAG)?.let(root::removeView)
+    }
+
     fun show(activity: Activity, message: String) {
         if (activity.isFinishing || activity.isDestroyed || message.isBlank()) return
         val root = activity.window.decorView as? ViewGroup ?: return

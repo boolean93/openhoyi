@@ -10,7 +10,6 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.RippleDrawable
 import android.text.SpannableString
 import android.text.Spanned
-import android.text.style.ForegroundColorSpan
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.Gravity
@@ -364,8 +363,14 @@ internal class TaskShellStatusView(
                 setSpan(ScaleBatterySpan(targetView, pct, compact, iconColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         } else {
+            val d = host.resources.displayMetrics.density
             SpannableString("● ${render.label}").apply {
-                setSpan(ForegroundColorSpan(iconColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(
+                    StatusDotSpan(diameterPx = (if (compact) 5.5f else 6.5f) * d, color = iconColor),
+                    0,
+                    1,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
             }
         }
         scaleStatus.text = formatScaleText(scaleStatus, compactIcon)
@@ -516,17 +521,22 @@ internal class TaskShellStatusView(
             tag = "task-shell-preheat-info-body"
             style.apply(this, TaskProductVisualStyle.Type(14, 400, 20), secondary = true)
             fontFeatureSettings = "tnum"
-            setPadding(style.dp(24), style.dp(12), style.dp(24), style.dp(4))
+            setPadding(0, style.dp(4), 0, style.dp(4))
             text = preheatInfoText(model)
         }
-        val dialog = AlertDialog.Builder(host)
-            .setTitle(R.string.preheat_info_title)
-            .setView(body)
-            .setNegativeButton(R.string.preheat_info_close, null)
-            .setPositiveButton(R.string.preheat_nav_cancel) { _, _ ->
-                host.cancelBrewPreparationFromShell()
-            }
-            .create()
+        val dialog = try {
+            AppDialog.show(
+                context = host,
+                title = host.getString(R.string.preheat_info_title),
+                body = body,
+                positive = AppDialog.Action(host.getString(R.string.preheat_info_got_it)) {},
+                negative = AppDialog.Action(host.getString(R.string.preheat_nav_cancel), danger = true) {
+                    host.cancelBrewPreparationFromShell()
+                },
+            )
+        } catch (_: RuntimeException) {
+            return
+        }
         dialog.setOnDismissListener {
             if (preheatInfoDialog === dialog) {
                 preheatInfoDialog = null
@@ -536,13 +546,6 @@ internal class TaskShellStatusView(
         preheatInfoDialog = dialog
         preheatInfoBody = body
         host.trackDialog(dialog)
-        try {
-            AppDialog.show(dialog)
-        } catch (_: RuntimeException) {
-            dialog.setOnDismissListener(null)
-            preheatInfoDialog = null
-            preheatInfoBody = null
-        }
     }
 
     private fun dismissQuickDeviceDialog() {
@@ -669,7 +672,12 @@ internal class TaskShellStatusView(
         val amber = StudioPreheatNavPresentation.amberDotColor(HoyiUi.dark(host))
         val titleRaw = "● ${host.getString(R.string.preheat_info_title)}"
         quickDialogPreheatTitle?.text = SpannableString(titleRaw).apply {
-            setSpan(ForegroundColorSpan(amber), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(
+                StatusDotSpan(diameterPx = 6.5f * host.resources.displayMetrics.density, color = amber),
+                0,
+                1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
         }
         quickDialogPreheatSub?.text = preheatInfoText(model)
         quickDialogCancelBtn?.isEnabled = model.canCancel
@@ -838,13 +846,17 @@ internal class TaskShellStatusView(
             displayStatusId == R.string.task_shell_machine_awake -> host.getColor(R.color.mobile_success)
             else -> style.muted
         }
-        val colored = SpannableString(coffeeLine).apply {
-            setSpan(ForegroundColorSpan(dotColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        if (coffeeStatus.text.toString() != coffeeLine ||
-            (coffeeStatus.text as? Spanned)?.getSpans(0, 1, ForegroundColorSpan::class.java)?.firstOrNull()?.foregroundColor != dotColor) {
-            coffeeStatus.text = colored
-            compactCoffeeStatus.text = colored
+        val density = host.resources.displayMetrics.density
+        val existingDotColor = (coffeeStatus.text as? Spanned)
+            ?.getSpans(0, 1, StatusDotSpan::class.java)
+            ?.firstOrNull()?.color
+        if (coffeeStatus.text.toString() != coffeeLine || existingDotColor != dotColor) {
+            coffeeStatus.text = SpannableString(coffeeLine).apply {
+                setSpan(StatusDotSpan(diameterPx = 6.5f * density, color = dotColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            compactCoffeeStatus.text = SpannableString(coffeeLine).apply {
+                setSpan(StatusDotSpan(diameterPx = 5.5f * density, color = dotColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
         }
         val sleepHint=SleepPresentation.hint(owner?.sleepNowState,idle?.sleepStateRaw,(snapshot.coffee as? IdleTelemetry)?.sleepStateRaw)
         val fullHint=sleepHint

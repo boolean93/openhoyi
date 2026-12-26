@@ -20,12 +20,12 @@
     <string name="island_dose_tablet">%1$s %2$sg dose unconfirmed</string>
     <string name="island_dose_phone">%1$sg dose unconfirmed</string>
     <string name="island_dose_compact">%1$sg pending</string>
-    <string name="island_dose_mini">! %1$sg</string>
+    <string name="island_dose_mini">%1$sg</string>
     <string name="island_dose_inline_confirm">Confirm</string>
     <string name="island_dose_pop_title">Unconfirmed dose · %1$s %2$sg</string>
     <string name="island_dose_pop_desc">Previous pre-deducted dose is unconfirmed. Confirm to update stock and brew.</string>
     <string name="island_dose_pop_action">Confirm %1$sg</string>
-    <string name="island_dose_quick_action">! Confirm %1$sg</string>
+    <string name="island_dose_quick_action">Confirm %1$sg</string>
     <string name="island_dose_quick_action_desc">Confirm %1$s %2$sg dose</string>
     <string name="island_dose_confirm_failed">Unable to confirm dose directly; please check Bean Preparation</string>
 
@@ -35,18 +35,19 @@
     <string name="island_cooling_mini">%1$s°↓</string>
     <string name="island_cooling_pop_title">Cooldown guide (&gt;1°C above target)</string>
     <string name="island_cooling_pop_desc">Boiler is %1$s°C vs %2$d°C target. Brief water flush speeds up cooling.</string>
-    <string name="island_cooling_pop_action">Minimize</string>
+    <string name="island_cooling_pop_action">Hide</string>
 
-    <string name="island_expand_mini">%1$s · Expand</string>
-    <string name="island_pop_header">Live alerts (%1$d · by priority)</string>
-    <string name="island_pop_close">Close ✕</string>
+    <string name="island_expand_desc">Tap to expand alert</string>
+    <string name="island_pop_header">Live alerts (%1$d)</string>
+    <string name="island_pop_close">Close</string>
     <string name="island_collapse_desc">Collapse alert</string>
     <string name="island_more_desc">%1$d more alerts, tap to expand</string>
+    <string name="extraction_start_blocked_alarm">Machine unavailable</string>
 
     <!-- P0-4 Promoted Compare Curve capsule -->
     <string name="extraction_compare_button">Compare</string>
-    <string name="extraction_compare_active">Ref · %1$s</string>
-    <string name="extraction_compare_active_compact">Ref on</string>
+    <string name="extraction_compare_active">Compare · %1$s</string>
+    <string name="extraction_compare_active_compact">Comparing</string>
     <string name="extraction_compare_clear_desc">Clear reference curve</string>
     <string name="extraction_compare_desc">Choose or switch reference curve</string>
 
@@ -57,8 +58,8 @@
     <string name="preheat_chip_warming">Preheating</string>
     <string name="preheat_info_title">Studio preheating</string>
     <string name="preheat_info_body_with_curve">\"%1$s\" · Now %2$s°C → Target %3$d°C</string>
-    <string name="preheat_info_body_no_curve">Now %1$s°C → Target %2$d°C</string>
-    <string name="preheat_info_close">Close</string>
+    <string name="preheat_info_body_no_curve">Now %1$s°C · Target %2$d°C</string>
+    <string name="preheat_info_got_it">Got it</string>
 
     <!-- P0-3 Soft confirmation dialogs -->
     <string name="preheat_confirm_boiler_title">Stop preheat &amp; change temperature?</string>

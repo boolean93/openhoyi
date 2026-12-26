@@ -2,8 +2,14 @@ package io.openhoyi.mobile
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
@@ -12,14 +18,55 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import kotlin.math.abs
+
+/** Geometrically centered crisp vector chevron for non-dismissible Dynamic Island items. */
+private class ExtractionIslandChevronDrawable(
+    private val density: Float,
+    color: Int,
+) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val path = Path()
+    private val sizePx = (10f * density).toInt()
+
+    fun setTintColor(color: Int) {
+        paint.color = color
+        invalidateSelf()
+    }
+
+    override fun getIntrinsicWidth(): Int = sizePx
+    override fun getIntrinsicHeight(): Int = sizePx
+
+    override fun draw(canvas: Canvas) {
+        val cx = bounds.exactCenterX()
+        val cy = bounds.exactCenterY()
+        val w = minOf(bounds.width(), bounds.height()) * 0.22f
+        val h = minOf(bounds.width(), bounds.height()) * 0.34f
+        path.reset()
+        path.moveTo(cx - w * 0.5f, cy - h)
+        path.lineTo(cx + w, cy)
+        path.lineTo(cx - w * 0.5f, cy + h)
+        canvas.drawPath(path, paint)
+    }
+
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter }
+    @Deprecated("Drawable opacity")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
 
 /**
  * Floating "Dynamic Island" micro-capsule slotted in `chartHost`'s `liveTopMargin` center gap.
@@ -67,13 +114,19 @@ internal class ExtractionDynamicIslandView(
         ellipsize = TextUtils.TruncateAt.END
     }
 
+    private val inlineConfirmDivider = View(context).apply {
+        visibility = View.GONE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
     private val inlineConfirmBtn = TextView(context).apply {
         tag = "product/extraction/island-inline-confirm"
         text = context.getString(R.string.island_dose_inline_confirm)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compactLandscape) 11f else 12f)
         typeface = TaskTypography.face(context, 700)
+        includeFontPadding = false
         gravity = Gravity.CENTER
-        setPadding(dp(9), dp(2), dp(9), dp(2))
+        setPadding(dp(2), dp(2), dp(2), dp(2))
         visibility = View.GONE
         isClickable = true
         isFocusable = true
@@ -102,6 +155,7 @@ internal class ExtractionDynamicIslandView(
         contentDescription = context.getString(R.string.island_collapse_desc)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         typeface = TaskTypography.face(context, 500)
+        includeFontPadding = false
         gravity = Gravity.CENTER
         setPadding(dp(5), dp(2), dp(2), dp(2))
         visibility = View.GONE
@@ -113,12 +167,14 @@ internal class ExtractionDynamicIslandView(
         }
     }
 
-    private val chevronView = TextView(context).apply {
-        text = "›"
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        typeface = TaskTypography.face(context, 500)
-        alpha = 0.75f
+    private val chevronDrawable = ExtractionIslandChevronDrawable(resources.displayMetrics.density, style.ink)
+
+    private val chevronView = ImageView(context).apply {
+        setImageDrawable(chevronDrawable)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        alpha = 0.82f
         visibility = View.GONE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     init {
@@ -128,14 +184,18 @@ internal class ExtractionDynamicIslandView(
         clipToPadding = false
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
 
-        pillContainer.addView(dotView, LinearLayout.LayoutParams(dp(11), dp(11)).apply {
+        pillContainer.addView(dotView, LinearLayout.LayoutParams(dp(9), dp(9)).apply {
             marginEnd = dp(6)
         })
         pillContainer.addView(pillText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        pillContainer.addView(inlineConfirmDivider, LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), dp(13)).apply {
+            marginStart = dp(7)
+            marginEnd = dp(7)
+        })
         pillContainer.addView(inlineConfirmBtn, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { marginStart = dp(6) })
+        ))
         pillContainer.addView(moreDivider, LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), dp(14)).apply {
             marginStart = dp(6)
             marginEnd = dp(6)
@@ -147,11 +207,10 @@ internal class ExtractionDynamicIslandView(
         pillContainer.addView(dismissBtn, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { marginStart = dp(3) })
-        pillContainer.addView(chevronView, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { marginStart = dp(4) })
+        ).apply { marginStart = dp(5) })
+        pillContainer.addView(chevronView, LinearLayout.LayoutParams(dp(10), dp(10)).apply {
+            marginStart = dp(6)
+        })
 
         pillContainer.setOnClickListener {
             if (swipeConsumed) {
@@ -290,7 +349,11 @@ internal class ExtractionDynamicIslandView(
             lp.height = targetH
             pillContainer.layoutParams = lp
         }
-        val hPad = dp(if (state.collapsed || compactLandscape) 9 else 11)
+        val hPad = dp(when {
+            state.collapsed -> 10
+            compactLandscape -> 9
+            else -> 11
+        })
         pillContainer.setPadding(hPad, 0, hPad, 0)
 
         val pillRadius = dp(999).toFloat()
@@ -307,7 +370,7 @@ internal class ExtractionDynamicIslandView(
         pillContainer.background = RippleDrawable(ColorStateList.valueOf(style.selected), bgShape, rippleMask)
         pillContainer.elevation = dp(4).toFloat()
 
-        // Semantic dot with subtle halo
+        // Semantic dot with subtle halo (converged ~6-7dp solid core)
         val halo = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(palette.dotHalo)
@@ -317,12 +380,12 @@ internal class ExtractionDynamicIslandView(
             setColor(palette.dot)
         }
         dotView.background = LayerDrawable(arrayOf(halo, core)).apply {
-            val inset = dp(2)
+            val inset = dp(1).coerceAtLeast(1)
             setLayerInset(1, inset, inset, inset, inset)
         }
 
         val displayText = if (state.collapsed) {
-            context.getString(R.string.island_expand_mini, miniCopy(top))
+            miniCopy(top)
         } else {
             pillCopy(top, vp)
         }
@@ -332,19 +395,23 @@ internal class ExtractionDynamicIslandView(
             pillText.text = displayText
         }
 
-        // Inline confirm button (P3 single item only)
+        // Inline confirm action (P3 single item only): 1dp subtle vertical divider + bold plain text, no nested pill.
         if (state.showInlineConfirm) {
+            inlineConfirmDivider.visibility = View.VISIBLE
+            inlineConfirmDivider.setBackgroundColor(ColorUtils.setAlphaComponent(palette.ink, 68))
             inlineConfirmBtn.visibility = View.VISIBLE
-            inlineConfirmBtn.setTextColor(palette.quickBtnInk)
-            inlineConfirmBtn.background = GradientDrawable().apply {
-                setColor(palette.quickBtnFill)
-                cornerRadius = pillRadius
-            }
+            inlineConfirmBtn.setTextColor(palette.ink)
+            inlineConfirmBtn.background = RippleDrawable(
+                ColorStateList.valueOf(ColorUtils.setAlphaComponent(palette.ink, 36)),
+                null,
+                GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(6).toFloat() },
+            )
         } else {
+            inlineConfirmDivider.visibility = View.GONE
             inlineConfirmBtn.visibility = View.GONE
         }
 
-        // Trailing indicator: +N ▾ | ✕ | ›
+        // Trailing indicator: +N ▾ | ✕ | vector chevron
         if (state.collapsed) {
             moreDivider.visibility = View.GONE
             moreLabel.visibility = View.GONE
@@ -370,12 +437,15 @@ internal class ExtractionDynamicIslandView(
             moreLabel.visibility = View.GONE
             dismissBtn.visibility = View.GONE
             chevronView.visibility = View.VISIBLE
-            chevronView.setTextColor(palette.ink)
+            chevronDrawable.setTintColor(palette.ink)
         }
 
         pillContainer.contentDescription = buildString {
             append(displayText)
-            if (state.moreCount > 0) {
+            if (state.collapsed) {
+                append(" · ")
+                append(context.getString(R.string.island_expand_desc))
+            } else if (state.moreCount > 0) {
                 append(" · ")
                 append(context.getString(R.string.island_more_desc, state.moreCount))
             }
@@ -473,33 +543,35 @@ internal class ExtractionDynamicIslandView(
         val rootCard = LinearLayout(context).apply {
             tag = "product/extraction/island-popover"
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(10))
+            setPadding(dp(14), dp(8), dp(14), dp(6))
             background = GradientDrawable().apply {
                 setColor(topPalette.popoverFill)
-                cornerRadius = dp(14).toFloat()
+                cornerRadius = dp(16).toFloat()
                 setStroke(dp(1).coerceAtLeast(1), style.border)
             }
-            elevation = dp(10).toFloat()
+            elevation = dp(12).toFloat()
             keepOwnBackdropTreatment()
         }
 
         val headRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, dp(2), dp(6))
+            setPadding(0, 0, 0, dp(5))
         }
         val headTitle = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = TaskTypography.face(context, 550)
+            includeFontPadding = false
             setTextColor(style.muted)
         }
         val closeBtn = TextView(context).apply {
             tag = "product/extraction/island-popover-close"
             text = context.getString(R.string.island_pop_close)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = TaskTypography.face(context, 500)
+            includeFontPadding = false
             setTextColor(style.muted)
-            setPadding(dp(8), dp(4), dp(4), dp(4))
+            setPadding(dp(10), dp(4), 0, dp(4))
             isClickable = true
             isFocusable = true
             setOnClickListener { dismissPopover() }
@@ -507,6 +579,10 @@ internal class ExtractionDynamicIslandView(
         headRow.addView(headTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         headRow.addView(closeBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         rootCard.addView(headRow, LinearLayout.LayoutParams(-1, -2))
+        rootCard.addView(
+            View(context).apply { setBackgroundColor(ColorUtils.setAlphaComponent(style.border, 165)) },
+            LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)),
+        )
 
         val listHost = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -521,11 +597,11 @@ internal class ExtractionDynamicIslandView(
         rebuildPopoverRows()
 
         val parentW = (parent as? View)?.width ?: resources.displayMetrics.widthPixels
-        val popWidth = dp(356).coerceAtMost((parentW - dp(24)).coerceAtLeast(dp(260)))
+        val popWidth = dp(348).coerceAtMost((parentW - dp(24)).coerceAtLeast(dp(260)))
         val popup = PopupWindow(rootCard, popWidth, LinearLayout.LayoutParams.WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            elevation = dp(10).toFloat()
+            elevation = dp(12).toFloat()
             setOnDismissListener {
                 if (popover === this) {
                     popover = null
@@ -547,49 +623,73 @@ internal class ExtractionDynamicIslandView(
         listHost.removeAllViews()
         val dark = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val dividerColor = ColorUtils.setAlphaComponent(style.border, 145)
+        val btnRadius = dp(if (style.studio) 999 else 8).toFloat()
+        val strokePx = dp(1).coerceAtLeast(1)
 
         items.forEachIndexed { index, item ->
+            if (index > 0) {
+                listHost.addView(
+                    View(context).apply { setBackgroundColor(dividerColor) },
+                    LinearLayout.LayoutParams(-1, strokePx),
+                )
+            }
             val palette = ExtractionIslandColors.resolve(item.tone, style.studio, dark, wallpaperPhotoActive)
             val row = LinearLayout(context).apply {
                 tag = "product/extraction/island-row-${item.id}"
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setPadding(0, dp(7), 0, dp(7))
+            }
+            val rowDot = View(context).apply {
                 background = GradientDrawable().apply {
-                    setColor(palette.fill)
-                    cornerRadius = dp(10).toFloat()
-                    setStroke(dp(1).coerceAtLeast(1), palette.border)
+                    shape = GradientDrawable.OVAL
+                    setColor(palette.dot)
                 }
             }
             val textCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             val titleView = TextView(context).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 typeface = TaskTypography.face(context, 550)
+                includeFontPadding = false
                 setTextColor(palette.ink)
                 fontFeatureSettings = "tnum"
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
             }
             val descView = TextView(context).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 typeface = TaskTypography.face(context, 400)
+                includeFontPadding = false
                 setTextColor(style.muted)
                 fontFeatureSettings = "tnum"
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
             }
-            val actionBtn = Button(context).apply {
+            val actionBtn = TextView(context).apply {
                 tag = "product/extraction/island-action-${item.id}"
-                isAllCaps = false
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 typeface = TaskTypography.face(context, 550)
-                setTextColor(style.ink)
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                setTextColor(palette.ink)
                 minWidth = dp(48)
                 minimumWidth = dp(48)
-                minHeight = dp(36)
-                minimumHeight = dp(36)
+                minHeight = dp(32)
+                minimumHeight = dp(32)
+                isClickable = true
+                isFocusable = true
                 setPadding(dp(10), dp(4), dp(10), dp(4))
-                background = GradientDrawable().apply {
-                    setColor(style.surface)
-                    cornerRadius = dp(8).toFloat()
-                    setStroke(dp(1).coerceAtLeast(1), style.border)
+                val outline = GradientDrawable().apply {
+                    setColor(Color.TRANSPARENT)
+                    cornerRadius = btnRadius
+                    setStroke(strokePx, palette.border)
                 }
+                val mask = GradientDrawable().apply {
+                    setColor(Color.WHITE)
+                    cornerRadius = btnRadius
+                }
+                background = RippleDrawable(ColorStateList.valueOf(style.selected), outline, mask)
             }
 
             when (item) {
@@ -633,13 +733,14 @@ internal class ExtractionDynamicIslandView(
 
             textCol.addView(titleView, LinearLayout.LayoutParams(-1, -2))
             textCol.addView(descView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+            row.addView(rowDot, LinearLayout.LayoutParams(dp(6), dp(6)).apply {
+                marginEnd = dp(8)
+            })
             row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(8)
             })
             row.addView(actionBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            listHost.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
-                if (index > 0) topMargin = dp(6)
-            })
+            listHost.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
     }
 

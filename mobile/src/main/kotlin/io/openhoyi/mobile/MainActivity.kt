@@ -189,7 +189,9 @@ class MainActivity : ThemedActivity() {
                     extractionSlot,
                 )
                 if (profile != null) {
-                    owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let { PreheatToast.show(this, it) }
+                    owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let {
+                        showPreheatFeedbackIfUncovered(owner, it)
+                    }
                 }
             }
         }
@@ -1127,7 +1129,7 @@ class MainActivity : ThemedActivity() {
         )
         if (preheatMessage != null) {
             settlePreheatPermit?.invoke()
-            PreheatToast.show(this, preheatMessage)
+            showPreheatFeedbackIfUncovered(owner, preheatMessage)
             fragment.setPresetSlot(extractionSlot, refresh = true)
             return
         }
@@ -1203,7 +1205,64 @@ class MainActivity : ThemedActivity() {
         }
         val profile = (application as MobileApplication).curves.resolve(profileId,
             owner.scaleWeightControlActive, extractionSlot) ?: return
-        owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let { PreheatToast.show(this, it) }
+        owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let {
+            showPreheatFeedbackIfUncovered(owner, it)
+        }
+    }
+
+    private fun isExtractionPreheatFeedbackCoveredByIsland(owner: MobileService?): Boolean {
+        if (!extractionVisible || owner == null) return false
+        val app = application as MobileApplication
+        val snap = owner.snapshot
+        val currentDose = app.beanPreparationResult.getOrNull()?.current()?.takeIf { it.shotId == null && !it.isReadyForBrew }
+        val selectedCurveId = if (extractionSlot == 7) {
+            getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
+        } else {
+            PresetSlots.curveId(
+                extractionSlot,
+                getSharedPreferences("presets", MODE_PRIVATE).getString(PresetSlots.key(extractionSlot), null),
+                app.curves,
+            )
+        }
+        val selectedProfile = selectedCurveId?.let {
+            app.curves.resolve(it, owner.scaleWeightControlActive, extractionSlot)
+        }
+        val showPreheatRecovery = owner.running &&
+            owner.manualSafetyMessage == null &&
+            owner.machineWriteRecoveryKind == io.openhoyi.session.MachineWriteRecoveryState.Kind.BREW_WAIT &&
+            owner.machineWriteAcknowledgementAvailable
+        val genericUnknown = !showPreheatRecovery && (
+            owner.brewPreparationState == BrewPreparation.State.UNKNOWN ||
+                owner.blockingSettingWriteState == io.openhoyi.session.SettingsWriteTracker.State.UNKNOWN ||
+                owner.sleepNowState == io.openhoyi.session.SleepNowTracker.State.UNKNOWN ||
+                !owner.manualSafetyMessage.isNullOrBlank() ||
+                !owner.machineWriteSafetyMessage.isNullOrBlank()
+            )
+        val facts = ExtractionIslandQueue.Facts(
+            extracting = ShotGate.active(owner.shotState) || owner.manualShotActive || owner.rightLeverAutoActive,
+            observeOnly = extractionPageHost.observeOnly,
+            running = owner.running,
+            alarmBits = snap.alarmBits,
+            primaryAlarmShortLabel = null,
+            alarmDetail = null,
+            preheatRecoveryUnknown = showPreheatRecovery,
+            genericWriteUnknown = genericUnknown,
+            unknownDetail = null,
+            unconfirmedDoseBeanName = currentDose?.beanName,
+            unconfirmedDoseAmountMg = currentDose?.amountMg,
+            studio = snap.settings?.flags?.and(0x04) == 0x04,
+            targetTempC = selectedProfile?.temperatureC,
+            correctedTempHundredthsC = owner.displayCorrectedBrewTemperature() ?: owner.currentCorrectedBrewTemperature(),
+        )
+        return ExtractionIslandPolicy.shouldSuppressPreheatToast(facts)
+    }
+
+    private fun showPreheatFeedbackIfUncovered(owner: MobileService?, message: String) {
+        if (isExtractionPreheatFeedbackCoveredByIsland(owner)) {
+            PreheatToast.dismiss(this)
+            return
+        }
+        PreheatToast.show(this, message)
     }
 
     internal fun openCurveWithReference(curveId: String?, referenceShotId: String) {
@@ -1224,7 +1283,7 @@ class MainActivity : ThemedActivity() {
     }
 
     private fun leaveCurvePreparation() {
-        service?.leaveAutoPreheat()?.let { PreheatToast.show(this, it) }
+        service?.leaveAutoPreheat()?.let { showPreheatFeedbackIfUncovered(service, it) }
     }
 
     fun showExtraction(slot: Int = 7) = showExtraction(slot, freshPreparation = false)

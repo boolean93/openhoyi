@@ -184,13 +184,137 @@ class ExtractionIslandStateTest {
     }
 
     @Test
-    fun compareShortLabelExtractsCleanConciseName() {
+    fun compareShortLabelAndTimestampOmitYearAndEllipsis() {
         assertNull(ExtractionComparePresentation.extractShortLabel(null))
         assertNull(ExtractionComparePresentation.extractShortLabel("   "))
         assertEquals("昨夜 93°", ExtractionComparePresentation.extractShortLabel("参考：昨夜 93°"))
         assertEquals("Last night", ExtractionComparePresentation.extractShortLabel("Reference: Last night"))
-        val longLabel = ExtractionComparePresentation.extractShortLabel("12/26 08:30 · 浅烘瑰夏花魁 93度变压实验")
-        assertTrue(longLabel != null && longLabel.endsWith("…") && longLabel.length <= 15)
+        assertEquals(
+            "12/26 19:03",
+            ExtractionComparePresentation.extractShortLabel("参考：2026-12-26 19:03 · 花魁"),
+        )
+        assertEquals(
+            "12/26 19:03",
+            ExtractionComparePresentation.extractShortLabel("Reference: 2026-12-26 19:03 · Gesha"),
+        )
+
+        val tz = java.util.TimeZone.getTimeZone("Asia/Shanghai")
+        val shotSameDay = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 26, 19, 3, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val nowSameDay = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 26, 21, 15, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val nowNextDay = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 27, 9, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val sameDayLabel = ExtractionComparePresentation.formatShortReferenceTime(shotSameDay, nowSameDay, tz)
+        assertEquals("19:03", sameDayLabel)
+        assertFalse(sameDayLabel.contains("2026"))
+        assertFalse(sameDayLabel.contains("…"))
+
+        val diffDayLabel = ExtractionComparePresentation.formatShortReferenceTime(shotSameDay, nowNextDay, tz)
+        assertEquals("12/26 19:03", diffDayLabel)
+        assertFalse(diffDayLabel.contains("2026"))
+        assertFalse(diffDayLabel.contains("…"))
+
+        // Restrained active palette avoids pure white/pure black slabs in Studio themes.
+        val studioDark = ExtractionComparePresentation.activePalette(
+            studio = true, dark = true, photoWallpaper = false,
+            classicAccent = 0xFF176BD1.toInt(), classicSurfaceFill = 0xFF222E30.toInt(),
+        )
+        assertNotEquals(0xFFFFFFFF.toInt(), studioDark.fill)
+        assertNotEquals(0xFF000000.toInt(), studioDark.fill)
+        assertNotEquals(0, studioDark.border)
+
+        val studioLight = ExtractionComparePresentation.activePalette(
+            studio = true, dark = false, photoWallpaper = false,
+            classicAccent = 0xFF176BD1.toInt(), classicSurfaceFill = 0xFFF5F7FA.toInt(),
+        )
+        assertNotEquals(0xFF111113.toInt(), studioLight.fill)
+        assertNotEquals(0xFF000000.toInt(), studioLight.fill)
+        assertNotEquals(0, studioLight.border)
+    }
+
+    @Test
+    fun toolsBadgeDotSuppressesAdviceAndCoolingWhileShowingOnlyForP1OrUncoveredCritical() {
+        // Normal idle -> NONE
+        assertEquals(
+            ExtractionIslandPolicy.ToolBadge.NONE,
+            ExtractionIslandPolicy.toolsBadgeDot(emptyList(), emptyList()),
+        )
+
+        // P4 cooling / preparation advice / idle scale advice / C16 advisory -> NONE (no yellow badge!)
+        val adviceSignals = ExtractionStatusPresentation.signals(
+            ExtractionStatusPresentation.Facts(
+                preparationNeeded = true,
+                preparation = io.openhoyi.session.BrewPreparation.State.IDLE,
+                alarmBits = 1 shl 14, // C16 advisory
+                scaleExpected = true,
+                scaleFresh = false,
+                notificationsBlocked = true,
+            ),
+        )
+        val p4Items = ExtractionIslandQueue.build(baseFacts(targetTempC = 88, correctedTempHundredthsC = 9410))
+        assertEquals(1, p4Items.size)
+        assertEquals("94.1", (p4Items.single() as ExtractionIslandQueue.Item.CoolingGuide).formattedCurrentC)
+        assertEquals(
+            ExtractionIslandPolicy.ToolBadge.NONE,
+            ExtractionIslandPolicy.toolsBadgeDot(adviceSignals, p4Items),
+        )
+
+        // Sole P2 unknown write already displayed in Dynamic Island -> NONE
+        val p2Signals = ExtractionStatusPresentation.signals(
+            ExtractionStatusPresentation.Facts(
+                preparationNeeded = true,
+                preparation = io.openhoyi.session.BrewPreparation.State.UNKNOWN,
+            ),
+        )
+        val p2Items = ExtractionIslandQueue.build(baseFacts(preheatRecoveryUnknown = true))
+        assertEquals(
+            ExtractionIslandPolicy.ToolBadge.NONE,
+            ExtractionIslandPolicy.toolsBadgeDot(p2Signals, p2Items),
+        )
+
+        // P1 blocking hardware alarm (C11) -> CRITICAL minimal red dot
+        val p1Items = ExtractionIslandQueue.build(baseFacts(alarmBits = 1 shl 10, primaryAlarmShortLabel = "水箱缺水"))
+        assertEquals(
+            ExtractionIslandPolicy.ToolBadge.CRITICAL,
+            ExtractionIslandPolicy.toolsBadgeDot(emptyList(), p1Items),
+        )
+
+        // Uncovered critical outcome unknown -> CRITICAL minimal red dot
+        val outcomeSignals = ExtractionStatusPresentation.signals(
+            ExtractionStatusPresentation.Facts(state = io.openhoyi.session.ExtractionState.OUTCOME_UNKNOWN),
+        )
+        assertEquals(
+            ExtractionIslandPolicy.ToolBadge.CRITICAL,
+            ExtractionIslandPolicy.toolsBadgeDot(outcomeSignals, emptyList()),
+        )
+    }
+
+    @Test
+    fun hardwareAlarmBlocksStartButtonLabelAndIslandSuppressesPreheatToast() {
+        // C11 water tank empty -> bottom primary button shows blocked alarm label, not temperature-not-ready.
+        assertEquals(
+            R.string.extraction_start_blocked_alarm,
+            ExtractionIslandPolicy.hardwareAlarmStartLabelRes(running = true, alarmBits = 1 shl 10),
+        )
+        // C16 advisory or clear -> no hardware alarm override.
+        assertNull(ExtractionIslandPolicy.hardwareAlarmStartLabelRes(running = true, alarmBits = 1 shl 14))
+        assertNull(ExtractionIslandPolicy.hardwareAlarmStartLabelRes(running = true, alarmBits = 0))
+        assertNull(ExtractionIslandPolicy.hardwareAlarmStartLabelRes(running = false, alarmBits = 1 shl 10))
+
+        // PreheatToast suppressed whenever Dynamic Island covers P1, P2, P3, or P4; allowed when idle empty.
+        assertFalse(ExtractionIslandPolicy.shouldSuppressPreheatToast(baseFacts()))
+        assertTrue(ExtractionIslandPolicy.shouldSuppressPreheatToast(baseFacts(alarmBits = 1 shl 10)))
+        assertTrue(ExtractionIslandPolicy.shouldSuppressPreheatToast(baseFacts(preheatRecoveryUnknown = true)))
+        assertTrue(ExtractionIslandPolicy.shouldSuppressPreheatToast(baseFacts(unconfirmedDoseAmountMg = 18_000L)))
+        assertTrue(ExtractionIslandPolicy.shouldSuppressPreheatToast(baseFacts(targetTempC = 88, correctedTempHundredthsC = 9410)))
     }
 
     @Test

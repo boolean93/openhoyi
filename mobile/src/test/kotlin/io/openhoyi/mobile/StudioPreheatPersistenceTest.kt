@@ -431,4 +431,47 @@ class StudioPreheatPersistenceTest {
         assertFalse("No SwitchTarget follow-up means permit must revoke synchronously", atTargetPermit.allows())
         assertNull(atTarget.activePermit)
     }
+
+    @Test
+    fun homeBoilerPreheatLabelPolicyHidesOccupiedBadgeWhenReadyOrSoftInterceptable() {
+        // Reached target (READY holding) quietly returns to standby: NEVER show grey "Preheat busy" badge.
+        assertFalse(
+            HomeBoilerPreheatLabelPolicy.showOccupiedLabel(
+                preparationState = BrewPreparation.State.READY,
+                preheatOccupied = true,
+                softInterceptAvailable = false,
+            ),
+        )
+        assertFalse(
+            HomeBoilerPreheatLabelPolicy.showOccupiedLabel(
+                preparationState = BrewPreparation.State.READY,
+                preheatOccupied = true,
+                softInterceptAvailable = true,
+            ),
+        )
+        // Actively warming with soft intercept enabled -> stays normal clickable via soft confirm (no grey badge).
+        assertFalse(
+            HomeBoilerPreheatLabelPolicy.showOccupiedLabel(
+                preparationState = BrewPreparation.State.WAITING_TEMP,
+                preheatOccupied = true,
+                softInterceptAvailable = true,
+            ),
+        )
+        // Actively warming without soft intercept -> retains occupied label.
+        assertTrue(
+            HomeBoilerPreheatLabelPolicy.showOccupiedLabel(
+                preparationState = BrewPreparation.State.WAITING_TEMP,
+                preheatOccupied = true,
+                softInterceptAvailable = false,
+            ),
+        )
+        // Idle -> never occupied.
+        assertFalse(
+            HomeBoilerPreheatLabelPolicy.showOccupiedLabel(
+                preparationState = BrewPreparation.State.IDLE,
+                preheatOccupied = false,
+                softInterceptAvailable = false,
+            ),
+        )
+    }
 }

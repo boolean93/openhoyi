@@ -278,6 +278,62 @@ internal class ExtractionIslandVisibilityState {
     }
 }
 
+/**
+ * Pure policies governing Dynamic Island coexistence with `PreheatToast`, the top-right Tools dot,
+ * and the primary bottom start button during blocking hardware alarms.
+ */
+internal object ExtractionIslandPolicy {
+    enum class ToolBadge { NONE, CRITICAL }
+
+    /** Suppress bottom `PreheatToast` whenever the Extraction Dynamic Island already surfaces the state. */
+    fun shouldSuppressPreheatToast(facts: ExtractionIslandQueue.Facts): Boolean =
+        ExtractionIslandQueue.build(facts).isNotEmpty()
+
+    /**
+     * Outer `6dp` Tools dot rule:
+     * - Show a minimal red dot ONLY for P1 blocking hardware alarms or CRITICAL conditions that are
+     *   not already represented as the sole item in the Dynamic Island.
+     * - Never show a yellow badge for idle, P4 cooling, P3 dose, Mock hints, or advisory notices.
+     */
+    fun toolsBadgeDot(
+        signals: List<ExtractionStatusPresentation.Signal>,
+        islandItems: List<ExtractionIslandQueue.Item>,
+    ): ToolBadge {
+        val hasP1Alarm = islandItems.any { it is ExtractionIslandQueue.Item.CriticalAlarm } ||
+            signals.any {
+                it.kind == ExtractionStatusPresentation.Kind.ALARM &&
+                    it.severity == ExtractionStatusPresentation.Severity.CRITICAL
+            }
+        if (hasP1Alarm) return ToolBadge.CRITICAL
+
+        val criticalSignals = signals.filter { it.severity == ExtractionStatusPresentation.Severity.CRITICAL }
+        if (criticalSignals.isEmpty()) return ToolBadge.NONE
+
+        // A single P2 UnknownWrite island item already owns write/prep/safety unknown presentation.
+        val soleUnknownIsland = islandItems.size == 1 && islandItems.first() is ExtractionIslandQueue.Item.UnknownWrite
+        val islandHandledKinds = setOf(
+            ExtractionStatusPresentation.Kind.PREPARATION,
+            ExtractionStatusPresentation.Kind.MACHINE_SAFETY,
+            ExtractionStatusPresentation.Kind.MANUAL_SAFETY,
+            ExtractionStatusPresentation.Kind.WRITE,
+        )
+        val hasUncoveredCritical = if (soleUnknownIsland) {
+            criticalSignals.any { it.kind !in islandHandledKinds }
+        } else {
+            true
+        }
+        return if (hasUncoveredCritical) ToolBadge.CRITICAL else ToolBadge.NONE
+    }
+
+    /** Primary bottom button label override when a P1 blocking hardware alarm is active. */
+    fun hardwareAlarmStartLabelRes(running: Boolean, alarmBits: Int?): Int? =
+        if (running && alarmBits != null && !CoffeeAlarmPolicy.permitsNewControl(alarmBits)) {
+            R.string.extraction_start_blocked_alarm
+        } else {
+            null
+        }
+}
+
 /** Exact 4-theme frosted translucent tokens matching studio-island-spec-v1.html. */
 internal object ExtractionIslandColors {
     data class Palette(
