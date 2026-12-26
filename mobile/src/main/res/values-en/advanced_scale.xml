@@ -36,9 +36,9 @@
     <string name="scale_owner_required">Grant Bluetooth permission and turn Bluetooth on in connection management first</string>
     <string name="scale_owner_failed">The Bluetooth session has not started. Open connection management.</string>
     <string name="scale_connection_manager">Manage connection</string>
-    <string name="scale_offline_evidence">BOOKOO, Felicita, DiFluid, and TIMEMORE ESP support stop-by-weight. Other models provide live weight; tare-capable models support remote tare (Acaia AP supports manual tare only). Saved read-only Felicita selections stay read-only until reselected.</string>
+    <string name="scale_offline_evidence">BOOKOO, Felicita, DiFluid, and TIMEMORE ESP support stop-by-weight. Other connected scales record live weight and fall back to water-volume stop on weight-target recipes; tare-capable models support remote tare (Acaia AP supports manual tare only). Saved read-only Felicita selections stay read-only until reselected.</string>
     <string name="scale_documented_live">Connected · live weight (community protocol)</string>
-    <string name="scale_capability_documented">Community protocol (pending hardware check)</string>
+    <string name="scale_capability_documented">Community protocol</string>
     <!-- zh/en copy only by owner decision; other locales use English fallback until translated. -->
     <string name="scale_control_unverified">Target weight unavailable. Reselect scale</string>
     <string name="scale_secondary_value">Secondary sensor %1$s g (experimental)</string>
