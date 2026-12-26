@@ -34,20 +34,22 @@ class NavHomeWordmarkTest {
     @Test
     fun railTypographySpecsKeepZeroBloatDimensions() {
         val standard = NavHomeWordmark.railSpec(compactStudioRail = false)
-        assertEquals(9f, standard.openSizeSp, 0.001f)
+        assertEquals(8.5f, standard.openSizeSp, 0.001f)
         assertEquals(600, standard.openWeight)
         assertEquals(0.01f, standard.openLetterSpacingEm, 0.001f)
-        assertEquals(13.5f, standard.hoyiSizeSp, 0.001f)
+        assertEquals(12.0f, standard.hoyiSizeSp, 0.001f)
         assertEquals(800, standard.hoyiWeight)
-        assertEquals(-0.02f, standard.hoyiLetterSpacingEm, 0.001f)
+        assertEquals(-0.03f, standard.hoyiLetterSpacingEm, 0.001f)
 
         val compact = NavHomeWordmark.railSpec(compactStudioRail = true)
-        assertEquals(8.5f, compact.openSizeSp, 0.001f)
+        assertEquals(8.0f, compact.openSizeSp, 0.001f)
         assertEquals(600, compact.openWeight)
         assertEquals(0.01f, compact.openLetterSpacingEm, 0.001f)
-        assertEquals(12.5f, compact.hoyiSizeSp, 0.001f)
+        assertEquals(11.5f, compact.hoyiSizeSp, 0.001f)
         assertEquals(800, compact.hoyiWeight)
-        assertEquals(-0.02f, compact.hoyiLetterSpacingEm, 0.001f)
+        assertEquals(-0.03f, compact.hoyiLetterSpacingEm, 0.001f)
+        assertTrue(compact.hoyiSizeSp < standard.hoyiSizeSp)
+        assertTrue(compact.openSizeSp < standard.openSizeSp)
 
         // Bottom bar tokens align cleanly with adjacent Studio (11sp/16sp) and Classic (14sp/22sp) tabs.
         assertEquals(11f, NavHomeWordmark.bottomSizeSp(studio = true), 0.001f)
@@ -95,9 +97,10 @@ class NavHomeWordmarkTest {
 
     @Test
     fun railWidthBudgetNeverExceedsTwoCjkCharsAtStandardOrLargeScale() {
-        // Conservative upper bound for "HOYI" advance in Roboto/Noto/Inter ExtraBold with -0.02em letterSpacing:
-        // H(0.73) + O(0.75) + Y(0.65) + I(0.30) - 4*0.02 = 2.35em.
-        val conservativeHoyiEm = 2.35f
+        // Real-device calibrated upper bounds for "HOYI" at w800 (Xiaomi Pad 5 Pro density=2.25):
+        // Roboto ~2.40em, MiSans ~2.53-2.60em; use conservative 2.65em net worst-case (without extra credit
+        // for tightened -0.03em letterSpacing) so real OEM fonts cannot bloat the 112dp/116dp Studio rail.
+        val worstCaseMiSansHoyiEm = 2.65f
         val cjkTwoCharsEm = 2.00f
         val standardSpec = NavHomeWordmark.railSpec(compactStudioRail = false)
         val compactSpec = NavHomeWordmark.railSpec(compactStudioRail = true)
@@ -107,9 +110,15 @@ class NavHomeWordmarkTest {
             StudioCapsuleGeometry.textPaddingDp(50f, 15f) + 16
         assertEquals(80, studioExtraDp)
         for (scale in listOf(0.9f, 1.0f, 1.1f)) {
-            val hoyiDp = conservativeHoyiEm * standardSpec.hoyiSizeSp * scale
+            val hoyiDp = worstCaseMiSansHoyiEm * standardSpec.hoyiSizeSp * scale
+            val openDp = worstCaseMiSansHoyiEm * standardSpec.openSizeSp * scale
             val cjkDp = cjkTwoCharsEm * 16f * scale
             assertTrue("HOYI ($hoyiDp dp) must not exceed two CJK chars ($cjkDp dp) at scale=$scale", hoyiDp <= cjkDp)
+            assertTrue("Open ($openDp dp) must stay narrower than HOYI ($hoyiDp dp) at scale=$scale", openDp < hoyiDp)
+            val totalStudioDp = kotlin.math.ceil(maxOf(hoyiDp, cjkDp) + studioExtraDp).toInt()
+            val expectedStudioCapDp = if (scale > 1.01f) 116 else 112
+            assertTrue("Studio rail width ($totalStudioDp dp) must stay <= ${expectedStudioCapDp}dp at scale=$scale",
+                totalStudioDp <= expectedStudioCapDp)
         }
 
         // Studio phone compact rail extra width = 15 + 18 + 6 + 15 + 12 = 66dp -> total <= 104dp baseline at all scales.
@@ -117,14 +126,22 @@ class NavHomeWordmarkTest {
             StudioCapsuleGeometry.textPaddingDp(48f, 10f) + 12
         assertEquals(66, compactExtraDp)
         for (scale in listOf(0.9f, 1.0f, 1.1f)) {
-            val totalCompactDp = kotlin.math.ceil(conservativeHoyiEm * compactSpec.hoyiSizeSp * scale + compactExtraDp).toInt()
+            val totalCompactDp = kotlin.math.ceil(worstCaseMiSansHoyiEm * compactSpec.hoyiSizeSp * scale + compactExtraDp).toInt()
             assertTrue("Compact rail width ($totalCompactDp dp) must stay <= 104dp at scale=$scale", totalCompactDp <= 104)
         }
 
         // Classic rail extra width = 24 + 8 + 16 = 48dp -> total <= 104dp baseline at all scales.
         for (scale in listOf(0.9f, 1.0f, 1.1f)) {
-            val totalClassicDp = kotlin.math.ceil(conservativeHoyiEm * standardSpec.hoyiSizeSp * scale + 48f).toInt()
+            val totalClassicDp = kotlin.math.ceil(worstCaseMiSansHoyiEm * standardSpec.hoyiSizeSp * scale + 48f).toInt()
             assertTrue("Classic rail width ($totalClassicDp dp) must stay <= 104dp at scale=$scale", totalClassicDp <= 104)
+        }
+
+        // Portrait bottom slots stay well inside single-slot caps (54dp Studio / 60dp Classic) across all scales.
+        for (scale in listOf(0.9f, 1.0f, 1.1f)) {
+            val studioBottomDp = worstCaseMiSansHoyiEm * NavHomeWordmark.bottomSizeSp(studio = true) * scale
+            val classicBottomDp = worstCaseMiSansHoyiEm * NavHomeWordmark.bottomSizeSp(studio = false) * scale
+            assertTrue("Studio bottom HOYI ($studioBottomDp dp) must fit 54dp slot at scale=$scale", studioBottomDp <= 54f)
+            assertTrue("Classic bottom HOYI ($classicBottomDp dp) must fit 60dp slot at scale=$scale", classicBottomDp <= 60f)
         }
     }
 }

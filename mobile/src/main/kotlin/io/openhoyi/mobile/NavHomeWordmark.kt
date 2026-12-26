@@ -39,21 +39,21 @@ internal object NavHomeWordmark {
     )
 
     val standardRailSpec = RailSpec(
-        openSizeSp = 9f,
-        openWeight = 600,
-        openLetterSpacingEm = 0.01f,
-        hoyiSizeSp = 13.5f,
-        hoyiWeight = 800,
-        hoyiLetterSpacingEm = -0.02f,
-    )
-
-    val compactRailSpec = RailSpec(
         openSizeSp = 8.5f,
         openWeight = 600,
         openLetterSpacingEm = 0.01f,
-        hoyiSizeSp = 12.5f,
+        hoyiSizeSp = 12.0f,
         hoyiWeight = 800,
-        hoyiLetterSpacingEm = -0.02f,
+        hoyiLetterSpacingEm = -0.03f,
+    )
+
+    val compactRailSpec = RailSpec(
+        openSizeSp = 8.0f,
+        openWeight = 600,
+        openLetterSpacingEm = 0.01f,
+        hoyiSizeSp = 11.5f,
+        hoyiWeight = 800,
+        hoyiLetterSpacingEm = -0.03f,
     )
 
     fun railSpec(compactStudioRail: Boolean): RailSpec =

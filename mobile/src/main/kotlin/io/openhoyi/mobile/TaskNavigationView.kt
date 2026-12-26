@@ -269,7 +269,8 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                     typeface = NavHomeWordmark.latinWordmarkTypeface(weight)
                     letterSpacing = NavHomeWordmark.BOTTOM_LETTER_SPACING_EM
                     paint.isFakeBoldText = false
-                    setSingleLine(true)
+                    // Keep maxLines=1 without setSingleLine(true), which resets minHeight(lineSp) to 1 line
+                    // and caused a 2dp height mismatch vs adjacent 50dp Classic bottom tabs.
                     maxLines = 1
                     ellipsize = null
                     gravity = Gravity.CENTER
