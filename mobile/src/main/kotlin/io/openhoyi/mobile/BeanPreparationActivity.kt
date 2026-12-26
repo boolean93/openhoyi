@@ -833,47 +833,129 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         card.addView(nextView, LinearLayout.LayoutParams(-1, -2))
         card.addView(expandHint, LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(4) })
 
-        var canExpandCurrent = false
+        var boundNextText = ""
+        var pendingOverflowRunnable: Runnable? = null
+        var pendingGlobalLayoutListener: android.view.ViewTreeObserver.OnGlobalLayoutListener? = null
+
+        fun clearPendingOverflowChecks() {
+            pendingOverflowRunnable?.let(nextView::removeCallbacks)
+            pendingOverflowRunnable = null
+            pendingGlobalLayoutListener?.let { listener ->
+                if (nextView.viewTreeObserver.isAlive) {
+                    nextView.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+                }
+            }
+            pendingGlobalLayoutListener = null
+        }
+
         fun isNextOverflowing(): Boolean {
             val l = nextView.layout ?: return false
             val lines = l.lineCount
             if (lines <= 0) return false
-            return lines > BeanDialInNote.COLLAPSED_MAX_LINES || l.getEllipsisCount(lines - 1) > 0
+            return lines > BeanDialInNote.COLLAPSED_MAX_LINES ||
+                (0 until lines).any { line -> l.getEllipsisCount(line) > 0 }
         }
+
         fun applyExpandUi() {
-            nextView.maxLines = expandState.maxLines()
-            nextView.ellipsize = if (expandState.expanded) null else android.text.TextUtils.TruncateAt.END
-            val showToggle = expandState.expanded || canExpandCurrent
-            expandHint.visibility = if (showToggle) View.VISIBLE else View.GONE
-            if (showToggle) {
-                expandHint.text = getString(
-                    if (expandState.expanded) R.string.dose_dial_in_collapse
+            val ui = expandState.uiState()
+            if (nextView.maxLines != ui.maxLines) {
+                nextView.maxLines = ui.maxLines
+            }
+            val targetEllipsize = if (ui.ellipsizeEnd) android.text.TextUtils.TruncateAt.END else null
+            if (nextView.ellipsize != targetEllipsize) {
+                nextView.ellipsize = targetEllipsize
+            }
+            val targetVisibility = if (ui.showToggle) View.VISIBLE else View.GONE
+            if (ui.showToggle) {
+                val targetLabel = getString(
+                    if (ui.expanded) R.string.dose_dial_in_collapse
                     else R.string.dose_dial_in_expand,
                 )
+                if (expandHint.text.toString() != targetLabel) {
+                    expandHint.text = targetLabel
+                }
             }
-            card.isClickable = showToggle
-            card.isFocusable = showToggle
-        }
-        card.setOnClickListener {
-            if (expandState.toggle(canExpandCurrent)) {
-                applyExpandUi()
+            if (expandHint.visibility != targetVisibility) {
+                expandHint.visibility = targetVisibility
+            }
+            if (card.isClickable != ui.showToggle) {
+                card.isClickable = ui.showToggle
+            }
+            if (card.isFocusable != ui.showToggle) {
+                card.isFocusable = ui.showToggle
             }
         }
-        nextView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (!expandState.expanded && nextView.visibility == View.VISIBLE) {
-                val overflowing = isNextOverflowing()
-                if (overflowing != canExpandCurrent) {
-                    canExpandCurrent = overflowing
+
+        fun scheduleOverflowCheck(token: Int, expectedText: String) {
+            clearPendingOverflowChecks()
+            if (expectedText.isEmpty() || nextView.visibility != View.VISIBLE || expandState.expanded) return
+            val runnable = Runnable {
+                pendingOverflowRunnable = null
+                if (token != expandState.generation) return@Runnable
+                if (nextView.visibility != View.VISIBLE || expandState.expanded) return@Runnable
+                if (nextView.text.toString() != expectedText) return@Runnable
+                if (nextView.layout == null || nextView.isLayoutRequested) {
+                    if (nextView.viewTreeObserver.isAlive && pendingGlobalLayoutListener == null) {
+                        val listener = object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+                            override fun onGlobalLayout() {
+                                if (nextView.viewTreeObserver.isAlive) {
+                                    nextView.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                                }
+                                if (pendingGlobalLayoutListener === this) {
+                                    pendingGlobalLayoutListener = null
+                                }
+                                scheduleOverflowCheck(token, expectedText)
+                            }
+                        }
+                        pendingGlobalLayoutListener = listener
+                        nextView.viewTreeObserver.addOnGlobalLayoutListener(listener)
+                    }
+                    return@Runnable
+                }
+                if (expandState.updateOverflow(token, expectedText, isNextOverflowing())) {
                     applyExpandUi()
                 }
+            }
+            pendingOverflowRunnable = runnable
+            nextView.post(runnable)
+        }
+
+        card.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                if (boundNextText.isNotEmpty() && nextView.visibility == View.VISIBLE && !expandState.expanded) {
+                    scheduleOverflowCheck(expandState.generation, boundNextText)
+                }
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                clearPendingOverflowChecks()
+            }
+        })
+
+        card.setOnClickListener {
+            if (expandState.toggle()) {
+                applyExpandUi()
+                if (!expandState.expanded && boundNextText.isNotEmpty()) {
+                    scheduleOverflowCheck(expandState.generation, boundNextText)
+                }
+            }
+        }
+        nextView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val boundsChanged = (right - left) != (oldRight - oldLeft) ||
+                (bottom - top) != (oldBottom - oldTop)
+            if (boundsChanged && boundNextText.isNotEmpty() &&
+                nextView.visibility == View.VISIBLE && !expandState.expanded
+            ) {
+                scheduleOverflowCheck(expandState.generation, boundNextText)
             }
         }
 
         val bind: (String) -> Unit = { beanId ->
-            expandState.selectKey(beanId)
-            canExpandCurrent = false
+            clearPendingOverflowChecks()
             val presentation = BeanDialInNote.format(app.latestDialInNoteForBean(beanId), labels)
             if (presentation == null) {
+                boundNextText = ""
+                expandState.bindContent(beanId, null)
                 summaryView.text = ""
                 nextView.text = ""
                 summaryView.visibility = View.GONE
@@ -884,25 +966,20 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 card.visibility = View.GONE
             } else {
                 val hasSummary = !presentation.summaryLine.isNullOrBlank()
-                val hasNext = !presentation.nextLine.isNullOrBlank()
+                val nextText = presentation.nextLine.orEmpty()
+                val hasNext = nextText.isNotBlank()
+                boundNextText = if (hasNext) nextText else ""
+                val token = expandState.bindContent(beanId, boundNextText)
                 summaryView.text = presentation.summaryLine.orEmpty()
                 summaryView.visibility = if (hasSummary) View.VISIBLE else View.GONE
-                nextView.text = presentation.nextLine.orEmpty()
+                nextView.text = boundNextText
                 nextView.visibility = if (hasNext) View.VISIBLE else View.GONE
                 (nextView.layoutParams as LinearLayout.LayoutParams).topMargin =
                     if (hasSummary && hasNext) style.dp(4) else 0
                 applyExpandUi()
                 card.visibility = View.VISIBLE
                 if (hasNext) {
-                    nextView.post {
-                        if (!expandState.expanded && nextView.visibility == View.VISIBLE) {
-                            val overflowing = isNextOverflowing()
-                            if (overflowing != canExpandCurrent) {
-                                canExpandCurrent = overflowing
-                                applyExpandUi()
-                            }
-                        }
-                    }
+                    scheduleOverflowCheck(token, boundNextText)
                 }
             }
         }

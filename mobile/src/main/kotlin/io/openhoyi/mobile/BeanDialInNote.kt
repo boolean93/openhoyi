@@ -50,28 +50,78 @@ internal object BeanDialInNote {
 
     /** Pure-JVM state holder for in-place expansion of long next-cup suggestions (> 2 lines). */
     class ExpandState {
+        data class UiState(
+            val maxLines: Int,
+            val ellipsizeEnd: Boolean,
+            val showToggle: Boolean,
+            val expanded: Boolean,
+        )
+
         private var currentKey: String? = null
+        private var currentText: String = ""
+        var generation: Int = 0
+            private set
         var expanded: Boolean = false
+            private set
+        var canExpand: Boolean = false
             private set
 
         fun selectKey(key: String?) {
             if (currentKey != key) {
                 currentKey = key
+                currentText = ""
                 expanded = false
+                canExpand = false
+                generation++
             }
         }
 
-        fun toggle(canExpand: Boolean): Boolean {
+        /**
+         * Binds a bean key and formatted next-cup text, advancing [generation] and resetting
+         * expansion whenever the bean or note text changes.
+         */
+        fun bindContent(key: String?, nextText: String?): Int {
+            val normalized = nextText.orEmpty()
+            if (currentKey != key || currentText != normalized) {
+                currentKey = key
+                currentText = normalized
+                expanded = false
+                canExpand = false
+                generation++
+            }
+            return generation
+        }
+
+        /**
+         * Applies an asynchronous overflow measurement only when [token] and [text] still match
+         * the active note and the note is collapsed. Returns true only when [canExpand] changed.
+         */
+        fun updateOverflow(token: Int, text: String, overflowing: Boolean): Boolean {
+            if (token != generation || text != currentText || expanded) return false
+            if (canExpand == overflowing) return false
+            canExpand = overflowing
+            return true
+        }
+
+        fun toggle(canExpand: Boolean = this.canExpand): Boolean {
             if (expanded) {
                 expanded = false
                 return true
             }
             if (canExpand) {
+                this.canExpand = true
                 expanded = true
                 return true
             }
             return false
         }
+
+        fun uiState(): UiState = UiState(
+            maxLines = maxLines(),
+            ellipsizeEnd = !expanded,
+            showToggle = expanded || canExpand,
+            expanded = expanded,
+        )
 
         fun maxLines(): Int = if (expanded) Int.MAX_VALUE else COLLAPSED_MAX_LINES
     }

@@ -215,4 +215,50 @@ class BeanDialInNoteTest {
         assertFalse(state.expanded)
         assertEquals(BeanDialInNote.COLLAPSED_MAX_LINES, state.maxLines())
     }
+
+    @Test
+    fun expandStateTracksGenerationAndRejectsStaleOverflowUpdatesDuringBeanSwitches() {
+        val state = BeanDialInNote.ExpandState()
+        val longText = "下杯：调细 0.5 格，前浸延长 2 秒，水温保持 92.5℃，观察 10 秒出液状态后再微调尾段降压"
+        val shortText = "下杯：保持当前参数"
+
+        // 1. First render with >2-line note: initial collapsed state hides toggle until async overflow runs
+        val t1 = state.bindContent("bean-long", longText)
+        assertFalse(state.uiState().showToggle)
+        assertTrue(state.updateOverflow(t1, longText, overflowing = true))
+        assertTrue(state.uiState().showToggle)
+        assertFalse(state.uiState().expanded)
+        // Duplicate overflow check with same value is a no-op (prevents redundant layout loops)
+        assertFalse(state.updateOverflow(t1, longText, overflowing = true))
+
+        // 2. Switch to short/empty bean: stale token from bean-long must be rejected
+        val t2 = state.bindContent("bean-short", shortText)
+        assertFalse(state.uiState().showToggle)
+        assertFalse(state.updateOverflow(t1, longText, overflowing = true))
+        assertFalse(state.updateOverflow(t2, longText, overflowing = true))
+        assertFalse(state.uiState().showToggle)
+
+        // 3. Switch back to long bean, expand, switch away, then switch back: resets cleanly and re-detects overflow
+        val t3 = state.bindContent("bean-long", longText)
+        assertTrue(state.updateOverflow(t3, longText, overflowing = true))
+        assertTrue(state.toggle())
+        assertTrue(state.uiState().expanded)
+        assertEquals(Int.MAX_VALUE, state.uiState().maxLines)
+        // While expanded, overflow updates are ignored so collapse button stays intact
+        assertFalse(state.updateOverflow(t3, longText, overflowing = false))
+
+        state.bindContent("bean-none", null)
+        assertFalse(state.uiState().showToggle)
+        assertFalse(state.uiState().expanded)
+
+        val t4 = state.bindContent("bean-long", longText)
+        assertFalse(state.uiState().expanded)
+        assertFalse(state.uiState().showToggle)
+        assertTrue(state.updateOverflow(t4, longText, overflowing = true))
+        assertTrue(state.uiState().showToggle)
+
+        // 4. Width change (e.g. tablet rotation) makes note fit in <=2 lines: hides toggle cleanly
+        assertTrue(state.updateOverflow(t4, longText, overflowing = false))
+        assertFalse(state.uiState().showToggle)
+    }
 }
