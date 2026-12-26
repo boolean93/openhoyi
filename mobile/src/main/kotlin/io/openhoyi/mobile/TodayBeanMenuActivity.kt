@@ -87,6 +87,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
     private lateinit var topChrome: LinearLayout
     private lateinit var signatureView: TextView
     private lateinit var countView: TextView
+    private lateinit var preheatChip: StudioPreheatChipView
     private lateinit var deckHost: FrameLayout
 
     private var activeDetailDialog: AlertDialog? = null
@@ -271,7 +272,9 @@ class TodayBeanMenuActivity : ThemedActivity() {
 
     private fun checkExtractionWakeup() {
         if (!resumed || isFinishing || isDestroyed) return
-        val owner = service ?: return
+        val owner = service
+        if (::preheatChip.isInitialized) preheatChip.present(owner)
+        if (owner == null) return
         val shotActive = ShotGate.active(owner.shotState)
         val manualActive = owner.manualShotActive
         val manualGateActive = app.manualShotPresentation.activeId != null
@@ -305,6 +308,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
     }
 
     private fun dismissDialogs() {
+        if (::preheatChip.isInitialized) preheatChip.dismissPopover()
         activeDetailDialog?.dismiss()
         activeDetailDialog = null
         activeManageDialog?.dismiss()
@@ -505,6 +509,13 @@ class TodayBeanMenuActivity : ThemedActivity() {
             tag = "today-menu/exit",
             palette = palette,
         ) { finish() }
+        preheatChip = StudioPreheatChipView(this) {
+            dismissDialogs()
+            openLiveExtractionInMain(curveId = null)
+        }
+        topChrome.addView(preheatChip, LinearLayout.LayoutParams(-2, -2).apply {
+            marginEnd = style.dp(4)
+        })
         topChrome.addView(manageBtn, LinearLayout.LayoutParams(-2, style.dp(48)))
         topChrome.addView(exitBtn, LinearLayout.LayoutParams(-2, style.dp(48)).apply {
             marginStart = style.dp(2)

@@ -222,23 +222,78 @@ internal class PreheatCancelVmChecks(private val test: Instrumentation) {
             SystemClock.sleep(400L)
             capture("03-vm-cancelled-home")
 
-            // 2) Auto-preheat via useCurve -> leave page -> real 0x11 0x00 -> auto-cleared to IDLE.
+            // 2) Cross-page P0-3 auto-preheat via useCurve -> switching tabs keeps preheat active!
             onMain { activity.useCurve(selectedProfile.id) }
             await("vm-auto-preheat-waiting", 10_000L) {
                 service.brewPreparationState == BrewPreparation.State.WAITING_TEMP &&
                     service.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT
             }
             onMain { activity.select(TaskDestination.BREW) }
-            await("vm-auto-preheat-leave-cleared", 10_000L) {
-                service.brewPreparationState == BrewPreparation.State.IDLE &&
-                    service.machineWriteRecoveryKind == null &&
-                    service.machineControlSafetyMessage == null
+            SystemClock.sleep(500L)
+            onMain {
+                check(service.brewPreparationState == BrewPreparation.State.WAITING_TEMP) {
+                    "P0-3: switching to Home tab must NOT cancel preheat, got ${service.brewPreparationState}"
+                }
+                activity.select(TaskDestination.BEANS)
             }
-            // Let the transient 5s PreheatToast finish before capturing Scenario 3 screenshots.
-            SystemClock.sleep(5_200L)
+            SystemClock.sleep(400L)
+            onMain {
+                check(service.brewPreparationState == BrewPreparation.State.WAITING_TEMP) {
+                    "P0-3: switching to Beans tab must NOT cancel preheat, got ${service.brewPreparationState}"
+                }
+            }
+            capture("03b-vm-cross-tab-retained")
 
-            // 3) Fault injection: unknownNextWrites = true -> cancel returns Unknown -> retains BREW_WAIT + in-place banner on Extraction.
-            onMain { activity.showExtraction() }
+            // 2b) Different-target curve switch: serial cancel (0x11 0x00) -> setBrewWait(newTarget) with zero race error!
+            val secondProfile = candidates.firstOrNull {
+                it.id != selectedProfile.id &&
+                    it.temperatureC != selectedProfile.temperatureC &&
+                    !BrewPreparation.isAtTarget(currentTempHundredths, it.temperatureC) &&
+                    abs(currentTempHundredths / 100 - it.temperatureC) >= 2
+            }
+            var differentTargetSwitched = false
+            var secondStartHex = ""
+            if (secondProfile != null) {
+                secondStartHex = CoffeeCommands.brewWait(secondProfile.temperatureC).frame.toByteArray()
+                    .joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+                onMain { activity.useCurve(secondProfile.id) }
+                await("vm-different-target-serial-takeover", 12_000L) {
+                    service.brewPreparationState == BrewPreparation.State.WAITING_TEMP &&
+                        service.brewPreparationTargetC == secondProfile.temperatureC &&
+                        service.brewPreparationProfileId == secondProfile.id
+                }
+                val wiresAfterSwitch = wireEntries()
+                check(wiresAfterSwitch.any { it.first == "RX" && it.second == secondStartHex }) {
+                    "STM32 VM did not receive second target preheat frame $secondStartHex; wires=$wiresAfterSwitch"
+                }
+                differentTargetSwitched = true
+            }
+
+            // 2c) Background 3-minute safety grace timeout -> sends 0x11 0x00 and stops heating safely.
+            val savedGraceMs = service.preheatBackgroundGraceMs
+            try {
+                onMain {
+                    service.preheatBackgroundGraceMs = 450L
+                    app.visibility.interactive(false)
+                }
+                await("vm-background-grace-stop", 10_000L) {
+                    service.brewPreparationState == BrewPreparation.State.IDLE &&
+                        service.machineWriteRecoveryKind == null &&
+                        service.preheatNotificationStateForTest == StudioPreheatBackgroundGuard.NotificationState.STOPPED_BY_GRACE
+                }
+            } finally {
+                onMain {
+                    service.preheatBackgroundGraceMs = savedGraceMs
+                    app.visibility.interactive(true)
+                }
+            }
+            SystemClock.sleep(400L)
+
+            // 3) Fault injection: unknownNextWrites = true -> cancel returns Unknown -> retains BREW_WAIT + Dynamic Island P2 capsule on Extraction.
+            onMain {
+                check(curvesPrefs.edit().putString("selected", selectedProfile.id).commit())
+                activity.showExtraction()
+            }
             SystemClock.sleep(300L)
             onMain {
                 val err = service.prepareBrew(selectedProfile.id, selectedProfile.scaleMode, 7)
@@ -266,13 +321,14 @@ internal class PreheatCancelVmChecks(private val test: Instrumentation) {
                 setUnknownMethod.invoke(driver, false)
             }
 
-            await("vm-extraction-in-place-banner-visible", 5_000L) {
+            await("vm-extraction-island-p2-visible", 5_000L) {
                 val root = page.active("extraction").requireView()
-                val banner = root.findViewWithTag<View>("product/extraction/preheat-recovery")
-                val clearBtn = root.findViewWithTag<View>("product/extraction/preheat-recovery-clear")
-                banner != null && banner.isShown && clearBtn != null && clearBtn.isShown
+                val oldBanner = root.findViewWithTag<View>("product/extraction/preheat-recovery")
+                val island = root.findViewWithTag<View>("product/extraction/island-pill")
+                oldBanner != null && oldBanner.visibility == View.GONE &&
+                    island != null && island.isShown
             }
-            capture("04-vm-unknown-in-place-banner")
+            capture("04-vm-unknown-dynamic-island-p2")
 
             // Wait for fresh STM32 0x40 idle report, then clear in-place via acknowledgeManualSafety.
             SystemClock.sleep(1_200L)
@@ -287,11 +343,38 @@ internal class PreheatCancelVmChecks(private val test: Instrumentation) {
             }
             capture("05-vm-cleared-in-place")
 
+            // 4) Normal extraction start after preheat ready (or at target temp) on real STM32F103 1.1.4 firmware.
+            val atTargetProfile = candidates.firstOrNull {
+                BrewPreparation.isAtTarget(currentTempHundredths, it.temperatureC)
+            }
+            var extractionStartedAfterReady = false
+            if (atTargetProfile != null) {
+                onMain {
+                    check(curvesPrefs.edit().putString("selected", atTargetProfile.id).commit())
+                    activity.showExtraction()
+                    val startErr = service.startShot(atTargetProfile.id, atTargetProfile.scaleMode, 7)
+                    check(startErr == null) { "VM startShot after ready rejected: $startErr" }
+                }
+                await("vm-extraction-running", 10_000L) {
+                    service.shotState == io.openhoyi.session.ExtractionState.RUNNING
+                }
+                onMain { service.stopShot() }
+                await("vm-extraction-stopped", 12_000L) {
+                    service.shotState in setOf(
+                        io.openhoyi.session.ExtractionState.ENDED_OBSERVED,
+                        io.openhoyi.session.ExtractionState.IDLE,
+                    )
+                }
+                extractionStartedAfterReady = true
+            }
+
             val summary = "PREHEAT_CANCEL_VM_CHECKS_PASSED " +
                 "firmware=1.1.4 targetC=${selectedProfile.temperatureC} " +
                 "startFrame=${expectedStartHex.replace(" ", "")} cancelFrame=${expectedCancelHex.replace(" ", "")} " +
-                "manualCancelAutoCleared=true autoLeaveCancelCleared=true " +
-                "unknownRetainedWithInPlaceBanner=true inPlaceClearedAfterFreshIdle=true screenshots=5"
+                "manualCancelAutoCleared=true crossTabRetained=true " +
+                "differentTargetSerialTakeover=$differentTargetSwitched secondStartFrame=${secondStartHex.replace(" ", "")} " +
+                "backgroundGraceStopped=true unknownRetainedWithDynamicIslandP2=true " +
+                "inPlaceClearedAfterFreshIdle=true extractionAfterReady=$extractionStartedAfterReady screenshots=6"
             test.sendStatus(0, Bundle().apply { putString("stream", "$summary\n") })
             return summary
         } finally {

@@ -381,7 +381,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 }
             }
             fun stepButton(delta: Int, symbol: String, description: Int, name: String) =
-                HomeBoilerTargetButton(host) { service?.homeBoilerTargetInteraction(boiler, delta) }.apply {
+                HomeBoilerTargetButton(host) { boilerTargetButtonIdentity(service, boiler, delta) }.apply {
                     productStyle.button(this)
                     text = symbol
                     contentDescription = getString(description, heading.text)
@@ -393,6 +393,15 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                     setOnClickListener {
                         val owner = service
                         val identity = owner?.boilerDialDisplayIdentity
+                        if (owner != null && owner.isNormalPreheatActive && boiler == BoilerTargetSteps.Boiler.BREW) {
+                            confirmBoilerChangeDuringPreheat(owner) {
+                                if (owner.cancelPreheatAndStepBoilerTarget(boiler, delta)) {
+                                    boilerDisplay.arm(identity, target = true)
+                                }
+                                render()
+                            }
+                            return@setOnClickListener
+                        }
                         if (owner?.stepHomeBoilerTarget(boiler, delta) == true) boilerDisplay.arm(identity, target = true)
                         render()
                     }
@@ -895,15 +904,110 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         AppDialog.show(dialog); transientDialogs += dialog
     }
     private val simulatedMock: Boolean get() = BuildConfig.MOCK_MODE && service?.isFirmwareVmActive != true
+
+    private fun preheatCurveDisplayName(owner: MobileService): String? {
+        val app = application as MobileApplication
+        return owner.effectivePreheatProfileId?.let { id ->
+            runCatching { app.curves.find(id)?.name }.getOrNull()
+        }
+    }
+
+    private fun canSoftInterceptPreheatForBrewBoiler(
+        owner: MobileService?,
+        snapshot: MobileSnapshot = owner?.snapshot ?: MobileSnapshot(),
+        now: Long = MobileMonotonicClock.elapsedRealtime(),
+    ): Boolean {
+        if (owner == null || simulatedMock || !owner.isNormalPreheatActive) return false
+        val idle = snapshot.coffee as? IdleTelemetry ?: return false
+        val freshAwake = idle.sleepStateRaw == 0 &&
+            snapshot.coffeeAt?.let { it <= now && now - it <= 1500L } == true &&
+            io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(idle.alarmBits)
+        val blocking = owner.blockingSettingWriteState
+        return snapshot.coffeeState == DeviceState.READY &&
+            owner.machineSettingsFresh &&
+            freshAwake &&
+            !owner.manualShotActive &&
+            owner.machineControlSafetyMessage == null &&
+            !ShotGate.active(owner.shotState) &&
+            !owner.machineSettingQueueActive &&
+            blocking !in setOf(
+                SettingsWriteTracker.State.WRITING,
+                SettingsWriteTracker.State.WAITING_READBACK,
+                SettingsWriteTracker.State.UNKNOWN,
+            ) &&
+            owner.scheduleWriteState !in setOf(
+                io.openhoyi.session.SleepScheduleWriteTracker.State.WRITING,
+                io.openhoyi.session.SleepScheduleWriteTracker.State.WAITING_READBACK,
+            ) &&
+            owner.cupResetState !in setOf(
+                io.openhoyi.session.CupResetTracker.State.WRITING,
+                io.openhoyi.session.CupResetTracker.State.WAITING_ZERO,
+            ) &&
+            owner.sleepNowState !in setOf(
+                SleepNowTracker.State.WRITING,
+                SleepNowTracker.State.WAITING_ASLEEP,
+                SleepNowTracker.State.UNKNOWN,
+            )
+    }
+
+    private fun boilerTargetButtonIdentity(owner: MobileService?, boiler: BoilerTargetSteps.Boiler, delta: Int): Any? {
+        owner?.homeBoilerTargetInteraction(boiler, delta)?.let { return it }
+        if (boiler == BoilerTargetSteps.Boiler.BREW && canSoftInterceptPreheatForBrewBoiler(owner)) {
+            val observed = owner?.snapshot?.settings?.brewTemperatureC
+            if (boiler.steppedTarget(observed, delta) != null) {
+                return Triple("preheat-soft", boiler, observed)
+            }
+        }
+        return null
+    }
+
+    private fun confirmBoilerChangeDuringPreheat(
+        owner: MobileService,
+        onKeep: () -> Unit = {},
+        onStopAndChange: () -> Unit,
+    ) {
+        val targetC = owner.effectivePreheatTargetC ?: owner.brewPreparationTargetC ?: return
+        transientDialogs += StudioPreheatConfirmDialogs.confirmBoilerChange(
+            activity = host,
+            targetC = targetC,
+            curveName = preheatCurveDisplayName(owner),
+            onKeep = {
+                onKeep()
+                render()
+            },
+            onStopAndChange = onStopAndChange,
+        )
+    }
+
     private fun sleepNow() {
         if (simulatedMock) { toast(getString(R.string.home_sleep_mock)); return }
-        service?.enterSleepNow()?.let(::toast)
+        val owner = service
+        if (owner?.isNormalPreheatActive == true) {
+            val targetC = owner.effectivePreheatTargetC ?: owner.brewPreparationTargetC
+            if (targetC != null) {
+                transientDialogs += StudioPreheatConfirmDialogs.confirmSleep(host, targetC) {
+                    service?.cancelPreheatAndEnterSleep()?.let(::toast)
+                    render()
+                }
+                return
+            }
+        }
+        owner?.enterSleepNow()?.let(::toast)
         render()
     }
     private fun changeBoilerSetting(change: MachineSettingChange) {
         try {
             if (simulatedMock) return
             val owner = service ?: return
+            if (change is MachineSettingChange.BrewHeating && canSoftInterceptPreheatForBrewBoiler(owner)) {
+                val identity = owner.boilerDialDisplayIdentity
+                confirmBoilerChangeDuringPreheat(owner) {
+                    val blocked = owner.cancelPreheatAndApplySetting(change)
+                    if (blocked == null) boilerDisplay.arm(identity) else toast(blocked)
+                    render()
+                }
+                return
+            }
             val admission = BoilerHeatingAdmission.evaluate(owner)
             if (!admission.canSubmit) {
                 admission.reason?.let { toast(getString(it)) }
@@ -1079,15 +1183,22 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val boilerEditable = heatingAdmission.canSubmit && !simulatedMock
         val brewRecovery=owner?.settingWriteState==SettingsWriteTracker.State.UNKNOWN && owner.pendingSetting is MachineSettingChange.BrewHeating
         val steamRecovery=owner?.settingWriteState==SettingsWriteTracker.State.UNKNOWN && owner.pendingSetting is MachineSettingChange.SteamHeating
+        val softPreheatBrew = canSoftInterceptPreheatForBrewBoiler(owner, s, now)
         fun allowSwitchOrObservation(toggle:HoyiSwitch,recovery:Boolean,brew:Boolean) {
-            val admit=boilerEditable && !recovery
+            val admit=(boilerEditable || (brew && softPreheatBrew)) && !recovery
             val observation=if(!admit && !simulatedMock)owner?.captureBoilerReadbackRetry(recovery,brew) else null
             toggle.readbackRetry=observation?.let { retry ->
                 {if(service===owner) {retry();render()}}
             }
             if(owner?.usesAutomaticBoilerSettingsSync==true) {
-                toggle.authoritativeToggleIdentity={service?.takeIf {it===owner}?.freshBoilerInteraction(brew)}
-                toggle.drawnToggleIdentity=if(admit)owner.freshBoilerInteraction(brew) else null
+                toggle.authoritativeToggleIdentity={
+                    service?.takeIf {it===owner}?.let { current ->
+                        current.freshBoilerInteraction(brew) ?: if (brew && canSoftInterceptPreheatForBrewBoiler(current)) "preheat-soft-brew-toggle" else null
+                    }
+                }
+                toggle.drawnToggleIdentity=if(admit) {
+                    owner.freshBoilerInteraction(brew) ?: if (brew && softPreheatBrew) "preheat-soft-brew-toggle" else null
+                } else null
             } else {toggle.authoritativeToggleIdentity=null;toggle.drawnToggleIdentity=null}
             toggle.isEnabled=admit || observation!=null
         }
@@ -1341,8 +1452,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
 
     private fun renderBoilerTargetControls(owner: MobileService?) {
         boilerTargetControls.forEach { (boiler, controls) ->
-            controls.decrease.renderedIdentity = owner?.homeBoilerTargetInteraction(boiler, -1)
-            controls.increase.renderedIdentity = owner?.homeBoilerTargetInteraction(boiler, 1)
+            controls.decrease.renderedIdentity = boilerTargetButtonIdentity(owner, boiler, -1)
+            controls.increase.renderedIdentity = boilerTargetButtonIdentity(owner, boiler, 1)
         }
     }
     private fun TextView.showBoilerPressure(reading: String) {

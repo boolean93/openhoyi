@@ -472,8 +472,26 @@ class MainActivity : ThemedActivity() {
         }
         shellStatus.present(service)
     }
+    internal val isExtractionVisible: Boolean get() = extractionVisible
+
+    internal fun cancelBrewPreparationFromShell() {
+        service?.cancelBrewPreparation()
+        shellStatus.present(service)
+    }
+
     private fun sleepNow() {
-        service?.enterSleepNow()?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+        val owner = service
+        if (owner?.isNormalPreheatActive == true) {
+            val targetC = owner.effectivePreheatTargetC ?: owner.brewPreparationTargetC
+            if (targetC != null) {
+                trackDialog(StudioPreheatConfirmDialogs.confirmSleep(this, targetC) {
+                    service?.cancelPreheatAndEnterSleep()?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+                    shellStatus.present(service)
+                })
+                return
+            }
+        }
+        owner?.enterSleepNow()?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
         shellStatus.present(service)
     }
     private fun openScale() {
@@ -711,7 +729,6 @@ class MainActivity : ThemedActivity() {
 
     override fun onStop() {
         clearPendingResultCurve()
-        if (!isChangingConfigurations) leaveCurvePreparation()
         serviceBinding.stop()
         super.onStop()
     }
@@ -798,7 +815,6 @@ class MainActivity : ThemedActivity() {
         }
         revokeShortcutStart()
         if (next == destination && !extractionVisible) return
-        if (extractionVisible && manualEntryId == null) leaveCurvePreparation()
         manualEntryId = null
         manualEntryUntouched = false
         scaleSettingsReturn = false
@@ -1381,7 +1397,7 @@ class MainActivity : ThemedActivity() {
         if (!extractionVisible && scaleSettingsReturn && destination == TaskDestination.SCALE) { select(TaskDestination.SETTINGS); return }
         if (extractionVisible) {
             if (manualEntryId != null) restoreManualEntryOrigin()
-            else { leaveCurvePreparation(); extractionVisible = false; destination=extractionOrigin ?: TaskDestination.BREW; extractionOrigin=null; showCurrent() }
+            else { extractionVisible = false; destination=extractionOrigin ?: TaskDestination.BREW; extractionOrigin=null; showCurrent() }
         }
         else if(destination==TaskDestination.SETTINGS && settingsOrigin!=null) select(requireNotNull(settingsOrigin))
         else if (destination != TaskDestination.BREW) select(TaskDestination.BREW)

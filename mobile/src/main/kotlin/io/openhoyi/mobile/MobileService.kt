@@ -479,6 +479,36 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private var autoPreheatResource: ResourceMessage? = null
     val autoPreheatMessage: String? get() = autoPreheatResource?.render { id, args -> getString(id, *args) }
     var autoPreheatInitialTemperature: Int? = null; private set
+    private sealed interface PendingPreheatFollowUp {
+        data class SwitchTarget(
+            val profileId: String,
+            val expectedScaleMode: Boolean?,
+            val slot: Int,
+            val targetC: Int,
+            val sourcePermit: (() -> Boolean)?,
+            val connectionIdentity: Any?,
+            val configRevision: Long,
+        ) : PendingPreheatFollowUp
+        data class ApplySetting(val change: MachineSettingChange) : PendingPreheatFollowUp
+        data class StepBoilerTarget(val boiler: BoilerTargetSteps.Boiler, val delta: Int) : PendingPreheatFollowUp
+        data object EnterSleep : PendingPreheatFollowUp
+    }
+    private var pendingPreheatFollowUp: PendingPreheatFollowUp? = null
+    internal var preheatBackgroundGraceMs: Long = StudioPreheatBackgroundPolicy.BACKGROUND_GRACE_MS
+    private val preheatBackgroundGuard = StudioPreheatBackgroundGuard { preheatBackgroundGraceMs }
+    private var preheatBackgroundNotificationState = StudioPreheatBackgroundGuard.NotificationState.NONE
+    private var lastPreheatNotificationBody: String? = null
+    private val preheatBackgroundGraceTask = Runnable { onPreheatBackgroundGraceExpired() }
+    internal val preheatNotificationStateForTest: StudioPreheatBackgroundGuard.NotificationState
+        get() = preheatBackgroundNotificationState
+    internal val isNormalPreheatActive: Boolean
+        get() = PreheatStatusPresentation.normal(brewPreparation.state) ||
+            (brewPreparation.state == BrewPreparation.State.CANCELLING &&
+                pendingPreheatFollowUp is PendingPreheatFollowUp.SwitchTarget)
+    internal val effectivePreheatTargetC: Int?
+        get() = (pendingPreheatFollowUp as? PendingPreheatFollowUp.SwitchTarget)?.targetC ?: brewPreparation.targetC
+    internal val effectivePreheatProfileId: String?
+        get() = (pendingPreheatFollowUp as? PendingPreheatFollowUp.SwitchTarget)?.profileId ?: brewPreparation.profileId
     private var idleSampleSerial = 0L
     private var recoveryAfterBrewWaitIdleSerial = 0L
     private var brewWaitShotStarted = false
@@ -717,6 +747,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         BrewPreparation.correctedTemperature(idle.brewTemperatureHundredthsC,
                             currentSettings.brewCompensationTenthsC)))
                     event(ResourceMessage(R.string.service_event_mock_temperature_ready), "mock.brew_wait_ready")
+                if (preheatBackgroundNotificationState == StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS) {
+                    updatePreheatProgressNotification(displayOnly = true)
+                }
                 clearStaleAutoPreheatResource()
             }
             (snapshot.coffee as? io.openhoyi.protocol.ExtractionTelemetry)?.let { frame ->
@@ -779,7 +812,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             if (appVisibility.visible || !hubForeground) return
             selectingDevice=false
             cancelPendingRoutineSettings("not_visible")
-            hub?.background(keepCoffeeRecovery=ShotGate.active(shotState)||manualShotActive)
+            hub?.background(keepCoffeeRecovery=ShotGate.active(shotState)||manualShotActive||isNormalPreheatActive)
             hubForeground = false
             snapshot = snapshot.copy(scanning = false)
             if (automaticScaleOnly && snapshot.coffeeState != DeviceState.READY &&
@@ -795,7 +828,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     var snapshot = MobileSnapshot()
         private set(value) {
             shortcutConfiguration.observe(listOf(value.settings, value.coffeeState, value.scaleState, value.scaleCapabilities))
-            if (value.coffeeState != DeviceState.READY || value.coffee is io.openhoyi.protocol.ExtractionTelemetry)
+            if (value.coffeeState != DeviceState.READY ||
+                (value.coffee is io.openhoyi.protocol.ExtractionTelemetry && !value.coffee.brewWait))
                 autoPreheatIntent?.invalidate()
             if (value.coffee is io.openhoyi.protocol.ExtractionTelemetry)
                 cancelPendingRoutineSettings("extraction_telemetry")
@@ -1134,6 +1168,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             else -> Unit
         }
         if (role == DeviceRole.COFFEE && state != DeviceState.READY) {
+            pendingPreheatFollowUp = null
+            syncPreheatBackgroundGuard(preheatActive = false)
             temperatureWrite.disconnected(settingsSampleSerial)
             boilerTargetSteps.sessionChanged(null)
             routineSettingQueue.sessionChanged(null)
@@ -1260,8 +1296,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 if (currentSettings!=null) idleSampleSerial++
                 if (currentSettings != null && (!v2SettingEvidence || preheatEvidence) && brewPreparation.observe(idleSampleSerial,
                         BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC,
-                            currentSettings.brewCompensationTenthsC)))
+                            currentSettings.brewCompensationTenthsC))) {
                     event(ResourceMessage(R.string.service_event_preheat_ready), "brew_wait.ready")
+                }
+                if (preheatBackgroundNotificationState == StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS) {
+                    updatePreheatProgressNotification(displayOnly = true)
+                }
                 snapshot.copy(coffee = frame, coffeeAt = receivedAtMs,
                     alarmBits = frame.alarmBits, alarmAt = receivedAtMs)
             }
@@ -1787,6 +1827,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == STOP) { shutdown(); return START_NOT_STICKY }
+        if (intent?.action == CANCEL_PREHEAT) {
+            if (running) {
+                pendingPreheatFollowUp = null
+                cancelBrewPreparation()
+                syncPreheatBackgroundGuard(preheatActive = isNormalPreheatActive)
+            }
+            return START_NOT_STICKY
+        }
         if(BuildConfig.MANUAL_REAL_BLE_EXISTING_ID && (intent==null || intent.action in setOf(AUTO_SCALE,AUTO_KNOWN_DEVICES))) {
             if(!running)stopSelf(startId)
             return START_NOT_STICKY
@@ -1912,6 +1960,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return START_NOT_STICKY
     }
     private fun onAppVisibilityChanged(visible: Boolean) {
+        applyPreheatBackgroundDecision(
+            preheatBackgroundGuard.onVisibilityChanged(visible, isNormalPreheatActive, elapsedNow()),
+        )
         if (visible) {
             refreshAutomaticIntent()
             handler.removeCallbacks(leaveForeground)
@@ -4089,13 +4140,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         sourcePermit: (() -> Boolean)? = null): String? {
         fun sourceValid() = sourcePermit == null || runCatching(sourcePermit).getOrDefault(false)
         if (!sourceValid()) return getString(R.string.shortcut_start_cancelled)
-        val old = autoPreheatIntent
-        if (old != null && old.profileId == profileId && old.targetC == selectedCurve(profileId, slot)?.temperatureC &&
-            old.slot == slot && old.requestId == brewPreparation.requestId &&
-            old.permitsStart(shortcutDeviceIdentity, shortcutConfigurationRevision) && brewPreparation.active) return null
-        leaveAutoPreheat()
-        autoPreheatResource = null
-        autoPreheatInitialTemperature = null
         val settings = snapshot.settings ?: return autoPreheatRejected(ResourceMessage(R.string.settings_missing))
         if (settings.flags and 0x04 == 0) return null
         val profile = selectedCurve(profileId, slot)
@@ -4104,20 +4148,99 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             refreshBrewSettingsIfStale()
             return autoPreheatRejected(ResourceMessage(R.string.studio_settings_stale))
         }
+        // Same target temperature while preheating/ready: silently adopt the new recipe without interrupting brewWait.
+        if (PreheatStatusPresentation.normal(brewPreparation.state) &&
+            brewPreparation.targetC == profile.temperatureC) {
+            pendingPreheatFollowUp = null
+            brewPreparation.adoptProfile(profile.id, profile.temperatureC)
+            val identity = shortcutDeviceIdentity
+            if (identity != null && autoPreheatIntent != null) {
+                autoPreheatIntent = io.openhoyi.session.AutoPreheatIntent(
+                    profile.id,
+                    profile.temperatureC,
+                    slot,
+                    identity,
+                    shortcutConfigurationRevision,
+                ).also { it.requestId = brewPreparation.requestId }
+            }
+            autoPreheatResource = null
+            syncPreheatBackgroundGuard(preheatActive = isNormalPreheatActive)
+            return null
+        }
         val actual = currentCorrectedBrewTemperature()
             ?: return autoPreheatRejected(ResourceMessage(R.string.service_auto_temperature_waiting))
+        // Different target temperature (or pending cancel) while preheat is active:
+        // serialize cancel (brewWait(0)) -> setBrewWait(newTarget) so real BLE never races on brewPreparation.active.
+        if (brewPreparation.active) {
+            if (!PreheatStatusPresentation.normal(brewPreparation.state) &&
+                brewPreparation.state != BrewPreparation.State.CANCELLING) {
+                return autoPreheatRejected(ResourceMessage(R.string.service_shot_preheat_pending))
+            }
+            if (BrewPreparation.isAtTarget(actual, profile.temperatureC)) {
+                pendingPreheatFollowUp = null
+                autoPreheatResource = null
+                if (brewPreparation.state != BrewPreparation.State.CANCELLING) {
+                    cancelBrewPreparationMessage()
+                }
+                return null
+            }
+            if (mock == null && settings.firmwareInteger == 0x114 && profile.temperatureC > 96) {
+                return autoPreheatRejected(ResourceMessage(R.string.service_auto_target_unsupported))
+            }
+            if (!settings.brewHeating) return autoPreheatRejected(ResourceMessage(R.string.service_auto_boiler_off))
+            val identity = shortcutDeviceIdentity
+                ?: return autoPreheatRejected(ResourceMessage(R.string.service_unavailable))
+            pendingPreheatFollowUp = PendingPreheatFollowUp.SwitchTarget(
+                profileId = profile.id,
+                expectedScaleMode = expectedScaleMode,
+                slot = slot,
+                targetC = profile.temperatureC,
+                sourcePermit = sourcePermit,
+                connectionIdentity = identity,
+                configRevision = shortcutConfigurationRevision,
+            )
+            autoPreheatResource = null
+            autoPreheatInitialTemperature = actual
+            if (brewPreparation.state != BrewPreparation.State.CANCELLING) {
+                val blocked = cancelBrewPreparationMessage()
+                if (blocked != null) {
+                    pendingPreheatFollowUp = null
+                    return autoPreheatRejected(ResourceMessage(R.string.service_auto_request_blocked, blocked))
+                }
+            }
+            return null
+        }
+        autoPreheatResource = null
+        autoPreheatInitialTemperature = null
         if (BrewPreparation.isAtTarget(actual, profile.temperatureC)) return null
         // 1.1.4 clips positive 0x11 targets to 96 C. Do not wait forever for an unreachable request.
         if (mock == null && settings.firmwareInteger == 0x114 && profile.temperatureC > 96)
             return autoPreheatRejected(ResourceMessage(R.string.service_auto_target_unsupported))
         if (!settings.brewHeating) return autoPreheatRejected(ResourceMessage(R.string.service_auto_boiler_off))
-        if (brewPreparation.active) return autoPreheatRejected(ResourceMessage(R.string.service_shot_preheat_pending))
+        return startAutoPreheatNow(profile.id, expectedScaleMode, slot, profile.temperatureC, actual, sourcePermit)
+    }
+
+    private fun startAutoPreheatNow(
+        profileId: String,
+        expectedScaleMode: Boolean?,
+        slot: Int,
+        targetC: Int,
+        actualTempHundredths: Int,
+        sourcePermit: (() -> Boolean)?,
+    ): String? {
+        fun sourceValid() = sourcePermit == null || runCatching(sourcePermit).getOrDefault(false)
+        if (!sourceValid()) return getString(R.string.shortcut_start_cancelled)
         val identity = shortcutDeviceIdentity
             ?: return autoPreheatRejected(ResourceMessage(R.string.service_unavailable))
-        val intent = io.openhoyi.session.AutoPreheatIntent(profileId, profile.temperatureC, slot,
-            identity, shortcutConfigurationRevision)
+        val intent = io.openhoyi.session.AutoPreheatIntent(
+            profileId,
+            targetC,
+            slot,
+            identity,
+            shortcutConfigurationRevision,
+        )
         autoPreheatIntent = intent
-        autoPreheatInitialTemperature = actual
+        autoPreheatInitialTemperature = actualTempHundredths
         val blocked = prepareBrewRequest(profileId, expectedScaleMode, slot) {
             autoPreheatIntent === intent && intent.permitsStart(shortcutDeviceIdentity, shortcutConfigurationRevision) &&
                 sourceValid()
@@ -4128,7 +4251,76 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             return blocked
         }
         intent.requestId = brewPreparation.requestId
+        syncPreheatBackgroundGuard(preheatActive = isNormalPreheatActive)
         return null
+    }
+
+    internal fun cancelPreheatAndApplySetting(change: MachineSettingChange): String? {
+        if (!isNormalPreheatActive) return submitMachineSetting(change)
+        pendingPreheatFollowUp = PendingPreheatFollowUp.ApplySetting(change)
+        if (brewPreparation.state != BrewPreparation.State.CANCELLING) {
+            val blocked = cancelBrewPreparationMessage()
+            if (blocked != null) {
+                pendingPreheatFollowUp = null
+                return blocked.render { id, args -> getString(id, *args) }
+            }
+        }
+        return null
+    }
+
+    internal fun cancelPreheatAndStepBoilerTarget(boiler: BoilerTargetSteps.Boiler, delta: Int): Boolean {
+        if (!isNormalPreheatActive) return stepHomeBoilerTarget(boiler, delta)
+        pendingPreheatFollowUp = PendingPreheatFollowUp.StepBoilerTarget(boiler, delta)
+        if (brewPreparation.state != BrewPreparation.State.CANCELLING) {
+            val blocked = cancelBrewPreparationMessage()
+            if (blocked != null) {
+                pendingPreheatFollowUp = null
+                return false
+            }
+        }
+        return true
+    }
+
+    internal fun cancelPreheatAndEnterSleep(): String? {
+        if (!isNormalPreheatActive) return enterSleepNow()
+        pendingPreheatFollowUp = PendingPreheatFollowUp.EnterSleep
+        if (brewPreparation.state != BrewPreparation.State.CANCELLING) {
+            val blocked = cancelBrewPreparationMessage()
+            if (blocked != null) {
+                pendingPreheatFollowUp = null
+                return blocked.render { id, args -> getString(id, *args) }
+            }
+        }
+        return null
+    }
+
+    private fun dispatchPreheatFollowUp(followUp: PendingPreheatFollowUp?) {
+        if (followUp == null || !running || snapshot.coffeeState != DeviceState.READY) return
+        when (followUp) {
+            is PendingPreheatFollowUp.SwitchTarget -> {
+                if (shortcutDeviceIdentity != followUp.connectionIdentity ||
+                    shortcutConfigurationRevision != followUp.configRevision) return
+                val actual = currentCorrectedBrewTemperature() ?: return
+                if (BrewPreparation.isAtTarget(actual, followUp.targetC)) return
+                startAutoPreheatNow(
+                    profileId = followUp.profileId,
+                    expectedScaleMode = followUp.expectedScaleMode,
+                    slot = followUp.slot,
+                    targetC = followUp.targetC,
+                    actualTempHundredths = actual,
+                    sourcePermit = followUp.sourcePermit,
+                )
+            }
+            is PendingPreheatFollowUp.ApplySetting -> {
+                submitMachineSetting(followUp.change)
+            }
+            is PendingPreheatFollowUp.StepBoilerTarget -> {
+                stepHomeBoilerTarget(followUp.boiler, followUp.delta)
+            }
+            PendingPreheatFollowUp.EnterSleep -> {
+                enterSleepNow()
+            }
+        }
     }
 
     private fun autoPreheatRejected(message: ResourceMessage): String? {
@@ -4154,10 +4346,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
 
     private fun clearAutoPreheatOnShotStart() {
+        pendingPreheatFollowUp = null
         autoPreheatResource = null
         autoPreheatInitialTemperature = null
         autoPreheatIntent?.invalidate()
         autoPreheatIntent = null
+        syncPreheatBackgroundGuard(preheatActive = false)
     }
 
     /** One best-effort cancellation on leaving. An abnormal connection never queues recovery work. */
@@ -4194,10 +4388,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
 
     fun prepareBrew(profileId: String, expectedScaleMode: Boolean?, slot: Int): String? {
         clearPendingIdleFreshStart()
+        pendingPreheatFollowUp = null
         val blocked = prepareBrewRequest(profileId, expectedScaleMode, slot, null)
         if (blocked == null) {
             autoPreheatResource = null
             autoPreheatInitialTemperature = null
+            syncPreheatBackgroundGuard(preheatActive = isNormalPreheatActive)
         }
         return blocked
     }
@@ -4279,6 +4475,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     event(ResourceMessage(R.string.service_shot_preheat_written), "brew_wait.written",
                         display = !v2SettingEvidence || BuildConfig.BLE_SAME_ID_QA)
                     preheatTimeoutScheduler(BrewPreparationWatchdog.TIMEOUT_MS) timeout@{
+                        pendingPreheatFollowUp = null
                         if (automatic) {
                             if (brewPreparation.isActive(token)) {
                                 leaveAutoPreheat()
@@ -4286,6 +4483,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                                     autoPreheatResource = ResourceMessage(R.string.service_auto_cancel_not_sent)
                                     refreshSafetyNotification()
                                 }
+                                applyPreheatBackgroundDecision(preheatBackgroundGuard.onWatchdogExpired(appVisibility.visible))
                             }
                             return@timeout
                         }
@@ -4294,11 +4492,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                                 current.coffeeAddress?.equals(coffeeAddress,ignoreCase=true)==true
                         },ResourceMessage(R.string.service_shot_cancel_original_device),::cancelBrewPreparationMessage)
                         when(expiry?.outcome) {
-                            BrewPreparationWatchdog.Outcome.CANCEL_REQUESTED ->
+                            BrewPreparationWatchdog.Outcome.CANCEL_REQUESTED -> {
                                 event(ResourceMessage(R.string.service_shot_preheat_timeout_cancel), "brew_wait.timeout_cancel_requested")
+                                applyPreheatBackgroundDecision(preheatBackgroundGuard.onWatchdogExpired(appVisibility.visible))
+                            }
                             BrewPreparationWatchdog.Outcome.CANCEL_BLOCKED -> {
                                 event(ResourceMessage(R.string.service_shot_preheat_timeout_blocked, expiry.blocked ?: "null"), "brew_wait.timeout_cancel_blocked")
                                 refreshSafetyNotification()
+                                applyPreheatBackgroundDecision(preheatBackgroundGuard.onWatchdogExpired(appVisibility.visible))
                             }
                             null -> Unit
                         }
@@ -4313,6 +4514,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return null
     }
     fun cancelBrewPreparation(): String? {
+        pendingPreheatFollowUp = null
         autoPreheatResource = null
         return cancelBrewPreparationMessage()?.render { id, args -> getString(id, *args) }
     }
@@ -4328,8 +4530,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val token = brewPreparation.beginCancel() ?: return ResourceMessage(R.string.service_shot_cancel_mock_pending)
             brewPreparation.cancelled(token, OperationResult.Success())
             brewPreparation.consumed()
+            autoPreheatInitialTemperature = null
+            autoPreheatIntent?.invalidate()
+            autoPreheatIntent = null
             refreshMock(mock, now)
             event(ResourceMessage(R.string.service_shot_cancel_mock_done), "mock.brew_wait_cancelled")
+            val followUp = pendingPreheatFollowUp
+            pendingPreheatFollowUp = null
+            if (followUp != null) {
+                dispatchPreheatFollowUp(followUp)
+            } else {
+                syncPreheatBackgroundGuard(preheatActive = isNormalPreheatActive)
+            }
             return null
         }
         if (manualShotActive) return ResourceMessage(R.string.service_shot_cancel_manual_block)
@@ -4366,7 +4578,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 autoPreheatIntent = null
                 autoPreheatResource = if (automaticPermit != null) ResourceMessage(R.string.service_shot_cancel_done) else null
                 event(ResourceMessage(R.string.service_shot_cancel_done), "brew_wait.cancelled")
+                val followUp = pendingPreheatFollowUp
+                pendingPreheatFollowUp = null
+                if (followUp != null) {
+                    dispatchPreheatFollowUp(followUp)
+                } else {
+                    syncPreheatBackgroundGuard(preheatActive = isNormalPreheatActive)
+                }
             } else {
+                pendingPreheatFollowUp = null
                 if (automaticPermit != null) autoPreheatResource = ResourceMessage(
                     if (brewPreparation.state == BrewPreparation.State.CANCEL_WRITTEN)
                         R.string.service_shot_cancel_written else R.string.service_shot_cancel_unknown)
@@ -4375,6 +4595,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     BrewPreparation.State.UNKNOWN -> event(ResourceMessage(R.string.service_shot_cancel_unknown), "brew_wait.cancel_unknown")
                     else -> Unit
                 }
+                syncPreheatBackgroundGuard(preheatActive = false)
             }
             refreshSafetyNotification()
         }
@@ -5263,8 +5484,129 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
 
     private fun connectionNotification(warning: String?): Notification = notificationDisplay.connection(warning, CHANNEL)
-    private fun createNotificationChannels(manager: NotificationManager) =
+    private fun createNotificationChannels(manager: NotificationManager) {
         notificationDisplay.createChannels(manager, CHANNEL, SAFETY_CHANNEL)
+        notificationDisplay.createPreheatChannel(manager, PREHEAT_CHANNEL)
+    }
+
+    private fun syncPreheatBackgroundGuard(preheatActive: Boolean) {
+        applyPreheatBackgroundDecision(
+            preheatBackgroundGuard.onPreheatStateChanged(appVisibility.visible, preheatActive, elapsedNow()),
+        )
+    }
+
+    private fun onPreheatBackgroundGraceExpired() {
+        val decision = preheatBackgroundGuard.onGraceTimerFired(appVisibility.visible, isNormalPreheatActive, elapsedNow())
+        applyPreheatBackgroundDecision(decision)
+    }
+
+    private fun applyPreheatBackgroundDecision(decision: StudioPreheatBackgroundGuard.Decision) {
+        if (decision.cancelGraceTimer) {
+            handler.removeCallbacks(preheatBackgroundGraceTask)
+        }
+        decision.scheduleGraceMs?.let { delayMs ->
+            handler.removeCallbacks(preheatBackgroundGraceTask)
+            handler.postDelayed(preheatBackgroundGraceTask, delayMs)
+        }
+        if (decision.triggerGraceTimeoutStop) {
+            pendingPreheatFollowUp = null
+            val blocked = cancelBrewPreparationMessage()
+            if (blocked != null && brewPreparation.active) {
+                brewPreparation.disconnected()
+                refreshSafetyNotification()
+            }
+            if (!appVisibility.visible && !ShotGate.active(shotState) && !manualShotActive) {
+                hub?.background(keepCoffeeRecovery = false)
+            }
+        }
+        preheatBackgroundNotificationState = decision.notificationState
+        updatePreheatProgressNotification(displayOnly = false)
+    }
+
+    private fun updatePreheatProgressNotification(displayOnly: Boolean) {
+        if (!running && preheatBackgroundNotificationState == StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS) {
+            cancelPreheatNotification()
+            return
+        }
+        val state = preheatBackgroundNotificationState
+        if (state == StudioPreheatBackgroundGuard.NotificationState.NONE) {
+            cancelPreheatNotification()
+            return
+        }
+        val targetC = effectivePreheatTargetC
+        val corrected = displayCorrectedBrewTemperature() ?: currentCorrectedBrewTemperature()
+        val tempText = corrected?.let { String.format(java.util.Locale.ROOT, "%.1f", it / 100.0) } ?: "—"
+        val (title, body, ongoing, showCancel) = when (state) {
+            StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS -> {
+                if (targetC == null || !isNormalPreheatActive) {
+                    cancelPreheatNotification()
+                    return
+                }
+                val isReady = corrected != null && BrewPreparation.isAtTarget(corrected, targetC) ||
+                    (brewPreparation.state == BrewPreparation.State.READY && corrected == null)
+                val isCooling = corrected != null && corrected > targetC * 100 + 100
+                when {
+                    isReady -> Quad(
+                        getString(R.string.preheat_notification_ready_title),
+                        getString(R.string.preheat_notification_ready_body, corrected?.let { tempText } ?: String.format(java.util.Locale.ROOT, "%.1f", targetC.toDouble())),
+                        true,
+                        true,
+                    )
+                    isCooling -> Quad(
+                        getString(R.string.preheat_notification_title),
+                        getString(R.string.preheat_notification_cooling_body, targetC, tempText),
+                        true,
+                        true,
+                    )
+                    else -> Quad(
+                        getString(R.string.preheat_notification_title),
+                        getString(R.string.preheat_notification_heating_body, targetC, tempText),
+                        true,
+                        true,
+                    )
+                }
+            }
+            StudioPreheatBackgroundGuard.NotificationState.STOPPED_BY_GRACE -> Quad(
+                getString(R.string.preheat_notification_stopped_title),
+                getString(R.string.preheat_notification_stopped_grace_body),
+                false,
+                false,
+            )
+            StudioPreheatBackgroundGuard.NotificationState.STOPPED_BY_WATCHDOG -> Quad(
+                getString(R.string.preheat_notification_stopped_title),
+                getString(R.string.preheat_notification_stopped_timeout_body),
+                false,
+                false,
+            )
+            StudioPreheatBackgroundGuard.NotificationState.NONE -> return
+        }
+        val signature = "$state|$title|$body|$ongoing"
+        if (displayOnly && signature == lastPreheatNotificationBody) return
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java) ?: return@runCatching
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                return@runCatching
+            }
+            if (!manager.areNotificationsEnabled()) return@runCatching
+            notificationDisplay.createPreheatChannel(manager, PREHEAT_CHANNEL)
+            manager.notify(
+                PREHEAT_NOTIFICATION,
+                notificationDisplay.preheatProgress(title, body, PREHEAT_CHANNEL, ongoing, showCancel),
+            )
+            lastPreheatNotificationBody = signature
+        }.onFailure { error ->
+            Log.w(TAG, "preheat notification display failed: ${error.javaClass.simpleName}")
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    private fun cancelPreheatNotification() {
+        lastPreheatNotificationBody = null
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(PREHEAT_NOTIFICATION) }
+            .onFailure { Log.w(TAG, "preheat notification cancel failed: ${it.javaClass.simpleName}") }
+    }
     /** Called on the main thread after the Service's language context has been updated.
      * Only notification display is refreshed; no event, command or recovery action is replayed. */
     fun refreshNotificationDisplay() {
@@ -5274,6 +5616,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             runCatching { createNotificationChannels(manager) }
                 .onFailure { Log.w(TAG, "notification channel display failed: ${it.javaClass.simpleName}") }
             refreshSafetyNotification(displayOnly = true)
+            if (preheatBackgroundNotificationState != StudioPreheatBackgroundGuard.NotificationState.NONE) {
+                updatePreheatProgressNotification(displayOnly = false)
+            }
         }.onFailure { Log.w(TAG, "notification display failed: ${it.javaClass.simpleName}") }
     }
     private fun notificationFailure(displayOnly: Boolean, resource: Int, kind: String, error: Throwable) {
@@ -5584,6 +5929,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         manualPresentation.disconnected(requireIdle = false, points = terminalManualPoints())
         closeDeviceOwner(); running = false
         safetyMessage = null
+        pendingPreheatFollowUp = null
+        preheatBackgroundGuard.reset()
+        preheatBackgroundNotificationState = StudioPreheatBackgroundGuard.NotificationState.NONE
+        handler.removeCallbacks(preheatBackgroundGraceTask)
+        cancelPreheatNotification()
         cancelSafetyNotification()
         handler.removeCallbacks(leaveForeground)
         handler.removeCallbacks(stopAutomaticScale)
@@ -5613,6 +5963,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         machineWriterFence.beginDrain(retire=true)
         handler.removeCallbacks(boilerTargetPump)
         handler.removeCallbacks(routineSettingPump)
+        handler.removeCallbacks(preheatBackgroundGraceTask)
+        pendingPreheatFollowUp = null
+        preheatBackgroundGuard.reset()
+        cancelPreheatNotification()
         manualPresentation.disconnected(requireIdle = passiveCommitted, points = terminalManualPoints())
         settleLeverWriteUnknown()
         (application as MobileApplication).releaseUpdates.serviceDestroyed(this)
@@ -5947,6 +6301,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             }
         }
         const val STOP = "io.openhoyi.mobile.STOP"
+        const val CANCEL_PREHEAT = "io.openhoyi.mobile.CANCEL_PREHEAT"
         const val AUTO_SCALE = "io.openhoyi.mobile.AUTO_SCALE"
         const val AUTO_KNOWN_DEVICES = "io.openhoyi.mobile.AUTO_KNOWN_DEVICES"
         const val SYNC_KEEPALIVE = "io.openhoyi.mobile.SYNC_KEEPALIVE"
@@ -5955,7 +6310,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         private const val CHANNEL = "connections"
         private const val SYNC_CHANNEL = "beanshelf_sync_keepalive"
         private const val SAFETY_CHANNEL = "shot_safety"
+        private const val PREHEAT_CHANNEL = "studio_preheat"
         private const val SAFETY_NOTIFICATION = 2
+        private const val PREHEAT_NOTIFICATION = 3
         fun hasRememberedCoffee(context:Context):Boolean {
             val prefs = context.getSharedPreferences("devices", Context.MODE_PRIVATE)
             if (!prefs.getBoolean("coffeeAutoEnabled", true) || prefs.getString("coffee", null).isNullOrBlank()) return false
