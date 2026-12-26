@@ -15,7 +15,7 @@ class MachineWriteWatchdog(private val schedule: (Long, () -> Unit) -> Unit,
         val delay = when (request) {
             is Request.Setting -> 6000L
             is Request.CupReset -> 12000L
-            is Request.Schedule -> 8000L
+            is Request.Schedule -> 10000L
             is Request.Sleep -> 12000L
         }
         schedule(delay) {

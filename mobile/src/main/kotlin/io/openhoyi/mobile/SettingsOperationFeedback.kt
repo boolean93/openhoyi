@@ -20,6 +20,8 @@ internal object SettingsOperationFeedback {
     }
 
     fun schedule(state: SleepScheduleWriteTracker.State?): Int? = when (state) {
+        SleepScheduleWriteTracker.State.WRITING -> R.string.machine_settings_schedule_writing
+        SleepScheduleWriteTracker.State.WAITING_READBACK -> R.string.machine_settings_schedule_waiting
         SleepScheduleWriteTracker.State.CONFIRMED -> R.string.settings_schedule_saved
         SleepScheduleWriteTracker.State.FAILED -> R.string.machine_settings_schedule_failed
         SleepScheduleWriteTracker.State.UNKNOWN -> R.string.machine_settings_schedule_unknown

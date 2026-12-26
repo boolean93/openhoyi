@@ -92,6 +92,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var dynamicIsland: ExtractionDynamicIslandView
     private lateinit var compareButton: ExtractionCompareButton
     private var compactControlsActive: Boolean = false
+    private lateinit var missingScaleConnectButton: Button
     private var lastPreheatRecoveryFeedback: String? = null
     private var dismissedRightLeverMismatchShotId: String? = null
     private lateinit var chart: ExtractionOverlayView
@@ -817,7 +818,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 setTextColor(visual.warningInk)
             }
             addView(missingScaleMessage, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(Button(host).apply {
+            missingScaleConnectButton = Button(host).apply {
                 text = getString(R.string.extraction_missing_scale_connect_action)
                 tag = "product/extraction/missing-scale-connect"
                 isAllCaps = false
@@ -833,7 +834,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                     if (taskHost.observeOnly) return@setOnClickListener
                     openScaleConnection()
                 }
-            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            }
+            addView(missingScaleConnectButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         }
         content.addView(missingScaleBanner, content.indexOfChild(workspace),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
@@ -1236,7 +1238,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 }
                 val library = (application as MobileApplication).curves
                 val current = selected()?.let {
-                    library.resolve(it.id, owner.snapshot.scaleState == DeviceState.READY, presetSlot)
+                    library.resolve(it.id, owner.scaleWeightControlActive, presetSlot)
                 }
                 if (current != expected) {
                     toast(getString(R.string.extraction_choose_startable))
@@ -1254,7 +1256,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val owner = service ?: run { permit.revoke(); toast(getString(R.string.service_unavailable)); return }
         val library = (application as MobileApplication).curves
         val item = selected()
-        val current = item?.let { library.resolve(it.id, owner.snapshot.scaleState == DeviceState.READY, presetSlot) }
+        val current = item?.let { library.resolve(it.id, owner.scaleWeightControlActive, presetSlot) }
         if (!shortcutStartVisible || current != expected) {
             permit.revoke(); toast(getString(R.string.extraction_choose_startable)); return
         }
@@ -1267,7 +1269,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 permit.revoke(); toast(it); render(); return
             }
         }
-        val missingScale = MissingScaleFallback.warningFor(item, expected, owner.snapshot.scaleState)
+        val missingScale = MissingScaleFallback.warningFor(
+            item, expected, owner.snapshot.scaleState,
+            scaleWeightControlActive = owner.scaleWeightControlActive,
+        )?.takeIf { it.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED }
         if (missingScale != null) {
             permit.revoke()
             confirmStartWithoutScale(expected, missingScale)
@@ -1289,7 +1294,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         if (owner.pendingIdleFreshStartActive) { render(); return }
         val library = (application as MobileApplication).curves
         val item = selected()
-        val profile = item?.let { library.resolve(it.id, owner.snapshot.scaleState == DeviceState.READY, presetSlot) }
+        val profile = item?.let { library.resolve(it.id, owner.scaleWeightControlActive, presetSlot) }
         val blocked = owner.extractionStartBlock(profile, item != null && profile == null)
         if (!ExtractionStartAction.permit(blocked, ::toast)) { render(); return }
         requireNotNull(profile)
@@ -1302,7 +1307,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 render();return
             }
         }
-        val missingScale = MissingScaleFallback.warningFor(item, profile, owner.snapshot.scaleState)
+        val missingScale = MissingScaleFallback.warningFor(
+            item, profile, owner.snapshot.scaleState,
+            scaleWeightControlActive = owner.scaleWeightControlActive,
+        )?.takeIf { it.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED }
         if (missingScale != null) {
             confirmStartWithoutScale(profile, missingScale)
             render()
@@ -1318,7 +1326,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val owner = service ?: return
         val profile = selected()?.let {
             (application as MobileApplication).curves.resolve(it.id,
-                owner.snapshot.scaleState == DeviceState.READY, presetSlot)
+                owner.scaleWeightControlActive, presetSlot)
         } ?: run { toast(getString(R.string.extraction_choose_startable)); return }
         if(expected!=null && expected!=profile) {toast(getString(R.string.extraction_choose_startable));return}
         val corrected = owner.currentCorrectedBrewTemperature()
@@ -1331,7 +1339,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 if(service!==owner || !visible) {toast(getString(R.string.service_unavailable));return@setPositiveButton}
                 if (!stillValid()) { toast(getString(R.string.shortcut_start_cancelled)); return@setPositiveButton }
                 val current=selected()?.let { (application as MobileApplication).curves.resolve(it.id,
-                    owner.snapshot.scaleState==DeviceState.READY,presetSlot) }
+                    owner.scaleWeightControlActive,presetSlot) }
                 if(current!=profile)toast(getString(R.string.extraction_choose_startable))
                 else owner.prepareBrew(profile.id, profile.scaleMode, presetSlot)?.let(::toast)
                 render()
@@ -1393,7 +1401,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         chooseBeans.visibility=if(active || taskHost.observeOnly) View.GONE else View.VISIBLE
         val item = selected()
         val library = (application as MobileApplication).curves
-        val profile = item?.let { library.resolve(it.id, snapshot.scaleState == DeviceState.READY, presetSlot) }
+        val weightControlActive = owner?.scaleWeightControlActive == true
+        val profile = item?.let { library.resolve(it.id, weightControlActive, presetSlot) }
         val blocked = if (owner == null) getString(R.string.service_unavailable)
             else owner.extractionStartBlock(profile, item != null && profile == null)
         val unknownAdvice = if (state == ExtractionState.OUTCOME_UNKNOWN && snapshot.coffeeState != io.openhoyi.session.DeviceState.READY)
@@ -1674,8 +1683,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             setColor(visual.warningSurface); setStroke(dp(1), visual.warningBorder); cornerRadius = dp(12).toFloat()
         } else null
         val coffeeMissing = snapshot.coffeeState != DeviceState.READY
-        val missingScaleWarning = MissingScaleFallback.warningFor(item, profile, snapshot.scaleState)
-        val requiredScaleMissing = missingScaleWarning != null
+        val missingScaleWarning = MissingScaleFallback.warningFor(
+            item, profile, snapshot.scaleState,
+            scaleWeightControlActive = weightControlActive,
+        )
+        val requiredScaleMissing = missingScaleWarning?.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED
         connectDevices.visibility = if (!taskHost.observeOnly && !ShotGate.active(state) && owner?.manualShotActive != true &&
             (coffeeMissing || requiredScaleMissing))
             View.VISIBLE else View.GONE
@@ -1819,9 +1831,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         chart.expectedRanges = when {
             taskHost.observeOnly || cupOwner?.manualShotActive == true || cupOwner?.chartCurveId == "manual" -> emptyMap()
             traceId != null && observedCup -> observedAxisSeed(traceId, recipe, displayCurve, library,
-                snapshot.scaleState == DeviceState.READY)
+                weightControlActive)
             (!observedCup || active) && item?.sequenceDocument != null ->
-                ChartAxisSeed.fromSequence(item.sequenceDocument, snapshot.scaleState == DeviceState.READY)
+                ChartAxisSeed.fromSequence(item.sequenceDocument, weightControlActive)
             !observedCup || active -> ChartAxisSeed.from(profile)
             else -> emptyMap()
         }
@@ -2040,13 +2052,25 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 correctedTempHundredthsC = corrected,
             ),
         )
-        val showMissingScaleBanner = !taskHost.observeOnly && showStart &&
-            snapshot.coffeeState == DeviceState.READY &&
-            missingScaleWarning != null && !showPreheatRecovery
+        val showMissingScaleBanner = !taskHost.observeOnly && !showPreheatRecovery && missingScaleWarning != null &&
+            when (missingScaleWarning.reason) {
+                MissingScaleFallback.Reason.SCALE_DISCONNECTED ->
+                    showStart && snapshot.coffeeState == DeviceState.READY
+                MissingScaleFallback.Reason.SCALE_NO_WEIGHT_CONTROL ->
+                    !outcomeUnknown && (showStart || (active && owner?.manualShotActive != true && !compactLandscapeLayout))
+            }
         missingScaleBanner.visibility = if (showMissingScaleBanner) View.VISIBLE else View.GONE
         if (showMissingScaleBanner && missingScaleWarning != null) {
+            val isDisconnected = missingScaleWarning.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED
+            missingScaleConnectButton.visibility = if (isDisconnected) View.VISIBLE else View.GONE
+            val vPad = if (isDisconnected) dp(8) else dp(if (compactLandscapeLayout) 4 else 6)
+            val endPad = if (isDisconnected) dp(8) else dp(12)
+            if (missingScaleBanner.paddingTop != vPad || missingScaleBanner.paddingRight != endPad) {
+                missingScaleBanner.setPadding(dp(12), vPad, endPad, vPad)
+            }
             missingScaleMessage.show(getString(
-                R.string.extraction_missing_scale_banner,
+                if (isDisconnected) R.string.extraction_missing_scale_banner
+                else R.string.extraction_non_control_scale_banner,
                 number(missingScaleWarning.targetHundredthsGram),
                 missingScaleWarning.fallbackWaterMl,
             ))

@@ -185,7 +185,7 @@ class MainActivity : ThemedActivity() {
             if (!extractionNavigationLocked && owner.machineControlSafetyMessage == null) {
                 val profile = (application as MobileApplication).curves.resolve(
                     coldCurveId,
-                    owner.snapshot.scaleState == DeviceState.READY,
+                    owner.scaleWeightControlActive,
                     extractionSlot,
                 )
                 if (profile != null) {
@@ -1047,7 +1047,7 @@ class MainActivity : ThemedActivity() {
         val requestedAt = MobileMonotonicClock.elapsedRealtime()
         val owner = service
         val library = (application as MobileApplication).curves
-        val expected = owner?.let { library.resolve(route.curveId, it.snapshot.scaleState == DeviceState.READY, route.wireSlot) }
+        val expected = owner?.let { library.resolve(route.curveId, it.scaleWeightControlActive, route.wireSlot) }
         val expectedItem = library.find(route.curveId)
         val app = application as MobileApplication
         val curveRevision = app.libraryRevision
@@ -1097,7 +1097,7 @@ class MainActivity : ThemedActivity() {
                 app.libraryRevision == curveRevision &&
                 extractionSlot == route.wireSlot && sourceValid() &&
                 (route.wireSlot != 7 || getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null) == route.curveId) &&
-                library.resolve(route.curveId, owner.snapshot.scaleState == DeviceState.READY, route.wireSlot) == expected &&
+                library.resolve(route.curveId, owner.scaleWeightControlActive, route.wireSlot) == expected &&
                 library.find(route.curveId) == expectedItem && library.validated(expected)
         fun startContextValid() =
             preparationContextValid() &&
@@ -1192,7 +1192,7 @@ class MainActivity : ThemedActivity() {
             return
         }
         val profile = (application as MobileApplication).curves.resolve(profileId,
-            owner.snapshot.scaleState == DeviceState.READY, extractionSlot) ?: return
+            owner.scaleWeightControlActive, extractionSlot) ?: return
         owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let { PreheatToast.show(this, it) }
     }
 

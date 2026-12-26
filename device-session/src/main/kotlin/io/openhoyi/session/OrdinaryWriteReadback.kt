@@ -57,12 +57,17 @@ object OrdinaryWriteReadback {
 
     fun schedule(tracker:SleepScheduleWriteTracker,recovery:MachineWriteRecoveryState,
         fresh:Boolean,firstSerial:Long,secondSerial:Long,first:SleepPart?,second:SleepPart?,publish:(Event)->Unit):Boolean =
-        schedule(tracker,recovery,fresh,firstSerial,secondSerial,first,second,recovery::clear,publish)
+        schedule(tracker,recovery,fresh,firstSerial,secondSerial,first,second,{ recovery.clear() },false,publish)
 
     fun schedule(tracker:SleepScheduleWriteTracker,recovery:MachineWriteRecoveryState,
         fresh:Boolean,firstSerial:Long,secondSerial:Long,first:SleepPart?,second:SleepPart?,
-        clearRecord:()->Boolean,publish:(Event)->Unit):Boolean {
-        if(fresh && tracker.observe(firstSerial,secondSerial,first,second)) {
+        clearRecord:()->Boolean,publish:(Event)->Unit):Boolean =
+        schedule(tracker,recovery,fresh,firstSerial,secondSerial,first,second,clearRecord,false,publish)
+
+    fun schedule(tracker:SleepScheduleWriteTracker,recovery:MachineWriteRecoveryState,
+        fresh:Boolean,firstSerial:Long,secondSerial:Long,first:SleepPart?,second:SleepPart?,
+        clearRecord:()->Boolean,allowSameConnectionMatch:Boolean,publish:(Event)->Unit):Boolean {
+        if(fresh && tracker.observe(firstSerial,secondSerial,first,second,allowSameConnectionMatch)) {
             if(tracker.state==SleepScheduleWriteTracker.State.CONFIRMED) publish(Event.CONFIRMED)
             else publish(Event.RECONCILED)
         }

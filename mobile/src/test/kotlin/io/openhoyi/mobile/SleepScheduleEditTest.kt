@@ -40,4 +40,30 @@ class SleepScheduleEditTest {
     @Test(expected = IllegalArgumentException::class) fun invalidDayRejected() {
         SleepScheduleEdit.target(baseline, 7, value)
     }
+
+    @Test fun prefillForAllDaysHandlesUniformAndMixedWeeks() {
+        val uniformWeek = WeeklySleepSchedule(List(7) { value })
+        val uniformPrefill = SleepScheduleEdit.prefillForAllDays(uniformWeek, todaySundayIndex = 3)
+        assertTrue(uniformPrefill.uniform)
+        assertEquals(value, uniformPrefill.day)
+
+        // Mixed week with today enabled -> prefers today.
+        val todayEnabled = SleepScheduleEdit.prefillForAllDays(baseline, todaySundayIndex = 2)
+        assertFalse(todayEnabled.uniform)
+        assertEquals(baseline.days[2], todayEnabled.day)
+
+        // Mixed week with today disabled -> prefers most frequent enabled schedule.
+        val workday = WeeklySleepDay(true, SleepDay(23, 0, 7, 0))
+        val weekendOff = WeeklySleepDay(false, SleepDay(22, 0, 8, 0))
+        val weekdayOnly = WeeklySleepSchedule(List(7) { idx -> if (idx in 1..5) workday else weekendOff })
+        val sundayPrefill = SleepScheduleEdit.prefillForAllDays(weekdayOnly, todaySundayIndex = 0)
+        assertFalse(sundayPrefill.uniform)
+        assertEquals(workday, sundayPrefill.day)
+
+        // Mixed week with all days disabled -> falls back to today.
+        val allDisabledMixed = WeeklySleepSchedule((0..6).map { WeeklySleepDay(false, SleepDay(20, it, 6, it)) })
+        val disabledPrefill = SleepScheduleEdit.prefillForAllDays(allDisabledMixed, todaySundayIndex = 4)
+        assertFalse(disabledPrefill.uniform)
+        assertEquals(allDisabledMixed.days[4], disabledPrefill.day)
+    }
 }

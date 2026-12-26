@@ -1,6 +1,10 @@
 package io.openhoyi.mobile
 
-import io.openhoyi.session.DeviceState
+import io.openhoyi.protocol.ByteFrame
+import io.openhoyi.protocol.ScaleCapabilities
+import io.openhoyi.protocol.ScaleEvidence
+import io.openhoyi.protocol.ScaleObservation
+import io.openhoyi.session.*
 import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Test
@@ -102,5 +106,106 @@ class MissingScaleFallbackTest {
             MissingScaleFallback.warningFor(item, profile, DeviceState.DISCONNECTED),
         )
         assertNull(MissingScaleFallback.warningFor(item, seq.firstStepProfile(true), DeviceState.READY))
+    }
+
+    @Test fun weightControlActiveMatchesEligibleProtocolsAndPreservesOwnerBoundaries() {
+        fun sampleFor(adapter: ScaleProtocolAdapter) = ScaleObservation(
+            hundredthsGram = 1234,
+            receivedAtMs = 1000L,
+            capabilities = adapter.capabilities,
+            evidence = adapter.observationEvidence,
+            raw = ByteFrame(byteArrayOf()),
+        )
+
+        val weightControlAdapters = listOf(
+            BookooScaleProtocolAdapter,
+            TimemoreEspScaleProtocolAdapter,
+            FelicitaScaleProtocolAdapter,
+            DiFluidScaleProtocolAdapter,
+            DiFluidTiScaleProtocolAdapter,
+        )
+        for (adapter in weightControlAdapters) {
+            val obs = sampleFor(adapter)
+            assertTrue(adapter.id, MissingScaleFallback.weightControlActive(DeviceState.READY, obs, mockMode = false))
+            assertFalse(adapter.id, MissingScaleFallback.weightControlActive(DeviceState.DISCONNECTED, obs, mockMode = false))
+        }
+
+        val nonControlAdapters = listOf(
+            BookooUltraLegacyScaleProtocolAdapter,
+            TimemoreDotScaleProtocolAdapter,
+            TimemoreBasicLinkScaleProtocolAdapter,
+            AcaiaLegacyScaleProtocolAdapter,
+            AcaiaPearlScaleProtocolAdapter,
+            FelicitaReadOnlyScaleProtocolAdapter,
+            TimemoreLegacyReadOnlyScaleProtocolAdapter,
+        )
+        for (adapter in nonControlAdapters) {
+            val obs = sampleFor(adapter)
+            assertFalse(adapter.id, MissingScaleFallback.weightControlActive(DeviceState.READY, obs, mockMode = false))
+        }
+
+        // Ordinary Mock mode emits OFFLINE_CANDIDATE observations and relies on mockMode=true.
+        val mockObs = ScaleObservation(0, 1000L, ScaleCapabilities(), ScaleEvidence.OFFLINE_CANDIDATE, raw = ByteFrame(byteArrayOf()))
+        assertTrue(MissingScaleFallback.weightControlActive(DeviceState.READY, mockObs, mockMode = true))
+        assertFalse(MissingScaleFallback.weightControlActive(DeviceState.DISCONNECTED, mockObs, mockMode = true))
+        assertFalse(MissingScaleFallback.weightControlActive(DeviceState.READY, null, mockMode = false))
+    }
+
+    @Test fun connectedNonControlScaleFallsBackToSafeNormalWaterLimitWithNoWeightControlReason() {
+        val factory = FactoryCurve(
+            id = "factory-v3-001",
+            category = "dark",
+            name = "Espresso深烘",
+            tips = "",
+            iconPath = "",
+            flowMl = 70,
+            weightTenthsGram = 360,
+            weightCompensationTenthsGram = 0,
+            preinfusionSeconds = 3,
+            temperatureC = 92,
+            pressureLogic = true,
+            variableFlowLogic = false,
+            segmentCount = 2,
+            targets = listOf(20, 90, 0, 0),
+            segmentFlowMl = listOf(50, 20, 0, 0),
+            firstDurationSeconds = 5,
+        )
+        val factoryItem = CurveLibraryItem(factory.id, factory.name, "深烘", "", null, factoryCurve = factory)
+        val nonControlProfile = FactoryCurveAdapter.profile(factory, scaleConnected = false, slot = 7)
+        // Must use safe normal flowMl (70 mL), NEVER the 4x scale-mode backup limit (144 mL).
+        assertEquals(70, nonControlProfile.parameters.maximumWaterMl)
+        assertEquals(0, nonControlProfile.targetHundredthsGram)
+        assertEquals(
+            MissingScaleFallback.Warning(3600, 70, MissingScaleFallback.Reason.SCALE_NO_WEIGHT_CONTROL),
+            MissingScaleFallback.warningFor(factoryItem, nonControlProfile, DeviceState.READY, scaleWeightControlActive = false),
+        )
+
+        val customItem = customItem(targetHundredthsGram = 3000, totalWaterMl = 65)
+        val customProfile = requireNotNull(CustomCurveAdapter.profile(customItem.customDocument!!, scaleConnected = false))
+        assertEquals(65, customProfile.parameters.maximumWaterMl)
+        assertEquals(0, customProfile.targetHundredthsGram)
+        assertEquals(
+            MissingScaleFallback.Warning(3000, 65, MissingScaleFallback.Reason.SCALE_NO_WEIGHT_CONTROL),
+            MissingScaleFallback.warningFor(customItem, customProfile, DeviceState.READY, scaleWeightControlActive = false),
+        )
+
+        val waterOnlyItem = customItem(targetHundredthsGram = 0, totalWaterMl = 65)
+        val waterOnlyProfile = requireNotNull(CustomCurveAdapter.profile(waterOnlyItem.customDocument!!, scaleConnected = false))
+        assertNull(MissingScaleFallback.warningFor(waterOnlyItem, waterOnlyProfile, DeviceState.READY, scaleWeightControlActive = false))
+
+        val seq = CurveSequenceDocument(
+            id = "seq-00000000-0000-4000-8000-000000000003",
+            name = "Pour Over Weighted",
+            targetHundredthsGram = 20000,
+            mode = CurveSequenceDocument.Mode.AUTO_POUR,
+            autoPour = CurveSequenceCatalog.Preset.LIGHT_FIVE.config,
+        )
+        val seqItem = CurveLibraryItem(seq.id, seq.name, "手冲编排", "", null, sequenceDocument = seq)
+        val seqProfile = requireNotNull(seq.firstStepProfile(scaleConnected = false))
+        assertEquals(0, seqProfile.targetHundredthsGram)
+        assertEquals(
+            MissingScaleFallback.Warning(20000, seq.totalPlannedWaterMl, MissingScaleFallback.Reason.SCALE_NO_WEIGHT_CONTROL),
+            MissingScaleFallback.warningFor(seqItem, seqProfile, DeviceState.READY, scaleWeightControlActive = false),
+        )
     }
 }

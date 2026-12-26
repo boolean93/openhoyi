@@ -70,6 +70,7 @@ internal class LeverRecipeRefreshAndVmChecks(private val test: Instrumentation) 
     private inner class DetachedHarness(
         val initialFlags: Int = 0x38,
         val initialBrewTempHundredths: Int = 9200,
+        val enableV2Split: Boolean = false,
     ) : AutoCloseable {
         val app = test.targetContext.applicationContext as MobileApplication
         val id = UUID.randomUUID().toString()
@@ -143,11 +144,16 @@ internal class LeverRecipeRefreshAndVmChecks(private val test: Instrumentation) 
                 .apply { isAccessible = true }
             val onState = MobileService::class.java.getDeclaredMethod("onDeviceState", DeviceRole::class.java, DeviceState::class.java)
                 .apply { isAccessible = true }
+            if (enableV2Split) {
+                field(instance, "v2SettingEvidence").setBoolean(instance, true)
+                field(instance, "splitAdmissionEnabled").setBoolean(instance, true)
+            }
             hub = NativeDeviceHub(
                 context,
                 legacyVerifiedStartFrames = app.curves.legacyVerifiedStartFrames,
                 onState = { role, state -> onState.invoke(instance, role, state) },
                 onCoffeeTimed = { frame, atMs -> onCoffee.invoke(instance, frame, atMs) },
+                trackCoffeeDelivery = enableV2Split,
             )
             field(instance, "hub").set(instance, hub)
             field(instance, "running").setBoolean(instance, true)
@@ -341,7 +347,99 @@ internal class LeverRecipeRefreshAndVmChecks(private val test: Instrumentation) 
                 check(h.writesByOpcode(0x02).size == 1) { "Deferred start did not resume on fresh 0x40" }
             }
 
-            summary = "LEVER_REFRESH_SERVICE_CHECKS_PASSED cafeRetry=true fallbackDock=true studioFallback=true pr264NoPolling=true pr264DeferredGap=true"
+            // 5) BLE V2 split-admission weekly schedule regressions:
+            //    (a) Connection > 180s still dispatches both 0x09 packets & confirms via +700ms 0x01
+            //    (b) Transient >1.5s 0x40 idle gap during 0x83 0x40/0x80 burst does NOT kill Attempt 2 (+4200ms)
+            //    (c) Same-connection UNKNOWN timeout + strict matching fresh pair auto-unlocks, while mismatch stays in recovery
+            DetachedHarness(initialFlags = 0x38, enableV2Split = true).use { h ->
+                fun encodeSleepParts(plan: WeeklySleepSchedule): Pair<ByteArray, ByteArray> {
+                    var bits = 0
+                    for (d in plan.days) bits = (bits or (if (d.enabled) 1 else 0)) shl 1
+                    val first = withChecksum(ByteArray(20).apply {
+                        this[0] = 0x83.toByte(); this[1] = 0x40; this[2] = (bits and 0xFF).toByte()
+                        for (i in 0 until 4) {
+                            val t = plan.days[i].time
+                            this[3 + i * 4] = t.sleepHour.toByte(); this[4 + i * 4] = t.sleepMinute.toByte()
+                            this[5 + i * 4] = t.wakeHour.toByte(); this[6 + i * 4] = t.wakeMinute.toByte()
+                        }
+                    })
+                    val second = withChecksum(ByteArray(15).apply {
+                        this[0] = 0x83.toByte(); this[1] = 0x80.toByte()
+                        for (i in 0 until 3) {
+                            val t = plan.days[i + 4].time
+                            this[2 + i * 4] = t.sleepHour.toByte(); this[3 + i * 4] = t.sleepMinute.toByte()
+                            this[4 + i * 4] = t.wakeHour.toByte(); this[5 + i * 4] = t.wakeMinute.toByte()
+                        }
+                    })
+                    return first to second
+                }
+
+                val baselinePlan = WeeklySleepSchedule(List(7) { WeeklySleepDay(true, SleepDay(22, 0, 7, 0)) })
+                val (baseFirst, baseSecond) = encodeSleepParts(baselinePlan)
+                h.now += 1_000; h.receive(baseFirst)
+                h.now += 1_000; h.receive(baseSecond)
+                // Advance past 180s without any new 0x83 0x40/0x80 readback.
+                h.now += 185_000; h.receive(idleBytes())
+                check(h.instance.sleepScheduleFresh)
+
+                // (a) >180s all-days update sends both 0x09 packets and confirms after +700ms 0x01.
+                val targetPlan1 = WeeklySleepSchedule(List(7) { WeeklySleepDay(true, SleepDay(23, 0, 8, 0)) })
+                val writes09Before = h.writesByOpcode(0x09).size
+                val writes01Before = h.writesByOpcode(0x01).size
+                check(h.instance.changeSleepSchedule(baselinePlan, targetPlan1, allDays = true) == null)
+                check(h.writesByOpcode(0x09).size == writes09Before + 1)
+                h.complete() // Packet 1 OK
+                h.now += 500; h.receive(idleBytes()); h.session.tick()
+                check(h.writesByOpcode(0x09).size == writes09Before + 2) {
+                    "Expected Packet 2 to dispatch past 180s"
+                }
+                h.complete() // Packet 2 OK -> WAITING_READBACK
+                check(h.instance.scheduleWriteState == SleepScheduleWriteTracker.State.WAITING_READBACK)
+                h.now += 699; h.session.tick()
+                check(h.writesByOpcode(0x01).size == writes01Before)
+                h.now += 1; h.receive(idleBytes()); h.session.tick() // +700ms Attempt 1 (0x01)
+                check(h.writesByOpcode(0x01).size == writes01Before + 1)
+                h.complete()
+
+                // (b) Simulate 1.6s 0x40 gap (firmware emitting 0x83 burst) -> must NOT cancel Attempt 2 at +4200ms!
+                h.now += 1_600; h.session.tick()
+                h.now += 1_900; h.receive(idleBytes()); h.session.tick() // +4200ms from Packet 2
+                check(h.writesByOpcode(0x01).size == writes01Before + 2) {
+                    "Transient idle gap killed Attempt 2 0x01"
+                }
+                h.complete()
+
+                val (t1First, t1Second) = encodeSleepParts(targetPlan1)
+                h.now += 900; h.receive(t1First)
+                h.now += 1_000; h.receive(t1Second)
+                check(h.instance.scheduleWriteState == SleepScheduleWriteTracker.State.CONFIRMED)
+                check(h.instance.splitRecoveryChoices.isEmpty())
+
+                // (c) Timeout into UNKNOWN -> same-connection mismatch stays locked, strict match auto-unlocks!
+                val targetPlan2 = WeeklySleepSchedule(List(7) { WeeklySleepDay(true, SleepDay(23, 30, 6, 45)) })
+                h.now += 500; h.receive(idleBytes())
+                check(h.instance.changeSleepSchedule(targetPlan1, targetPlan2, allDays = true) == null)
+                h.complete()
+                h.now += 500; h.receive(idleBytes()); h.session.tick(); h.complete()
+                h.now += 700; h.receive(idleBytes()); h.session.tick(); h.complete()
+                h.now += 3_500; h.receive(idleBytes()); h.session.tick(); h.complete()
+                // Expire 10s watchdog into UNKNOWN.
+                h.now += 6_000; h.receive(idleBytes()); h.session.tick()
+                check(h.instance.scheduleWriteState == SleepScheduleWriteTracker.State.UNKNOWN)
+                check(h.instance.splitRecoveryChoices.isNotEmpty())
+                // Same-connection non-matching readback must NOT auto-unlock.
+                h.now += 500; h.receive(t1First)
+                h.now += 900; h.receive(t1Second)
+                check(h.instance.splitRecoveryChoices.isNotEmpty())
+                // Same-connection strict matching fresh pair auto-unlocks cleanly!
+                val (t2First, t2Second) = encodeSleepParts(targetPlan2)
+                h.now += 500; h.receive(t2First)
+                h.now += 900; h.receive(t2Second)
+                check(h.instance.scheduleWriteState == SleepScheduleWriteTracker.State.CONFIRMED)
+                check(h.instance.splitRecoveryChoices.isEmpty())
+            }
+
+            summary = "LEVER_REFRESH_SERVICE_CHECKS_PASSED cafeRetry=true fallbackDock=true studioFallback=true pr264NoPolling=true pr264DeferredGap=true v2WeeklyPast180sAndAutoUnlock=true"
         }
         return summary
     }
@@ -724,12 +822,60 @@ internal class LeverRecipeRefreshAndVmChecks(private val test: Instrumentation) 
                     v2ReconnectDelay = if (v2TargetDelay == 15) 120 else 15
                 }
                 runV2StandbyWrite("standby-delay-reconnected", MachineSettingChange.StandbyDelay(v2ReconnectDelay, v2TargetTemp))
+
+                // 8) Real STM32F103 VM BLE v2 weekly sleep 0x09 two-packet write -> +700ms 0x01 -> 0x83 0x40/0x80 confirmation:
+                //    Switch VM preset to CONFIGURED_NORMAL so a full baseline weekly schedule is present, then update all 7 days!
+                onMain { v2HubRef.getAndSet(null)?.close() }
+                MockFirmwareVm.releaseDrivers()
+                SystemClock.sleep(200L)
+                val configuredPreset = vmPresetClass.enumConstants!!.first { (it as Enum<*>).name == "CONFIGURED_NORMAL" }
+                vmStoreClass.getDeclaredMethod("setPreset", Context::class.java, vmPresetClass).invoke(vmStore, context, configuredPreset)
+                onMain {
+                    val drivers = requireNotNull(MockFirmwareVm.createDrivers(context)) { "Failed to create VM drivers for BLE v2 weekly" }
+                    val h = NativeDeviceHub(
+                        context = context,
+                        onState = { role, state -> if (role == DeviceRole.COFFEE) v2State.set(state) },
+                        trackCoffeeDelivery = true,
+                        detachedDrivers = drivers,
+                    )
+                    v2HubRef.set(h)
+                    h.connectCoffee(
+                        MockFirmwareVm.COFFEE_ADDRESS,
+                        CoffeeAuthentication(LocalDateTime.now(), CoffeeConnectionGuidance.FACTORY_DEFAULT_PASSWORD),
+                    )
+                }
+                awaitV2("v2-weekly-baseline-ready", 15_000L) { h ->
+                    v2State.get() == DeviceState.READY &&
+                        h.latestNativeIdle != null &&
+                        WeeklySleepSchedule.fromReadback(h.latestNativeWeeklyFirst?.value, h.latestNativeWeeklySecond?.value) != null
+                }
+                val weeklyTarget = WeeklySleepSchedule(List(7) { WeeklySleepDay(true, SleepDay(22, 45, 7, 15)) })
+                val weeklyWriteDone = CountDownLatch(1)
+                val weeklyWriteRes = AtomicReference<OperationResult?>(null)
+                onMain {
+                    val h = requireNotNull(v2HubRef.get())
+                    val expected = requireNotNull(
+                        WeeklySleepSchedule.fromReadback(h.latestNativeWeeklyFirst?.value, h.latestNativeWeeklySecond?.value),
+                    )
+                    h.writeSleepSchedule(weeklyTarget, expected, { true }) { res ->
+                        weeklyWriteRes.set(res)
+                        if (res is OperationResult.Success) {
+                            h.refreshSleepScheduleReadback({ true }) { _, _ -> }
+                        }
+                        weeklyWriteDone.countDown()
+                    }
+                }
+                check(weeklyWriteDone.await(5, TimeUnit.SECONDS)) { "VM BLE v2 weekly 0x09 callback timeout" }
+                check(weeklyWriteRes.get() is OperationResult.Success) { "VM BLE v2 weekly 0x09 failed: ${weeklyWriteRes.get()}" }
+                awaitV2("v2-weekly-confirmed", 10_000L) { h ->
+                    WeeklySleepSchedule.fromReadback(h.latestNativeWeeklyFirst?.value, h.latestNativeWeeklySecond?.value)?.days == weeklyTarget.days
+                }
             } finally {
                 onMain { v2HubRef.getAndSet(null)?.close() }
                 MockFirmwareVm.releaseDrivers()
             }
 
-            return "FIRMWARE_VM_CHECKS_PASSED spacingMs=$spacingMs reply83=${reply83.third.take(11)} pr264IdleSyncs=0 leverThenBrew=true pr264Temp=$targetBrewC pr261ExplicitReadback=true v2Standby=${v2InitialDelay}->${v2TargetDelay}m/${v2TargetTemp}C->${v2ReconnectDelay}m"
+            return "FIRMWARE_VM_CHECKS_PASSED spacingMs=$spacingMs reply83=${reply83.third.take(11)} pr264IdleSyncs=0 leverThenBrew=true pr264Temp=$targetBrewC pr261ExplicitReadback=true v2Standby=${v2InitialDelay}->${v2TargetDelay}m/${v2TargetTemp}C->${v2ReconnectDelay}m v2Weekly=22:45-07:15"
         } finally {
             test.runOnMainSync {
                 app.visibility.stopped("firmware-vm-check", changingConfiguration = false)

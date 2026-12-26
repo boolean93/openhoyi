@@ -14,8 +14,11 @@ class SettingsOperationFeedbackTest {
             assertNull(SettingsOperationFeedback.badge(state.name))
             assertNull(SettingsOperationFeedback.lever(state))
         }
+        assertEquals(R.string.machine_settings_schedule_writing,
+            SettingsOperationFeedback.schedule(SleepScheduleWriteTracker.State.WRITING))
+        assertEquals(R.string.machine_settings_schedule_waiting,
+            SettingsOperationFeedback.schedule(SleepScheduleWriteTracker.State.WAITING_READBACK))
         for (state in listOf(SleepScheduleWriteTracker.State.WRITING, SleepScheduleWriteTracker.State.WAITING_READBACK)) {
-            assertNull(SettingsOperationFeedback.schedule(state))
             assertNull(SettingsOperationFeedback.badge(state.name))
         }
         for (state in listOf(CupResetTracker.State.WRITING, CupResetTracker.State.WAITING_ZERO)) {

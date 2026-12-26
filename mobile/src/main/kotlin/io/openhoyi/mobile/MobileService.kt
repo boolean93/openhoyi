@@ -827,7 +827,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal val shortcutConfigurationRevision get() = shortcutConfiguration.revision
     var snapshot = MobileSnapshot()
         private set(value) {
-            shortcutConfiguration.observe(listOf(value.settings, value.coffeeState, value.scaleState, value.scaleCapabilities))
+            shortcutConfiguration.observe(listOf(value.settings, value.coffeeState, value.scaleState,
+                value.scaleCapabilities, value.scaleObservation?.eligibleForTargetWeight))
             if (value.coffeeState != DeviceState.READY ||
                 (value.coffee is io.openhoyi.protocol.ExtractionTelemetry && !value.coffee.brewWait))
                 autoPreheatIntent?.invalidate()
@@ -1262,8 +1263,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         request.cut?.weeklyPair(first,second,elapsedNow()) != null
                 }==true
                 if (observeSplitWeek(frame)) refreshSafetyNotification()
+                val sameConnectionSchedule = !v2SettingEvidence || livePassive(PassiveKind.WEEKLY)?.let {
+                    it.source === it.hub.coffeeReadbackCursor?.source
+                } == true
                 if (qualifies && OrdinaryWriteReadback.schedule(scheduleWrite,machineWriteRecovery,sleepScheduleFresh,
-                        firstSleepSerial,secondSleepSerial,snapshot.sleepFirst,snapshot.sleepSecond,{ machineWriteRecovery.clear(scheduleRecoveryOwner) }) { feedback ->
+                        firstSleepSerial,secondSleepSerial,snapshot.sleepFirst,snapshot.sleepSecond,
+                        { machineWriteRecovery.clear(scheduleRecoveryOwner) },
+                        allowSameConnectionMatch = sameConnectionSchedule) { feedback ->
                     when(feedback) {
                         OrdinaryWriteReadback.Event.CONFIRMED -> event(ResourceMessage(R.string.service_write_schedule_confirmed), "sleep_schedule.confirmed")
                         OrdinaryWriteReadback.Event.RECONCILED -> event(ResourceMessage(R.string.service_event_schedule_reconciled), "sleep_schedule.reconciled")
@@ -2446,7 +2452,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val broker = machineOperations ?: return null
         val binding = splitBinding() ?: return null
         if (hub !== current || split.binding.source !== binding.source) return null
-        if (!splitWriteSafe() || scheduleWrite.state != SleepScheduleWriteTracker.State.UNKNOWN) return null
+        if (!splitReadbackRefreshSafe() || scheduleWrite.state != SleepScheduleWriteTracker.State.UNKNOWN) return null
         if (settingsWrite.state in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK)) return null
         val choice = broker.recoveryChoices().firstOrNull {
             it.entry.kind == SplitMachineWriteJournal.Kind.SCHEDULE &&
@@ -3681,6 +3687,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             SettingsFreshness.isFresh(native.receivedAtMs,elapsedNow())
     }
 
+    /** Structural safety for read-only 0x01 schedule refresh without treating firmware's ~2s 0x83 0x40/0x80 idle gap as fatal cancellation. */
+    private fun splitReadbackRefreshSafe():Boolean {
+        val current=hub ?: return false
+        val idle=current.latestNativeIdle
+        val idlePermits=idle == null || (idle.value.sleepStateRaw==0 && io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(idle.value.alarmBits))
+        return snapshot.coffeeState==DeviceState.READY && idlePermits &&
+            !manualShotActive && !shotRecovery.pending && !ShotGate.active(shotState) && !brewPreparation.active &&
+            !cupResetBusy && !temperatureWrite.busy && !sleepNowUnresolved &&
+            sleepNow.state !in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP) &&
+            leverWriteBlock==null
+    }
+
     private fun splitWriteSafe():Boolean {
         val current=hub ?: return false
         val idle=current.latestNativeIdle ?: return false
@@ -3739,12 +3757,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 current.refreshSleepScheduleReadback({
                     splitWeek === item && hub === current &&
                         scheduleWrite.state == SleepScheduleWriteTracker.State.WAITING_READBACK &&
-                        broker.waitsForObservation(item.send, item.binding) && splitWriteSafe()
+                        broker.waitsForObservation(item.send, item.binding) && splitReadbackRefreshSafe()
                 }) { attempt, refreshResult -> recordScheduleRefresh(false, attempt, refreshResult) }
             } else if(outcome==MachineWriteResult.Outcome.FAILED && broker.abortUnsent(send,binding,result)) {
                 splitWeek=null;broker.returnToLegacy()
                 publishSplitWriteFeedback(R.string.service_write_schedule_first_not_written,"v2.week.not_sent")
             } else {
+                if (item.passiveCut == null) {
+                    item.passiveCut = PassiveCoffeeReadback.after(binding.source, current.coffeeReadbackCursor, elapsedNow())
+                }
                 markSplitUnknown(item)
                 publishSplitWriteFeedback(R.string.service_write_schedule_partial_unknown,"v2.week.unknown")
             }
@@ -3821,16 +3842,28 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
 
     private fun observeSplitWeek(frame:SleepPart):Boolean {
         val item=splitWeek ?: return false
-        if(scheduleWrite.state!=SleepScheduleWriteTracker.State.WAITING_READBACK)return false
+        val fromUnknown = scheduleWrite.state == SleepScheduleWriteTracker.State.UNKNOWN
+        if(scheduleWrite.state!=SleepScheduleWriteTracker.State.WAITING_READBACK && !fromUnknown)return false
         val broker=machineOperations ?: return false
         val current=hub ?: return false
-        val first=current.latestNativeWeeklyFirst
-        val second=current.latestNativeWeeklySecond
-        if(first?.value!==snapshot.sleepFirst || second?.value!==frame)return false
+        val binding=splitBinding() ?: return false
+        // Strict same-connection guard: cross-connection readback never auto-confirms an UNKNOWN schedule write.
+        if(item.binding.source!==binding.source)return false
+        val first=current.latestNativeWeeklyFirst ?: return false
+        val second=current.latestNativeWeeklySecond ?: return false
+        if(first.value!==snapshot.sleepFirst || second.value!==frame)return false
         val plan=item.passiveCut?.weeklyPair(first,second,elapsedNow()) ?: return false
+        if(fromUnknown) {
+            val afterUnknown=item.unknownAfter ?: return false
+            if(first.receivedAtMs<=afterUnknown || second.receivedAtMs<=afterUnknown)return false
+        }
         val target=item.send.entry.target as? SplitMachineWriteJournal.Target.Weekly ?: return false
-        if(plan.days!=target.days || !settleSplitVerified(broker,item))return false
-        scheduleWrite.observe(firstSleepSerial,secondSleepSerial,first?.value,second?.value)
+        if(plan.days!=target.days)return false
+        if(!scheduleWrite.canConfirm(firstSleepSerial,secondSleepSerial,first.value,second.value,
+                allowSameConnectionMatch=fromUnknown))return false
+        if(!settleSplitVerified(broker,item))return false
+        scheduleWrite.observe(firstSleepSerial,secondSleepSerial,first.value,second.value,
+            allowSameConnectionMatch=fromUnknown)
         splitWeek=null
         maybeRefreshSplitBoiler()
         broker.returnToLegacy()
@@ -4041,6 +4074,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         return null
     }
+    internal val scaleWeightControlActive: Boolean
+        get() = MissingScaleFallback.weightControlActive(
+            scaleState = snapshot.scaleState,
+            scaleObservation = snapshot.scaleObservation,
+            mockMode = mock != null,
+        )
+
     private fun selectedCurve(profileId: String, slot: Int): CurveProfile? {
         fixtureCurveLibrary?.let {
             return profileId.takeIf { id -> id == fixtureCurveId && slot == 7 }
@@ -4053,7 +4093,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 .getString(PresetSlots.key(slot), null), (application as MobileApplication).curves)
         else null
         return profileId.takeIf { it == selectedId }?.let {
-            (application as MobileApplication).curves.resolve(it, snapshot.scaleState == DeviceState.READY, slot)
+            (application as MobileApplication).curves.resolve(it, scaleWeightControlActive, slot)
         }
     }
     /** Trusted 0x83 brew temperature compensation (tenths of °C) for the active connection, or null when unavailable. */

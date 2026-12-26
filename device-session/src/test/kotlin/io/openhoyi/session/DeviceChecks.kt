@@ -683,7 +683,7 @@ starts++;done(OperationResult.Success())}
         complete()
         check(result is OperationResult.Failed && d.calls.size==submitted)
     }
-    case("sleep tail accepts its own first readback but rejects unrelated changes and old baseline") {
+    case("sleep tail accepts its own first readback and past-180s connection baseline while rejecting unrelated changes") {
         for(mode in 0..3) {
             val d=SessionDriver();var now=0L;val s=DeviceSession(DeviceRole.COFFEE,d,{now})
             s.connect("device",CoffeeAuthentication(LocalDateTime.of(2026,9,20,12,0),"123456"))
@@ -706,16 +706,17 @@ starts++;done(OperationResult.Success())}
             s.writeSleepSchedule(target,target){result=it}
             check(result is OperationResult.Failed && d.calls.size==before)
             result=null
+            if(mode==3) { now=185_000; idle() }
             s.writeSleepSchedule(target,expected){result=it}
             complete()
             val sent=d.calls.size
             val reported=WeeklySleepSchedule(target.days.mapIndexed{index,day->
                 if(mode==1 && index==1 || mode==2 && index==4)
                     day.copy(time=day.time.copy(sleepHour=12)) else day})
-            receiveSleepReadback(s,reported)
-            now=if(mode==3) 180_001 else 500
+            if(mode!=3) receiveSleepReadback(s,reported)
+            now=if(mode==3) 185_500 else 500
             idle();s.tick()
-            if(mode==0) {
+            if(mode==0 || mode==3) {
                 check(result==null && d.calls.size==sent+1)
                 complete();check(result is OperationResult.Success)
             } else {

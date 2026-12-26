@@ -1482,6 +1482,46 @@ internal class CoffeeDetailPane(
 
     private fun showRecoveryConfirmDialog() {
         val service = host.currentService ?: return
+        if (service.manualSafetyMessage == null && service.splitRecoveryChoices.isNotEmpty()) {
+            val first = service.splitRecoveryChoices.firstOrNull() ?: return
+            val obs = service.splitObservation(first)
+            val isSchedule = first.entry.kind == io.openhoyi.session.SplitMachineWriteJournal.Kind.SCHEDULE
+            if (obs == null) {
+                transientCupBlocked = host.getString(service.splitRecoveryMessage(first))
+                host.refreshAll()
+                return
+            }
+            val evidenceRes = if (first.entry.target == obs.observed)
+                R.string.service_v2_split_observed_match else R.string.service_v2_split_observed_different
+            val summary = if (isSchedule) {
+                host.getString(
+                    R.string.recovery_guide_current_machine_summary,
+                    presentation.scheduleDays(service.snapshot.sleepFirst, service.snapshot.sleepSecond),
+                )
+            } else {
+                service.snapshot.settings?.let {
+                    host.getString(R.string.recovery_guide_current_machine_summary, presentation.overview(it))
+                }.orEmpty()
+            }
+            val message = listOfNotNull(
+                summary.takeIf { it.isNotBlank() },
+                host.getString(evidenceRes),
+                host.getString(R.string.recovery_guide_schedule_clear_note).takeIf { isSchedule },
+            ).joinToString("\n\n")
+            val dialog = AlertDialog.Builder(host)
+                .setTitle(if (isSchedule) R.string.home_recovery_schedule_title else R.string.home_recovery_setting_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.home_recovery_clear) { _, _ ->
+                    if (!service.resolveSplitObservation(obs)) {
+                        transientCupBlocked = host.getString(service.splitRecoveryMessage(first))
+                    }
+                    host.refreshAll()
+                }
+                .setNegativeButton(R.string.machine_settings_cancel, null)
+                .create()
+            host.trackDialog(AppDialog.show(dialog))
+            return
+        }
         val kind = if (service.manualSafetyMessage == null) service.machineWriteRecoveryKind else null
         val titleRes = when (kind) {
             io.openhoyi.session.MachineWriteRecoveryState.Kind.CUP_RESET -> R.string.home_recovery_cups_title
@@ -1499,9 +1539,15 @@ internal class CoffeeDetailPane(
             io.openhoyi.session.MachineWriteRecoveryState.Kind.BREW_WAIT -> R.string.home_recovery_preheat_message
             else -> R.string.home_recovery_shot_message
         }
+        val extra = if (kind == io.openhoyi.session.MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE) {
+            "\n\n" + host.getString(
+                R.string.recovery_guide_current_machine_summary,
+                presentation.scheduleDays(service.snapshot.sleepFirst, service.snapshot.sleepSecond),
+            ) + "\n\n" + host.getString(R.string.recovery_guide_schedule_clear_note)
+        } else ""
         val dialog = AlertDialog.Builder(host)
             .setTitle(titleRes)
-            .setMessage(msgRes)
+            .setMessage(host.getString(msgRes) + extra)
             .setPositiveButton(R.string.home_recovery_clear) { _, _ ->
                 service.acknowledgeManualSafety()
                 host.refreshAll()
