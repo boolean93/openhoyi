@@ -86,6 +86,7 @@ internal class ExtractionDynamicIslandView(
     private val visibilityState = ExtractionIslandVisibilityState()
     private var wallpaperPhotoActive = false
     private var lastState = ExtractionIslandController.State(emptyList(), collapsed = false, popoverOpen = false)
+    private var lastRenderedKey: ExtractionIslandRenderKey? = null
     private var popover: PopupWindow? = null
     private var popoverListHost: LinearLayout? = null
     private var popoverHeaderTitle: TextView? = null
@@ -258,8 +259,10 @@ internal class ExtractionDynamicIslandView(
 
         (context.applicationContext as? MobileApplication)?.pageBackgrounds?.let { bg ->
             observeActiveWallpaper(bg) { photo ->
-                wallpaperPhotoActive = photo
-                applyState(lastState)
+                if (wallpaperPhotoActive != photo) {
+                    wallpaperPhotoActive = photo
+                    applyState(lastState)
+                }
             }
         }
     }
@@ -304,6 +307,7 @@ internal class ExtractionDynamicIslandView(
         lastState = state
 
         if (!state.visible) {
+            lastRenderedKey = null
             dismissPopover()
             when (val action = visibilityState.transition(shouldBeVisible = false, immediateHide = immediateHide)) {
                 is ExtractionIslandVisibilityState.Action.FadeOut -> {
@@ -318,13 +322,13 @@ internal class ExtractionDynamicIslandView(
                 }
                 is ExtractionIslandVisibilityState.Action.SnapGone -> {
                     animate().withEndAction(null).setListener(null).cancel()
-                    visibility = View.GONE
-                    alpha = 1f
+                    if (visibility != View.GONE) visibility = View.GONE
+                    if (alpha != 1f) alpha = 1f
                 }
                 ExtractionIslandVisibilityState.Action.None -> {
                     if (visibilityState.phase == ExtractionIslandVisibilityState.Phase.HIDDEN) {
-                        visibility = View.GONE
-                        alpha = 1f
+                        if (visibility != View.GONE) visibility = View.GONE
+                        if (alpha != 1f) alpha = 1f
                     }
                 }
                 is ExtractionIslandVisibilityState.Action.FadeIn -> Unit
@@ -333,8 +337,29 @@ internal class ExtractionDynamicIslandView(
         }
 
         val top = requireNotNull(state.top)
-        val dark = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+        val config = context.resources.configuration
+        val dark = (config.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val parentW = (parent as? View)?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val renderKey = ExtractionIslandRenderKey(
+            state = state,
+            dark = dark,
+            studio = style.studio,
+            wallpaperPhotoActive = wallpaperPhotoActive,
+            compactLandscape = compactLandscape,
+            portraitViewport = portraitViewport,
+            parentWidthPx = parentW,
+            fontScale = config.fontScale,
+            localeTag = config.locales[0]?.toLanguageTag().orEmpty(),
+            selectedColor = style.selected,
+        )
+        if (renderKey == lastRenderedKey && visibilityState.phase == ExtractionIslandVisibilityState.Phase.SHOWN) {
+            if (visibility != View.VISIBLE) visibility = View.VISIBLE
+            if (alpha < 1f) alpha = 1f
+            if (popover?.isShowing == true && !state.popoverOpen) dismissPopover()
+            return
+        }
+        lastRenderedKey = renderKey
         val palette = ExtractionIslandColors.resolve(top.tone, style.studio, dark, wallpaperPhotoActive)
         val vp = currentViewport()
 
@@ -452,7 +477,6 @@ internal class ExtractionDynamicIslandView(
         }
 
         // Respect max width so Y-axis labels on both edges stay clear
-        val parentW = (parent as? View)?.width ?: resources.displayMetrics.widthPixels
         val maxPillW = minOf((parentW * 0.84f).toInt(), dp(520)).coerceAtLeast(dp(140))
         pillText.maxWidth = (maxPillW - dp(80)).coerceAtLeast(dp(80))
 
@@ -745,6 +769,7 @@ internal class ExtractionDynamicIslandView(
     }
 
     override fun onDetachedFromWindow() {
+        lastRenderedKey = null
         animate().withEndAction(null).setListener(null).cancel()
         visibilityState.onDetached()
         if (visibilityState.phase == ExtractionIslandVisibilityState.Phase.HIDDEN) {

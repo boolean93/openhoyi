@@ -430,3 +430,40 @@ internal object ExtractionIslandColors {
         }
     }
 }
+
+/**
+ * Complete visual render key for `ExtractionFragment`'s `chartTools` header capsule.
+ * Guards `compactChartControls()` so repeated layout passes with unchanged inputs
+ * never rebuild `InsetDrawable`/`RippleDrawable` or re-trigger `requestLayout()`.
+ */
+internal data class ExtractionToolsCapsuleKey(
+    val compact: Boolean,
+    val smallPill: Boolean,
+    val toolLabel: String,
+    val studio: Boolean,
+    val dark: Boolean,
+    val fillColor: Int,
+    val borderColor: Int,
+    val selectedColor: Int,
+    val borderWidthPx: Int,
+    val density: Float,
+    val fontScale: Float,
+)
+
+/**
+ * Complete visual render key for `ExtractionDynamicIslandView`.
+ * Guards 250ms periodic `render()` ticks so unchanged visible islands never recreate
+ * Drawables, call `setPadding`/`requestLayout`, or emit redundant accessibility churn.
+ */
+internal data class ExtractionIslandRenderKey(
+    val state: ExtractionIslandController.State,
+    val dark: Boolean,
+    val studio: Boolean,
+    val wallpaperPhotoActive: Boolean,
+    val compactLandscape: Boolean,
+    val portraitViewport: Boolean,
+    val parentWidthPx: Int,
+    val fontScale: Float,
+    val localeTag: String,
+    val selectedColor: Int,
+)

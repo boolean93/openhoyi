@@ -115,3 +115,40 @@ internal class StudioPreheatBackgroundGuard(
         stoppedNotice = NotificationState.NONE
     }
 }
+
+/**
+ * Pure delivery gate matching `MobileService.updateSafetyNotification()`:
+ * detached (`!running`), pure Mock (`mock != null`), and unposted instances must
+ * never look up platform `NotificationManager` just to cancel a non-existent notification.
+ */
+internal object StudioPreheatNotificationGate {
+    enum class Action { NONE, POST, CANCEL }
+
+    fun decide(
+        running: Boolean,
+        mockMode: Boolean,
+        state: StudioPreheatBackgroundGuard.NotificationState,
+        currentlyPosted: Boolean,
+        hasActiveContent: Boolean,
+    ): Action {
+        if (mockMode) {
+            return if (currentlyPosted) Action.CANCEL else Action.NONE
+        }
+        if (state == StudioPreheatBackgroundGuard.NotificationState.NONE) {
+            return if (currentlyPosted) Action.CANCEL else Action.NONE
+        }
+        if (!running) {
+            return if (currentlyPosted && state == StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS) {
+                Action.CANCEL
+            } else {
+                Action.NONE
+            }
+        }
+        if (state == StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS && !hasActiveContent) {
+            return if (currentlyPosted) Action.CANCEL else Action.NONE
+        }
+        return Action.POST
+    }
+
+    fun shouldCancel(currentlyPosted: Boolean): Boolean = currentlyPosted
+}

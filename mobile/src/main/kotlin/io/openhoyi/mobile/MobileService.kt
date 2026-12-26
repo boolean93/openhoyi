@@ -510,6 +510,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal var preheatBackgroundGraceMs: Long = StudioPreheatBackgroundPolicy.BACKGROUND_GRACE_MS
     private val preheatBackgroundGuard = StudioPreheatBackgroundGuard { preheatBackgroundGraceMs }
     private var preheatBackgroundNotificationState = StudioPreheatBackgroundGuard.NotificationState.NONE
+    private var preheatNotificationPosted = false
     private var lastPreheatNotificationBody: String? = null
     private val preheatBackgroundGraceTask = Runnable { onPreheatBackgroundGraceExpired() }
     internal val preheatNotificationStateForTest: StudioPreheatBackgroundGuard.NotificationState
@@ -5626,43 +5627,54 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
 
     private fun updatePreheatProgressNotification(displayOnly: Boolean) {
-        if (!running && preheatBackgroundNotificationState == StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS) {
-            cancelPreheatNotification()
-            return
-        }
         val state = preheatBackgroundNotificationState
-        if (state == StudioPreheatBackgroundGuard.NotificationState.NONE) {
-            cancelPreheatNotification()
-            return
-        }
         val targetC = effectivePreheatTargetC
+        val hasActiveContent = targetC != null && isNormalPreheatActive
+        when (
+            StudioPreheatNotificationGate.decide(
+                running = running,
+                mockMode = mock != null,
+                state = state,
+                currentlyPosted = preheatNotificationPosted,
+                hasActiveContent = hasActiveContent,
+            )
+        ) {
+            StudioPreheatNotificationGate.Action.NONE -> {
+                if (state == StudioPreheatBackgroundGuard.NotificationState.NONE || !running) {
+                    lastPreheatNotificationBody = null
+                }
+                return
+            }
+            StudioPreheatNotificationGate.Action.CANCEL -> {
+                cancelPreheatNotification()
+                return
+            }
+            StudioPreheatNotificationGate.Action.POST -> Unit
+        }
         val corrected = displayCorrectedBrewTemperature() ?: currentCorrectedBrewTemperature()
         val tempText = corrected?.let { String.format(java.util.Locale.ROOT, "%.1f", it / 100.0) } ?: "—"
         val (title, body, ongoing, showCancel) = when (state) {
             StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS -> {
-                if (targetC == null || !isNormalPreheatActive) {
-                    cancelPreheatNotification()
-                    return
-                }
-                val isReady = corrected != null && BrewPreparation.isAtTarget(corrected, targetC) ||
+                val activeTargetC = requireNotNull(targetC)
+                val isReady = corrected != null && BrewPreparation.isAtTarget(corrected, activeTargetC) ||
                     (brewPreparation.state == BrewPreparation.State.READY && corrected == null)
-                val isCooling = corrected != null && corrected > targetC * 100 + 100
+                val isCooling = corrected != null && corrected > activeTargetC * 100 + 100
                 when {
                     isReady -> Quad(
                         getString(R.string.preheat_notification_ready_title),
-                        getString(R.string.preheat_notification_ready_body, corrected?.let { tempText } ?: String.format(java.util.Locale.ROOT, "%.1f", targetC.toDouble())),
+                        getString(R.string.preheat_notification_ready_body, corrected?.let { tempText } ?: String.format(java.util.Locale.ROOT, "%.1f", activeTargetC.toDouble())),
                         true,
                         true,
                     )
                     isCooling -> Quad(
                         getString(R.string.preheat_notification_title),
-                        getString(R.string.preheat_notification_cooling_body, targetC, tempText),
+                        getString(R.string.preheat_notification_cooling_body, activeTargetC, tempText),
                         true,
                         true,
                     )
                     else -> Quad(
                         getString(R.string.preheat_notification_title),
-                        getString(R.string.preheat_notification_heating_body, targetC, tempText),
+                        getString(R.string.preheat_notification_heating_body, activeTargetC, tempText),
                         true,
                         true,
                     )
@@ -5696,6 +5708,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 PREHEAT_NOTIFICATION,
                 notificationDisplay.preheatProgress(title, body, PREHEAT_CHANNEL, ongoing, showCancel),
             )
+            preheatNotificationPosted = true
             lastPreheatNotificationBody = signature
         }.onFailure { error ->
             Log.w(TAG, "preheat notification display failed: ${error.javaClass.simpleName}")
@@ -5706,7 +5719,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
 
     private fun cancelPreheatNotification() {
         lastPreheatNotificationBody = null
+        if (!StudioPreheatNotificationGate.shouldCancel(preheatNotificationPosted)) return
         runCatching { getSystemService(NotificationManager::class.java)?.cancel(PREHEAT_NOTIFICATION) }
+            .onSuccess { preheatNotificationPosted = false }
             .onFailure { Log.w(TAG, "preheat notification cancel failed: ${it.javaClass.simpleName}") }
     }
     /** Called on the main thread after the Service's language context has been updated.

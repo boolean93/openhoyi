@@ -618,6 +618,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         // STOP remains in its own footer.
         val seriesButton = requireNotNull(seriesSelector).button
         var controlsInMetadata = false
+        var lastChartToolsKey: ExtractionToolsCapsuleKey? = null
         fun compactChartControls(width: Int) {
             val available = width / resources.configuration.fontScale.coerceAtLeast(1f)
             val compact = available < dp(if (compactLandscape) 640 else 420)
@@ -642,6 +643,22 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }
             seriesSelector?.setCompactButton(compact)
             compareButton.setCompact(compact)
+            val toolLabel = if (compact) "" else getString(R.string.task_tools)
+            val toolsKey = ExtractionToolsCapsuleKey(
+                compact = compact,
+                smallPill = smallPill,
+                toolLabel = toolLabel,
+                studio = style.studio,
+                dark = HoyiUi.dark(host),
+                fillColor = visual.liveHeaderChipFill,
+                borderColor = visual.liveHeaderChipBorder,
+                selectedColor = style.selected,
+                borderWidthPx = borderWidth,
+                density = resources.displayMetrics.density,
+                fontScale = resources.configuration.fontScale,
+            )
+            if (toolsKey == lastChartToolsKey) return
+            lastChartToolsKey = toolsKey
             val chipRadius = dp(if (style.studio) 999 else 10).toFloat()
             val toolPill = android.graphics.drawable.GradientDrawable().apply {
                 setColor(visual.liveHeaderChipFill)
@@ -656,7 +673,6 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 0, pillInset, 0, pillInset,
             )
             chartTools.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (smallPill) 12f else 12.5f)
-            val toolLabel = if (compact) "" else getString(R.string.task_tools)
             if (chartTools.text.toString() != toolLabel) {
                 chartTools.text = toolLabel
                 chartTools.gravity = if (compact) android.view.Gravity.CENTER else android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
@@ -677,8 +693,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }
         }
         compactChartControls(resources.displayMetrics.widthPixels)
+        var lastControlsRowWidth = -1
         chartControlsRow.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
-            if (right > left) compactChartControls(right - left)
+            val width = right - left
+            if (width > 0 && width != lastControlsRowWidth) {
+                lastControlsRowWidth = width
+                compactChartControls(width)
+            }
         }
         plotColumn.addView(chartHost, LinearLayout.LayoutParams(-1, 0, 1f))
         workspace.onPrimarySpaceAvailable = { width, height ->
