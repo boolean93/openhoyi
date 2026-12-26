@@ -109,6 +109,48 @@ internal class ExtractionCompareDrawable(
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
+/** Geometrically centered crisp vector `×` for the active Compare capsule close circle. */
+internal class ExtractionCompareCloseDrawable(
+    private val density: Float,
+    color: Int,
+) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = Paint.Style.STROKE
+        strokeWidth = 1.65f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val sizePx = (20f * density).toInt()
+    private val halfArmPx = 3.5f * density
+
+    fun setTintColor(color: Int) {
+        paint.color = color
+        invalidateSelf()
+    }
+
+    override fun getIntrinsicWidth(): Int = sizePx
+    override fun getIntrinsicHeight(): Int = sizePx
+
+    override fun draw(canvas: Canvas) {
+        val cx = bounds.exactCenterX()
+        val cy = bounds.exactCenterY()
+        val arm = halfArmPx.coerceAtMost(minOf(bounds.width(), bounds.height()) * 0.24f)
+        canvas.drawLine(cx - arm, cy - arm, cx + arm, cy + arm, paint)
+        canvas.drawLine(cx + arm, cy - arm, cx - arm, cy + arm, paint)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        paint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Drawable opacity")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
 /**
  * Promoted top-right "对比" (Compare Curve) capsule placed alongside `seriesSelector` and `chartTools`.
  * 36dp visual height / 48dp touch target, Studio 999dp pill / Classic 10dp radius.
@@ -123,6 +165,7 @@ internal class ExtractionCompareButton(
 ) : LinearLayout(context) {
 
     private val iconDrawable = ExtractionCompareDrawable(resources.displayMetrics.density, style.ink)
+    private val closeDrawable = ExtractionCompareCloseDrawable(resources.displayMetrics.density, style.ink)
     private var state = ExtractionComparePresentation.State(enabled = true, active = false, compact = false)
 
     private val iconView = ImageView(context).apply {
@@ -140,13 +183,11 @@ internal class ExtractionCompareButton(
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    private val clearView = TextView(context).apply {
+    private val clearView = ImageView(context).apply {
         tag = "product/extraction/compare-clear"
-        text = "×"
+        setImageDrawable(closeDrawable)
+        scaleType = ImageView.ScaleType.FIT_XY
         contentDescription = context.getString(R.string.extraction_compare_clear_desc)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        typeface = TaskTypography.face(context, 700)
-        gravity = Gravity.CENTER
         visibility = View.GONE
         isClickable = true
         isFocusable = true
@@ -233,8 +274,8 @@ internal class ExtractionCompareButton(
         )
 
         iconDrawable.setTintColor(inkColor)
+        closeDrawable.setTintColor(inkColor)
         labelView.setTextColor(inkColor)
-        clearView.setTextColor(inkColor)
         clearView.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(if (this@ExtractionCompareButton.state.active) 0x38808080 else Color.TRANSPARENT)

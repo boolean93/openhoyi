@@ -1,7 +1,13 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.session.AutoPreheatIntent
 import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.BrewWriteDispatchPermit
 import io.openhoyi.session.DeviceState
+import io.openhoyi.session.MachineWriteRecoveryState
+import io.openhoyi.session.MachineWriteRegistration
+import io.openhoyi.session.MachineWriteResult
+import io.openhoyi.session.OperationResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -171,5 +177,258 @@ class StudioPreheatPersistenceTest {
         assertNotEquals(lightDot, darkDot)
         assertEquals(0xFFE58517.toInt(), lightDot)
         assertEquals(0xFFF5A63A.toInt(), darkDot)
+    }
+
+    @Test
+    fun preheatPermitRetentionPolicyKeepsPermitOnlyDuringWritingWaitingOrCancellingSwitch() {
+        assertTrue(PreheatPermitRetentionPolicy.shouldKeepPermit(BrewPreparation.State.WRITING, hasPendingSwitchTarget = false))
+        assertTrue(PreheatPermitRetentionPolicy.shouldKeepPermit(BrewPreparation.State.WAITING_TEMP, hasPendingSwitchTarget = false))
+        assertTrue(PreheatPermitRetentionPolicy.shouldKeepPermit(BrewPreparation.State.CANCELLING, hasPendingSwitchTarget = true))
+
+        assertFalse(PreheatPermitRetentionPolicy.shouldKeepPermit(BrewPreparation.State.CANCELLING, hasPendingSwitchTarget = false))
+        assertFalse(PreheatPermitRetentionPolicy.shouldKeepPermit(BrewPreparation.State.IDLE, hasPendingSwitchTarget = false))
+        assertFalse(PreheatPermitRetentionPolicy.shouldKeepPermit(BrewPreparation.State.READY, hasPendingSwitchTarget = false))
+        assertFalse(PreheatPermitRetentionPolicy.shouldKeepPermit(BrewPreparation.State.CANCEL_WRITTEN, hasPendingSwitchTarget = true))
+        assertFalse(PreheatPermitRetentionPolicy.shouldKeepPermit(BrewPreparation.State.FAILED, hasPendingSwitchTarget = true))
+        assertFalse(PreheatPermitRetentionPolicy.shouldKeepPermit(BrewPreparation.State.UNKNOWN, hasPendingSwitchTarget = true))
+    }
+
+    private class AsyncPreheatSwitchHarness {
+        val address = "AA:BB:CC:DD:EE:FF"
+        val deviceIdentity = Any()
+        var configRevision = 1L
+        var nowMs = 1_000L
+        var idleSerial = 10L
+        var contextValid = true
+        var actualTempHundredths = 9150 // 91.5 °C (at 92 °C target, below 93 °C target)
+        val sentTargets = mutableListOf<Int>()
+        val brewPreparation = BrewPreparation()
+        val recovery = MachineWriteRecoveryState(object : MachineWriteRecoveryState.Storage {
+            private var record = MachineWriteRecoveryState.Record(null, null)
+            override fun read(): MachineWriteRecoveryState.Record = record
+            override fun write(record: MachineWriteRecoveryState.Record): Boolean {
+                this.record = record
+                return true
+            }
+        })
+
+        data class PendingSwitch(
+            val profileId: String,
+            val targetC: Int,
+            val sourcePermit: () -> Boolean,
+            val onPermitSettled: () -> Unit,
+            val identity: Any,
+            val configRev: Long,
+        )
+
+        var pendingSwitch: PendingSwitch? = null
+        var pendingCancelDone: ((OperationResult) -> Unit)? = null
+        var pendingWriteBeforeDispatch: (() -> Boolean)? = null
+        var pendingWriteDone: ((OperationResult) -> Unit)? = null
+        var pendingWriteTarget: Int? = null
+        var activePermit: ShortcutStartPermit? = null
+
+        fun establishReadyPreheat(profileId: String, targetC: Int) {
+            val reg = MachineWriteRegistration.begin(
+                recovery,
+                address,
+                MachineWriteRegistration.Request.BrewWait(brewPreparation, profileId, targetC),
+            ) as MachineWriteRegistration.Result.Registered
+            assertEquals(
+                MachineWriteResult.Outcome.WAITING,
+                MachineWriteResult.apply(
+                    reg.token,
+                    OperationResult.Success(),
+                    MachineWriteResult.Request.BrewWait(brewPreparation, idleSerial),
+                ),
+            )
+            idleSerial++
+            assertTrue(brewPreparation.observe(idleSerial, actualTempHundredths))
+            assertEquals(BrewPreparation.State.READY, brewPreparation.state)
+        }
+
+        fun switchCurveAsync(newProfileId: String, newTargetC: Int): ShortcutStartPermit {
+            val permit = ShortcutStartPermit(nowMs, { nowMs }, { contextValid })
+            activePermit = permit
+            val settle = {
+                permit.revoke()
+                if (activePermit === permit) activePermit = null
+            }
+            if (BrewPreparation.isAtTarget(actualTempHundredths, newTargetC)) {
+                pendingSwitch?.onPermitSettled?.invoke()
+                pendingSwitch = null
+                queueAsyncCancel()
+            } else {
+                pendingSwitch?.onPermitSettled?.invoke()
+                pendingSwitch = PendingSwitch(
+                    profileId = newProfileId,
+                    targetC = newTargetC,
+                    sourcePermit = permit::allows,
+                    onPermitSettled = settle,
+                    identity = deviceIdentity,
+                    configRev = configRevision,
+                )
+                queueAsyncCancel()
+            }
+            // Mirrors MainActivity.launchShortcut synchronous return-point retention check.
+            if (!PreheatPermitRetentionPolicy.shouldKeepPermit(brewPreparation.state, pendingSwitch != null)) {
+                settle()
+            }
+            return permit
+        }
+
+        private fun queueAsyncCancel() {
+            val owner = requireNotNull(recovery.captureOwnership())
+            val cancelToken = requireNotNull(brewPreparation.beginCancel())
+            sentTargets += 0
+            pendingCancelDone = { result ->
+                if (brewPreparation.cancelled(cancelToken, result)) {
+                    val cleared = brewPreparation.state == BrewPreparation.State.CANCEL_WRITTEN && recovery.clear(owner)
+                    if (cleared) {
+                        brewPreparation.consumed()
+                        val followUp = pendingSwitch
+                        pendingSwitch = null
+                        if (followUp != null) dispatchSwitch(followUp)
+                    } else {
+                        pendingSwitch?.onPermitSettled?.invoke()
+                        pendingSwitch = null
+                    }
+                }
+            }
+        }
+
+        private fun dispatchSwitch(followUp: PendingSwitch) {
+            if (deviceIdentity != followUp.identity || configRevision != followUp.configRev ||
+                BrewPreparation.isAtTarget(actualTempHundredths, followUp.targetC) || !followUp.sourcePermit()
+            ) {
+                followUp.onPermitSettled()
+                return
+            }
+            val intent = AutoPreheatIntent(followUp.profileId, followUp.targetC, 7, deviceIdentity, configRevision)
+            val reg = MachineWriteRegistration.begin(
+                recovery,
+                address,
+                MachineWriteRegistration.Request.BrewWait(brewPreparation, followUp.profileId, followUp.targetC),
+            ) as MachineWriteRegistration.Result.Registered
+            val owner = requireNotNull(recovery.captureOwnership())
+            pendingWriteTarget = followUp.targetC
+            pendingWriteBeforeDispatch = {
+                intent.permitsStart(deviceIdentity, configRevision) &&
+                    followUp.sourcePermit() &&
+                    BrewWriteDispatchPermit.allows(
+                        reg.token,
+                        brewPreparation,
+                        followUp.targetC,
+                        BrewWriteDispatchPermit.Context(
+                            recovery = recovery,
+                            owner = owner,
+                            originalAddress = address,
+                            currentAddress = address,
+                            sameHub = true,
+                            ready = true,
+                            manualShot = false,
+                            shotPending = false,
+                            shotActive = false,
+                            sameValidatedProfile = true,
+                        ),
+                    )
+            }
+            pendingWriteDone = { result ->
+                followUp.onPermitSettled()
+                MachineWriteResult.apply(
+                    reg.token,
+                    result,
+                    MachineWriteResult.Request.BrewWait(brewPreparation, idleSerial),
+                )
+            }
+        }
+
+        fun flushQueuedNewTargetWrite(result: OperationResult = OperationResult.Success()): Boolean {
+            val before = pendingWriteBeforeDispatch ?: return false
+            val target = pendingWriteTarget ?: return false
+            val done = pendingWriteDone ?: return false
+            pendingWriteBeforeDispatch = null
+            pendingWriteTarget = null
+            pendingWriteDone = null
+            return if (before()) {
+                sentTargets += target
+                done(result)
+                true
+            } else {
+                done(OperationResult.Cancelled("revoked"))
+                false
+            }
+        }
+
+        fun manualCancel() {
+            pendingSwitch?.onPermitSettled?.invoke()
+            pendingSwitch = null
+        }
+    }
+
+    @Test
+    fun asyncCancelCallbackSwitchTargetKeepsPermitAndDispatchesNewBrewWaitFrame() {
+        val h = AsyncPreheatSwitchHarness()
+        h.establishReadyPreheat(profileId = "blend-92", targetC = 92)
+
+        // User switches from 92°C READY holding (actual 91.5°C) to 93°C "SOE浅烘" under async BLE/VM.
+        val permit = h.switchCurveAsync(newProfileId = "soe-93", newTargetC = 93)
+
+        // Immediately after synchronous return: still CANCELLING, cancel frame 0 queued, permit NOT revoked.
+        assertEquals(BrewPreparation.State.CANCELLING, h.brewPreparation.state)
+        assertEquals(listOf(0), h.sentTargets)
+        assertTrue("preheatPermit must remain alive while CANCELLING with pending SwitchTarget", permit.allows())
+        assertEquals(permit, h.activePermit)
+
+        // 40ms later, async BLE/VM delivers brew_wait.cancelled -> serial SwitchTarget dispatches 93°C frame.
+        h.nowMs += 40L
+        h.pendingCancelDone!!.invoke(OperationResult.Success())
+        assertEquals(BrewPreparation.State.WRITING, h.brewPreparation.state)
+        assertEquals(93, h.brewPreparation.targetC)
+        assertTrue("New target brewWait(93) write must pass dispatch permit", h.flushQueuedNewTargetWrite())
+
+        // Both frames sent in order (0 -> 93), state enters WAITING_TEMP, and permit settles cleanly.
+        assertEquals(listOf(0, 93), h.sentTargets)
+        assertEquals(BrewPreparation.State.WAITING_TEMP, h.brewPreparation.state)
+        assertEquals("soe-93", h.brewPreparation.profileId)
+        assertEquals(93, h.brewPreparation.targetC)
+        assertFalse("preheatPermit must be revoked once follow-up write settles", permit.allows())
+        assertNull(h.activePermit)
+    }
+
+    @Test
+    fun asyncCancelFailureManualCancelAndAlreadyAtTargetRevokePermitWithoutSendingNewTarget() {
+        // Case A: Async cancel fails / returns Unknown -> permit revoked, no 93°C write.
+        val failed = AsyncPreheatSwitchHarness()
+        failed.establishReadyPreheat(profileId = "blend-92", targetC = 92)
+        val failedPermit = failed.switchCurveAsync(newProfileId = "soe-93", newTargetC = 93)
+        assertTrue(failedPermit.allows())
+        failed.nowMs += 40L
+        failed.pendingCancelDone!!.invoke(OperationResult.Unknown("ble timeout"))
+        assertEquals(BrewPreparation.State.UNKNOWN, failed.brewPreparation.state)
+        assertEquals(listOf(0), failed.sentTargets)
+        assertFalse(failedPermit.allows())
+        assertNull(failed.activePermit)
+
+        // Case B: User manually cancels during async CANCELLING -> permit revoked, cancel callback does not send 93°C.
+        val manual = AsyncPreheatSwitchHarness()
+        manual.establishReadyPreheat(profileId = "blend-92", targetC = 92)
+        val manualPermit = manual.switchCurveAsync(newProfileId = "soe-93", newTargetC = 93)
+        assertTrue(manualPermit.allows())
+        manual.manualCancel()
+        assertFalse(manualPermit.allows())
+        manual.nowMs += 40L
+        manual.pendingCancelDone!!.invoke(OperationResult.Success())
+        assertEquals(BrewPreparation.State.IDLE, manual.brewPreparation.state)
+        assertEquals(listOf(0), manual.sentTargets)
+        assertNull(manual.pendingWriteBeforeDispatch)
+
+        // Case C: Actual temp already at target (91.5°C within ±1°C of 91°C) -> no SwitchTarget queued, permit revoked synchronously.
+        val atTarget = AsyncPreheatSwitchHarness()
+        atTarget.establishReadyPreheat(profileId = "blend-92", targetC = 92)
+        val atTargetPermit = atTarget.switchCurveAsync(newProfileId = "dark-91", newTargetC = 91)
+        assertEquals(BrewPreparation.State.CANCELLING, atTarget.brewPreparation.state)
+        assertFalse("No SwitchTarget follow-up means permit must revoke synchronously", atTargetPermit.allows())
+        assertNull(atTarget.activePermit)
     }
 }

@@ -36,6 +36,7 @@ internal class ExtractionDynamicIslandView(
 ) : FrameLayout(context) {
 
     private val controller = ExtractionIslandController()
+    private val visibilityState = ExtractionIslandVisibilityState()
     private var wallpaperPhotoActive = false
     private var lastState = ExtractionIslandController.State(emptyList(), collapsed = false, popoverOpen = false)
     private var popover: PopupWindow? = null
@@ -225,7 +226,10 @@ internal class ExtractionDynamicIslandView(
     fun resetState() {
         dismissPopover()
         controller.reset()
-        applyState(ExtractionIslandController.State(emptyList(), collapsed = false, popoverOpen = false))
+        applyState(
+            ExtractionIslandController.State(emptyList(), collapsed = false, popoverOpen = false),
+            immediateHide = true,
+        )
     }
 
     private fun currentViewport(): ExtractionIslandQueue.Viewport = when {
@@ -234,22 +238,37 @@ internal class ExtractionDynamicIslandView(
         else -> ExtractionIslandQueue.Viewport.TABLET
     }
 
-    private fun applyState(state: ExtractionIslandController.State) {
-        val wasVisible = visibility == View.VISIBLE
+    private fun applyState(
+        state: ExtractionIslandController.State,
+        immediateHide: Boolean = false,
+    ) {
         lastState = state
 
         if (!state.visible) {
             dismissPopover()
-            if (wasVisible) {
-                animate().cancel()
-                animate().alpha(0f).setDuration(140L).withEndAction {
-                    if (!lastState.visible) {
+            when (val action = visibilityState.transition(shouldBeVisible = false, immediateHide = immediateHide)) {
+                is ExtractionIslandVisibilityState.Action.FadeOut -> {
+                    animate().withEndAction(null).setListener(null).cancel()
+                    val token = action.token
+                    animate().alpha(0f).setDuration(140L).withEndAction {
+                        if (visibilityState.onFadeOutEnd(token)) {
+                            visibility = View.GONE
+                            alpha = 1f
+                        }
+                    }.start()
+                }
+                is ExtractionIslandVisibilityState.Action.SnapGone -> {
+                    animate().withEndAction(null).setListener(null).cancel()
+                    visibility = View.GONE
+                    alpha = 1f
+                }
+                ExtractionIslandVisibilityState.Action.None -> {
+                    if (visibilityState.phase == ExtractionIslandVisibilityState.Phase.HIDDEN) {
                         visibility = View.GONE
                         alpha = 1f
                     }
-                }.start()
-            } else {
-                visibility = View.GONE
+                }
+                is ExtractionIslandVisibilityState.Action.FadeIn -> Unit
             }
             return
         }
@@ -367,11 +386,29 @@ internal class ExtractionDynamicIslandView(
         val maxPillW = minOf((parentW * 0.84f).toInt(), dp(520)).coerceAtLeast(dp(140))
         pillText.maxWidth = (maxPillW - dp(80)).coerceAtLeast(dp(80))
 
-        if (!wasVisible) {
-            animate().cancel()
-            alpha = 0f
-            visibility = View.VISIBLE
-            animate().alpha(1f).setDuration(160L).start()
+        when (val action = visibilityState.transition(shouldBeVisible = true)) {
+            is ExtractionIslandVisibilityState.Action.FadeIn -> {
+                animate().withEndAction(null).setListener(null).cancel()
+                if (action.resetAlphaToZero) {
+                    alpha = 0f
+                }
+                visibility = View.VISIBLE
+                val token = action.token
+                animate().alpha(1f).setDuration(160L).withEndAction {
+                    if (visibilityState.onFadeInEnd(token)) {
+                        visibility = View.VISIBLE
+                        alpha = 1f
+                    }
+                }.start()
+            }
+            ExtractionIslandVisibilityState.Action.None -> {
+                if (visibilityState.phase == ExtractionIslandVisibilityState.Phase.SHOWN) {
+                    if (visibility != View.VISIBLE) visibility = View.VISIBLE
+                    if (alpha < 1f) alpha = 1f
+                }
+            }
+            is ExtractionIslandVisibilityState.Action.FadeOut,
+            is ExtractionIslandVisibilityState.Action.SnapGone -> Unit
         }
 
         if (popover?.isShowing == true) {
@@ -607,6 +644,15 @@ internal class ExtractionDynamicIslandView(
     }
 
     override fun onDetachedFromWindow() {
+        animate().withEndAction(null).setListener(null).cancel()
+        visibilityState.onDetached()
+        if (visibilityState.phase == ExtractionIslandVisibilityState.Phase.HIDDEN) {
+            visibility = View.GONE
+            alpha = 1f
+        } else {
+            visibility = View.VISIBLE
+            alpha = 1f
+        }
         dismissPopover()
         super.onDetachedFromWindow()
     }

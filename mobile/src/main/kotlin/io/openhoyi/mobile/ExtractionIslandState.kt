@@ -202,6 +202,82 @@ internal class ExtractionIslandController {
     }
 }
 
+/**
+ * Pure visibility & fade animation transition coordinator for `ExtractionDynamicIslandView`.
+ *
+ * Prevents the 140ms fade-out race where a new non-empty alert arrives while `alpha` is animating
+ * toward `0f`: the coordinator advances a monotonic generation token, cancels the outgoing fade,
+ * and ensures steady-state `VISIBLE + alpha = 1f` while ignoring stale `withEndAction` callbacks.
+ */
+internal class ExtractionIslandVisibilityState {
+    enum class Phase { HIDDEN, FADING_IN, SHOWN, FADING_OUT }
+
+    sealed interface Action {
+        data object None : Action
+        data class FadeIn(val token: Long, val resetAlphaToZero: Boolean) : Action
+        data class FadeOut(val token: Long) : Action
+        data class SnapGone(val token: Long) : Action
+    }
+
+    var phase: Phase = Phase.HIDDEN
+        private set
+    var token: Long = 0L
+        private set
+
+    fun transition(shouldBeVisible: Boolean, immediateHide: Boolean = false): Action {
+        if (!shouldBeVisible) {
+            return when (phase) {
+                Phase.HIDDEN -> Action.None
+                Phase.FADING_OUT -> if (immediateHide) {
+                    phase = Phase.HIDDEN
+                    Action.SnapGone(++token)
+                } else {
+                    Action.None
+                }
+                Phase.FADING_IN, Phase.SHOWN -> if (immediateHide) {
+                    phase = Phase.HIDDEN
+                    Action.SnapGone(++token)
+                } else {
+                    phase = Phase.FADING_OUT
+                    Action.FadeOut(++token)
+                }
+            }
+        }
+        return when (phase) {
+            Phase.HIDDEN -> {
+                phase = Phase.FADING_IN
+                Action.FadeIn(++token, resetAlphaToZero = true)
+            }
+            Phase.FADING_OUT -> {
+                // Critical P1 fix: interrupt outgoing 140ms fade-out from current alpha back to 1f.
+                phase = Phase.FADING_IN
+                Action.FadeIn(++token, resetAlphaToZero = false)
+            }
+            Phase.FADING_IN, Phase.SHOWN -> Action.None
+        }
+    }
+
+    fun onFadeInEnd(actionToken: Long): Boolean {
+        if (actionToken != token || phase != Phase.FADING_IN) return false
+        phase = Phase.SHOWN
+        return true
+    }
+
+    fun onFadeOutEnd(actionToken: Long): Boolean {
+        if (actionToken != token || phase != Phase.FADING_OUT) return false
+        phase = Phase.HIDDEN
+        return true
+    }
+
+    fun onDetached() {
+        ++token
+        phase = when (phase) {
+            Phase.FADING_OUT, Phase.HIDDEN -> Phase.HIDDEN
+            Phase.FADING_IN, Phase.SHOWN -> Phase.SHOWN
+        }
+    }
+}
+
 /** Exact 4-theme frosted translucent tokens matching studio-island-spec-v1.html. */
 internal object ExtractionIslandColors {
     data class Palette(

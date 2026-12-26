@@ -210,4 +210,72 @@ class ExtractionIslandStateTest {
             assertNotEquals(crit.ink, cool.ink)
         }
     }
+
+    @Test
+    fun fadeOutInterruptedByNewAlertCancelsFadeOutAndIgnoresStaleEndAction() {
+        val visibility = ExtractionIslandVisibilityState()
+        assertEquals(ExtractionIslandVisibilityState.Phase.HIDDEN, visibility.phase)
+
+        // Show initial alert (e.g. P4 cooling) -> fades in from alpha 0.
+        val show1 = visibility.transition(shouldBeVisible = true) as ExtractionIslandVisibilityState.Action.FadeIn
+        assertTrue(show1.resetAlphaToZero)
+        assertTrue(visibility.onFadeInEnd(show1.token))
+        assertEquals(ExtractionIslandVisibilityState.Phase.SHOWN, visibility.phase)
+
+        // Alert clears -> enters 140ms fade-out window.
+        val fadeOut = visibility.transition(shouldBeVisible = false) as ExtractionIslandVisibilityState.Action.FadeOut
+        assertEquals(ExtractionIslandVisibilityState.Phase.FADING_OUT, visibility.phase)
+
+        // Repeated empty updates during fade-out do not restart the animation.
+        assertEquals(
+            ExtractionIslandVisibilityState.Action.None,
+            visibility.transition(shouldBeVisible = false),
+        )
+
+        // Critical P1/P2 alert arrives mid fade-out -> interrupts fade-out and fades back to 1f without resetting to 0.
+        val interruptShow = visibility.transition(shouldBeVisible = true) as ExtractionIslandVisibilityState.Action.FadeIn
+        assertFalse(interruptShow.resetAlphaToZero)
+        assertTrue(interruptShow.token > fadeOut.token)
+        assertEquals(ExtractionIslandVisibilityState.Phase.FADING_IN, visibility.phase)
+
+        // Stale end-action from the cancelled fade-out must be rejected and never hide or lock alpha at 0.
+        assertFalse(visibility.onFadeOutEnd(fadeOut.token))
+        assertEquals(ExtractionIslandVisibilityState.Phase.FADING_IN, visibility.phase)
+
+        // Interrupt fade-in completes -> steady SHOWN state.
+        assertTrue(visibility.onFadeInEnd(interruptShow.token))
+        assertEquals(ExtractionIslandVisibilityState.Phase.SHOWN, visibility.phase)
+    }
+
+    @Test
+    fun rapidVisibilityTogglesAndImmediateHideRejectAllStaleCallbacks() {
+        val visibility = ExtractionIslandVisibilityState()
+
+        val a1 = visibility.transition(shouldBeVisible = true) as ExtractionIslandVisibilityState.Action.FadeIn
+        val a2 = visibility.transition(shouldBeVisible = false) as ExtractionIslandVisibilityState.Action.FadeOut
+        val a3 = visibility.transition(shouldBeVisible = true) as ExtractionIslandVisibilityState.Action.FadeIn
+        val a4 = visibility.transition(shouldBeVisible = false) as ExtractionIslandVisibilityState.Action.FadeOut
+        val a5 = visibility.transition(shouldBeVisible = true) as ExtractionIslandVisibilityState.Action.FadeIn
+
+        assertFalse(visibility.onFadeInEnd(a1.token))
+        assertFalse(visibility.onFadeOutEnd(a2.token))
+        assertFalse(visibility.onFadeInEnd(a3.token))
+        assertFalse(visibility.onFadeOutEnd(a4.token))
+        assertEquals(ExtractionIslandVisibilityState.Phase.FADING_IN, visibility.phase)
+        assertTrue(visibility.onFadeInEnd(a5.token))
+        assertEquals(ExtractionIslandVisibilityState.Phase.SHOWN, visibility.phase)
+
+        // Immediate hide (resetState) snaps directly to HIDDEN and invalidates in-flight callbacks.
+        val fadeOut = visibility.transition(shouldBeVisible = false) as ExtractionIslandVisibilityState.Action.FadeOut
+        val snap = visibility.transition(shouldBeVisible = false, immediateHide = true) as ExtractionIslandVisibilityState.Action.SnapGone
+        assertTrue(snap.token > fadeOut.token)
+        assertEquals(ExtractionIslandVisibilityState.Phase.HIDDEN, visibility.phase)
+        assertFalse(visibility.onFadeOutEnd(fadeOut.token))
+
+        // Detach during fade-in invalidates pending callback and snaps steady state.
+        val fIn = visibility.transition(shouldBeVisible = true) as ExtractionIslandVisibilityState.Action.FadeIn
+        visibility.onDetached()
+        assertEquals(ExtractionIslandVisibilityState.Phase.SHOWN, visibility.phase)
+        assertFalse(visibility.onFadeInEnd(fIn.token))
+    }
 }
