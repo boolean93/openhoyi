@@ -846,6 +846,47 @@ class MainActivity : ThemedActivity() {
         }
     }
 
+    /** Explicit Home lever-slot tap: aligns with A–D/last-cup launch while preserving UNKNOWN recovery. */
+    internal fun openLeverCurve() {
+        if (!foreground || supportFragmentManager.isStateSaved || extractionVisible || destination != TaskDestination.BREW) return
+        revokeShortcutStart()
+        val app = application as MobileApplication
+        val owner = service
+        val address = owner?.leverDeviceAddress
+        val store = app.leverRecipes
+        val library = app.curves
+        when (val action = HomeLeverShortcut.decideTap(address, store, library)) {
+            HomeLeverShortcut.TapAction.Ignore -> return
+            is HomeLeverShortcut.TapAction.Blocked -> {
+                Toast.makeText(this, action.messageRes, Toast.LENGTH_LONG).show()
+                return
+            }
+            is HomeLeverShortcut.TapAction.OpenDetails -> {
+                action.unavailableMessageRes?.let {
+                    Toast.makeText(this, it, Toast.LENGTH_LONG).show()
+                }
+                MachineLeverRecipeUi.details(this)
+                return
+            }
+            is HomeLeverShortcut.TapAction.Launch -> {
+                if (!getSharedPreferences("curves", MODE_PRIVATE).edit()
+                        .putString("selected", action.item.id).commit()) {
+                    Toast.makeText(this, R.string.curve_slot_unavailable, Toast.LENGTH_LONG).show()
+                    return
+                }
+                launchHomeCurve(7, PresetSlots.Route.Ready(action.item.id, 7, true)) {
+                    owner != null &&
+                        service === owner &&
+                        owner.leverDeviceAddress == action.address &&
+                        !store.blocked &&
+                        store.attemptFor(action.address)?.state != MachineLeverRecipeStore.State.UNKNOWN &&
+                        store.recordFor(action.address) == action.record &&
+                        library.find(action.item.id)?.let(library::canStart) == true
+                }
+            }
+        }
+    }
+
     internal fun lastCurveReference(): HomeLastCurve.Reference? {
         val app = application as MobileApplication
         // Loading history migrates positively observed uses into the permanent ledger first.
