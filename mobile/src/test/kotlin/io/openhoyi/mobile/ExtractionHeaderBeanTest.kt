@@ -245,4 +245,57 @@ class ExtractionHeaderBeanTest {
         assertEquals("· 耶加雪菲 18g", display?.label)
         assertFalse(display!!.unconfirmed)
     }
+
+    @Test
+    fun buildInfoDialogModelIncludesLastGrindAndNextAdjustmentAndOmitsBlanks() {
+        val labels = ExtractionHeaderBean.InfoDialogLabels(
+            doseLabel = "粉量",
+            flavorLabel = "风味",
+            lastGrindLabel = "上次研磨",
+            nextAdjustmentLabel = "下杯建议",
+        )
+
+        val full = ExtractionHeaderBean.buildInfoDialogModel(
+            beanName = "  白花夫人  ",
+            doseMg = 18_500L,
+            flavorNotes = "茉莉 · 白桃",
+            lastGrind = "18格",
+            nextAdjustment = "调细 0.5 格",
+            labels = labels,
+        )
+        assertEquals("白花夫人", full?.title)
+        assertEquals(
+            listOf(
+                ExtractionHeaderBean.InfoRow("粉量", "18.5 g"),
+                ExtractionHeaderBean.InfoRow("风味", "茉莉 · 白桃"),
+                ExtractionHeaderBean.InfoRow("上次研磨", "18格"),
+                ExtractionHeaderBean.InfoRow("下杯建议", "调细 0.5 格"),
+            ),
+            full?.rows,
+        )
+
+        val minimal = ExtractionHeaderBean.buildInfoDialogModel(
+            beanName = "Dukes Blend",
+            doseMg = 18_000L,
+            flavorNotes = "   ",
+            lastGrind = null,
+            nextAdjustment = "",
+            labels = labels,
+        )
+        assertEquals(
+            listOf(ExtractionHeaderBean.InfoRow("粉量", "18 g")),
+            minimal?.rows,
+        )
+
+        assertNull(
+            ExtractionHeaderBean.buildInfoDialogModel(
+                beanName = "   ",
+                doseMg = 18_000L,
+                flavorNotes = null,
+                lastGrind = "18",
+                nextAdjustment = "调细",
+                labels = labels,
+            ),
+        )
+    }
 }

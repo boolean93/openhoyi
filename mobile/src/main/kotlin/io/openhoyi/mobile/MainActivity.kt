@@ -1177,6 +1177,14 @@ class MainActivity : ThemedActivity() {
         window.decorView.post(consumePendingResultCurveAction)
     }
 
+    internal fun scheduleOpenExtractionFromResult(slot: Int = 7) {
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed && !supportFragmentManager.isStateSaved) {
+                showExtraction(slot)
+            }
+        }
+    }
+
     private fun clearPendingResultCurve() {
         pendingResultCurve.clear()
         window?.decorView?.removeCallbacks(consumePendingResultCurveAction)

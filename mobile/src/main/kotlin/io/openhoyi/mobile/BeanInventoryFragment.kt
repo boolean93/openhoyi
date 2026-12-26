@@ -32,8 +32,12 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
     ) { result ->
         if (result.resultCode != android.app.Activity.RESULT_OK) return@registerForActivityResult
         val curveId = result.data?.getStringExtra(BeanPreparationActivity.RESULT_START_CURVE_ID)?.takeIf { it.isNotBlank() }
-        if (curveId != null && isAdded) {
-            host.scheduleUseCurveFromResult(curveId, slot = 7)
+        if (isAdded) {
+            if (curveId != null) {
+                host.scheduleUseCurveFromResult(curveId, slot = 7)
+            } else {
+                host.scheduleOpenExtractionFromResult(slot = 7)
+            }
         }
     }
     override fun onCreateView(inflater: android.view.LayoutInflater, container: android.view.ViewGroup?, savedInstanceState: Bundle?): View {
@@ -497,6 +501,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             val boundCurveItem = boundCurveId?.let { runCatching { app.curves.find(it) }.getOrNull() }
             val lastDoseMg = app.lastDoseMgForBean(item.batch.bean.id)
             val lastGrind = app.lastGrindForBean(item.batch.bean.id)
+            val dialInNote = app.latestDialInNoteForBean(item.batch.bean.id)
             val beanShots = app.beanShotsFor(item.batch.bean.id)
             val brewLoopCard = productStyle.column("product/inventory/brew-loop").apply {
                 if (productStyle.studio) {
@@ -542,6 +547,16 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     "${getString(R.string.beans_last_params_label)}：${lastParams.joinToString(" · ")}",
                     TaskProductVisualStyle.auxiliary, "product/inventory/last-params", true,
                 ), 4)
+            }
+            dialInNote?.nextAdjustment?.let { nextText ->
+                productStyle.add(brewLoopCard, productStyle.text(
+                    getString(R.string.beans_last_next_adjustment_value, nextText),
+                    TaskProductVisualStyle.auxiliary, "product/inventory/last-next-adjustment",
+                ).apply {
+                    setTextColor(productStyle.ink)
+                    maxLines = 3
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, 4)
             }
             productStyle.divider(brewLoopCard, 8, 6)
             productStyle.add(brewLoopCard, productStyle.text(
