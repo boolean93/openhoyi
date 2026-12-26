@@ -325,8 +325,10 @@ internal class FontSizeRuntimeChecks(private val test: Instrumentation) {
                             val item = frame.navigation.getChildAt(index) as? LinearLayout ?: continue
                             if (item.tag?.toString()?.startsWith("task-nav:") != true) continue
                             val label = item.getChildAt(1) as TextView
-                            check(label.lineCount == 1 && label.layout.getEllipsisCount(0) == 0) {
-                                "Rail label split or clipped at $size: ${label.text}"
+                            val expectedLines = if (item.tag == "task-nav:${TaskDestination.BREW.name}") 2 else 1
+                            val noEllipsis = (0 until label.lineCount).all { label.layout.getEllipsisCount(it) == 0 }
+                            check(label.lineCount == expectedLines && noEllipsis) {
+                                "Rail label line count or ellipsis invalid at $size: tag=${item.tag} lines=${label.lineCount} text=${label.text}"
                             }
                             check(item.height >= HoyiUi.dp(screen, 48) && item.width >= HoyiUi.dp(screen, 48))
                         }

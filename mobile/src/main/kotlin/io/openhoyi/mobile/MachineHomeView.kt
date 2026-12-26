@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 
 /** Pure home layout: live controls and readings stay outside the machine illustration. */
 internal class MachineHomeView(
@@ -32,6 +33,9 @@ internal class MachineHomeView(
     private val compactStudioLandscape = context.isStudioCompactLandscape()
     private val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
         android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private var studioBadge: TextView? = null
+    private var studioRunMode: Boolean = true
+    private var railNavigation: Boolean = !portrait && resources.configuration.screenWidthDp >= 600
     private val machineHero = createMachineHero()
     private val boilers = LinearLayout(context).apply {
         orientation = HORIZONTAL
@@ -54,6 +58,38 @@ internal class MachineHomeView(
             addView(rightColumn, LayoutParams(0, -2, 1f))
         } else {
             addView(boilers, LayoutParams(-1, -2))
+        }
+    }
+
+    fun setMachineRunMode(studioMode: Boolean) {
+        val rail = resolveRailNavigation()
+        if (studioRunMode == studioMode && railNavigation == rail) return
+        studioRunMode = studioMode
+        railNavigation = rail
+        updateStudioBadge()
+    }
+
+    private fun resolveRailNavigation(): Boolean {
+        var cursor: Any? = parent
+        while (cursor is View) {
+            if (cursor is TaskPageFrame) return cursor.mode == TaskNavigationMode.RAIL
+            cursor = cursor.parent
+        }
+        return !portrait && resources.configuration.screenWidthDp >= 600
+    }
+
+    private fun updateStudioBadge() {
+        val badge = studioBadge ?: return
+        val next = NavHomeWordmark.homeBadgeText(studioRunMode, railNavigation)
+        if (badge.text.toString() != next) badge.text = next
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val rail = resolveRailNavigation()
+        if (railNavigation != rail) {
+            railNavigation = rail
+            updateStudioBadge()
         }
     }
 
@@ -132,7 +168,7 @@ internal class MachineHomeView(
                     @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
                 }
                 val badge = style.text(
-                    "OpenHOYI  [Studio]",
+                    NavHomeWordmark.homeBadgeText(studioRunMode, railNavigation),
                     TaskProductVisualStyle.Type(11, 700, 16),
                     "product/home/studio-badge",
                     secondary = true,
@@ -143,6 +179,7 @@ internal class MachineHomeView(
                     keepOwnBackdropTreatment()
                     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
+                studioBadge = badge
                 addView(badge, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
             }
             // Give the caption its natural height; only the illustration yields space.
@@ -179,6 +216,11 @@ internal class MachineHomeView(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val rail = resolveRailNavigation()
+        if (railNavigation != rail) {
+            railNavigation = rail
+            updateStudioBadge()
+        }
         if (portrait && studio) {
             val width = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
             val contentWidthDp = (width / density).toInt()
