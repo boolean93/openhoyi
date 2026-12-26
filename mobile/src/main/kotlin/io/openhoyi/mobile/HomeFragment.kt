@@ -86,6 +86,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
     private lateinit var leverStatus: TextView
     private lateinit var leverButton: Button
     private lateinit var machineModes: MachineModeControls
+    private lateinit var boilerRow: MachineHomeView
     private var dialogMachineModes: MachineModeControls? = null
     private lateinit var sleepStatus: TextView
     private lateinit var sleepButton: Button
@@ -349,7 +350,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         } else MachineModeHeader(host, machineHeading, machineModes, trailingAction = todayMenuButton)
         content.addView(machineRow, LinearLayout.LayoutParams(-1, -2))
         machineHeading.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
-        val boilerRow = MachineHomeView(
+        boilerRow = MachineHomeView(
             host,
             compactLandscape,
             onOpenAi = {
@@ -1005,6 +1006,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             s.coffeeState == DeviceState.READY && owner?.machineSettingsFresh == true && freshAwakeIdle
         machineModes.render(owner)
         dialogMachineModes?.render(owner)
+        boilerRow.setMachineRunMode(NavHomeWordmark.isStudioRunMode(s.settings))
         val leverFeedback = owner?.takeIf { it.pendingSetting is MachineSettingChange.LeverMode }
             ?.let { SettingsOperationFeedback.lever(it.settingWriteState) }
         leverStatus.show(settingsPresentation.leverMode(s.settings) +
