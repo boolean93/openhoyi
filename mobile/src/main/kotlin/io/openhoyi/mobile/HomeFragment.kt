@@ -488,10 +488,12 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         }
         directPresets = HomePresetGrid(host, productStyle, phoneHome, shortHome,
             columnInsetPx = 2 * (dp(22) - pageSide), onSlotClick = { slot ->
-            if (slot == 0) MachineLeverRecipeUi.details(host) else host.openShortcut(slot)
+            if (slot == 0) host.openLeverCurve() else host.openShortcut(slot)
         }, onNameLongClick = { fullName ->
             AlertDialog.Builder(host).setTitle(R.string.home_preset_full_name)
                 .setMessage(fullName).setPositiveButton(android.R.string.ok, null).let(::showTransient)
+        }, onLeverLongClick = {
+            MachineLeverRecipeUi.details(host)
         }, onLastClick = ::useLastCurve).apply {
             showSlots(lever = false, showLast = false)
         }
@@ -1266,7 +1268,10 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val leverAddress = service?.leverDeviceAddress
         val leverAttempt = leverAddress?.let(leverStore::attemptFor)
         val leverRecord = leverAddress?.let(leverStore::recordFor)
-        directPresets.showSlots(leverRecord != null, showLast = lastCurveState != HomeLastCurve.Empty)
+        directPresets.showSlots(
+            HomeLeverShortcut.isVisible(leverRecord, leverAttempt),
+            showLast = lastCurveState != HomeLastCurve.Empty,
+        )
         presetBinding.bindLever(directPresets.visuals.first(), leverRecord, leverAttempt)
         if (presetVisualsDirty) {
             val presetPrefs = getSharedPreferences("presets", MODE_PRIVATE)

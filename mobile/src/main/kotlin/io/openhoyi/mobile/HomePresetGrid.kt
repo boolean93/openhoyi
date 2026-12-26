@@ -31,6 +31,7 @@ internal class HomePresetGrid(
     private val includeLever: Boolean = true,
     private val onSlotClick: (Int) -> Unit,
     private val onNameLongClick: ((String) -> Unit)? = null,
+    private val onLeverLongClick: (() -> Unit)? = null,
     onLastClick: (() -> Unit)? = null,
 ) : LinearLayout(context) {
     data class Visual(val button: Button, val name: TextView, val sparkline: CurveLibrarySparklineView, val label: TextView)
@@ -454,7 +455,10 @@ internal class HomePresetGrid(
                 minHeight = 0; minWidth = 0; minimumHeight = 0; minimumWidth = 0
                 elevation = 0f; stateListAnimator = null; backgroundTintList = null
                 setOnClickListener { click() }
-                if (!portrait && glyph != Glyph.CLOCK && onNameLongClick != null) setOnLongClickListener {
+                if (glyph == Glyph.LEVER && onLeverLongClick != null) setOnLongClickListener {
+                    onLeverLongClick.invoke()
+                    true
+                } else if (!portrait && glyph != Glyph.CLOCK && onNameLongClick != null) setOnLongClickListener {
                     onNameLongClick.invoke(name.text.toString())
                     true
                 }

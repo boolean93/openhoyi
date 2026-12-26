@@ -83,9 +83,14 @@ internal object HomePresetRowChecks {
             val width = (widthDp * density).toInt()
             val columnInsetPx = if (compactFixture) 2 * ((22 * density).toInt() - (12 * density).toInt()) else 0
             val calls = mutableListOf<Int>()
+            val longNames = mutableListOf<String>()
+            var leverLongClicks = 0
             val grid = HomePresetGrid(context, TaskProductVisualStyle(context), portrait, short = shortChinese,
                 columnInsetPx = columnInsetPx,
-                onSlotClick = { calls += it }, onLastClick = { calls += HomeDirectPresetSlots.LAST })
+                onSlotClick = { calls += it },
+                onNameLongClick = { longNames += it },
+                onLeverLongClick = { leverLongClicks++ },
+                onLastClick = { calls += HomeDirectPresetSlots.LAST })
             val visuals = (grid.visuals.mapIndexed { slot, visual -> slot to visual } +
                 (HomeDirectPresetSlots.LAST to grid.last)).toMap()
             // Match a real ScrollView's bounded viewport remeasure rather than only measuring
@@ -182,6 +187,20 @@ internal object HomePresetRowChecks {
                 calls.clear()
                 visible.forEach { check(visuals.getValue(it).button.performClick()) }
                 check(calls == visible) { "Shortcut callbacks changed order or identity" }
+                if (lever) {
+                    calls.clear()
+                    longNames.clear()
+                    val beforeLong = leverLongClicks
+                    check(visuals.getValue(0).button.performLongClick()) { "Lever long click must be handled in portrait and landscape" }
+                    check(leverLongClicks == beforeLong + 1 && calls.isEmpty() && longNames.isEmpty()) {
+                        "Lever long click must open details without triggering click or name dialog"
+                    }
+                    val handledSlotLong = visuals.getValue(1).button.performLongClick()
+                    val expectedLongNames = if (portrait) 0 else 1
+                    check(handledSlotLong == !portrait && longNames.size == expectedLongNames && calls.isEmpty()) {
+                        "Preset A-D long click behavior regressed"
+                    }
+                }
                 val columnWidthDp = ((width - columnInsetPx) / density).toInt()
                 check((grid.findViewWithTag<View>("product/home/preset-group") != null) == (!portrait &&
                     HomeDirectPresetSlots.columns(columnWidthDp, visible.size, portrait, scale) == visible.size))
