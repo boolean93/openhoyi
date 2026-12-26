@@ -103,9 +103,7 @@ internal object AppDialog {
     }
 
     /** Apply the shared shell after a caller's existing onShow and evidence hooks have run. */
-    fun styleShown(dialog: AlertDialog): AlertDialog = styleShown(dialog, styleCustomBody = true, maxWidthDp = 560)
-
-    private fun styleShown(dialog: AlertDialog, styleCustomBody: Boolean, maxWidthDp: Int): AlertDialog {
+    fun styleShown(dialog: AlertDialog, styleCustomBody: Boolean = true, maxWidthDp: Int = 560): AlertDialog {
         val context = dialog.context
         val style = TaskProductVisualStyle(context)
         size(dialog, context, style, maxWidthDp)

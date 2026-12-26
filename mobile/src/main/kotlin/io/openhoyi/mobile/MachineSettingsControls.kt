@@ -1350,76 +1350,36 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             minHeight = dp(48)
             form.addView(this)
         }
-        fun timePartInput(label: String, value: Int): EditText = EditText(this).apply {
-            id = View.generateViewId()
-            contentDescription = label
-            hint = label
-            inputType = InputType.TYPE_CLASS_NUMBER
-            gravity = Gravity.CENTER
-            filters = arrayOf(android.text.InputFilter.LengthFilter(2))
-            setText(String.format(Locale.US, "%02d", value))
-            minHeight = dp(48)
-            minimumHeight = dp(48)
-            minWidth = dp(56)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = HoyiUi.shape(host, R.color.mobile_surface, 12, R.color.mobile_border)
-            visual.input(this)
-        }
-        fun timeRow(
-            titleRes: Int,
-            hourLabelRes: Int,
-            minuteLabelRes: Int,
-            initialHour: Int,
-            initialMinute: Int,
-        ): Pair<EditText, EditText> {
-            style.add(form, style.text(getString(titleRes), TaskProductVisualStyle.action), 12)
-            val hourInput = timePartInput(getString(hourLabelRes), initialHour)
-            val minuteInput = timePartInput(getString(minuteLabelRes), initialMinute)
-            val colon = style.text(":", TaskProductVisualStyle.section).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(6), 0, dp(6), 0)
-            }
-            val pick = style.button(Button(host), outline = true).apply {
-                text = getString(R.string.machine_settings_schedule_pick_time)
-                minHeight = dp(48)
-                minimumHeight = dp(48)
-                setPadding(dp(14), dp(8), dp(14), dp(8))
-                setOnClickListener {
-                    val curH = hourInput.text.toString().toIntOrNull()?.coerceIn(0, 23) ?: initialHour
-                    val curM = minuteInput.text.toString().toIntOrNull()?.coerceIn(0, 59) ?: initialMinute
-                    android.app.TimePickerDialog(host, { _, pickedH, pickedM ->
-                        hourInput.setText(String.format(Locale.US, "%02d", pickedH))
-                        minuteInput.setText(String.format(Locale.US, "%02d", pickedM))
-                        hourInput.error = null
-                        minuteInput.error = null
-                    }, curH, curM, true).show()
-                }
-            }
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(hourInput, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(colon, LinearLayout.LayoutParams(-2, -2))
-                addView(minuteInput, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(pick, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
-            }
-            form.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-            return hourInput to minuteInput
-        }
-        val (sleepHour, sleepMinute) = timeRow(
-            R.string.machine_settings_schedule_sleep_time,
-            R.string.machine_settings_sleep_hour,
-            R.string.machine_settings_sleep_minute,
-            previous.time.sleepHour,
-            previous.time.sleepMinute,
+        val sleepCard = ScheduleTimeWheelCard(
+            context = this,
+            style = style,
+            title = getString(R.string.machine_settings_schedule_sleep_time),
+            hourLabel = getString(R.string.machine_settings_sleep_hour),
+            minuteLabel = getString(R.string.machine_settings_sleep_minute),
+            initialHour = previous.time.sleepHour,
+            initialMinute = previous.time.sleepMinute,
+            tagPrefix = "product/settings/machine/schedule/sleep",
         )
-        val (wakeHour, wakeMinute) = timeRow(
-            R.string.machine_settings_schedule_wake_time,
-            R.string.machine_settings_wake_hour,
-            R.string.machine_settings_wake_minute,
-            previous.time.wakeHour,
-            previous.time.wakeMinute,
+        val wakeCard = ScheduleTimeWheelCard(
+            context = this,
+            style = style,
+            title = getString(R.string.machine_settings_schedule_wake_time),
+            hourLabel = getString(R.string.machine_settings_wake_hour),
+            minuteLabel = getString(R.string.machine_settings_wake_minute),
+            initialHour = previous.time.wakeHour,
+            initialMinute = previous.time.wakeMinute,
+            tagPrefix = "product/settings/machine/schedule/wake",
         )
+        val cardsLayout = ScheduleTimeCardsLayout(
+            context = this,
+            first = sleepCard,
+            second = wakeCard,
+            gapPx = dp(12),
+            minSideBySideWidthPx = dp(360),
+        ).apply {
+            tag = "product/settings/machine/schedule/wheels"
+        }
+        form.addView(cardsLayout, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         val previewBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = style.shape(style.selected, radius = 12)
@@ -1428,7 +1388,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         val previewText = style.text("", TaskProductVisualStyle.body, "product/settings/machine/schedule/preview").also {
             previewBox.addView(it, LinearLayout.LayoutParams(-1, -2))
         }
-        val syncHint = style.text(
+        style.text(
             getString(
                 when {
                     simulatedMock -> R.string.machine_settings_schedule_mock_message
@@ -1444,30 +1404,25 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         form.addView(previewBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
 
         fun updatePreview() {
-            val sh = sleepHour.text.toString().toIntOrNull()
-            val sm = sleepMinute.text.toString().toIntOrNull()
-            val wh = wakeHour.text.toString().toIntOrNull()
-            val wm = wakeMinute.text.toString().toIntOrNull()
-            if (sh == null || sh !in 0..23 || wh == null || wh !in 0..23 ||
-                sm == null || sm !in 0..59 || wm == null || wm !in 0..59) {
-                previewText.text = getString(R.string.machine_settings_invalid_time)
-            } else {
-                previewText.text = String.format(
-                    Locale.getDefault(),
-                    getString(R.string.machine_settings_schedule_preview_live),
-                    name,
-                    getString(if (enabled.isChecked) R.string.machine_settings_preview_enabled else R.string.setting_off),
-                    sh, sm, wh, wm,
-                )
-            }
+            previewText.text = String.format(
+                Locale.getDefault(),
+                getString(R.string.machine_settings_schedule_preview_live),
+                name,
+                getString(if (enabled.isChecked) R.string.machine_settings_preview_enabled else R.string.setting_off),
+                sleepCard.hour, sleepCard.minute, wakeCard.hour, wakeCard.minute,
+            )
         }
-        val watcher = object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: android.text.Editable?) = updatePreview()
+        fun syncCardsEnabled() {
+            sleepCard.setInteractiveEnabled(enabled.isChecked)
+            wakeCard.setInteractiveEnabled(enabled.isChecked)
         }
-        listOf(sleepHour, sleepMinute, wakeHour, wakeMinute).forEach { it.addTextChangedListener(watcher) }
-        enabled.setOnCheckedChangeListener { _, _ -> updatePreview() }
+        sleepCard.onTimeChanged = { _, _ -> updatePreview() }
+        wakeCard.onTimeChanged = { _, _ -> updatePreview() }
+        enabled.setOnCheckedChangeListener { _, _ ->
+            syncCardsEnabled()
+            updatePreview()
+        }
+        syncCardsEnabled()
         updatePreview()
 
         val viewport = SettingsDialogViewport(this).apply { tag = "product/settings/machine/schedule/dialog-scroll"; addView(form) }
@@ -1479,23 +1434,13 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val sh = sleepHour.text.toString().toIntOrNull()
-                val sm = sleepMinute.text.toString().toIntOrNull()
-                val wh = wakeHour.text.toString().toIntOrNull()
-                val wm = wakeMinute.text.toString().toIntOrNull()
-                val invalidMsg = getString(R.string.machine_settings_invalid_time)
-                var valid = true
-                if (sh == null || sh !in 0..23) { sleepHour.error = invalidMsg; valid = false } else sleepHour.error = null
-                if (sm == null || sm !in 0..59) { sleepMinute.error = invalidMsg; valid = false } else sleepMinute.error = null
-                if (wh == null || wh !in 0..23) { wakeHour.error = invalidMsg; valid = false } else wakeHour.error = null
-                if (wm == null || wm !in 0..59) { wakeMinute.error = invalidMsg; valid = false } else wakeMinute.error = null
-                if (!valid) {
-                    updatePreview()
-                    return@setOnClickListener
-                }
+                val sh = sleepCard.hour
+                val sm = sleepCard.minute
+                val wh = wakeCard.hour
+                val wm = wakeCard.minute
                 val target = SleepScheduleEdit.target(
                     baseline, index,
-                    WeeklySleepDay(enabled.isChecked, SleepDay(sh!!, sm!!, wh!!, wm!!)),
+                    WeeklySleepDay(enabled.isChecked, SleepDay(sh, sm, wh, wm)),
                 )
                 dialog.dismiss()
                 if (simulatedMock) {
@@ -1514,7 +1459,12 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         }
         dialog.show()
         visual.dialog(dialog, viewport)
-        AppDialog.styleShown(dialog); dialogs += dialog
+        AppDialog.styleShown(dialog, styleCustomBody = false)
+        dialog.window?.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+        )
+        dialogs += dialog
     }
     private fun temperatureInput(parent: LinearLayout, hintText: String): EditText = EditText(this).apply {
         id = View.generateViewId()

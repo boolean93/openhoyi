@@ -37,7 +37,6 @@
     <string name="machine_settings_schedule_diff_notice">当前各天时间不同，保存将统一覆盖周一至周日。</string>
     <string name="machine_settings_schedule_sleep_time">睡眠时间（关机）</string>
     <string name="machine_settings_schedule_wake_time">开机时间（唤醒）</string>
-    <string name="machine_settings_schedule_pick_time">选择</string>
     <string name="machine_settings_schedule_save_sync">保存并同步</string>
     <string name="machine_settings_schedule_preview_live">%1$s · %2$s · %3$02d:%4$02d 睡眠，%5$02d:%6$02d 开机</string>
     <string name="machine_settings_schedule_sync_hint_all">保存后将同步整周计划至咖啡机并等待确认。</string>

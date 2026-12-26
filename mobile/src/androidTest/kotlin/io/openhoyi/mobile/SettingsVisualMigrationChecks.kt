@@ -1207,26 +1207,30 @@ internal class SettingsVisualMigrationChecks(private val test: Instrumentation) 
         cases.put(JSONObject().put("case","schedule-editor-collapsed").put("acceptanceStatus","PASS_MECHANICAL_ONLY_NOT_VISUAL_ACCEPTANCE"))
         click(activity,everyDay) {weeklyEditorObservation()}
         val allDaysDialog=requireDialog(activity)
-        main {check(nodes(requireNotNull(allDaysDialog.window).decorView).filterIsInstance<android.widget.EditText>().size==4)}
+        main {
+            val decor=requireNotNull(allDaysDialog.window).decorView
+            check(nodes(decor).filterIsInstance<TimeWheelColumnView>().size==4)
+            check(nodes(decor).filterIsInstance<android.widget.EditText>().isEmpty())
+        }
         dismiss(allDaysDialog,activity)
         val day=days.first()
         reveal(activity,day)
         capture(activity,File(folder,"schedule-editor-expanded"),::weeklyEditorObservation)
         cases.put(JSONObject().put("case","schedule-editor-expanded").put("acceptanceStatus","PASS_MECHANICAL_ONLY_NOT_VISUAL_ACCEPTANCE"))
         click(activity,day) {weeklyEditorObservation()};val schedule=requireDialog(activity)
-        val editors=nodes(requireNotNull(schedule.window).decorView).filterIsInstance<android.widget.EditText>();check(editors.size==4)
-        val draft=editors.map {it.text.toString()}
-        val last=editors.last()
-        main {last.setText("37");last.setSelection(0,2);check(last.requestFocus());(activity.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(last,0)}
-        await("actual native schedule IME and final dialog viewport") {requireNotNull(schedule.window).decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime())==true && !requireNotNull(schedule.window).decorView.isLayoutRequested}
-        main {last.requestRectangleOnScreen(Rect(0,0,last.width,last.height),true)};frames.committedFrame(requireNotNull(schedule.window).decorView)
+        val wheels=nodes(requireNotNull(schedule.window).decorView).filterIsInstance<TimeWheelColumnView>()
+        check(wheels.size==4 && nodes(requireNotNull(schedule.window).decorView).filterIsInstance<android.widget.EditText>().isEmpty())
+        val draft=wheels.map {it.value}
+        val last=wheels.last()
+        main {last.value=37}
+        await("actual schedule wheel draft without IME") {requireNotNull(schedule.window).decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime())!=true && !requireNotNull(schedule.window).decorView.isLayoutRequested}
+        frames.committedFrame(requireNotNull(schedule.window).decorView)
         captureDialog(schedule,File(folder,"schedule-draft-native-ime"))
-        main {check(last.text.toString()=="37" && last.selectionStart==0 && last.selectionEnd==2);check(scope.ownerService.scheduleWriteState==io.openhoyi.session.SleepScheduleWriteTracker.State.IDLE)}
+        main {check(last.value==37);check(scope.ownerService.scheduleWriteState==io.openhoyi.session.SleepScheduleWriteTracker.State.IDLE)}
         dismiss(schedule,activity)
-        main {(activity.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(root(activity).windowToken,0)}
-        await("native IME hidden after schedule cancellation") {root(activity).rootWindowInsets?.isVisible(WindowInsets.Type.ime())==false && ready(activity)}
+        await("activity ready after schedule cancellation") {ready(activity)}
         click(activity,day) {weeklyEditorObservation()};val reopened=requireDialog(activity)
-        main {check(nodes(requireNotNull(reopened.window).decorView).filterIsInstance<android.widget.EditText>().map {it.text.toString()}==draft)}
+        main {check(nodes(requireNotNull(reopened.window).decorView).filterIsInstance<TimeWheelColumnView>().map {it.value}==draft)}
         captureDialog(reopened,File(folder,"schedule-cancel-no-write"));dismiss(reopened,activity)
         cases.put(JSONObject().put("case","schedule-cancel-no-write").put("acceptanceStatus","PASS_BUSINESS_ONLY_NOT_HARDWARE"))
         cases.put(JSONObject().put("case","schedule-draft-native-ime").put("draftObserved",true).put("cancelDidNotCommit",true).put("acceptanceStatus","PASS_BUSINESS_ONLY_NOT_HARDWARE"))

@@ -208,6 +208,8 @@ class WeeklyEditorRouteContract(unittest.TestCase):
         for state in ('schedule-draft-native-ime', 'schedule-cancel-no-write'):
             self.assertIn('File(folder,"'+state+'")', source)
         self.assertIn('==draft', source)
+        self.assertIn('filterIsInstance<TimeWheelColumnView>()', source)
+        self.assertIn('filterIsInstance<android.widget.EditText>().isEmpty()', source)
 
 
 if __name__ == '__main__':
