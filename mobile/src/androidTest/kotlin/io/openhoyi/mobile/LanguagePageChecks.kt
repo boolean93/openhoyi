@@ -423,10 +423,24 @@ internal class LanguagePageChecks(private val test: Instrumentation) {
                 }
             }
             targets.take(4).forEachIndexed { index, item ->
+                val destination = TaskNavigationModel.primary[index]
                 check(item.isClickable && item.isFocusable && item.width >= HoyiUi.dp(activity, 48) && item.height >= HoyiUi.dp(activity, 48))
-                check(item.isSelected == (TaskNavigationModel.primary[index] == selected))
+                check(item.isSelected == (destination == selected))
                 val label = descendants(item).filterIsInstance<TextView>().single()
-                check(label.text.toString() == activity.getString(labels[index]))
+                val expectedLabel = if (destination == TaskDestination.BREW) {
+                    NavHomeWordmark.displayText(frame.mode)
+                } else {
+                    activity.getString(labels[index])
+                }
+                check(label.text.toString() == expectedLabel) {
+                    "$fixture wrong navigation label for $destination: got=${label.text} expected=$expectedLabel"
+                }
+                if (destination == TaskDestination.BREW) {
+                    val expectedLines = if (frame.mode == TaskNavigationMode.RAIL) 2 else 1
+                    check(label.lineCount == expectedLines) {
+                        "$fixture wrong brand line count in ${frame.mode}: ${label.lineCount}"
+                    }
+                }
                 LanguageUiLayoutChecks.textFits(label, fixture)
                 checkReachable(item, label)
             }

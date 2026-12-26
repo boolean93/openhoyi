@@ -68,20 +68,33 @@ internal class LanguageContextChecks(private val test: Instrumentation) {
                     check(home.resources.configuration.locales[0] == language.locale)
                     check(app.resources.configuration.locales[0] == language.locale)
                     check(owner!!.resources.configuration.locales[0] == language.locale)
+                    val frame = home.window.decorView.findViewWithTag<View>(TaskPageFrame.TAG) as TaskPageFrame
                     // Settings is now a secondary entry, not a bottom-navigation destination.
                     // Independently verify every actual destination in all three resource contexts.
-                    for (id in listOf(R.string.task_home_tab, R.string.ui_curves, R.string.ui_history, R.string.ui_beans)) {
+                    val expectedBrand = NavHomeWordmark.displayText(frame.mode)
+                    check(containsText(frame.navigation, expectedBrand)) {
+                        "Visible Home brand navigation missing for ${language.tag} in ${frame.mode}: $expectedBrand"
+                    }
+                    val homeTabResource = expected.getString(R.string.task_home_tab)
+                    check(home.getString(R.string.task_home_tab) == homeTabResource &&
+                        app.getString(R.string.task_home_tab) == homeTabResource &&
+                        owner!!.getString(R.string.task_home_tab) == homeTabResource)
+                    for (id in listOf(R.string.ui_curves, R.string.ui_history, R.string.ui_beans)) {
                         val label = expected.getString(id)
                         check(home.getString(id) == label && app.getString(id) == label && owner!!.getString(id) == label)
                         check(containsText(home.window.decorView, label)) {
                             "Visible Home navigation did not use ${language.tag}: $label"
                         }
                     }
-                    val frame = home.window.decorView.findViewWithTag<View>(TaskPageFrame.TAG) as TaskPageFrame
                     for (destination in listOf(TaskDestination.BREW, TaskDestination.CURVES, TaskDestination.HISTORY, TaskDestination.BEANS)) {
                         val item = requireNotNull(frame.navigation.findViewWithTag<View>("task-nav:${destination.name}"))
                         check(item.isSelected == (destination == TaskDestination.BREW)) {
                             "${language.tag} dark=$dark real Home selected state incorrect: ${destination.name}"
+                        }
+                        if (destination == TaskDestination.BREW) {
+                            check(item.contentDescription?.toString() == NavHomeWordmark.CONTENT_DESCRIPTION) {
+                                "${language.tag} dark=$dark Home brand contentDescription incorrect: ${item.contentDescription}"
+                            }
                         }
                     }
                     val expectedDirection = View.LAYOUT_DIRECTION_LTR
