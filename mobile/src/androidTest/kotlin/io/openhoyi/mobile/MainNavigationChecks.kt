@@ -441,26 +441,52 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
             frame.layout(0, 0, width, height)
             check(draft.parent === frame.pageContent && draft.text.toString() == "unsent draft" && draft.selectionStart == 3)
             check(descendants(frame.navigation).count { it.tag?.toString()?.startsWith("task-nav:") == true } == 6)
-            fun font(view: android.widget.TextView, sizeSp: Int) {
+            fun font(view: android.widget.TextView, sizeSp: Float) {
                 val expected = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
-                    sizeSp.toFloat(), activity.resources.displayMetrics)
+                    sizeSp, activity.resources.displayMetrics)
                 check(kotlin.math.abs(view.textSize - expected) < 0.5f) { "${view.tag} incorrect size after $widthDp/$heightDp" }
             }
             val rail = widthDp >= 600
-            descendants(frame.navigation).filterIsInstance<android.widget.TextView>().forEach { font(it, if (rail) 16 else 14) }
+            val studio = activity.isStudioStyle()
+            val compactStudioRail = studio && activity.isStudioCompactLandscape()
+            descendants(frame.navigation).filterIsInstance<android.widget.TextView>().forEach { label ->
+                val itemTag = (label.parent as? View)?.tag?.toString()
+                if (itemTag == "task-nav:${TaskDestination.BREW.name}") {
+                    val expectedText = NavHomeWordmark.displayText(if (rail) TaskNavigationMode.RAIL else TaskNavigationMode.BOTTOM)
+                    check(label.text.toString() == expectedText) { "Wrong brand label after $widthDp/$heightDp: ${label.text}" }
+                    val expectedSp = if (rail) NavHomeWordmark.railSpec(compactStudioRail).hoyiSizeSp
+                        else NavHomeWordmark.bottomSizeSp(studio)
+                    font(label, expectedSp)
+                } else {
+                    val expectedSp = if (rail) (if (compactStudioRail) 14f else 16f)
+                        else (if (studio) 11f else 14f)
+                    font(label, expectedSp)
+                }
+            }
             for (tag in listOf("task-shell-coffee-name", "task-shell-scale-name", "task-shell-sleep",
                 "task-shell-scale-reconnect", "task-shell-scale-disconnect")) {
-                font(requireNotNull(status.findViewWithTag<android.widget.TextView>(tag)), if (rail) 16 else 14)
+                font(requireNotNull(status.findViewWithTag<android.widget.TextView>(tag)), if (rail) 16f else 14f)
             }
             for (tag in listOf("task-shell-coffee-status", "task-shell-scale")) {
-                font(requireNotNull(status.findViewWithTag<android.widget.TextView>(tag)), if (rail) 15 else 14)
+                font(requireNotNull(status.findViewWithTag<android.widget.TextView>(tag)), if (rail) 15f else 14f)
             }
             if (widthDp >= 600) {
                 check(frame.mode == TaskNavigationMode.RAIL)
                 val scroll = frame.findViewWithTag<android.widget.ScrollView>("task-rail-scroll")
                 val column = scroll.getChildAt(0) as android.widget.LinearLayout
                 val inset = if (activity.resources.configuration.smallestScreenWidthDp >= 600) HoyiUi.dp(activity, 4) else 0
-                val contentWidth = HoyiUi.dp(activity, 104)
+                val zh = activity.resources.configuration.locales[0].language == "zh"
+                val contentWidthDp = kotlin.math.ceil(
+                    maxOf(HoyiUi.dp(activity, 104), frame.navigation.requiredRailWidth(), status.requiredRailWidth()) /
+                        activity.resources.displayMetrics.density
+                ).toInt()
+                if (!studio || compactStudioRail) {
+                    check(contentWidthDp == 104) { "Classic/compact rail width must remain 104dp, got ${contentWidthDp}dp" }
+                } else if (zh) {
+                    val maxZhDp = if (activity.resources.configuration.fontScale > 1.01f) 116 else 112
+                    check(contentWidthDp <= maxZhDp) { "Studio zh rail width bloated beyond ${maxZhDp}dp: ${contentWidthDp}dp" }
+                }
+                val contentWidth = HoyiUi.dp(activity, contentWidthDp)
                 check(scroll.paddingLeft == inset && scroll.paddingRight == inset)
                 check(scroll.width == contentWidth + 2 * inset && column.width == contentWidth)
                 check(frame.navigation.width == contentWidth && status.width == contentWidth) { "Rail content width changed" }
@@ -504,9 +530,15 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
             test.runOnMainSync {
                 shellThemeStates(activity)
                 adaptiveRailPlacement(activity)
+                val studio = activity.isStudioStyle()
+                val standardRailWidthDp = if (studio) {
+                    val probe = TaskNavigationView(activity, TaskProductVisualStyle(activity))
+                    kotlin.math.ceil(maxOf(HoyiUi.dp(activity, 104), probe.requiredRailWidth()) /
+                        activity.resources.displayMetrics.density).toInt()
+                } else 80
                 for ((mode, compact, widthDp) in listOf(
-                    Triple(TaskNavigationMode.RAIL, false, 80),
-                    Triple(TaskNavigationMode.RAIL, true, 104),
+                    Triple(TaskNavigationMode.RAIL, false, standardRailWidthDp),
+                    Triple(TaskNavigationMode.RAIL, true, if (studio) standardRailWidthDp else 104),
                     Triple(TaskNavigationMode.BOTTOM, false, 360))) {
                     var selected = TaskDestination.BREW
                     val nav = TaskNavigationView(activity, TaskProductVisualStyle(activity),
@@ -529,14 +561,30 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
                             check(glyph.bottom <= label.top && label.bottom <= item.height)
                             check(kotlin.math.abs((glyph.left + glyph.right) - (label.left + label.right)) <= 2)
                         }
-                        check(label.width > 0 && label.layout.getEllipsisCount(label.lineCount - 1) == 0)
+                        check(label.width > 0 && (0 until label.lineCount).all { label.layout.getEllipsisCount(it) == 0 })
                         check(label.layout.height <= label.height && label.layout.getLineEnd(label.lineCount - 1) == label.text.length)
                         val destination = TaskDestination.valueOf(item.tag.toString().substringAfter(':'))
-                        val fullLabel = if (destination == TaskDestination.SCALE) activity.getString(R.string.scale_title) else label.text
+                        val fullLabel = when (destination) {
+                            TaskDestination.BREW -> NavHomeWordmark.CONTENT_DESCRIPTION
+                            TaskDestination.SCALE -> activity.getString(R.string.scale_title)
+                            else -> label.text
+                        }
                         check(item.isFocusable && item.contentDescription == fullLabel)
+                        if (destination == TaskDestination.BREW) {
+                            check(label.text.toString() == NavHomeWordmark.displayText(mode)) {
+                                "Wrong brand label in $mode: ${label.text}"
+                            }
+                            val expectedLines = if (mode == TaskNavigationMode.RAIL) 2 else 1
+                            check(label.lineCount == expectedLines) {
+                                "Wrong brand line count in $mode: ${label.lineCount}"
+                            }
+                        }
                         if (destination == TaskDestination.SCALE) {
-                            val expected = if (mode == TaskNavigationMode.BOTTOM && activity.resources.configuration.locales[0].language == "zh")
-                                "秤" else activity.getString(R.string.scale_title)
+                            val expected = when {
+                                mode == TaskNavigationMode.BOTTOM -> activity.getString(R.string.task_scale_bottom_tab)
+                                studio && mode == TaskNavigationMode.RAIL -> activity.getString(R.string.task_scale_studio_tab)
+                                else -> activity.getString(R.string.scale_title)
+                            }
                             check(label.text.toString() == expected) { "Wrong scale label in $mode: ${label.text}" }
                         }
                         check(item.isSelected == (destination == TaskDestination.BREW))

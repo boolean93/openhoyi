@@ -201,7 +201,7 @@ for label in '曲线' '历史' '豆子' '电子秤' '设置'; do
   assert_activity MainActivity
   assert_edges 1 1
 done
-tap_settings_control '首页' --node-class android.widget.LinearLayout
+tap_settings_control 'OpenHOYI' --node-class android.widget.LinearLayout
 assert_activity MainActivity
 assert_edges 1 1
 tap_control '设置' --node-class android.widget.LinearLayout
@@ -259,7 +259,7 @@ adb shell am start -W -n "$package/io.openhoyi.mobile.MainActivity"
 assert_activity MainActivity
 sleep 3
 assert_edges 2 2
-tap_settings_control '首页' --node-class android.widget.LinearLayout
+tap_settings_control 'OpenHOYI' --node-class android.widget.LinearLayout
 assert_activity MainActivity
 assert_edges 2 2
 adb shell input keyevent KEYCODE_HOME

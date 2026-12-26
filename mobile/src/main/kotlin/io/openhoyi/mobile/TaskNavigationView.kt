@@ -3,6 +3,12 @@ package io.openhoyi.mobile
 import android.app.Activity
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.style.ForegroundColorSpan
+import android.text.style.MetricAffectingSpan
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -55,21 +61,83 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         rendered = null
         requestLayout()
     }
+    private class WordmarkLineSpan(
+        private val sizePx: Float,
+        private val face: Typeface,
+        private val spacingEm: Float,
+    ) : MetricAffectingSpan() {
+        override fun updateMeasureState(textPaint: TextPaint) {
+            textPaint.textSize = sizePx
+            textPaint.typeface = face
+            textPaint.letterSpacing = spacingEm
+            textPaint.isFakeBoldText = false
+        }
+
+        override fun updateDrawState(textPaint: TextPaint) {
+            updateMeasureState(textPaint)
+        }
+    }
+
+    private fun measureWordmarkLine(line: String, sizeSp: Float, weight: Int, letterSpacingEm: Float): Float =
+        TextPaint().apply {
+            textSize = AppTextUnits.pixels(activity.resources, sizeSp)
+            typeface = NavHomeWordmark.latinWordmarkTypeface(weight)
+            letterSpacing = letterSpacingEm
+        }.measureText(line)
+
+    private fun buildBrandRailWordmark(spec: NavHomeWordmark.RailSpec, tint: Int, active: Boolean): CharSequence {
+        val text = NavHomeWordmark.RAIL_TEXT
+        val split = NavHomeWordmark.RAIL_TOP_LINE.length
+        val openLineEnd = split + 1 // Include '\n' so line 0 adopts the compact 9sp/8.5sp metrics.
+        val openColor = NavHomeWordmark.openLineColor(tint, active)
+        return SpannableStringBuilder(text).apply {
+            setSpan(
+                WordmarkLineSpan(
+                    sizePx = AppTextUnits.pixels(activity.resources, spec.openSizeSp),
+                    face = NavHomeWordmark.latinWordmarkTypeface(spec.openWeight),
+                    spacingEm = spec.openLetterSpacingEm,
+                ),
+                0,
+                openLineEnd,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            setSpan(ForegroundColorSpan(openColor), 0, split, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(
+                WordmarkLineSpan(
+                    sizePx = AppTextUnits.pixels(activity.resources, spec.hoyiSizeSp),
+                    face = NavHomeWordmark.latinWordmarkTypeface(spec.hoyiWeight),
+                    spacingEm = spec.hoyiLetterSpacingEm,
+                ),
+                openLineEnd,
+                text.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            setSpan(ForegroundColorSpan(tint), openLineEnd, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
     /** Keep translated labels intact at the selected app text size, without shrinking text. */
     fun requiredRailWidth(): Int {
         val compactStudioRail = chrome.studio && activity.isStudioCompactLandscape()
         val labelSp = if (compactStudioRail) 14f else 16f
-        val paint = android.text.TextPaint().apply {
+        val paint = TextPaint().apply {
             textSize = AppTextUnits.pixels(activity.resources, labelSp)
             typeface = TaskTypography.face(activity, 500)
         }
         val widest = activity.navigationVisibility().visibleAll().maxOf { destination ->
-            val id = when {
-                activity is MainActivity && destination == TaskDestination.BREW -> R.string.task_home_tab
-                chrome.studio && destination == TaskDestination.SCALE -> R.string.task_scale_studio_tab
-                else -> label(destination)
+            if (activity is MainActivity && destination == TaskDestination.BREW) {
+                val spec = NavHomeWordmark.railSpec(compactStudioRail)
+                maxOf(
+                    measureWordmarkLine(NavHomeWordmark.RAIL_TOP_LINE, spec.openSizeSp, spec.openWeight, spec.openLetterSpacingEm),
+                    measureWordmarkLine(NavHomeWordmark.RAIL_BOTTOM_LINE, spec.hoyiSizeSp, spec.hoyiWeight, spec.hoyiLetterSpacingEm),
+                )
+            } else {
+                val id = when {
+                    chrome.studio && destination == TaskDestination.SCALE -> R.string.task_scale_studio_tab
+                    else -> label(destination)
+                }
+                paint.measureText(activity.getString(id))
             }
-            paint.measureText(activity.getString(id))
         }
         val extraDp = if (compactStudioRail) {
             val startDp = StudioCapsuleGeometry.iconPaddingDp(48f, 18f)
@@ -112,8 +180,9 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         val firstTool = if (includeTools) visibleTools.firstOrNull() else null
         val items = visibility.visible(includeTools)
         items.forEach { destination ->
-            val labelId = if (activity is MainActivity && destination == TaskDestination.BREW)
-                R.string.task_home_tab else label(destination)
+            val brandHome = activity is MainActivity && destination == TaskDestination.BREW
+            val labelId = if (brandHome) R.string.task_home_tab else label(destination)
+            val accessibleLabel = if (brandHome) NavHomeWordmark.CONTENT_DESCRIPTION else activity.getString(labelId)
             if (mode == TaskNavigationMode.RAIL && destination == firstTool) {
                 addView(View(activity), LayoutParams(-1, railGap))
                 addView(View(activity), LayoutParams(-1, 0, 1f))
@@ -141,8 +210,8 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                         HoyiUi.dp(activity, if (shortRail) 0 else 4))
                 }
                 contentDescription = if (navigationLocked)
-                    activity.getString(R.string.extraction_nav_locked, activity.getString(labelId))
-                else activity.getString(labelId)
+                    activity.getString(R.string.extraction_nav_locked, accessibleLabel)
+                else accessibleLabel
                 isSelected = active
                 isEnabled = true
                 isClickable = true
@@ -176,25 +245,58 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             val glyphSize = HoyiUi.dp(activity, glyphDp)
             item.addView(glyph, LayoutParams(glyphSize, glyphSize))
             item.addView(TextView(activity).apply {
-                text = activity.getString(when {
-                    mode == TaskNavigationMode.BOTTOM && destination == TaskDestination.SCALE -> R.string.task_scale_bottom_tab
-                    studioRail && destination == TaskDestination.SCALE -> R.string.task_scale_studio_tab
-                    else -> labelId
-                }); textSize = if (compactStudioRail) 14f else if (mode == TaskNavigationMode.RAIL) 16f else if (studioBottom) 11f else 14f; gravity = Gravity.CENTER
-                productVisualStyle?.apply(this, TaskProductVisualStyle.Type(
-                    if (compactStudioRail) 14 else if (mode == TaskNavigationMode.RAIL) 16 else if (studioBottom) 11 else 14, 500,
-                    if (compactStudioRail) 20 else if (mode == TaskNavigationMode.RAIL) 24 else if (studioBottom) 16 else 22))
-                typeface = TaskTypography.face(activity, if ((studioRail || studioBottom) && active) 700 else 500)
-                if (shellRail) {
-                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (compactStudioRail) 14f else 16f)
-                    val line = productVisualStyle!!.sp(if (compactStudioRail) 20 else 24).toInt()
-                    if (android.os.Build.VERSION.SDK_INT >= 28) setLineHeight(line)
-                    else setLineSpacing((line - paint.fontMetricsInt.descent + paint.fontMetricsInt.ascent)
-                        .coerceAtLeast(0).toFloat(), 1f)
-                    minHeight = line
+                if (brandHome && mode == TaskNavigationMode.RAIL) {
+                    val spec = NavHomeWordmark.railSpec(compactStudioRail)
+                    text = buildBrandRailWordmark(spec, tint, active)
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, spec.hoyiSizeSp)
+                    typeface = NavHomeWordmark.latinWordmarkTypeface(spec.hoyiWeight)
+                    includeFontPadding = false
+                    paint.isFakeBoldText = false
+                    setLineSpacing(0f, NavHomeWordmark.RAIL_LINE_SPACING_MULTIPLIER)
+                    minHeight = 0
+                    maxLines = 2
+                    ellipsize = null
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    setTextColor(tint)
+                } else if (brandHome) {
+                    val sizeSp = NavHomeWordmark.bottomSizeSp(studio = chrome.studio)
+                    val weight = NavHomeWordmark.bottomWeight(studio = chrome.studio)
+                    val lineSp = NavHomeWordmark.bottomLineHeightSp(studio = chrome.studio)
+                    text = NavHomeWordmark.BOTTOM_TEXT
+                    textSize = sizeSp
+                    productVisualStyle?.apply(this, TaskProductVisualStyle.Type(sizeSp.toInt(), 700, lineSp))
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sizeSp)
+                    typeface = NavHomeWordmark.latinWordmarkTypeface(weight)
+                    letterSpacing = NavHomeWordmark.BOTTOM_LETTER_SPACING_EM
+                    paint.isFakeBoldText = false
+                    // Keep maxLines=1 without setSingleLine(true), which resets minHeight(lineSp) to 1 line
+                    // and caused a 2dp height mismatch vs adjacent 50dp Classic bottom tabs.
+                    maxLines = 1
+                    ellipsize = null
+                    gravity = Gravity.CENTER
+                    setTextColor(tint)
+                } else {
+                    text = activity.getString(when {
+                        mode == TaskNavigationMode.BOTTOM && destination == TaskDestination.SCALE -> R.string.task_scale_bottom_tab
+                        studioRail && destination == TaskDestination.SCALE -> R.string.task_scale_studio_tab
+                        else -> labelId
+                    }); textSize = if (compactStudioRail) 14f else if (mode == TaskNavigationMode.RAIL) 16f else if (studioBottom) 11f else 14f; gravity = Gravity.CENTER
+                    productVisualStyle?.apply(this, TaskProductVisualStyle.Type(
+                        if (compactStudioRail) 14 else if (mode == TaskNavigationMode.RAIL) 16 else if (studioBottom) 11 else 14, 500,
+                        if (compactStudioRail) 20 else if (mode == TaskNavigationMode.RAIL) 24 else if (studioBottom) 16 else 22))
+                    typeface = TaskTypography.face(activity, if ((studioRail || studioBottom) && active) 700 else 500)
+                    if (shellRail) {
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (compactStudioRail) 14f else 16f)
+                        val line = productVisualStyle!!.sp(if (compactStudioRail) 20 else 24).toInt()
+                        if (android.os.Build.VERSION.SDK_INT >= 28) setLineHeight(line)
+                        else setLineSpacing((line - paint.fontMetricsInt.descent + paint.fontMetricsInt.ascent)
+                            .coerceAtLeast(0).toFloat(), 1f)
+                        minHeight = line
+                    }
+                    gravity = Gravity.CENTER
+                    setTextColor(tint)
                 }
-                gravity = Gravity.CENTER
-                setTextColor(tint); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LayoutParams(if (mode == TaskNavigationMode.RAIL) -2 else -1, -2).apply {
                 if (mode == TaskNavigationMode.RAIL) marginStart = HoyiUi.dp(activity, if (compactStudioRail) 6 else 8)
             })
