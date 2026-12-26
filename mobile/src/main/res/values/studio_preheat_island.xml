@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- P0-4 Dynamic Island micro-capsule -->
+    <string name="island_alarm_tablet">%1$s（%2$s）· 无法启动萃取</string>
+    <string name="island_alarm_tablet_generic">%1$s · 无法启动萃取</string>
+    <string name="island_alarm_phone">%1$s · 需处理</string>
+    <string name="island_alarm_phone_water">水箱缺水 · 需加水</string>
+    <string name="island_alarm_compact">%1$s · 查看</string>
+    <string name="island_alarm_pop_title">硬件阻断告警 · %1$s</string>
+    <string name="island_alarm_pop_action">排查指引</string>
+
+    <string name="island_unknown_preheat_tablet">预热写入状态未知 · 需核对清除</string>
+    <string name="island_unknown_generic_tablet">设备写入状态未知 · 需核对清除</string>
+    <string name="island_unknown_phone">写入状态未知 · 核对</string>
+    <string name="island_unknown_compact">写入未知 · 清除</string>
+    <string name="island_unknown_pop_title">写入状态未知（断连保护）</string>
+    <string name="island_unknown_pop_desc">通信曾中断，请确认机身状态后清除保护标记。</string>
+    <string name="island_unknown_pop_action">核对并清除</string>
+
+    <string name="island_dose_tablet">%1$s %2$sg 粉量待确认</string>
+    <string name="island_dose_phone">%1$sg 粉量待确认</string>
+    <string name="island_dose_compact">%1$sg 待确认</string>
+    <string name="island_dose_mini">! %1$sg</string>
+    <string name="island_dose_inline_confirm">确认</string>
+    <string name="island_dose_pop_title">未确认粉量 · %1$s %2$sg</string>
+    <string name="island_dose_pop_desc">上一笔预扣豆量尚未确认，确认后即可扣减库存并开冲。</string>
+    <string name="island_dose_pop_action">一键确认 %1$sg</string>
+    <string name="island_dose_quick_action">! 确认 %1$sg</string>
+    <string name="island_dose_quick_action_desc">确认 %1$s %2$sg 粉量</string>
+    <string name="island_dose_confirm_failed">无法直接确认粉量，请进入豆量准备页核对</string>
+
+    <string name="island_cooling_tablet">当前 %1$s°C 高于目标 %2$d°C · 轻拨空放可加速降温</string>
+    <string name="island_cooling_phone">%1$s° 高于 %2$d° · 空放降温</string>
+    <string name="island_cooling_compact">%1$s°→%2$d° · 空放降温</string>
+    <string name="island_cooling_mini">%1$s°↓</string>
+    <string name="island_cooling_pop_title">过热降温引导（高于目标 &gt;1°C）</string>
+    <string name="island_cooling_pop_desc">当前 %1$s°C 高于目标 %2$d°C，轻拨空放热水可加速降温。</string>
+    <string name="island_cooling_pop_action">暂收提示</string>
+
+    <string name="island_expand_mini">%1$s · 展开</string>
+    <string name="island_pop_header">当前萃取提醒（共 %1$d 项 · 按优先级排序）</string>
+    <string name="island_pop_close">收起 ✕</string>
+    <string name="island_collapse_desc">暂收提示</string>
+    <string name="island_more_desc">另有 %1$d 项提醒，点击展开</string>
+
+    <!-- P0-4 Promoted Compare Curve capsule -->
+    <string name="extraction_compare_button">对比</string>
+    <string name="extraction_compare_active">对比 · %1$s</string>
+    <string name="extraction_compare_active_compact">对比中</string>
+    <string name="extraction_compare_clear_desc">关闭对比曲线</string>
+    <string name="extraction_compare_desc">选择或切换对比参考曲线</string>
+
+    <!-- P0-3 Minimal 2-state Studio preheat nav status & secondary chip -->
+    <string name="preheat_nav_status_warming">预热</string>
+    <string name="preheat_nav_cancel">取消预热</string>
+    <string name="preheat_nav_cancel_short">取消</string>
+    <string name="preheat_chip_warming">预热中</string>
+    <string name="preheat_info_title">工作室预热中</string>
+    <string name="preheat_info_body_with_curve">曲线「%1$s」· 当前 %2$s°C → 目标 %3$d°C</string>
+    <string name="preheat_info_body_no_curve">当前 %1$s°C → 目标 %2$d°C</string>
+    <string name="preheat_info_close">关闭</string>
+
+    <!-- P0-3 Soft confirmation dialogs -->
+    <string name="preheat_confirm_boiler_title">结束当前预热并改温？</string>
+    <string name="preheat_confirm_boiler_named">正在为「%1$s」预热至 %2$d°C，手动改温将结束本次预热。</string>
+    <string name="preheat_confirm_boiler_unnamed">正在预热至 %1$d°C，手动改温将结束本次预热。</string>
+    <string name="preheat_confirm_keep">保持预热</string>
+    <string name="preheat_confirm_stop_and_change">结束并改温</string>
+    <string name="preheat_confirm_sleep_title">停止预热并进入休眠？</string>
+    <string name="preheat_confirm_sleep_message">咖啡机正在预热至 %1$d°C，休眠将停止加热。</string>
+    <string name="preheat_confirm_stop_and_sleep">停止并休眠</string>
+
+    <!-- P0-3 Background progress notification -->
+    <string name="preheat_notification_channel">工作室预热进度</string>
+    <string name="preheat_notification_title">工作室预热中</string>
+    <string name="preheat_notification_ready_title">工作室预热就绪</string>
+    <string name="preheat_notification_stopped_title">已安全停止预热</string>
+    <string name="preheat_notification_heating_body">正在预热至 %1$d°C · 当前 %2$s°C</string>
+    <string name="preheat_notification_cooling_body">等待降温至 %1$d°C · 当前 %2$s°C</string>
+    <string name="preheat_notification_ready_body">预热就绪 · %1$s°C</string>
+    <string name="preheat_notification_stopped_grace_body">离开应用超过 3 分钟，已自动停止加热。</string>
+    <string name="preheat_notification_stopped_timeout_body">预热达到 10 分钟安全上限，已自动停止加热。</string>
+</resources>

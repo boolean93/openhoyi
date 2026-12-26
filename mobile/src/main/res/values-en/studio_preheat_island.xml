@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- P0-4 Dynamic Island micro-capsule -->
+    <string name="island_alarm_tablet">%1$s (%2$s) · Start blocked</string>
+    <string name="island_alarm_tablet_generic">%1$s · Start blocked</string>
+    <string name="island_alarm_phone">%1$s · Action needed</string>
+    <string name="island_alarm_phone_water">Tank empty · Refill</string>
+    <string name="island_alarm_compact">%1$s · View</string>
+    <string name="island_alarm_pop_title">Hardware alarm · %1$s</string>
+    <string name="island_alarm_pop_action">Inspect</string>
+
+    <string name="island_unknown_preheat_tablet">Preheat write unknown · Verify &amp; clear</string>
+    <string name="island_unknown_generic_tablet">Machine write unknown · Verify &amp; clear</string>
+    <string name="island_unknown_phone">Write unknown · Check</string>
+    <string name="island_unknown_compact">Unknown · Clear</string>
+    <string name="island_unknown_pop_title">Write state unknown (protection)</string>
+    <string name="island_unknown_pop_desc">Connection was interrupted. Verify machine state before clearing protection.</string>
+    <string name="island_unknown_pop_action">Verify &amp; clear</string>
+
+    <string name="island_dose_tablet">%1$s %2$sg dose unconfirmed</string>
+    <string name="island_dose_phone">%1$sg dose unconfirmed</string>
+    <string name="island_dose_compact">%1$sg pending</string>
+    <string name="island_dose_mini">! %1$sg</string>
+    <string name="island_dose_inline_confirm">Confirm</string>
+    <string name="island_dose_pop_title">Unconfirmed dose · %1$s %2$sg</string>
+    <string name="island_dose_pop_desc">Previous pre-deducted dose is unconfirmed. Confirm to update stock and brew.</string>
+    <string name="island_dose_pop_action">Confirm %1$sg</string>
+    <string name="island_dose_quick_action">! Confirm %1$sg</string>
+    <string name="island_dose_quick_action_desc">Confirm %1$s %2$sg dose</string>
+    <string name="island_dose_confirm_failed">Unable to confirm dose directly; please check Bean Preparation</string>
+
+    <string name="island_cooling_tablet">Now %1$s°C above %2$d°C · Flush to cool faster</string>
+    <string name="island_cooling_phone">%1$s° &gt; %2$d° · Flush to cool</string>
+    <string name="island_cooling_compact">%1$s°→%2$d° · Flush</string>
+    <string name="island_cooling_mini">%1$s°↓</string>
+    <string name="island_cooling_pop_title">Cooldown guide (&gt;1°C above target)</string>
+    <string name="island_cooling_pop_desc">Boiler is %1$s°C vs %2$d°C target. Brief water flush speeds up cooling.</string>
+    <string name="island_cooling_pop_action">Minimize</string>
+
+    <string name="island_expand_mini">%1$s · Expand</string>
+    <string name="island_pop_header">Live alerts (%1$d · by priority)</string>
+    <string name="island_pop_close">Close ✕</string>
+    <string name="island_collapse_desc">Collapse alert</string>
+    <string name="island_more_desc">%1$d more alerts, tap to expand</string>
+
+    <!-- P0-4 Promoted Compare Curve capsule -->
+    <string name="extraction_compare_button">Compare</string>
+    <string name="extraction_compare_active">Ref · %1$s</string>
+    <string name="extraction_compare_active_compact">Ref on</string>
+    <string name="extraction_compare_clear_desc">Clear reference curve</string>
+    <string name="extraction_compare_desc">Choose or switch reference curve</string>
+
+    <!-- P0-3 Minimal 2-state Studio preheat nav status & secondary chip -->
+    <string name="preheat_nav_status_warming">Preheat</string>
+    <string name="preheat_nav_cancel">Cancel</string>
+    <string name="preheat_nav_cancel_short">Cancel</string>
+    <string name="preheat_chip_warming">Preheating</string>
+    <string name="preheat_info_title">Studio preheating</string>
+    <string name="preheat_info_body_with_curve">\"%1$s\" · Now %2$s°C → Target %3$d°C</string>
+    <string name="preheat_info_body_no_curve">Now %1$s°C → Target %2$d°C</string>
+    <string name="preheat_info_close">Close</string>
+
+    <!-- P0-3 Soft confirmation dialogs -->
+    <string name="preheat_confirm_boiler_title">Stop preheat &amp; change temperature?</string>
+    <string name="preheat_confirm_boiler_named">Preheating \"%1$s\" to %2$d°C. Manual boiler changes will stop preheat.</string>
+    <string name="preheat_confirm_boiler_unnamed">Preheating to %1$d°C. Manual boiler changes will stop preheat.</string>
+    <string name="preheat_confirm_keep">Keep preheating</string>
+    <string name="preheat_confirm_stop_and_change">Stop &amp; change</string>
+    <string name="preheat_confirm_sleep_title">Stop preheat &amp; sleep?</string>
+    <string name="preheat_confirm_sleep_message">Machine is preheating to %1$d°C. Sleep will stop heating.</string>
+    <string name="preheat_confirm_stop_and_sleep">Stop &amp; sleep</string>
+
+    <!-- P0-3 Background progress notification -->
+    <string name="preheat_notification_channel">Studio preheat progress</string>
+    <string name="preheat_notification_title">Studio preheat active</string>
+    <string name="preheat_notification_ready_title">Studio preheat ready</string>
+    <string name="preheat_notification_stopped_title">Preheat safely stopped</string>
+    <string name="preheat_notification_heating_body">Preheating to %1$d°C · Now %2$s°C</string>
+    <string name="preheat_notification_cooling_body">Cooling to %1$d°C · Now %2$s°C</string>
+    <string name="preheat_notification_ready_body">Preheat ready · %1$s°C</string>
+    <string name="preheat_notification_stopped_grace_body">Left app for over 3 minutes; heating stopped safely.</string>
+    <string name="preheat_notification_stopped_timeout_body">Reached 10-minute safety limit; heating stopped safely.</string>
+</resources>

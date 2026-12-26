@@ -1,0 +1,376 @@
+package io.openhoyi.mobile
+
+import android.graphics.Color
+import io.openhoyi.session.CoffeeAlarmCatalog
+import io.openhoyi.session.CoffeeAlarmPolicy
+import java.util.Locale
+
+/**
+ * Pure priority queue & state machine for P0-4 Extraction Page "Dynamic Island" micro-capsule.
+ *
+ * Strict priority: P1 Critical Alarm > P2 Unknown Write > P3 Unconfirmed Dose > P4 Cooling Guide.
+ * Normal idle produces an empty list (0 capsules, 0px height).
+ * Only 1 capsule is ever rendered at a time; remaining items are folded into `+N ▾`.
+ */
+internal object ExtractionIslandQueue {
+    enum class Priority(val rank: Int) {
+        P1_CRITICAL_ALARM(1),
+        P2_UNKNOWN_WRITE(2),
+        P3_UNCONFIRMED_DOSE(3),
+        P4_COOLING_GUIDE(4),
+    }
+
+    enum class Tone { CRIT, WARN, COOL }
+
+    enum class Viewport { TABLET, PHONE_PORTRAIT, COMPACT_LANDSCAPE }
+
+    sealed class Item(
+        val id: String,
+        val priority: Priority,
+        val tone: Tone,
+        val dismissible: Boolean,
+    ) {
+        data class CriticalAlarm(
+            val code: String,
+            val shortLabel: String,
+            val isWaterTankEmpty: Boolean,
+            val detail: String,
+        ) : Item("alarm", Priority.P1_CRITICAL_ALARM, Tone.CRIT, dismissible = false)
+
+        data class UnknownWrite(
+            val isPreheatRecovery: Boolean,
+            val detail: String,
+        ) : Item("unknown", Priority.P2_UNKNOWN_WRITE, Tone.WARN, dismissible = false)
+
+        data class UnconfirmedDose(
+            val beanName: String,
+            val amountMg: Long,
+        ) : Item("dose", Priority.P3_UNCONFIRMED_DOSE, Tone.WARN, dismissible = true) {
+            val formattedGrams: String get() = BeanQuantity.formatGrams(amountMg)
+        }
+
+        data class CoolingGuide(
+            val correctedHundredthsC: Int,
+            val targetTempC: Int,
+        ) : Item("cooling", Priority.P4_COOLING_GUIDE, Tone.COOL, dismissible = true) {
+            val formattedCurrentC: String
+                get() = String.format(Locale.ROOT, "%.1f", correctedHundredthsC / 100.0)
+        }
+    }
+
+    data class Facts(
+        val extracting: Boolean,
+        val observeOnly: Boolean,
+        val running: Boolean,
+        val alarmBits: Int?,
+        val primaryAlarmShortLabel: String?,
+        val alarmDetail: String?,
+        val preheatRecoveryUnknown: Boolean,
+        val genericWriteUnknown: Boolean,
+        val unknownDetail: String?,
+        val unconfirmedDoseBeanName: String?,
+        val unconfirmedDoseAmountMg: Long?,
+        val studio: Boolean,
+        val targetTempC: Int?,
+        val correctedTempHundredthsC: Int?,
+    )
+
+    fun build(facts: Facts): List<Item> {
+        val items = ArrayList<Item>(4)
+
+        // P1: Blocking hardware alarm (C1..C14, unknown bit15; C16 advisory is non-blocking)
+        val bits = facts.alarmBits
+        if (facts.running && bits != null && !CoffeeAlarmPolicy.permitsNewControl(bits)) {
+            val firstBit = CoffeeAlarmPolicy.firstBlockingBit(bits)
+            val code = firstBit?.let(CoffeeAlarmCatalog::codeForBit).orEmpty()
+            val shortLabel = facts.primaryAlarmShortLabel?.takeIf { it.isNotBlank() } ?: code
+            val isWaterEmpty = firstBit == 9 || firstBit == 10 // C10 / C11
+            items += Item.CriticalAlarm(
+                code = code,
+                shortLabel = shortLabel,
+                isWaterTankEmpty = isWaterEmpty,
+                detail = facts.alarmDetail.orEmpty(),
+            )
+        }
+
+        // P2: Unknown write / disconnect protection recovery (replaces full-width preheatRecoveryBanner)
+        if (!facts.observeOnly && facts.running && (facts.preheatRecoveryUnknown || facts.genericWriteUnknown)) {
+            items += Item.UnknownWrite(
+                isPreheatRecovery = facts.preheatRecoveryUnknown,
+                detail = facts.unknownDetail.orEmpty(),
+            )
+        }
+
+        // P3: Unconfirmed prepared dose (auto-hidden when EXTRACTING)
+        if (!facts.observeOnly && !facts.extracting && facts.unconfirmedDoseAmountMg != null) {
+            items += Item.UnconfirmedDose(
+                beanName = facts.unconfirmedDoseBeanName.orEmpty(),
+                amountMg = facts.unconfirmedDoseAmountMg,
+            )
+        }
+
+        // P4: Overheat cooling guide (> target + 1.0°C using corrected measured temperature; auto-hidden when EXTRACTING)
+        val target = facts.targetTempC
+        val current = facts.correctedTempHundredthsC
+        if (!facts.observeOnly && !facts.extracting && facts.studio &&
+            target != null && current != null && isOverheatedForCooling(current, target)
+        ) {
+            items += Item.CoolingGuide(
+                correctedHundredthsC = current,
+                targetTempC = target,
+            )
+        }
+
+        return items
+    }
+
+    /** Strictly above target + 1.00 °C (matching AutoPreheatPresentation & BrewTemperaturePolicy). */
+    fun isOverheatedForCooling(correctedHundredthsC: Int, targetTempC: Int): Boolean =
+        correctedHundredthsC > targetTempC * 100 + 100
+}
+
+/** Stateful UI controller for collapse / expand / popover behavior of the single-pill island. */
+internal class ExtractionIslandController {
+    data class State(
+        val items: List<ExtractionIslandQueue.Item>,
+        val collapsed: Boolean,
+        val popoverOpen: Boolean,
+    ) {
+        val visible: Boolean get() = items.isNotEmpty()
+        val top: ExtractionIslandQueue.Item? get() = items.firstOrNull()
+        val moreCount: Int get() = (items.size - 1).coerceAtLeast(0)
+        val showInlineConfirm: Boolean
+            get() = !collapsed && moreCount == 0 && top is ExtractionIslandQueue.Item.UnconfirmedDose
+    }
+
+    private var collapsedItemId: String? = null
+    private var popoverOpen: Boolean = false
+    private var lastItems: List<ExtractionIslandQueue.Item> = emptyList()
+
+    fun update(items: List<ExtractionIslandQueue.Item>): State {
+        lastItems = items
+        if (items.isEmpty()) {
+            collapsedItemId = null
+            popoverOpen = false
+            return State(items, collapsed = false, popoverOpen = false)
+        }
+        val top = items.first()
+        if (items.size > 1 || !top.dismissible || collapsedItemId != top.id) {
+            collapsedItemId = null
+        }
+        return State(
+            items = items,
+            collapsed = collapsedItemId == top.id && top.dismissible && items.size == 1,
+            popoverOpen = popoverOpen,
+        )
+    }
+
+    fun collapseTop(): State {
+        val top = lastItems.firstOrNull()
+        if (top != null && top.dismissible && lastItems.size == 1) {
+            collapsedItemId = top.id
+            popoverOpen = false
+        }
+        return update(lastItems)
+    }
+
+    fun expandFromMini(): State {
+        collapsedItemId = null
+        return update(lastItems)
+    }
+
+    fun togglePopover(): State {
+        if (lastItems.isEmpty()) return update(lastItems)
+        if (collapsedItemId != null) {
+            collapsedItemId = null
+            popoverOpen = false
+            return update(lastItems)
+        }
+        popoverOpen = !popoverOpen
+        return update(lastItems)
+    }
+
+    fun closePopover(): State {
+        popoverOpen = false
+        return update(lastItems)
+    }
+
+    fun reset() {
+        collapsedItemId = null
+        popoverOpen = false
+        lastItems = emptyList()
+    }
+}
+
+/**
+ * Pure visibility & fade animation transition coordinator for `ExtractionDynamicIslandView`.
+ *
+ * Prevents the 140ms fade-out race where a new non-empty alert arrives while `alpha` is animating
+ * toward `0f`: the coordinator advances a monotonic generation token, cancels the outgoing fade,
+ * and ensures steady-state `VISIBLE + alpha = 1f` while ignoring stale `withEndAction` callbacks.
+ */
+internal class ExtractionIslandVisibilityState {
+    enum class Phase { HIDDEN, FADING_IN, SHOWN, FADING_OUT }
+
+    sealed interface Action {
+        data object None : Action
+        data class FadeIn(val token: Long, val resetAlphaToZero: Boolean) : Action
+        data class FadeOut(val token: Long) : Action
+        data class SnapGone(val token: Long) : Action
+    }
+
+    var phase: Phase = Phase.HIDDEN
+        private set
+    var token: Long = 0L
+        private set
+
+    fun transition(shouldBeVisible: Boolean, immediateHide: Boolean = false): Action {
+        if (!shouldBeVisible) {
+            return when (phase) {
+                Phase.HIDDEN -> Action.None
+                Phase.FADING_OUT -> if (immediateHide) {
+                    phase = Phase.HIDDEN
+                    Action.SnapGone(++token)
+                } else {
+                    Action.None
+                }
+                Phase.FADING_IN, Phase.SHOWN -> if (immediateHide) {
+                    phase = Phase.HIDDEN
+                    Action.SnapGone(++token)
+                } else {
+                    phase = Phase.FADING_OUT
+                    Action.FadeOut(++token)
+                }
+            }
+        }
+        return when (phase) {
+            Phase.HIDDEN -> {
+                phase = Phase.FADING_IN
+                Action.FadeIn(++token, resetAlphaToZero = true)
+            }
+            Phase.FADING_OUT -> {
+                // Critical P1 fix: interrupt outgoing 140ms fade-out from current alpha back to 1f.
+                phase = Phase.FADING_IN
+                Action.FadeIn(++token, resetAlphaToZero = false)
+            }
+            Phase.FADING_IN, Phase.SHOWN -> Action.None
+        }
+    }
+
+    fun onFadeInEnd(actionToken: Long): Boolean {
+        if (actionToken != token || phase != Phase.FADING_IN) return false
+        phase = Phase.SHOWN
+        return true
+    }
+
+    fun onFadeOutEnd(actionToken: Long): Boolean {
+        if (actionToken != token || phase != Phase.FADING_OUT) return false
+        phase = Phase.HIDDEN
+        return true
+    }
+
+    fun onDetached() {
+        ++token
+        phase = when (phase) {
+            Phase.FADING_OUT, Phase.HIDDEN -> Phase.HIDDEN
+            Phase.FADING_IN, Phase.SHOWN -> Phase.SHOWN
+        }
+    }
+}
+
+/** Exact 4-theme frosted translucent tokens matching studio-island-spec-v1.html. */
+internal object ExtractionIslandColors {
+    data class Palette(
+        val fill: Int,
+        val border: Int,
+        val ink: Int,
+        val dot: Int,
+        val dotHalo: Int,
+        val quickBtnFill: Int,
+        val quickBtnInk: Int,
+        val popoverFill: Int,
+    )
+
+    fun resolve(
+        tone: ExtractionIslandQueue.Tone,
+        studio: Boolean,
+        dark: Boolean,
+        photoWallpaper: Boolean,
+    ): Palette {
+        val popoverFill = when {
+            photoWallpaper && studio && dark -> 0xF51E1A18.toInt()
+            dark -> 0xF51A1A1E.toInt()
+            !studio -> 0xFAFFFFFF.toInt()
+            else -> 0xF5FFFFFF.toInt()
+        }
+        if (photoWallpaper && studio) {
+            return when (tone) {
+                ExtractionIslandQueue.Tone.CRIT -> Palette(
+                    fill = (if (dark) 0xED2E1718 else 0xF2FFF1F0).toInt(),
+                    border = (if (dark) 0xFF9E4240 else 0xFFE5A3A2).toInt(),
+                    ink = (if (dark) 0xFFFF9C9A else 0xFFB5302D).toInt(),
+                    dot = (if (dark) 0xFFFF7772 else 0xFFC73D38).toInt(),
+                    dotHalo = 0x2EC73D38,
+                    quickBtnFill = (if (dark) 0xFFF5A63A else 0xFFE58517).toInt(),
+                    quickBtnInk = (if (dark) 0xFF16120D else 0xFFFFFFFF).toInt(),
+                    popoverFill = popoverFill,
+                )
+                ExtractionIslandQueue.Tone.WARN -> Palette(
+                    fill = (if (dark) 0xED362A1B else 0xF2FFF5E8).toInt(),
+                    border = (if (dark) 0xFFB39256 else 0xFFD7B782).toInt(),
+                    ink = (if (dark) 0xFFF2D694 else 0xFF795119).toInt(),
+                    dot = (if (dark) 0xFFF5A63A else 0xFFE58517).toInt(),
+                    dotHalo = 0x2EE58517,
+                    quickBtnFill = (if (dark) 0xFFF5A63A else 0xFFE58517).toInt(),
+                    quickBtnInk = (if (dark) 0xFF16120D else 0xFFFFFFFF).toInt(),
+                    popoverFill = popoverFill,
+                )
+                ExtractionIslandQueue.Tone.COOL -> Palette(
+                    fill = (if (dark) 0xED152536 else 0xF2EEF5FF).toInt(),
+                    border = (if (dark) 0xFF3E6B9C else 0xFF97BFE9).toInt(),
+                    ink = (if (dark) 0xFF9BCEFF else 0xFF185296).toInt(),
+                    dot = (if (dark) 0xFF6EA8FF else 0xFF2574DB).toInt(),
+                    dotHalo = 0x2E2574DB,
+                    quickBtnFill = (if (dark) 0xFF6EA8FF else 0xFF2574DB).toInt(),
+                    quickBtnInk = 0xFFFFFFFF.toInt(),
+                    popoverFill = popoverFill,
+                )
+            }
+        }
+        val lightAlpha = if (studio) 0xEB else 0xF0
+        val darkAlpha = if (studio) 0xE6 else 0xEB
+        fun argb(alpha: Int, rgbHex: Int): Int = (alpha shl 24) or (rgbHex and 0x00FFFFFF)
+        return when (tone) {
+            ExtractionIslandQueue.Tone.CRIT -> Palette(
+                fill = if (dark) argb(darkAlpha, 0x2C1819) else argb(lightAlpha, 0xFFF1F0),
+                border = (if (dark) 0xFF8A3331 else 0xFFE5A3A2).toInt(),
+                ink = (if (dark) 0xFFF08A88 else 0xFFB5302D).toInt(),
+                dot = (if (dark) 0xFFFF7772 else 0xFFC73D38).toInt(),
+                dotHalo = 0x2EC73D38,
+                quickBtnFill = (if (dark) 0xFFF5A63A else 0xFFE58517).toInt(),
+                quickBtnInk = (if (dark) 0xFF16120D else 0xFFFFFFFF).toInt(),
+                popoverFill = popoverFill,
+            )
+            ExtractionIslandQueue.Tone.WARN -> Palette(
+                fill = if (dark) argb(darkAlpha, 0x382F22) else argb(lightAlpha, 0xFFF5E8),
+                border = (if (dark) 0xFFA78B52 else 0xFFD7B782).toInt(),
+                ink = (if (dark) 0xFFEACB87 else 0xFF795119).toInt(),
+                dot = (if (dark) 0xFFF5A63A else 0xFFE58517).toInt(),
+                dotHalo = 0x2EE58517,
+                quickBtnFill = (if (dark) 0xFFF5A63A else 0xFFE58517).toInt(),
+                quickBtnInk = (if (dark) 0xFF16120D else 0xFFFFFFFF).toInt(),
+                popoverFill = popoverFill,
+            )
+            ExtractionIslandQueue.Tone.COOL -> Palette(
+                fill = if (dark) argb(darkAlpha, 0x162638) else argb(lightAlpha, 0xEEF5FF),
+                border = (if (dark) 0xFF345C88 else 0xFF97BFE9).toInt(),
+                ink = (if (dark) 0xFF8DC3FF else 0xFF185296).toInt(),
+                dot = (if (dark) 0xFF6EA8FF else 0xFF2574DB).toInt(),
+                dotHalo = 0x2E2574DB,
+                quickBtnFill = (if (dark) 0xFF6EA8FF else 0xFF2574DB).toInt(),
+                quickBtnInk = 0xFFFFFFFF.toInt(),
+                popoverFill = popoverFill,
+            )
+        }
+    }
+}

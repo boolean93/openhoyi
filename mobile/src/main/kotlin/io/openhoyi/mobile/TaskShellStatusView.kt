@@ -42,8 +42,15 @@ internal class TaskShellStatusView(
     private var mode: TaskNavigationMode? = null
     private var compactRailMode: Boolean = false
     private var quickDeviceDialog: AlertDialog? = null
+    private var preheatInfoDialog: AlertDialog? = null
+    private var preheatInfoBody: TextView? = null
+    private var quickDialogPreheatPanel: LinearLayout? = null
+    private var quickDialogPreheatTitle: TextView? = null
+    private var quickDialogPreheatSub: TextView? = null
+    private var quickDialogCancelBtn: Button? = null
     private var basePadding = SystemBarInsets.ZERO
     private var systemBarInsets = SystemBarInsets.ZERO
+    private var currentPreheatSnapshot = StudioPreheatNavPresentation.Snapshot(StudioPreheatNavPresentation.Mode.STANDBY)
 
     fun setSystemBarInsets(insets: SystemBarInsets) {
         if (systemBarInsets == insets) return
@@ -96,7 +103,11 @@ internal class TaskShellStatusView(
         addView(name, LayoutParams(-1, -2)); addView(status, LayoutParams(-1, -2))
         setOnClickListener {
             dismissQuickDeviceDialog()
-            host.openSettingsSection("devices")
+            if (id == "task-shell-coffee-facts" && currentPreheatSnapshot.isWarming) {
+                showPreheatInfoDialog()
+            } else {
+                host.openSettingsSection("devices")
+            }
         }
     }
     private val coffeeFacts = facts("task-shell-coffee-facts", coffeeName, coffeeStatus)
@@ -173,7 +184,14 @@ internal class TaskShellStatusView(
     private val coffeeRetry=action("task-shell-coffee-retry",onReconnectCoffee)
     private var retryAfterSleep = false
     private val sleep = action("task-shell-sleep") {
-        if (retryAfterSleep) onSleepReconnect() else onSleep()
+        if (currentPreheatSnapshot.isWarming) {
+            dismissPreheatInfoDialog()
+            host.cancelBrewPreparationFromShell()
+        } else if (retryAfterSleep) {
+            onSleepReconnect()
+        } else {
+            onSleep()
+        }
     }.apply {
         setSingleLine(true);maxLines=1
     }
@@ -475,9 +493,65 @@ internal class TaskShellStatusView(
         hiddenDetailHolder.addView(scaleGroup, LayoutParams(-1, -2))
     }
 
+    private fun dismissPreheatInfoDialog() {
+        val dialog = preheatInfoDialog ?: return
+        preheatInfoDialog = null
+        preheatInfoBody = null
+        dialog.setOnDismissListener(null)
+        if (dialog.isShowing) dialog.dismiss()
+    }
+
+    private fun preheatInfoText(model: StudioPreheatNavPresentation.Snapshot): String {
+        val target = model.targetC ?: return ""
+        val temp = model.formattedTemp()
+        return model.curveName?.let { name ->
+            host.getString(R.string.preheat_info_body_with_curve, name, temp, target)
+        } ?: host.getString(R.string.preheat_info_body_no_curve, temp, target)
+    }
+
+    private fun showPreheatInfoDialog() {
+        val model = currentPreheatSnapshot
+        if (!model.isWarming || preheatInfoDialog != null || host.isFinishing || host.isDestroyed) return
+        val body = TextView(host).apply {
+            tag = "task-shell-preheat-info-body"
+            style.apply(this, TaskProductVisualStyle.Type(14, 400, 20), secondary = true)
+            fontFeatureSettings = "tnum"
+            setPadding(style.dp(24), style.dp(12), style.dp(24), style.dp(4))
+            text = preheatInfoText(model)
+        }
+        val dialog = AlertDialog.Builder(host)
+            .setTitle(R.string.preheat_info_title)
+            .setView(body)
+            .setNegativeButton(R.string.preheat_info_close, null)
+            .setPositiveButton(R.string.preheat_nav_cancel) { _, _ ->
+                host.cancelBrewPreparationFromShell()
+            }
+            .create()
+        dialog.setOnDismissListener {
+            if (preheatInfoDialog === dialog) {
+                preheatInfoDialog = null
+                preheatInfoBody = null
+            }
+        }
+        preheatInfoDialog = dialog
+        preheatInfoBody = body
+        host.trackDialog(dialog)
+        try {
+            AppDialog.show(dialog)
+        } catch (_: RuntimeException) {
+            dialog.setOnDismissListener(null)
+            preheatInfoDialog = null
+            preheatInfoBody = null
+        }
+    }
+
     private fun dismissQuickDeviceDialog() {
         val dialog = quickDeviceDialog ?: return
         quickDeviceDialog = null
+        quickDialogPreheatPanel = null
+        quickDialogPreheatTitle = null
+        quickDialogPreheatSub = null
+        quickDialogCancelBtn = null
         // Clear listener before dismiss so Android's async DISMISS callback cannot
         // detach views already reparented by a newer mode switch or dialog instance.
         dialog.setOnDismissListener(null)
@@ -494,11 +568,54 @@ internal class TaskShellStatusView(
         // Keep facts weighted inside each column so both bottom action buttons align on one horizontal baseline.
         coffeeFacts.layoutParams = LayoutParams(-1, LayoutParams.WRAP_CONTENT, 1f)
         scaleFacts.layoutParams = LayoutParams(-1, LayoutParams.WRAP_CONTENT, 1f)
+
+        val leftHost = LinearLayout(host).apply {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val preheatPanel = LinearLayout(host).apply {
+            tag = "task-shell-quick-dialog-preheat"
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = GONE
+        }
+        val qdTitle = TextView(host).apply {
+            style.apply(this, TaskProductVisualStyle.Type(15, 700, 20))
+            fontFeatureSettings = "tnum"
+        }
+        val qdSub = TextView(host).apply {
+            style.apply(this, TaskProductVisualStyle.Type(13, 400, 18), secondary = true)
+            fontFeatureSettings = "tnum"
+        }
+        val qdCancel = Button(host).apply {
+            tag = "task-shell-quick-dialog-cancel-preheat"
+            style.button(this, outline = true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            minHeight = style.dp(48)
+            minimumHeight = style.dp(48)
+            text = host.getString(R.string.preheat_nav_cancel)
+            setOnClickListener {
+                dismissQuickDeviceDialog()
+                host.cancelBrewPreparationFromShell()
+            }
+        }
+        preheatPanel.addView(qdTitle, LayoutParams(-1, -2))
+        preheatPanel.addView(qdSub, LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
+        preheatPanel.addView(qdCancel, LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+
+        quickDialogPreheatPanel = preheatPanel
+        quickDialogPreheatTitle = qdTitle
+        quickDialogPreheatSub = qdSub
+        quickDialogCancelBtn = qdCancel
+
+        leftHost.addView(preheatPanel, LayoutParams(-1, -2))
+        leftHost.addView(coffeeGroup, LayoutParams(-1, -2))
+
         val body = LinearLayout(host).apply {
             orientation = HORIZONTAL
             isBaselineAligned = false
             setPadding(style.dp(16), style.dp(8), style.dp(16), style.dp(8))
-            addView(coffeeGroup, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            addView(leftHost, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
             addView(View(host).apply { setBackgroundColor(style.border) }, LayoutParams(style.dp(1).coerceAtLeast(1), LayoutParams.MATCH_PARENT).apply {
                 marginStart = style.dp(12)
                 marginEnd = style.dp(12)
@@ -517,20 +634,49 @@ internal class TaskShellStatusView(
         dialog.setOnDismissListener {
             if (quickDeviceDialog !== dialog) return@setOnDismissListener
             quickDeviceDialog = null
+            quickDialogPreheatPanel = null
+            quickDialogPreheatTitle = null
+            quickDialogPreheatSub = null
+            quickDialogCancelBtn = null
             restoreGroupsToHiddenHolderIfCompact()
         }
         quickDeviceDialog = dialog
+        updateQuickDialogPreheatUi()
         host.trackDialog(dialog)
         try {
             AppDialog.show(dialog)
         } catch (_: RuntimeException) {
             dialog.setOnDismissListener(null)
             quickDeviceDialog = null
+            quickDialogPreheatPanel = null
+            quickDialogPreheatTitle = null
+            quickDialogPreheatSub = null
+            quickDialogCancelBtn = null
             restoreGroupsToHiddenHolderIfCompact()
         }
     }
 
+    private fun updateQuickDialogPreheatUi() {
+        val panel = quickDialogPreheatPanel ?: return
+        val model = currentPreheatSnapshot
+        if (!model.isWarming) {
+            panel.visibility = GONE
+            coffeeGroup.visibility = VISIBLE
+            return
+        }
+        panel.visibility = VISIBLE
+        coffeeGroup.visibility = GONE
+        val amber = StudioPreheatNavPresentation.amberDotColor(HoyiUi.dark(host))
+        val titleRaw = "● ${host.getString(R.string.preheat_info_title)}"
+        quickDialogPreheatTitle?.text = SpannableString(titleRaw).apply {
+            setSpan(ForegroundColorSpan(amber), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        quickDialogPreheatSub?.text = preheatInfoText(model)
+        quickDialogCancelBtn?.isEnabled = model.canCancel
+    }
+
     override fun onDetachedFromWindow() {
+        dismissPreheatInfoDialog()
         dismissQuickDeviceDialog()
         super.onDetachedFromWindow()
     }
@@ -639,8 +785,9 @@ internal class TaskShellStatusView(
 
     fun present(owner: MobileService?) {
         val snapshot = owner?.snapshot ?: MobileSnapshot()
+        val now = MobileMonotonicClock.elapsedRealtime()
         val idle = LiveTelemetry.machineDisplay(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt,
-            MobileMonotonicClock.elapsedRealtime()) as? IdleTelemetry
+            now) as? IdleTelemetry
         val active = owner?.manualShotActive == true || owner?.shotState in setOf(
             ExtractionState.STARTING, ExtractionState.RUNNING, ExtractionState.STOP_REQUESTED)
         val settingBusy = owner?.blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING,
@@ -660,13 +807,42 @@ internal class TaskShellStatusView(
             shotObservation=owner?.shotStartObservation,
             requiresStartObservation=owner?.usesAutomaticBoilerSettingsSync==true,
             legacyFlowObserved=owner?.hasObservedExtractionFlow==true)
-        val status = host.getString(statusId)
-        val compactStatus=host.getString(SleepPresentation.compactStatus(statusId))
+        val app = host.application as MobileApplication
+        val preheatCurveName = owner?.effectivePreheatProfileId?.let { id ->
+            runCatching { app.curves.find(id)?.name }.getOrNull()
+        }
+        val preheatSnap = StudioPreheatNavPresentation.resolve(
+            running = owner?.running == true,
+            coffeeState = snapshot.coffeeState,
+            preparationState = owner?.brewPreparationState ?: BrewPreparation.State.IDLE,
+            effectiveTargetC = owner?.effectivePreheatTargetC,
+            correctedHundredthsC = owner?.displayCorrectedBrewTemperature(now) ?: owner?.currentCorrectedBrewTemperature(),
+            curveName = preheatCurveName,
+            canCancel = owner?.running == true && owner.manualShotActive != true && owner.brewWaitCancelBlock == null,
+            shotActive = active,
+            sleepRaw = idle?.sleepStateRaw,
+        )
+        currentPreheatSnapshot = preheatSnap
+        val displayStatusId = if (preheatSnap.holdingReady && statusId in setOf(
+                R.string.auto_preheat_heating,
+                R.string.task_shell_machine_preheat_ready,
+                R.string.home_boiler_preheat_occupied,
+            )) R.string.task_shell_machine_awake else statusId
+        val status = if (preheatSnap.isWarming) host.getString(R.string.preheat_nav_status_warming)
+            else host.getString(displayStatusId)
+        val compactStatus = if (preheatSnap.isWarming) host.getString(R.string.preheat_nav_status_warming)
+            else host.getString(SleepPresentation.compactStatus(displayStatusId))
         val coffeeLine = "● $compactStatus"
-        if (coffeeStatus.text.toString() != coffeeLine || compactCoffeeStatus.text.toString() != coffeeLine) {
-            val colored = SpannableString(coffeeLine)
-            colored.setSpan(ForegroundColorSpan(if (statusId == R.string.task_shell_machine_awake)
-                host.getColor(R.color.mobile_success) else style.muted), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val dotColor = when {
+            preheatSnap.isWarming -> StudioPreheatNavPresentation.amberDotColor(HoyiUi.dark(host))
+            displayStatusId == R.string.task_shell_machine_awake -> host.getColor(R.color.mobile_success)
+            else -> style.muted
+        }
+        val colored = SpannableString(coffeeLine).apply {
+            setSpan(ForegroundColorSpan(dotColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (coffeeStatus.text.toString() != coffeeLine ||
+            (coffeeStatus.text as? Spanned)?.getSpans(0, 1, ForegroundColorSpan::class.java)?.firstOrNull()?.foregroundColor != dotColor) {
             coffeeStatus.text = colored
             compactCoffeeStatus.text = colored
         }
@@ -695,25 +871,39 @@ internal class TaskShellStatusView(
         } else clearRetryIcon(coffeeRetry)
         coffeeRetry.isEnabled=TaskShellDeviceStatus.canReconnect(snapshot.coffeeState,active)
         coffeeRetry.describe(coffeeName.text.toString()+" · "+status+" · "+coffeeAction)
-        val asleep = statusId in setOf(R.string.task_shell_machine_asleep,R.string.sleep_status_last_confirmed)
+        val asleep = displayStatusId in setOf(R.string.task_shell_machine_asleep,R.string.sleep_status_last_confirmed)
         sleep.visibility=if(snapshot.coffeeState==DeviceState.READY || owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP,SleepNowTracker.State.UNKNOWN))View.VISIBLE else View.GONE
         retryAfterSleep = asleep
-        val sleepAction = host.getString(if (asleep) R.string.task_shell_sleep_wake
-            else R.string.task_shell_action_sleep)
+        val sleepAction = when {
+            preheatSnap.isWarming -> host.getString(
+                if (mode == TaskNavigationMode.BOTTOM) R.string.preheat_nav_cancel_short else R.string.preheat_nav_cancel,
+            )
+            asleep -> host.getString(R.string.task_shell_sleep_wake)
+            else -> host.getString(R.string.task_shell_action_sleep)
+        }
         sleep.label(sleepAction) // Text alone preserves the full label at the actual 104dp rail width.
         val sleepReason = when {
+            preheatSnap.isWarming -> null
             asleep -> host.getString(R.string.task_shell_sleep_wake_hint)
             owner?.machineControlAttentionMessage != null -> owner.machineControlAttentionMessage
-            owner != null && owner.brewPreparationState != BrewPreparation.State.IDLE ->
+            owner != null && owner.brewPreparationState != BrewPreparation.State.IDLE && !preheatSnap.holdingReady ->
                 host.getString(R.string.task_shell_sleep_preparing_reason)
             else -> null
         }
         sleep.describe(coffeeName.text.toString() + " · " + status + " · " + sleepAction +
             (sleepReason?.let { " · $it" } ?: ""))
-        sleep.isEnabled = if (asleep) owner?.canReconnectAfterSleep == true else owner?.running == true && !active && !settingBusy &&
-            owner.brewPreparationState == BrewPreparation.State.IDLE && idle?.sleepStateRaw == 0 &&
+        sleep.isEnabled = if (preheatSnap.isWarming) preheatSnap.canCancel
+            else if (asleep) owner?.canReconnectAfterSleep == true else owner?.running == true && !active && !settingBusy &&
+            (owner.brewPreparationState == BrewPreparation.State.IDLE || preheatSnap.holdingReady) && idle?.sleepStateRaw == 0 &&
             owner.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP,
                 SleepNowTracker.State.UNKNOWN) && owner.machineControlSafetyMessage == null
+
+        if (preheatSnap.isWarming) {
+            preheatInfoBody?.text = preheatInfoText(preheatSnap)
+        } else {
+            dismissPreheatInfoDialog()
+        }
+        updateQuickDialogPreheatUi()
 
         val state = snapshot.scaleState
         val connecting = TaskShellDeviceStatus.connecting(state)

@@ -28,6 +28,57 @@ internal class MobileNotificationDisplay(private val context: Context) {
         manager.createNotificationChannel(NotificationChannel(connection, context.getString(R.string.home_device_connection), NotificationManager.IMPORTANCE_LOW))
         manager.createNotificationChannel(NotificationChannel(safety, context.getString(R.string.notification_safety_channel), NotificationManager.IMPORTANCE_HIGH))
     }
+    fun createPreheatChannel(manager: NotificationManager, preheatChannel: String) {
+        val ch = NotificationChannel(
+            preheatChannel,
+            context.getString(R.string.preheat_notification_channel),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(ch)
+    }
+    fun preheatProgress(
+        title: String,
+        body: String,
+        preheatChannel: String,
+        ongoing: Boolean,
+        showCancelAction: Boolean,
+    ): Notification {
+        val openRoute = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN_EXTRACTION, true)
+        val open = PendingIntent.getActivity(
+            context,
+            4,
+            openRoute,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = Notification.Builder(context, preheatChannel)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setContentIntent(open)
+            .setOnlyAlertOnce(true)
+            .setOngoing(ongoing)
+            .setAutoCancel(!ongoing)
+        if (showCancelAction) {
+            val cancelIntent = Intent(context, MobileService::class.java).setAction(MobileService.CANCEL_PREHEAT)
+            val cancelPi = PendingIntent.getService(
+                context,
+                5,
+                cancelIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(
+                Notification.Action.Builder(null, context.getString(R.string.preheat_nav_cancel), cancelPi).build(),
+            )
+        }
+        return builder.build()
+    }
     fun createSyncChannel(manager: NotificationManager, syncChannel: String) {
         val ch = NotificationChannel(
             syncChannel,
