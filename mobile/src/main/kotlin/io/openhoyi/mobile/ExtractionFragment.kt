@@ -89,6 +89,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var preheatRecoveryMessage: TextView
     private lateinit var missingScaleBanner: LinearLayout
     private lateinit var missingScaleMessage: TextView
+    private lateinit var dynamicIsland: ExtractionDynamicIslandView
+    private lateinit var compareButton: ExtractionCompareButton
+    private var compactControlsActive: Boolean = false
     private lateinit var missingScaleConnectButton: Button
     private var lastPreheatRecoveryFeedback: String? = null
     private var dismissedRightLeverMismatchShotId: String? = null
@@ -123,8 +126,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var referenceChoice: Button
     private lateinit var stageTargets: TextView
     private var referenceId: String? = null
+    private var referenceStartedAtMs: Long? = null
     private var referenceCurveId: String? = null
     private var referenceAllowAnyCurve: Boolean = false
+    private var currentIslandItems: List<ExtractionIslandQueue.Item> = emptyList()
+    private var lastToolBadgeDot = ExtractionIslandPolicy.ToolBadge.NONE
     private enum class StartButtonTone { READY, PREHEATING, COOLING, BLOCKED }
     private lateinit var start: Button
     private lateinit var protectedStart: Button
@@ -504,43 +510,79 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         // One natural identity row (at least 56dp); live metrics share the footer actions.
         content.removeView(pageHeader)
         chartHost.addView(pageHeader, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.TOP).apply { marginEnd = 0 })
+        dynamicIsland = ExtractionDynamicIslandView(
+            context = host,
+            style = style,
+            compactLandscape = compactLandscape,
+            portraitViewport = portraitLive,
+            onInspectAlarm = { showTools() },
+            onVerifyUnknownWrite = { isPreheat -> verifyUnknownWriteFromIsland(isPreheat) },
+            onConfirmDose = { confirmUnconfirmedDoseInPlace() },
+        )
+        val islandTopGapDp = if (compactLandscape) 4 else if (!style.studio) 8 else 6
+        chartHost.addView(
+            dynamicIsland,
+            FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(if (compactLandscape) 40 else if (portraitLive) 76 else 52)
+            },
+        )
         pageHeader.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val previous = chart.liveHeaderHeightPx
             chart.liveHeaderHeightPx = pageHeader.height
+            val islandLp = dynamicIsland.layoutParams as FrameLayout.LayoutParams
+            val targetTop = (pageHeader.height.takeIf { it > 0 } ?: dp(46)) + dp(islandTopGapDp)
+            if (islandLp.topMargin != targetTop) {
+                islandLp.topMargin = targetTop
+                dynamicIsland.layoutParams = islandLp
+            }
             if (chart.liveHeaderHeightPx != previous) workspace.requestLayout()
         }
-        seriesSelector = ChartSeriesSelector(chart)
+        val compactHeaderPills = compactLandscape || portraitLive
+        seriesSelector = ChartSeriesSelector(chart, compactHeight = compactHeaderPills)
         val chartControlsRow = portraitIdentityRow ?: pageHeader
         chartControlsRow.addView(seriesSelector!!.button,
             LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4) })
+        compareButton = ExtractionCompareButton(
+            context = host,
+            style = style,
+            visual = visual,
+            compactHeight = compactHeaderPills,
+            onChooseReference = { chooseReference() },
+            onClearReference = { clearReference() },
+        )
+        chartControlsRow.addView(compareButton,
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
+        val toolPillInsetDp = if (compactHeaderPills) 8 else 6
+        val toolPillHeightDp = if (compactHeaderPills) 32f else 36f
         val chartTools = object : Button(host) {
             private val badge = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
             override fun onDraw(canvas: android.graphics.Canvas) {
                 super.onDraw(canvas)
-                val badgeState = ExtractionStatusPresentation.badgeFor(statusNotices.map { it.signal })
-                if (badgeState == ExtractionStatusPresentation.Badge.NONE) return
+                val badgeDot = ExtractionIslandPolicy.toolsBadgeDot(
+                    statusNotices.map { it.signal },
+                    currentIslandItems,
+                )
+                if (badgeDot == ExtractionIslandPolicy.ToolBadge.NONE) return
                 val d = resources.displayMetrics.density
+                val smallPill = compactHeaderPills || compactControlsActive
                 val cx = width - 5.5f * d
-                val cy = 11f * d
+                val cy = (if (smallPill) 10.5f else 8.5f) * d
                 badge.style = android.graphics.Paint.Style.FILL
                 badge.color = style.surface
-                canvas.drawCircle(cx, cy, 6.5f * d, badge)
-                badge.color = if (badgeState == ExtractionStatusPresentation.Badge.CRITICAL) visual.stop else visual.warningInk
-                canvas.drawCircle(cx, cy, 5f * d, badge)
-                badge.color = android.graphics.Color.WHITE
-                badge.strokeWidth = 1.2f * d
-                badge.strokeCap = android.graphics.Paint.Cap.ROUND
-                canvas.drawLine(cx, cy - 2.1f * d, cx, cy + 0.7f * d, badge)
-                canvas.drawCircle(cx, cy + 2.5f * d, 0.85f * d, badge)
+                canvas.drawCircle(cx, cy, 4f * d, badge)
+                badge.color = visual.stop
+                canvas.drawCircle(cx, cy, 3f * d, badge)
             }
         }.apply {
             text = getString(R.string.task_tools); contentDescription = text
             tag = "product/extraction/chart-tools"
             style.button(this)
             setTextColor(style.ink)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (compactHeaderPills) 12f else 12.5f)
+            typeface = TaskTypography.face(host, 500)
+            includeFontPadding = false
             minWidth = 0; minimumWidth = dp(48); minHeight = dp(48); minimumHeight = dp(48)
             gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(4), dp(14), dp(4))
             val chipRadius = dp(if (style.studio) 999 else 10).toFloat()
             val pill = android.graphics.drawable.GradientDrawable().apply {
                 setColor(visual.liveHeaderChipFill)
@@ -552,12 +594,18 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }
             background = android.graphics.drawable.InsetDrawable(
                 android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected), pill, mask),
-                0, dp(6), 0, dp(6),
+                0, dp(toolPillInsetDp), 0, dp(toolPillInsetDp),
             )
             if (style.studio) {
-                StudioCapsuleGeometry.applyTo(this, heightDp = 36f, verticalPaddingDp = 6, baseTextMarginDp = 12f, leadingIconDp = 18f)
+                StudioCapsuleGeometry.applyTo(
+                    this,
+                    heightDp = toolPillHeightDp,
+                    verticalPaddingDp = toolPillInsetDp,
+                    baseTextMarginDp = 12f,
+                    leadingIconDp = 18f,
+                )
             } else {
-                setPadding(dp(14), dp(6), dp(14), dp(6))
+                setPadding(dp(12), dp(toolPillInsetDp), dp(12), dp(toolPillInsetDp))
             }
             setCompoundDrawablesRelativeWithIntrinsicBounds(ExtractionToolsDrawable(resources.displayMetrics.density, style.ink), null, null, null)
             compoundDrawablePadding = dp(6)
@@ -565,32 +613,67 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         automaticReview = ShotReviewToolEntry(host, chartTools, style)
         chartToolsButton=chartTools
-        chartControlsRow.addView(chartTools, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
-        // On a narrow window move the two display-only controls next to elapsed metadata;
+        chartControlsRow.addView(chartTools, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
+        // On a narrow window move the display-only controls next to elapsed metadata;
         // STOP remains in its own footer.
         val seriesButton = requireNotNull(seriesSelector).button
         var controlsInMetadata = false
         fun compactChartControls(width: Int) {
             val available = width / resources.configuration.fontScale.coerceAtLeast(1f)
             val compact = available < dp(if (compactLandscape) 640 else 420)
+            compactControlsActive = compact
+            val smallPill = compactHeaderPills || compact
+            val pillInset = dp(if (smallPill) 8 else 6)
+            val pillHeightDp = if (smallPill) 32f else 36f
             if (portraitMetadataRow != null && compact != controlsInMetadata) {
                 controlsInMetadata = compact
                 val target = if (compact) portraitMetadataRow else chartControlsRow
-                listOf(seriesButton, chartTools).forEachIndexed { index, button ->
+                listOf(seriesButton, compareButton, chartTools).forEachIndexed { index, button ->
                     (button.parent as? LinearLayout)?.removeView(button)
-                    val params = LinearLayout.LayoutParams(if (compact) dp(48) else -2, -2).apply {
-                        marginStart = dp(if (index == 0) 4 else if (compact) 6 else 10)
+                    val isIconOnlyTool = compact && button === chartTools
+                    val params = LinearLayout.LayoutParams(
+                        if (isIconOnlyTool || (compact && button === seriesButton)) dp(48) else -2,
+                        -2,
+                    ).apply {
+                        marginStart = dp(if (index == 0) 4 else 6)
                     }
                     target.addView(button, params)
                 }
             }
             seriesSelector?.setCompactButton(compact)
+            compareButton.setCompact(compact)
+            val chipRadius = dp(if (style.studio) 999 else 10).toFloat()
+            val toolPill = android.graphics.drawable.GradientDrawable().apply {
+                setColor(visual.liveHeaderChipFill)
+                cornerRadius = chipRadius
+                setStroke(borderWidth, visual.liveHeaderChipBorder)
+            }
+            val toolMask = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.WHITE); cornerRadius = chipRadius
+            }
+            chartTools.background = android.graphics.drawable.InsetDrawable(
+                android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected), toolPill, toolMask),
+                0, pillInset, 0, pillInset,
+            )
+            chartTools.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (smallPill) 12f else 12.5f)
             val toolLabel = if (compact) "" else getString(R.string.task_tools)
             if (chartTools.text.toString() != toolLabel) {
                 chartTools.text = toolLabel
                 chartTools.gravity = if (compact) android.view.Gravity.CENTER else android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-                chartTools.setPadding(dp(if (compact) 15 else 14), dp(6), dp(if (compact) 15 else 14), dp(6))
                 chartTools.compoundDrawablePadding = dp(if (compact) 0 else 6)
+            }
+            if (compact) {
+                chartTools.setPadding(dp(15), pillInset, dp(15), pillInset)
+            } else if (style.studio) {
+                StudioCapsuleGeometry.applyTo(
+                    chartTools,
+                    heightDp = pillHeightDp,
+                    verticalPaddingDp = if (smallPill) 8 else 6,
+                    baseTextMarginDp = 12f,
+                    leadingIconDp = 18f,
+                )
+            } else {
+                chartTools.setPadding(dp(12), pillInset, dp(12), pillInset)
             }
         }
         compactChartControls(resources.displayMetrics.widthPixels)
@@ -863,6 +946,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 } == true
             },
             onRefresh = { if (isAdded) render() },
+            onConfirmUnconfirmedDose = { confirmUnconfirmedDoseInPlace() },
         )
         val actionButtons = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }.also {
             actionButtonsContainer = it
@@ -968,6 +1052,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         recipeDock.invalidate()
         extractionWorkspace.presetDockRequested = false
         seriesSelector?.close()
+        if (::dynamicIsland.isInitialized) dynamicIsland.dismissPopover()
         if (::chart.isInitialized) chart.dismissInspection()
         toolsDialog?.dismiss();toolsDialog=null;toolsPanel=null
         statusDetailsDialog?.dismiss();statusDetailsDialog=null
@@ -1828,6 +1913,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             referenceCurveId = referenceCurve
             loadReference(referenceId, referenceCurve, allowAnyCurve = referenceAllowAnyCurve)
         }
+        compareButton.present(
+            enabled = referenceCurve != null,
+            active = referenceId != null,
+            shortReferenceName = referenceStartedAtMs?.let { ExtractionComparePresentation.formatShortReferenceTime(it) }
+                ?: ExtractionComparePresentation.extractShortLabel(chart.referenceLabel),
+            compact = compactControlsActive,
+        )
         stageTargets.show(plottedItem?.let { source ->
             val targets=CurveStageParameters.pressureTargets(source)
             if(targets.isNotEmpty())
@@ -1858,9 +1950,14 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val preheatModel = AutoPreheatPresentation.describe(AutoPreheatPresentation.Facts(
             showPreheatStatus, owner?.running == true && snapshot.coffeeState == DeviceState.READY,
             preparation, profile?.id, profile?.temperatureC,
-            owner?.brewPreparationProfileId, owner?.brewPreparationTargetC,
+            owner?.effectivePreheatProfileId, owner?.effectivePreheatTargetC,
             corrected, owner?.autoPreheatInitialTemperature))
+        val hardwareAlarmBlockLabelRes = ExtractionIslandPolicy.hardwareAlarmStartLabelRes(
+            running = owner?.running == true,
+            alarmBits = snapshot.alarmBits,
+        )
         val startTone = when {
+            hardwareAlarmBlockLabelRes != null -> StartButtonTone.BLOCKED
             preheatModel.phase == AutoPreheatPresentation.Phase.COOLING -> StartButtonTone.COOLING
             preheatModel.phase in setOf(AutoPreheatPresentation.Phase.SENDING, AutoPreheatPresentation.Phase.WAITING) ||
                 preparation in setOf(BrewPreparation.State.WRITING, BrewPreparation.State.WAITING_TEMP) -> StartButtonTone.PREHEATING
@@ -1917,9 +2014,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             StartButtonTone.COOLING -> visual.liveCoolingProgress
             else -> visual.livePreheatingProgress
         }
-        val buttonMessage = if (pendingDeferredStart) shotLabel(ExtractionState.STARTING)
-        else if (showPreheatStatus) AutoPreheatPresentation.buttonMessage(preheatModel, preparation, owner?.autoPreheatMessage)
-        else null
+        val buttonMessage = when {
+            hardwareAlarmBlockLabelRes != null -> getString(hardwareAlarmBlockLabelRes)
+            pendingDeferredStart -> shotLabel(ExtractionState.STARTING)
+            showPreheatStatus -> AutoPreheatPresentation.buttonMessage(preheatModel, preparation, owner?.autoPreheatMessage)
+            else -> null
+        }
         AutoPreheatButton.bind(startAction, preheatModel, corrected, profile?.temperatureC,
             buttonMessage, progressColor = progressBarColor)
         startAction.contentDescription = listOfNotNull(startAction.contentDescription?.toString(), readinessBlock ?: studioReadinessBlock)
@@ -1968,11 +2068,51 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             owner.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT &&
             owner.machineWriteAcknowledgementAvailable
         if (!showPreheatRecovery) lastPreheatRecoveryFeedback = null
-        preheatRecoveryBanner.visibility = if (showPreheatRecovery) View.VISIBLE else View.GONE
-        if (showPreheatRecovery) {
-            preheatRecoveryMessage.show(
-                lastPreheatRecoveryFeedback ?: owner?.machineWriteSafetyMessage ?: getString(R.string.machine_recovery_brew_wait)
+        // P0-4 Scheme B: full-width preheatRecoveryBanner is replaced by Dynamic Island P2 micro-capsule.
+        preheatRecoveryBanner.visibility = View.GONE
+        val primaryAlarmShort = snapshot.alarmBits?.let { bits ->
+            val firstBit = io.openhoyi.session.CoffeeAlarmPolicy.firstBlockingBit(bits)
+            val code = firstBit?.let(io.openhoyi.session.CoffeeAlarmCatalog::codeForBit)
+            machineAlarms.active(bits).firstOrNull { it.code == code }?.description ?: code
+        }
+        val genericWriteUnknown = !showPreheatRecovery && (
+            preparation == BrewPreparation.State.UNKNOWN ||
+                settingNeedsAttention ||
+                sleepNeedsAttention ||
+                !owner?.manualSafetyMessage.isNullOrBlank() ||
+                !owner?.machineWriteSafetyMessage.isNullOrBlank()
             )
+        val unknownDetailText = when {
+            showPreheatRecovery -> lastPreheatRecoveryFeedback ?: owner?.machineWriteSafetyMessage ?: getString(R.string.machine_recovery_brew_wait)
+            !owner?.manualSafetyMessage.isNullOrBlank() -> owner?.manualSafetyMessage.orEmpty()
+            !owner?.machineWriteSafetyMessage.isNullOrBlank() -> owner?.machineWriteSafetyMessage.orEmpty()
+            settingNeedsAttention -> getString(R.string.machine_settings_setting_unknown)
+            sleepNeedsAttention -> getString(R.string.home_sleep_button) + getString(R.string.home_sleep_unknown_suffix)
+            else -> ""
+        }
+        val unconfirmedBeanNameForIsland = unconfirmedPreparedDose?.let {
+            app.beanDisplayNameFor(it.beanId, it.beanName)
+        }
+        val islandFacts = ExtractionIslandQueue.Facts(
+            extracting = active || owner?.manualShotActive == true || owner?.rightLeverAutoActive == true,
+            observeOnly = taskHost.observeOnly,
+            running = owner?.running == true,
+            alarmBits = snapshot.alarmBits,
+            primaryAlarmShortLabel = primaryAlarmShort,
+            alarmDetail = alarmStatus.text.toString(),
+            preheatRecoveryUnknown = showPreheatRecovery,
+            genericWriteUnknown = genericWriteUnknown,
+            unknownDetail = unknownDetailText,
+            unconfirmedDoseBeanName = unconfirmedBeanNameForIsland,
+            unconfirmedDoseAmountMg = unconfirmedPreparedDose?.amountMg,
+            studio = studio,
+            targetTempC = profile?.temperatureC,
+            correctedTempHundredthsC = corrected,
+        )
+        currentIslandItems = ExtractionIslandQueue.build(islandFacts)
+        dynamicIsland.present(islandFacts)
+        if (currentIslandItems.isNotEmpty()) {
+            PreheatToast.dismiss(host)
         }
         val showMissingScaleBanner = !taskHost.observeOnly && !showPreheatRecovery && missingScaleWarning != null &&
             when (missingScaleWarning.reason) {
@@ -2095,9 +2235,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private fun statusDetails() = if(statusNotices.size == 1) statusNotices.single().detail
         else if(statusNotices.isEmpty()) alarmStatus.text.toString() else statusNotices.mapIndexed { i,notice -> "${i+1}. ${notice.detail}" }.joinToString("\n\n")
     private fun presentStatusNotices(notices: List<StatusNotice>) {
-        val previousBadge = ExtractionStatusPresentation.badgeFor(statusNotices.map { it.signal })
         val nextBadge = ExtractionStatusPresentation.badgeFor(notices.map { it.signal })
-        val badgeChanged = previousBadge != nextBadge
+        val nextToolDot = ExtractionIslandPolicy.toolsBadgeDot(notices.map { it.signal }, currentIslandItems)
+        val badgeChanged = lastToolBadgeDot != nextToolDot
+        lastToolBadgeDot = nextToolDot
         statusNotices=notices
         val summary=statusSummary()
         if(chartToolsButton.contentDescription?.toString()!=summary) chartToolsButton.contentDescription=summary
@@ -2223,6 +2364,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val timeline = record?.let { runCatching { ExtractionReference.align(app.samples.load(it.observation.id)) }.getOrNull() }
         val available = timeline?.points?.isNotEmpty() == true
         referenceId = if (available) id else null
+        referenceStartedAtMs = if (available) requireNotNull(record).observation.startedAtMs else null
         referenceAllowAnyCurve = available && allowAnyCurve
         chart.reference = if (available) requireNotNull(timeline).points else emptyList()
         val source = if (available) {
@@ -2233,6 +2375,59 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         referenceStatus.show(if (source != null) source
             else getString(if (id == null) R.string.reference_off else R.string.reference_unavailable))
         chart.referenceLabel = source
+        if (::compareButton.isInitialized) {
+            compareButton.present(
+                enabled = referenceCurveId != null,
+                active = referenceId != null,
+                shortReferenceName = referenceStartedAtMs?.let { ExtractionComparePresentation.formatShortReferenceTime(it) }
+                    ?: ExtractionComparePresentation.extractShortLabel(source),
+                compact = compactControlsActive,
+            )
+        }
+    }
+
+    private fun verifyUnknownWriteFromIsland(isPreheatRecovery: Boolean) {
+        if (taskHost.observeOnly) return
+        if (isPreheatRecovery) {
+            AlertDialog.Builder(host)
+                .setTitle(getString(R.string.home_recovery_preheat_title))
+                .setMessage(getString(R.string.home_recovery_preheat_message))
+                .setPositiveButton(getString(R.string.home_recovery_clear)) { _, _ ->
+                    val active = service
+                    active?.acknowledgeManualSafety()
+                    lastPreheatRecoveryFeedback = if (active?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT) {
+                        active.snapshot.messageForDisplay { id, args -> getString(id, *args) }.takeIf { it.isNotBlank() }
+                    } else null
+                    render()
+                }
+                .setNegativeButton(getString(R.string.machine_settings_cancel), null)
+                .let(::showTransient)
+            return
+        }
+        val main = host as? MainActivity
+        if (main != null) {
+            main.openDeviceHub(DeviceHubSection.COFFEE, openDetailOnPhone = true)
+        } else {
+            showTools()
+        }
+    }
+
+    private fun confirmUnconfirmedDoseInPlace() {
+        if (taskHost.observeOnly) return
+        val app = application as MobileApplication
+        val preparation = app.beanPreparationResult.getOrNull()
+        val inventory = app.beanInventoryResult.getOrNull()
+        val confirmed = if (preparation != null && inventory != null) {
+            runCatching { preparation.confirm(inventory) }.isSuccess
+        } else {
+            false
+        }
+        if (confirmed) {
+            render()
+        } else {
+            toast(getString(R.string.island_dose_confirm_failed))
+            startActivity(Intent(host, BeanPreparationActivity::class.java))
+        }
     }
     private fun shotLabel(state: ExtractionState) = getString(ExtractionStartObservationPresentation.stateLabel(state))
     private fun stopLabel(reason: String) = getString(ExtractionStopReasonPresentation.labelRes(reason))

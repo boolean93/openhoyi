@@ -10,7 +10,11 @@ import android.view.WindowManager
 import android.widget.*
 
 /** Low-frequency display controls; opening/dismissing never changes the active extraction. */
-internal class ChartSeriesSelector(private val chart: ExtractionOverlayView, private val secure: Boolean = false) {
+internal class ChartSeriesSelector(
+    private val chart: ExtractionOverlayView,
+    private val secure: Boolean = false,
+    private val compactHeight: Boolean = false,
+) {
     private val context = chart.context
     private val style = TaskProductVisualStyle(context)
     private val visual = ExtractionHistoryVisualStyle(context)
@@ -32,6 +36,9 @@ internal class ChartSeriesSelector(private val chart: ExtractionOverlayView, pri
     }
     private fun updateButtonSurface(filtered: Boolean) {
         val chipRadius = dp(if (style.studio) 999 else 10).toFloat()
+        val smallPill = compactHeight || compactButton
+        val vInset = dp(if (smallPill) 8 else 6)
+        val visualH = if (smallPill) 32f else 36f
         val pill = GradientDrawable().apply {
             setColor(if (filtered) androidx.core.graphics.ColorUtils.setAlphaComponent(style.accent, 22) else visual.liveHeaderChipFill)
             cornerRadius = chipRadius
@@ -39,17 +46,20 @@ internal class ChartSeriesSelector(private val chart: ExtractionOverlayView, pri
         }
         val mask = GradientDrawable().apply { setColor(android.graphics.Color.WHITE); cornerRadius = chipRadius }
         val ripple = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(style.selected), pill, mask)
-        button.background = android.graphics.drawable.InsetDrawable(ripple, 0, dp(6), 0, dp(6))
+        button.background = android.graphics.drawable.InsetDrawable(ripple, 0, vInset, 0, vInset)
+        button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (smallPill) 12f else 12.5f)
+        button.typeface = TaskTypography.face(context, 500)
+        button.includeFontPadding = false
         if (style.studio && !compactButton) {
             StudioCapsuleGeometry.applyTo(
                 button,
-                heightDp = 36f,
-                verticalPaddingDp = 6,
+                heightDp = visualH,
+                verticalPaddingDp = if (smallPill) 8 else 6,
                 baseTextMarginDp = 12f,
                 leadingIconDp = 18f,
             )
         } else {
-            button.setPadding(dp(if (compactButton) 15 else 14), dp(6), dp(if (compactButton) 15 else 14), dp(6))
+            button.setPadding(dp(if (compactButton) 15 else 12), vInset, dp(if (compactButton) 15 else 12), vInset)
         }
         button.setTextColor(if (filtered) style.accent else style.ink)
     }

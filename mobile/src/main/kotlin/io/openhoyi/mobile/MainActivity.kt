@@ -189,7 +189,9 @@ class MainActivity : ThemedActivity() {
                     extractionSlot,
                 )
                 if (profile != null) {
-                    owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let { PreheatToast.show(this, it) }
+                    owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let {
+                        showPreheatFeedbackIfUncovered(owner, it)
+                    }
                 }
             }
         }
@@ -472,8 +474,24 @@ class MainActivity : ThemedActivity() {
         }
         shellStatus.present(service)
     }
+    internal fun cancelBrewPreparationFromShell() {
+        service?.cancelBrewPreparation()
+        shellStatus.present(service)
+    }
+
     private fun sleepNow() {
-        service?.enterSleepNow()?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+        val owner = service
+        if (owner?.isNormalPreheatActive == true) {
+            val targetC = owner.effectivePreheatTargetC ?: owner.brewPreparationTargetC
+            if (targetC != null) {
+                trackDialog(StudioPreheatConfirmDialogs.confirmSleep(this, targetC) {
+                    service?.cancelPreheatAndEnterSleep()?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+                    shellStatus.present(service)
+                })
+                return
+            }
+        }
+        owner?.enterSleepNow()?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
         shellStatus.present(service)
     }
     private fun openScale() {
@@ -711,7 +729,6 @@ class MainActivity : ThemedActivity() {
 
     override fun onStop() {
         clearPendingResultCurve()
-        if (!isChangingConfigurations) leaveCurvePreparation()
         serviceBinding.stop()
         super.onStop()
     }
@@ -798,7 +815,6 @@ class MainActivity : ThemedActivity() {
         }
         revokeShortcutStart()
         if (next == destination && !extractionVisible) return
-        if (extractionVisible && manualEntryId == null) leaveCurvePreparation()
         manualEntryId = null
         manualEntryUntouched = false
         scaleSettingsReturn = false
@@ -1041,9 +1057,9 @@ class MainActivity : ThemedActivity() {
         val preference = shortcutPreferences.read()
         val preferenceRevision = shortcutPreferences.revision
         val alreadyPreparingThisRecipe = owner != null && expected != null &&
-            owner.brewPreparationState in setOf(BrewPreparation.State.WRITING, BrewPreparation.State.WAITING_TEMP) &&
-            owner.brewPreparationProfileId == expected.id &&
-            owner.brewPreparationTargetC == expected.temperatureC &&
+            owner.brewPreparationKeepsPermit &&
+            owner.effectivePreheatProfileId == expected.id &&
+            owner.effectivePreheatTargetC == expected.temperatureC &&
             extractionSlot == route.wireSlot &&
             (route.wireSlot != 7 || getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null) == route.curveId)
         if (entry is ShortcutEntry.Live && alreadyPreparingThisRecipe) {
@@ -1093,13 +1109,27 @@ class MainActivity : ThemedActivity() {
         val preheatPermit = if (device != null) {
             ShortcutStartPermit(requestedAt, MobileMonotonicClock::elapsedRealtime, ::preparationContextValid)
         } else null
+        val settlePreheatPermit: (() -> Unit)? = preheatPermit?.let { permit ->
+            {
+                permit.revoke()
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    if (shortcutStart === permit) shortcutStart = null
+                } else {
+                    handler.post { if (shortcutStart === permit) shortcutStart = null }
+                }
+            }
+        }
         if (preheatPermit != null) shortcutStart = preheatPermit
-        val preheatMessage = owner.useCurveForPreheat(expected.id, expected.scaleMode, route.wireSlot,
-            preheatPermit?.let { it::allows })
+        val preheatMessage = owner.useCurveForPreheat(
+            expected.id,
+            expected.scaleMode,
+            route.wireSlot,
+            preheatPermit?.let { it::allows },
+            onPermitSettled = settlePreheatPermit,
+        )
         if (preheatMessage != null) {
-            preheatPermit?.revoke()
-            if (shortcutStart === preheatPermit) shortcutStart = null
-            PreheatToast.show(this, preheatMessage)
+            settlePreheatPermit?.invoke()
+            showPreheatFeedbackIfUncovered(owner, preheatMessage)
             fragment.setPresetSlot(extractionSlot, refresh = true)
             return
         }
@@ -1109,9 +1139,8 @@ class MainActivity : ThemedActivity() {
             if (studioBlock != null && !owner.machineBrewSettingsAvailable) {
                 owner.refreshBrewSettingsIfStale()
             }
-            if (owner.brewPreparationState !in setOf(BrewPreparation.State.WRITING, BrewPreparation.State.WAITING_TEMP)) {
-                preheatPermit?.revoke()
-                if (shortcutStart === preheatPermit) shortcutStart = null
+            if (!owner.brewPreparationKeepsPermit) {
+                settlePreheatPermit?.invoke()
                 if (owner.brewPreparationState == BrewPreparation.State.IDLE && preference.startsOnTap && studioBlock != null) {
                     Toast.makeText(this, studioBlock, Toast.LENGTH_LONG).show()
                 }
@@ -1119,8 +1148,7 @@ class MainActivity : ThemedActivity() {
             fragment.setPresetSlot(extractionSlot, refresh = true)
             return
         }
-        preheatPermit?.revoke()
-        if (shortcutStart === preheatPermit) shortcutStart = null
+        settlePreheatPermit?.invoke()
         if (!preference.startsOnTap) return
         val permit = ShortcutStartPermit(requestedAt, MobileMonotonicClock::elapsedRealtime) {
             startContextValid() && owner.studioStartBlock(expected) == null
@@ -1177,7 +1205,64 @@ class MainActivity : ThemedActivity() {
         }
         val profile = (application as MobileApplication).curves.resolve(profileId,
             owner.scaleWeightControlActive, extractionSlot) ?: return
-        owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let { PreheatToast.show(this, it) }
+        owner.useCurveForPreheat(profile.id, profile.scaleMode, extractionSlot)?.let {
+            showPreheatFeedbackIfUncovered(owner, it)
+        }
+    }
+
+    private fun isExtractionPreheatFeedbackCoveredByIsland(owner: MobileService?): Boolean {
+        if (!extractionVisible || owner == null) return false
+        val app = application as MobileApplication
+        val snap = owner.snapshot
+        val currentDose = app.beanPreparationResult.getOrNull()?.current()?.takeIf { it.shotId == null && !it.isReadyForBrew }
+        val selectedCurveId = if (extractionSlot == 7) {
+            getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
+        } else {
+            PresetSlots.curveId(
+                extractionSlot,
+                getSharedPreferences("presets", MODE_PRIVATE).getString(PresetSlots.key(extractionSlot), null),
+                app.curves,
+            )
+        }
+        val selectedProfile = selectedCurveId?.let {
+            app.curves.resolve(it, owner.scaleWeightControlActive, extractionSlot)
+        }
+        val showPreheatRecovery = owner.running &&
+            owner.manualSafetyMessage == null &&
+            owner.machineWriteRecoveryKind == io.openhoyi.session.MachineWriteRecoveryState.Kind.BREW_WAIT &&
+            owner.machineWriteAcknowledgementAvailable
+        val genericUnknown = !showPreheatRecovery && (
+            owner.brewPreparationState == BrewPreparation.State.UNKNOWN ||
+                owner.blockingSettingWriteState == io.openhoyi.session.SettingsWriteTracker.State.UNKNOWN ||
+                owner.sleepNowState == io.openhoyi.session.SleepNowTracker.State.UNKNOWN ||
+                !owner.manualSafetyMessage.isNullOrBlank() ||
+                !owner.machineWriteSafetyMessage.isNullOrBlank()
+            )
+        val facts = ExtractionIslandQueue.Facts(
+            extracting = ShotGate.active(owner.shotState) || owner.manualShotActive || owner.rightLeverAutoActive,
+            observeOnly = extractionPageHost.observeOnly,
+            running = owner.running,
+            alarmBits = snap.alarmBits,
+            primaryAlarmShortLabel = null,
+            alarmDetail = null,
+            preheatRecoveryUnknown = showPreheatRecovery,
+            genericWriteUnknown = genericUnknown,
+            unknownDetail = null,
+            unconfirmedDoseBeanName = currentDose?.beanName,
+            unconfirmedDoseAmountMg = currentDose?.amountMg,
+            studio = snap.settings?.flags?.and(0x04) == 0x04,
+            targetTempC = selectedProfile?.temperatureC,
+            correctedTempHundredthsC = owner.displayCorrectedBrewTemperature() ?: owner.currentCorrectedBrewTemperature(),
+        )
+        return ExtractionIslandPolicy.shouldSuppressPreheatToast(facts)
+    }
+
+    private fun showPreheatFeedbackIfUncovered(owner: MobileService?, message: String) {
+        if (isExtractionPreheatFeedbackCoveredByIsland(owner)) {
+            PreheatToast.dismiss(this)
+            return
+        }
+        PreheatToast.show(this, message)
     }
 
     internal fun openCurveWithReference(curveId: String?, referenceShotId: String) {
@@ -1198,7 +1283,7 @@ class MainActivity : ThemedActivity() {
     }
 
     private fun leaveCurvePreparation() {
-        service?.leaveAutoPreheat()?.let { PreheatToast.show(this, it) }
+        service?.leaveAutoPreheat()?.let { showPreheatFeedbackIfUncovered(service, it) }
     }
 
     fun showExtraction(slot: Int = 7) = showExtraction(slot, freshPreparation = false)
@@ -1381,7 +1466,7 @@ class MainActivity : ThemedActivity() {
         if (!extractionVisible && scaleSettingsReturn && destination == TaskDestination.SCALE) { select(TaskDestination.SETTINGS); return }
         if (extractionVisible) {
             if (manualEntryId != null) restoreManualEntryOrigin()
-            else { leaveCurvePreparation(); extractionVisible = false; destination=extractionOrigin ?: TaskDestination.BREW; extractionOrigin=null; showCurrent() }
+            else { extractionVisible = false; destination=extractionOrigin ?: TaskDestination.BREW; extractionOrigin=null; showCurrent() }
         }
         else if(destination==TaskDestination.SETTINGS && settingsOrigin!=null) select(requireNotNull(settingsOrigin))
         else if (destination != TaskDestination.BREW) select(TaskDestination.BREW)

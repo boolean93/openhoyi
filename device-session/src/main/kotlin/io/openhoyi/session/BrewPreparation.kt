@@ -48,6 +48,14 @@ class BrewPreparation {
     fun matches(profile: String, target: Int): Boolean =
         state == State.READY && profileId == profile && targetC == target
 
+    /** Retains active preheat when switching to another recipe that shares the exact target temperature. */
+    fun adoptProfile(newProfileId: String, target: Int): Boolean {
+        if (newProfileId.isBlank() || targetC != target) return false
+        if (state !in setOf(State.WRITING, State.WAITING_TEMP, State.READY)) return false
+        profileId = newProfileId
+        return true
+    }
+
     fun permitsWrite(token: Long, requestedTargetC: Int): Boolean = token == serial && when(state) {
         State.WRITING -> requestedTargetC == targetC && requestedTargetC in 75..105
         State.CANCELLING -> requestedTargetC == 0

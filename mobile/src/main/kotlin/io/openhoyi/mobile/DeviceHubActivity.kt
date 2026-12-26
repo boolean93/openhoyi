@@ -100,6 +100,7 @@ class DeviceHubActivity : ThemedActivity() {
 
     private lateinit var topBar: LinearLayout
     private lateinit var headerTitle: TextView
+    private lateinit var preheatChip: StudioPreheatChipView
     private lateinit var topScanBtn: Button
     private lateinit var workspace: DeviceHubResponsiveLayout
 
@@ -327,6 +328,7 @@ class DeviceHubActivity : ThemedActivity() {
     }
 
     override fun onPause() {
+        if (::preheatChip.isInitialized) preheatChip.dismissPopover()
         handler.removeCallbacks(refreshTick)
         super.onPause()
     }
@@ -433,8 +435,10 @@ class DeviceHubActivity : ThemedActivity() {
             )
             setOnClickListener { showServiceMenuDialog() }
         }
+        preheatChip = StudioPreheatChipView(this)
         bar.addView(backBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply { marginEnd = style.dp(4) })
         bar.addView(headerTitle, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+        bar.addView(preheatChip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(6) })
         bar.addView(topScanBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(scanSpec.marginEndDp) })
         bar.addView(moreBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)))
         return bar
@@ -631,6 +635,7 @@ class DeviceHubActivity : ThemedActivity() {
     internal fun refreshAll() {
         if (!::headerTitle.isInitialized) return
         val svc = service
+        if (::preheatChip.isInitialized) preheatChip.present(svc)
         val snapshot = svc?.snapshot
         val extractionActive = isExtractionActive(svc)
         val scanAction = DeviceHubV3Policy.topBarScanAction(bleActionsAllowed(svc))

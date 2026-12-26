@@ -51,3 +51,21 @@ internal object HomeBoilerSwitchPresentation {
         }
     }
 }
+
+/**
+ * Home boiler card preheat-occupied inline badge policy:
+ * Once Studio preheat reaches target (`READY`) and quietly returns to standby, Home boiler cards
+ * must no longer show a grey "Preheat busy" badge — they remain normal & clickable via soft confirm.
+ */
+internal object HomeBoilerPreheatLabelPolicy {
+    fun showOccupiedLabel(
+        preparationState: io.openhoyi.session.BrewPreparation.State,
+        preheatOccupied: Boolean,
+        softInterceptAvailable: Boolean,
+    ): Boolean {
+        if (!preheatOccupied) return false
+        if (preparationState == io.openhoyi.session.BrewPreparation.State.READY) return false
+        if (softInterceptAvailable) return false
+        return true
+    }
+}

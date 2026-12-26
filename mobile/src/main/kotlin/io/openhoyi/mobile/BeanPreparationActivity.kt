@@ -39,6 +39,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
     private var error: TextView? = null
     private var errorResource: Int? = null
     private var dialog: AlertDialog? = null
+    private var preheatChip: StudioPreheatChipView? = null
     private var newSelection = false
     val productLayoutEvidence = org.json.JSONObject()
 
@@ -57,13 +58,23 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         renderPreparation()
     }
     override fun onStart() { super.onStart(); rememberDraft(); renderPreparation() }
-    override fun onDestroy() { dialog?.dismiss(); dialog = null; super.onDestroy() }
+    override fun onDestroy() { preheatChip?.dismissPopover(); preheatChip = null; dialog?.dismiss(); dialog = null; super.onDestroy() }
     private fun rememberDraft() { if (newSelection) draftAmount = amount?.text?.toString() ?: draftAmount }
     private fun renderPreparation() {
         capture = null; scaleGuard = null; amount = null; newSelection = false
         val style = TaskProductVisualStyle(this)
         val formStyle = TaskProductFormStyle(this)
         val body = style.page(this, getString(R.string.dose_title), getString(R.string.dose_subtitle))
+        preheatChip?.dismissPopover()
+        preheatChip = (body.tag as? BeanPageRegions)?.header?.let { header ->
+            StudioPreheatChipView(this).also { chip ->
+                val insertAt = (header.childCount - 1).coerceAtLeast(0)
+                header.addView(chip, insertAt, LinearLayout.LayoutParams(-2, -2).apply {
+                    marginStart = style.dp(6)
+                    marginEnd = style.dp(4)
+                })
+            }
+        }
         val app = application as MobileApplication
         val preparation = app.beanPreparationResult.getOrNull()
         if (preparation == null) { style.add(body, style.text(getString(R.string.dose_start_unavailable), TaskProductVisualStyle.body)); return }
@@ -771,6 +782,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
     }
     private fun captureAllowed(): Boolean = !BuildConfig.MOCK_MODE && changesAllowed() && owner?.machineControlSafetyMessage == null
     override fun renderScale() {
+        preheatChip?.present(owner)
         capture?.isEnabled = newSelection && captureAllowed()
         val guardText = when {
             BuildConfig.MOCK_MODE -> getString(R.string.dose_scale_mock_disabled)

@@ -376,6 +376,7 @@ internal class ExtractionHeaderBeanBinder(
     private val visual: ExtractionHistoryVisualStyle,
     private val isLocked: () -> Boolean,
     private val onRefresh: () -> Unit,
+    private val onConfirmUnconfirmedDose: (() -> Unit)? = null,
 ) {
     private var headerClickable: Boolean? = null
 
@@ -500,14 +501,25 @@ internal class ExtractionHeaderBeanBinder(
             return
         }
 
-        // 1. Ready next-cup dose already prepared (deferred intent or legacy pre-deducted) -> stay calmly visible on the split left edge until brewing begins.
+        // 1. Next-cup dose prepared:
+        //    - Unconfirmed legacy pre-deducted dose -> restore amber warning split button ("! 确认 18.0g")
+        //      synchronized with Dynamic Island P3.
+        //    - Ready dose -> stay calmly visible on the split left edge until brewing begins.
         if (nextPreparedDose != null) {
-            if (!nextPreparedDose.isReadyForBrew) {
-                quickActionView.hide()
-                return
-            }
             val grams = BeanQuantity.formatGrams(nextPreparedDose.amountMg)
             val resolvedName = app.beanDisplayNameFor(nextPreparedDose.beanId, nextPreparedDose.beanName)
+            if (!nextPreparedDose.isReadyForBrew) {
+                quickActionView.render(
+                    tone = ExtractionBeanQuickActionView.Tone.WARNING,
+                    text = activity.getString(R.string.island_dose_quick_action, grams),
+                    description = activity.getString(R.string.island_dose_quick_action_desc, resolvedName, grams),
+                )
+                quickActionView.setOnClickListener {
+                    onConfirmUnconfirmedDose?.invoke() ?: openBeanPrep(null)
+                }
+                quickActionView.setOnLongClickListener { openBeanPrep(null); true }
+                return
+            }
             quickActionView.render(
                 tone = ExtractionBeanQuickActionView.Tone.READY,
                 text = activity.getString(R.string.extraction_bean_quick_ready, grams),

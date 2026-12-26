@@ -1,5 +1,7 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.session.BrewPreparation
+
 /** Local shortcut behavior only. No stored permission can bypass the service's start gates. */
 internal object ShortcutStartPolicy {
     const val PREFERENCES = "shortcut_start"
@@ -34,7 +36,7 @@ internal class ShortcutStartPermit(
     private val clock: () -> Long,
     private val stillValid: () -> Boolean,
 ) {
-    private var revoked = false
+    @Volatile private var revoked = false
     private var claimed = false
 
     fun revoke() { revoked = true }
@@ -53,6 +55,26 @@ internal class ShortcutStartPermit(
         if (claimed || !allows()) return false
         claimed = true
         return true
+    }
+}
+
+/**
+ * Decides whether a shortcut preheat permit must stay alive after `useCurveForPreheat()` returns.
+ *
+ * Under async BLE / firmware VM transport, switching from active/ready preheat to a different
+ * target temperature enters `CANCELLING` while queuing `SwitchTarget` in `pendingPreheatFollowUp`.
+ * Revoking the permit synchronously before the async cancel completes aborts the follow-up
+ * `setBrewWait(newTarget)` write.
+ */
+internal object PreheatPermitRetentionPolicy {
+    fun shouldKeepPermit(
+        preparationState: BrewPreparation.State,
+        hasPendingSwitchTarget: Boolean,
+    ): Boolean = when (preparationState) {
+        BrewPreparation.State.WRITING,
+        BrewPreparation.State.WAITING_TEMP -> true
+        BrewPreparation.State.CANCELLING -> hasPendingSwitchTarget
+        else -> false
     }
 }
 
