@@ -32,6 +32,15 @@
     <string name="recovery_guide_action_acknowledge">我已核对机器，恢复操作</string>
     <string name="recovery_guide_action_maintenance">前往维护排查</string>
     <string name="recovery_guide_current_machine_summary">当前从咖啡机读取到的状态：\n%1$s</string>
+    <string name="recovery_guide_schedule_clear_note">确认仅用于解除锁定，不会修改机器时间；如需修改请在解锁后重新提交。</string>
+
+    <string name="machine_settings_schedule_diff_notice">当前各天时间不同，保存将统一覆盖周一至周日。</string>
+    <string name="machine_settings_schedule_sleep_time">睡眠时间（关机）</string>
+    <string name="machine_settings_schedule_wake_time">开机时间（唤醒）</string>
+    <string name="machine_settings_schedule_save_sync">保存并同步</string>
+    <string name="machine_settings_schedule_preview_live">%1$s · %2$s · %3$02d:%4$02d 睡眠，%5$02d:%6$02d 开机</string>
+    <string name="machine_settings_schedule_sync_hint_all">保存后将同步整周计划至咖啡机并等待确认。</string>
+    <string name="machine_settings_schedule_sync_hint_day">保存后将同步至咖啡机，其他六天保持机器当前设置。</string>
 
     <string name="settings_queue_syncing">正在同步：%1$s</string>
     <string name="settings_queue_pending_count">另有 %1$d 项等待发送</string>

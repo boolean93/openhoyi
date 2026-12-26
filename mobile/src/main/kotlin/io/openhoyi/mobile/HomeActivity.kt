@@ -230,8 +230,17 @@ class HomeActivity : ThemedActivity() {
                     getString(R.string.home_recovery_cups_message)
                 MachineWriteRecoveryState.Kind.SETTING ->
                     getString(R.string.home_recovery_setting_message)
-                MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE ->
-                    getString(R.string.home_recovery_schedule_message)
+                MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE -> {
+                    val snapshot = service?.snapshot
+                    val summary = if (snapshot != null) {
+                        "\n\n" + getString(
+                            R.string.recovery_guide_current_machine_summary,
+                            settingsPresentation.scheduleDays(snapshot.sleepFirst, snapshot.sleepSecond),
+                        )
+                    } else ""
+                    getString(R.string.home_recovery_schedule_message) + summary +
+                        "\n\n" + getString(R.string.recovery_guide_schedule_clear_note)
+                }
                 MachineWriteRecoveryState.Kind.SLEEP_NOW ->
                     getString(R.string.home_recovery_sleep_message)
                 MachineWriteRecoveryState.Kind.BREW_WAIT ->

@@ -201,7 +201,7 @@ internal class ServiceWriteWatchdogChecks(private val test: Instrumentation) {
                         val delay = when (kind) {
                             MachineWriteRecoveryState.Kind.SETTING -> 6000L
                             MachineWriteRecoveryState.Kind.CUP_RESET, MachineWriteRecoveryState.Kind.SLEEP_NOW -> 12000L
-                            MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE -> 8000L
+                            MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE -> 10000L
                             else -> error("Invalid fixture")
                         }
                         check(scheduled.single().first == delay && prefs.all == saved)

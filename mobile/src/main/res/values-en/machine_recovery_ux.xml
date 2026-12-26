@@ -32,6 +32,15 @@
     <string name="recovery_guide_action_acknowledge">Checked machine, resume control</string>
     <string name="recovery_guide_action_maintenance">Open Maintenance</string>
     <string name="recovery_guide_current_machine_summary">Current state read from the machine:\n%1$s</string>
+    <string name="recovery_guide_schedule_clear_note">Confirming only clears the safety lock without changing the machine schedule. Submit a new edit after unlocking if needed.</string>
+
+    <string name="machine_settings_schedule_diff_notice">Daily times currently differ. Saving will apply this schedule to all seven days.</string>
+    <string name="machine_settings_schedule_sleep_time">Sleep time</string>
+    <string name="machine_settings_schedule_wake_time">Wake time</string>
+    <string name="machine_settings_schedule_save_sync">Save &amp; sync</string>
+    <string name="machine_settings_schedule_preview_live">%1$s · %2$s · Sleep %3$02d:%4$02d, Wake %5$02d:%6$02d</string>
+    <string name="machine_settings_schedule_sync_hint_all">Saves the weekly schedule to the machine and waits for readback confirmation.</string>
+    <string name="machine_settings_schedule_sync_hint_day">Saves to the machine while keeping the other six days unchanged.</string>
 
     <string name="settings_queue_syncing">Syncing: %1$s</string>
     <string name="settings_queue_pending_count">%1$d more queued</string>

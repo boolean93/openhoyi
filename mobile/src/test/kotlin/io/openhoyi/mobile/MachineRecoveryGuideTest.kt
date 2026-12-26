@@ -65,6 +65,34 @@ class MachineRecoveryGuideTest {
         )
         assertTrue(readyToClear.canAcknowledge)
         assertTrue(readyToClear.steps.all { it.satisfied })
+
+        // Transient idle gap (awakeIdle = false) must not trigger false reconnect prompts.
+        val transientIdleGap = MachineRecoveryGuide.build(
+            kind = MachineRecoveryGuide.Kind.SLEEP_SCHEDULE,
+            connectedOriginal = true,
+            awakeIdle = false,
+            freshEvidenceReady = false,
+            canAcknowledge = false,
+            canRefreshReadback = false,
+            refreshBusy = false,
+        )
+        assertFalse(transientIdleGap.needsReconnectForBaseline)
+        assertFalse(transientIdleGap.canConnect)
+        assertFalse(transientIdleGap.canAcknowledge)
+
+        // Connected & awake schedule recovery with read-only 0x01 available never asks to reconnect.
+        val sameConnectionScheduleRefresh = MachineRecoveryGuide.build(
+            kind = MachineRecoveryGuide.Kind.SLEEP_SCHEDULE,
+            connectedOriginal = true,
+            awakeIdle = true,
+            freshEvidenceReady = false,
+            canAcknowledge = false,
+            canRefreshReadback = true,
+            refreshBusy = false,
+        )
+        assertFalse(sameConnectionScheduleRefresh.needsReconnectForBaseline)
+        assertTrue(sameConnectionScheduleRefresh.canRefreshReadback)
+        assertFalse(sameConnectionScheduleRefresh.canConnect)
     }
 
     @Test fun unrecognizedRecordNeverAllowsClearOrConnectBypass() {

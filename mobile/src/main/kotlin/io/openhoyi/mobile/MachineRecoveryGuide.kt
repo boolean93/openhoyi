@@ -89,7 +89,7 @@ internal data class MachineRecoveryGuide(
                     Step(R.string.recovery_guide_step_settings, freshEvidenceReady),
                 )
             }
-            val needsReconnect = connectedOriginal && !freshEvidenceReady && !canRefreshReadback &&
+            val needsReconnect = connectedOriginal && awakeIdle && !freshEvidenceReady && !canRefreshReadback &&
                 !refreshBusy && !isUnrecognized &&
                 kind in setOf(Kind.SETTING, Kind.SPLIT, Kind.SLEEP_SCHEDULE, Kind.CUP_RESET)
             return MachineRecoveryGuide(

@@ -18,6 +18,7 @@ class SleepScheduleWriteTracker {
     private var latestSecond = 0L
     private var observedFirst: SleepPart? = null
     private var observedSecond: SleepPart? = null
+    private var disconnectedInUnknown = false
 
     private fun baseline(firstSerial: Long, secondSerial: Long) {
         afterFirst = firstSerial
@@ -32,6 +33,7 @@ class SleepScheduleWriteTracker {
         if (state == State.WRITING || state == State.WAITING_READBACK || state == State.UNKNOWN) return null
         target = schedule
         baseline(firstSerial, secondSerial)
+        disconnectedInUnknown = false
         state = State.WRITING
         return ++serial
     }
@@ -63,7 +65,28 @@ class SleepScheduleWriteTracker {
         return true
     }
 
-    fun observe(firstSerial: Long, secondSerial: Long, first: SleepPart?, second: SleepPart?): Boolean {
+    fun canConfirm(
+        firstSerial: Long,
+        secondSerial: Long,
+        first: SleepPart?,
+        second: SleepPart?,
+        allowSameConnectionMatch: Boolean = false,
+    ): Boolean {
+        if (state != State.WAITING_READBACK && state != State.UNKNOWN) return false
+        if (firstSerial < latestFirst || secondSerial < latestSecond) return false
+        if (firstSerial == latestFirst && latestFirst > afterFirst && !sameFragment(first, observedFirst)) return false
+        if (secondSerial == latestSecond && latestSecond > afterSecond && !sameFragment(second, observedSecond)) return false
+        if (state == State.UNKNOWN && (!allowSameConnectionMatch || disconnectedInUnknown)) return false
+        return matches(firstSerial, secondSerial, first, second)
+    }
+
+    fun observe(
+        firstSerial: Long,
+        secondSerial: Long,
+        first: SleepPart?,
+        second: SleepPart?,
+        allowSameConnectionMatch: Boolean = false,
+    ): Boolean {
         if (state != State.WAITING_READBACK && state != State.UNKNOWN) return false
         // A snapshot may keep one fragment unchanged while the other advances.
         // The same host serial must continue to denote the same fragment value.
@@ -80,7 +103,8 @@ class SleepScheduleWriteTracker {
         }
         if (state == State.UNKNOWN && firstSerial > afterFirst && secondSerial > afterSecond &&
             WeeklySleepSchedule.fromReadback(first, second) != null) {
-            state = State.RECONCILED
+            state = if (allowSameConnectionMatch && !disconnectedInUnknown && matches(firstSerial, secondSerial, first, second))
+                State.CONFIRMED else State.RECONCILED
             return true
         }
         if (state != State.WAITING_READBACK || !matches(firstSerial, secondSerial, first, second)) return false
@@ -110,13 +134,15 @@ class SleepScheduleWriteTracker {
         ++serial
         target=null
         baseline(0,0)
+        disconnectedInUnknown = false
         state=State.IDLE
         return true
     }
 
     fun disconnected(firstSerial: Long, secondSerial: Long) {
-        if (state == State.WRITING || state == State.WAITING_READBACK) {
+        if (state == State.WRITING || state == State.WAITING_READBACK || state == State.UNKNOWN) {
             baseline(maxOf(latestFirst, firstSerial), maxOf(latestSecond, secondSerial))
+            disconnectedInUnknown = true
             state = State.UNKNOWN
         }
     }
