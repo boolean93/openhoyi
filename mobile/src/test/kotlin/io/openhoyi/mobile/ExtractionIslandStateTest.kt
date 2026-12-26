@@ -402,4 +402,34 @@ class ExtractionIslandStateTest {
         assertEquals(ExtractionIslandVisibilityState.Phase.SHOWN, visibility.phase)
         assertFalse(visibility.onFadeInEnd(fIn.token))
     }
+
+    @Test
+    fun englishPhonePortraitUnconfirmedDoseCopyIsCompactWithoutTouchingChineseOrTablet() {
+        fun stringValue(localeFolder: String, key: String): String {
+            val file = listOf(
+                java.io.File("src/main/res/$localeFolder/studio_preheat_island.xml"),
+                java.io.File("mobile/src/main/res/$localeFolder/studio_preheat_island.xml"),
+            ).first { it.isFile }
+            val nodes = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+                .newDocumentBuilder()
+                .parse(file)
+                .getElementsByTagName("string")
+            for (i in 0 until nodes.length) {
+                val node = nodes.item(i)
+                if (node.attributes?.getNamedItem("name")?.nodeValue == key) {
+                    return node.textContent
+                }
+            }
+            error("Missing $key in $localeFolder/studio_preheat_island.xml")
+        }
+
+        val enPhone = stringValue("values-en", "island_dose_phone")
+        val enTablet = stringValue("values-en", "island_dose_tablet")
+        val zhPhone = stringValue("values", "island_dose_phone")
+
+        assertEquals("%1\$sg unconfirmed", enPhone)
+        assertEquals("18g unconfirmed", String.format(java.util.Locale.ROOT, enPhone, "18"))
+        assertEquals("%1\$s %2\$sg dose unconfirmed", enTablet)
+        assertEquals("%1\$sg 粉量待确认", zhPhone)
+    }
 }

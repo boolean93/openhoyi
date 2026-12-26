@@ -18,7 +18,7 @@
     <string name="island_unknown_pop_action">Verify &amp; clear</string>
 
     <string name="island_dose_tablet">%1$s %2$sg dose unconfirmed</string>
-    <string name="island_dose_phone">%1$sg dose unconfirmed</string>
+    <string name="island_dose_phone">%1$sg unconfirmed</string>
     <string name="island_dose_compact">%1$sg pending</string>
     <string name="island_dose_mini">%1$sg</string>
     <string name="island_dose_inline_confirm">Confirm</string>
