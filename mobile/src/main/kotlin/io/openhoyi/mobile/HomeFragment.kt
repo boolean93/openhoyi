@@ -278,11 +278,17 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                     getString(R.string.home_recovery_preheat_message)
                 else -> getString(R.string.home_recovery_shot_message)
             }
-            val currentSummary = if (recoveryKind == MachineWriteRecoveryState.Kind.SETTING) {
-                service?.snapshot?.settings?.let {
+            val currentSummary = when (recoveryKind) {
+                MachineWriteRecoveryState.Kind.SETTING -> service?.snapshot?.settings?.let {
                     "\n\n" + getString(R.string.recovery_guide_current_machine_summary, settingsPresentation.overview(it))
                 }.orEmpty()
-            } else ""
+                MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE ->
+                    "\n\n" + getString(
+                        R.string.recovery_guide_current_machine_summary,
+                        settingsPresentation.scheduleDays(service?.snapshot?.sleepFirst, service?.snapshot?.sleepSecond),
+                    ) + "\n\n" + getString(R.string.recovery_guide_schedule_clear_note)
+                else -> ""
+            }
             val guide = service?.machineRecoveryGuide()
             AlertDialog.Builder(host).setTitle(title).setMessage(message + currentSummary)
                 .setPositiveButton(getString(R.string.home_recovery_clear)) { _, _ -> service?.acknowledgeManualSafety(); render() }
@@ -852,8 +858,10 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 } else {
                     val evidence=if(choice.entry.target==observed.observed) R.string.service_v2_split_observed_match
                         else R.string.service_v2_split_observed_different
+                    val clearNote=if(choice.entry.kind==io.openhoyi.session.SplitMachineWriteJournal.Kind.SCHEDULE)
+                        "\n\n"+getString(R.string.recovery_guide_schedule_clear_note) else ""
                     AlertDialog.Builder(host).setTitle(title(choice)).setMessage(
-                        splitObservationText(observed.observed) + "\n\n" + getString(evidence))
+                        splitObservationText(observed.observed) + "\n\n" + getString(evidence) + clearNote)
                         .setPositiveButton(R.string.home_recovery_clear) { _,_ ->
                             if(service!==owner || !owner.resolveSplitObservation(observed))
                                 unavailable()

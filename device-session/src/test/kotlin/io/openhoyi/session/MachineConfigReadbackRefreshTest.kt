@@ -229,24 +229,24 @@ class MachineConfigReadbackRefreshTest {
         assertEquals(SleepScheduleWriteTracker.State.WAITING_READBACK, f.scheduleTracker.state)
         assertEquals(before + 2, f.driver.writes.size)
 
-        // Passive grace window: no 0x01 before +350ms (500 + 349 = 849)
-        f.advance(849)
+        // Passive grace window: no 0x01 before +700ms (500 + 699 = 1199, avoids 350ms STM32 EEPROM write)
+        f.advance(1199)
         assertEquals(before + 2, f.driver.writes.size)
 
-        // Active 0x01 at +350ms (850ms)
-        f.advance(850)
+        // Active 0x01 at +700ms (1200ms)
+        f.advance(1200)
         assertEquals(before + 3, f.driver.writes.size)
         assertEquals(0x01, f.driver.writes.last().bytes[0].toInt() and 0xFF)
         f.complete()
 
-        // Must NOT send a second 0x01 before +3500ms (4000ms), so firmware's 2-tick 1Hz 0x83 0x40 -> 0x83 0x80 is never aborted.
-        f.advance(2350)
+        // Must NOT send a second 0x01 before +4200ms (4700ms), so firmware's 2-tick 1Hz 0x83 0x40 -> 0x83 0x80 is never aborted.
+        f.advance(2700)
         assertEquals(before + 3, f.driver.writes.size)
-        f.advance(3999)
+        f.advance(4699)
         assertEquals(before + 3, f.driver.writes.size)
 
-        // Second bounded 0x01 at +3500ms (4000ms) if still waiting
-        f.advance(4000)
+        // Second bounded 0x01 at +4200ms (4700ms) if still waiting
+        f.advance(4700)
         assertEquals(before + 4, f.driver.writes.size)
         assertEquals(0x01, f.driver.writes.last().bytes[0].toInt() and 0xFF)
         f.receive(f.sleepFirstWithEnabled(0x7E))
@@ -268,22 +268,22 @@ class MachineConfigReadbackRefreshTest {
         f.beginSchedule(expected, target)
         f.complete()
         f.advance(500); f.complete()
-        f.advance(850); f.complete() // single 0x01 at +350ms
+        f.advance(1200); f.complete() // single 0x01 at +700ms
         assertEquals(before + 3, f.driver.writes.size)
         // Firmware 1Hz tick 1: 0x83 0x40 ~810ms after 0x01
-        f.advance(1660)
+        f.advance(2010)
         f.receive(f.sleepFirstWithEnabled(0x7E))
         assertEquals(SleepScheduleWriteTracker.State.WAITING_READBACK, f.scheduleTracker.state)
-        // Firmware 1Hz tick 2: 0x83 0x80 ~1800ms after 0x01 (2650ms) — must arrive without a second 0x01
-        f.advance(2650)
+        // Firmware 1Hz tick 2: 0x83 0x80 ~1800ms after 0x01 (3000ms) — must arrive without a second 0x01
+        f.advance(3000)
         assertEquals(before + 3, f.driver.writes.size)
         f.receive(f.initialSleepSecond)
         assertEquals(SleepScheduleWriteTracker.State.CONFIRMED, f.scheduleTracker.state)
-        f.advance(4500)
+        f.advance(5200)
         assertEquals(before + 3, f.driver.writes.size)
     }
 
-    @Test fun delayedFirstWeekly0x01StillPreserves3150msSpacingBeforeSecond0x01() {
+    @Test fun delayedFirstWeekly0x01StillPreserves3500msSpacingBeforeSecond0x01() {
         val f = Fixture()
         val expected = requireNotNull(WeeklySleepSchedule.fromReadback(f.lastFirst, f.lastSecond))
         val target = WeeklySleepSchedule(expected.days.mapIndexed { i, d ->
@@ -292,19 +292,19 @@ class MachineConfigReadbackRefreshTest {
         val before = f.driver.writes.size
         f.beginSchedule(expected, target)
         f.complete()
-        f.advance(500); f.complete() // startedAt = 500, due = [850, 4000]
+        f.advance(500); f.complete() // startedAt = 500, due = [1200, 4700]
         // Delay first tick until 2500ms so Attempt 1 dispatches late (lastDispatchAt = 2500)
         f.advance(2500)
         assertEquals(before + 3, f.driver.writes.size)
         assertEquals(0x01, f.driver.writes.last().bytes[0].toInt() and 0xFF)
         f.complete()
-        // At 4000 (original due[1]) and 5649 (2500 + 3149), Attempt 2 must NOT fire yet.
-        f.advance(4000)
+        // At 4700 (original due[1]) and 5999 (2500 + 3499), Attempt 2 must NOT fire yet.
+        f.advance(4700)
         assertEquals(before + 3, f.driver.writes.size)
-        f.advance(5649)
+        f.advance(5999)
         assertEquals(before + 3, f.driver.writes.size)
-        // At 5650 (2500 + 3150), Attempt 2 fires cleanly inside the 8s deadline.
-        f.advance(5650)
+        // At 6000 (2500 + 3500), Attempt 2 fires cleanly inside the 10s deadline.
+        f.advance(6000)
         assertEquals(before + 4, f.driver.writes.size)
         assertEquals(0x01, f.driver.writes.last().bytes[0].toInt() and 0xFF)
     }
@@ -396,9 +396,9 @@ class MachineConfigReadbackRefreshTest {
         val token = f.beginSchedule(expected, target)
         f.complete()
         f.advance(500); f.complete()
-        f.advance(850); f.complete()
-        f.advance(4000); f.complete()
-        f.advance(8500)
+        f.advance(1200); f.complete()
+        f.advance(4700); f.complete()
+        f.advance(10500)
         assertTrue(f.scheduleTracker.timeout(token, f.sleepFirstSerial, f.sleepSecondSerial))
         assertEquals(SleepScheduleWriteTracker.State.UNKNOWN, f.scheduleTracker.state)
         assertTrue(f.session.canRefreshUnknownSleepSchedule)
@@ -412,7 +412,7 @@ class MachineConfigReadbackRefreshTest {
         val count = f.driver.writes.size
         f.session.refreshUnknownSleepSchedule({ f.scheduleTracker.permitsReadbackRecovery(token) }) { _, _ -> }
         assertTrue(f.session.sleepScheduleRecoveryBusy)
-        f.advance(8750)
+        f.advance(10750)
         assertEquals(count + 1, f.driver.writes.size)
         assertEquals(0x01, f.driver.writes.last().bytes[0].toInt() and 0xFF)
         f.receive(f.sleepFirstWithEnabled(0x7E))
@@ -422,6 +422,77 @@ class MachineConfigReadbackRefreshTest {
         assertFalse(f.scheduleTracker.permitsReadbackRecovery(token))
         f.session.disconnect()
         assertFalse(f.session.canRefreshUnknownSleepSchedule)
+    }
+
+    @Test fun weeklySchedulePast180sSendsBothPacketsAndConfirmsVia0x01() {
+        val f = Fixture()
+        f.advance(185_000)
+        val expected = requireNotNull(WeeklySleepSchedule.fromReadback(f.lastFirst, f.lastSecond))
+        val target = WeeklySleepSchedule(expected.days.mapIndexed { i, d ->
+            if (i == 0) d.copy(enabled = !d.enabled) else d
+        })
+        val before = f.driver.writes.size
+        val frames = CoffeeCommands.sleepSchedule(target)
+        f.beginSchedule(expected, target)
+        f.complete() // Packet 1
+        f.advance(185_500)
+        assertEquals(before + 2, f.driver.writes.size)
+        assertTrue(f.driver.writes.last().bytes.contentEquals(frames[1].frame.toByteArray()))
+        f.complete() // Packet 2
+        assertEquals(SleepScheduleWriteTracker.State.WAITING_READBACK, f.scheduleTracker.state)
+
+        f.advance(186_200) // +700ms 0x01
+        assertEquals(before + 3, f.driver.writes.size)
+        assertEquals(0x01, f.driver.writes.last().bytes[0].toInt() and 0xFF)
+        f.complete()
+        f.advance(187_100); f.receive(f.sleepFirstWithEnabled(0x7E))
+        f.advance(188_100); f.receive(f.initialSleepSecond)
+        assertEquals(SleepScheduleWriteTracker.State.CONFIRMED, f.scheduleTracker.state)
+    }
+
+    @Test fun weeklyScheduleTransientIdleGapDoesNotKillSecond0x01Retry() {
+        val f = Fixture()
+        val expected = requireNotNull(WeeklySleepSchedule.fromReadback(f.lastFirst, f.lastSecond))
+        val target = WeeklySleepSchedule(expected.days.mapIndexed { i, d ->
+            if (i == 0) d.copy(enabled = !d.enabled) else d
+        })
+        val before = f.driver.writes.size
+        f.beginSchedule(expected, target)
+        f.complete()
+        f.advance(500); f.complete()
+        f.advance(1200); f.complete() // Attempt 1 (0x01)
+        assertEquals(before + 3, f.driver.writes.size)
+
+        // Simulate firmware 2-second 0x40 idle suppression while ticking without idle packets.
+        f.now = 2_800; f.session.tick()
+        f.now = 3_100; f.session.tick()
+        // Fresh 0x40 resumes before Attempt 2 (+4200ms = 4700ms).
+        f.advance(4_700)
+        assertEquals(before + 4, f.driver.writes.size)
+        assertEquals(0x01, f.driver.writes.last().bytes[0].toInt() and 0xFF)
+    }
+
+    @Test fun weeklyScheduleSecondPacketFailureStillPermitsSameConnectionReadOnly0x01() {
+        val f = Fixture()
+        val expected = requireNotNull(WeeklySleepSchedule.fromReadback(f.lastFirst, f.lastSecond))
+        val target = WeeklySleepSchedule(expected.days.mapIndexed { i, d ->
+            if (i == 0) d.copy(enabled = !d.enabled) else d
+        })
+        val frames = CoffeeCommands.sleepSchedule(target)
+        val token = f.beginSchedule(expected, target)
+        f.complete() // Packet 1 OK
+        f.advance(500)
+        f.complete(OperationResult.Failed("att write error")) // Packet 2 fails -> Unknown
+        assertEquals(SleepScheduleWriteTracker.State.UNKNOWN, f.scheduleTracker.state)
+        assertTrue("Same READY connection must allow read-only 0x01 refresh", f.session.canRefreshUnknownSleepSchedule)
+
+        val before = f.driver.writes.size
+        f.session.refreshUnknownSleepSchedule({ f.scheduleTracker.permitsReadbackRecovery(token) }) { _, _ -> }
+        f.advance(750)
+        assertEquals(before + 1, f.driver.writes.size)
+        assertEquals(0x01, f.driver.writes.last().bytes[0].toInt() and 0xFF)
+        assertEquals(1, f.driver.writes.count { it.bytes.contentEquals(frames[0].frame.toByteArray()) })
+        assertEquals(1, f.driver.writes.count { it.bytes.contentEquals(frames[1].frame.toByteArray()) })
     }
 
     @Test fun settingsStayValidWithinConnectionAndFactoryUnconfiguredWeeklyScheduleIsRecognized() {

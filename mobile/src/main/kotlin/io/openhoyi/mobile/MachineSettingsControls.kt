@@ -63,6 +63,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     private var visible = false
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var recoveryCard: MachineRecoveryCard
+    private var scheduleRecoveryCard: MachineRecoveryCard? = null
     private var maintenanceRecoveryCard: MachineRecoveryCard? = null
     private var maintenanceBlockedBanner: TextView? = null
     private var disclaimerView: TextView? = null
@@ -568,7 +569,17 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             (settings.parent as? android.view.ViewGroup)?.removeView(settings)
             body.addView(settings)
             standbySection.removeView(standbyCard)
-            style.add(documentSections.getValue("schedule"), standbyCard)
+            val scheduleSection = documentSections.getValue("schedule")
+            val schedRecovery = MachineRecoveryCard(
+                context = host,
+                style = style,
+                onConnect = { openSection("devices") },
+                onRefreshReadback = { refreshReadback() },
+                onAcknowledge = { showRecoveryConfirmDialog() },
+                onOpenMaintenance = { openSection("maintenance") },
+            ).also { scheduleRecoveryCard = it }
+            scheduleSection.addView(schedRecovery, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            style.add(scheduleSection, standbyCard)
             controlsPane.removeView(maintenanceSection)
             val maintenanceTarget = documentSections["maintenance"]
             if (maintenanceTarget != null) {
@@ -887,6 +898,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 owner?.sleepScheduleFresh == true)
         val recoveryGuide = if (simulatedMock) null else owner?.machineRecoveryGuide()
         recoveryCard.present(recoveryGuide, settingsPresentation)
+        scheduleRecoveryCard?.present(recoveryGuide, settingsPresentation)
         maintenanceRecoveryCard?.present(recoveryGuide, settingsPresentation)
         maintenanceBlockedBanner?.let { banner ->
             val msg = transientMaintenanceBanner?.takeIf { recoveryGuide == null }.orEmpty()
@@ -1154,22 +1166,36 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             val choices = owner.splitRecoveryChoices
             val first = choices.firstOrNull() ?: return
             val obs = owner.splitObservation(first)
+            val isSchedule = first.entry.kind == io.openhoyi.session.SplitMachineWriteJournal.Kind.SCHEDULE
             if (obs == null) {
-                showBlockedBanner(getString(owner.splitRecoveryMessage(first)))
+                val msg = getString(owner.splitRecoveryMessage(first))
+                if (isSchedule) showScheduleBlockedBanner(msg) else showBlockedBanner(msg)
                 return
             }
             val evidenceRes = if (first.entry.target == obs.observed)
                 R.string.service_v2_split_observed_match else R.string.service_v2_split_observed_different
-            val summary = owner.snapshot.settings?.let {
-                getString(R.string.recovery_guide_current_machine_summary, settingsPresentation.overview(it))
-            }.orEmpty()
-            val message = listOf(summary, getString(evidenceRes)).filter { it.isNotBlank() }.joinToString("\n\n")
+            val summary = if (isSchedule) {
+                getString(
+                    R.string.recovery_guide_current_machine_summary,
+                    settingsPresentation.scheduleDays(owner.snapshot.sleepFirst, owner.snapshot.sleepSecond),
+                )
+            } else {
+                owner.snapshot.settings?.let {
+                    getString(R.string.recovery_guide_current_machine_summary, settingsPresentation.overview(it))
+                }.orEmpty()
+            }
+            val message = listOfNotNull(
+                summary.takeIf { it.isNotBlank() },
+                getString(evidenceRes),
+                getString(R.string.recovery_guide_schedule_clear_note).takeIf { isSchedule },
+            ).joinToString("\n\n")
             AlertDialog.Builder(host)
-                .setTitle(R.string.home_recovery_setting_title)
+                .setTitle(if (isSchedule) R.string.home_recovery_schedule_title else R.string.home_recovery_setting_title)
                 .setMessage(message)
                 .setPositiveButton(R.string.home_recovery_clear) { _, _ ->
                     if (service === owner && !owner.resolveSplitObservation(obs)) {
-                        showBlockedBanner(getString(owner.splitRecoveryMessage(first)))
+                        val msg = getString(owner.splitRecoveryMessage(first))
+                        if (isSchedule) showScheduleBlockedBanner(msg) else showBlockedBanner(msg)
                     }
                     render()
                 }
@@ -1194,11 +1220,17 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             io.openhoyi.session.MachineWriteRecoveryState.Kind.BREW_WAIT -> getString(R.string.home_recovery_preheat_message)
             else -> getString(R.string.home_recovery_shot_message)
         }
-        val currentSummary = if (kind == io.openhoyi.session.MachineWriteRecoveryState.Kind.SETTING) {
-            owner.snapshot.settings?.let {
+        val currentSummary = when (kind) {
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.SETTING -> owner.snapshot.settings?.let {
                 "\n\n" + getString(R.string.recovery_guide_current_machine_summary, settingsPresentation.overview(it))
             }.orEmpty()
-        } else ""
+            io.openhoyi.session.MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE ->
+                "\n\n" + getString(
+                    R.string.recovery_guide_current_machine_summary,
+                    settingsPresentation.scheduleDays(owner.snapshot.sleepFirst, owner.snapshot.sleepSecond),
+                ) + "\n\n" + getString(R.string.recovery_guide_schedule_clear_note)
+            else -> ""
+        }
         AlertDialog.Builder(host)
             .setTitle(title)
             .setMessage(baseMessage + currentSummary)
@@ -1288,41 +1320,183 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         val baseline = service?.snapshot?.let {
             WeeklySleepSchedule.fromReadback(it.sleepFirst, it.sleepSecond)
         } ?: return
-        val previous = baseline.days[index ?: 0]
+        val allDaysPrefill = if (index == null) {
+            SleepScheduleEdit.prefillForAllDays(baseline, java.time.LocalDate.now().dayOfWeek.value % 7)
+        } else null
+        val previous = allDaysPrefill?.day ?: baseline.days[index!!]
+        val style = visual.palette
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        if (allDaysPrefill != null && !allDaysPrefill.uniform) {
+            val warning = ExtractionHistoryVisualStyle(host)
+            val diffNotice = style.text(
+                getString(R.string.machine_settings_schedule_diff_notice),
+                TaskProductVisualStyle.auxiliary,
+                "product/settings/machine/schedule/diff-notice",
+            ).apply {
+                setTextColor(warning.warningInk)
+                background = style.shape(warning.warningSurface, outline = true, radius = 10)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+            }
+            form.addView(diffNotice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
         val enabled = CheckBox(this).apply {
-            text = getString(R.string.machine_settings_day_enabled); isChecked = previous.enabled
-            visual.palette.apply(this,TaskProductVisualStyle.body);minimumHeight=dp(48);minHeight=dp(48)
+            text = getString(R.string.machine_settings_day_enabled)
+            isChecked = previous.enabled
+            style.apply(this, TaskProductVisualStyle.body)
+            minimumHeight = dp(48)
+            minHeight = dp(48)
             form.addView(this)
         }
-        val sleepHour = numberInput(form, getString(R.string.machine_settings_sleep_hour), previous.time.sleepHour)
-        val sleepMinute = numberInput(form, getString(R.string.machine_settings_sleep_minute), previous.time.sleepMinute)
-        val wakeHour = numberInput(form, getString(R.string.machine_settings_wake_hour), previous.time.wakeHour)
-        val wakeMinute = numberInput(form, getString(R.string.machine_settings_wake_minute), previous.time.wakeMinute)
-        val viewport=SettingsDialogViewport(this).apply {tag="product/settings/machine/schedule/dialog-scroll";addView(form)}
-        val dialog = AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_schedule_day_title, name))
-            .setMessage(when {
-                simulatedMock -> getString(R.string.machine_settings_schedule_mock_message)
-                index != null -> getString(R.string.machine_settings_schedule_real_message)
-                else -> null
-            })
-            .setView(viewport).setPositiveButton(getString(R.string.machine_settings_schedule_check), null).setNegativeButton(getString(R.string.machine_settings_cancel), null).create()
+        fun timePartInput(label: String, value: Int): EditText = EditText(this).apply {
+            id = View.generateViewId()
+            contentDescription = label
+            hint = label
+            inputType = InputType.TYPE_CLASS_NUMBER
+            gravity = Gravity.CENTER
+            filters = arrayOf(android.text.InputFilter.LengthFilter(2))
+            setText(String.format(Locale.US, "%02d", value))
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            minWidth = dp(56)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = HoyiUi.shape(host, R.color.mobile_surface, 12, R.color.mobile_border)
+            visual.input(this)
+        }
+        fun timeRow(
+            titleRes: Int,
+            hourLabelRes: Int,
+            minuteLabelRes: Int,
+            initialHour: Int,
+            initialMinute: Int,
+        ): Pair<EditText, EditText> {
+            style.add(form, style.text(getString(titleRes), TaskProductVisualStyle.action), 12)
+            val hourInput = timePartInput(getString(hourLabelRes), initialHour)
+            val minuteInput = timePartInput(getString(minuteLabelRes), initialMinute)
+            val colon = style.text(":", TaskProductVisualStyle.section).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(6), 0, dp(6), 0)
+            }
+            val pick = style.button(Button(host), outline = true).apply {
+                text = getString(R.string.machine_settings_schedule_pick_time)
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                setOnClickListener {
+                    val curH = hourInput.text.toString().toIntOrNull()?.coerceIn(0, 23) ?: initialHour
+                    val curM = minuteInput.text.toString().toIntOrNull()?.coerceIn(0, 59) ?: initialMinute
+                    android.app.TimePickerDialog(host, { _, pickedH, pickedM ->
+                        hourInput.setText(String.format(Locale.US, "%02d", pickedH))
+                        minuteInput.setText(String.format(Locale.US, "%02d", pickedM))
+                        hourInput.error = null
+                        minuteInput.error = null
+                    }, curH, curM, true).show()
+                }
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(hourInput, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(colon, LinearLayout.LayoutParams(-2, -2))
+                addView(minuteInput, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(pick, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
+            }
+            form.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            return hourInput to minuteInput
+        }
+        val (sleepHour, sleepMinute) = timeRow(
+            R.string.machine_settings_schedule_sleep_time,
+            R.string.machine_settings_sleep_hour,
+            R.string.machine_settings_sleep_minute,
+            previous.time.sleepHour,
+            previous.time.sleepMinute,
+        )
+        val (wakeHour, wakeMinute) = timeRow(
+            R.string.machine_settings_schedule_wake_time,
+            R.string.machine_settings_wake_hour,
+            R.string.machine_settings_wake_minute,
+            previous.time.wakeHour,
+            previous.time.wakeMinute,
+        )
+        val previewBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = style.shape(style.selected, radius = 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val previewText = style.text("", TaskProductVisualStyle.body, "product/settings/machine/schedule/preview").also {
+            previewBox.addView(it, LinearLayout.LayoutParams(-1, -2))
+        }
+        val syncHint = style.text(
+            getString(
+                when {
+                    simulatedMock -> R.string.machine_settings_schedule_mock_message
+                    index == null -> R.string.machine_settings_schedule_sync_hint_all
+                    else -> R.string.machine_settings_schedule_sync_hint_day
+                },
+            ),
+            TaskProductVisualStyle.auxiliary,
+            secondary = true,
+        ).also {
+            previewBox.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        }
+        form.addView(previewBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+
+        fun updatePreview() {
+            val sh = sleepHour.text.toString().toIntOrNull()
+            val sm = sleepMinute.text.toString().toIntOrNull()
+            val wh = wakeHour.text.toString().toIntOrNull()
+            val wm = wakeMinute.text.toString().toIntOrNull()
+            if (sh == null || sh !in 0..23 || wh == null || wh !in 0..23 ||
+                sm == null || sm !in 0..59 || wm == null || wm !in 0..59) {
+                previewText.text = getString(R.string.machine_settings_invalid_time)
+            } else {
+                previewText.text = String.format(
+                    Locale.getDefault(),
+                    getString(R.string.machine_settings_schedule_preview_live),
+                    name,
+                    getString(if (enabled.isChecked) R.string.machine_settings_preview_enabled else R.string.setting_off),
+                    sh, sm, wh, wm,
+                )
+            }
+        }
+        val watcher = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) = updatePreview()
+        }
+        listOf(sleepHour, sleepMinute, wakeHour, wakeMinute).forEach { it.addTextChangedListener(watcher) }
+        enabled.setOnCheckedChangeListener { _, _ -> updatePreview() }
+        updatePreview()
+
+        val viewport = SettingsDialogViewport(this).apply { tag = "product/settings/machine/schedule/dialog-scroll"; addView(form) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.machine_settings_schedule_day_title, name))
+            .setView(viewport)
+            .setPositiveButton(getString(R.string.machine_settings_schedule_save_sync), null)
+            .setNegativeButton(getString(R.string.machine_settings_cancel), null)
+            .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val sh = sleepHour.text.toString().toIntOrNull()
                 val sm = sleepMinute.text.toString().toIntOrNull()
                 val wh = wakeHour.text.toString().toIntOrNull()
                 val wm = wakeMinute.text.toString().toIntOrNull()
-                if (sh == null || sh !in 0..23 || wh == null || wh !in 0..23 ||
-                    sm == null || sm !in 0..59 || wm == null || wm !in 0..59) {
-                    Toast.makeText(this, getString(R.string.machine_settings_invalid_time), Toast.LENGTH_SHORT).show()
+                val invalidMsg = getString(R.string.machine_settings_invalid_time)
+                var valid = true
+                if (sh == null || sh !in 0..23) { sleepHour.error = invalidMsg; valid = false } else sleepHour.error = null
+                if (sm == null || sm !in 0..59) { sleepMinute.error = invalidMsg; valid = false } else sleepMinute.error = null
+                if (wh == null || wh !in 0..23) { wakeHour.error = invalidMsg; valid = false } else wakeHour.error = null
+                if (wm == null || wm !in 0..59) { wakeMinute.error = invalidMsg; valid = false } else wakeMinute.error = null
+                if (!valid) {
+                    updatePreview()
                     return@setOnClickListener
                 }
-                val target = SleepScheduleEdit.target(baseline, index,
-                    WeeklySleepDay(enabled.isChecked, SleepDay(sh, sm, wh, wm)))
+                val target = SleepScheduleEdit.target(
+                    baseline, index,
+                    WeeklySleepDay(enabled.isChecked, SleepDay(sh!!, sm!!, wh!!, wm!!)),
+                )
                 dialog.dismiss()
                 if (simulatedMock) {
                     AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_schedule_mock_title))
@@ -1333,34 +1507,14 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                         .setPositiveButton(getString(R.string.machine_settings_done), null).show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
                     return@setOnClickListener
                 }
-                AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_schedule_confirm_title))
-                    .setMessage(String.format(Locale.CHINA,
-                        getString(R.string.machine_settings_schedule_preview_real),
-                        name, getString(if (enabled.isChecked) R.string.machine_settings_preview_enabled
-                            else R.string.setting_off), sh, sm, wh, wm))
-                    .setPositiveButton(getString(R.string.machine_settings_send)) { _, _ ->
-                        transientScheduleBlockedBanner = null
-                        service?.changeSleepSchedule(baseline, target, allDays = index == null)?.let(::showScheduleBlockedBanner)
-                        render()
-                    }.setNegativeButton(getString(R.string.machine_settings_cancel), null).show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
+                transientScheduleBlockedBanner = null
+                service?.changeSleepSchedule(baseline, target, allDays = index == null)?.let(::showScheduleBlockedBanner)
+                render()
             }
         }
         dialog.show()
-        visual.dialog(dialog,viewport)
+        visual.dialog(dialog, viewport)
         AppDialog.styleShown(dialog); dialogs += dialog
-    }
-    private fun numberInput(parent: LinearLayout, label: String, value: Int): EditText = EditText(this).apply {
-        id=View.generateViewId()
-        visual.palette.text(label,TaskProductVisualStyle.body).also {it.labelFor=id;visual.palette.add(parent,it,16)}
-        contentDescription=label
-        hint = label
-        inputType = InputType.TYPE_CLASS_NUMBER
-        setText(String.format(Locale.getDefault(), "%d", value))
-        minHeight = dp(48)
-        setPadding(dp(14), dp(8), dp(14), dp(8))
-        background = HoyiUi.shape(host, R.color.mobile_surface, 12, R.color.mobile_border)
-        visual.input(this)
-        parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply {topMargin=dp(8)})
     }
     private fun temperatureInput(parent: LinearLayout, hintText: String): EditText = EditText(this).apply {
         id = View.generateViewId()

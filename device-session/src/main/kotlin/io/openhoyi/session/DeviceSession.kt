@@ -214,7 +214,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         val startedAt:Long) {
         var automaticStarted=false
         var automaticCancelled=false
-        val deadline get()=startedAt+8000
+        val deadline get()=startedAt+10_000
     }
     private class SleepScheduleRefreshTask(val manual:Boolean,val deadline:Long,val due:List<Long>,
         val beforeDispatch:()->Boolean,val outcome:(Int,OperationResult)->Unit) {
@@ -739,7 +739,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             if(write.secondDue?.let { clock() >= it } == true && write.generation == generation) {
                 write.secondDue = null
                 send(write.frames[1],DeviceRole.COFFEE,kind=CoffeeDeliveryKind.SCHEDULE_SECOND,beforeDispatch={write.beforeDispatch() && canContinueSleepWrite(write)}) { result ->
-                    if (result is OperationResult.Success && ownsInitialization(write.generation) && state == DeviceState.READY) {
+                    if (ownsInitialization(write.generation) && state == DeviceState.READY) {
                         val target = address
                         val authentication = coffeeAuthentication
                         if (target != null && authentication != null)
@@ -1374,7 +1374,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         listOf(write.expected.days[0]) + write.target.days.subList(1,5) + write.expected.days.subList(5,7)
     )
     private fun canContinueSleepWrite(write:SleepWrite):Boolean {
-        if(!canControlFromIdle() || !TelemetryFreshness.isFresh(write.baselineAt,clock(),SettingsFreshness.MAX_AGE_MS))return false
+        if(!canControlFromIdle() || !SettingsFreshness.isFresh(write.baselineAt,clock()))return false
         val second=sleepSecond?.takeIf { it.firstDaySundayIndex==4 } ?: return false
         val afterFirst=afterFirstSleepPacket(write)
         val secondIsExpected=second.days == write.expected.days.drop(4).map(WeeklySleepDay::time)
@@ -1412,11 +1412,12 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             outcome(0,OperationResult.Failed("no eligible weekly sleep readback refresh"));return
         }
         readback.automaticStarted=true
-        // Firmware 0x01 resets S+0x2AE=0 and emits 0x83 0x40 then 0x83 0x80 on two 1Hz idle ticks (~1.8-2.0s total).
-        // Space the second bounded 0x01 at +3500ms (+3150ms after attempt 1) so it never resets S+0x2AE before 0x83 0x80.
+        // Firmware 0x09 packet 2 writes 35 bytes to EEPROM (35 * 10ms = 350ms blocking delay before clearing RX).
+        // Start attempt 1 at +700ms so 0x01 never collides with EEPROM write, and space attempt 2 at +4200ms (+3500ms)
+        // so it never resets S+0x2AE before firmware emits both 0x83 0x40 and 0x83 0x80 on two 1Hz ticks.
         sleepScheduleRefreshTask=SleepScheduleRefreshTask(
             manual=false, deadline=readback.deadline,
-            due=listOf(readback.startedAt+350, readback.startedAt+3500),
+            due=listOf(readback.startedAt+700, readback.startedAt+4200),
             beforeDispatch=beforeDispatch, outcome=outcome)
     }
     val sleepScheduleRecoveryBusy:Boolean get()=sleepScheduleRefreshTask?.let {it.manual && clock()<it.deadline}==true
@@ -1430,7 +1431,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         }
         val now=clock()
         sleepScheduleRefreshTask=SleepScheduleRefreshTask(
-            manual=true, deadline=now+8000, due=listOf(now+250),
+            manual=true, deadline=now+10_000, due=listOf(now+250),
             beforeDispatch=beforeDispatch, outcome=outcome)
     }
     private fun tickSleepScheduleRefresh() {
@@ -1444,7 +1445,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             sleepScheduleRefreshTask=null
             task.outcome(0,OperationResult.Unknown("weekly sleep readback refresh deadline"));return
         }
-        if(task.inFlight || task.next>=task.due.size || clock()<maxOf(task.due[task.next],task.lastDispatchAt?.plus(3150) ?: 0) ||
+        if(task.inFlight || task.next>=task.due.size || clock()<maxOf(task.due[task.next],task.lastDispatchAt?.plus(3500) ?: 0) ||
             task.waitAfterIdle?.let {idleSerial<=it}==true)return
         if(!canControlFromIdle() || sleepWrite!=null) {
             task.waitAfterIdle=idleSerial;return
