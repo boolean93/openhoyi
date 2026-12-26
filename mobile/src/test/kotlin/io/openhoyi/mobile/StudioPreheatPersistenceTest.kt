@@ -60,25 +60,26 @@ class StudioPreheatPersistenceTest {
     }
 
     @Test
-    fun twoStepCancelArmsFor2500MsAndConfirmsOnSecondTap() {
-        val ctrl = TwoStepCancelController(armTimeoutMs = 2_500L)
-        assertFalse(ctrl.isArmed(1_000L))
+    fun minimalTwoStateNavShowsWarmingOnlyWhileNotAtTargetAndReturnsQuietlyToStandbyWhenReady() {
+        // 1. Normal idle -> STANDBY, no chip, no serial cancel needed for sleep.
+        val idle = StudioPreheatNavPresentation.resolve(
+            running = true,
+            coffeeState = DeviceState.READY,
+            preparationState = BrewPreparation.State.IDLE,
+            effectiveTargetC = null,
+            correctedHundredthsC = 9300,
+            curveName = null,
+            canCancel = false,
+            shotActive = false,
+            sleepRaw = 0,
+        )
+        assertEquals(StudioPreheatNavPresentation.Mode.STANDBY, idle.mode)
+        assertFalse(idle.isWarming)
+        assertFalse(idle.holdingReady)
+        assertFalse(idle.showsSecondaryChip)
+        assertFalse(idle.requiresSerialCancelBeforeSleep)
 
-        // First tap arms
-        assertEquals(TwoStepCancelController.Outcome.ARMED, ctrl.tap(1_000L))
-        assertTrue(ctrl.isArmed(1_000L))
-        assertTrue(ctrl.isArmed(3_499L))
-        assertFalse(ctrl.isArmed(3_500L)) // auto-reset at 2.5s
-
-        // Tap after auto-reset re-arms instead of confirming
-        assertEquals(TwoStepCancelController.Outcome.ARMED, ctrl.tap(4_000L))
-        // Second tap within 2.5s confirms and disarms
-        assertEquals(TwoStepCancelController.Outcome.CONFIRMED, ctrl.tap(5_200L))
-        assertFalse(ctrl.isArmed(5_200L))
-    }
-
-    @Test
-    fun navPresentationResolvesHeatingCoolingReadyAndSeamlessCancellingTakeover() {
+        // 2. Actively heating (below target) -> WARMING, secondary chip visible, 1-tap cancel enabled.
         val heating = StudioPreheatNavPresentation.resolve(
             running = true,
             coffeeState = DeviceState.READY,
@@ -90,9 +91,14 @@ class StudioPreheatPersistenceTest {
             shotActive = false,
             sleepRaw = 0,
         )
-        assertEquals(StudioPreheatNavPresentation.Phase.HEATING, heating.phase)
+        assertEquals(StudioPreheatNavPresentation.Mode.WARMING, heating.mode)
+        assertTrue(heating.isWarming)
+        assertFalse(heating.holdingReady)
+        assertTrue(heating.showsSecondaryChip)
+        assertTrue(heating.requiresSerialCancelBeforeSleep)
         assertEquals("84.6", heating.formattedTemp())
 
+        // 3. Actively cooling (above target + 1C) -> WARMING, secondary chip visible.
         val cooling = StudioPreheatNavPresentation.resolve(
             running = true,
             coffeeState = DeviceState.READY,
@@ -104,22 +110,10 @@ class StudioPreheatPersistenceTest {
             shotActive = false,
             sleepRaw = 0,
         )
-        assertEquals(StudioPreheatNavPresentation.Phase.COOLING, cooling.phase)
+        assertEquals(StudioPreheatNavPresentation.Mode.WARMING, cooling.mode)
+        assertTrue(cooling.showsSecondaryChip)
 
-        val ready = StudioPreheatNavPresentation.resolve(
-            running = true,
-            coffeeState = DeviceState.READY,
-            preparationState = BrewPreparation.State.READY,
-            effectiveTargetC = 93,
-            correctedHundredthsC = 9300,
-            curveName = "浅烘花魁",
-            canCancel = true,
-            shotActive = false,
-            sleepRaw = 0,
-        )
-        assertEquals(StudioPreheatNavPresentation.Phase.READY, ready.phase)
-
-        // Seamless curve switch during CANCELLING with effectiveTargetC keeps active state without flashing IDLE.
+        // 4. Serial different-target switch (CANCELLING with effectiveTargetC) stays WARMING smoothly.
         val switching = StudioPreheatNavPresentation.resolve(
             running = true,
             coffeeState = DeviceState.READY,
@@ -131,10 +125,29 @@ class StudioPreheatPersistenceTest {
             shotActive = false,
             sleepRaw = 0,
         )
-        assertEquals(StudioPreheatNavPresentation.Phase.COOLING, switching.phase)
+        assertEquals(StudioPreheatNavPresentation.Mode.WARMING, switching.mode)
         assertEquals(88, switching.targetC)
 
-        // Disconnected or active shot -> IDLE
+        // 5. Reached target (READY holding) -> returns quietly to STANDBY (nav shows standby + sleep,
+        //    secondary chip hides), while still requiring serial brewWait(0) cancel before sleep!
+        val readyHolding = StudioPreheatNavPresentation.resolve(
+            running = true,
+            coffeeState = DeviceState.READY,
+            preparationState = BrewPreparation.State.READY,
+            effectiveTargetC = 93,
+            correctedHundredthsC = 9300,
+            curveName = "浅烘花魁",
+            canCancel = true,
+            shotActive = false,
+            sleepRaw = 0,
+        )
+        assertEquals(StudioPreheatNavPresentation.Mode.STANDBY, readyHolding.mode)
+        assertFalse(readyHolding.isWarming)
+        assertTrue(readyHolding.holdingReady)
+        assertFalse(readyHolding.showsSecondaryChip)
+        assertTrue(readyHolding.requiresSerialCancelBeforeSleep)
+
+        // 6. Disconnected / sleeping / active shot -> STANDBY with no holdingReady.
         val disconnected = StudioPreheatNavPresentation.resolve(
             running = true,
             coffeeState = DeviceState.DISCONNECTED,
@@ -146,56 +159,17 @@ class StudioPreheatPersistenceTest {
             shotActive = false,
             sleepRaw = 0,
         )
-        assertEquals(StudioPreheatNavPresentation.Phase.IDLE, disconnected.phase)
+        assertEquals(StudioPreheatNavPresentation.Mode.STANDBY, disconnected.mode)
+        assertFalse(disconnected.holdingReady)
+        assertFalse(disconnected.showsSecondaryChip)
     }
 
     @Test
-    fun readyHapticTriggersOnceOnlyOffExtractionScreen() {
-        assertTrue(
-            StudioPreheatNavPresentation.shouldTriggerReadyHaptic(
-                StudioPreheatNavPresentation.Phase.HEATING,
-                StudioPreheatNavPresentation.Phase.READY,
-                onExtractionScreen = false,
-            ),
-        )
-        assertTrue(
-            StudioPreheatNavPresentation.shouldTriggerReadyHaptic(
-                StudioPreheatNavPresentation.Phase.COOLING,
-                StudioPreheatNavPresentation.Phase.READY,
-                onExtractionScreen = false,
-            ),
-        )
-        assertFalse(
-            StudioPreheatNavPresentation.shouldTriggerReadyHaptic(
-                StudioPreheatNavPresentation.Phase.HEATING,
-                StudioPreheatNavPresentation.Phase.READY,
-                onExtractionScreen = true,
-            ),
-        )
-        assertFalse(
-            StudioPreheatNavPresentation.shouldTriggerReadyHaptic(
-                StudioPreheatNavPresentation.Phase.READY,
-                StudioPreheatNavPresentation.Phase.READY,
-                onExtractionScreen = false,
-            ),
-        )
-    }
-
-    @Test
-    fun navSemanticColorsStayDistinctAcrossFourThemes() {
-        val configs = listOf(
-            Triple(true, false, false),
-            Triple(true, true, false),
-            Triple(true, true, true),
-            Triple(false, false, false),
-        )
-        configs.forEach { (studio, dark, photo) ->
-            val heat = StudioPreheatNavPresentation.colors(StudioPreheatNavPresentation.Phase.HEATING, studio, dark, photo)
-            val cool = StudioPreheatNavPresentation.colors(StudioPreheatNavPresentation.Phase.COOLING, studio, dark, photo)
-            val ready = StudioPreheatNavPresentation.colors(StudioPreheatNavPresentation.Phase.READY, studio, dark, photo)
-            assertNotEquals(heat.background, cool.background)
-            assertNotEquals(cool.background, ready.background)
-            assertNotEquals(heat.dot, ready.dot)
-        }
+    fun amberDotUsesDistinctLightAndDarkTokens() {
+        val lightDot = StudioPreheatNavPresentation.amberDotColor(dark = false)
+        val darkDot = StudioPreheatNavPresentation.amberDotColor(dark = true)
+        assertNotEquals(lightDot, darkDot)
+        assertEquals(0xFFE58517.toInt(), lightDot)
+        assertEquals(0xFFF5A63A.toInt(), darkDot)
     }
 }

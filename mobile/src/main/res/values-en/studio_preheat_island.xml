@@ -50,37 +50,15 @@
     <string name="extraction_compare_clear_desc">Clear reference curve</string>
     <string name="extraction_compare_desc">Choose or switch reference curve</string>
 
-    <!-- P0-3 Cross-page persistent Studio preheat nav cards & chips -->
-    <string name="preheat_nav_heating_target">Heat %1$d°C</string>
-    <string name="preheat_nav_cooling_target">Cool %1$d°C</string>
-    <string name="preheat_nav_ready_title">Preheat ready</string>
-    <string name="preheat_nav_ready_target">Ready %1$d°C</string>
-    <string name="preheat_nav_go_extraction">Brew ›</string>
-    <string name="preheat_nav_go_brew_now">Go ›</string>
-    <string name="preheat_nav_go_extraction_short">To brew</string>
-    <string name="preheat_nav_current_temp">Now %1$s°C</string>
-    <string name="preheat_nav_ready_sub">%1$s°C · Ready</string>
-    <string name="preheat_nav_cancel">Cancel preheat</string>
-    <string name="preheat_nav_cancel_short">Stop</string>
-    <string name="preheat_nav_cancel_confirm">Confirm stop?</string>
-    <string name="preheat_nav_cancel_confirm_short">Sure?</string>
-    <string name="preheat_nav_return_extraction">Return to brew ↗</string>
-
-    <string name="preheat_qd_heating_title">Preheating to %1$d°C</string>
-    <string name="preheat_qd_cooling_title">Cooling to %1$d°C</string>
-    <string name="preheat_qd_ready_title">Preheat ready · %1$s°C</string>
-    <string name="preheat_qd_temp_with_curve">Boiler %1$s°C · \"%2$s\"</string>
-    <string name="preheat_qd_temp_only">Boiler %1$s°C</string>
-    <string name="preheat_qd_cooling_hint">Boiler %1$s°C · Brief flush cools faster</string>
-    <string name="preheat_qd_ready_hint">Target temperature reached · Return to brew</string>
-
-    <string name="preheat_chip_heating">%1$s → %2$d°C</string>
-    <string name="preheat_chip_cooling">%1$s ↓ %2$d°C</string>
-    <string name="preheat_chip_ready">✓ %1$d°C Ready · Brew</string>
-    <string name="preheat_chip_pop_heating">Preheating to %1$d°C · Now %2$s°C</string>
-    <string name="preheat_chip_pop_cooling">Above %1$d°C · Now %2$s°C (flush to cool)</string>
-    <string name="preheat_chip_pop_ready">Preheat ready at %1$s°C · Return anytime</string>
-    <string name="preheat_chip_pop_note">Preheat stays active while you prepare; chip turns green when ready.</string>
+    <!-- P0-3 Minimal 2-state Studio preheat nav status & secondary chip -->
+    <string name="preheat_nav_status_warming">Preheat</string>
+    <string name="preheat_nav_cancel">Cancel</string>
+    <string name="preheat_nav_cancel_short">Cancel</string>
+    <string name="preheat_chip_warming">Preheating</string>
+    <string name="preheat_info_title">Studio preheating</string>
+    <string name="preheat_info_body_with_curve">\"%1$s\" · Now %2$s°C → Target %3$d°C</string>
+    <string name="preheat_info_body_no_curve">Now %1$s°C → Target %2$d°C</string>
+    <string name="preheat_info_close">Close</string>
 
     <!-- P0-3 Soft confirmation dialogs -->
     <string name="preheat_confirm_boiler_title">Stop preheat &amp; change temperature?</string>

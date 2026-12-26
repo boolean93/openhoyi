@@ -7,19 +7,13 @@ import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -48,23 +42,15 @@ internal class TaskShellStatusView(
     private var mode: TaskNavigationMode? = null
     private var compactRailMode: Boolean = false
     private var quickDeviceDialog: AlertDialog? = null
+    private var preheatInfoDialog: AlertDialog? = null
+    private var preheatInfoBody: TextView? = null
     private var quickDialogPreheatPanel: LinearLayout? = null
     private var quickDialogPreheatTitle: TextView? = null
     private var quickDialogPreheatSub: TextView? = null
-    private var quickDialogGoBtn: Button? = null
     private var quickDialogCancelBtn: Button? = null
     private var basePadding = SystemBarInsets.ZERO
     private var systemBarInsets = SystemBarInsets.ZERO
-    private val uiHandler = Handler(Looper.getMainLooper())
-    private val navTwoStepCancel = TwoStepCancelController()
-    private val quickDialogTwoStepCancel = TwoStepCancelController()
-    private var lastOwner: MobileService? = null
-    private var lastPreheatPhase = StudioPreheatNavPresentation.Phase.IDLE
-    private var currentPreheatSnapshot = StudioPreheatNavPresentation.Snapshot(StudioPreheatNavPresentation.Phase.IDLE)
-    private var appliedCoffeeCardPreheatKey: String? = null
-    private var appliedCompactPreheatKey: String? = null
-    private val resetNavArmTask = Runnable { present(lastOwner) }
-    private val resetQuickArmTask = Runnable { updateQuickDialogPreheatUi() }
+    private var currentPreheatSnapshot = StudioPreheatNavPresentation.Snapshot(StudioPreheatNavPresentation.Mode.STANDBY)
 
     fun setSystemBarInsets(insets: SystemBarInsets) {
         if (systemBarInsets == insets) return
@@ -117,8 +103,8 @@ internal class TaskShellStatusView(
         addView(name, LayoutParams(-1, -2)); addView(status, LayoutParams(-1, -2))
         setOnClickListener {
             dismissQuickDeviceDialog()
-            if (id == "task-shell-coffee-facts" && currentPreheatSnapshot.active && !host.isExtractionVisible) {
-                host.showExtraction()
+            if (id == "task-shell-coffee-facts" && currentPreheatSnapshot.isWarming) {
+                showPreheatInfoDialog()
             } else {
                 host.openSettingsSection("devices")
             }
@@ -198,8 +184,9 @@ internal class TaskShellStatusView(
     private val coffeeRetry=action("task-shell-coffee-retry",onReconnectCoffee)
     private var retryAfterSleep = false
     private val sleep = action("task-shell-sleep") {
-        if (currentPreheatSnapshot.active) {
-            handleNavCancelTap()
+        if (currentPreheatSnapshot.isWarming) {
+            dismissPreheatInfoDialog()
+            host.cancelBrewPreparationFromShell()
         } else if (retryAfterSleep) {
             onSleepReconnect()
         } else {
@@ -240,8 +227,6 @@ internal class TaskShellStatusView(
         host.installPageBackdrop(this, chrome.surface, navigation = true)
         observeActiveWallpaper((host.application as MobileApplication).pageBackgrounds) { photo ->
             wallpaperPhotoActive = photo
-            appliedCoffeeCardPreheatKey = null
-            appliedCompactPreheatKey = null
             val secondary = secondaryStatusColor()
             coffeeStatus.setTextColor(secondary)
             compactCoffeeStatus.setTextColor(secondary)
@@ -250,7 +235,6 @@ internal class TaskShellStatusView(
                 scaleStatus.setTextColor(secondary)
                 compactScaleStatus.setTextColor(secondary)
             }
-            if (currentPreheatSnapshot.active) present(lastOwner)
         }
         coffeeGroup.addView(coffeeFacts, LayoutParams(-1, -2))
         coffeeFacts.addView(coffeeHint,LayoutParams(-1,-2))
@@ -458,8 +442,7 @@ internal class TaskShellStatusView(
             R.string.task_shell_action_connect, R.string.task_shell_action_select, R.string.coffee_connection_retry)
         val plainActions = listOf(R.string.task_shell_action_connecting, R.string.task_shell_action_sleep,
             R.string.task_shell_machine_asleep, R.string.task_shell_sleep_wake,
-            R.string.coffee_guide_password_reenter_short, R.string.preheat_nav_cancel,
-            R.string.preheat_nav_cancel_confirm)
+            R.string.coffee_guide_password_reenter_short)
         val widest = maxOf(iconActions.maxOf { paint.measureText(host.getString(it)) + style.dp(28) },
             plainActions.maxOf { paint.measureText(host.getString(it)) })
         // Status padding 16 + action margins 8 + action padding 8. No change to 48dp targets.
@@ -510,16 +493,65 @@ internal class TaskShellStatusView(
         hiddenDetailHolder.addView(scaleGroup, LayoutParams(-1, -2))
     }
 
+    private fun dismissPreheatInfoDialog() {
+        val dialog = preheatInfoDialog ?: return
+        preheatInfoDialog = null
+        preheatInfoBody = null
+        dialog.setOnDismissListener(null)
+        if (dialog.isShowing) dialog.dismiss()
+    }
+
+    private fun preheatInfoText(model: StudioPreheatNavPresentation.Snapshot): String {
+        val target = model.targetC ?: return ""
+        val temp = model.formattedTemp()
+        return model.curveName?.let { name ->
+            host.getString(R.string.preheat_info_body_with_curve, name, temp, target)
+        } ?: host.getString(R.string.preheat_info_body_no_curve, temp, target)
+    }
+
+    private fun showPreheatInfoDialog() {
+        val model = currentPreheatSnapshot
+        if (!model.isWarming || preheatInfoDialog != null || host.isFinishing || host.isDestroyed) return
+        val body = TextView(host).apply {
+            tag = "task-shell-preheat-info-body"
+            style.apply(this, TaskProductVisualStyle.Type(14, 400, 20), secondary = true)
+            fontFeatureSettings = "tnum"
+            setPadding(style.dp(24), style.dp(12), style.dp(24), style.dp(4))
+            text = preheatInfoText(model)
+        }
+        val dialog = AlertDialog.Builder(host)
+            .setTitle(R.string.preheat_info_title)
+            .setView(body)
+            .setNegativeButton(R.string.preheat_info_close, null)
+            .setPositiveButton(R.string.preheat_nav_cancel) { _, _ ->
+                host.cancelBrewPreparationFromShell()
+            }
+            .create()
+        dialog.setOnDismissListener {
+            if (preheatInfoDialog === dialog) {
+                preheatInfoDialog = null
+                preheatInfoBody = null
+            }
+        }
+        preheatInfoDialog = dialog
+        preheatInfoBody = body
+        host.trackDialog(dialog)
+        try {
+            AppDialog.show(dialog)
+        } catch (_: RuntimeException) {
+            dialog.setOnDismissListener(null)
+            preheatInfoDialog = null
+            preheatInfoBody = null
+        }
+    }
+
     private fun dismissQuickDeviceDialog() {
         val dialog = quickDeviceDialog ?: return
         quickDeviceDialog = null
         quickDialogPreheatPanel = null
         quickDialogPreheatTitle = null
         quickDialogPreheatSub = null
-        quickDialogGoBtn = null
         quickDialogCancelBtn = null
-        quickDialogTwoStepCancel.reset()
-        uiHandler.removeCallbacks(resetQuickArmTask)
         // Clear listener before dismiss so Android's async DISMISS callback cannot
         // detach views already reparented by a newer mode switch or dialog instance.
         dialog.setOnDismissListener(null)
@@ -527,40 +559,8 @@ internal class TaskShellStatusView(
         restoreGroupsToHiddenHolderIfCompact()
     }
 
-    private fun handleNavCancelTap() {
-        val now = MobileMonotonicClock.elapsedRealtime()
-        when (navTwoStepCancel.tap(now)) {
-            TwoStepCancelController.Outcome.ARMED -> {
-                uiHandler.removeCallbacks(resetNavArmTask)
-                uiHandler.postDelayed(resetNavArmTask, StudioPreheatBackgroundPolicy.TWO_STEP_ARM_TIMEOUT_MS)
-                present(lastOwner)
-            }
-            TwoStepCancelController.Outcome.CONFIRMED -> {
-                uiHandler.removeCallbacks(resetNavArmTask)
-                host.cancelBrewPreparationFromShell()
-            }
-        }
-    }
-
-    private fun handleQuickDialogCancelTap() {
-        val now = MobileMonotonicClock.elapsedRealtime()
-        when (quickDialogTwoStepCancel.tap(now)) {
-            TwoStepCancelController.Outcome.ARMED -> {
-                uiHandler.removeCallbacks(resetQuickArmTask)
-                uiHandler.postDelayed(resetQuickArmTask, StudioPreheatBackgroundPolicy.TWO_STEP_ARM_TIMEOUT_MS)
-                updateQuickDialogPreheatUi()
-            }
-            TwoStepCancelController.Outcome.CONFIRMED -> {
-                uiHandler.removeCallbacks(resetQuickArmTask)
-                dismissQuickDeviceDialog()
-                host.cancelBrewPreparationFromShell()
-            }
-        }
-    }
-
     private fun showQuickDeviceDialog() {
         if (quickDeviceDialog != null || !compactRailMode || host.isFinishing || host.isDestroyed) return
-        quickDialogTwoStepCancel.reset()
         detachGroup(coffeeGroup)
         detachGroup(scaleGroup)
         coffeeGroup.visibility = View.VISIBLE
@@ -587,40 +587,25 @@ internal class TaskShellStatusView(
             style.apply(this, TaskProductVisualStyle.Type(13, 400, 18), secondary = true)
             fontFeatureSettings = "tnum"
         }
-        val qdBtnRow = LinearLayout(host).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val qdGo = Button(host).apply {
-            tag = "task-shell-quick-dialog-return-extraction"
-            style.button(this, primary = true)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            text = host.getString(R.string.preheat_nav_return_extraction)
-            setOnClickListener {
-                dismissQuickDeviceDialog()
-                host.showExtraction()
-            }
-        }
         val qdCancel = Button(host).apply {
             tag = "task-shell-quick-dialog-cancel-preheat"
             style.button(this, outline = true)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             minHeight = style.dp(48)
             minimumHeight = style.dp(48)
-            setOnClickListener { handleQuickDialogCancelTap() }
+            text = host.getString(R.string.preheat_nav_cancel)
+            setOnClickListener {
+                dismissQuickDeviceDialog()
+                host.cancelBrewPreparationFromShell()
+            }
         }
-        qdBtnRow.addView(qdGo, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = style.dp(6) })
-        qdBtnRow.addView(qdCancel, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         preheatPanel.addView(qdTitle, LayoutParams(-1, -2))
         preheatPanel.addView(qdSub, LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
-        preheatPanel.addView(qdBtnRow, LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        preheatPanel.addView(qdCancel, LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
 
         quickDialogPreheatPanel = preheatPanel
         quickDialogPreheatTitle = qdTitle
         quickDialogPreheatSub = qdSub
-        quickDialogGoBtn = qdGo
         quickDialogCancelBtn = qdCancel
 
         leftHost.addView(preheatPanel, LayoutParams(-1, -2))
@@ -630,12 +615,12 @@ internal class TaskShellStatusView(
             orientation = HORIZONTAL
             isBaselineAligned = false
             setPadding(style.dp(16), style.dp(8), style.dp(16), style.dp(8))
-            addView(leftHost, LayoutParams(0, LayoutParams.MATCH_PARENT, 1.25f))
+            addView(leftHost, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
             addView(View(host).apply { setBackgroundColor(style.border) }, LayoutParams(style.dp(1).coerceAtLeast(1), LayoutParams.MATCH_PARENT).apply {
                 marginStart = style.dp(12)
                 marginEnd = style.dp(12)
             })
-            addView(scaleGroup, LayoutParams(0, LayoutParams.MATCH_PARENT, 0.9f))
+            addView(scaleGroup, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
         val scroll = android.widget.ScrollView(host).apply {
             addView(body, android.widget.FrameLayout.LayoutParams(-1, -2))
@@ -652,10 +637,7 @@ internal class TaskShellStatusView(
             quickDialogPreheatPanel = null
             quickDialogPreheatTitle = null
             quickDialogPreheatSub = null
-            quickDialogGoBtn = null
             quickDialogCancelBtn = null
-            quickDialogTwoStepCancel.reset()
-            uiHandler.removeCallbacks(resetQuickArmTask)
             restoreGroupsToHiddenHolderIfCompact()
         }
         quickDeviceDialog = dialog
@@ -669,7 +651,6 @@ internal class TaskShellStatusView(
             quickDialogPreheatPanel = null
             quickDialogPreheatTitle = null
             quickDialogPreheatSub = null
-            quickDialogGoBtn = null
             quickDialogCancelBtn = null
             restoreGroupsToHiddenHolderIfCompact()
         }
@@ -678,57 +659,24 @@ internal class TaskShellStatusView(
     private fun updateQuickDialogPreheatUi() {
         val panel = quickDialogPreheatPanel ?: return
         val model = currentPreheatSnapshot
-        if (!model.active) {
+        if (!model.isWarming) {
             panel.visibility = GONE
             coffeeGroup.visibility = VISIBLE
             return
         }
         panel.visibility = VISIBLE
         coffeeGroup.visibility = GONE
-        val dark = HoyiUi.dark(host)
-        val palette = StudioPreheatNavPresentation.colors(model.phase, chrome.studio, dark, wallpaperPhotoActive)
-        val target = model.targetC ?: return
-        val temp = model.formattedTemp()
-        val titleRaw = "● " + when (model.phase) {
-            StudioPreheatNavPresentation.Phase.READY -> host.getString(R.string.preheat_qd_ready_title, model.correctedHundredthsC?.let { temp } ?: model.formattedTargetTemp())
-            StudioPreheatNavPresentation.Phase.COOLING -> host.getString(R.string.preheat_qd_cooling_title, target)
-            StudioPreheatNavPresentation.Phase.HEATING -> host.getString(R.string.preheat_qd_heating_title, target)
-            StudioPreheatNavPresentation.Phase.IDLE -> ""
-        }
+        val amber = StudioPreheatNavPresentation.amberDotColor(HoyiUi.dark(host))
+        val titleRaw = "● ${host.getString(R.string.preheat_info_title)}"
         quickDialogPreheatTitle?.text = SpannableString(titleRaw).apply {
-            setSpan(ForegroundColorSpan(palette.dot), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(amber), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        quickDialogPreheatSub?.text = when (model.phase) {
-            StudioPreheatNavPresentation.Phase.READY -> host.getString(R.string.preheat_qd_ready_hint)
-            StudioPreheatNavPresentation.Phase.COOLING -> host.getString(R.string.preheat_qd_cooling_hint, temp)
-            StudioPreheatNavPresentation.Phase.HEATING -> model.curveName?.let {
-                host.getString(R.string.preheat_qd_temp_with_curve, temp, it)
-            } ?: host.getString(R.string.preheat_qd_temp_only, temp)
-            StudioPreheatNavPresentation.Phase.IDLE -> ""
-        }
-        quickDialogGoBtn?.visibility = if (host.isExtractionVisible) GONE else VISIBLE
-        val cancelBtn = quickDialogCancelBtn ?: return
-        val armed = quickDialogTwoStepCancel.isArmed(MobileMonotonicClock.elapsedRealtime())
-        cancelBtn.isEnabled = model.canCancel
-        if (armed) {
-            cancelBtn.text = host.getString(R.string.preheat_nav_cancel_confirm)
-            cancelBtn.setTextColor(palette.dangerInk)
-            cancelBtn.background = GradientDrawable().apply {
-                setColor(palette.dangerBg)
-                cornerRadius = style.dp(if (chrome.studio) 14 else 12).toFloat()
-            }
-        } else {
-            cancelBtn.text = host.getString(R.string.preheat_nav_cancel)
-            style.button(cancelBtn, outline = true)
-            cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            cancelBtn.minHeight = style.dp(48)
-            cancelBtn.minimumHeight = style.dp(48)
-        }
+        quickDialogPreheatSub?.text = preheatInfoText(model)
+        quickDialogCancelBtn?.isEnabled = model.canCancel
     }
 
     override fun onDetachedFromWindow() {
-        uiHandler.removeCallbacks(resetNavArmTask)
-        uiHandler.removeCallbacks(resetQuickArmTask)
+        dismissPreheatInfoDialog()
         dismissQuickDeviceDialog()
         super.onDetachedFromWindow()
     }
@@ -836,7 +784,6 @@ internal class TaskShellStatusView(
     }
 
     fun present(owner: MobileService?) {
-        lastOwner = owner
         val snapshot = owner?.snapshot ?: MobileSnapshot()
         val now = MobileMonotonicClock.elapsedRealtime()
         val idle = LiveTelemetry.machineDisplay(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt,
@@ -860,13 +807,42 @@ internal class TaskShellStatusView(
             shotObservation=owner?.shotStartObservation,
             requiresStartObservation=owner?.usesAutomaticBoilerSettingsSync==true,
             legacyFlowObserved=owner?.hasObservedExtractionFlow==true)
-        val status = host.getString(statusId)
-        val compactStatus=host.getString(SleepPresentation.compactStatus(statusId))
+        val app = host.application as MobileApplication
+        val preheatCurveName = owner?.effectivePreheatProfileId?.let { id ->
+            runCatching { app.curves.find(id)?.name }.getOrNull()
+        }
+        val preheatSnap = StudioPreheatNavPresentation.resolve(
+            running = owner?.running == true,
+            coffeeState = snapshot.coffeeState,
+            preparationState = owner?.brewPreparationState ?: BrewPreparation.State.IDLE,
+            effectiveTargetC = owner?.effectivePreheatTargetC,
+            correctedHundredthsC = owner?.displayCorrectedBrewTemperature(now) ?: owner?.currentCorrectedBrewTemperature(),
+            curveName = preheatCurveName,
+            canCancel = owner?.running == true && owner.manualShotActive != true && owner.brewWaitCancelBlock == null,
+            shotActive = active,
+            sleepRaw = idle?.sleepStateRaw,
+        )
+        currentPreheatSnapshot = preheatSnap
+        val displayStatusId = if (preheatSnap.holdingReady && statusId in setOf(
+                R.string.auto_preheat_heating,
+                R.string.task_shell_machine_preheat_ready,
+                R.string.home_boiler_preheat_occupied,
+            )) R.string.task_shell_machine_awake else statusId
+        val status = if (preheatSnap.isWarming) host.getString(R.string.preheat_nav_status_warming)
+            else host.getString(displayStatusId)
+        val compactStatus = if (preheatSnap.isWarming) host.getString(R.string.preheat_nav_status_warming)
+            else host.getString(SleepPresentation.compactStatus(displayStatusId))
         val coffeeLine = "● $compactStatus"
-        if (coffeeStatus.text.toString() != coffeeLine || compactCoffeeStatus.text.toString() != coffeeLine) {
-            val colored = SpannableString(coffeeLine)
-            colored.setSpan(ForegroundColorSpan(if (statusId == R.string.task_shell_machine_awake)
-                host.getColor(R.color.mobile_success) else style.muted), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val dotColor = when {
+            preheatSnap.isWarming -> StudioPreheatNavPresentation.amberDotColor(HoyiUi.dark(host))
+            displayStatusId == R.string.task_shell_machine_awake -> host.getColor(R.color.mobile_success)
+            else -> style.muted
+        }
+        val colored = SpannableString(coffeeLine).apply {
+            setSpan(ForegroundColorSpan(dotColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (coffeeStatus.text.toString() != coffeeLine ||
+            (coffeeStatus.text as? Spanned)?.getSpans(0, 1, ForegroundColorSpan::class.java)?.firstOrNull()?.foregroundColor != dotColor) {
             coffeeStatus.text = colored
             compactCoffeeStatus.text = colored
         }
@@ -895,50 +871,38 @@ internal class TaskShellStatusView(
         } else clearRetryIcon(coffeeRetry)
         coffeeRetry.isEnabled=TaskShellDeviceStatus.canReconnect(snapshot.coffeeState,active)
         coffeeRetry.describe(coffeeName.text.toString()+" · "+status+" · "+coffeeAction)
-        val asleep = statusId in setOf(R.string.task_shell_machine_asleep,R.string.sleep_status_last_confirmed)
+        val asleep = displayStatusId in setOf(R.string.task_shell_machine_asleep,R.string.sleep_status_last_confirmed)
         sleep.visibility=if(snapshot.coffeeState==DeviceState.READY || owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP,SleepNowTracker.State.UNKNOWN))View.VISIBLE else View.GONE
         retryAfterSleep = asleep
-        val sleepAction = host.getString(if (asleep) R.string.task_shell_sleep_wake
-            else R.string.task_shell_action_sleep)
+        val sleepAction = when {
+            preheatSnap.isWarming -> host.getString(
+                if (mode == TaskNavigationMode.BOTTOM) R.string.preheat_nav_cancel_short else R.string.preheat_nav_cancel,
+            )
+            asleep -> host.getString(R.string.task_shell_sleep_wake)
+            else -> host.getString(R.string.task_shell_action_sleep)
+        }
         sleep.label(sleepAction) // Text alone preserves the full label at the actual 104dp rail width.
         val sleepReason = when {
+            preheatSnap.isWarming -> null
             asleep -> host.getString(R.string.task_shell_sleep_wake_hint)
             owner?.machineControlAttentionMessage != null -> owner.machineControlAttentionMessage
-            owner != null && owner.brewPreparationState != BrewPreparation.State.IDLE ->
+            owner != null && owner.brewPreparationState != BrewPreparation.State.IDLE && !preheatSnap.holdingReady ->
                 host.getString(R.string.task_shell_sleep_preparing_reason)
             else -> null
         }
         sleep.describe(coffeeName.text.toString() + " · " + status + " · " + sleepAction +
             (sleepReason?.let { " · $it" } ?: ""))
-        sleep.isEnabled = if (asleep) owner?.canReconnectAfterSleep == true else owner?.running == true && !active && !settingBusy &&
-            owner.brewPreparationState == BrewPreparation.State.IDLE && idle?.sleepStateRaw == 0 &&
+        sleep.isEnabled = if (preheatSnap.isWarming) preheatSnap.canCancel
+            else if (asleep) owner?.canReconnectAfterSleep == true else owner?.running == true && !active && !settingBusy &&
+            (owner.brewPreparationState == BrewPreparation.State.IDLE || preheatSnap.holdingReady) && idle?.sleepStateRaw == 0 &&
             owner.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP,
                 SleepNowTracker.State.UNKNOWN) && owner.machineControlSafetyMessage == null
 
-        val app = host.application as MobileApplication
-        val preheatCurveName = owner?.effectivePreheatProfileId?.let { id ->
-            runCatching { app.curves.find(id)?.name }.getOrNull()
+        if (preheatSnap.isWarming) {
+            preheatInfoBody?.text = preheatInfoText(preheatSnap)
+        } else {
+            dismissPreheatInfoDialog()
         }
-        val preheatSnap = StudioPreheatNavPresentation.resolve(
-            running = owner?.running == true,
-            coffeeState = snapshot.coffeeState,
-            preparationState = owner?.brewPreparationState ?: BrewPreparation.State.IDLE,
-            effectiveTargetC = owner?.effectivePreheatTargetC,
-            correctedHundredthsC = owner?.displayCorrectedBrewTemperature(now) ?: owner?.currentCorrectedBrewTemperature(),
-            curveName = preheatCurveName,
-            canCancel = owner?.running == true && owner.manualShotActive != true && owner.brewWaitCancelBlock == null,
-            shotActive = active,
-            sleepRaw = idle?.sleepStateRaw,
-        )
-        if (StudioPreheatNavPresentation.shouldTriggerReadyHaptic(lastPreheatPhase, preheatSnap.phase, host.isExtractionVisible)) {
-            performHapticFeedback(
-                if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
-                else HapticFeedbackConstants.LONG_PRESS,
-            )
-        }
-        lastPreheatPhase = preheatSnap.phase
-        currentPreheatSnapshot = preheatSnap
-        applyPreheatCardPresentation(preheatSnap, now)
         updateQuickDialogPreheatUi()
 
         val state = snapshot.scaleState
@@ -1002,165 +966,5 @@ internal class TaskShellStatusView(
         disconnect.label(disconnectLabel); icon(disconnect, "disconnect")
         disconnect.isEnabled = !active && owner != null
         disconnect.describe(scaleName.text.toString() + " · " + scaleStatusDescription + " · " + disconnectLabel)
-    }
-
-    private fun applyPreheatCardPresentation(model: StudioPreheatNavPresentation.Snapshot, now: Long) {
-        val dark = HoyiUi.dark(host)
-        val radiusDp = if (chrome.studio) 14 else 10
-        val radiusPx = style.dp(radiusDp).toFloat()
-        val strokePx = style.dp(1).coerceAtLeast(1)
-
-        if (!model.active) {
-            navTwoStepCancel.reset()
-            uiHandler.removeCallbacks(resetNavArmTask)
-            if (appliedCoffeeCardPreheatKey != null) {
-                appliedCoffeeCardPreheatKey = null
-                coffeeGroup.background = chrome.cardBackground(withWallpaper = wallpaperPhotoActive)
-                coffeeName.text = host.getString(R.string.home_coffee)
-                coffeeName.setTextColor(chrome.ink)
-                coffeeName.fontFeatureSettings = null
-                coffeeStatus.setTextColor(secondaryStatusColor())
-                coffeeStatus.fontFeatureSettings = null
-                chrome.action(sleep)
-            }
-            if (appliedCompactPreheatKey != null) {
-                appliedCompactPreheatKey = null
-                compactSummaryCard.background = chrome.cardBackground(withWallpaper = wallpaperPhotoActive)
-                compactCoffeeName.text = host.getString(R.string.home_coffee)
-                compactCoffeeName.setTextColor(chrome.ink)
-                compactCoffeeStatus.setTextColor(secondaryStatusColor())
-            }
-            return
-        }
-
-        val palette = StudioPreheatNavPresentation.colors(model.phase, chrome.studio, dark, wallpaperPhotoActive)
-        val armed = navTwoStepCancel.isArmed(now)
-        val target = model.targetC ?: return
-        val temp = model.formattedTemp()
-        val readyTemp = model.correctedHundredthsC?.let { temp } ?: model.formattedTargetTemp()
-        val onExtraction = host.isExtractionVisible
-
-        // 1. Tablet RAIL & Phone Portrait BOTTOM coffeeGroup card (0px added height)
-        val cardKey = "${model.phase}|$dark|$wallpaperPhotoActive|$armed|$mode"
-        if (appliedCoffeeCardPreheatKey != cardKey) {
-            appliedCoffeeCardPreheatKey = cardKey
-            coffeeGroup.background = GradientDrawable().apply {
-                setColor(palette.background)
-                cornerRadius = radiusPx
-                setStroke(strokePx, palette.border)
-            }
-            coffeeName.setTextColor(palette.ink)
-            coffeeName.fontFeatureSettings = "tnum"
-            coffeeStatus.setTextColor(chrome.ink)
-            coffeeStatus.fontFeatureSettings = "tnum"
-            if (armed) {
-                sleep.background = GradientDrawable().apply {
-                    setColor(palette.dangerBg)
-                    cornerRadius = radiusPx
-                }
-                sleep.setTextColor(palette.dangerInk)
-            } else {
-                chrome.action(sleep)
-            }
-        }
-
-        val isBottom = mode == TaskNavigationMode.BOTTOM
-        val line1Text = when (model.phase) {
-            StudioPreheatNavPresentation.Phase.READY ->
-                if (isBottom && !onExtraction) "${host.getString(R.string.preheat_nav_ready_title)} ↗"
-                else host.getString(R.string.preheat_nav_ready_title)
-            StudioPreheatNavPresentation.Phase.COOLING ->
-                host.getString(R.string.preheat_nav_cooling_target, target) + if (isBottom && !onExtraction) " ↗" else ""
-            StudioPreheatNavPresentation.Phase.HEATING ->
-                host.getString(R.string.preheat_nav_heating_target, target) + if (isBottom && !onExtraction) " ↗" else ""
-            StudioPreheatNavPresentation.Phase.IDLE -> host.getString(R.string.home_coffee)
-        }
-        val line1Span = SpannableString("● $line1Text").apply {
-            setSpan(ForegroundColorSpan(palette.dot), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        if (coffeeName.text.toString() != line1Span.toString()) {
-            coffeeName.text = line1Span
-        }
-
-        val line2Text = if (isBottom) {
-            if (model.phase == StudioPreheatNavPresentation.Phase.READY) {
-                host.getString(R.string.preheat_nav_ready_sub, readyTemp)
-            } else {
-                host.getString(R.string.preheat_nav_current_temp, temp)
-            }
-        } else {
-            val suffix = if (onExtraction) "" else {
-                "  " + host.getString(
-                    if (model.phase == StudioPreheatNavPresentation.Phase.READY) R.string.preheat_nav_go_brew_now
-                    else R.string.preheat_nav_go_extraction,
-                )
-            }
-            val displayT = if (model.phase == StudioPreheatNavPresentation.Phase.READY) "${readyTemp}°C" else "${temp}°C"
-            "$displayT$suffix"
-        }
-        val line2Span = SpannableString(line2Text).apply {
-            if (!isBottom && !onExtraction) {
-                val idx = line2Text.indexOf("  ")
-                if (idx >= 0) {
-                    setSpan(ForegroundColorSpan(palette.ink), idx, line2Text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-            }
-        }
-        if (coffeeStatus.text.toString() != line2Span.toString()) {
-            coffeeStatus.text = line2Span
-        }
-
-        val cancelLabel = host.getString(
-            when {
-                armed && isBottom -> R.string.preheat_nav_cancel_confirm_short
-                armed -> R.string.preheat_nav_cancel_confirm
-                isBottom -> R.string.preheat_nav_cancel_short
-                else -> R.string.preheat_nav_cancel
-            },
-        )
-        sleep.visibility = View.VISIBLE
-        sleep.label(cancelLabel)
-        sleep.isEnabled = model.canCancel
-        sleep.describe("$line1Text · $line2Text · $cancelLabel")
-
-        // 2. Phone 720x360 compactSummaryCard (0px added height, 3dp semantic left bar)
-        val compactKey = "${model.phase}|$dark|$wallpaperPhotoActive"
-        if (appliedCompactPreheatKey != compactKey) {
-            appliedCompactPreheatKey = compactKey
-            val cardBg = chrome.cardBackground(withWallpaper = wallpaperPhotoActive)
-            val accentBar = GradientDrawable().apply {
-                setColor(palette.dot)
-                val barR = style.dp(3).toFloat()
-                cornerRadii = floatArrayOf(0f, 0f, barR, barR, barR, barR, 0f, 0f)
-            }
-            compactSummaryCard.background = LayerDrawable(arrayOf(cardBg, accentBar)).apply {
-                setLayerGravity(1, Gravity.START or Gravity.TOP)
-                setLayerWidth(1, style.dp(3))
-                setLayerHeight(1, style.dp(24))
-                setLayerInset(1, 0, style.dp(4), 0, 0)
-            }
-            compactCoffeeName.setTextColor(palette.ink)
-            compactCoffeeStatus.setTextColor(secondaryStatusColor())
-        }
-        val compactL1 = when (model.phase) {
-            StudioPreheatNavPresentation.Phase.READY -> "● " + host.getString(R.string.preheat_nav_ready_target, target) + " ›"
-            StudioPreheatNavPresentation.Phase.COOLING -> "● " + host.getString(R.string.preheat_nav_cooling_target, target) + " ›"
-            StudioPreheatNavPresentation.Phase.HEATING -> "● " + host.getString(R.string.preheat_nav_heating_target, target) + " ›"
-            StudioPreheatNavPresentation.Phase.IDLE -> host.getString(R.string.home_coffee)
-        }
-        val compactL1Span = SpannableString(compactL1).apply {
-            setSpan(ForegroundColorSpan(palette.dot), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        if (compactCoffeeName.text.toString() != compactL1Span.toString()) {
-            compactCoffeeName.text = compactL1Span
-        }
-        val compactL2 = if (model.phase == StudioPreheatNavPresentation.Phase.READY) {
-            host.getString(R.string.preheat_nav_go_extraction_short)
-        } else {
-            "${temp}°C"
-        }
-        if (compactCoffeeStatus.text.toString() != compactL2) {
-            compactCoffeeStatus.text = compactL2
-        }
     }
 }

@@ -1,22 +1,17 @@
 package io.openhoyi.mobile
 
-import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
@@ -25,35 +20,32 @@ import android.widget.PopupWindow
 import android.widget.TextView
 import io.openhoyi.protocol.IdleTelemetry
 import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.DeviceState
 import io.openhoyi.session.ExtractionState
 
 /**
- * Compact 30dp visual (48dp touch target) preheat header chip for standalone secondary Activities
- * (BeanPreparationActivity, DeviceHubActivity, TodayBeanMenuActivity, MachineSettingsActivity).
- * Tapping opens an inline mini action popover: [Return to Extraction] + two-step [Cancel Preheat].
+ * Minimal header chip for standalone secondary Activities (`BeanPreparationActivity`,
+ * `DeviceHubActivity`, `TodayBeanMenuActivity`).
+ *
+ * Visible ONLY while Studio preheat is actively warming (not yet at target): renders a compact
+ * neutral `● 预热中` / `● Preheating` pill (30dp visual / 48dp touch target, zero header expansion).
+ * Automatically hides once target temperature is reached (`READY`) or preheat ends.
+ * Tapping opens a lightweight info popover showing live/target temp & curve name + direct 1-tap cancel.
  */
 internal class StudioPreheatChipView(
     private val activity: ThemedActivity,
-    private val onReturnToExtraction: () -> Unit = { defaultReturnToExtraction(activity) },
 ) : FrameLayout(activity) {
     private val style = TaskProductVisualStyle(activity)
-    private val handler = Handler(Looper.getMainLooper())
-    private val twoStepCancel = TwoStepCancelController()
-    private val resetArmTask = Runnable { refreshPopoverButtons() }
-
-    private var wallpaperPhotoActive = false
-    private var lastPhase = StudioPreheatNavPresentation.Phase.IDLE
-    private var lastSnapshot = StudioPreheatNavPresentation.Snapshot(StudioPreheatNavPresentation.Phase.IDLE)
+    private var lastSnapshot = StudioPreheatNavPresentation.Snapshot(StudioPreheatNavPresentation.Mode.STANDBY)
     private var lastOwner: MobileService? = null
     private var popover: PopupWindow? = null
-    private var popoverTitle: TextView? = null
+    private var popoverDetail: TextView? = null
     private var popoverCancelBtn: Button? = null
 
     private val chipText = TextView(activity).apply {
         tag = "studio/preheat-chip/label"
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        typeface = TaskTypography.face(activity, 550)
-        fontFeatureSettings = "tnum"
+        typeface = TaskTypography.face(activity, 500)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         gravity = Gravity.CENTER_VERTICAL
@@ -74,12 +66,38 @@ internal class StudioPreheatChipView(
             chipText,
             LayoutParams(LayoutParams.WRAP_CONTENT, style.dp(30), Gravity.CENTER),
         )
+        applyChipVisuals()
         setOnClickListener { togglePopover() }
+    }
 
-        observeActiveWallpaper((activity.application as MobileApplication).pageBackgrounds) { photo ->
-            wallpaperPhotoActive = photo
-            applyChipStyle(lastSnapshot)
+    private fun applyChipVisuals() {
+        val dark = HoyiUi.dark(activity)
+        val radius = style.dp(if (style.studio) 999 else 10).toFloat()
+        val strokePx = style.dp(1).coerceAtLeast(1)
+        val pill = GradientDrawable().apply {
+            setColor(style.surface)
+            cornerRadius = radius
+            setStroke(strokePx, style.border)
         }
+        val mask = GradientDrawable().apply {
+            setColor(Color.WHITE)
+            cornerRadius = radius
+        }
+        val ripple = RippleDrawable(ColorStateList.valueOf(style.selected), pill, mask)
+        background = InsetDrawable(ripple, 0, style.dp(9), 0, style.dp(9))
+        chipText.setTextColor(style.ink)
+
+        val label = activity.getString(R.string.preheat_chip_warming)
+        val spanned = SpannableString("● $label").apply {
+            setSpan(
+                ForegroundColorSpan(StudioPreheatNavPresentation.amberDotColor(dark)),
+                0,
+                1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+        chipText.text = spanned
+        contentDescription = label
     }
 
     fun present(owner: MobileService?) {
@@ -100,7 +118,7 @@ internal class StudioPreheatChipView(
         }
         val model = StudioPreheatNavPresentation.resolve(
             running = owner?.running == true,
-            coffeeState = snapshot?.coffeeState ?: io.openhoyi.session.DeviceState.DISCONNECTED,
+            coffeeState = snapshot?.coffeeState ?: DeviceState.DISCONNECTED,
             preparationState = owner?.brewPreparationState ?: BrewPreparation.State.IDLE,
             effectiveTargetC = owner?.effectivePreheatTargetC,
             correctedHundredthsC = owner?.displayCorrectedBrewTemperature(now) ?: owner?.currentCorrectedBrewTemperature(),
@@ -109,67 +127,15 @@ internal class StudioPreheatChipView(
             shotActive = shotActive,
             sleepRaw = idle?.sleepStateRaw,
         )
-        if (StudioPreheatNavPresentation.shouldTriggerReadyHaptic(lastPhase, model.phase, onExtractionScreen = false)) {
-            performHapticFeedback(
-                if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
-                else HapticFeedbackConstants.LONG_PRESS,
-            )
-        }
-        lastPhase = model.phase
         lastSnapshot = model
 
-        if (!model.active) {
-            twoStepCancel.reset()
+        if (!model.showsSecondaryChip) {
             dismissPopover()
             if (visibility != View.GONE) visibility = View.GONE
             return
         }
         if (visibility != View.VISIBLE) visibility = View.VISIBLE
-        applyChipStyle(model)
         updatePopoverContent()
-    }
-
-    private fun applyChipStyle(model: StudioPreheatNavPresentation.Snapshot) {
-        if (!model.active) return
-        val dark = HoyiUi.dark(activity)
-        val palette = StudioPreheatNavPresentation.colors(model.phase, style.studio, dark, wallpaperPhotoActive)
-        val radius = style.dp(if (style.studio) 999 else 10).toFloat()
-        val strokePx = style.dp(1).coerceAtLeast(1)
-        val pill = GradientDrawable().apply {
-            setColor(palette.background)
-            cornerRadius = radius
-            setStroke(strokePx, palette.border)
-        }
-        val mask = GradientDrawable().apply {
-            setColor(Color.WHITE)
-            cornerRadius = radius
-        }
-        val ripple = RippleDrawable(ColorStateList.valueOf(style.selected), pill, mask)
-        background = InsetDrawable(ripple, 0, style.dp(9), 0, style.dp(9))
-        chipText.setTextColor(palette.ink)
-
-        val target = model.targetC ?: return
-        val temp = model.formattedTemp()
-        val label: CharSequence = when (model.phase) {
-            StudioPreheatNavPresentation.Phase.READY -> activity.getString(R.string.preheat_chip_ready, target)
-            StudioPreheatNavPresentation.Phase.COOLING -> {
-                val raw = "● " + activity.getString(R.string.preheat_chip_cooling, temp, target)
-                SpannableString(raw).apply {
-                    setSpan(ForegroundColorSpan(palette.dot), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-            }
-            StudioPreheatNavPresentation.Phase.HEATING -> {
-                val raw = "● " + activity.getString(R.string.preheat_chip_heating, temp, target)
-                SpannableString(raw).apply {
-                    setSpan(ForegroundColorSpan(palette.dot), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-            }
-            StudioPreheatNavPresentation.Phase.IDLE -> ""
-        }
-        if (chipText.text.toString() != label.toString()) {
-            chipText.text = label
-        }
-        contentDescription = label.toString()
     }
 
     private fun togglePopover() {
@@ -177,8 +143,7 @@ internal class StudioPreheatChipView(
             dismissPopover()
             return
         }
-        if (!lastSnapshot.active || activity.isFinishing || activity.isDestroyed) return
-        twoStepCancel.reset()
+        if (!lastSnapshot.isWarming || activity.isFinishing || activity.isDestroyed) return
 
         val dark = HoyiUi.dark(activity)
         val cardRadius = style.dp(14).toFloat()
@@ -196,65 +161,47 @@ internal class StudioPreheatChipView(
             keepOwnBackdropTreatment()
         }
         val titleView = TextView(activity).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             typeface = TaskTypography.face(activity, 550)
-            fontFeatureSettings = "tnum"
             setTextColor(style.ink)
+            text = activity.getString(R.string.preheat_info_title)
         }
-        val noteView = TextView(activity).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        val detailView = TextView(activity).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = TaskTypography.face(activity, 400)
+            fontFeatureSettings = "tnum"
             setTextColor(style.muted)
-            text = activity.getString(R.string.preheat_chip_pop_note)
-        }
-        val btnRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val goBtn = Button(activity).apply {
-            tag = "studio/preheat-chip/return-extraction"
-            style.button(this, primary = true)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            minHeight = style.dp(48)
-            minimumHeight = style.dp(48)
-            text = activity.getString(R.string.preheat_nav_return_extraction)
-            setOnClickListener {
-                dismissPopover()
-                onReturnToExtraction()
-            }
         }
         val cancelBtn = Button(activity).apply {
             tag = "studio/preheat-chip/cancel"
             style.button(this, outline = true)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             minHeight = style.dp(48)
             minimumHeight = style.dp(48)
-            setOnClickListener { handlePopoverCancelTap() }
+            text = activity.getString(R.string.preheat_nav_cancel)
+            setOnClickListener {
+                dismissPopover()
+                lastOwner?.cancelBrewPreparation()
+            }
         }
-        btnRow.addView(goBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = style.dp(6)
-        })
-        btnRow.addView(cancelBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         container.addView(titleView, LinearLayout.LayoutParams(-1, -2))
-        container.addView(noteView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
-        container.addView(btnRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        container.addView(detailView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
+        container.addView(cancelBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
 
-        popoverTitle = titleView
+        popoverDetail = detailView
         popoverCancelBtn = cancelBtn
         updatePopoverContent()
 
-        val widthPx = style.dp(264).coerceAtMost((activity.resources.displayMetrics.widthPixels - style.dp(24)).coerceAtLeast(style.dp(200)))
+        val widthPx = style.dp(248).coerceAtMost((activity.resources.displayMetrics.widthPixels - style.dp(24)).coerceAtLeast(style.dp(196)))
         val popup = PopupWindow(container, widthPx, LinearLayout.LayoutParams.WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             elevation = style.dp(if (dark) 12 else 8).toFloat()
             setOnDismissListener {
-                handler.removeCallbacks(resetArmTask)
-                twoStepCancel.reset()
                 if (popover === this) {
                     popover = null
-                    popoverTitle = null
+                    popoverDetail = null
                     popoverCancelBtn = null
                 }
             }
@@ -264,76 +211,25 @@ internal class StudioPreheatChipView(
         popup.showAsDropDown(this, xOff, style.dp(2))
     }
 
-    private fun handlePopoverCancelTap() {
-        val now = MobileMonotonicClock.elapsedRealtime()
-        when (twoStepCancel.tap(now)) {
-            TwoStepCancelController.Outcome.ARMED -> {
-                refreshPopoverButtons()
-                handler.removeCallbacks(resetArmTask)
-                handler.postDelayed(resetArmTask, StudioPreheatBackgroundPolicy.TWO_STEP_ARM_TIMEOUT_MS)
-            }
-            TwoStepCancelController.Outcome.CONFIRMED -> {
-                handler.removeCallbacks(resetArmTask)
-                dismissPopover()
-                lastOwner?.cancelBrewPreparation()
-            }
-        }
-    }
-
     private fun updatePopoverContent() {
-        val titleView = popoverTitle ?: return
+        val detail = popoverDetail ?: return
         val target = lastSnapshot.targetC ?: return
         val temp = lastSnapshot.formattedTemp()
-        titleView.text = when (lastSnapshot.phase) {
-            StudioPreheatNavPresentation.Phase.READY -> activity.getString(R.string.preheat_chip_pop_ready, lastSnapshot.correctedHundredthsC?.let { temp } ?: lastSnapshot.formattedTargetTemp())
-            StudioPreheatNavPresentation.Phase.COOLING -> activity.getString(R.string.preheat_chip_pop_cooling, target, temp)
-            StudioPreheatNavPresentation.Phase.HEATING -> activity.getString(R.string.preheat_chip_pop_heating, target, temp)
-            StudioPreheatNavPresentation.Phase.IDLE -> ""
-        }
-        refreshPopoverButtons()
-    }
-
-    private fun refreshPopoverButtons() {
-        val cancelBtn = popoverCancelBtn ?: return
-        val armed = twoStepCancel.isArmed(MobileMonotonicClock.elapsedRealtime())
-        val dark = HoyiUi.dark(activity)
-        val palette = StudioPreheatNavPresentation.colors(lastSnapshot.phase, style.studio, dark, wallpaperPhotoActive)
-        cancelBtn.isEnabled = lastSnapshot.canCancel
-        if (armed) {
-            cancelBtn.text = activity.getString(R.string.preheat_nav_cancel_confirm)
-            cancelBtn.setTextColor(palette.dangerInk)
-            cancelBtn.background = GradientDrawable().apply {
-                setColor(palette.dangerBg)
-                cornerRadius = style.dp(if (style.studio) 14 else 12).toFloat()
-            }
-        } else {
-            cancelBtn.text = activity.getString(R.string.preheat_nav_cancel)
-            style.button(cancelBtn, outline = true)
-            cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            cancelBtn.minHeight = style.dp(48)
-            cancelBtn.minimumHeight = style.dp(48)
-        }
+        detail.text = lastSnapshot.curveName?.let { name ->
+            activity.getString(R.string.preheat_info_body_with_curve, name, temp, target)
+        } ?: activity.getString(R.string.preheat_info_body_no_curve, temp, target)
+        popoverCancelBtn?.isEnabled = lastSnapshot.canCancel
     }
 
     fun dismissPopover() {
-        handler.removeCallbacks(resetArmTask)
         popover?.dismiss()
         popover = null
-        popoverTitle = null
+        popoverDetail = null
         popoverCancelBtn = null
     }
 
     override fun onDetachedFromWindow() {
         dismissPopover()
         super.onDetachedFromWindow()
-    }
-
-    companion object {
-        internal fun defaultReturnToExtraction(activity: ThemedActivity) {
-            val intent = Intent(activity, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(MainActivity.EXTRA_OPEN_EXTRACTION, true)
-            activity.startActivity(intent)
-        }
     }
 }

@@ -509,10 +509,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
             tag = "today-menu/exit",
             palette = palette,
         ) { finish() }
-        preheatChip = StudioPreheatChipView(this) {
-            dismissDialogs()
-            openLiveExtractionInMain(curveId = null)
-        }
+        preheatChip = StudioPreheatChipView(this)
         topChrome.addView(preheatChip, LinearLayout.LayoutParams(-2, -2).apply {
             marginEnd = style.dp(4)
         })

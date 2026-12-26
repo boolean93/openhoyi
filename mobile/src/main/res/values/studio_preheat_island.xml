@@ -50,37 +50,15 @@
     <string name="extraction_compare_clear_desc">关闭对比曲线</string>
     <string name="extraction_compare_desc">选择或切换对比参考曲线</string>
 
-    <!-- P0-3 Cross-page persistent Studio preheat nav cards & chips -->
-    <string name="preheat_nav_heating_target">预热 %1$d°C</string>
-    <string name="preheat_nav_cooling_target">降温 %1$d°C</string>
-    <string name="preheat_nav_ready_title">预热就绪</string>
-    <string name="preheat_nav_ready_target">就绪 %1$d°C</string>
-    <string name="preheat_nav_go_extraction">萃取 ›</string>
-    <string name="preheat_nav_go_brew_now">去冲 ›</string>
-    <string name="preheat_nav_go_extraction_short">去萃取</string>
-    <string name="preheat_nav_current_temp">当前 %1$s°C</string>
-    <string name="preheat_nav_ready_sub">%1$s°C · 可开冲</string>
+    <!-- P0-3 Minimal 2-state Studio preheat nav status & secondary chip -->
+    <string name="preheat_nav_status_warming">预热</string>
     <string name="preheat_nav_cancel">取消预热</string>
     <string name="preheat_nav_cancel_short">取消</string>
-    <string name="preheat_nav_cancel_confirm">确认停止？</string>
-    <string name="preheat_nav_cancel_confirm_short">确认</string>
-    <string name="preheat_nav_return_extraction">返回萃取 ↗</string>
-
-    <string name="preheat_qd_heating_title">正在预热至 %1$d°C</string>
-    <string name="preheat_qd_cooling_title">等待降温至 %1$d°C</string>
-    <string name="preheat_qd_ready_title">预热已就绪 · %1$s°C</string>
-    <string name="preheat_qd_temp_with_curve">当前锅炉 %1$s°C · 曲线「%2$s」</string>
-    <string name="preheat_qd_temp_only">当前锅炉 %1$s°C</string>
-    <string name="preheat_qd_cooling_hint">当前锅炉 %1$s°C · 轻拨空放可加速回落</string>
-    <string name="preheat_qd_ready_hint">锅炉已稳定达温 · 点「返回萃取」即可开冲</string>
-
-    <string name="preheat_chip_heating">%1$s → %2$d°C</string>
-    <string name="preheat_chip_cooling">%1$s ↓ %2$d°C</string>
-    <string name="preheat_chip_ready">✓ %1$d°C 就绪 · 回萃取</string>
-    <string name="preheat_chip_pop_heating">正在预热至 %1$d°C · 当前 %2$s°C</string>
-    <string name="preheat_chip_pop_cooling">高于目标 %1$d°C · 当前 %2$s°C（可空放降温）</string>
-    <string name="preheat_chip_pop_ready">预热已就绪 %1$s°C · 可随时返回萃取</string>
-    <string name="preheat_chip_pop_note">预热期间可安心操作，达温后顶部芯片自动转绿。</string>
+    <string name="preheat_chip_warming">预热中</string>
+    <string name="preheat_info_title">工作室预热中</string>
+    <string name="preheat_info_body_with_curve">曲线「%1$s」· 当前 %2$s°C → 目标 %3$d°C</string>
+    <string name="preheat_info_body_no_curve">当前 %1$s°C → 目标 %2$d°C</string>
+    <string name="preheat_info_close">关闭</string>
 
     <!-- P0-3 Soft confirmation dialogs -->
     <string name="preheat_confirm_boiler_title">结束当前预热并改温？</string>

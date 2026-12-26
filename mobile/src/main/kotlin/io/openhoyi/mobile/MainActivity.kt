@@ -472,8 +472,6 @@ class MainActivity : ThemedActivity() {
         }
         shellStatus.present(service)
     }
-    internal val isExtractionVisible: Boolean get() = extractionVisible
-
     internal fun cancelBrewPreparationFromShell() {
         service?.cancelBrewPreparation()
         shellStatus.present(service)
