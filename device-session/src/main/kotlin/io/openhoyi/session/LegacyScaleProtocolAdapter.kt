@@ -102,14 +102,16 @@ abstract class AcaiaScaleProtocolAdapter(private val variant:AcaiaVariant,final 
             for(result in stream.feed(bytes))when(result) {
                 is DecodeResult.Valid->when(val message=result.value) {
                     is AcaiaUnit->{
-                        gramsConfirmed=message.unit==2
+                        // Legacy PROCHBT / early Lunar report 0=g, 1=oz; newer models report 2=g, 5=oz
+                        // (Acaia Open Protocol v1.0 §6.5 & real PROCHBT001 diagnostic capture).
+                        gramsConfirmed=message.unit==0 || message.unit==2
                         battery=message.batteryPercent
                         // Unit state applies in stream order; a later status must revoke earlier weight.
                         if(gramsConfirmed) {
                             onEvent(ScaleProtocolEvent.UnitConfirmed)
                         } else {
                             observation=DecodeResult.Unknown(message.raw)
-                            onEvent(if(message.unit==5) ScaleProtocolEvent.NonGramUnit("oz")
+                            onEvent(if(message.unit==1 || message.unit==5) ScaleProtocolEvent.NonGramUnit("oz")
                                 else ScaleProtocolEvent.ReadingInvalidated)
                         }
                     }

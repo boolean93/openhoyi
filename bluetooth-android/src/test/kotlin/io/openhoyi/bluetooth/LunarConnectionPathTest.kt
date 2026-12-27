@@ -205,4 +205,55 @@ class LunarConnectionPathTest {
         assertEquals(DeviceState.READY,afterNormalWeight)
         assertEquals(listOf(2320,12345),normalReadings)
     }
+
+    @Test fun prochbtLegacyConnectionPathUsesRealAdvertisementUuidAndFrames() {
+        val advertisedService = "00001820-0000-1000-8000-00805f9b34fb"
+        val name = ScaleAdvertisementClassifier.discoveryName("PROCHBT001", "PROCHBT001", listOf(advertisedService))
+        assertEquals("PROCHBT001", name)
+        val protocolId = requireNotNull(ScaleAdvertisementClassifier.protocolId(name, listOf(advertisedService)))
+        assertEquals(AcaiaLegacyScaleProtocolAdapter.id, protocolId)
+        val adapter = requireNotNull(ScaleSelectionPolicy.adapter(protocolId))
+        assertSame(AcaiaLegacyScaleProtocolAdapter, adapter)
+
+        var now = 0L
+        val observations = mutableListOf<ScaleObservation>()
+        val operations = mutableListOf<Triple<Long, Long, GattOperation>>()
+        var completed = 0
+        val driver = object : GattDriver {
+            override fun execute(generation: Long, token: Long, operation: GattOperation): Boolean {
+                operations += Triple(generation, token, operation)
+                return true
+            }
+            override fun close(generation: Long) {}
+        }
+        val session = DeviceSession(DeviceRole.BOOKOO, driver, { now }, scaleAdapter = adapter, scaleObservation = { observations += it })
+        fun complete(result: OperationResult = OperationResult.Success()) {
+            val (g, t, _) = operations[completed++]
+            session.onComplete(g, t, result)
+        }
+        val legacyEp = AcaiaLegacyScaleProtocolAdapter.writeEndpoint
+        session.connect("AA:BB:CC:DD:EE:01"); complete()
+        complete(OperationResult.Success(listOf(CharacteristicInfo(legacyEp, false, true, true, false))))
+        complete() // Subscribe (no MTU negotiation on Legacy A).
+        assertEquals(DeviceState.INITIALIZING, session.state)
+
+        // Advance through 500ms IDENTIFY -> scale sends 0x08 status (unit=0, battery=73%), then 1000ms SUB, 1200ms HB.
+        now = 500L; session.tick(); complete()
+        now = 580L; session.onNotification(session.generation, legacyEp, hex("efdd080949000201000101010c4c"))
+        now = 640L; session.onNotification(session.generation, legacyEp, hex("efdd0c08050000000001000905"))
+        now = 1000L; session.tick(); complete()
+        now = 1200L; session.tick(); complete()
+        assertEquals(DeviceState.SYNCHRONIZING, session.state)
+
+        now = 1330L; session.onNotification(session.generation, legacyEp, hex("efdd0c0b0b00e00500000000010010ec"))
+        assertEquals(DeviceState.READY, session.state)
+        assertEquals(0, observations.single().hundredthsGram)
+        assertEquals(73, observations.single().batteryPercent)
+        assertNull(session.scaleNonGramUnit)
+
+        // Switching legacy scale to ounces (unit=1) revokes READY and surfaces "oz" hint.
+        now = 1500L; session.onNotification(session.generation, legacyEp, hex("efdd080949010201000101010d4c"))
+        assertEquals(DeviceState.SYNCHRONIZING, session.state)
+        assertEquals("oz", session.scaleNonGramUnit)
+    }
 }
