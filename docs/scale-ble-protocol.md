@@ -19,7 +19,7 @@
 | `timemore-basic-link` | `BASIC 3 LINK` / `TES016` 或 `FFF0` + `0xFFFF[01|02, 02]` | 同上 | 同上 | 同上 | [文档] |
 | `timemore-esp` | `BM-ESP` / `TIMEMORE ESP` / `TES015` / `ESPRO` 或 `FFF0` + `0xFFFF[01|02, 03]` | 同上 | 同上 | 同上 | [文档]（广播/配对/GATT/重量/电量/去皮已实测，到重停液待实测） |
 | `timemore-legacy-read-only` | `TIMEMORE SCALE` | `0000181d-…` | 禁写 | `00002a9d-…` | [未验证] |
-| `acaia-a-legacy` | `PROCHBT` / `ACAIA` | `00001820-…` | `00002a80-…` | `00002a80-…` | [文档] |
+| `acaia-a-legacy` | `PROCHBT` / `ACAIA` | `00001820-…` | `00002a80-…` | `00002a80-…` | [文档]（`PROCHBT001` 握手/0x08 状态 unit=0/重量/电量已有实机抓包，去皮待实测） |
 | `acaia-ap-legacy` | `PEARL` / `LUNAR` / `PYXIS` | `49535343-fe7d-…` | `49535343-8841-…` | `49535343-1e4d-…` | [文档]（Pearl S 连接/31B 状态/电量已实测，去皮待实测） |
 | `difluid-ee-legacy` | 含 `difluid` / `Microbalance` | `000000ee-…` | `0000aa02-…` | `0000aa01-…` | [文档]（协议支持按重停液，到重停液待实测） |
 | `difluid-dd-legacy` | 含 `Mb Ti` | `000000dd-…` | `0000aa02-…` | `0000aa01-…` | [文档]（连接/称重/手动归零恢复/电量已实测，到重停液待实测） |
@@ -105,7 +105,7 @@ xor = byte0..byte4 的异或
   - 去皮要等命令 `0x0D` 的 ACK，且 ACK 前面的那帧重量不能用来确认；其中 `timemore-esp` 依据官方客户端 2.7.1 发送 2 字节全零载荷（`A5 5A 03 0D 00 02 00 00 <crc>`），ESPRO 独有的模式阶段 `0x08`、穿透计时 `0x09`、型号回读 `0x13`（`TES015`）与亮度 `0x25` 按未知帧安全忽略。不发模式 08、复位、配对。
 - **旧款 TIMEMORE（`timemore-legacy-read-only`，`181D/2A9D`）**：9 字节双通道重量通知帧不含电量字段，保持 `battery=false` 不做臆测解码（待真机抓包确认是否暴露标准 GATT 电量服务 `0x180F/0x2A19`）。
 - **Acaia A / AP**：
-  - **Acaia A**：`1820/2A80` 同特征读写，初始化 identify→subscribe→heartbeat，之后每 4500 ms 心跳。流式 `EF DD` 帧；`status=08` 且 `unit=2` 才允许克。有去皮。
+  - **Acaia A**：`1820/2A80` 同特征读写，初始化 identify→subscribe→heartbeat，之后每 4500 ms 心跳。流式 `EF DD` 帧；`status=08` 且 `unit=0`（老款 `PROCHBT` / 早期 Lunar 固件）或 `unit=2` 才允许克，`unit=1` / `unit=5` 撤销克信任并提示 `oz`（其余未证实取值一律撤销信任）。有去皮。
   - **Acaia AP**：`49535343` 服务，初始化 identify → subscribe（发 A 订阅），4500 ms 心跳。支持文档记录的 Pyxis 6 字节手动去皮 `EF DD 04 00 00 00`（需后续近零读数确认，超时保持 `UNKNOWN` 不重发），不开放自动去皮或目标液重停液；待实机验收。
   - **电量解码（A / AP 共用）**：① `0x08` Status 帧的 `b[4]`（先判 `!= 0xFF`，再 `& 0x7F` 剥离计时器运行 bit7，限定 `0..100`；仓库 Pearl S FW 1.0.008 实机抓包 `b[4]=0x60 → 96%`）；② `0x0C` Event 链的 `tag == 6`（1 字节，`!= 0xFF` 且 `in 0..100`，支持独立电量帧与合并重量+电量帧）。连接局部缓存并在坏帧或重连时清零；不引入周期性 `getSettings()` 轮询（21 字节超 20B 默认 ATT 限制且 `0x0C` 已订阅电量事件）。
 - **DiFluid EE/DD**：`AA02` 写、`AA01` 通知。初始化 subscribe → setGrams → readUnit → readDeviceStatus（1400 ms 下发 `Get Device Status`：`DF DF 03 05 00 C6`）。

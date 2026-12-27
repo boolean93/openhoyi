@@ -127,6 +127,87 @@ class LegacyScaleSessionTest {
         assertFalse(f.adapter.capabilities.automaticTare)
     }
 
+    /** Anonymized wire samples from real legacy PROCHBT001 (1820/2A80) diagnostic capture. */
+    @Test fun prochbtLegacyDiagnosticCaptureReachesReadyStreamsBatteryAndRevokesOnLegacyOunces() {
+        val f=Fixture(AcaiaLegacyScaleProtocolAdapter)
+        val legacyEp=AcaiaLegacyScaleProtocolAdapter.writeEndpoint
+        val discovered=listOf(
+            CharacteristicInfo(Endpoint("00001800-0000-1000-8000-00805f9b34fb","00002a00-0000-1000-8000-00805f9b34fb"),false,false,false,false),
+            CharacteristicInfo(Endpoint("00001800-0000-1000-8000-00805f9b34fb","00002a01-0000-1000-8000-00805f9b34fb"),false,false,false,false),
+            CharacteristicInfo(Endpoint("00001800-0000-1000-8000-00805f9b34fb","00002a04-0000-1000-8000-00805f9b34fb"),false,false,false,false),
+            CharacteristicInfo(Endpoint("00001800-0000-1000-8000-00805f9b34fb","00002a99-0000-1000-8000-00805f9b34fb"),false,true,false,false),
+            // Real PROCHBT001 1820/2A80 properties: 0x14 (NOTIFY | WRITE_NO_RESPONSE).
+            CharacteristicInfo(legacyEp,false,true,true,false),
+            CharacteristicInfo(Endpoint("0000180f-0000-1000-8000-00805f9b34fb","00002a19-0000-1000-8000-00805f9b34fb"),false,false,true,false),
+        )
+        f.session.connect("AA:BB:CC:DD:EE:01");f.complete()
+        f.complete(OperationResult.Success(discovered))
+        assertTrue(f.diagnostics.any { it == "scale.gatt.bound requested=acaia-a-legacy bound=acaia-a-legacy write=00002a80 notify=00002a80" })
+        f.complete() // Subscribe
+        assertEquals(DeviceState.INITIALIZING,f.session.state)
+
+        val info=hex("efdd0707020a02000900110d")
+        val status72=hex("efdd080948000201000101010c4b")
+        val status73=hex("efdd080949000201000101010c4c")
+        val statusOz=hex("efdd080948010201000101010d4b")
+        val weightZero=hex("efdd0c08050000000001000905")
+        val ackWeightZero=hex("efdd0c0b0b00e00500000000010010ec")
+
+        val start=f.now
+        // Unsolicited 0x07 INFO arrives before IDENTIFY and is cleanly ignored.
+        f.now=start+160;f.notify(info)
+        for(command in f.adapter.initializationCommands) {
+            f.now=start+command.delayMs;f.session.tick();f.complete()
+            if(command.delayMs==500L) {
+                // Real PROCHBT001 sends 0x08 status (unit=0 grams, battery=72%) ~80ms after IDENTIFY,
+                // then immediately streams 0x0C weight during INITIALIZING.
+                f.now+=80;f.notify(status72)
+                f.now+=60;f.notify(weightZero)
+            }
+        }
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        assertTrue(f.writes().all { !it.withResponse && it.endpoint==legacyEp })
+        assertTrue(f.seen.isEmpty())
+
+        // First post-init ACK+weight frame immediately enters READY with 0.00g and 72% battery.
+        f.now+=115;f.notify(ackWeightZero)
+        assertEquals(DeviceState.READY,f.session.state)
+        assertNull(f.session.scaleNonGramUnit)
+        assertEquals(0,f.seen.single().hundredthsGram)
+        assertEquals(72,f.seen.single().batteryPercent)
+        assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.seen.single().evidence)
+        assertFalse(f.seen.single().eligibleForControl)
+
+        // Fresh status updates battery to 73% and subsequent 0x0C weight keeps READY.
+        f.now+=100;f.notify(status73)
+        f.now+=90;f.notify(weightZero)
+        assertEquals(DeviceState.READY,f.session.state)
+        assertEquals(73,f.seen.last().batteryPercent)
+
+        // Legacy oz status (unit=1) revokes READY, exposes "oz" hint, and blocks subsequent weights.
+        val countBeforeOz=f.seen.size
+        f.now+=100;f.notify(statusOz)
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        assertEquals("oz",f.session.scaleNonGramUnit)
+        f.now+=90;f.notify(hex("efdd0c08050000000003000b05"))
+        assertEquals(countBeforeOz,f.seen.size)
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+
+        // Returning to legacy grams (unit=0) recovers READY and clears "oz" hint.
+        f.now+=100;f.notify(status72)
+        f.now+=90;f.notify(weightZero)
+        assertEquals(DeviceState.READY,f.session.state)
+        assertNull(f.session.scaleNonGramUnit)
+        assertEquals(countBeforeOz+1,f.seen.size)
+
+        // Unproven bit7-set unit byte (0x80) still revokes gram trust.
+        f.now+=100;f.notify(hex("efdd08035a80835a"))
+        assertEquals(DeviceState.SYNCHRONIZING,f.session.state)
+        f.now+=90;f.notify(weightZero)
+        assertEquals(countBeforeOz+1,f.seen.size)
+        assertTrue(f.driver.closed.isEmpty())
+    }
+
     /** Anonymized wire samples from lunar-diag.1; no identifiers or wall-clock timestamps. */
     @Test fun lunarDiagnosticCombinedWeightAndTimerReachesReadyAndKeepsStreaming() {
         val f=Fixture(AcaiaPearlScaleProtocolAdapter)
