@@ -450,12 +450,34 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         dp(52f) + line / 2 - HistoryPlotBudget.top(line, context.resources.displayMetrics.density, liveMode)) else 0f
     fun standaloneTitleExtra(width: Int, data: FourMetricChartData): Float =
         if (standaloneAxes) (captions(width, data).maxOfOrNull { it.row } ?: 0) * line else 0f
+    /** Horizontal center gap between left and right stacked live-axis headers, if all headers sit on one band. */
+    fun liveAxisHeaderCenterGap(width: Int, data: FourMetricChartData, focused: ChartMetric): Pair<Float, Float>? {
+        if (!stackedLiveAxes) return null
+        val planned = liveAxes(width, data, focused)
+        if (!planned.all || planned.axes.isEmpty() || planned.axes.any { it.captionBand > 0 }) return null
+        fun halfWidth(axis: LiveAxis): Float =
+            (maxOf(extent(metricName(axis.series.metric)), extent(displayUnit(axis.series.metric))) + dp(2f)) / 2f
+        val leftRight = planned.axes.filterNot { it.rightSide }.maxOfOrNull { it.captionCenter + halfWidth(it) } ?: liveOuter
+        val rightLeft = planned.axes.filter { it.rightSide }.minOfOrNull { it.captionCenter - halfWidth(it) } ?: (width - liveOuter)
+        if (rightLeft <= leftRight) return null
+        return (leftRight + dp(8f)) to (width - rightLeft + dp(8f))
+    }
+    fun minimumCompactStandaloneHeight(
+        width: Int,
+        data: FourMetricChartData,
+        focused: ChartMetric,
+        plotMinimumDp: Float,
+    ): Int {
+        val axes = liveAxes(width, data, focused)
+        return kotlin.math.ceil(plotMinimumDp * context.resources.displayMetrics.density + liveTopMargin(axes) + liveBottomMargin()).toInt()
+    }
     private fun liveTopMargin(axes: LiveAxes): Float {
         if (!compactLiveAxes || !liveMode) {
             return HistoryPlotBudget.top(line, context.resources.displayMetrics.density, true) + liveCaptionExtra(axes)
         }
         val bandsExtra = if (axes.axes.isEmpty()) 0f else axes.axes.maxOf { it.captionBand } * liveCaptionBandHeight
-        return dp(4f) + line * 2.5f + bandsExtra
+        val base = dp(4f) + line * 2.5f + bandsExtra
+        return if (standaloneLegendBand) maxOf(base, dp(48f)) else base
     }
     private fun liveBottomMargin(): Float =
         if (compactLiveAxes && liveMode) line * 1.35f + dp(6f)

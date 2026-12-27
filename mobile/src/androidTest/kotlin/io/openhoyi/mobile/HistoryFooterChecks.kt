@@ -164,10 +164,22 @@ internal fun requireHistoryShotActionGroup(page: Activity, root: View): List<But
     })
     check(actions.map { it.height }.distinct().size == 1)
     val style = TaskProductVisualStyle(page)
-    check(actions.first().currentTextColor == style.onPrimary)
+    val isPhone = TaskLayoutPolicy.isPhone(page.resources.configuration.smallestScreenWidthDp)
+    val expectedPrimaryInk = if (isPhone) {
+        phoneHistoryPrimaryCapsulePalette(
+            studio = style.studio,
+            dark = HoyiUi.dark(page),
+            photoWallpaper = false,
+            stylePrimary = style.primary,
+            styleOnPrimary = style.onPrimary,
+        ).ink
+    } else {
+        style.onPrimary
+    }
+    check(actions.first().currentTextColor == expectedPrimaryInk)
     check(actions.drop(1).all { it.currentTextColor == style.accent })
     check(actions.all { it.minimumHeight == style.dp(48) && it.width >= style.dp(48) && it.height >= style.dp(48) })
-    val allowGridWrap = TaskLayoutPolicy.isPhone(page.resources.configuration.smallestScreenWidthDp)
+    val allowGridWrap = isPhone
     actions.zipWithNext().forEach { (first, second) ->
         check(
             if (first.top == second.top) first.right <= second.left || second.right <= first.left
