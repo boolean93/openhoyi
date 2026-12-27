@@ -12,6 +12,8 @@ interface CoffeeControl {
     val ready:Boolean
     fun prepareStart(parameters:StartParameters):Boolean
     fun prepareStart(parameters:StartParameters,allowThermalLeadStart:Boolean):Boolean = prepareStart(parameters)
+    fun prepareStart(parameters:StartParameters,allowThermalLeadStart:Boolean,allowTareIdleJitter:Boolean):Boolean =
+        prepareStart(parameters,allowThermalLeadStart)
     fun startConditionsValid(parameters:StartParameters):Boolean
     fun start(parameters:StartParameters,done:(OperationResult)->Unit)=start(parameters,{true},done)
     /** Asynchronous implementations must evaluate this predicate at actual transport dispatch. */
@@ -35,9 +37,11 @@ class CoffeeSessionControl(private val session:DeviceSession):CoffeeControl {
     private var observationOwner:CoffeeStartContext?=null
     val shotStartObservation get()=observationOwner?.let(session::shotStartObservation)
     var startAddress:String?=null;private set
-    override fun prepareStart(parameters:StartParameters):Boolean = prepareStart(parameters, false)
-    override fun prepareStart(parameters:StartParameters,allowThermalLeadStart:Boolean):Boolean {
-        approvedStart=session.captureStartContext(parameters,allowThermalLeadStart)
+    override fun prepareStart(parameters:StartParameters):Boolean = prepareStart(parameters, false, false)
+    override fun prepareStart(parameters:StartParameters,allowThermalLeadStart:Boolean):Boolean =
+        prepareStart(parameters, allowThermalLeadStart, false)
+    override fun prepareStart(parameters:StartParameters,allowThermalLeadStart:Boolean,allowTareIdleJitter:Boolean):Boolean {
+        approvedStart=session.captureStartContext(parameters,allowThermalLeadStart,allowTareIdleJitter)
         approvedStart?.let { startAddress=it.address; observationOwner=null }
         return approvedStart!=null
     }
@@ -115,6 +119,10 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
     }
     private fun clearDisplayBaseline(){confirmedDisplayBaseline=null;displayStartSucceeded=false}
     private var started=0L
+    /** Monotonic timestamp when 0x02 start write succeeded (strictly excluding scale tare preflight). */
+    var machineStartSentAtMs:Long?=null;private set
+    /** True once any post-start 0x80 ExtractionTelemetry frame has been received for the current shot. */
+    var observedMachineExtractionSignal:Boolean=false;private set
     private var latest:WeightReading?=null
     private var lastActiveFrame:Long?=null
     private var startNotSubmitted=false
@@ -156,12 +164,12 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         val now=clock();val sample=latest
         if(!coffee.ready || (!scale.startAllowed && (targetHundredthsGram==0 || !canRetryTareForWeightStart())))return false
         if(targetHundredthsGram>0&&(!scale.capabilities.supportsTargetWeight || !scale.capabilities.tare || !scale.ready||sample==null||!ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,now)))return false
-        if(!coffee.prepareStart(parameters,allowThermalLeadStart))return false
+        if(!coffee.prepareStart(parameters,allowThermalLeadStart,allowTareIdleJitter=targetHundredthsGram>0))return false
         val id=++serial
         displayOutcomeWasUnknown = false
         clearDisplayBaseline()
         clearStopIdleEvidence()
-        started=now;lastActiveFrame=null;startNotSubmitted=false;lastStartRejectedBeforeTransport=false;stopWrittenAt=null;firstStopWrittenAt=null;automaticStopResends=0;target=targetHundredthsGram;postStartTareSent=suppressAutomaticTare;stopReason=null
+        started=now;machineStartSentAtMs=null;observedMachineExtractionSignal=false;lastActiveFrame=null;startNotSubmitted=false;lastStartRejectedBeforeTransport=false;stopWrittenAt=null;firstStopWrittenAt=null;automaticStopResends=0;target=targetHundredthsGram;postStartTareSent=suppressAutomaticTare;stopReason=null
         state=ExtractionState.STARTING
         if(targetHundredthsGram>0){
             pendingStart=PendingStart(parameters,targetHundredthsGram,compensationHundredthsGram,now+5000,beforeDispatch)
@@ -205,7 +213,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
             }
             if(state!=ExtractionState.STARTING)return@start
             state=when(result){
-                is OperationResult.Success->{lastStartRejectedBeforeTransport=false;ExtractionState.RUNNING}
+                is OperationResult.Success->{lastStartRejectedBeforeTransport=false;machineStartSentAtMs=clock();ExtractionState.RUNNING}
                 is OperationResult.Failed,is OperationResult.Cancelled->{policy.end(id);lastStartRejectedBeforeTransport=true;ExtractionState.IDLE}
                 is OperationResult.Unknown->{lastStartRejectedBeforeTransport=false;ExtractionState.OUTCOME_UNKNOWN}
             }
@@ -355,6 +363,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         if(!coffee.ready){clearStopIdleEvidence();return}
         if(!acceptsDisplayFrameTime(receivedAtMs))return
         if(frame is ExtractionTelemetry){
+            observedMachineExtractionSignal=true
             clearStopIdleEvidence()
             policy.observeMachineElapsed(serial,frame.elapsedSeconds,receivedAtMs)
             val previousActive=lastActiveFrame
@@ -375,6 +384,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
             clearStopIdleEvidence()
             firstStopWrittenAt=null;automaticStopResends=0
             lastStartRejectedBeforeTransport=false
+            machineStartSentAtMs=null;observedMachineExtractionSignal=false
             policy.end(serial);state=ExtractionState.ENDED_OBSERVED
         }
     }

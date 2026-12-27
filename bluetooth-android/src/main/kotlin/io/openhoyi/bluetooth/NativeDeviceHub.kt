@@ -48,7 +48,8 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
     trackCoffeeDelivery:Boolean=false,
     private val detachedDrivers:DetachedNativeDrivers?=null,
     private val onCoffeeTimed:((HoyiMessage,Long)->Unit)?=null,
-    private val onStopResend:(StopResendEvent)->Unit={}) : AutoCloseable {
+    private val onStopResend:(StopResendEvent)->Unit={},
+    private val onMalformedCoffeeFrame:(Long)->Unit={}) : AutoCloseable {
     init {check(Looper.myLooper()==Looper.getMainLooper())}
     private val handler=Handler(Looper.getMainLooper())
     private var remembered=ScaleSelectionPolicy.remembered(rememberedScaleAddress,rememberedScaleProtocolId)
@@ -99,7 +100,8 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         synchronizationRefreshPermit={foreground && automaticAllowed(DeviceRole.COFFEE) && !DeviceConnectionGate.unsettled(extraction.state)},
         trackCoffeeDelivery=trackCoffeeDelivery,
         fixtureDriver=detachedDrivers?.coffee,fixtureClock=detachedDrivers?.clock,
-        runFixtureTicker=detachedDrivers?.runTicker==true) }
+        runFixtureTicker=detachedDrivers?.runTicker==true,
+        onMalformedCoffeeFrame=onMalformedCoffeeFrame) }
     val shotStartObservation get() = if (closed) null else coffeeControl.shotStartObservation
     val coffeeDeliveries: List<CoffeeDelivery> get() = if (closed) emptyList() else coffee.session.coffeeDeliveries
     // Compatibility-preserving sidecar. No existing callback or control permit consumes it.
@@ -166,6 +168,30 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
     val coffeeSettingsObservedAtMs:Long? get()=coffee.session.settingsObservedAtMs
     /** Display-only classification of the last FAILED coffee session; never a control permit. */
     val coffeeFailure:CoffeeSessionFailure? get()=coffee.session.lastFailure
+    val coffeeDownlinkUnresponsive:Boolean get()=!closed && coffee.session.downlinkUnresponsive
+    val canProbeCoffeeDownlink:Boolean get()=!closed && coffee.session.canProbeDownlink &&
+        !DeviceConnectionGate.unsettled(extraction.state)
+    val coffeeDownlinkProbeBusy:Boolean get()=!closed && coffee.session.downlinkProbeBusy
+    fun probeCoffeeDownlink(
+        timeoutMs:Long = CoffeeDownlinkRecovery.PROBE_TIMEOUT_MS,
+        beforeDispatch:()->Boolean = {true},
+        done:(OperationResult)->Unit,
+    ) {
+        usable()
+        coffee.session.probeDownlinkReadOnly(
+            timeoutMs=timeoutMs,
+            beforeDispatch={ beforeDispatch() && !DeviceConnectionGate.unsettled(extraction.state) },
+            done=done,
+        )
+    }
+    fun cancelCoffeeDownlinkProbe(reason:String = "probe cancelled") {
+        usable()
+        coffee.session.cancelDownlinkProbe(reason)
+    }
+    fun suppressFastCoffeeRecovery(now:Long = SystemClock.elapsedRealtime()) {
+        usable()
+        coffeeReconnect.suppressFastRecovery(now)
+    }
     val coffeeAddress:String? get()=coffee.session.address.takeIf { coffee.session.state==DeviceState.READY }
     private fun bluetoothReady():Boolean=scanner.environmentReady()
     val environmentReady:Boolean get()=bluetoothReady()
@@ -251,7 +277,8 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         coffee.session.tick(); extraction.tick()
     }
     private fun usable(){check(Looper.myLooper()==Looper.getMainLooper());check(!closed){"Hub closed"}}
-    fun connectCoffee(address:String,authentication:CoffeeAuthentication,explicit:Boolean=true,remembered:Boolean=false){
+    fun connectCoffee(address:String,authentication:CoffeeAuthentication,explicit:Boolean=true,remembered:Boolean=false,
+        preserveUplinkOnSyncTimeout:Boolean=false){
         usable()
         check(DeviceConnectionGate.mayConnectCoffee(extraction.state,coffeeControl.startAddress,address)) {
             "unsettled extraction: coffee connection change blocked"
@@ -259,7 +286,7 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         automaticCoffeeConnecting=!explicit
         if(explicit)boilerReadbackReconnectLease.release()
         if(explicit)coffeeReconnect.explicitConnect(address,SystemClock.elapsedRealtime(),remembered)
-        coffee.session.connect(address,authentication)
+        coffee.session.connect(address,authentication,preserveUplinkOnSyncTimeout=preserveUplinkOnSyncTimeout)
     }
     fun connectScale(address:String,protocolId:String,explicit:Boolean=true):Boolean {
         usable()

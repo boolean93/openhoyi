@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Downlink stall detection & 3-step self-recovery UI copy -->
+
+    <!-- Extraction Dynamic Island: P1 Control Unresponsive -->
+    <string name="island_downlink_unresponsive_tablet">Restart machine</string>
+    <string name="island_downlink_unresponsive_narrow">Restart machine</string>
+    <string name="island_downlink_unresponsive_pop_title">Restart machine</string>
+    <string name="island_downlink_unresponsive_pop_desc">Still no response after reconnecting. Turn the machine off and back on — it will reconnect automatically.</string>
+    <string name="island_downlink_action_reconnect">Reconnect</string>
+
+    <!-- Extraction Dynamic Island: Start Unresponsive -->
+    <string name="island_start_unresponsive_pill">No response</string>
+    <string name="island_start_unresponsive_pop_title">No response</string>
+    <string name="island_start_unresponsive_pop_desc">The machine isn\'t responding. Try reconnecting.</string>
+
+    <!-- Extraction Dynamic Island: Lightweight Reconnected Hint -->
+    <string name="island_downlink_reconnected_pill">Ready · Tap Start</string>
+    <string name="island_downlink_reconnected_pop_title">Machine ready</string>
+    <string name="island_downlink_reconnected_pop_desc">Tap Start when you\'re ready.</string>
+    <string name="island_downlink_reconnected_pop_action">Got it</string>
+
+    <!-- Navigation Coffee Status Card & Quick Dialog -->
+    <string name="task_shell_machine_downlink_unresponsive">Alert</string>
+    <string name="task_shell_action_downlink_retry">Retry</string>
+    <string name="downlink_unresponsive_dialog_title">Restart machine</string>
+    <string name="downlink_unresponsive_dialog_body">Still no response after reconnecting. Turn the machine off and back on — it will reconnect automatically.</string>
+    <string name="downlink_unresponsive_dialog_got_it">Got it</string>
+
+    <!-- Extraction Start Block & Background Cleanup -->
+    <string name="extraction_start_blocked_downlink_unresponsive">Machine not responding. Reconnect or restart.</string>
+    <string name="extraction_start_button_blocked_downlink">Unavailable</string>
+    <string name="downlink_reconnecting_cleanup_notice">Reconnecting machine…</string>
+</resources>

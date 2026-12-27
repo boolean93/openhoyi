@@ -46,6 +46,10 @@ import io.openhoyi.session.CoffeeFirmware
 import io.openhoyi.session.CustomCurveFirmwarePolicy
 import io.openhoyi.session.CoffeeSessionFailure
 import io.openhoyi.session.CoffeeAuthentication
+import io.openhoyi.session.CoffeeDownlinkAction
+import io.openhoyi.session.CoffeeDownlinkProbeOutcome
+import io.openhoyi.session.CoffeeDownlinkRecovery
+import io.openhoyi.session.CoffeeDownlinkSnapshot
 import io.openhoyi.session.CoffeeReadbackEvidence
 import io.openhoyi.session.CoffeeReadbackSource
 import io.openhoyi.session.PassiveCoffeeReadback
@@ -976,6 +980,231 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         logs.record("scale.tare_phase", mapOf("from" to lastTareState.name, "to" to current.name,
             "shotState" to shotState.name, "preparingScale" to scalePreflight.toString()))
     }
+    private val downlinkRecovery = CoffeeDownlinkRecovery()
+    private val lastKnownCoffeeCompensation = LastKnownCoffeeCompensation()
+    private var downlinkExpectedReconnectDisconnect = false
+    private var lastTrackedStartSentAtMs: Long? = null
+
+    val coffeeDownlinkSnapshot: CoffeeDownlinkSnapshot
+        get() = downlinkRecovery.snapshot
+    val coffeeDownlinkStartUnresponsive: Boolean
+        get() = downlinkRecovery.snapshot.isStartUnresponsive
+    val coffeeDownlinkControlUnresponsive: Boolean
+        get() = downlinkRecovery.snapshot.isControlUnresponsive || hub?.coffeeDownlinkUnresponsive == true
+    val coffeeDownlinkReconnectedNotice: Boolean
+        get() = downlinkRecovery.snapshot.showReconnectedNotice
+    val coffeeDownlinkCleanupReconnecting: Boolean
+        get() = downlinkRecovery.snapshot.pendingReconnectAfterCleanup
+
+    fun dismissDownlinkReconnectedNotice() {
+        downlinkRecovery.dismissReconnectedNotice()
+    }
+
+    private fun isDownlinkMachineAwakeIdle(now: Long): Boolean {
+        if (coffeeDownlinkControlUnresponsive) return false
+        val idle = LiveTelemetry.machine(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt, now) as? IdleTelemetry
+            ?: return false
+        return idle.sleepStateRaw == 0 && io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(idle.alarmBits)
+    }
+
+    private fun downlinkProbeGuardContext(
+        expectedHub: NativeDeviceHub,
+        expectedGeneration: Long,
+    ): CoffeeDownlinkProbeGuard.Context = CoffeeDownlinkProbeGuard.Context(
+        sameHub = hub === expectedHub,
+        sameGeneration = expectedHub.coffeeGeneration == expectedGeneration,
+        coffeeState = snapshot.coffeeState,
+        downlinkControlUnresponsive = coffeeDownlinkControlUnresponsive,
+        shotState = shotState,
+        manualShotActive = manualShotActive,
+        brewPreparationActive = brewPreparation.active,
+        cupResetBusy = cupResetBusy,
+        scheduleBusy = scheduleBusy,
+        machineWriteRecoveryPending = machineWriteRecovery.pending,
+        shotRecoveryPending = shotRecovery.pending,
+        sleepNowState = sleepNowState,
+        blockingSettingWriteState = blockingSettingWriteState,
+    )
+
+    private fun canAdmitDownlinkProbeNow(): Boolean {
+        val current = hub ?: return false
+        return CoffeeDownlinkProbeGuard.canAdmit(
+            canProbeCoffeeDownlink = current.canProbeCoffeeDownlink,
+            context = downlinkProbeGuardContext(current, current.coffeeGeneration),
+        )
+    }
+
+    private fun canDispatchDownlinkProbe(expectedHub: NativeDeviceHub, expectedGeneration: Long): Boolean =
+        CoffeeDownlinkProbeGuard.canDispatch(downlinkProbeGuardContext(expectedHub, expectedGeneration))
+
+    private fun onMalformedCoffeeFrame(capturedAtMs: Long) {
+        val gen = hub?.coffeeGeneration ?: return
+        logs.record("coffee.downlink.malformed_frame", mapOf(
+            "ownerId" to ownerId,
+            "generation" to gen.toString(),
+            "shotState" to shotState.name,
+        ))
+        downlinkRecovery.onMalformedCoffeeFrame(gen, capturedAtMs)
+    }
+
+    private fun tickDownlinkRecovery(now: Long) {
+        val current = hub ?: return
+        if (mock != null) return
+        val sentAt = current.extraction.machineStartSentAtMs
+        if (sentAt != null && sentAt != lastTrackedStartSentAtMs) {
+            lastTrackedStartSentAtMs = sentAt
+            downlinkRecovery.onStartCommandSent(current.coffeeGeneration, sentAt)
+        } else if (sentAt == null) {
+            lastTrackedStartSentAtMs = null
+        }
+        val actions = downlinkRecovery.tick(
+            nowMs = now,
+            coffeeState = snapshot.coffeeState,
+            generation = current.coffeeGeneration,
+            shotState = shotState,
+            isMachineAwakeIdle = isDownlinkMachineAwakeIdle(now),
+            isManualLeverActive = manualShotActive,
+            canProbeNow = canAdmitDownlinkProbeNow(),
+        )
+        executeDownlinkActions(actions)
+    }
+
+    private fun onDownlinkShotSettled(now: Long) {
+        val current = hub ?: return
+        if (mock != null) return
+        val actions = downlinkRecovery.onShotSettled(
+            generation = current.coffeeGeneration,
+            nowMs = now,
+            coffeeState = snapshot.coffeeState,
+            isMachineAwakeIdle = isDownlinkMachineAwakeIdle(now),
+            isManualLeverActive = manualShotActive,
+            canProbeNow = canAdmitDownlinkProbeNow(),
+        )
+        executeDownlinkActions(actions)
+    }
+
+    /** Explicit manual reconnect for coffee downlink recovery (Island / nav card / dialog). Never touches scale. */
+    fun reconnectCoffeeForDownlinkRecovery(address: String? = null): RememberedCoffeeConnection {
+        if (manualShotActive) return RememberedCoffeeConnection.BLOCKED
+        if (mock != null) {
+            downlinkRecovery.dismissReconnectedNotice()
+            refreshMock(mock)
+            return RememberedCoffeeConnection.STARTED
+        }
+        val actions = downlinkRecovery.onManualReconnectRequested(shotState, manualShotActive)
+        return executeDownlinkActions(actions, explicitAddress = address) ?: RememberedCoffeeConnection.STARTED
+    }
+
+    private fun executeDownlinkActions(
+        actions: List<CoffeeDownlinkAction>,
+        explicitAddress: String? = null,
+    ): RememberedCoffeeConnection? {
+        var result: RememberedCoffeeConnection? = null
+        for (action in actions) {
+            when (action) {
+                CoffeeDownlinkAction.StartReadOnlyProbe -> {
+                    val current = hub ?: continue
+                    val probeGen = current.coffeeGeneration
+                    logs.record("coffee.downlink.probe.start", mapOf(
+                        "ownerId" to ownerId,
+                        "generation" to probeGen.toString(),
+                        "trigger" to downlinkRecovery.snapshot.trigger.name,
+                    ))
+                    current.probeCoffeeDownlink(
+                        timeoutMs = CoffeeDownlinkRecovery.PROBE_TIMEOUT_MS,
+                        beforeDispatch = { canDispatchDownlinkProbe(current, probeGen) },
+                    ) { opResult ->
+                        val outcome = when {
+                            opResult is OperationResult.Success -> CoffeeDownlinkProbeOutcome.REPLIED_OK
+                            opResult is OperationResult.Unknown -> CoffeeDownlinkProbeOutcome.TIMED_OUT
+                            opResult is OperationResult.Cancelled && opResult.reason == "machine active" ->
+                                CoffeeDownlinkProbeOutcome.ABORTED_ACTIVE
+                            else -> CoffeeDownlinkProbeOutcome.CANCELLED_OR_OTHER
+                        }
+                        logs.record("coffee.downlink.probe.result", mapOf(
+                            "ownerId" to ownerId,
+                            "generation" to probeGen.toString(),
+                            "outcome" to outcome.name,
+                        ))
+                        executeDownlinkActions(downlinkRecovery.onProbeResult(probeGen, outcome))
+                    }
+                }
+                CoffeeDownlinkAction.CancelReadOnlyProbe -> {
+                    hub?.cancelCoffeeDownlinkProbe("machine active")
+                }
+                CoffeeDownlinkAction.ExecuteBoundedAutoReconnect -> {
+                    val target = explicitAddress ?: resolveCoffeeAddressForDownlinkReconnect()
+                    val outcome = dispatchDownlinkCoffeeReconnect(target, automatic = true)
+                    logs.record("coffee.downlink.auto_reconnect", mapOf(
+                        "ownerId" to ownerId,
+                        "result" to outcome.name,
+                    ))
+                    if (outcome != RememberedCoffeeConnection.STARTED) {
+                        downlinkRecovery.onAutoReconnectStartRejected()
+                    }
+                }
+                CoffeeDownlinkAction.BeginStopCleanupThenManualReconnect -> {
+                    logs.record("coffee.downlink.manual_reconnect_cleanup", mapOf(
+                        "ownerId" to ownerId,
+                        "shotState" to shotState.name,
+                    ))
+                    event(ResourceMessage(R.string.downlink_reconnecting_cleanup_notice), "coffee.downlink.cleanup")
+                    stopShot()
+                    result = RememberedCoffeeConnection.STARTED
+                }
+                CoffeeDownlinkAction.ExecuteManualReconnectNow -> {
+                    val target = explicitAddress ?: resolveCoffeeAddressForDownlinkReconnect()
+                    val outcome = dispatchDownlinkCoffeeReconnect(target, automatic = false)
+                    logs.record("coffee.downlink.manual_reconnect", mapOf(
+                        "ownerId" to ownerId,
+                        "result" to outcome.name,
+                    ))
+                    if (outcome != RememberedCoffeeConnection.STARTED) {
+                        downlinkRecovery.onManualReconnectStartRejected()
+                    }
+                    result = outcome
+                }
+            }
+        }
+        return result
+    }
+
+    private fun resolveCoffeeAddressForDownlinkReconnect(): String? =
+        hub?.coffeeAddress
+            ?: recentReadyCoffeeAddress
+            ?: lastAttemptedCoffeeAddress
+            ?: getSharedPreferences("devices", MODE_PRIVATE).getString("coffee", null)
+
+    private fun dispatchDownlinkCoffeeReconnect(
+        address: String?,
+        automatic: Boolean,
+    ): RememberedCoffeeConnection {
+        if (address.isNullOrBlank()) return RememberedCoffeeConnection.PASSWORD_REQUIRED
+        if (isFirmwareVmActive && address.equals(MockFirmwareVm.COFFEE_ADDRESS, ignoreCase = true)) {
+            if (!coffeeConnectionAllowed(address, automatic = automatic)) return RememberedCoffeeConnection.BLOCKED
+            downlinkExpectedReconnectDisconnect = true
+            val started = startCoffeeConnection(
+                address = address,
+                password = CoffeeConnectionGuidance.FACTORY_DEFAULT_PASSWORD,
+                remembered = true,
+                automatic = automatic,
+                preserveUplinkOnSyncTimeout = true,
+            )
+            if (!started) downlinkExpectedReconnectDisconnect = false
+            return if (started) RememberedCoffeeConnection.STARTED else RememberedCoffeeConnection.BLOCKED
+        }
+        downlinkExpectedReconnectDisconnect = true
+        val outcome = connectRememberedCoffee(
+            address = address,
+            automatic = automatic,
+            preserveUplinkOnSyncTimeout = true,
+        )
+        if (outcome != RememberedCoffeeConnection.STARTED) {
+            downlinkExpectedReconnectDisconnect = false
+        }
+        return outcome
+    }
+
     private val watchShot = object : Runnable {
         override fun run() {
             observeTare()
@@ -1049,8 +1278,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 if (previous == ExtractionState.STARTING && current == ExtractionState.IDLE &&
                     stopReason == io.openhoyi.session.StopReason.START_CONDITIONS_CHANGED.name)
                     event(ResourceMessage(R.string.service_event_conditions_changed), "shot.conditions_changed")
+                if (current in setOf(ExtractionState.ENDED_OBSERVED, ExtractionState.IDLE, ExtractionState.OUTCOME_UNKNOWN)) {
+                    onDownlinkShotSettled(elapsedNow())
+                }
                 refreshSafetyNotification()
             }
+            tickDownlinkRecovery(elapsedNow())
             if(fixtureShotEffects==null)handler.postDelayed(this, 100)
         }
     }
@@ -1178,10 +1411,43 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     coffeeCredentialRetries.connectionState(credential.address, state, credential.remembered)
                     pendingCoffeeCredential = null
                 }
+                downlinkExpectedReconnectDisconnect = false
+                val uplinkDegraded = hub?.coffeeDownlinkUnresponsive == true
+                val freshSettingsHandshake = !uplinkDegraded && hub?.coffeeSettingsObservedAtMs != null
+                downlinkRecovery.onCoffeeConnectedReady(
+                    generation = hub?.coffeeGeneration ?: 0L,
+                    freshSettingsHandshake = freshSettingsHandshake,
+                    uplinkOnlyDegraded = uplinkDegraded,
+                )
+                if (uplinkDegraded) {
+                    logs.record("coffee.downlink.control_unresponsive", mapOf(
+                        "ownerId" to ownerId,
+                        "generation" to (hub?.coffeeGeneration ?: 0L).toString(),
+                    ))
+                }
             }
-            DeviceState.FAILED, DeviceState.UNSUPPORTED -> pendingCoffeeCredential?.let { credential ->
-                coffeeCredentialRetries.connectionState(credential.address, state, credential.remembered)
-                pendingCoffeeCredential = null
+            DeviceState.FAILED, DeviceState.UNSUPPORTED -> {
+                pendingCoffeeCredential?.let { credential ->
+                    coffeeCredentialRetries.connectionState(credential.address, state, credential.remembered)
+                    pendingCoffeeCredential = null
+                }
+                downlinkExpectedReconnectDisconnect = false
+                if (state == DeviceState.FAILED) {
+                    downlinkRecovery.onCoffeeDisconnectedOrFailed(
+                        generation = hub?.coffeeGeneration ?: 0L,
+                        isExpectedReconnectTransition = false,
+                    )
+                    if (downlinkRecovery.snapshot.isControlUnresponsive) {
+                        hub?.suppressFastCoffeeRecovery(elapsedNow())
+                    }
+                }
+            }
+            DeviceState.DISCONNECTED -> {
+                val expected = downlinkExpectedReconnectDisconnect
+                downlinkRecovery.onCoffeeDisconnectedOrFailed(
+                    generation = hub?.coffeeGeneration ?: 0L,
+                    isExpectedReconnectTransition = expected,
+                )
             }
             else -> Unit
         }
@@ -1235,6 +1501,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             interruptUpdateInstallation()
         snapshot = when (frame) {
             is Settings -> {
+                hub?.coffeeAddress?.let { address ->
+                    lastKnownCoffeeCompensation.record(address, frame.brewCompensationTenthsC)
+                }
                 observeCupCount(frame)
                 if (acceptsSettingEvidence(temperatureWrite.change,temperatureSettingEvidence,frame)) {
                     temperatureWrite.observe(hub?.coffeeAddress,settingsSampleSerial+1,frame)?.let { result ->
@@ -1331,6 +1600,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             is ExtractionTelemetry -> {
                 settingsReadbackGapAt = null
                 clearPendingIdleFreshStart()
+                executeDownlinkActions(
+                    downlinkRecovery.onExtractionTelemetryObserved(hub?.coffeeGeneration ?: 0L, receivedAtMs),
+                )
                 val now=elapsedNow()
                 val prep=livePassive(PassiveKind.PREHEAT)
                 if (prep!=null && prep.token==brewPreparation.requestId && !prep.machineWaiting &&
@@ -1440,7 +1712,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         activeShotTargetHundredthsGram = null
                     }
                     series.begin(provisionalId, passiveEvent.first.atMs, passiveCurveId, passive = true, slot = passiveSlot,
-                        brewCompensationTenthsC = trustedBrewCompensationTenthsC)
+                        brewCompensationTenthsC = displayBrewCompensationTenthsC)
                     terminalWeightTracker.reset()
                     ScaleBusinessReading.live(snapshot.scaleObservation, snapshot.scaleState, passiveEvent.first.atMs)
                         ?.let(terminalWeightTracker::record)
@@ -1913,6 +2185,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         "elapsedSinceWriteMs" to resend.elapsedSinceWriteMs.toString(),
                     ))
                 },
+                onMalformedCoffeeFrame = ::onMalformedCoffeeFrame,
                 onScaleObservation = ::onScaleObservation,
                 diagnostic = { detail ->
                     if(detail.startsWith("coffee.auto_reconnect.trigger=") || detail.startsWith("coffee.auto_reconnect.blocked="))
@@ -2081,7 +2354,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         // Keystore failure at startup cannot consume this one-time restore opportunity.
         hub?.ensureKnownCoffee(address)
     }
-    private fun connectRememberedCoffee(address: String,automatic:Boolean): RememberedCoffeeConnection {
+    private fun connectRememberedCoffee(
+        address: String,
+        automatic: Boolean,
+        preserveUplinkOnSyncTimeout: Boolean = false,
+    ): RememberedCoffeeConnection {
         if (mock != null) {
             lastAttemptedCoffeeAddress = address
             return if (mock.coffeeState == DeviceState.READY) RememberedCoffeeConnection.STARTED
@@ -2094,7 +2371,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 if (it == CoffeeCredentialRead.Unavailable)
                     event(ResourceMessage(R.string.service_coffee_credential_unavailable), "coffee.credential_unavailable")
             }
-        }) { password -> startCoffeeConnection(address, password, remembered = true, automatic = automatic) }
+        }) { password ->
+            startCoffeeConnection(
+                address,
+                password,
+                remembered = true,
+                automatic = automatic,
+                preserveUplinkOnSyncTimeout = preserveUplinkOnSyncTimeout,
+            )
+        }
         if (automatic && result == RememberedCoffeeConnection.PASSWORD_REQUIRED) hub?.disableCoffeeRecovery()
         return result
     }
@@ -2174,8 +2459,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     private fun coffeeConnectionInProgress(address:String)=TaskShellDeviceStatus.connecting(snapshot.coffeeState) &&
         pendingCoffeeCredential?.address?.equals(address,ignoreCase=true)==true
-    private fun startCoffeeConnection(address: String, password: String, remembered: Boolean, automatic: Boolean): Boolean {
+    private fun startCoffeeConnection(
+        address: String,
+        password: String,
+        remembered: Boolean,
+        automatic: Boolean,
+        preserveUplinkOnSyncTimeout: Boolean = false,
+    ): Boolean {
         lastAttemptedCoffeeAddress = address
+        downlinkRecovery.onTargetDevice(address)
         if(!automatic)boilerFallback=null
         if(coffeeConnectionInProgress(address))return true
         val current = hub ?: return false
@@ -2183,8 +2475,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             settings = null, settingsAt = null, sleepFirst = null, sleepSecond = null, sleepFirstAt = null, sleepSecondAt = null)
         event(ResourceMessage(if (remembered) R.string.service_coffee_connect_remembered else R.string.home_connect_coffee_title))
         pendingCoffeeCredential = PendingCoffeeCredential(address, password, remembered)
-        try { current.connectCoffee(address, CoffeeAuthentication(LocalDateTime.now(), password),explicit=!automatic,
-            remembered=recentReadyCoffeeAddress?.equals(address,ignoreCase=true)==true) }
+        try {
+            current.connectCoffee(
+                address,
+                CoffeeAuthentication(LocalDateTime.now(), password),
+                explicit = !automatic,
+                remembered = recentReadyCoffeeAddress?.equals(address, ignoreCase = true) == true,
+                preserveUplinkOnSyncTimeout = preserveUplinkOnSyncTimeout,
+            )
+        }
         catch (error: RuntimeException) {
             pendingCoffeeCredential = null
             event(ResourceMessage(R.string.service_coffee_connect_failed, error.javaClass.simpleName), "coffee.connect_failed")
@@ -4117,6 +4416,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal val trustedBrewCompensationTenthsC: Int?
         get() = snapshot.settings?.takeIf { machineBrewSettingsAvailable }?.brewCompensationTenthsC
 
+    /**
+     * Display-only brew temperature compensation: uses active 0x83 settings when present, or the
+     * same machine's last known 0x83 compensation exclusively in P1 uplink-preserved read-only mode.
+     * Never falls back to 0 / uncompensated raw temperature.
+     */
+    internal val displayBrewCompensationTenthsC: Int?
+        get() = trustedBrewCompensationTenthsC ?: lastKnownCoffeeCompensation.forUplinkPreservedDisplay(
+            coffeeAddress = hub?.coffeeAddress,
+            coffeeState = snapshot.coffeeState,
+            uplinkPreservedDownlinkFault = hub?.coffeeDownlinkUnresponsive == true,
+        )
+
     fun currentCorrectedBrewTemperature(): Int? {
         val frame = snapshot.coffee as? IdleTelemetry ?: return null
         val comp = trustedBrewCompensationTenthsC ?: return null
@@ -4128,7 +4439,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal fun displayCorrectedBrewTemperature(now: Long = elapsedNow()): Int? {
         val frame = LiveTelemetry.machineDisplay(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt, now)
             as? IdleTelemetry ?: return null
-        val comp = trustedBrewCompensationTenthsC ?: return null
+        val comp = displayBrewCompensationTenthsC ?: return null
         return BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC, comp)
     }
     /** One read-only reason for the grey start action in both extraction screens. No writes. */
@@ -4164,12 +4475,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val now = elapsedNow()
         val validated = profile?.let((application as MobileApplication).curves::validated) == true
         val gateBlock = shotGate.startBlock(profile, snapshot.coffeeState, snapshot.coffee, snapshot.coffeeAt,
-            snapshot.scaleState, snapshot.scaleObservation, now, shotState, validated = validated)
+            snapshot.scaleState, snapshot.scaleObservation, now, shotState, validated = validated,
+            downlinkUnresponsive = coffeeDownlinkControlUnresponsive)
         if (gateBlock != null) {
             val deferrable = gateBlock == getString(R.string.start_block_idle_not_fresh) &&
                 canDeferStartAcrossReadbackGap(profile, now) &&
                 shotGate.startBlock(profile, snapshot.coffeeState, snapshot.coffee, now,
-                    snapshot.scaleState, snapshot.scaleObservation, now, shotState, validated = validated) == null
+                    snapshot.scaleState, snapshot.scaleObservation, now, shotState, validated = validated,
+                    downlinkUnresponsive = coffeeDownlinkControlUnresponsive) == null
             if (!deferrable) return gateBlock
         }
         if ((!quietReadback || !ongoingSettingsWrite) &&
@@ -4819,15 +5132,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             return getString(R.string.service_shot_scale_connection_changed)
         }
         clearPendingIdleFreshStart()
+        downlinkRecovery.dismissReconnectedNotice()
         val now = elapsedNow()
         val validated = profile?.let(library::validated) == true
         val blocked = shotGate.startBlockMessage(profile, snapshot.coffeeState, snapshot.coffee, snapshot.coffeeAt, snapshot.scaleState,
-            snapshot.scaleObservation, now, current.extraction.state, validated = validated)
+            snapshot.scaleObservation, now, current.extraction.state, validated = validated,
+            downlinkUnresponsive = coffeeDownlinkControlUnresponsive)
         if (blocked != null) {
             if (blocked.resourceId == R.string.start_block_idle_not_fresh &&
                 canDeferStartAcrossReadbackGap(profile, now) &&
                 shotGate.startBlockMessage(profile, snapshot.coffeeState, snapshot.coffee, now, snapshot.scaleState,
-                    snapshot.scaleObservation, now, current.extraction.state, validated = validated) == null &&
+                    snapshot.scaleObservation, now, current.extraction.state, validated = validated,
+                    downlinkUnresponsive = coffeeDownlinkControlUnresponsive) == null &&
                 customCurveFirmwareBlock(requireNotNull(profile)) == null &&
                 current.yieldSettingsReadbackForStart()) {
                 pendingIdleFreshStart = PendingIdleFreshStart(
@@ -5009,6 +5325,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             event(ResourceMessage(R.string.service_shot_stop_unavailable), "shot.stop_unavailable")
             return
         }
+        downlinkRecovery.onManualStopRequested(hub?.coffeeGeneration ?: 0L, elapsedNow())
         StopRequestDelivery.request(
             { hub?.extraction?.manualStop() },
             { event(ResourceMessage(R.string.service_shot_stop_requested), "shot.manual_stop") })
@@ -5995,6 +6312,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         finally {
             hub = null; hubForeground = false; scaleTrend.clear()
+            lastKnownCoffeeCompensation.clear()
+            downlinkRecovery.reset()
             machineWriterFence.finishDrain(closedSafely)
         }
     }

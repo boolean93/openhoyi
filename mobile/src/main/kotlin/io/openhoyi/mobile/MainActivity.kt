@@ -249,6 +249,8 @@ class MainActivity : ThemedActivity() {
         override fun openExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
                                             choice: LiveShortcutChoice) =
             this@MainActivity.openExtractionDockSlot(fragment, session, choice)
+        override fun reconnectCoffeeForDownlinkRecovery() =
+            this@MainActivity.reconnectCoffeeForDownlinkRecovery()
     }
 
     private val manualGate get() = (application as MobileApplication).manualShotPresentation
@@ -414,6 +416,40 @@ class MainActivity : ThemedActivity() {
     }
 
     internal fun reconnectCoffee() = reconnectCoffee(afterSleep = false)
+    internal fun reconnectCoffeeForDownlinkRecovery() {
+        val owner = service
+        if (owner == null || !owner.running) {
+            reconnectCoffee(afterSleep = false)
+            return
+        }
+        if (owner.isFirmwareVmActive || (BuildConfig.MOCK_MODE && !owner.isFirmwareVmActive)) {
+            owner.reconnectCoffeeForDownlinkRecovery()
+            shellStatus.present(service)
+            return
+        }
+        val address = owner.lastAttemptedCoffeeAddress
+            ?: getSharedPreferences("devices", MODE_PRIVATE).getString("coffee", null)
+                ?.takeIf(BluetoothAdapter::checkBluetoothAddress)
+        if (address == null || missingBle().isNotEmpty()) {
+            openCoffeeConnectionWizard()
+            return
+        }
+        val bluetoothReady = runCatching {
+            getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+        }.getOrDefault(false)
+        if (!bluetoothReady) {
+            openCoffeeConnectionWizard()
+            return
+        }
+        when (owner.reconnectCoffeeForDownlinkRecovery(address)) {
+            RememberedCoffeeConnection.PASSWORD_REQUIRED -> {
+                openCoffeeConnectionWizard(initialPasswordAddress = address)
+            }
+            RememberedCoffeeConnection.BLOCKED,
+            RememberedCoffeeConnection.STARTED -> Unit
+        }
+        shellStatus.present(service)
+    }
     private fun reconnectAfterSleep() {
         // Recheck on click: a stale rendered button must not interrupt a newer operation.
         if (service?.canReconnectAfterSleep != true) { shellStatus.present(service); return }

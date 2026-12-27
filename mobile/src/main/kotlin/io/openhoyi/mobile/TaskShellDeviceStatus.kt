@@ -15,7 +15,8 @@ internal object TaskShellDeviceStatus {
         failure: CoffeeSessionFailure? = null,lastSleepRaw:Int?=sleepRaw,
         preparation:BrewPreparation.State=BrewPreparation.State.IDLE,preparationAtTarget:Boolean=false,alarmBlocked:Boolean=false,
         shot:ExtractionState=ExtractionState.IDLE,shotObservation:ShotStartObservation?=null,
-        requiresStartObservation:Boolean=false,legacyFlowObserved:Boolean=false): Int {
+        requiresStartObservation:Boolean=false,legacyFlowObserved:Boolean=false,
+        downlinkUnresponsive:Boolean=false): Int {
         val shotStatus = when (ExtractionStartObservationPresentation.displayState(
             shot, shotObservation, requiresStartObservation, legacyFlowObserved)) {
             ExtractionState.STARTING -> R.string.extraction_state_starting
@@ -26,6 +27,7 @@ internal object TaskShellDeviceStatus {
         }
         return when {
             !running -> R.string.device_state_disconnected
+            downlinkUnresponsive && !connecting(connection) -> R.string.task_shell_machine_downlink_unresponsive
             connection != DeviceState.READY -> DeviceStatusText.coffeeResource(connection, failure)
             alarmBlocked -> R.string.task_shell_machine_unavailable
             active -> R.string.task_shell_machine_extraction

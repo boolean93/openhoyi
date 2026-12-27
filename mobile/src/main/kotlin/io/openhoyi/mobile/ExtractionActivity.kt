@@ -908,7 +908,7 @@ class ExtractionActivity : ThemedActivity() {
             CupFlowProjection.values(owner?.chartPoints.orEmpty()).lastOrNull() else null
         flowValue.show(getString(R.string.task_extraction_flow,
             cupFlow?.let { String.format(Locale.ROOT, "%.1f", it) } ?: "—"))
-        val displayTemperature = BrewTemperatureDisplay.correctedOrNull(frame, owner?.trustedBrewCompensationTenthsC)?.let(::number) ?: "—"
+        val displayTemperature = BrewTemperatureDisplay.correctedOrNull(frame, owner?.displayBrewCompensationTenthsC)?.let(::number) ?: "—"
         temperatureValue.show(getString(R.string.task_extraction_temperature, displayTemperature))
         live.show(getString(R.string.extraction_live_temperature, displayTemperature))
         val target = if (state != ExtractionState.IDLE) owner?.activeShotTargetHundredthsGram

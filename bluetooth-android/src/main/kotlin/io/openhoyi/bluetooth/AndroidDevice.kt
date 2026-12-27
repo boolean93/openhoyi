@@ -18,7 +18,8 @@ class AndroidDevice(context:Context,role:DeviceRole,stateChanged:(DeviceState)->
     synchronizationRefreshPermit:()->Boolean = {false},
     trackCoffeeDelivery:Boolean = false,
     fixtureDriver:GattDriver?=null, fixtureClock:(()->Long)?=null,
-    runFixtureTicker:Boolean = false) : AutoCloseable {
+    runFixtureTicker:Boolean = false,
+    onMalformedCoffeeFrame:(Long)->Unit = {}) : AutoCloseable {
     init {
         check(Looper.myLooper()==Looper.getMainLooper())
         require((fixtureDriver==null)==(fixtureClock==null))
@@ -32,7 +33,9 @@ class AndroidDevice(context:Context,role:DeviceRole,stateChanged:(DeviceState)->
     },trace)
     val session:DeviceSession=DeviceSession(role,driver,fixtureClock ?: {SystemClock.elapsedRealtime()},stateChanged,coffeeFrame,
         diagnostic,legacyVerifiedStartFrames,scaleAdapter,scaleObservation,
-        customPressureStartPermit=customPressureStartPermit,customCurveStartPermit=customCurveStartPermit,synchronizationRefreshPermit=synchronizationRefreshPermit,trackCoffeeDelivery=trackCoffeeDelivery)
+        customPressureStartPermit=customPressureStartPermit,customCurveStartPermit=customCurveStartPermit,
+        synchronizationRefreshPermit=synchronizationRefreshPermit,trackCoffeeDelivery=trackCoffeeDelivery,
+        onMalformedCoffeeFrame=onMalformedCoffeeFrame)
     private val ticker=object:Runnable {override fun run(){if(!closed){session.tick();handler.postDelayed(this,50)}}}
     init {
         if (fixtureDriver is VirtualGattDriver) {

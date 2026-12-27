@@ -15,12 +15,15 @@ import java.util.Locale
 internal object ExtractionIslandQueue {
     enum class Priority(val rank: Int) {
         P1_CRITICAL_ALARM(1),
-        P2_UNKNOWN_WRITE(2),
-        P3_UNCONFIRMED_DOSE(3),
-        P4_COOLING_GUIDE(4),
+        P1_CONTROL_UNRESPONSIVE(2),
+        P1_START_UNRESPONSIVE(3),
+        P2_UNKNOWN_WRITE(4),
+        P3_UNCONFIRMED_DOSE(5),
+        P4_COOLING_GUIDE(6),
+        P5_RECONNECTED_NOTICE(7),
     }
 
-    enum class Tone { CRIT, WARN, COOL }
+    enum class Tone { CRIT, WARN, COOL, CALM }
 
     enum class Viewport { TABLET, PHONE_PORTRAIT, COMPACT_LANDSCAPE }
 
@@ -36,6 +39,12 @@ internal object ExtractionIslandQueue {
             val isWaterTankEmpty: Boolean,
             val detail: String,
         ) : Item("alarm", Priority.P1_CRITICAL_ALARM, Tone.CRIT, dismissible = false)
+
+        data object ControlUnresponsive :
+            Item("downlink_unresponsive", Priority.P1_CONTROL_UNRESPONSIVE, Tone.CRIT, dismissible = false)
+
+        data object StartUnresponsive :
+            Item("start_unresponsive", Priority.P1_START_UNRESPONSIVE, Tone.WARN, dismissible = false)
 
         data class UnknownWrite(
             val isPreheatRecovery: Boolean,
@@ -56,6 +65,9 @@ internal object ExtractionIslandQueue {
             val formattedCurrentC: String
                 get() = String.format(Locale.ROOT, "%.1f", correctedHundredthsC / 100.0)
         }
+
+        data object ReconnectedNotice :
+            Item("downlink_reconnected", Priority.P5_RECONNECTED_NOTICE, Tone.CALM, dismissible = true)
     }
 
     data class Facts(
@@ -73,10 +85,13 @@ internal object ExtractionIslandQueue {
         val studio: Boolean,
         val targetTempC: Int?,
         val correctedTempHundredthsC: Int?,
+        val controlUnresponsive: Boolean = false,
+        val startUnresponsive: Boolean = false,
+        val reconnectedNotice: Boolean = false,
     )
 
     fun build(facts: Facts): List<Item> {
-        val items = ArrayList<Item>(4)
+        val items = ArrayList<Item>(6)
 
         // P1: Blocking hardware alarm (C1..C14, unknown bit15; C16 advisory is non-blocking)
         val bits = facts.alarmBits
@@ -91,6 +106,16 @@ internal object ExtractionIslandQueue {
                 isWaterTankEmpty = isWaterEmpty,
                 detail = facts.alarmDetail.orEmpty(),
             )
+        }
+
+        // P1: Confirmed BLE downlink control unresponsive (requires power cycle or reconnect)
+        if (!facts.observeOnly && facts.running && facts.controlUnresponsive) {
+            items += Item.ControlUnresponsive
+        }
+
+        // High-priority: Start command sent, zero 0x80 response past threshold (not scale issue)
+        if (!facts.observeOnly && facts.running && !facts.controlUnresponsive && facts.startUnresponsive) {
+            items += Item.StartUnresponsive
         }
 
         // P2: Unknown write / disconnect protection recovery (replaces full-width preheatRecoveryBanner)
@@ -119,6 +144,13 @@ internal object ExtractionIslandQueue {
                 correctedHundredthsC = current,
                 targetTempC = target,
             )
+        }
+
+        // P5: Lightweight reconnected notice (only after user-perceived fault, auto-hidden when EXTRACTING)
+        if (!facts.observeOnly && facts.running && !facts.extracting &&
+            !facts.controlUnresponsive && !facts.startUnresponsive && facts.reconnectedNotice
+        ) {
+            items += Item.ReconnectedNotice
         }
 
         return items
@@ -299,28 +331,31 @@ internal object ExtractionIslandPolicy {
         signals: List<ExtractionStatusPresentation.Signal>,
         islandItems: List<ExtractionIslandQueue.Item>,
     ): ToolBadge {
-        val hasP1Alarm = islandItems.any { it is ExtractionIslandQueue.Item.CriticalAlarm } ||
-            signals.any {
-                it.kind == ExtractionStatusPresentation.Kind.ALARM &&
-                    it.severity == ExtractionStatusPresentation.Severity.CRITICAL
-            }
-        if (hasP1Alarm) return ToolBadge.CRITICAL
+        val hasP1Blocking = islandItems.any {
+            it is ExtractionIslandQueue.Item.CriticalAlarm ||
+                it is ExtractionIslandQueue.Item.ControlUnresponsive
+        } || signals.any {
+            it.kind == ExtractionStatusPresentation.Kind.ALARM &&
+                it.severity == ExtractionStatusPresentation.Severity.CRITICAL
+        }
+        if (hasP1Blocking) return ToolBadge.CRITICAL
 
         val criticalSignals = signals.filter { it.severity == ExtractionStatusPresentation.Severity.CRITICAL }
         if (criticalSignals.isEmpty()) return ToolBadge.NONE
 
         // A single P2 UnknownWrite island item already owns write/prep/safety unknown presentation.
         val soleUnknownIsland = islandItems.size == 1 && islandItems.first() is ExtractionIslandQueue.Item.UnknownWrite
+        val soleStartUnresponsive = islandItems.size == 1 && islandItems.first() is ExtractionIslandQueue.Item.StartUnresponsive
         val islandHandledKinds = setOf(
             ExtractionStatusPresentation.Kind.PREPARATION,
             ExtractionStatusPresentation.Kind.MACHINE_SAFETY,
             ExtractionStatusPresentation.Kind.MANUAL_SAFETY,
             ExtractionStatusPresentation.Kind.WRITE,
         )
-        val hasUncoveredCritical = if (soleUnknownIsland) {
-            criticalSignals.any { it.kind !in islandHandledKinds }
-        } else {
-            true
+        val hasUncoveredCritical = when {
+            soleUnknownIsland -> criticalSignals.any { it.kind !in islandHandledKinds }
+            soleStartUnresponsive -> criticalSignals.any { it.kind != ExtractionStatusPresentation.Kind.GUIDANCE }
+            else -> true
         }
         return if (hasUncoveredCritical) ToolBadge.CRITICAL else ToolBadge.NONE
     }
@@ -332,6 +367,14 @@ internal object ExtractionIslandPolicy {
         } else {
             null
         }
+
+    /** Primary bottom button label override for P1 blocking states (hardware alarm or control unresponsive). */
+    fun p1BlockedStartLabelRes(
+        running: Boolean,
+        alarmBits: Int?,
+        controlUnresponsive: Boolean,
+    ): Int? = hardwareAlarmStartLabelRes(running, alarmBits)
+        ?: if (running && controlUnresponsive) R.string.extraction_start_button_blocked_downlink else null
 }
 
 /** Exact 4-theme frosted translucent tokens matching studio-island-spec-v1.html. */
@@ -391,6 +434,16 @@ internal object ExtractionIslandColors {
                     quickBtnInk = 0xFFFFFFFF.toInt(),
                     popoverFill = popoverFill,
                 )
+                ExtractionIslandQueue.Tone.CALM -> Palette(
+                    fill = (if (dark) 0xED172922 else 0xF2EEF8F2).toInt(),
+                    border = (if (dark) 0xFF3B6E57 else 0xFF9AC9B0).toInt(),
+                    ink = (if (dark) 0xFFA2DFC0 else 0xFF1F5D40).toInt(),
+                    dot = (if (dark) 0xFF5CCB92 else 0xFF2E8B5B).toInt(),
+                    dotHalo = 0x2E2E8B5B,
+                    quickBtnFill = (if (dark) 0xFF5CCB92 else 0xFF2E8B5B).toInt(),
+                    quickBtnInk = 0xFFFFFFFF.toInt(),
+                    popoverFill = popoverFill,
+                )
             }
         }
         val lightAlpha = if (studio) 0xEB else 0xF0
@@ -424,6 +477,16 @@ internal object ExtractionIslandColors {
                 dot = (if (dark) 0xFF6EA8FF else 0xFF2574DB).toInt(),
                 dotHalo = 0x2E2574DB,
                 quickBtnFill = (if (dark) 0xFF6EA8FF else 0xFF2574DB).toInt(),
+                quickBtnInk = 0xFFFFFFFF.toInt(),
+                popoverFill = popoverFill,
+            )
+            ExtractionIslandQueue.Tone.CALM -> Palette(
+                fill = if (dark) argb(darkAlpha, 0x172922) else argb(lightAlpha, 0xEEF8F2),
+                border = (if (dark) 0xFF35634E else 0xFF9AC9B0).toInt(),
+                ink = (if (dark) 0xFF98D8B7 else 0xFF1F5D40).toInt(),
+                dot = (if (dark) 0xFF5CCB92 else 0xFF2E8B5B).toInt(),
+                dotHalo = 0x2E2E8B5B,
+                quickBtnFill = (if (dark) 0xFF5CCB92 else 0xFF2E8B5B).toInt(),
                 quickBtnInk = 0xFFFFFFFF.toInt(),
                 popoverFill = popoverFill,
             )

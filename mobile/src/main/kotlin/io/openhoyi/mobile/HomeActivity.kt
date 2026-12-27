@@ -762,7 +762,7 @@ class HomeActivity : ThemedActivity() {
             DeviceState.FAILED, DeviceState.UNSUPPORTED -> R.color.mobile_danger
             else -> R.color.mobile_muted
         })
-        val liveCompensation = owner?.trustedBrewCompensationTenthsC
+        val liveCompensation = owner?.displayBrewCompensationTenthsC
         when (val frame = displayMachine) {
             is IdleTelemetry -> {
                 brewTemperature.show(BrewTemperatureDisplay.correctedOrNull(frame, liveCompensation)?.let { "${number(it)} °C" } ?: "—")
