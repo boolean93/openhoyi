@@ -86,8 +86,9 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         style = Paint.Style.FILL
         color = chrome.selected
     }
-    private val liquidPath = Path()
-    private val scratchRect = RectF()
+    private val clipPath = Path()
+    private val liveRectF = RectF()
+    private var liveCornerRadiusPx = 0f
     private var hasLaidOutIndicator = false
     private var hasIndicator = false
     private var lastLayoutSignature: LayoutSignature? = null
@@ -376,27 +377,25 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         bottom = view.bottom.toFloat(),
     )
 
-    private fun maxCornerRadiusPx(mode: TaskNavigationMode, targetBounds: NavTabLiquidMotion.Bounds): Float =
-        NavTabLiquidMotion.resolveMaxCornerRadiusPx(
+    private fun resolveCornerRadiusPx(mode: TaskNavigationMode, bounds: NavTabLiquidMotion.Bounds): Float =
+        NavTabLiquidMotion.resolveCornerRadiusPx(
             mode = mode,
             studio = chrome.studio,
-            targetBounds = targetBounds,
+            liveBounds = bounds,
             bottomRadiusDp = chrome.navigationCornerRadiusDp(bottomBar = true).toFloat(),
             classicRadiusDp = chrome.navigationCornerRadiusDp(bottomBar = false).toFloat(),
             density = resources.displayMetrics.density,
         )
 
-    private fun updateIndicatorPath(mode: TaskNavigationMode, frame: NavTabLiquidMotion.FrameState, targetBounds: NavTabLiquidMotion.Bounds) {
+    private fun updateIndicatorPath(mode: TaskNavigationMode, frame: NavTabLiquidMotion.FrameState) {
         liveFrame = frame
         liveBounds = frame.bounds
-        val maxR = maxCornerRadiusPx(mode, targetBounds)
-        val contour = NavTabLiquidMotion.buildContour(
-            mode = mode,
-            frame = frame,
-            maxCornerRadiusPx = maxR,
-            density = resources.displayMetrics.density,
-        )
-        NavTabLiquidMotion.writeContourToPath(contour, liquidPath, scratchRect)
+        liveRectF.set(liveBounds.left, liveBounds.top, liveBounds.right, liveBounds.bottom)
+        liveCornerRadiusPx = resolveCornerRadiusPx(mode, liveBounds)
+        clipPath.rewind()
+        if (!liveRectF.isEmpty) {
+            clipPath.addRoundRect(liveRectF, liveCornerRadiusPx, liveCornerRadiusPx, Path.Direction.CW)
+        }
     }
 
     private fun cancelIndicatorAnimation() {
@@ -412,7 +411,8 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         val targetEntry = destination?.let { dest -> tabEntries.firstOrNull { it.destination == dest } }
         if (mode == null || targetEntry == null || targetEntry.item.width <= 0 || targetEntry.item.height <= 0) {
             hasIndicator = false
-            liquidPath.rewind()
+            liveRectF.setEmpty()
+            clipPath.rewind()
             invalidate()
             return
         }
@@ -425,7 +425,6 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         updateIndicatorPath(
             mode = mode,
             frame = NavTabLiquidMotion.FrameState(bounds = targetBounds, elongation = 0f, movingForward = true),
-            targetBounds = targetBounds,
         )
         invalidate()
     }
@@ -498,7 +497,6 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                     updateIndicatorPath(
                         mode = mode,
                         frame = NavTabLiquidMotion.FrameState(bounds = animToBounds, elongation = 0f, movingForward = liveFrame.movingForward),
-                        targetBounds = animToBounds,
                     )
                     applyPendingTypefaces()
                     invalidate()
@@ -513,7 +511,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                     leadEasing = leadInterpolator::getInterpolation,
                     trailEasing = trailInterpolator::getInterpolation,
                 )
-                updateIndicatorPath(mode, frame, animToBounds)
+                updateIndicatorPath(mode, frame)
                 invalidate()
             }
             addListener(object : AnimatorListenerAdapter() {
@@ -528,7 +526,6 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                     updateIndicatorPath(
                         mode = mode,
                         frame = NavTabLiquidMotion.FrameState(bounds = animToBounds, elongation = 0f, movingForward = liveFrame.movingForward),
-                        targetBounds = animToBounds,
                     )
                     applyPendingTypefaces()
                     invalidate()
@@ -571,7 +568,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                     leadEasing = leadInterpolator::getInterpolation,
                     trailEasing = trailInterpolator::getInterpolation,
                 )
-                updateIndicatorPath(mode, frame, animToBounds)
+                updateIndicatorPath(mode, frame)
                 invalidate()
             } else {
                 snapToDestination(selectedDestination)
@@ -615,7 +612,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        if (!hasIndicator || liquidPath.isEmpty || tabEntries.isEmpty()) {
+        if (!hasIndicator || liveRectF.isEmpty || tabEntries.isEmpty()) {
             super.dispatchDraw(canvas)
             return
         }
@@ -624,7 +621,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         val drawTime = drawingTime
         try {
             // Pass 1: draw non-tab children normally and draw every tab directly (bypassing stale
-            // child RenderNodes) in unselected ink with its ripple/focus background.
+            // child RenderNodes) in unselected ink with its keyboard focus ring.
             for (index in 0 until childCount) {
                 val child = getChildAt(index)
                 if (child.visibility != VISIBLE) continue
@@ -637,13 +634,13 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 }
             }
 
-            // Middle layer: solid flat liquid capsule occluding underlying unselected pixels.
-            canvas.drawPath(liquidPath, pillPaint)
+            // Middle layer: hardware-accelerated flat RoundRect capsule occluding underlying pixels.
+            canvas.drawRoundRect(liveRectF, liveCornerRadiusPx, liveCornerRadiusPx, pillPaint)
 
-            // Pass 2: clip to liquidPath and draw intersecting tab glyphs/labels in selectedInk.
+            // Pass 2: clip to convex RoundRect clipPath and draw intersecting tab glyphs/labels in selectedInk.
             val clipSave = canvas.save()
             try {
-                canvas.clipPath(liquidPath)
+                canvas.clipPath(clipPath)
                 for (entry in tabEntries) {
                     val item = entry.item
                     if (item.visibility != VISIBLE) continue
@@ -674,7 +671,8 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         hasLaidOutIndicator = false
         hasIndicator = false
         lastLayoutSignature = null
-        liquidPath.rewind()
+        liveRectF.setEmpty()
+        clipPath.rewind()
         tabEntries.clear()
         entryByItem.clear()
         removeAllViews()
