@@ -11,7 +11,7 @@ data class AcaiaWeight(
     val rawMagnitude: Int, val decimalPlaces: Int, val negative: Boolean, override val raw: ByteFrame,
     val batteryPresent: Boolean = false, val batteryPercent: Int? = null,
 ) : AcaiaMessage {
-    /** Hundredths of the currently selected unit, NOT grams until a status confirms unit 2.
+    /** Hundredths of the currently selected unit, NOT grams until a status confirms grams (unit 0 or 2).
      * Round absolute magnitude half-up before applying the sign, including sub-hundredth readings.
      */
     val hundredths: Int get() {
@@ -25,7 +25,9 @@ data class AcaiaWeight(
         return if (negative) -magnitude else magnitude
     }
 }
-/** Raw status unit: 2 grams, 5 ounces. Preserve every other value to revoke prior unit trust. */
+/** Raw status unit: 0 or 2 grams (0 on legacy PROCHBT/early Lunar, 2 on newer models),
+ * 1 or 5 ounces (1 on legacy PROCHBT/early Lunar, 5 on newer models).
+ * Preserve every other value to revoke prior unit trust. */
 data class AcaiaUnit(
     val unit: Int, override val raw: ByteFrame,
     val batteryPercent: Int? = null,
@@ -64,6 +66,8 @@ object AcaiaCodec {
                 if (length < 3) return invalid("Truncated Acaia status")
                 // Captured Pearl S (FW 1.0.008) 31-byte status places battery at b[4], 0x00 at b[5],
                 // and unit (2=g, 5=oz) at b[6] (verified by g-vs-oz diff on the same scale).
+                // Legacy PROCHBT001 (1820/2A80) 9-byte status places battery at b[4] and unit at b[5]
+                // with 0=g and 1=oz (Acaia Open Protocol v1.0 §6.5 & user PROCHBT001 capture).
                 // Across Acaia A/AP, b[4] carries battery (0..100) with bit7=0x80 as timer-running flag
                 // and 0xFF as unknown (documented in aioacaia, Artisan, Beanconqueror, gaggimate).
                 val rawBattery = b.liveU(4)

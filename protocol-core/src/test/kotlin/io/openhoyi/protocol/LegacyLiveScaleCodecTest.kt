@@ -168,6 +168,22 @@ fun legacyLiveScaleChecks() {
     check(AcaiaCodec.decode(records(overflowWeight, recordWeight)) is DecodeResult.Invalid)
     check(AcaiaCodec.decode(records(recordWeight.copyOf().apply { this[5] = 0 }, recordWeight)) is DecodeResult.Invalid)
     check((aRead(acaia(8, byteArrayOf(3, 90, 0x82.toByte()))) as AcaiaUnit).unit == 0x82) // No unproven mask.
+    check((aRead(acaia(8, byteArrayOf(3, 90, 0x80.toByte()))) as AcaiaUnit).unit == 0x80) // No unproven mask on 0.
+    // Anonymized real legacy PROCHBT001 (1820/2A80) capture: 0x07 info, 9-byte 0x08 status (b[5]=0x00 grams,
+    // b[4]=0x48/0x49 battery), 0x0C weight (0.1g), and 0x0C ack+weight; plus derived legacy oz (b[5]=0x01).
+    val prochbtInfo = hex("efdd0707020a02000900110d")
+    val prochbtStatus72 = hex("efdd080948000201000101010c4b")
+    val prochbtStatus73 = hex("efdd080949000201000101010c4c")
+    val prochbtOunces = hex("efdd080948010201000101010d4b")
+    val prochbtWeightZero = hex("efdd0c08050000000001000905")
+    val prochbtAckWeightZero = hex("efdd0c0b0b00e00500000000010010ec")
+    check(AcaiaCodec.decode(prochbtInfo) is DecodeResult.Unknown)
+    check((aRead(prochbtStatus72) as AcaiaUnit).let { it.unit == 0 && it.batteryPercent == 72 })
+    check((aRead(prochbtStatus73) as AcaiaUnit).let { it.unit == 0 && it.batteryPercent == 73 })
+    check((aRead(prochbtOunces) as AcaiaUnit).let { it.unit == 1 && it.batteryPercent == 72 })
+    check(AcaiaCodec.decode(prochbtStatus72.copyOf().apply { this[lastIndex] = 0 }) is DecodeResult.Invalid)
+    check((aRead(prochbtWeightZero) as AcaiaWeight).let { it.rawMagnitude == 0 && it.decimalPlaces == 1 && !it.negative && it.hundredths == 0 })
+    check((aRead(prochbtAckWeightZero) as AcaiaWeight).let { it.rawMagnitude == 0 && it.decimalPlaces == 1 && !it.negative && it.hundredths == 0 })
     // Anonymized real Pearl S (FW 1.0.008) 31-byte status frames in grams vs ounces: only b[6] flips 0x02 <-> 0x05; b[4]=0x60=96% battery.
     val pearlSGrams = hex("efdd081f600002010200000101010001000001000000020200033c002c01840301012d55")
     val pearlSOunces = hex("efdd081f600005010200000101010001000001000000020200033c002c01840301012d58")
