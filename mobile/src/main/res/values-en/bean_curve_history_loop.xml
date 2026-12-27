@@ -30,11 +30,17 @@
     <string name="beans_last_params_label">Last dial-in</string>
     <string name="beans_last_dose_value">Dose %1$s g</string>
     <string name="beans_last_grind_value">Grind %1$s</string>
+    <string name="beans_last_next_adjustment_value">Next cup: %1$s</string>
     <string name="beans_recent_shots_title">Brews with this bean</string>
     <string name="beans_recent_shots_empty">No recorded brews with this bean yet. Tap below to start brewing.</string>
     <string name="beans_brew_with_bean">Brew with this bean</string>
 
     <!-- One-step BeanPreparation -->
+    <string name="dose_dial_in_last_prefix">Last</string>
+    <string name="dose_dial_in_grind">Grind %1$s</string>
+    <string name="dose_dial_in_next">Next: %1$s</string>
+    <string name="dose_dial_in_expand">Show more</string>
+    <string name="dose_dial_in_collapse">Show less</string>
     <string name="dose_quick_last">Last %1$s g</string>
     <string name="dose_curve_label">Curve to brew</string>
     <string name="dose_curve_change">Change</string>
@@ -100,4 +106,7 @@
     <string name="extraction_bean_quick_insufficient">%1$sg Change</string>
     <string name="extraction_bean_quick_depleted">Empty Change</string>
     <string name="extraction_bean_quick_missing">Missing Change</string>
+    <string name="extraction_bean_info_last_grind">Last grind</string>
+    <string name="extraction_bean_info_next_adjustment">Next cup</string>
+    <string name="extraction_bean_info_change">Change bean / dose</string>
 </resources>

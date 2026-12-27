@@ -30,11 +30,17 @@
     <string name="beans_last_params_label">上次参数</string>
     <string name="beans_last_dose_value">粉量 %1$s g</string>
     <string name="beans_last_grind_value">研磨 %1$s</string>
+    <string name="beans_last_next_adjustment_value">下杯建议：%1$s</string>
     <string name="beans_recent_shots_title">用此豆萃过的杯</string>
     <string name="beans_recent_shots_empty">还没有用这支豆的萃取记录，点下方按钮直接开萃。</string>
     <string name="beans_brew_with_bean">以此豆去萃取</string>
 
     <!-- One-step BeanPreparation -->
+    <string name="dose_dial_in_last_prefix">上杯</string>
+    <string name="dose_dial_in_grind">磨 %1$s</string>
+    <string name="dose_dial_in_next">下杯：%1$s</string>
+    <string name="dose_dial_in_expand">展开全文</string>
+    <string name="dose_dial_in_collapse">收起</string>
     <string name="dose_quick_last">上次 %1$s g</string>
     <string name="dose_curve_label">将使用曲线</string>
     <string name="dose_curve_change">更换</string>
@@ -100,4 +106,7 @@
     <string name="extraction_bean_quick_insufficient">余 %1$sg 换豆</string>
     <string name="extraction_bean_quick_depleted">用完 换豆</string>
     <string name="extraction_bean_quick_missing">无此豆 换豆</string>
+    <string name="extraction_bean_info_last_grind">上次研磨</string>
+    <string name="extraction_bean_info_next_adjustment">下杯建议</string>
+    <string name="extraction_bean_info_change">换豆 / 改粉重</string>
 </resources>

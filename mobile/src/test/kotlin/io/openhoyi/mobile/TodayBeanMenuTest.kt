@@ -685,4 +685,130 @@ class TodayBeanMenuTest {
             assertTrue("Middle zone must be lighter than top and bottom", a2 < a0 && a2 < a4)
         }
     }
+
+    @Test
+    fun filtersTransitAndFrozenByDefaultAndSupportsExplicitOptIn() {
+        val sources = listOf(
+            batchSource("stock-1", balanceMg = 150_000L),
+            batchSource("chilled-2", balanceMg = 120_000L, batchMeta = BeanMetadataStore.BatchMetadata(storageStatus = BeanMetadataStore.STATUS_CHILLED)),
+            batchSource("transit-3", balanceMg = 250_000L, batchMeta = BeanMetadataStore.BatchMetadata(storageStatus = BeanMetadataStore.STATUS_TRANSIT)),
+            // BeanMetadataStore.setStorageStatus(FROZEN) sets archived=true; frozen positive-balance batch must still surface in holdItems
+            batchSource("frozen-4", balanceMg = 200_000L, batchMeta = BeanMetadataStore.BatchMetadata(storageStatus = BeanMetadataStore.STATUS_FROZEN, archived = true)),
+            batchSource("frozen-empty-5", balanceMg = 0L, batchMeta = BeanMetadataStore.BatchMetadata(storageStatus = BeanMetadataStore.STATUS_FROZEN, archived = true)),
+            batchSource("done-6", balanceMg = 100_000L, batchMeta = BeanMetadataStore.BatchMetadata(storageStatus = BeanMetadataStore.STATUS_DONE, archived = true)),
+        )
+
+        val defaultCatalog = TodayBeanMenuLogic.buildCatalog(
+            sources = sources,
+            hiddenBatchIds = emptySet(),
+            today = today,
+        )
+        assertEquals(listOf("stock-1", "chilled-2"), defaultCatalog.eligibleItems.map { it.batchId })
+        assertEquals(listOf("transit-3", "frozen-4"), defaultCatalog.holdItems.map { it.batchId })
+        assertEquals(listOf("stock-1", "chilled-2"), defaultCatalog.visibleItems.map { it.batchId })
+        assertTrue(defaultCatalog.holdItems.all { it.isHoldBatch })
+
+        val optedInCatalog = TodayBeanMenuLogic.buildCatalog(
+            sources = sources,
+            hiddenBatchIds = emptySet(),
+            today = today,
+            shownHoldBatchIds = setOf("frozen-4"),
+        )
+        assertEquals(listOf("stock-1", "chilled-2", "frozen-4"), optedInCatalog.visibleItems.map { it.batchId })
+    }
+
+    @Test
+    fun preferencesPersistShownHoldBatchIdsIndependently() {
+        var storedSignature: String? = null
+        var storedHidden: Set<String> = emptySet()
+        var storedShownHold: Set<String> = emptySet()
+        val prefs = TodayMenuPreferences(object : TodayMenuPreferences.Storage {
+            override fun readBarSignature(): String? = storedSignature
+            override fun writeBarSignature(value: String): Boolean {
+                storedSignature = value
+                return true
+            }
+            override fun readHiddenBatchIds(): Set<String> = storedHidden
+            override fun writeHiddenBatchIds(ids: Set<String>): Boolean {
+                storedHidden = ids
+                return true
+            }
+            override fun readShownHoldBatchIds(): Set<String> = storedShownHold
+            override fun writeShownHoldBatchIds(ids: Set<String>): Boolean {
+                storedShownHold = ids
+                return true
+            }
+        })
+
+        assertTrue(prefs.shownHoldBatchIds().isEmpty())
+        assertFalse(prefs.isHoldBatchShown("frozen-1"))
+
+        assertEquals(setOf("frozen-1"), prefs.setHoldBatchShown("frozen-1", shown = true))
+        assertTrue(prefs.isHoldBatchShown("frozen-1"))
+        assertEquals(setOf("frozen-1", "transit-2"), prefs.setHoldBatchShown("transit-2", shown = true))
+        assertEquals(setOf("transit-2"), prefs.setHoldBatchShown("frozen-1", shown = false))
+        assertFalse(prefs.isHoldBatchShown("frozen-1"))
+        assertTrue(prefs.clearShownHoldBatches().isEmpty())
+    }
+
+    @Test
+    fun manageBatchSubtitleDistinguishesSameNameBatchesWithoutDanglingSeparators() {
+        val batchA = TodayBeanMenuLogic.formatManageBatchSubtitle(
+            batchLabel = "批次 #1",
+            daysSinceRoast = 18,
+            statusOrPhaseLabel = "赏味期内",
+            remainingGramsLabel = "180 g",
+        )
+        val batchB = TodayBeanMenuLogic.formatManageBatchSubtitle(
+            batchLabel = "批次 #2",
+            daysSinceRoast = 4,
+            statusOrPhaseLabel = "养豆中",
+            remainingGramsLabel = "250 g",
+        )
+        assertEquals("批次 #1 · D+18 · 赏味期内 · 180 g", batchA)
+        assertEquals("批次 #2 · D+4 · 养豆中 · 250 g", batchB)
+        assertNotEquals(batchA, batchB)
+
+        assertEquals(
+            "Batch #3 · In Transit · 200 g",
+            TodayBeanMenuLogic.formatManageBatchSubtitle(
+                batchLabel = "Batch #3",
+                daysSinceRoast = null,
+                statusOrPhaseLabel = "In Transit",
+                remainingGramsLabel = "200 g",
+            ),
+        )
+        assertEquals(
+            "Batch #4",
+            TodayBeanMenuLogic.formatManageBatchSubtitle(
+                batchLabel = "Batch #4",
+                daysSinceRoast = -2,
+                statusOrPhaseLabel = "",
+                remainingGramsLabel = null,
+            ),
+        )
+    }
+
+    @Test
+    fun brewReturnActionProceedsToExtractionEvenWithoutDefaultCurve() {
+        val ok = -1
+        val canceled = 0
+
+        assertEquals(
+            TodayBeanMenuLogic.BrewReturnAction.OpenExtraction("curve-soe"),
+            TodayBeanMenuLogic.resolveBrewReturnAction(ok, ok, "curve-soe"),
+        )
+        assertEquals(
+            TodayBeanMenuLogic.BrewReturnAction.OpenExtraction(null),
+            TodayBeanMenuLogic.resolveBrewReturnAction(ok, ok, null),
+        )
+        assertEquals(
+            TodayBeanMenuLogic.BrewReturnAction.OpenExtraction(null),
+            TodayBeanMenuLogic.resolveBrewReturnAction(ok, ok, "   "),
+        )
+        assertEquals(
+            TodayBeanMenuLogic.BrewReturnAction.StayOnMenu,
+            TodayBeanMenuLogic.resolveBrewReturnAction(canceled, ok, "curve-soe"),
+        )
+    }
 }

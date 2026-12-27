@@ -313,4 +313,45 @@ class AppBackupEngineTest {
         assertEquals("ciphertext-api-key", targetStore.untouchedSensitivePrefs["ai_credentials_v1"]?.get("sealed"))
         assertEquals(12L, targetStore.untouchedSensitivePrefs[DeviceAutoConnectSessionStore.PREFERENCES]?.get(DeviceAutoConnectSessionStore.KEY_USE_SESSION_ID))
     }
+
+    @Test
+    fun backupAndRestorePreservesTodayBeanMenuPreferencesAndRemainsCompatibleWithLegacyArchives() {
+        val sourceStore = FakeBackupStoreAccess()
+        sourceStore.prefs[TodayMenuPreferences.PREFS_NAME] = mutableMapOf(
+            TodayMenuPreferences.KEY_BAR_SIGNATURE to "STUDIO COFFEE BAR",
+            TodayMenuPreferences.KEY_HIDDEN_BATCH_IDS to setOf("batch-hide-1", "batch-hide-2"),
+            TodayMenuPreferences.KEY_SHOWN_HOLD_BATCH_IDS to setOf("batch-frozen-1"),
+        )
+        sourceStore.prefs["coffee_credentials"] = mutableMapOf("token" to "DO-NOT-EXPORT")
+
+        assertTrue(AppBackupSpec.isAllowedArchivePath("prefs/${TodayMenuPreferences.PREFS_NAME}.json"))
+
+        val engine = AppBackupEngine(sourceStore, now = { 1_733_950_000_000L })
+        val archiveBytes = ByteArrayOutputStream()
+        val manifest = engine.createBackup(archiveBytes, AppBackupKind.MANUAL)
+        val entryPaths = manifest.entries.map { it.path }.toSet()
+        assertTrue("prefs/${TodayMenuPreferences.PREFS_NAME}.json" in entryPaths)
+        assertFalse(entryPaths.any { it.contains("coffee_credentials") })
+
+        val targetStore = FakeBackupStoreAccess()
+        val verified = engine.inspectBackup(ByteArrayInputStream(archiveBytes.toByteArray()))
+        AppBackupEngine(targetStore, now = { 1_733_950_010_000L }).restoreBackup(verified)
+
+        val restored = targetStore.prefs[TodayMenuPreferences.PREFS_NAME]
+        assertEquals("STUDIO COFFEE BAR", restored?.get(TodayMenuPreferences.KEY_BAR_SIGNATURE))
+        assertEquals(setOf("batch-hide-1", "batch-hide-2"), restored?.get(TodayMenuPreferences.KEY_HIDDEN_BATCH_IDS))
+        assertEquals(setOf("batch-frozen-1"), restored?.get(TodayMenuPreferences.KEY_SHOWN_HOLD_BATCH_IDS))
+        assertNull(targetStore.prefs["coffee_credentials"])
+
+        // Legacy backup without prefs/today_bean_menu.json restores cleanly without error
+        val legacySource = FakeBackupStoreAccess()
+        legacySource.prefs["appearance"] = mutableMapOf("dark" to true)
+        val legacyArchive = ByteArrayOutputStream()
+        AppBackupEngine(legacySource, now = { 1_733_960_000_000L }).createBackup(legacyArchive, AppBackupKind.MANUAL)
+        val legacyVerified = engine.inspectBackup(ByteArrayInputStream(legacyArchive.toByteArray()))
+        assertFalse(legacyVerified.payloads.containsKey("prefs/${TodayMenuPreferences.PREFS_NAME}.json"))
+        AppBackupEngine(targetStore, now = { 1_733_960_010_000L }).restoreBackup(legacyVerified)
+        assertEquals(true, targetStore.prefs["appearance"]?.get("dark"))
+        assertTrue(targetStore.prefs[TodayMenuPreferences.PREFS_NAME].orEmpty().isEmpty())
+    }
 }

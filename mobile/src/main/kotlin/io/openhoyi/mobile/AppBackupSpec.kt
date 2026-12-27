@@ -107,6 +107,7 @@ internal object AppBackupSpec {
         LabelPrinterPreferences.PREFS_NAME,
         AiReasoningPreference.FILE,
         BeanShelfSyncPreferences.PREFS_NAME,
+        TodayMenuPreferences.PREFS_NAME,
     )
 
     val ALL_PREFERENCES: List<String> = CORE_PREFERENCES + APP_PREFERENCES

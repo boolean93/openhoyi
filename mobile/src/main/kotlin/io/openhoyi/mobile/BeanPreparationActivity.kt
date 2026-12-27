@@ -330,6 +330,10 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             val selectedName = app.beanDisplayNameFor(selected.beanId, selected.beanName)
             message(support, getString(R.string.dose_summary, selectedName,
                 beanBatchNumber(inventory, selected.batchId), BeanQuantity.formatGrams(selected.amountMg)), true)
+            buildDialInNoteCard(style, app).let { (card, binder) ->
+                binder(selected.beanId)
+                support.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+            }
         }
         fun showReceipt() {
             val selected = current ?: return
@@ -394,12 +398,14 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                     val targetCurveId = (if (differentBeanRequested) null else draftCurveId)
                         ?: app.resolvedDefaultCurveIdForBean(current.beanId)
                         ?: getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
-                    if (!targetCurveId.isNullOrBlank()) {
-                        primaryAssigned = true
-                        action(getString(R.string.beans_brew_with_bean), primary = true) {
-                            setResult(RESULT_OK, Intent().putExtra(RESULT_START_CURVE_ID, targetCurveId))
-                            finish()
+                    primaryAssigned = true
+                    action(getString(R.string.beans_brew_with_bean), primary = true) {
+                        val resultIntent = Intent()
+                        if (!targetCurveId.isNullOrBlank()) {
+                            resultIntent.putExtra(RESULT_START_CURVE_ID, targetCurveId)
                         }
+                        setResult(RESULT_OK, resultIntent)
+                        finish()
                     }
                 }
                 action(getString(R.string.dose_change_selection), primary = !primaryAssigned) {
@@ -452,11 +458,13 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                     val targetCurveId = (if (differentBeanRequested) null else draftCurveId)
                         ?: app.resolvedDefaultCurveIdForBean(current.beanId)
                         ?: getSharedPreferences("curves", MODE_PRIVATE).getString("selected", null)
-                    if (!targetCurveId.isNullOrBlank()) {
-                        action(getString(R.string.beans_brew_with_bean), primary = true) {
-                            setResult(RESULT_OK, Intent().putExtra(RESULT_START_CURVE_ID, targetCurveId))
-                            finish()
+                    action(getString(R.string.beans_brew_with_bean), primary = true) {
+                        val resultIntent = Intent()
+                        if (!targetCurveId.isNullOrBlank()) {
+                            resultIntent.putExtra(RESULT_START_CURVE_ID, targetCurveId)
                         }
+                        setResult(RESULT_OK, resultIntent)
+                        finish()
                     }
                 }
             } else {
@@ -536,6 +544,8 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         support.addView(form, LinearLayout.LayoutParams(-1, -2))
         val selectedBean = style.text("", TaskProductVisualStyle.title, "product/preparation/selected-bean")
         form.addView(selectedBean, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(8) })
+        val (dialInNoteCard, bindDialInNote) = buildDialInNoteCard(style, app)
+        form.addView(dialInNoteCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(10) })
         val preview = DoseBalanceView(this, style = style)
         val quickDoseRow = ShareChipFlowLayout(this, style.dp(8), style.dp(6)).apply {
             tag = "product/preparation/quick-doses"
@@ -547,7 +557,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             curveValueView?.text = curveItem?.name ?: getString(R.string.dose_curve_unselected)
             curveValueView?.setTextColor(if (curveItem != null) style.ink else style.muted)
             primaryActionBtn?.text = getString(
-                if (launchExtraction && curveItem != null) R.string.dose_confirm_and_brew
+                if (launchExtraction) R.string.dose_confirm_and_brew
                 else R.string.dose_confirm_one_step,
             )
         }
@@ -597,6 +607,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             selectedBean.text = resolvedName + " · " +
                 getString(R.string.beans_batch_id, beanBatchNumber(inventory, selected.batch.id))
             choices.forEach { (id, row) -> decorateChoice(row, id == draftBatchId) }
+            bindDialInNote(selected.batch.bean.id)
             rebuildQuickDoses(selected.batch.bean.id)
             refreshCurveUi()
             updatePreview()
@@ -779,6 +790,200 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         val back = action(getString(R.string.dose_return)) { finish() }
         workspace.actionRowButtons = select to back
         renderScale()
+    }
+
+    private fun buildDialInNoteCard(
+        style: TaskProductVisualStyle,
+        app: MobileApplication,
+    ): Pair<LinearLayout, (String) -> Unit> {
+        val expandState = BeanDialInNote.ExpandState()
+        val labels = BeanDialInNote.Labels.from(this)
+        val card = style.column("product/preparation/dial-in-note").apply {
+            visibility = View.GONE
+            background = style.shape(style.page, outline = true, radius = 12)
+            setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
+            keepOwnBackdropTreatment()
+            isFocusableInTouchMode = false
+        }
+        val summaryView = style.text(
+            "",
+            TaskProductVisualStyle.Type(12, 500, 17),
+            "product/preparation/dial-in-summary",
+            secondary = true,
+        ).apply {
+            fontFeatureSettings = "tnum"
+        }
+        val nextView = style.text(
+            "",
+            TaskProductVisualStyle.Type(13, 400, 19),
+            "product/preparation/dial-in-next",
+        ).apply {
+            maxLines = BeanDialInNote.COLLAPSED_MAX_LINES
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val expandHint = style.text(
+            "",
+            TaskProductVisualStyle.Type(11, 500, 15),
+            "product/preparation/dial-in-expand",
+        ).apply {
+            setTextColor(style.accent)
+            visibility = View.GONE
+        }
+        card.addView(summaryView, LinearLayout.LayoutParams(-1, -2))
+        card.addView(nextView, LinearLayout.LayoutParams(-1, -2))
+        card.addView(expandHint, LinearLayout.LayoutParams(-2, -2).apply { topMargin = style.dp(4) })
+
+        var boundNextText = ""
+        var pendingOverflowRunnable: Runnable? = null
+        var pendingGlobalLayoutListener: android.view.ViewTreeObserver.OnGlobalLayoutListener? = null
+
+        fun clearPendingOverflowChecks() {
+            pendingOverflowRunnable?.let(nextView::removeCallbacks)
+            pendingOverflowRunnable = null
+            pendingGlobalLayoutListener?.let { listener ->
+                if (nextView.viewTreeObserver.isAlive) {
+                    nextView.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+                }
+            }
+            pendingGlobalLayoutListener = null
+        }
+
+        fun isNextOverflowing(): Boolean {
+            val l = nextView.layout ?: return false
+            val lines = l.lineCount
+            if (lines <= 0) return false
+            return lines > BeanDialInNote.COLLAPSED_MAX_LINES ||
+                (0 until lines).any { line -> l.getEllipsisCount(line) > 0 }
+        }
+
+        fun applyExpandUi() {
+            val ui = expandState.uiState()
+            if (nextView.maxLines != ui.maxLines) {
+                nextView.maxLines = ui.maxLines
+            }
+            val targetEllipsize = if (ui.ellipsizeEnd) android.text.TextUtils.TruncateAt.END else null
+            if (nextView.ellipsize != targetEllipsize) {
+                nextView.ellipsize = targetEllipsize
+            }
+            val targetVisibility = if (ui.showToggle) View.VISIBLE else View.GONE
+            if (ui.showToggle) {
+                val targetLabel = getString(
+                    if (ui.expanded) R.string.dose_dial_in_collapse
+                    else R.string.dose_dial_in_expand,
+                )
+                if (expandHint.text.toString() != targetLabel) {
+                    expandHint.text = targetLabel
+                }
+            }
+            if (expandHint.visibility != targetVisibility) {
+                expandHint.visibility = targetVisibility
+            }
+            if (card.isClickable != ui.showToggle) {
+                card.isClickable = ui.showToggle
+            }
+            if (card.isFocusable != ui.showToggle) {
+                card.isFocusable = ui.showToggle
+            }
+        }
+
+        fun scheduleOverflowCheck(token: Int, expectedText: String) {
+            clearPendingOverflowChecks()
+            if (expectedText.isEmpty() || nextView.visibility != View.VISIBLE || expandState.expanded) return
+            val runnable = Runnable {
+                pendingOverflowRunnable = null
+                if (token != expandState.generation) return@Runnable
+                if (nextView.visibility != View.VISIBLE || expandState.expanded) return@Runnable
+                if (nextView.text.toString() != expectedText) return@Runnable
+                if (nextView.layout == null || nextView.isLayoutRequested) {
+                    if (nextView.viewTreeObserver.isAlive && pendingGlobalLayoutListener == null) {
+                        val listener = object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+                            override fun onGlobalLayout() {
+                                if (nextView.viewTreeObserver.isAlive) {
+                                    nextView.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                                }
+                                if (pendingGlobalLayoutListener === this) {
+                                    pendingGlobalLayoutListener = null
+                                }
+                                scheduleOverflowCheck(token, expectedText)
+                            }
+                        }
+                        pendingGlobalLayoutListener = listener
+                        nextView.viewTreeObserver.addOnGlobalLayoutListener(listener)
+                    }
+                    return@Runnable
+                }
+                if (expandState.updateOverflow(token, expectedText, isNextOverflowing())) {
+                    applyExpandUi()
+                }
+            }
+            pendingOverflowRunnable = runnable
+            nextView.post(runnable)
+        }
+
+        card.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                if (boundNextText.isNotEmpty() && nextView.visibility == View.VISIBLE && !expandState.expanded) {
+                    scheduleOverflowCheck(expandState.generation, boundNextText)
+                }
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                clearPendingOverflowChecks()
+            }
+        })
+
+        card.setOnClickListener {
+            if (expandState.toggle()) {
+                applyExpandUi()
+                if (!expandState.expanded && boundNextText.isNotEmpty()) {
+                    scheduleOverflowCheck(expandState.generation, boundNextText)
+                }
+            }
+        }
+        nextView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val boundsChanged = (right - left) != (oldRight - oldLeft) ||
+                (bottom - top) != (oldBottom - oldTop)
+            if (boundsChanged && boundNextText.isNotEmpty() &&
+                nextView.visibility == View.VISIBLE && !expandState.expanded
+            ) {
+                scheduleOverflowCheck(expandState.generation, boundNextText)
+            }
+        }
+
+        val bind: (String) -> Unit = { beanId ->
+            clearPendingOverflowChecks()
+            val presentation = BeanDialInNote.format(app.latestDialInNoteForBean(beanId), labels)
+            if (presentation == null) {
+                boundNextText = ""
+                expandState.bindContent(beanId, null)
+                summaryView.text = ""
+                nextView.text = ""
+                summaryView.visibility = View.GONE
+                nextView.visibility = View.GONE
+                expandHint.visibility = View.GONE
+                card.isClickable = false
+                card.isFocusable = false
+                card.visibility = View.GONE
+            } else {
+                val hasSummary = !presentation.summaryLine.isNullOrBlank()
+                val nextText = presentation.nextLine.orEmpty()
+                val hasNext = nextText.isNotBlank()
+                boundNextText = if (hasNext) nextText else ""
+                val token = expandState.bindContent(beanId, boundNextText)
+                summaryView.text = presentation.summaryLine.orEmpty()
+                summaryView.visibility = if (hasSummary) View.VISIBLE else View.GONE
+                nextView.text = boundNextText
+                nextView.visibility = if (hasNext) View.VISIBLE else View.GONE
+                (nextView.layoutParams as LinearLayout.LayoutParams).topMargin =
+                    if (hasSummary && hasNext) style.dp(4) else 0
+                applyExpandUi()
+                card.visibility = View.VISIBLE
+                if (hasNext) {
+                    scheduleOverflowCheck(token, boundNextText)
+                }
+            }
+        }
+        return card to bind
     }
     private fun captureAllowed(): Boolean = !BuildConfig.MOCK_MODE && changesAllowed() && owner?.machineControlSafetyMessage == null
     override fun renderScale() {
