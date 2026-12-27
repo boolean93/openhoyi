@@ -432,4 +432,73 @@ class ExtractionIslandStateTest {
         assertEquals("%1\$s %2\$sg dose unconfirmed", enTablet)
         assertEquals("%1\$sg 粉量待确认", zhPhone)
     }
+
+    @Test
+    fun toolsCapsuleRenderKeyDeduplicatesSameLayoutPassAndInvalidatesOnThemeOrGeometryChange() {
+        val base = ExtractionToolsCapsuleKey(
+            compact = false,
+            smallPill = true,
+            toolLabel = "工具",
+            studio = true,
+            dark = false,
+            fillColor = 0xFFFFFFFF.toInt(),
+            borderColor = 0xFFDCDCDC.toInt(),
+            selectedColor = 0x22000000,
+            borderWidthPx = 2,
+            density = 2.0f,
+            fontScale = 1.0f,
+        )
+        assertEquals(base, base.copy())
+        assertTrue(base != base.copy(compact = true))
+        assertTrue(base != base.copy(smallPill = false))
+        assertTrue(base != base.copy(toolLabel = "Tools"))
+        assertTrue(base != base.copy(studio = false))
+        assertTrue(base != base.copy(dark = true))
+        assertTrue(base != base.copy(fillColor = 0xFF1A1A1E.toInt()))
+        assertTrue(base != base.copy(borderColor = 0xFF3A3A3E.toInt()))
+        assertTrue(base != base.copy(selectedColor = 0x33FFFFFF))
+        assertTrue(base != base.copy(borderWidthPx = 3))
+        assertTrue(base != base.copy(density = 3.0f))
+        assertTrue(base != base.copy(fontScale = 1.1f))
+    }
+
+    @Test
+    fun islandRenderKeyDeduplicatesPeriodic250msTicksAndInvalidatesOnVisualChanges() {
+        val item = ExtractionIslandQueue.Item.CoolingGuide(
+            correctedHundredthsC = 9650,
+            targetTempC = 92,
+        )
+        val state = ExtractionIslandController.State(
+            items = listOf(item),
+            collapsed = false,
+            popoverOpen = false,
+        )
+        val base = ExtractionIslandRenderKey(
+            state = state,
+            dark = false,
+            studio = true,
+            wallpaperPhotoActive = false,
+            compactLandscape = false,
+            portraitViewport = false,
+            parentWidthPx = 1280,
+            fontScale = 1.0f,
+            localeTag = "zh-CN",
+            selectedColor = 0x22000000,
+        )
+        assertEquals(base, base.copy())
+        assertTrue(base != base.copy(state = state.copy(collapsed = true)))
+        assertTrue(base != base.copy(state = state.copy(popoverOpen = true)))
+        assertTrue(
+            base != base.copy(
+                state = state.copy(items = listOf(item.copy(correctedHundredthsC = 9580))),
+            ),
+        )
+        assertTrue(base != base.copy(dark = true))
+        assertTrue(base != base.copy(studio = false))
+        assertTrue(base != base.copy(wallpaperPhotoActive = true))
+        assertTrue(base != base.copy(parentWidthPx = 720))
+        assertTrue(base != base.copy(fontScale = 1.1f))
+        assertTrue(base != base.copy(localeTag = "en-US"))
+        assertTrue(base != base.copy(selectedColor = 0x33FFFFFF))
+    }
 }

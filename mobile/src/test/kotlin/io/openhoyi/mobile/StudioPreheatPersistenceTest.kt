@@ -474,4 +474,109 @@ class StudioPreheatPersistenceTest {
             ),
         )
     }
+
+    @Test
+    fun preheatNotificationGateNeverTouchesPlatformManagerWhenDetachedMockOrUnposted() {
+        // Detached / stopped service without posted notification must never touch NotificationManager.
+        for (state in StudioPreheatBackgroundGuard.NotificationState.entries) {
+            assertEquals(
+                StudioPreheatNotificationGate.Action.NONE,
+                StudioPreheatNotificationGate.decide(
+                    running = false,
+                    mockMode = false,
+                    state = state,
+                    currentlyPosted = false,
+                    hasActiveContent = true,
+                ),
+            )
+        }
+        // Pure Mock mode never posts and never cancels when unposted.
+        for (state in StudioPreheatBackgroundGuard.NotificationState.entries) {
+            assertEquals(
+                StudioPreheatNotificationGate.Action.NONE,
+                StudioPreheatNotificationGate.decide(
+                    running = true,
+                    mockMode = true,
+                    state = state,
+                    currentlyPosted = false,
+                    hasActiveContent = true,
+                ),
+            )
+        }
+        // Running service in NONE state with no posted notification -> no cancel lookup.
+        assertEquals(
+            StudioPreheatNotificationGate.Action.NONE,
+            StudioPreheatNotificationGate.decide(
+                running = true,
+                mockMode = false,
+                state = StudioPreheatBackgroundGuard.NotificationState.NONE,
+                currentlyPosted = false,
+                hasActiveContent = false,
+            ),
+        )
+        assertFalse(StudioPreheatNotificationGate.shouldCancel(currentlyPosted = false))
+        assertTrue(StudioPreheatNotificationGate.shouldCancel(currentlyPosted = true))
+
+        // Running real BLE / VM service posts active progress and stopped notices, then cancels when returning to NONE.
+        assertEquals(
+            StudioPreheatNotificationGate.Action.POST,
+            StudioPreheatNotificationGate.decide(
+                running = true,
+                mockMode = false,
+                state = StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS,
+                currentlyPosted = false,
+                hasActiveContent = true,
+            ),
+        )
+        assertEquals(
+            StudioPreheatNotificationGate.Action.CANCEL,
+            StudioPreheatNotificationGate.decide(
+                running = true,
+                mockMode = false,
+                state = StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS,
+                currentlyPosted = true,
+                hasActiveContent = false,
+            ),
+        )
+        assertEquals(
+            StudioPreheatNotificationGate.Action.CANCEL,
+            StudioPreheatNotificationGate.decide(
+                running = true,
+                mockMode = false,
+                state = StudioPreheatBackgroundGuard.NotificationState.NONE,
+                currentlyPosted = true,
+                hasActiveContent = false,
+            ),
+        )
+        assertEquals(
+            StudioPreheatNotificationGate.Action.CANCEL,
+            StudioPreheatNotificationGate.decide(
+                running = false,
+                mockMode = false,
+                state = StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS,
+                currentlyPosted = true,
+                hasActiveContent = true,
+            ),
+        )
+        assertEquals(
+            StudioPreheatNotificationGate.Action.POST,
+            StudioPreheatNotificationGate.decide(
+                running = true,
+                mockMode = false,
+                state = StudioPreheatBackgroundGuard.NotificationState.STOPPED_BY_GRACE,
+                currentlyPosted = true,
+                hasActiveContent = false,
+            ),
+        )
+        assertEquals(
+            StudioPreheatNotificationGate.Action.POST,
+            StudioPreheatNotificationGate.decide(
+                running = true,
+                mockMode = false,
+                state = StudioPreheatBackgroundGuard.NotificationState.STOPPED_BY_WATCHDOG,
+                currentlyPosted = false,
+                hasActiveContent = false,
+            ),
+        )
+    }
 }

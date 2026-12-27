@@ -256,7 +256,7 @@ class BrewAudioInstrumentation : Instrumentation() {
             }
             if (fontSizeChecks) {
                 FontSizeRuntimeChecks(this).run()
-                report.putString("stream", "FONT_SIZE_CHECKS_PASSED independentSystemScale=true previewCancelApply=true preheatRequestPreserved=true navigationCancel=true sameCup=true sameService=true retainedDraft=true noBle=true\n")
+                report.putString("stream", "FONT_SIZE_CHECKS_PASSED independentSystemScale=true previewCancelApply=true preheatRequestPreserved=true crossPagePreheat=true explicitCancel=true sameCup=true sameService=true retainedDraft=true noBle=true\n")
                 finish(Activity.RESULT_OK, report); return
             }
             if (autoPreheatChecks) {

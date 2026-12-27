@@ -56,7 +56,7 @@ internal class FontSizeRuntimeChecks(private val test: Instrumentation) {
             previewAndApply()
             android.util.Log.i("FontSizeChecks", "preview/cancel/apply passed")
             preheatRecreation()
-            android.util.Log.i("FontSizeChecks", "preheat recreation and navigation cancellation passed")
+            android.util.Log.i("FontSizeChecks", "preheat recreation, cross-page persistence and explicit cancellation passed")
             activeCupRecreation()
             android.util.Log.i("FontSizeChecks", "active cup three-size recreation passed")
             editorDraft()
@@ -266,9 +266,18 @@ internal class FontSizeRuntimeChecks(private val test: Instrumentation) {
                 check(preparation.state == io.openhoyi.session.BrewPreparation.State.WAITING_TEMP)
                 check(owner.shotState == initialShotState && app.history.entries == originalHistory)
                 check(field(checkNotNull(intent), "leftAt").get(intent) == null)
-                // Navigation is a separate action and intentionally retains the product cancellation rule.
+                // P0-3 cross-page Studio preheat stays active across tab switches until explicitly cancelled.
                 screen.select(TaskDestination.BREW)
-                check(!runtime.preheatActive && preparation.state == io.openhoyi.session.BrewPreparation.State.IDLE)
+                check(runtime.preheatActive && preparation.state == io.openhoyi.session.BrewPreparation.State.WAITING_TEMP) {
+                    "Cross-page navigation must preserve active Studio preheat: active=${runtime.preheatActive} state=${preparation.state}"
+                }
+                check(field(owner, "autoPreheatIntent").get(owner) === intent && preparation.requestId == request) {
+                    "Cross-page navigation altered active preheat identity"
+                }
+                screen.cancelBrewPreparationFromShell()
+                check(!runtime.preheatActive && preparation.state == io.openhoyi.session.BrewPreparation.State.IDLE) {
+                    "Explicit shell cancellation did not stop Studio preheat: active=${runtime.preheatActive} state=${preparation.state}"
+                }
             }
         } finally {
             main {

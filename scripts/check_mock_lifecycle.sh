@@ -281,7 +281,7 @@ grep -F 'LOCAL_FEEDBACK_EXIT_CHECKS_PASSED previewDisabled=true previewPageExit=
 
 # App-owned typography: all choices, isolated preview and unchanged running cup/preheat on recreation.
 run_instrumentation "$output_dir/font-size-instrumentation.txt" fontSize
-grep -F 'FONT_SIZE_CHECKS_PASSED independentSystemScale=true previewCancelApply=true preheatRequestPreserved=true navigationCancel=true sameCup=true sameService=true retainedDraft=true noBle=true' "$output_dir/font-size-instrumentation.txt" >/dev/null
+grep -F 'FONT_SIZE_CHECKS_PASSED independentSystemScale=true previewCancelApply=true preheatRequestPreserved=true crossPagePreheat=true explicitCancel=true sameCup=true sameService=true retainedDraft=true noBle=true' "$output_dir/font-size-instrumentation.txt" >/dev/null
 
 # Language context checks run separately, still guarded to the isolated Mock target.
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
