@@ -16,9 +16,9 @@ internal class ExtractionScaleReadout {
     data class OpeningWeight(val frameAt: Long, val hundredthsGram: Int, val origin: ScaleOrigin)
     data class CompletionWeight(val hundredthsGram: Int, val source: Source)
     data class Owner(val hub:Any,val controller:Any,val shotSerial:Long,val scaleEpoch:Long,val address:String)
-    data class Proof(val shotSerial:Long,val baselineHundredthsGram:Int,val confirmedAtMs:Long)
+    data class Proof(val shotSerial:Long,val baselineHundredthsGram:Int,val confirmedAtMs:Long,val softwareTare:Boolean = false)
     data class PassiveOwner(val hub:Any,val shotId:String,val scaleEpoch:Long,val address:String)
-    data class PassiveProof(val shotId:String,val baselineHundredthsGram:Int,val confirmedAtMs:Long,val generation:Int = 1)
+    data class PassiveProof(val shotId:String,val baselineHundredthsGram:Int,val confirmedAtMs:Long,val generation:Int = 1,val softwareTare:Boolean = false)
     enum class Reason { NO_SCALE, DISCONNECTED, UNAVAILABLE, STALE, END_UNAVAILABLE, UNKNOWN }
     data class Value(val hundredthsGram: Int?, val reason: Reason? = null,
         val targetHundredthsGram: Int? = null, val ended: Boolean = false, val source: Source = Source.RAW_SCALE) {
@@ -28,6 +28,7 @@ internal class ExtractionScaleReadout {
         val number: String get() = hundredthsGram?.let { String.format(Locale.ROOT, "%.1f", it / 100.0) } ?: "—"
     }
     private var trace: String? = null
+    val hasShot: Boolean get() = trace != null
     private var target: Int? = null
     private var terminal: Value? = null
     private var opening: OpeningWeight? = null
@@ -78,8 +79,11 @@ internal class ExtractionScaleReadout {
             if (state != ExtractionState.STARTING) { proof = null; proofRevoked = true }
             return
         }
+        val baselineValid = if (confirmed.softwareTare)
+            io.openhoyi.session.ScaleReadingPolicy.supportedWeight(confirmed.baselineHundredthsGram)
+        else confirmed.baselineHundredthsGram in -50..50
         if (confirmed.shotSerial != bound.shotSerial || confirmed.confirmedAtMs < 0 ||
-            confirmed.baselineHundredthsGram !in -50..50 || (proof != null && proof != confirmed)) {
+            !baselineValid || (proof != null && proof != confirmed)) {
             proof = null; proofRevoked = true; return
         }
         proof = confirmed
@@ -105,12 +109,15 @@ internal class ExtractionScaleReadout {
         val previous = passiveProof
         val validGeneration = confirmed.generation > 0 &&
             (previous == null || previous == confirmed || confirmed.generation > previous.generation)
+        val baselineValid = if (confirmed.softwareTare)
+            io.openhoyi.session.ScaleReadingPolicy.supportedWeight(confirmed.baselineHundredthsGram)
+        else confirmed.baselineHundredthsGram in -50..50
         if (confirmed.shotId != bound.shotId || confirmed.confirmedAtMs < 0 ||
-            confirmed.baselineHundredthsGram !in -50..50 || !validGeneration) {
+            !baselineValid || !validGeneration) {
             proof = null; passiveProof = null; proofRevoked = true; return
         }
         passiveProof = confirmed
-        proof = Proof(0L, confirmed.baselineHundredthsGram, confirmed.confirmedAtMs)
+        proof = Proof(0L, confirmed.baselineHundredthsGram, confirmed.confirmedAtMs, confirmed.softwareTare)
     }
     private fun reading(sample:ScaleObservation?, state:DeviceState, now:Long):Value {
         val raw = live(sample,state,now)

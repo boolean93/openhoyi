@@ -110,7 +110,12 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
     private val policy=ExtractionPolicy()
     private var serial=0L
     /** Display evidence only: never a dispatch permit, compensation, or physical cup-presence proof. */
-    data class DisplayTareBaseline(val shotSerial:Long,val baselineHundredthsGram:Int,val confirmedAtMs:Long)
+    data class DisplayTareBaseline(
+        val shotSerial:Long,
+        val baselineHundredthsGram:Int,
+        val confirmedAtMs:Long,
+        val softwareTare:Boolean = false,
+    )
     val displayShotSerial:Long get()=serial
     private var confirmedDisplayBaseline:DisplayTareBaseline?=null
     private var displayStartSucceeded=false
@@ -163,7 +168,7 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         if(targetHundredthsGram !in 0..600_000 || compensationHundredthsGram !in -10_000..10_000 || (targetHundredthsGram>0 && compensationHundredthsGram>=targetHundredthsGram))return false
         val now=clock();val sample=latest
         if(!coffee.ready || (!scale.startAllowed && (targetHundredthsGram==0 || !canRetryTareForWeightStart())))return false
-        if(targetHundredthsGram>0&&(!scale.capabilities.supportsTargetWeight || !scale.capabilities.tare || !scale.ready||sample==null||!ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,now)))return false
+        if(targetHundredthsGram>0&&(!scale.capabilities.supportsTargetWeight || !scale.capabilities.supportsAnyTare || !scale.ready||sample==null||!ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,now)))return false
         if(!coffee.prepareStart(parameters,allowThermalLeadStart,allowTareIdleJitter=targetHundredthsGram>0))return false
         val id=++serial
         displayOutcomeWasUnknown = false
@@ -172,23 +177,29 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         started=now;machineStartSentAtMs=null;observedMachineExtractionSignal=false;lastActiveFrame=null;startNotSubmitted=false;lastStartRejectedBeforeTransport=false;stopWrittenAt=null;firstStopWrittenAt=null;automaticStopResends=0;target=targetHundredthsGram;postStartTareSent=suppressAutomaticTare;stopReason=null
         state=ExtractionState.STARTING
         if(targetHundredthsGram>0){
-            pendingStart=PendingStart(parameters,targetHundredthsGram,compensationHundredthsGram,now+5000,beforeDispatch)
-            preflightTareWrittenAt=null;preflightTareWrittenSerial=null
-            scale.tare({permitted(beforeDispatch) && id==serial && state==ExtractionState.STARTING && lastActiveFrame==null &&
-                pendingStart?.let { clock()<it.deadline }==true && coffee.ready &&
-                coffee.startConditionsValid(parameters)}) { result ->
-                if(id!=serial||state!=ExtractionState.STARTING||pendingStart==null)return@tare
-                if(result is OperationResult.Success) {
-                    preflightTareWrittenAt=clock()
-                    preflightTareWrittenSerial=observationSerial()
+            val useSoftwareTare=!scale.capabilities.tare && scale.capabilities.softwareTare
+            if(useSoftwareTare) {
+                beginMachineStart(id,parameters,targetHundredthsGram,compensationHundredthsGram,sample!!.receivedAtMs,sample,beforeDispatch,softwareTareBaseline=true)
+            } else {
+                pendingStart=PendingStart(parameters,targetHundredthsGram,compensationHundredthsGram,now+5000,beforeDispatch)
+                preflightTareWrittenAt=null;preflightTareWrittenSerial=null
+                scale.tare({permitted(beforeDispatch) && id==serial && state==ExtractionState.STARTING && lastActiveFrame==null &&
+                    pendingStart?.let { clock()<it.deadline }==true && coffee.ready &&
+                    coffee.startConditionsValid(parameters)}) { result ->
+                    if(id!=serial||state!=ExtractionState.STARTING||pendingStart==null)return@tare
+                    if(result is OperationResult.Success) {
+                        preflightTareWrittenAt=clock()
+                        preflightTareWrittenSerial=observationSerial()
+                    }
+                    else abortPreflight(StopReason.TARE_UNCONFIRMED)
                 }
-                else abortPreflight(StopReason.TARE_UNCONFIRMED)
             }
         }else beginMachineStart(id,parameters,targetHundredthsGram,compensationHundredthsGram,now,null,beforeDispatch)
         return true
     }
     private fun beginMachineStart(id:Long,parameters:StartParameters,target:Int,compensation:Int,
-                                  atMs:Long,baseline:WeightReading?,beforeDispatch:()->Boolean){
+                                  atMs:Long,baseline:WeightReading?,beforeDispatch:()->Boolean,
+                                  softwareTareBaseline:Boolean=false){
         if(id!=serial||state!=ExtractionState.STARTING)return
         if(!coffee.ready){abortPreflight(StopReason.SCALE_UNAVAILABLE);return}
         if(!permitted(beforeDispatch) || !coffee.startConditionsValid(parameters)) {
@@ -197,12 +208,12 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         pendingStart=null;preflightTareWrittenAt=null;preflightTareWrittenSerial=null
         policy.begin(id,target,compensation,atMs)
         baseline?.let { policy.confirmTare(id,it.hundredthsGram,it.receivedAtMs) }
-        baseline?.let { confirmedDisplayBaseline=DisplayTareBaseline(id,it.hundredthsGram,it.receivedAtMs) }
+        baseline?.let { confirmedDisplayBaseline=DisplayTareBaseline(id,it.hundredthsGram,it.receivedAtMs,softwareTareBaseline) }
         started=atMs
         coffee.start(parameters,{
             val sample=latest
             permitted(beforeDispatch) && id==serial && state==ExtractionState.STARTING && lastActiveFrame==null && coffee.ready && scale.startAllowed &&
-                (target==0 || (scale.capabilities.supportsTargetWeight && scale.capabilities.tare && scale.ready && sample!=null &&
+                (target==0 || (scale.capabilities.supportsTargetWeight && scale.capabilities.supportsAnyTare && scale.ready && sample!=null &&
                     ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,clock())))
         }){result ->
             if(id!=serial)return@start

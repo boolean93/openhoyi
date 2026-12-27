@@ -888,10 +888,11 @@ class ExtractionActivity : ThemedActivity() {
         }))
         val readoutShotActive = owner?.manualShotActive == true ||
             ShotGate.active(owner?.shotState ?: ExtractionState.IDLE)
-        val readoutManuallyTared = owner?.tareState == io.openhoyi.session.StandaloneTare.State.CONFIRMED
+        val readoutManuallyTared = owner?.tareState == io.openhoyi.session.StandaloneTare.State.CONFIRMED ||
+            owner?.manualSoftwareTareActive == true
         scaleReadout.present(
             owner?.extractionScaleValue(now)
-                ?: ExtractionScaleReadout.live(snapshot.scaleObservation, snapshot.scaleState, now),
+                ?: ExtractionScaleReadout.live(owner?.displayScaleObservation(snapshot.scaleObservation) ?: snapshot.scaleObservation, snapshot.scaleState, now),
             shotActive = readoutShotActive,
             manuallyTared = readoutManuallyTared,
         )
@@ -1028,6 +1029,11 @@ class ExtractionActivity : ThemedActivity() {
             )
         }
         val showStart = !stopAction.visible && !observeOnly
+        val softwareTareNotice = MissingScaleFallback.softwareTareNoticeFor(
+            snapshot.scaleState,
+            snapshot.scaleCapabilities,
+            mockMode = BuildConfig.MOCK_MODE && owner?.isFirmwareVmActive != true,
+        )
         val showMissingScaleBanner = !observeOnly && !showPreheatRecovery && missingScaleWarning != null &&
             when (missingScaleWarning.reason) {
                 MissingScaleFallback.Reason.SCALE_DISCONNECTED ->
@@ -1035,7 +1041,9 @@ class ExtractionActivity : ThemedActivity() {
                 MissingScaleFallback.Reason.SCALE_NO_WEIGHT_CONTROL ->
                     !outcomeUnknown && (showStart || (active && owner?.manualShotActive != true))
             }
-        missingScaleBanner.visibility = if (showMissingScaleBanner) View.VISIBLE else View.GONE
+        val showSoftwareTareBanner = !showMissingScaleBanner && !showPreheatRecovery && !outcomeUnknown &&
+            softwareTareNotice != null
+        missingScaleBanner.visibility = if (showMissingScaleBanner || showSoftwareTareBanner) View.VISIBLE else View.GONE
         if (showMissingScaleBanner && missingScaleWarning != null) {
             val isDisconnected = missingScaleWarning.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED
             missingScaleConnectButton.visibility = if (isDisconnected) View.VISIBLE else View.GONE
@@ -1049,6 +1057,18 @@ class ExtractionActivity : ThemedActivity() {
                 else R.string.extraction_non_control_scale_banner,
                 number(missingScaleWarning.targetHundredthsGram),
                 missingScaleWarning.fallbackWaterMl,
+            ))
+        } else if (showSoftwareTareBanner && softwareTareNotice != null) {
+            missingScaleConnectButton.visibility = View.GONE
+            val vPad = dp(6)
+            val endPad = dp(12)
+            if (missingScaleBanner.paddingTop != vPad || missingScaleBanner.paddingRight != endPad) {
+                missingScaleBanner.setPadding(dp(12), vPad, endPad, vPad)
+            }
+            missingScaleMessage.show(getString(
+                if (softwareTareNotice == MissingScaleFallback.SoftwareTareNotice.UNVERIFIED_UNIT)
+                    R.string.extraction_software_tare_unverified_unit_banner
+                else R.string.extraction_software_tare_banner,
             ))
         }
     }

@@ -343,20 +343,20 @@ class ProductPagesTest(unittest.TestCase):
         self.assertEqual(compatibility.count('<th scope="row">'), 9)
         rows = {
             "BOOKOO，标准蓝牙协议": "重量、设备流速、电量、手动/自动去皮、按重停机",
-            "Felicita，指定 ASCII 协议": "克单位重量、电量（社区经验估算）、手动/自动去皮、按重停机（协议支持；旧只读绑定支持重量与电量估算，需重新扫描选择以开启去皮与按重停机）",
-            "TIMEMORE DOT，TES017": "重量、设备流速、电量、手动/自动去皮（按水量停机并记录称重）",
-            "TIMEMORE Basic3 Link，TES016": "重量、设备流速、电量、手动/自动去皮（按水量停机并记录称重）",
+            "Felicita，指定 ASCII 协议": "克单位重量、电量（社区经验估算）、手动/自动去皮、按重停机（协议支持；旧只读绑定支持 App 软件去皮、按重停机与电量估算，重新扫描选择可切回硬件去皮）",
+            "TIMEMORE DOT，TES017": "重量、设备流速、电量、手动/自动去皮、按重停机（协议支持）",
+            "TIMEMORE Basic3 Link，TES016": "重量、设备流速、电量、手动/自动去皮、按重停机（协议支持）",
             "TIMEMORE Black Mirror ESP，TES015": "重量、设备流速、电量、手动/自动去皮、按重停机（协议支持）",
-            "旧款 TIMEMORE，广播名 timemore scale": "指定协议的重量读数（只读，通知帧无电量字段，按水量停机并记录称重）",
-            "Acaia A，PROCHBT / ACAIA": "克单位重量、电量、手动/自动去皮（按水量停机并记录称重）",
-            "Acaia AP，LUNAR / PEARL / PYXIS": "克单位重量、电量、手动去皮（不提供自动去皮或目标重量控制，按水量停机并记录称重）",
+            "旧款 TIMEMORE，广播名 timemore scale": "指定协议的重量读数、App 软件去皮（秤屏显示毛重）、按重停机（无电量与单位字段，请确认秤端为克单位）",
+            "Acaia A，PROCHBT / ACAIA": "克单位重量、电量、手动/自动去皮、按重停机（协议支持）",
+            "Acaia AP，LUNAR / PEARL / PYXIS": "克单位重量、电量、手动/自动去皮、按重停机（协议支持）",
             "DiFluid，Microbalance / difluid / Mb Ti": "克单位重量、电量、手动/自动去皮、按重停机（协议支持；最低固件 V300 / V010）",
         }
         for model, capability in rows.items():
             self.assertIn(model, compatibility)
             self.assertIn(capability, compatibility)
         for text in ("不代表品牌全系列兼容",
-                     "仅广播为 ULTRA（不含 BOOKOO）的旧别名不支持目标重量控制，带目标液重配方会自动按设定水量停机并照常记录实时称重"):
+                     "仅广播为 ULTRA（不含 BOOKOO）的旧别名按协议支持去皮与按重停机，只读协议秤通过 App 软件去皮实现归零与按重停机（秤屏仍显示毛重）"):
             self.assertIn(text, compatibility)
 
     def test_data_and_version_boundaries(self):

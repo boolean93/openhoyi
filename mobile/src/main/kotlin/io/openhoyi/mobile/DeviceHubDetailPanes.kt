@@ -1772,6 +1772,7 @@ internal class ScaleDetailPane(
                 DeviceHubV3Policy.ScaleSummaryKind.FULL -> R.string.device_hub_scale_summary_full
                 DeviceHubV3Policy.ScaleSummaryKind.MANUAL_STOP -> R.string.device_hub_scale_summary_manual_stop
                 DeviceHubV3Policy.ScaleSummaryKind.TARE_ONLY -> R.string.device_hub_scale_summary_tare_only
+                DeviceHubV3Policy.ScaleSummaryKind.SOFTWARE_TARE -> R.string.device_hub_scale_summary_software_tare
                 DeviceHubV3Policy.ScaleSummaryKind.READ_ONLY -> R.string.device_hub_scale_summary_read_only
                 DeviceHubV3Policy.ScaleSummaryKind.UNBOUND -> R.string.device_hub_scale_summary_unbound
             },
@@ -1804,16 +1805,17 @@ internal class ScaleDetailPane(
         if (capKey != renderedCapKey) {
             renderedCapKey = capKey
             capsBody.removeAllViews()
+            val softwareTareOnly = caps?.let { !it.tare && it.softwareTare } == true
             val items = listOf(
-                R.string.device_hub_scale_cap_weight to (caps?.weight == true),
-                R.string.device_hub_scale_cap_tare to (caps?.tare == true),
-                R.string.device_hub_scale_cap_auto_tare to (caps?.automaticTare == true),
-                R.string.device_hub_scale_cap_target_stop to (caps?.supportsTargetWeight == true),
-                R.string.device_hub_scale_cap_flow to (caps?.deviceFlow == true),
-                R.string.device_hub_scale_cap_battery to (caps?.battery == true),
-                (if (caps?.deviceTimer == true) R.string.device_hub_scale_cap_timer_hw else R.string.device_hub_scale_cap_timer_local) to (caps?.deviceTimer == true),
+                Triple(R.string.device_hub_scale_cap_weight, caps?.weight == true, false),
+                Triple(R.string.device_hub_scale_cap_tare, caps?.supportsAnyTare == true, softwareTareOnly),
+                Triple(R.string.device_hub_scale_cap_auto_tare, caps?.supportsAutomaticTare == true, softwareTareOnly),
+                Triple(R.string.device_hub_scale_cap_target_stop, caps?.supportsTargetWeight == true, false),
+                Triple(R.string.device_hub_scale_cap_flow, caps?.deviceFlow == true, false),
+                Triple(R.string.device_hub_scale_cap_battery, caps?.battery == true, false),
+                Triple(if (caps?.deviceTimer == true) R.string.device_hub_scale_cap_timer_hw else R.string.device_hub_scale_cap_timer_local, caps?.deviceTimer == true, false),
             )
-            items.forEach { (labelRes, supported) ->
+            items.forEach { (labelRes, supported, isSoftware) ->
                 DeviceHubChrome.hairline(style, capsBody)
                 val ind = DeviceHubChrome.statusIndicator(host, style, textSizeSp = 12)
                 DeviceHubChrome.styleStatus(
@@ -1821,7 +1823,13 @@ internal class ScaleDetailPane(
                     host,
                     style,
                     warning,
-                    host.getString(if (supported) R.string.device_hub_cap_supported else R.string.device_hub_cap_unsupported),
+                    host.getString(
+                        when {
+                            isSoftware -> R.string.device_hub_cap_software_tare
+                            supported -> R.string.device_hub_cap_supported
+                            else -> R.string.device_hub_cap_unsupported
+                        },
+                    ),
                     if (supported) DeviceHubChrome.StatusTone.LIVE else DeviceHubChrome.StatusTone.NEUTRAL,
                     alwaysMutedText = true,
                 )

@@ -36,7 +36,7 @@
     <string name="scale_owner_required">请先在连接管理中授权蓝牙并启用蓝牙</string>
     <string name="scale_owner_failed">蓝牙会话尚未启动，请打开连接管理</string>
     <string name="scale_connection_manager">管理连接</string>
-    <string name="scale_offline_evidence">BOOKOO、Felicita、DiFluid 与 TIMEMORE ESP 支持按重停机；其余已接入型号支持实时称重，带目标液重配方会自动按设定水量停机并照常记录称重，支持去皮的型号可远程去皮（Acaia AP 仅支持手动去皮）。旧 Felicita 绑定保持只读，重新选择可启用去皮与按重停机。</string>
+    <string name="scale_offline_evidence">BOOKOO（含 ULTRA）、Felicita、DiFluid、TIMEMORE（DOT / Basic3 Link / ESP）与 Acaia（A / AP）均支持远程/自动去皮与按重停机。只读协议秤（如旧款 TIMEMORE 与旧只读 Felicita）通过 App 软件去皮支持自动去皮与按重停机，秤屏仍显示毛重；旧 Felicita 重新扫描选择可切回硬件去皮。</string>
     <string name="scale_documented_live">已连接 · 实时称重（社区协议）</string>
     <string name="scale_capability_documented">社区协议支持</string>
     <string name="scale_control_unverified">当前连接不支持目标液重，请重新选秤</string>
@@ -58,6 +58,7 @@
     <string name="scale_dose_capture">用当前豆重作为本次粉量</string>
     <string name="scale_dose_not_ready">只能取用稳定、新鲜、正值且非萃取中的真实豆重</string>
     <string name="scale_read_only_live">已连接 · 仅称重（需秤面去皮）</string>
+    <string name="scale_read_only_software_live">已连接 · App 软件去皮与按重停机（秤屏显示毛重）</string>
     <string name="scale_capability_read_only">仅只读</string>
     <string name="scale_connection_close_uncertain">电子秤断开未确认，请重启应用后重连</string>
     <string name="scale_memory_failed">未能保存秤和协议；下次启动可能无法自动重连</string>

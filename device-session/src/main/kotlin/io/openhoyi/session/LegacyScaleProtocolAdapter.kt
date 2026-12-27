@@ -56,7 +56,7 @@ object FelicitaScaleProtocolAdapter:LegacyDocumentedScaleAdapter() {
 /** ULTRA-only legacy discovery is not covered by the hardware evidence of existing BOOKOO. */
 object BookooUltraLegacyScaleProtocolAdapter:LegacyDocumentedScaleAdapter() {
     override val id="bookoo-ultra-legacy"
-    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true,automaticTare=true)
+    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true,automaticTare=true,protocolSupportedWeightControl=true)
     override val writeEndpoint=KnownGatt.bookooWrite
     override val notifyEndpoint=KnownGatt.bookooNotify
     override val initializationCommands get()=BookooCodec.initializationCommands()
@@ -72,7 +72,7 @@ object BookooUltraLegacyScaleProtocolAdapter:LegacyDocumentedScaleAdapter() {
 }
 
 abstract class AcaiaScaleProtocolAdapter(private val variant:AcaiaVariant,final override val id:String):LegacyDocumentedScaleAdapter() {
-    override val capabilities=ScaleCapabilities(tare=true,battery=true,automaticTare=variant==AcaiaVariant.A)
+    override val capabilities=ScaleCapabilities(tare=true,battery=true,automaticTare=true,protocolSupportedWeightControl=true)
     override val writeEndpoint=if(variant==AcaiaVariant.A)
         Endpoint("00001820-0000-1000-8000-00805f9b34fb","00002a80-0000-1000-8000-00805f9b34fb")
         else Endpoint("49535343-fe7d-4ae5-8fa9-9fafd205e455","49535343-8841-43f4-a8d4-ecbe34729bb3")

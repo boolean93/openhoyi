@@ -77,6 +77,8 @@ class ScaleBusinessPipelineTest {
             DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter -> f.notify(hex("DFDF03000D000002F800000000000A27B000A9"))
             TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter,TimemoreEspScaleProtocolAdapter ->
                 f.notify(timemore(6,0)+timemore(1,0,0,0,123,0,0,0,1,0))
+            TimemoreLegacyReadOnlyScaleProtocolAdapter ->
+                f.notify(byteArrayOf(0x10, 0, 0, 0, 0, 123, 0, 0, 0))
             AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter -> {
                 f.notify(hex("EFDD08035A02055A"));f.notify(hex("EFDD0C08053930000002004335"))
             }
@@ -162,13 +164,6 @@ class ScaleBusinessPipelineTest {
         val idle = IdleTelemetry(9200, 12000, 0, 0, 0, 0, 0, 0, ByteFrame(byteArrayOf()))
         val gate = ShotGate(DefaultStringResources::resolve, mockMode = false)
 
-        val expectedWeightControl = setOf(
-            BookooScaleProtocolAdapter.id,
-            FelicitaScaleProtocolAdapter.id,
-            DiFluidScaleProtocolAdapter.id,
-            DiFluidTiScaleProtocolAdapter.id,
-            TimemoreEspScaleProtocolAdapter.id,
-        )
         val adapters = listOf(
             BookooScaleProtocolAdapter,
             BookooUltraLegacyScaleProtocolAdapter,
@@ -179,6 +174,7 @@ class ScaleBusinessPipelineTest {
             TimemoreDotScaleProtocolAdapter,
             TimemoreBasicLinkScaleProtocolAdapter,
             TimemoreEspScaleProtocolAdapter,
+            TimemoreLegacyReadOnlyScaleProtocolAdapter,
             AcaiaLegacyScaleProtocolAdapter,
             AcaiaPearlScaleProtocolAdapter,
         )
@@ -188,106 +184,112 @@ class ScaleBusinessPipelineTest {
             val controlActive = MissingScaleFallback.weightControlActive(
                 f.snapshot.scaleState, observation, mockMode = false,
             )
-            assertEquals(adapter.id, adapter.id in expectedWeightControl, controlActive)
+            assertTrue(adapter.id, controlActive)
 
             val resolved = FactoryCurveAdapter.profile(factory, scaleConnected = controlActive, slot = 7)
             val blocked = gate.startBlockMessage(
                 resolved, DeviceState.READY, idle, f.now, f.snapshot.scaleState,
                 observation, f.now, ExtractionState.IDLE, validated = true,
             )
-            // Neither control scales nor non-control scales may be blocked when resolved with controlActive.
             assertNull(adapter.id, blocked)
 
             val warning = MissingScaleFallback.warningFor(
                 item, resolved, f.snapshot.scaleState, scaleWeightControlActive = controlActive,
             )
-            if (controlActive) {
-                assertEquals(adapter.id, 3600, resolved.targetHundredthsGram)
-                assertEquals(adapter.id, 144, resolved.parameters.maximumWaterMl)
-                assertNull(adapter.id, warning)
-            } else {
-                assertEquals(adapter.id, 0, resolved.targetHundredthsGram)
-                assertEquals(adapter.id, 70, resolved.parameters.maximumWaterMl)
-                assertEquals(
-                    adapter.id,
-                    MissingScaleFallback.Warning(3600, 70, MissingScaleFallback.Reason.SCALE_NO_WEIGHT_CONTROL),
-                    warning,
-                )
+            assertEquals(adapter.id, 3600, resolved.targetHundredthsGram)
+            assertEquals(adapter.id, 144, resolved.parameters.maximumWaterMl)
+            assertNull(adapter.id, warning)
 
-                // Verify ExtractionController starts immediately without preflight tare and never triggers target-weight stop.
-                var stops = 0
-                var starts = 0
-                var tares = 0
-                var now = f.now
-                val coffee = object : CoffeeControl {
-                    override val ready = true
-                    override fun prepareStart(parameters: StartParameters) = true
-                    override fun startConditionsValid(parameters: StartParameters) = true
-                    override fun start(parameters: StartParameters, beforeDispatch: () -> Boolean, done: (OperationResult) -> Unit) {
-                        starts++; done(OperationResult.Success())
-                    }
-                    override fun stop(done: (OperationResult) -> Unit) { stops++; done(OperationResult.Success()) }
-                }
-                val scale = object : ScaleControl {
-                    override val ready = true
-                    override val startAllowed = true
-                    override val capabilities = adapter.capabilities
-                    override fun tare(beforeDispatch: () -> Boolean, done: (OperationResult) -> Unit) {
-                        tares++; done(OperationResult.Success())
-                    }
-                }
-                val controller = ExtractionController(coffee, scale, { now })
-                assertTrue(adapter.id, controller.start(resolved.parameters, resolved.targetHundredthsGram, resolved.compensationHundredthsGram))
-                assertEquals(adapter.id, ExtractionState.RUNNING, controller.state)
-                assertEquals(adapter.id, 1, starts)
-                assertEquals(adapter.id, 0, tares)
+            val notice = MissingScaleFallback.softwareTareNoticeFor(
+                f.snapshot.scaleState, adapter.capabilities, mockMode = false,
+            )
+            val expectedNotice = when {
+                !adapter.readOnlyTransport -> null
+                adapter.capabilities.unitVerified -> MissingScaleFallback.SoftwareTareNotice.VERIFIED_UNIT
+                else -> MissingScaleFallback.SoftwareTareNotice.UNVERIFIED_UNIT
+            }
+            assertEquals(adapter.id, expectedNotice, notice)
+        }
 
-                // Feed weight well past 36g after 7s: client weight-stop must NEVER trigger.
-                now += 8_000L
-                controller.weight(observation.copy(hundredthsGram = 5000, receivedAtMs = now))
-                assertEquals(adapter.id, 0, stops)
-                assertEquals(adapter.id, ExtractionState.RUNNING, controller.state)
-
-                // Live weight & completion weight record normally and qualify for bean settlement.
-                val series = ShotSeries()
-                val readout = ExtractionScaleReadout()
-                val origin = ExtractionScaleReadout.ScaleOrigin(1L, 0L)
-                val shotStart = f.now
-                series.begin("shot-${adapter.id}", shotStart, factory.id, slot = 7)
-                readout.begin("shot-${adapter.id}", resolved.targetHundredthsGram)
-
-                val f1 = ExtractionTelemetry(7, 1, 90, 20, 9200, 10, 0x40, 0, ByteFrame(byteArrayOf()))
-                val s1 = observation.copy(hundredthsGram = 1000, receivedAtMs = shotStart + 1_000L)
-                readout.observeFrame(f1, shotStart + 1_000L, shotStart + 1_000L, true, s1, DeviceState.READY, origin)
-                ScaleBusinessReading.recordMachine(series, f1, shotStart + 1_000L, s1, DeviceState.READY, null, 1L)
-
-                val f2 = ExtractionTelemetry(7, 12, 90, 20, 9200, 50, 0x40, 0, ByteFrame(byteArrayOf()))
-                val s2 = observation.copy(hundredthsGram = 4600, receivedAtMs = shotStart + 12_000L)
-                readout.observeFrame(f2, shotStart + 12_000L, shotStart + 12_000L, true, s2, DeviceState.READY, origin)
-                ScaleBusinessReading.recordMachine(series, f2, shotStart + 12_000L, s2, DeviceState.READY, null, 1L)
-
-                readout.observeFrame(idle, shotStart + 13_000L, shotStart + 13_000L, true, s2, DeviceState.READY, origin)
-                readout.finish(observedEnd = true)
-                val (_, points) = requireNotNull(series.finish(observedEnd = true))
-                val completion = requireNotNull(readout.completionWeight("shot-${adapter.id}"))
-                assertEquals(adapter.id, 3600, completion.hundredthsGram)
-                assertEquals(adapter.id, ExtractionScaleReadout.Source.BEVERAGE, completion.source)
-
-                val classification = RealExtractionClassifier.classify(
-                    RealExtractionClassifier.Input(
-                        status = ShotHistory.Status.ENDED,
-                        source = RealExtractionClassifier.Source.APP_CURVE,
-                        curveId = factory.id,
-                        observedRunning = true,
-                        observedMachineElapsedSeconds = 12,
-                        points = points,
-                        completionWeight = completion,
-                    ),
-                )
-                assertTrue(adapter.id, classification.isRealExtraction)
-                assertEquals(adapter.id, RealExtractionClassifier.Reason.QUALIFIED, classification.reason)
-                assertEquals(adapter.id, 3600, classification.netBeverageHundredthsGram)
+        // Verify a synthetic non-control observation (e.g. offline/no-tare) still cleanly falls back to safe water volume stop.
+        val offlineObs = ScaleObservation(1000, 5000L, ScaleCapabilities(), ScaleEvidence.OFFLINE_CANDIDATE, raw = ByteFrame(byteArrayOf()))
+        assertFalse(MissingScaleFallback.weightControlActive(DeviceState.READY, offlineObs, mockMode = false))
+        val fallbackResolved = FactoryCurveAdapter.profile(factory, scaleConnected = false, slot = 7)
+        assertEquals(0, fallbackResolved.targetHundredthsGram)
+        assertEquals(70, fallbackResolved.parameters.maximumWaterMl)
+        assertEquals(
+            MissingScaleFallback.Warning(3600, 70, MissingScaleFallback.Reason.SCALE_NO_WEIGHT_CONTROL),
+            MissingScaleFallback.warningFor(item, fallbackResolved, DeviceState.READY, scaleWeightControlActive = false),
+        )
+        var stops = 0
+        var starts = 0
+        var tares = 0
+        var now = 5000L
+        val coffee = object : CoffeeControl {
+            override val ready = true
+            override fun prepareStart(parameters: StartParameters) = true
+            override fun startConditionsValid(parameters: StartParameters) = true
+            override fun start(parameters: StartParameters, beforeDispatch: () -> Boolean, done: (OperationResult) -> Unit) {
+                starts++; done(OperationResult.Success())
+            }
+            override fun stop(done: (OperationResult) -> Unit) { stops++; done(OperationResult.Success()) }
+        }
+        val scale = object : ScaleControl {
+            override val ready = true
+            override val startAllowed = true
+            override val capabilities = ScaleCapabilities()
+            override fun tare(beforeDispatch: () -> Boolean, done: (OperationResult) -> Unit) {
+                tares++; done(OperationResult.Success())
             }
         }
+        val controller = ExtractionController(coffee, scale, { now })
+        assertTrue(controller.start(fallbackResolved.parameters, fallbackResolved.targetHundredthsGram, fallbackResolved.compensationHundredthsGram))
+        assertEquals(ExtractionState.RUNNING, controller.state)
+        assertEquals(1, starts)
+        assertEquals(0, tares)
+        now += 8_000L
+        controller.weight(offlineObs.copy(hundredthsGram = 5000, receivedAtMs = now))
+        assertEquals(0, stops)
+        assertEquals(ExtractionState.RUNNING, controller.state)
+
+        // Live weight & completion weight still record normally and qualify for bean settlement.
+        val series = ShotSeries()
+        val readout = ExtractionScaleReadout()
+        val origin = ExtractionScaleReadout.ScaleOrigin(1L, 0L)
+        val shotStart = 5000L
+        series.begin("shot-fallback", shotStart, factory.id, slot = 7)
+        readout.begin("shot-fallback", fallbackResolved.targetHundredthsGram)
+
+        val f1 = ExtractionTelemetry(7, 1, 90, 20, 9200, 10, 0x40, 0, ByteFrame(byteArrayOf()))
+        val s1 = offlineObs.copy(hundredthsGram = 1000, receivedAtMs = shotStart + 1_000L)
+        readout.observeFrame(f1, shotStart + 1_000L, shotStart + 1_000L, true, s1, DeviceState.READY, origin)
+        ScaleBusinessReading.recordMachine(series, f1, shotStart + 1_000L, s1, DeviceState.READY, null, 1L)
+
+        val f2 = ExtractionTelemetry(7, 12, 90, 20, 9200, 50, 0x40, 0, ByteFrame(byteArrayOf()))
+        val s2 = offlineObs.copy(hundredthsGram = 4600, receivedAtMs = shotStart + 12_000L)
+        readout.observeFrame(f2, shotStart + 12_000L, shotStart + 12_000L, true, s2, DeviceState.READY, origin)
+        ScaleBusinessReading.recordMachine(series, f2, shotStart + 12_000L, s2, DeviceState.READY, null, 1L)
+
+        readout.observeFrame(idle, shotStart + 13_000L, shotStart + 13_000L, true, s2, DeviceState.READY, origin)
+        readout.finish(observedEnd = true)
+        val (_, points) = requireNotNull(series.finish(observedEnd = true))
+        val completion = requireNotNull(readout.completionWeight("shot-fallback"))
+        assertEquals(3600, completion.hundredthsGram)
+        assertEquals(ExtractionScaleReadout.Source.BEVERAGE, completion.source)
+
+        val classification = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.APP_CURVE,
+                curveId = factory.id,
+                observedRunning = true,
+                observedMachineElapsedSeconds = 12,
+                points = points,
+                completionWeight = completion,
+            ),
+        )
+        assertTrue(classification.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.QUALIFIED, classification.reason)
+        assertEquals(3600, classification.netBeverageHundredthsGram)
     }
 }

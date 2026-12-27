@@ -103,8 +103,9 @@ class LegacyScaleSessionTest {
         assertEquals(DeviceState.READY,f.session.state)
         assertEquals(12345,f.seen.last().hundredthsGram)
         assertFalse(f.seen.last().eligibleForControl)
+        assertTrue(f.seen.last().eligibleForTargetWeight)
         assertTrue(f.seen.last().capabilities.tare)
-        assertFalse(f.seen.last().capabilities.automaticTare)
+        assertTrue(f.seen.last().capabilities.automaticTare)
         val count=f.seen.size;val at=f.seen.last().receivedAtMs
         f.now+=100;f.notify(eventRecords(hex("07000503"),hex("065a")))
         f.notify(eventRecords(record,hex("63"),record))
@@ -123,8 +124,8 @@ class LegacyScaleSessionTest {
         f.notify(unit+chain);assertEquals(count+5,f.seen.size)
         f.session.disconnect();f.boot();f.notify(chain)
         assertEquals(count+5,f.seen.size) // Unit trust is connection-local.
-        assertFalse(f.adapter.capabilities.protocolSupportedWeightControl)
-        assertFalse(f.adapter.capabilities.automaticTare)
+        assertTrue(f.adapter.capabilities.protocolSupportedWeightControl)
+        assertTrue(f.adapter.capabilities.automaticTare)
     }
 
     /** Anonymized wire samples from real legacy PROCHBT001 (1820/2A80) diagnostic capture. */
@@ -244,7 +245,8 @@ class LegacyScaleSessionTest {
         }
         assertTrue(f.driver.closed.isEmpty())
         assertFalse(f.seen.last().eligibleForControl)
-        assertFalse(f.seen.last().capabilities.automaticTare)
+        assertTrue(f.seen.last().eligibleForTargetWeight)
+        assertTrue(f.seen.last().capabilities.automaticTare)
     }
 
     @Test fun explicitProfileSelectionsArePersistentAndDoNotUpgradeOldReadOnlyBinding() {
@@ -300,7 +302,9 @@ class LegacyScaleSessionTest {
             assertEquals(12345,f.seen.last().hundredthsGram)
             assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.seen.last().evidence)
             assertFalse(f.seen.last().eligibleForControl)
-            assertEquals(adapter == AcaiaLegacyScaleProtocolAdapter, f.seen.last().capabilities.automaticTare)
+            assertTrue(f.seen.last().eligibleForTargetWeight)
+            assertTrue(f.seen.last().capabilities.automaticTare)
+            assertTrue(f.seen.last().capabilities.protocolSupportedWeightControl)
         }
         assertEquals(KnownGatt.coffeeWrite.characteristic,AcaiaPearlScaleProtocolAdapter.writeEndpoint.characteristic)
         assertNotEquals(KnownGatt.coffeeWrite.service,AcaiaPearlScaleProtocolAdapter.writeEndpoint.service)
@@ -404,9 +408,8 @@ class LegacyScaleSessionTest {
         for(adapter in adapters) {
             assertFalse(adapter.transportVerified);assertTrue(adapter.documentedTransport)
             assertFalse(adapter.capabilities.validatedWeightControl)
-            assertEquals(adapter != AcaiaPearlScaleProtocolAdapter, adapter.capabilities.automaticTare)
-            assertEquals(adapter in listOf(FelicitaScaleProtocolAdapter,DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter),
-                adapter.capabilities.protocolSupportedWeightControl)
+            assertTrue(adapter.capabilities.automaticTare)
+            assertTrue(adapter.capabilities.protocolSupportedWeightControl)
             val endpoint=requireNotNull(adapter.writeEndpoint)
             for(command in adapter.initializationCommands.map {it.frame}+listOfNotNull(adapter.tareCommand?.frame,adapter.heartbeat?.command?.frame)) {
                 assertTrue(OutboundWritePolicy.permits(DeviceRole.BOOKOO,GattOperation.Write(endpoint,command.toByteArray(),true),adapter))
@@ -416,11 +419,11 @@ class LegacyScaleSessionTest {
             }
             assertFalse(adapter.initializationCommands.any {it.frame.hex() in listOf("54","DFDF03020101C5","030A0700000E","EFDD04000000")})
         }
-        // Acaia AP exposes documented 6-byte manual tare only (no automatic tare, no target weight control).
+        // Acaia AP exposes documented 6-byte Pyxis tare with automatic tare and protocol-supported target weight.
         assertEquals("EFDD04000000",AcaiaPearlScaleProtocolAdapter.tareCommand.frame.hex())
         assertTrue(AcaiaPearlScaleProtocolAdapter.capabilities.tare)
-        assertFalse(AcaiaPearlScaleProtocolAdapter.capabilities.automaticTare)
-        assertFalse(AcaiaPearlScaleProtocolAdapter.capabilities.protocolSupportedWeightControl)
+        assertTrue(AcaiaPearlScaleProtocolAdapter.capabilities.automaticTare)
+        assertTrue(AcaiaPearlScaleProtocolAdapter.capabilities.protocolSupportedWeightControl)
         assertFalse(OutboundWritePolicy.permits(DeviceRole.BOOKOO,
             GattOperation.Write(AcaiaPearlScaleProtocolAdapter.writeEndpoint,AcaiaCodec.tare().frame.toByteArray(),false),
             AcaiaPearlScaleProtocolAdapter))
@@ -611,10 +614,11 @@ class LegacyScaleSessionTest {
         complete(apDriver,apSession,OperationResult.Success(listOf(
             CharacteristicInfo(apWrite,true,true,false,false),
             CharacteristicInfo(apNotify,false,false,true,false))))
-        // Bound to AP: negotiates MTU 247, uses writeWithoutResponse, and switches to AP manual-only tare (no auto-tare).
+        // Bound to AP: negotiates MTU 247, uses writeWithoutResponse, and keeps AP tare + auto-tare capabilities.
         assertEquals(GattOperation.RequestMtu(247),apDriver.operations.last().third)
         assertTrue(apSession.scaleCapabilities.tare)
-        assertFalse(apSession.scaleCapabilities.automaticTare)
+        assertTrue(apSession.scaleCapabilities.automaticTare)
+        assertTrue(apSession.scaleCapabilities.protocolSupportedWeightControl)
         complete(apDriver,apSession) // MTU
         complete(apDriver,apSession) // Subscribe
         val apStart=apNow

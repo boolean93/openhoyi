@@ -93,6 +93,7 @@
     <string name="device_hub_scale_summary_full">Supports auto-tare and stop at weight</string>
     <string name="device_hub_scale_summary_manual_stop">Supports remote tare and stop at weight (manual tare)</string>
     <string name="device_hub_scale_summary_tare_only">Supports remote tare; stop at weight unavailable</string>
+    <string name="device_hub_scale_summary_software_tare">Supports App software tare and stop at weight (scale shows gross)</string>
     <string name="device_hub_scale_summary_read_only">Read-only weight; tare directly on the scale</string>
     <string name="device_hub_scale_summary_unbound">Model and capabilities are detected when connected</string>
     <string name="device_hub_scale_cap_weight">Live Weight</string>
@@ -104,6 +105,7 @@
     <string name="device_hub_scale_cap_timer_local">Timer (Local)</string>
     <string name="device_hub_scale_cap_timer_hw">Hardware Timer</string>
     <string name="device_hub_cap_supported">Supported</string>
+    <string name="device_hub_cap_software_tare">App software tare</string>
     <string name="device_hub_cap_unsupported">Not supported</string>
 
     <string name="device_hub_label_hero_sub">Connects on print without holding Bluetooth</string>

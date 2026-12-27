@@ -109,7 +109,9 @@ class LunarConnectionPathTest {
         assertEquals(6_799L,f.observations.single().receivedAtMs)
         assertEquals(ScaleEvidence.DOCUMENTED_TRANSPORT,f.observations.single().evidence)
         assertFalse(f.observations.single().eligibleForControl)
-        assertFalse(f.observations.single().capabilities.automaticTare)
+        assertTrue(f.observations.single().eligibleForTargetWeight)
+        assertTrue(f.observations.single().capabilities.automaticTare)
+        assertTrue(f.observations.single().capabilities.protocolSupportedWeightControl)
     }
 
     @Test fun lunarApWeightWithoutStatusCannotBecomeReadyAndFailsAtSynchronizationDeadline() {

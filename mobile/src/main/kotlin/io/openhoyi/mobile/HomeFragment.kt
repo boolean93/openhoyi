@@ -1122,12 +1122,15 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         scaleDisconnect.isEnabled = running && !shotActive && owner?.manualShotActive != true && s.scaleState != DeviceState.DISCONNECTED
         tareButton.isEnabled = running && !shotActive && owner?.manualShotActive != true && s.scaleState == DeviceState.READY &&
             owner?.tareState !in setOf(StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO)
-        tareStatus.show(getString(when (owner?.tareState ?: StandaloneTare.State.IDLE) {
-            StandaloneTare.State.IDLE -> R.string.scale_tare_idle
-            StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO -> R.string.scale_tare_waiting
-            StandaloneTare.State.CONFIRMED -> R.string.scale_tare_confirmed
-            StandaloneTare.State.FAILED -> R.string.scale_tare_failed
-            StandaloneTare.State.UNKNOWN -> R.string.scale_tare_unknown
+        tareStatus.show(getString(when {
+            owner?.manualSoftwareTareActive == true -> R.string.scale_tare_software_active
+            else -> when (owner?.tareState ?: StandaloneTare.State.IDLE) {
+                StandaloneTare.State.IDLE -> R.string.scale_tare_idle
+                StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO -> R.string.scale_tare_waiting
+                StandaloneTare.State.CONFIRMED -> R.string.scale_tare_confirmed
+                StandaloneTare.State.FAILED -> R.string.scale_tare_failed
+                StandaloneTare.State.UNKNOWN -> R.string.scale_tare_unknown
+            }
         }))
         val liveMachine = LiveTelemetry.machine(s.coffee, s.coffeeState, s.coffeeAt, now)
         val displayMachine = LiveTelemetry.machineDisplay(s.coffee, s.coffeeState, s.coffeeAt, now)
@@ -1274,7 +1277,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         } finally {
             renderingBoilerSwitch = false
         }
-        val liveScale = LiveTelemetry.scale(s.scaleObservation, s.scaleState, now)?.hundredthsGram
+        val liveScale = LiveTelemetry.scale(owner?.displayScaleObservation(s.scaleObservation) ?: s.scaleObservation, s.scaleState, now)?.hundredthsGram
         scale.show(if (compactStatus) getString(R.string.home_scale_compact, if (liveScale != null) getString(R.string.home_live) else label(s.scaleState))
             else getString(R.string.home_scale_status, label(s.scaleState), if (liveScale != null) getString(R.string.home_live_suffix) else ""))
         scaleDot.showDot(when (s.scaleState) {
