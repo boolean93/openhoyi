@@ -50,6 +50,9 @@ internal class BrewJournal(private val storage: Storage,
     private var inlineEvidence = emptyList<Observation>()
     private val canClassifyRinses: Boolean
     private var records: LinkedHashMap<String, Entry>
+    @Volatile
+    var revision: Long = 0L
+        private set
 
     init {
         val evidence = runCatching(timingEvidence)
@@ -214,6 +217,7 @@ internal class BrewJournal(private val storage: Storage,
         storage.write(encode(next))
         records = next
         inlineEvidence = emptyList()
+        revision++
     }
     private fun mergeInterruption(base: Observation, prior: Observation, incoming: Observation): Observation {
         val interrupted = when {

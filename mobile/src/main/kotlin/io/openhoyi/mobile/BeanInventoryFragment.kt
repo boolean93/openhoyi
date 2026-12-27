@@ -26,6 +26,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
     private var collection: TaskCollectionLayout? = null
     private var compact = true
     private var backCallback: android.window.OnBackInvokedCallback? = null
+    private var lastRenderedFingerprint: TabRenderFingerprint.BeanTab? = null
     private val rerender: Runnable = Runnable { render() }
     private val brewFromBean = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
@@ -60,7 +61,36 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         outState.putBoolean("showArchived", showArchived)
         super.onSaveInstanceState(outState)
     }
-    override fun onResume() { super.onResume(); render() }
+    private fun currentFingerprint(): TabRenderFingerprint.BeanTab {
+        val app = host.application as MobileApplication
+        val cfg = resources.configuration
+        val inventory = app.beanInventoryResult.getOrNull()
+        return TabRenderFingerprint.BeanTab(
+            inventoryAvailable = inventory != null,
+            inventoryRevision = inventory?.revision ?: -1L,
+            metadataRevision = app.beanMetadataResult.getOrNull()?.revision ?: -1L,
+            journalRevision = app.journalResult.getOrNull()?.revision ?: -1L,
+            libraryRevision = app.libraryRevision,
+            showArchived = showArchived,
+            selectedBatchId = selectedBatchId,
+            todayEpochDay = java.time.LocalDate.now().toEpochDay(),
+            studio = productStyle.studio,
+            localeTag = cfg.locales[0].toLanguageTag(),
+            fontScale = cfg.fontScale,
+            uiMode = cfg.uiMode,
+        )
+    }
+    override fun onResume() {
+        super.onResume()
+        if (TabRenderFingerprint.shouldSkipResumeRender(pageHost.childCount > 0, lastRenderedFingerprint, currentFingerprint())) {
+            return
+        }
+        render()
+    }
+    override fun onDestroyView() {
+        lastRenderedFingerprint = null
+        super.onDestroyView()
+    }
     override fun onDestroy() { updateBack(false); super.onDestroy() }
     private fun restoreListWhenReady() {
         val scroll = listScroll ?: return
@@ -88,9 +118,18 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         val (root,body) = productStyle.fragmentPage(host, getString(R.string.beans_title), getString(R.string.beans_subtitle))
         pageHost.removeAllViews();pageHost.addView(root)
         TaskPageFrame.refreshInsets(pageHost)
-        val inventory = host.beanInventory(body) ?: return
+        val inventory = host.beanInventory(body) ?: run {
+            lastRenderedFingerprint = currentFingerprint()
+            return
+        }
         val app = host.application as MobileApplication
         val allBatches = inventory.batches()
+        val numberFormat = java.text.NumberFormat.getIntegerInstance(resources.configuration.locales[0])
+        val batchNumberById = HashMap<String, String>(allBatches.size * 2)
+        allBatches.forEachIndexed { index, entry ->
+            batchNumberById[entry.batch.id] = numberFormat.format(index + 1)
+        }
+        fun batchNumber(batchId: String): String = batchNumberById[batchId] ?: getString(R.string.beans_not_set)
         val archivedBatches = allBatches.filter { app.isBatchArchived(it.batch.id) }
         val activeBatches = allBatches.filterNot { app.isBatchArchived(it.batch.id) }
         val batches = if (showArchived || activeBatches.isEmpty()) allBatches else activeBatches
@@ -246,6 +285,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 keepOwnBackdropTreatment()
             }
             HoyiUi.label(host, empty, getString(R.string.beans_empty_hint), 16, muted = true)
+            lastRenderedFingerprint = currentFingerprint()
             return
         }
         if (batches.none { it.batch.id == selectedBatchId }) {
@@ -311,7 +351,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             metadata.removeAllViews(); actionRegion.removeAllViews()
             val beanName = productStyle.text(resolvedName, TaskProductVisualStyle.title, "product/inventory/bean-name")
             val badge = productStyle.text(
-                getString(R.string.beans_batch_id, host.beanBatchNumber(inventory, item.batch.id)) +
+                getString(R.string.beans_batch_id, batchNumber(item.batch.id)) +
                     if (isArchived) " · ${getString(R.string.beans_archived_badge)}" else "",
                 TaskProductVisualStyle.auxiliary, "product/inventory/batch-badge", true,
             ).apply {
@@ -497,12 +537,13 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             productStyle.add(metadata, dates, if (productStyle.studio) 8 else 0)
             beanInventoryV3Support.addBentoCards(host, app, productStyle, metadata, item.batch, resolvedName) { rerender.run() }
             // Default recipe & recent shots brewed with this bean (B5 loop)
-            val boundCurveId = app.resolvedDefaultCurveIdForBean(item.batch.bean.id)
+            val journalEntries = app.journalResult.getOrNull()?.entries().orEmpty()
+            val boundCurveId = app.resolvedDefaultCurveIdForBean(item.batch.bean.id, journalEntries)
             val boundCurveItem = boundCurveId?.let { runCatching { app.curves.find(it) }.getOrNull() }
-            val lastDoseMg = app.lastDoseMgForBean(item.batch.bean.id)
-            val lastGrind = app.lastGrindForBean(item.batch.bean.id)
-            val dialInNote = app.latestDialInNoteForBean(item.batch.bean.id)
-            val beanShots = app.beanShotsFor(item.batch.bean.id)
+            val lastDoseMg = app.lastDoseMgForBean(item.batch.bean.id, journalEntries)
+            val lastGrind = app.lastGrindForBean(item.batch.bean.id, journalEntries)
+            val dialInNote = app.latestDialInNoteForBean(item.batch.bean.id, journalEntries)
+            val beanShots = app.beanShotsFor(item.batch.bean.id, journalEntries)
             val brewLoopCard = productStyle.column("product/inventory/brew-loop").apply {
                 if (productStyle.studio) {
                     setPadding(productStyle.dp(14), productStyle.dp(12), productStyle.dp(14), productStyle.dp(12))
@@ -710,11 +751,12 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             val resolvedName = app.beanDisplayNameFor(item.batch.bean.id, item.batch.bean.name)
             val beanFlavor = app.beanFlavorFor(item.batch.bean.id)
             val isArchived = app.isBatchArchived(item.batch.id)
+            val batchNo = batchNumber(item.batch.id)
             val description = listOfNotNull(
                 resolvedName,
                 beanFlavor,
                 getString(R.string.beans_balance, BeanQuantity.formatGrams(item.balanceMg)) +
-                    " · " + getString(R.string.beans_batch_id, host.beanBatchNumber(inventory, item.batch.id)),
+                    " · " + getString(R.string.beans_batch_id, batchNo),
             ).joinToString("\n")
             val row = productStyle.row("inventory-batch-${item.batch.id}").apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -727,6 +769,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 if (Build.VERSION.SDK_INT >= 28) isScreenReaderFocusable = true
                 setOnClickListener {
                     rememberList(); selectedBatchId = item.batch.id; showSelected(); detailRequested = true; panes.detailRequested = true
+                    lastRenderedFingerprint = currentFingerprint()
                 }
             }
             val semantic = "product/inventory/list/${item.batch.id}"
@@ -734,7 +777,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 row.addView(MorandiCoverBadgeView(host).apply {
                     tag = "$semantic/icon"
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    bindText("BEAN", host.beanBatchNumber(inventory, item.batch.id).toString(), item.batch.id)
+                    bindText("BEAN", batchNo, item.batch.id)
                 }, LinearLayout.LayoutParams(productStyle.dp(46), productStyle.dp(46)).apply { marginEnd = productStyle.dp(12) })
             } else {
                 row.addView(HomeVisualIcon(host, "bean", productStyle.muted).apply { tag = "$semantic/icon" },
@@ -744,7 +787,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             val metaParts = beanInventoryV3Support.rowMetaParts(host, app, item.batch)
             productStyle.add(identity, productStyle.text(resolvedName, TaskProductVisualStyle.body, "$semantic/name"))
             val batchPrefix = listOfNotNull(
-                getString(R.string.beans_batch_id, host.beanBatchNumber(inventory, item.batch.id)),
+                getString(R.string.beans_batch_id, batchNo),
                 metaParts.identityMeta,
                 if (isArchived) getString(R.string.beans_archived_badge) else null,
             ).joinToString(" · ")
@@ -807,6 +850,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         }
         showSelected()
         panes.detailRequested = detailRequested
+        lastRenderedFingerprint = currentFingerprint()
     }
     /** Foreground-only 1dp rules: no new row/column width, height or touch geometry. */
     private fun inventoryRules(bottom: Boolean = false, vertical: () -> List<Float> = { emptyList() }) =

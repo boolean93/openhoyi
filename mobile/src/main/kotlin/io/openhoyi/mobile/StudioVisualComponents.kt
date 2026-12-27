@@ -214,80 +214,93 @@ internal class StudioNavIconView(
     }
     private val path = android.graphics.Path()
     private val rect = RectF()
+    internal var drawColorOverride: Int? = null
+
+    internal fun setTintColor(color: Int) {
+        if (paint.color == color) return
+        paint.color = color
+        invalidate()
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
+        val savedColor = paint.color
+        drawColorOverride?.let { paint.color = it }
         val save = canvas.save()
-        canvas.scale(w / 24f, h / 24f)
-        path.reset()
-        when (destination) {
-            TaskDestination.BREW -> {
-                // M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z
-                path.moveTo(3f, 10.5f)
-                path.lineTo(12f, 3f)
-                path.lineTo(21f, 10.5f)
-                path.lineTo(21f, 20f)
-                path.quadTo(21f, 21f, 20f, 21f)
-                path.lineTo(15f, 21f)
-                path.lineTo(15f, 15f)
-                path.lineTo(9f, 15f)
-                path.lineTo(9f, 21f)
-                path.lineTo(4f, 21f)
-                path.quadTo(3f, 21f, 3f, 20f)
-                path.close()
-                canvas.drawPath(path, paint)
-            }
-            TaskDestination.CURVES -> {
-                // M3 17l5-6 4 3 5-8 4 5
-                path.moveTo(3f, 17f)
-                path.lineTo(8f, 11f)
-                path.lineTo(12f, 14f)
-                path.lineTo(17f, 6f)
-                path.lineTo(21f, 11f)
-                canvas.drawPath(path, paint)
-            }
-            TaskDestination.HISTORY -> {
-                // circle(12,12,8) + M12 8v4l3 2
-                canvas.drawCircle(12f, 12f, 8f, paint)
-                path.moveTo(12f, 8f)
-                path.lineTo(12f, 12f)
-                path.lineTo(15f, 14f)
-                canvas.drawPath(path, paint)
-            }
-            TaskDestination.BEANS -> {
-                // Rotated coffee bean ellipse + S-seam
-                val rotSave = canvas.save()
-                canvas.rotate(-25f, 12f, 12f)
-                rect.set(6f, 3.2f, 18f, 20.8f)
-                canvas.drawOval(rect, paint)
-                path.moveTo(12f, 3.5f)
-                path.cubicTo(10f, 8.5f, 14f, 15.5f, 12f, 20.5f)
-                canvas.drawPath(path, paint)
-                canvas.restoreToCount(rotSave)
-            }
-            TaskDestination.SCALE -> {
-                // rect(4,6,20,20,rx=3) + M8 10h8
-                rect.set(4f, 6f, 20f, 20f)
-                canvas.drawRoundRect(rect, 3f, 3f, paint)
-                canvas.drawLine(8f, 10.5f, 16f, 10.5f, paint)
-            }
-            TaskDestination.SETTINGS -> {
-                // Clean minimalist gear matching the same 1.9 stroke language
-                canvas.drawCircle(12f, 12f, 3.2f, paint)
-                for (i in 0 until 6) {
-                    val deg = i * 60f
-                    val s = canvas.save()
-                    canvas.rotate(deg, 12f, 12f)
-                    canvas.drawLine(12f, 3.6f, 12f, 6.2f, paint)
-                    canvas.restoreToCount(s)
+        try {
+            canvas.scale(w / 24f, h / 24f)
+            path.reset()
+            when (destination) {
+                TaskDestination.BREW -> {
+                    // M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z
+                    path.moveTo(3f, 10.5f)
+                    path.lineTo(12f, 3f)
+                    path.lineTo(21f, 10.5f)
+                    path.lineTo(21f, 20f)
+                    path.quadTo(21f, 21f, 20f, 21f)
+                    path.lineTo(15f, 21f)
+                    path.lineTo(15f, 15f)
+                    path.lineTo(9f, 15f)
+                    path.lineTo(9f, 21f)
+                    path.lineTo(4f, 21f)
+                    path.quadTo(3f, 21f, 3f, 20f)
+                    path.close()
+                    canvas.drawPath(path, paint)
                 }
-                canvas.drawCircle(12f, 12f, 6.8f, paint)
+                TaskDestination.CURVES -> {
+                    // M3 17l5-6 4 3 5-8 4 5
+                    path.moveTo(3f, 17f)
+                    path.lineTo(8f, 11f)
+                    path.lineTo(12f, 14f)
+                    path.lineTo(17f, 6f)
+                    path.lineTo(21f, 11f)
+                    canvas.drawPath(path, paint)
+                }
+                TaskDestination.HISTORY -> {
+                    // circle(12,12,8) + M12 8v4l3 2
+                    canvas.drawCircle(12f, 12f, 8f, paint)
+                    path.moveTo(12f, 8f)
+                    path.lineTo(12f, 12f)
+                    path.lineTo(15f, 14f)
+                    canvas.drawPath(path, paint)
+                }
+                TaskDestination.BEANS -> {
+                    // Rotated coffee bean ellipse + S-seam
+                    val rotSave = canvas.save()
+                    canvas.rotate(-25f, 12f, 12f)
+                    rect.set(6f, 3.2f, 18f, 20.8f)
+                    canvas.drawOval(rect, paint)
+                    path.moveTo(12f, 3.5f)
+                    path.cubicTo(10f, 8.5f, 14f, 15.5f, 12f, 20.5f)
+                    canvas.drawPath(path, paint)
+                    canvas.restoreToCount(rotSave)
+                }
+                TaskDestination.SCALE -> {
+                    // rect(4,6,20,20,rx=3) + M8 10h8
+                    rect.set(4f, 6f, 20f, 20f)
+                    canvas.drawRoundRect(rect, 3f, 3f, paint)
+                    canvas.drawLine(8f, 10.5f, 16f, 10.5f, paint)
+                }
+                TaskDestination.SETTINGS -> {
+                    // Clean minimalist gear matching the same 1.9 stroke language
+                    canvas.drawCircle(12f, 12f, 3.2f, paint)
+                    for (i in 0 until 6) {
+                        val deg = i * 60f
+                        val s = canvas.save()
+                        canvas.rotate(deg, 12f, 12f)
+                        canvas.drawLine(12f, 3.6f, 12f, 6.2f, paint)
+                        canvas.restoreToCount(s)
+                    }
+                    canvas.drawCircle(12f, 12f, 6.8f, paint)
+                }
             }
+        } finally {
+            canvas.restoreToCount(save)
+            paint.color = savedColor
         }
-        canvas.restoreToCount(save)
     }
 }
 

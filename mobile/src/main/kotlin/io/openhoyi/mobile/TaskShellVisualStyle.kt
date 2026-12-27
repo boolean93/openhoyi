@@ -32,8 +32,23 @@ internal class TaskShellVisualStyle(private val context: Context) {
         setColor(fill); cornerRadius = radiusDp * context.resources.displayMetrics.density
         if (outlined) setStroke(context.resources.displayMetrics.density.toInt().coerceAtLeast(1), border)
     }
+    fun navigationCornerRadiusDp(bottomBar: Boolean = false): Int =
+        if (studio) (if (bottomBar) 14 else 999) else 10
+
+    /** Keyboard/D-pad focus outline only (no pressed RippleDrawable ghost behind sliding nav pill). */
+    fun navigationFocusBackground(bottomBar: Boolean = false): StateListDrawable {
+        val navRadius = navigationCornerRadiusDp(bottomBar)
+        val focused = shape(Color.TRANSPARENT, radiusDp = navRadius).apply {
+            setStroke((2 * context.resources.displayMetrics.density).toInt().coerceAtLeast(1), ink)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(), shape(Color.TRANSPARENT, radiusDp = navRadius))
+        }
+    }
+
     fun navigationBackground(active: Boolean, bottomBar: Boolean = false): RippleDrawable {
-        val navRadius = if (studio) (if (bottomBar) 14 else 999) else 10
+        val navRadius = navigationCornerRadiusDp(bottomBar)
         fun content(focused: Boolean): android.graphics.drawable.Drawable {
             val fill = shape(if (active) selected else Color.TRANSPARENT, radiusDp = navRadius).apply {
                 if (focused) setStroke((2 * context.resources.displayMetrics.density).toInt().coerceAtLeast(1), ink)

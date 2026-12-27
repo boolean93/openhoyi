@@ -14,6 +14,9 @@ class CurveUsageLedger(private val storage: Storage) {
     }
     private data class Use(val shotId: String, val curveId: String, val atMs: Long, val fingerprint: String? = null)
     private var uses = decode(storage.read())
+    @Volatile
+    var revision: Long = 0L
+        private set
 
     @Synchronized
     fun record(shotId: String, curveId: String, startedAtMs: Long): Boolean {
@@ -28,6 +31,7 @@ class CurveUsageLedger(private val storage: Storage) {
         val next = uses + (shotId to use)
         storage.write(encode(next.values))
         uses = next
+        revision++
         return true
     }
 
@@ -53,6 +57,7 @@ class CurveUsageLedger(private val storage: Storage) {
         val next = uses + (shotId to prior.copy(fingerprint = fingerprint))
         storage.write(encode(next.values))
         uses = next
+        revision++
         return true
     }
 

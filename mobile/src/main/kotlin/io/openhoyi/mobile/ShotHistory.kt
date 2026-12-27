@@ -53,6 +53,9 @@ class ShotHistory(
     private var unrecognizedRows = false
     private val records = decode(storage.read()).toMutableList()
     private var activeId: String? = null
+    @Volatile
+    var revision: Long = 0L
+        private set
     val entries: List<Entry> get() = records.asSequence()
         .filterNot(::hideRinse).sortedByDescending { it.startedAtMs }.toList()
 
@@ -280,6 +283,7 @@ class ShotHistory(
         if (target == null) {
             // Isolated legacy in-memory fixtures do not supply an app-private sidecar.
             storage.write(legacy)
+            revision++
             return
         }
         val next = timingRows.toMutableMap()
@@ -294,6 +298,7 @@ class ShotHistory(
         if (next == timingRows) target.write(legacy)
         else target.writeWithTiming(legacy, ShotTimingSidecar.encode(next))
         timingRows = next
+        revision++
     }
 
     private fun trim(entries: MutableList<Entry> = records): Boolean {

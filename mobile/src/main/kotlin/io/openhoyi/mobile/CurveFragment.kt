@@ -89,6 +89,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private var baseAvailabilityText = ""
     private lateinit var selectionDock: TaskActionDock
     private var detailBackCallback: android.window.OnBackInvokedCallback? = null
+    private var lastRenderedFingerprint: TabRenderFingerprint.CurveTab? = null
     private val library get() = (application as MobileApplication).curves
 
     private fun leverToolbarLabel(): String {
@@ -800,20 +801,46 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             sort.visibility = controlVisibility
             filter.visibility = controlVisibility
         }
+        lastRenderedFingerprint = currentResumeFingerprint()
         return root
+    }
+
+    private fun currentResumeFingerprint(): TabRenderFingerprint.CurveTab {
+        val app = application as MobileApplication
+        val cfg = resources.configuration
+        return TabRenderFingerprint.CurveTab(
+            libraryRevision = app.libraryRevision,
+            customCurvesAvailable = app.customCurvesResult.isSuccess,
+            sequencesAvailable = app.curveSequencesResult.isSuccess,
+            curveUsageRevision = app.curveUsageResult.getOrNull()?.revision,
+            category = category,
+            sortMode = sortMode,
+            customOnly = customOnly,
+            query = search.text.toString(),
+            selectedCurveId = selected?.id,
+            detailVisible = !compact || detailPanel.visibility == View.VISIBLE,
+            detailRequested = collection.detailRequested,
+            localeTag = cfg.locales[0].toLanguageTag(),
+            fontScale = cfg.fontScale,
+            uiMode = cfg.uiMode,
+        )
     }
 
     override fun onResume() {
         super.onResume()
         if (!::adapter.isInitialized) return
         deletionUi.refresh()
-        val previousId = selected?.id
-        val wasVisible = !compact || detailPanel.visibility == View.VISIBLE
-        val requested = collection.detailRequested
-        refreshList()
-        previousId?.let(library::find)?.takeIf { it in visibleItems }?.let {
-            if (wasVisible) renderPreview(it, requested, resetDetailScroll = false)
-            else { selected = it; adapter.notifyDataSetChanged() }
+        val current = currentResumeFingerprint()
+        if (!TabRenderFingerprint.shouldSkipResumeRender(true, lastRenderedFingerprint, current)) {
+            val previousId = selected?.id
+            val wasVisible = !compact || detailPanel.visibility == View.VISIBLE
+            val requested = collection.detailRequested
+            refreshList()
+            previousId?.let(library::find)?.takeIf { it in visibleItems }?.let {
+                if (wasVisible) renderPreview(it, requested, resetDetailScroll = false)
+                else { selected = it; adapter.notifyDataSetChanged() }
+            }
+            lastRenderedFingerprint = currentResumeFingerprint()
         }
         libraryDialogs.resume(host, selected, library, ::onSlotAssigned)
     }
@@ -837,6 +864,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     }
 
     override fun onDestroyView() {
+        lastRenderedFingerprint = null
         if (::deletionUi.isInitialized) deletionUi.pause()
         revealSavedCurve = { _, _ -> }
         libraryDialogs.clear()
@@ -1005,6 +1033,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         setLeverRecipe.isEnabled = canStart && sequence == null
         adapter.notifyDataSetChanged()
         viewport?.let { curveList.onRestoreInstanceState(it) }
+        lastRenderedFingerprint = currentResumeFingerprint()
     }
 
     /** Original actions and capability gates remain on stable buttons; menus only expose them. */
@@ -1152,6 +1181,9 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             setLeverRecipe.visibility = View.GONE
             editDraft.visibility = View.GONE
             shareParameters.visibility = View.GONE
+        }
+        if (::detailPanel.isInitialized && ::collection.isInitialized) {
+            lastRenderedFingerprint = currentResumeFingerprint()
         }
     }
     private fun stageDescription(index: Int, stage: CurveStageParameters.Stage): String {

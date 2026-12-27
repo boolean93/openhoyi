@@ -51,6 +51,9 @@ class BeanInventory(
     private data class Entry(val command: Command, val result: InventoryEvent)
     private var balances = linkedMapOf<String, BatchBalance>()
     private var entries = linkedMapOf<String, Entry>()
+    @Volatile
+    var revision: Long = 0L
+        private set
 
     init {
         storage.read()?.let { bytes ->
@@ -108,6 +111,7 @@ class BeanInventory(
         storage.write(encode(nextEntries.values.toList()))
         balances = nextBalances
         entries = nextEntries
+        revision++
         return result
     }
 

@@ -12,14 +12,33 @@ import org.json.JSONObject
 import java.util.Locale
 
 /** M1's explicit native glyphs. Decorative only; owning action containers retain their callbacks. */
-internal class HomeVisualIcon(context: Context, private val kind: String, private val tint: Int,
+internal class HomeVisualIcon(context: Context, private val kind: String, private var tint: Int,
     private val strokeDp: Float = 1f, private val solidAccents: Boolean = false) : View(context) {
     var productDrawEvidence = JSONObject()
         private set
+    internal var drawTintOverride: Int? = null
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+    internal fun setTintColor(color: Int) {
+        if (tint == color) return
+        tint = color
+        invalidate()
+    }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        productDrawEvidence = drawGlyph(context, canvas, width, height, kind, tint, tag, strokeDp, solidAccents)
+        val override = drawTintOverride
+        val evidence = drawGlyph(
+            context = context,
+            canvas = canvas,
+            width = width,
+            height = height,
+            kind = kind,
+            tint = override ?: tint,
+            id = tag,
+            strokeDp = strokeDp,
+            solidAccents = solidAccents,
+            recordEvidence = override == null,
+        )
+        if (evidence != null) productDrawEvidence = evidence
     }
     companion object {
         fun buttonIcon(
@@ -96,19 +115,22 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
             @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
         }
         private fun drawGlyph(context: Context, canvas: Canvas, width: Int, height: Int,
-            kind: String, tint: Int, id: Any?, strokeDp: Float, solidAccents: Boolean): JSONObject {
+            kind: String, tint: Int, id: Any?, strokeDp: Float, solidAccents: Boolean,
+            recordEvidence: Boolean = true): JSONObject? {
         val scale = width / 24f
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint; style = Paint.Style.STROKE; strokeWidth = strokeDp * context.resources.displayMetrics.density
             if (strokeDp > 1f) { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
         }
         canvas.save(); canvas.scale(scale, scale)
         paint.strokeWidth /= scale
-        val operations = JSONArray()
+        val operations = if (recordEvidence) JSONArray() else null
         fun line(x: Float, y: Float, x2: Float, y2: Float) {
-            canvas.drawLine(x, y, x2, y2, paint); operations.put(JSONObject().put("line24", JSONArray(listOf(x,y,x2,y2))))
+            canvas.drawLine(x, y, x2, y2, paint)
+            operations?.put(JSONObject().put("line24", JSONArray(listOf(x, y, x2, y2))))
         }
         if (context.isStudioStyle() && StudioActionIcons.draw(canvas, kind, tint)) {
             canvas.restore()
+            if (!recordEvidence) return null
             return JSONObject().put("operation", "nativeIcon").put("semanticId", id).put("kind", kind)
                 .put("boundsPx", JSONArray(listOf(0, 0, width, height))).put("coordinateScaleFrom24", scale)
                 .put("colorArgb", String.format(Locale.ROOT, "#%08X", tint))
@@ -252,6 +274,7 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
             "settings" -> { canvas.drawCircle(12f,12f,7f,paint); canvas.drawCircle(12f,12f,2.5f,paint); for (index in 0..7) { val angle=Math.PI*index/4; line((12+7*kotlin.math.cos(angle)).toFloat(),(12+7*kotlin.math.sin(angle)).toFloat(),(12+10*kotlin.math.cos(angle)).toFloat(),(12+10*kotlin.math.sin(angle)).toFloat()) } }
         }
         canvas.restore()
+        if (!recordEvidence) return null
         val evidence = JSONObject().put("operation","nativeIcon").put("semanticId",id).put("kind",kind)
             .put("boundsPx",JSONArray(listOf(0,0,width,height))).put("coordinateScaleFrom24",scale)
             .put("colorArgb",String.format(Locale.ROOT,"#%08X",paint.color))

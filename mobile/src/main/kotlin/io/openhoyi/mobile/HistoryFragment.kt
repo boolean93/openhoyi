@@ -54,6 +54,7 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
             rememberList()
             showJournal = journal
             restoreDetail = false
+            lastRenderedFingerprint = null
             buildScreen()
             render()
         }
@@ -66,6 +67,7 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
     private var compact = true
     private var renderedPreview: HistoryPreview? = null
     private val journalActions = mutableListOf<Button>()
+    private var lastRenderedFingerprint: TabRenderFingerprint.HistoryTab? = null
 
     override fun onCreateView(inflater: android.view.LayoutInflater, container: android.view.ViewGroup?, savedInstanceState: Bundle?): View {
         showJournal = requestedSource ?: savedInstanceState?.getBoolean("showJournal")
@@ -275,9 +277,39 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
             collection.detailRequested = true
             renderSelection(refresh = true)
             adapter.notifyDataSetChanged()
+            lastRenderedFingerprint = currentFingerprint()
         }
     }
-    override fun onResume() { super.onResume(); render() }
+    private fun currentFingerprint(): TabRenderFingerprint.HistoryTab {
+        val app = application as MobileApplication
+        val cfg = resources.configuration
+        val history = runCatching { app.history }.getOrNull()
+        val journal = app.journalResult.getOrNull()
+        return TabRenderFingerprint.HistoryTab(
+            showJournal = showJournal,
+            historyAvailable = history != null,
+            historyRevision = history?.revision,
+            journalAvailable = journal != null,
+            journalRevision = journal?.revision,
+            beanMetadataRevision = app.beanMetadataResult.getOrNull()?.revision,
+            libraryRevision = app.libraryRevision,
+            searchQuery = searchQuery,
+            filterBeanId = filterBeanId,
+            filterCurveId = filterCurveId,
+            filterNotesOnly = filterNotesOnly,
+            selectedId = selectedIds[showJournal],
+            localeTag = cfg.locales[0].toLanguageTag(),
+            fontScale = cfg.fontScale,
+            uiMode = cfg.uiMode,
+        )
+    }
+    override fun onResume() {
+        super.onResume()
+        if (TabRenderFingerprint.shouldSkipResumeRender(pageHost.childCount > 0, lastRenderedFingerprint, currentFingerprint())) {
+            return
+        }
+        render()
+    }
 
     @Deprecated("Platform activity results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -306,6 +338,7 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
             app.reconcileJournal().getOrThrow().importRecent(recent)
         }
         Toast.makeText(host, result.fold({ getString(R.string.journal_migrated, it) }, { getString(R.string.journal_save_failed) }), Toast.LENGTH_LONG).show()
+        lastRenderedFingerprint = null
         render()
     }
     private fun render() {
@@ -445,6 +478,7 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
         listStates[showJournal]?.let { historyList.onRestoreInstanceState(it) }
         renderSelection()
         adapter.notifyDataSetChanged()
+        lastRenderedFingerprint = currentFingerprint()
     }
     private fun renderSelection(refresh: Boolean = false) {
         val previousId = selectedIds[showJournal]
@@ -476,9 +510,13 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
         host.renderHistoryPreview(detailContent, preview, recoverTiming = collection.detailRequested, openFullPage = {
             startActivity(Intent(host, HistoryDetailActivity::class.java).putExtra("shotId", preview.entry.id))
         }, visual = visual, onReadFailure = {
-            if (renderedPreview === preview) renderedPreview = null
+            if (renderedPreview === preview) {
+                renderedPreview = null
+                lastRenderedFingerprint = null
+            }
         }, onShotDeleted = {
             renderedPreview = null
+            lastRenderedFingerprint = null
             render()
         }, onLaunchBeanPrep = { prepIntent ->
             brewFromHistory.launch(prepIntent)
@@ -520,6 +558,7 @@ class HistoryFragment : androidx.fragment.app.Fragment() {
     }
     fun consumeBack():Boolean { if (compact && collection.detailRequested) {showList();return true};return false }
     override fun onPause() { toolsDialog?.dismiss(); toolsDialog = null; rememberList(); super.onPause() }
+    override fun onDestroyView() { lastRenderedFingerprint = null; super.onDestroyView() }
     override fun onDestroy() { updateBack(false); super.onDestroy() }
     private fun dp(value: Int) = HoyiUi.dp(host, value)
     companion object {
