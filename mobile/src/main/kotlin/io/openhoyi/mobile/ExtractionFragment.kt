@@ -518,6 +518,14 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             onInspectAlarm = { showTools() },
             onVerifyUnknownWrite = { isPreheat -> verifyUnknownWriteFromIsland(isPreheat) },
             onConfirmDose = { confirmUnconfirmedDoseInPlace() },
+            onReconnectCoffee = {
+                taskHost.reconnectCoffeeForDownlinkRecovery()
+                render()
+            },
+            onDismissReconnectedNotice = {
+                service?.dismissDownlinkReconnectedNotice()
+                render()
+            },
         )
         val islandTopGapDp = if (compactLandscape) 4 else if (!style.studio) 8 else 6
         chartHost.addView(
@@ -1067,6 +1075,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     override fun onPause() {
         automaticReviewDialog?.dismiss(); automaticReviewDialog = null
         taskHost.revokeShortcutStart()
+        if (!host.isChangingConfigurations) {
+            service?.dismissDownlinkReconnectedNotice()
+        }
         feedbackUi.leave(host.isChangingConfigurations)
         visible=false;handler.removeCallbacks(refresh)
         statusTransitions.reset()
@@ -1356,6 +1367,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         if (taskHost.observeOnly) return
         taskHost.revokeShortcutStart()
         val owner = service ?: run { toast(getString(R.string.service_unavailable)); return }
+        owner.dismissDownlinkReconnectedNotice()
         if (owner.pendingIdleFreshStartActive) { render(); return }
         val library = (application as MobileApplication).curves
         val item = selected()
@@ -1973,9 +1985,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             preparation, profile?.id, profile?.temperatureC,
             owner?.effectivePreheatProfileId, owner?.effectivePreheatTargetC,
             corrected, owner?.autoPreheatInitialTemperature))
-        val hardwareAlarmBlockLabelRes = ExtractionIslandPolicy.hardwareAlarmStartLabelRes(
+        val controlUnresponsive = owner?.coffeeDownlinkControlUnresponsive == true
+        val startUnresponsive = owner?.coffeeDownlinkStartUnresponsive == true
+        val reconnectedNotice = owner?.coffeeDownlinkReconnectedNotice == true
+        val hardwareAlarmBlockLabelRes = ExtractionIslandPolicy.p1BlockedStartLabelRes(
             running = owner?.running == true,
             alarmBits = snapshot.alarmBits,
+            controlUnresponsive = controlUnresponsive,
         )
         val startTone = when {
             hardwareAlarmBlockLabelRes != null -> StartButtonTone.BLOCKED
@@ -2129,6 +2145,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             studio = studio,
             targetTempC = profile?.temperatureC,
             correctedTempHundredthsC = corrected,
+            controlUnresponsive = controlUnresponsive,
+            startUnresponsive = startUnresponsive,
+            reconnectedNotice = reconnectedNotice,
         )
         currentIslandItems = ExtractionIslandQueue.build(islandFacts)
         dynamicIsland.present(islandFacts)

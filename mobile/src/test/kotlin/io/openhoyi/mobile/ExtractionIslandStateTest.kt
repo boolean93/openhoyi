@@ -23,6 +23,9 @@ class ExtractionIslandStateTest {
         studio: Boolean = true,
         targetTempC: Int? = 88,
         correctedTempHundredthsC: Int? = 8800,
+        controlUnresponsive: Boolean = false,
+        startUnresponsive: Boolean = false,
+        reconnectedNotice: Boolean = false,
     ) = ExtractionIslandQueue.Facts(
         extracting = extracting,
         observeOnly = observeOnly,
@@ -38,6 +41,9 @@ class ExtractionIslandStateTest {
         studio = studio,
         targetTempC = targetTempC,
         correctedTempHundredthsC = correctedTempHundredthsC,
+        controlUnresponsive = controlUnresponsive,
+        startUnresponsive = startUnresponsive,
+        reconnectedNotice = reconnectedNotice,
     )
 
     @Test
@@ -315,6 +321,98 @@ class ExtractionIslandStateTest {
         assertTrue(ExtractionIslandPolicy.shouldSuppressPreheatToast(baseFacts(preheatRecoveryUnknown = true)))
         assertTrue(ExtractionIslandPolicy.shouldSuppressPreheatToast(baseFacts(unconfirmedDoseAmountMg = 18_000L)))
         assertTrue(ExtractionIslandPolicy.shouldSuppressPreheatToast(baseFacts(targetTempC = 88, correctedTempHundredthsC = 9410)))
+    }
+
+    @Test
+    fun downlinkControlUnresponsiveStartUnresponsiveAndReconnectedNoticePriorityAndPolicies() {
+        // 1. P1 ControlUnresponsive: non-dismissible CRIT, persists even during manual lever extraction,
+        // triggers 6dp red Tools dot, overrides primary start button label, and suppresses PreheatToast.
+        val p1Control = ExtractionIslandQueue.build(
+            baseFacts(
+                extracting = true,
+                controlUnresponsive = true,
+                startUnresponsive = true,
+                reconnectedNotice = true,
+                targetTempC = 88,
+                correctedTempHundredthsC = 9450,
+            ),
+        )
+        assertEquals(listOf(ExtractionIslandQueue.Item.ControlUnresponsive), p1Control)
+        assertFalse(p1Control.single().dismissible)
+        assertEquals(ExtractionIslandQueue.Tone.CRIT, p1Control.single().tone)
+        assertEquals(
+            ExtractionIslandPolicy.ToolBadge.CRITICAL,
+            ExtractionIslandPolicy.toolsBadgeDot(emptyList(), p1Control),
+        )
+        assertEquals(
+            R.string.extraction_start_button_blocked_downlink,
+            ExtractionIslandPolicy.p1BlockedStartLabelRes(running = true, alarmBits = 0, controlUnresponsive = true),
+        )
+        // Hardware alarm still takes precedence over control unresponsive label if both happen concurrently.
+        assertEquals(
+            R.string.extraction_start_blocked_alarm,
+            ExtractionIslandPolicy.p1BlockedStartLabelRes(running = true, alarmBits = 1 shl 10, controlUnresponsive = true),
+        )
+        assertTrue(ExtractionIslandPolicy.shouldSuppressPreheatToast(baseFacts(controlUnresponsive = true)))
+
+        // 2. StartUnresponsive: visible during extracting=true (waiting for 0x80), WARN non-dismissible,
+        // does not trigger redundant Tools red dot when sole item with GUIDANCE critical.
+        val startUnresp = ExtractionIslandQueue.build(
+            baseFacts(extracting = true, startUnresponsive = true),
+        )
+        assertEquals(listOf(ExtractionIslandQueue.Item.StartUnresponsive), startUnresp)
+        assertEquals(ExtractionIslandQueue.Tone.WARN, startUnresp.single().tone)
+        assertFalse(startUnresp.single().dismissible)
+        val guidanceCritical = ExtractionStatusPresentation.signals(
+            ExtractionStatusPresentation.Facts(state = io.openhoyi.session.ExtractionState.OUTCOME_UNKNOWN),
+        )
+        assertEquals(
+            ExtractionIslandPolicy.ToolBadge.NONE,
+            ExtractionIslandPolicy.toolsBadgeDot(guidanceCritical, startUnresp),
+        )
+
+        // 3. ReconnectedNotice: CALM tone, dismissible, auto-hidden when extracting=true, no Tools dot.
+        val reconnectedIdle = ExtractionIslandQueue.build(baseFacts(reconnectedNotice = true))
+        assertEquals(listOf(ExtractionIslandQueue.Item.ReconnectedNotice), reconnectedIdle)
+        assertEquals(ExtractionIslandQueue.Tone.CALM, reconnectedIdle.single().tone)
+        assertTrue(reconnectedIdle.single().dismissible)
+        assertEquals(
+            ExtractionIslandPolicy.ToolBadge.NONE,
+            ExtractionIslandPolicy.toolsBadgeDot(emptyList(), reconnectedIdle),
+        )
+        assertTrue(ExtractionIslandQueue.build(baseFacts(extracting = true, reconnectedNotice = true)).isEmpty())
+
+        // 4. Nav coffee status mapping: downlinkUnresponsive overrides green Standby to "异常" / "Alert",
+        // while connecting state still shows Connecting.
+        assertEquals(
+            R.string.task_shell_machine_downlink_unresponsive,
+            TaskShellDeviceStatus.coffee(
+                active = false, sleep = null, setting = null, unavailable = false,
+                running = true, connection = io.openhoyi.session.DeviceState.READY,
+                sleepRaw = 0, downlinkUnresponsive = true,
+            ),
+        )
+        assertEquals(
+            R.string.device_state_connecting,
+            TaskShellDeviceStatus.coffee(
+                active = false, sleep = null, setting = null, unavailable = false,
+                running = true, connection = io.openhoyi.session.DeviceState.CONNECTING,
+                sleepRaw = null, downlinkUnresponsive = true,
+            ),
+        )
+
+        // 5. All 4 theme + photo wallpaper palettes resolve cleanly for Tone.CALM.
+        for (studio in listOf(true, false)) {
+            for (dark in listOf(true, false)) {
+                for (photo in listOf(true, false)) {
+                    val palette = ExtractionIslandColors.resolve(ExtractionIslandQueue.Tone.CALM, studio, dark, photo)
+                    assertNotEquals(0, palette.fill)
+                    assertNotEquals(0, palette.border)
+                    assertNotEquals(0, palette.ink)
+                    assertNotEquals(0, palette.dot)
+                }
+            }
+        }
     }
 
     @Test

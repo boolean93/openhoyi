@@ -138,8 +138,23 @@ internal class FirmwareVmCoffeeDriver(private val context: Context) : VirtualGat
             }
         }
     @Volatile var dropIdle0x40: Boolean = false
+    @Volatile var dropAllDownlinkWrites: Boolean = false
     @Volatile var failNextWrites: Boolean = false
     @Volatile var unknownNextWrites: Boolean = false
+
+    /** Inject the exact 9-byte truncated 0x40 tail captured at 12:27:01.227 (seq 46534). */
+    fun injectTruncatedIdleFrame() {
+        val gen = activeGeneration
+        if (!subscribed || gen <= 0L) return
+        val bytes = byteArrayOf(0x00, 0x00, 0x00, 0x00, 0x24, 0xF2.toByte(), 0x03, 0x99.toByte(), 0xBF.toByte())
+        recordWire("TX", bytes)
+        val now = SystemClock.elapsedRealtime()
+        mainHandler.post {
+            traceSink?.invoke(WireTrace("rx", gen, null, KnownGatt.coffeeNotify.characteristic,
+                bytes.joinToString("") { "%02X".format(it.toInt() and 0xFF) }, bytes.size, "vm-fault"))
+            events?.onNotification(gen, KnownGatt.coffeeNotify, bytes, now)
+        }
+    }
 
     private val wireLock = Any()
     private val wireHistory = ArrayDeque<FirmwareVmWireEntry>(80)
@@ -367,9 +382,11 @@ internal class FirmwareVmCoffeeDriver(private val context: Context) : VirtualGat
                     }, 25L)
                     return true
                 }
-                synchronized(lock) {
-                    if (handle != 0L) {
-                        FirmwareVmNative.nativeFeedRx(handle, payload)
+                if (!dropAllDownlinkWrites) {
+                    synchronized(lock) {
+                        if (handle != 0L) {
+                            FirmwareVmNative.nativeFeedRx(handle, payload)
+                        }
                     }
                 }
                 if (unknownNextWrites) {

@@ -29,7 +29,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     private val customCurveStartPermit:(StartParameters)->Boolean = {false},
     private val wallClock:()->LocalDateTime = LocalDateTime::now,
     private val synchronizationRefreshPermit:()->Boolean = {false},
-    private val trackCoffeeDelivery:Boolean = false) {
+    private val trackCoffeeDelivery:Boolean = false,
+    private val onMalformedCoffeeFrame:(Long)->Unit = {}) {
     init {
         if(role!=DeviceRole.COFFEE) {
             if(scaleAdapter.readOnlyTransport) require(!scaleAdapter.transportVerified && !scaleAdapter.documentedTransport &&
@@ -78,6 +79,9 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     val generation:Long get()=queue.generation
     val transportCloseFailure: Exception? get()=queue.transportCloseFailure
     var state=DeviceState.DISCONNECTED;private set
+    /** True when a recovery reconnect received live uplink telemetry without 0x83 handshake.
+     * Blocks all downlink control writes while keeping uplink open for physical manual-lever recording. */
+    var downlinkUnresponsive=false;private set
     /** Classification of the most recent FAILED; display-only, never a control permit. */
     var lastFailure:CoffeeSessionFailure?=null;private set
     /** Display-only non-gram unit reported by a scale (e.g. "oz"); never a control permit. */
@@ -108,8 +112,95 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             coffeeAuthentication===refresh.authentication && clock()<refresh.deadline && canControlFromIdle() &&
             sleepWrite==null && storedRecipeWrite==null && storedRecipeRefreshTask==null &&
             boilerRefreshTask==null && sleepScheduleRefreshTask==null && boilerReconnectLimit==null
-    val canRefreshCupResetSettings:Boolean get()=stopAdmissionGeneration!=generation && !staleSettingsRefreshBusy &&
+    val canRefreshCupResetSettings:Boolean get()=stopAdmissionGeneration!=generation && !staleSettingsRefreshBusy && !downlinkProbeBusy &&
         !queue.inFlight && cupResetRefresh?.let(::ownsCupResetRefresh)==true
+    private class DownlinkProbe(val generation:Long,val address:String,val authentication:CoffeeAuthentication,
+        val timeoutMs:Long,var deadline:Long,val permitted:()->Boolean,val done:(OperationResult)->Unit) {
+        var dispatched=false
+        var written=false
+        var received=false
+        var cutSource:CoffeeReadbackSource?=null
+        var cutSequence=0L
+        var handoffAt:Long?=null
+    }
+    private var downlinkProbe:DownlinkProbe?=null
+    val downlinkProbeBusy:Boolean get()=downlinkProbe!=null
+    val canProbeDownlink:Boolean get()=role==DeviceRole.COFFEE && !downlinkUnresponsive &&
+        stopAdmissionGeneration!=generation && downlinkProbe==null && !staleSettingsRefreshBusy && !queue.inFlight &&
+        coffeeAuthentication!=null && address!=null && canControlFromIdle() && sleepWrite==null &&
+        storedRecipeWrite==null && storedRecipeRefreshTask==null && boilerRefreshTask==null &&
+        sleepScheduleRefreshTask==null && boilerReconnectLimit==null
+    private fun finishDownlinkProbe(task:DownlinkProbe,result:OperationResult) {
+        if(downlinkProbe!==task)return
+        downlinkProbe=null
+        task.done(result)
+    }
+    private fun ownsEligibleDownlinkProbe(task:DownlinkProbe):Boolean =
+        stopAdmissionGeneration!=generation && downlinkProbe===task && generation==task.generation &&
+            address==task.address && coffeeAuthentication===task.authentication && state==DeviceState.READY &&
+            !downlinkUnresponsive && sleepWrite==null && storedRecipeWrite==null &&
+            storedRecipeRefreshTask==null && boilerRefreshTask==null &&
+            sleepScheduleRefreshTask==null && boilerReconnectLimit==null
+    private fun settleDownlinkProbe() {
+        val task=downlinkProbe ?: return
+        if(!ownsEligibleDownlinkProbe(task)) {
+            finishDownlinkProbe(task,OperationResult.Failed("downlink probe owner changed"));return
+        }
+        if(task.written && task.received) {
+            finishDownlinkProbe(task,OperationResult.Success());return
+        }
+        if(clock()>=task.deadline) {
+            finishDownlinkProbe(task,
+                if(task.dispatched) OperationResult.Unknown("downlink probe timeout")
+                else OperationResult.Failed("downlink probe deadline"))
+        }
+    }
+    /** Step 1 bounded read-only 0x01 probe. Never touches pump, heater, or scale. */
+    fun probeDownlinkReadOnly(
+        timeoutMs:Long = CoffeeDownlinkRecovery.PROBE_TIMEOUT_MS,
+        beforeDispatch:()->Boolean = {true},
+        done:(OperationResult)->Unit,
+    ) {
+        val authentication=coffeeAuthentication
+        val target=address
+        val expected=generation
+        if(!canProbeDownlink || authentication==null || target==null || !beforeDispatch()) {
+            done(OperationResult.Failed("downlink probe not eligible"));return
+        }
+        if(stopAdmissionGeneration==generation || generation!=expected || address!=target ||
+            coffeeAuthentication!==authentication || !canControlFromIdle()) {
+            done(OperationResult.Failed("downlink probe owner changed"));return
+        }
+        val task=DownlinkProbe(generation,target,authentication,timeoutMs,clock()+timeoutMs,beforeDispatch,done)
+        downlinkProbe=task
+        queue.enqueueTagged(
+            GattOperation.Write(requireNotNull(writeEndpoint),authentication.encodeAt(wallClock()).frame.toByteArray(),withResponse),
+            timeoutMs,urgent=false,kind=CoffeeDeliveryKind.SETTINGS_REFRESH,
+            beforeDispatch={
+                ownsEligibleDownlinkProbe(task) && canControlFromIdle() && clock()<task.deadline &&
+                    task.permitted() && ownsEligibleDownlinkProbe(task) && canControlFromIdle()
+            },
+            onHandoff={
+                task.dispatched=true
+                val now=clock()
+                task.handoffAt=now
+                task.deadline=now+task.timeoutMs
+                if(trackCoffeeDelivery) {
+                    val cursor=coffeeReadbackCursor
+                    task.cutSource=cursor?.source
+                    task.cutSequence=cursor?.sequence ?: 0
+                }
+            },
+        ) { result ->
+            if(downlinkProbe===task) {
+                if(result !is OperationResult.Success) finishDownlinkProbe(task,result)
+                else { task.written=true; settleDownlinkProbe() }
+            }
+        }
+    }
+    fun cancelDownlinkProbe(reason:String = "probe cancelled") {
+        downlinkProbe?.let { finishDownlinkProbe(it,OperationResult.Cancelled(reason)) }
+    }
     private class StaleSettingsRefresh(val generation:Long,val address:String,val authentication:CoffeeAuthentication,
         val deadline:Long,val permitted:()->Boolean,val done:(OperationResult)->Unit) {
         var dispatched=false
@@ -122,18 +213,20 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     private var staleSettingsRefresh:StaleSettingsRefresh?=null
     val staleSettingsRefreshBusy:Boolean get()=staleSettingsRefresh!=null
     val settingsSyncBlocksStart: Boolean get() = queue.settingsRefreshInFlight ||
-        staleSettingsRefresh?.let { !trackCoffeeDelivery || !it.written } == true
+        staleSettingsRefresh?.let { !trackCoffeeDelivery || !it.written } == true ||
+        downlinkProbe?.let { !it.written } == true
 
     /** Only the observation can yield. A write still awaiting its ATT result keeps the queue. */
     fun yieldSettingsReadbackForStart(): Boolean {
         if (settingsSyncBlocksStart) return false
-        val task = staleSettingsRefresh ?: return true
+        downlinkProbe?.let { finishDownlinkProbe(it, OperationResult.Cancelled("superseded by explicit extraction")) }
+        val task = staleSettingsRefresh ?: return downlinkProbe == null
         finishStaleSettingsRefresh(task, OperationResult.Cancelled("superseded by explicit extraction"))
-        return staleSettingsRefresh == null
+        return staleSettingsRefresh == null && downlinkProbe == null
     }
 
     /** Availability only; the caller still supplies its app-level control/recovery guard. */
-    val canRefreshStaleSettings:Boolean get()=stopAdmissionGeneration!=generation && !staleSettingsRefreshBusy && !queue.inFlight &&
+    val canRefreshStaleSettings:Boolean get()=stopAdmissionGeneration!=generation && !staleSettingsRefreshBusy && !downlinkProbeBusy && !queue.inFlight &&
         coffeeAuthentication!=null && address!=null && canControlFromIdle() && sleepWrite==null &&
         storedRecipeWrite==null && storedRecipeRefreshTask==null && boilerRefreshTask==null &&
         sleepScheduleRefreshTask==null && boilerReconnectLimit==null
@@ -288,7 +381,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     private var coffeeAuthenticationHandoffAt:Long?=null
     private var lastTelemetryCapturedAt:Long?=null
     private var lastScalePacketCapturedAt:Long?=null
-    private class InitialSynchronization(val generation:Long,val address:String,val authentication:CoffeeAuthentication,val startedAt:Long) {
+    private class InitialSynchronization(val generation:Long,val address:String,val authentication:CoffeeAuthentication,
+        val startedAt:Long,val preserveUplinkOnTimeout:Boolean=false) {
         var idleAt:Long?=null
         var cancelled=false
         var used=false
@@ -296,8 +390,11 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         var dispatchAt:Long?=null
         var dispatchDeadline:Long?=null
         var settings:Pair<Settings,Long>?=null
+        var observedUplinkTelemetry=false
+        var lastTelemetry:Pair<HoyiMessage,Long>?=null
     }
     private var initialSynchronization:InitialSynchronization?=null
+    private var pendingPreserveUplinkOnSyncTimeout=false
     private var stageDeadline=0L
     private var initNext=0
     private var initDue=0L
@@ -375,9 +472,13 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     }
     private fun setState(value:DeviceState){state=value;stateChanged(value)}
     fun connect(address:String,authentication:CoffeeAuthentication?=null) =
-        connectInternal(address,authentication,null)
+        connectInternal(address,authentication,null,preserveUplinkOnSyncTimeout=false)
 
-    private fun connectInternal(address:String,authentication:CoffeeAuthentication?,rebind:BoilerRebind?) {
+    fun connect(address:String,authentication:CoffeeAuthentication?,preserveUplinkOnSyncTimeout:Boolean) =
+        connectInternal(address,authentication,null,preserveUplinkOnSyncTimeout=preserveUplinkOnSyncTimeout)
+
+    private fun connectInternal(address:String,authentication:CoffeeAuthentication?,rebind:BoilerRebind?,
+        preserveUplinkOnSyncTimeout:Boolean=false) {
         require(address.isNotBlank())
         require(role!=DeviceRole.COFFEE||authentication!=null){"coffee authentication required"}
         if(role==DeviceRole.BOOKOO && activeAddress==address && state !in listOf(
@@ -389,6 +490,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         endConnection(DeviceState.DISCONNECTED,"user disconnect","coffee disconnected")
         if(connectionRequest!=request)return
         lastIdle=null;lastIdleAtMs=null;lastSettingsAtMs=null;lastSettings=null;clearSleepReadback();lastFailure=null;scaleNonGramUnit=null;activeAddress=address
+        pendingPreserveUplinkOnSyncTimeout=role==DeviceRole.COFFEE && preserveUplinkOnSyncTimeout
         val expected=try { queue.open() } catch (_: TransportCloseUncertainException) {
             fail("transport close uncertain")
             return
@@ -488,8 +590,10 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             }
             // Publish SYNCHRONIZING first. Its observer may replace this owner or supply a
             // newer Settings; neither continuation may be overwritten by this early frame.
-            initialSynchronization=InitialSynchronization(expected,requireNotNull(address),requireNotNull(coffeeAuthentication),clock())
-            if(!initializationState(expected,DeviceState.SYNCHRONIZING,10_000))return@enqueueTagged
+            val preserveUplink=pendingPreserveUplinkOnSyncTimeout
+            val syncTimeoutMs=if(preserveUplink) CoffeeDownlinkRecovery.RECOVERY_SYNC_TIMEOUT_MS else 10_000L
+            initialSynchronization=InitialSynchronization(expected,requireNotNull(address),requireNotNull(coffeeAuthentication),clock(),preserveUplink)
+            if(!initializationState(expected,DeviceState.SYNCHRONIZING,syncTimeoutMs))return@enqueueTagged
             if(clock()>=stageDeadline){fail(PROTOCOL_TIMEOUT_REASON);return@enqueueTagged}
             if(cached!=null && SettingsFreshness.isFresh(cached.second,clock()))
                 processCoffeeFrame(expected,cached.first,cached.second)
@@ -655,8 +759,14 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                 } else if(state==DeviceState.READY && !recordLiveReadback(frame,capturedAtMs))return
                 processCoffeeFrame(generation,frame,capturedAtMs)
             }
-            is DecodeResult.Unknown -> diagnostic("coffee decode: Unknown")
-            is DecodeResult.Invalid -> diagnostic("coffee decode: Invalid (${decoded.reason})")
+            is DecodeResult.Unknown -> {
+                diagnostic("coffee decode: Unknown")
+                if(state==DeviceState.READY) onMalformedCoffeeFrame(capturedAtMs)
+            }
+            is DecodeResult.Invalid -> {
+                diagnostic("coffee decode: Invalid (${decoded.reason})")
+                if(state==DeviceState.READY) onMalformedCoffeeFrame(capturedAtMs)
+            }
         }
     }
     /** Shared live/replayed path; timestamps always describe reception, never replay. */
@@ -664,8 +774,16 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         if(!ownsInitialization(expected))return
         if(state==DeviceState.SYNCHRONIZING)initialSynchronization?.let { sync ->
             when(frame) {
-                is IdleTelemetry -> sync.idleAt=now.takeIf {frame.sleepStateRaw==0 && CoffeeAlarmPolicy.permitsNewControl(frame.alarmBits)}
-                is ExtractionTelemetry -> {sync.cancelled=true;sync.idleAt=null}
+                is IdleTelemetry -> {
+                    sync.observedUplinkTelemetry=true
+                    sync.lastTelemetry=frame to now
+                    sync.idleAt=now.takeIf {frame.sleepStateRaw==0 && CoffeeAlarmPolicy.permitsNewControl(frame.alarmBits)}
+                }
+                is ExtractionTelemetry -> {
+                    sync.observedUplinkTelemetry=true
+                    sync.lastTelemetry=frame to now
+                    sync.cancelled=true;sync.idleAt=null
+                }
                 is Settings -> {initialSynchronization=null;diagnostic("coffee.initial_sync.settings=received")}
                 else -> Unit
             }
@@ -689,6 +807,20 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                 else -> Unit
             }
             coffeeFrame(frame,now)
+            downlinkProbe?.let { task ->
+                when(frame) {
+                    is ExtractionTelemetry -> finishDownlinkProbe(task,OperationResult.Cancelled("machine active"))
+                    is Settings -> if(task.dispatched) {
+                        val sample=latestOrdinaryCoffeeSettings
+                        if(!trackCoffeeDelivery || sample?.let {
+                                it.value===frame && it.cursor.source===task.cutSource &&
+                                    it.cursor.sequence>task.cutSequence && task.handoffAt?.let { cut -> it.receivedAtMs>=cut }==true
+                            }==true) task.received=true
+                    }
+                    else -> Unit
+                }
+            }
+            settleDownlinkProbe()
             staleSettingsRefresh?.let { task->
                 if(frame is Settings && task.dispatched) {
                     val sample=latestOrdinaryCoffeeSettings
@@ -721,10 +853,12 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         val permitted=CoffeeFirmwareProfiles.permitsControl(frame.firmwareInteger)
         // UNSUPPORTED bypasses endConnection; clear any stale display classification defensively.
         if(!permitted)lastFailure=null
+        downlinkUnresponsive=false
         setState(if(permitted)DeviceState.READY else DeviceState.UNSUPPORTED)
     }
     fun tick() {
         queue.tick()
+        settleDownlinkProbe()
         settleStaleSettingsRefresh()
         if(!queue.active)return
         boilerReconnectLimit?.let { limit->
@@ -750,7 +884,31 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                 }
             }
         }
-        if(state in listOf(DeviceState.INITIALIZING,DeviceState.SYNCHRONIZING)&&clock()>=stageDeadline){fail(PROTOCOL_TIMEOUT_REASON);return}
+        if(state in listOf(DeviceState.INITIALIZING,DeviceState.SYNCHRONIZING)&&clock()>=stageDeadline){
+            val sync=initialSynchronization
+            if(role==DeviceRole.COFFEE && state==DeviceState.SYNCHRONIZING &&
+                sync!=null && sync.preserveUplinkOnTimeout && sync.observedUplinkTelemetry) {
+                initialSynchronization=null
+                pendingPreserveUplinkOnSyncTimeout=false
+                downlinkUnresponsive=true
+                diagnostic("coffee.downlink_unresponsive.uplink_preserved")
+                setState(DeviceState.READY)
+                if(ownsInitialization(sync.generation) && state==DeviceState.READY) {
+                    sync.lastTelemetry?.let { (telemetry, at) ->
+                        if(TelemetryFreshness.isFresh(at,clock())) {
+                            when(telemetry) {
+                                is IdleTelemetry -> { lastIdle=telemetry; lastIdleAtMs=at; idleSerial++ }
+                                is ExtractionTelemetry -> { lastIdle=null; lastIdleAtMs=null }
+                                else -> Unit
+                            }
+                            coffeeFrame(telemetry,at)
+                        }
+                    }
+                }
+                return
+            }
+            fail(PROTOCOL_TIMEOUT_REASON);return
+        }
         if(role==DeviceRole.BOOKOO&&state==DeviceState.INITIALIZING&&!initBusy&&clock()>=initDue){
             val commands=boundScaleAdapter.initializationCommands;val cmd=commands[initNext]
             initBusy=true
@@ -771,6 +929,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     /** One bounded time synchronization, not a pure read and never a control retry. */
     private fun tickInitialSynchronization() {
         val sync=initialSynchronization ?: return
+        if(sync.preserveUplinkOnTimeout)return
         fun eligible()=initialSynchronization===sync && ownsInitialization(sync.generation) &&
             address==sync.address && coffeeAuthentication===sync.authentication && state==DeviceState.SYNCHRONIZING &&
             !sync.cancelled && clock()<stageDeadline && TelemetryFreshness.isFresh(sync.idleAt,clock())
@@ -861,30 +1020,30 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     private var stopAdmissionGeneration: Long? = null
     private fun send(command:EncodedCommand,expectedRole:DeviceRole,urgent:Boolean=false,
         beforeDispatch:()->Boolean={true},storedRecipeOwner:Any?=null,kind:CoffeeDeliveryKind?=null,onHandoff:(()->Unit)?=null,callback:(OperationResult)->Unit) {
-        fun ownsWritePermit() = urgent || (stopAdmissionGeneration != generation && staleSettingsRefresh==null && (storedRecipeWrite == null || storedRecipeWrite === storedRecipeOwner))
+        fun ownsWritePermit() = urgent || (stopAdmissionGeneration != generation && staleSettingsRefresh==null && downlinkProbe==null && (storedRecipeWrite == null || storedRecipeWrite === storedRecipeOwner))
         if (!ownsWritePermit()) { callback(OperationResult.Failed("machine synchronization or stored recipe write active")); return }
         if(role!=expectedRole||state!=DeviceState.READY){callback(OperationResult.Failed("device not ready or wrong role"));return}
         val endpoint=writeEndpoint ?: run {callback(OperationResult.Failed("scale transport is read-only"));return}
         queue.enqueueTagged(GattOperation.Write(endpoint,command.frame.toByteArray(),withResponse),5000,urgent,
             beforeDispatch={state==DeviceState.READY && ownsWritePermit() && beforeDispatch()},kind=kind,onHandoff=onHandoff,callback=callback)
     }
-    private fun canControlFromIdle():Boolean {
+    private fun canControlFromIdle(idleMaxAgeMs:Long = TelemetryFreshness.DEFAULT_MAX_AGE_MS):Boolean {
         val idle=lastIdle ?: return false
         val observedAt=lastIdleAtMs ?: return false
         val now=clock()
-        return role==DeviceRole.COFFEE && state==DeviceState.READY &&
-            TelemetryFreshness.isFresh(observedAt,now) && idle.sleepStateRaw==0 && CoffeeAlarmPolicy.permitsNewControl(idle.alarmBits)
+        return role==DeviceRole.COFFEE && state==DeviceState.READY && !downlinkUnresponsive &&
+            TelemetryFreshness.isFresh(observedAt,now,idleMaxAgeMs) && idle.sleepStateRaw==0 && CoffeeAlarmPolicy.permitsNewControl(idle.alarmBits)
     }
     private fun canControlWithFreshSettings():Boolean =
         canControlFromIdle() && SettingsFreshness.isFresh(lastSettingsAtMs,clock())
-    private fun canControlWithBrewSettings():Boolean = canControlFromIdle() &&
+    private fun canControlWithBrewSettings(idleMaxAgeMs:Long = TelemetryFreshness.DEFAULT_MAX_AGE_MS):Boolean = canControlFromIdle(idleMaxAgeMs) &&
         BrewSettingsEvidence.isAvailable(state==DeviceState.READY,lastSettings!=null,lastSettingsAtMs,clock())
     private fun canCancelBrewWait():Boolean {
         val idle=lastIdle ?: return false
         val observedAt=lastIdleAtMs ?: return false
         val now=clock()
         // Cancellation is allowed during an alarm, but never from stale or extraction telemetry.
-        return role==DeviceRole.COFFEE && state==DeviceState.READY &&
+        return role==DeviceRole.COFFEE && state==DeviceState.READY && !downlinkUnresponsive &&
             TelemetryFreshness.isFresh(observedAt,now) && idle.sleepStateRaw==0
     }
     private fun permittedStart(parameters:StartParameters):EncodedCommand? {
@@ -900,8 +1059,9 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             (CustomCurveStartPolicy.permits(parameters) && CustomCurveFirmwarePolicy.permits(parameters, observedFirmware) &&
                 runCatching {customCurveStartPermit(parameters)}.getOrDefault(false)) }
     }
-    private fun canStartExtraction(parameters:StartParameters,allowThermalLeadStart:Boolean=false):Boolean {
-        if(!canControlWithBrewSettings()) return false
+    private fun canStartExtraction(parameters:StartParameters,allowThermalLeadStart:Boolean=false,
+        idleMaxAgeMs:Long = TelemetryFreshness.DEFAULT_MAX_AGE_MS):Boolean {
+        if(!canControlWithBrewSettings(idleMaxAgeMs)) return false
         val settings=lastSettings ?: return false
         if(settings.flags and 0x04 == 0) return true
         val idle=lastIdle ?: return false
@@ -912,22 +1072,32 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         val targetHundredths=parameters.temperatureC.toLong() * 100
         return corrected.toLong() in (targetHundredths - 250)..(targetHundredths + 150)
     }
-    fun captureStartContext(parameters:StartParameters,allowThermalLeadStart:Boolean=false):CoffeeStartContext? {
-        if(!canStartExtraction(parameters,allowThermalLeadStart) || sleepWrite!=null || storedRecipeWrite!=null || permittedStart(parameters)==null) return null
+    fun captureStartContext(
+        parameters:StartParameters,
+        allowThermalLeadStart:Boolean=false,
+        allowTareIdleJitter:Boolean=false,
+    ):CoffeeStartContext? {
+        if(!canStartExtraction(parameters,allowThermalLeadStart,TelemetryFreshness.DEFAULT_MAX_AGE_MS) || sleepWrite!=null || storedRecipeWrite!=null || permittedStart(parameters)==null) return null
         val settings=lastSettings ?: return null
         return CoffeeStartContext(generation,address,parameters,settings.flags and 0x26,settings.firmwareInteger,
-            settings.brewTemperatureC,settings.brewCompensationTenthsC,clock(),allowThermalLeadStart)
+            settings.brewTemperatureC,settings.brewCompensationTenthsC,clock(),allowThermalLeadStart,allowTareIdleJitter)
     }
     fun startConditionsValid(parameters:StartParameters,context:CoffeeStartContext):Boolean {
         val settings=lastSettings ?: return false
         val now=clock()
+        val idleMaxAgeMs = if (context.allowTareIdleJitter) {
+            CoffeeDownlinkRecovery.TARE_PREFLIGHT_IDLE_MAX_AGE_MS
+        } else {
+            TelemetryFreshness.DEFAULT_MAX_AGE_MS
+        }
         return context.generation==generation && context.address==address && context.parameters==parameters &&
             context.capturedAt<=now && now-context.capturedAt<5000 &&
             settings.flags and 0x26 == context.settingsFlags &&
             settings.firmwareInteger==context.firmwareInteger &&
             settings.brewTemperatureC==context.brewTemperatureC &&
             settings.brewCompensationTenthsC==context.compensationTenthsC &&
-            permittedStart(parameters)!=null && canStartExtraction(parameters,context.allowThermalLeadStart)
+            permittedStart(parameters)!=null &&
+            canStartExtraction(parameters,context.allowThermalLeadStart,idleMaxAgeMs)
     }
     fun startExtraction(parameters:StartParameters,callback:(OperationResult)->Unit) {
         val context=captureStartContext(parameters)
@@ -1544,6 +1714,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         boundScaleAdapter=scaleAdapter
         writeEndpoint=if(role==DeviceRole.COFFEE)KnownGatt.coffeeWrite else scaleAdapter.writeEndpoint
         notifyEndpoint=if(role==DeviceRole.COFFEE)KnownGatt.coffeeNotify else scaleAdapter.notifyEndpoint!!
+        val detachedProbe=downlinkProbe;downlinkProbe=null
         val detachedRefresh=staleSettingsRefresh;staleSettingsRefresh=null
         val detachedStoredRefresh=storedRecipeRefreshTask;storedRecipeRefreshTask=null;storedRecipeRefresh=null
         val detachedSleep=sleepWrite;sleepWrite=null;initBusy=false
@@ -1552,6 +1723,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         val detachedTare=scaleTare;scaleTare=null
         initialAuthentication=null
         initialSynchronization=null
+        pendingPreserveUplinkOnSyncTimeout=false
+        downlinkUnresponsive=false
         coffeeAuthenticationHandoffAt=null
         lastTelemetryCapturedAt=null
         lastScalePacketCapturedAt=null
@@ -1563,10 +1736,13 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             finally {
                 try {detachedTare?.callback?.invoke(OperationResult.Unknown("scale disconnected before tare acknowledgement"))}
                 finally {
-                    try {detachedRefresh?.done?.invoke(OperationResult.Failed("settings refresh connection changed"))}
+                    try {detachedProbe?.done?.invoke(OperationResult.Failed("downlink probe connection changed"))}
                     finally {
-                        try {detachedStoredRefresh?.done?.invoke(OperationResult.Failed("stored recipe settings refresh connection changed"))}
-                        finally { if(generation==expected)queue.disconnect(reason) }
+                        try {detachedRefresh?.done?.invoke(OperationResult.Failed("settings refresh connection changed"))}
+                        finally {
+                            try {detachedStoredRefresh?.done?.invoke(OperationResult.Failed("stored recipe settings refresh connection changed"))}
+                            finally { if(generation==expected)queue.disconnect(reason) }
+                        }
                     }
                 }
             }

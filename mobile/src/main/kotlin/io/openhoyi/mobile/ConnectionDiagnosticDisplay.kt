@@ -8,5 +8,6 @@ internal object ConnectionDiagnosticDisplay {
         "scale frame boundary resynchronized",
         "coffee.initial_sync.settings=received",
         "coffee.initial_sync.refresh=dispatched",
+        "coffee.downlink_unresponsive.uplink_preserved",
     )
 }

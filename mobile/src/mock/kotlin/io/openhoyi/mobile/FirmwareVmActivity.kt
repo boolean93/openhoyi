@@ -32,6 +32,7 @@ class FirmwareVmActivity : ThemedActivity() {
     private lateinit var toggleBtn: Button
     private lateinit var tankBtn: Button
     private lateinit var drop40Btn: Button
+    private lateinit var dropDownlinkBtn: Button
     private lateinit var failWriteBtn: Button
     private lateinit var unknownWriteBtn: Button
 
@@ -158,6 +159,20 @@ class FirmwareVmActivity : ThemedActivity() {
                 render()
             }
         }, outline = true)
+        dropDownlinkBtn = visual.action(Button(this).apply {
+            setOnClickListener {
+                val d = FirmwareVmSessionHolder.coffeeDriver ?: return@setOnClickListener
+                d.dropAllDownlinkWrites = !d.dropAllDownlinkWrites
+                render()
+            }
+        }, outline = true)
+        val truncatedBtn = visual.action(Button(this).apply {
+            text = "注入 9B 残缺包（触发哨兵探测）"
+            setOnClickListener {
+                FirmwareVmSessionHolder.coffeeDriver?.injectTruncatedIdleFrame()
+                Toast.makeText(this@FirmwareVmActivity, "已注入 9B 残缺帧", Toast.LENGTH_SHORT).show()
+            }
+        }, outline = true)
         failWriteBtn = visual.action(Button(this).apply {
             setOnClickListener {
                 val d = FirmwareVmSessionHolder.coffeeDriver ?: return@setOnClickListener
@@ -183,6 +198,8 @@ class FirmwareVmActivity : ThemedActivity() {
         }, outline = true)
         addBlock(faultCard, tankBtn, 8)
         addBlock(faultCard, drop40Btn, 8)
+        addBlock(faultCard, dropDownlinkBtn, 8)
+        addBlock(faultCard, truncatedBtn, 8)
         addBlock(faultCard, failWriteBtn, 8)
         addBlock(faultCard, unknownWriteBtn, 8)
         addBlock(faultCard, disconnectBtn, 8)
@@ -290,10 +307,12 @@ class FirmwareVmActivity : ThemedActivity() {
         val hasDriver = driver != null
         tankBtn.isEnabled = hasDriver
         drop40Btn.isEnabled = hasDriver
+        dropDownlinkBtn.isEnabled = hasDriver
         failWriteBtn.isEnabled = hasDriver
         unknownWriteBtn.isEnabled = hasDriver
         tankBtn.text = if (driver?.waterTankOk != false) "水箱引脚 PC11：有水（点击注入缺水 C11）" else "水箱引脚 PC11：缺水 C11（点击恢复）"
         drop40Btn.text = if (driver?.dropIdle0x40 == true) "丢弃 0x40 待机帧：已开启（点击恢复）" else "丢弃 0x40 待机帧：关闭"
+        dropDownlinkBtn.text = if (driver?.dropAllDownlinkWrites == true) "蓝牙下行黑洞（回 status=0 不送 MCU）：已开启" else "蓝牙下行黑洞（回 status=0 不送 MCU）：关闭"
         failWriteBtn.text = if (driver?.failNextWrites == true) "写入返回 Failed：已开启（点击关闭）" else "写入返回 Failed：关闭"
         unknownWriteBtn.text = if (driver?.unknownNextWrites == true) "写入返回 Unknown：已开启（点击关闭）" else "写入返回 Unknown：关闭"
 

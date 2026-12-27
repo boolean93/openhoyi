@@ -43,13 +43,19 @@ internal class TaskShellStatusView(
     private var quickDeviceDialog: AlertDialog? = null
     private var preheatInfoDialog: AlertDialog? = null
     private var preheatInfoBody: TextView? = null
+    private var downlinkUnresponsiveDialog: AlertDialog? = null
     private var quickDialogPreheatPanel: LinearLayout? = null
     private var quickDialogPreheatTitle: TextView? = null
     private var quickDialogPreheatSub: TextView? = null
     private var quickDialogCancelBtn: Button? = null
+    private var quickDialogDownlinkPanel: LinearLayout? = null
+    private var quickDialogDownlinkTitle: TextView? = null
+    private var quickDialogDownlinkSub: TextView? = null
+    private var quickDialogDownlinkReconnectBtn: Button? = null
     private var basePadding = SystemBarInsets.ZERO
     private var systemBarInsets = SystemBarInsets.ZERO
     private var currentPreheatSnapshot = StudioPreheatNavPresentation.Snapshot(StudioPreheatNavPresentation.Mode.STANDBY)
+    private var currentDownlinkUnresponsive = false
 
     fun setSystemBarInsets(insets: SystemBarInsets) {
         if (systemBarInsets == insets) return
@@ -102,7 +108,9 @@ internal class TaskShellStatusView(
         addView(name, LayoutParams(-1, -2)); addView(status, LayoutParams(-1, -2))
         setOnClickListener {
             dismissQuickDeviceDialog()
-            if (id == "task-shell-coffee-facts" && currentPreheatSnapshot.isWarming) {
+            if (id == "task-shell-coffee-facts" && currentDownlinkUnresponsive) {
+                showDownlinkUnresponsiveDialog()
+            } else if (id == "task-shell-coffee-facts" && currentPreheatSnapshot.isWarming) {
                 showPreheatInfoDialog()
             } else {
                 host.openSettingsSection("devices")
@@ -183,7 +191,10 @@ internal class TaskShellStatusView(
     private val coffeeRetry=action("task-shell-coffee-retry",onReconnectCoffee)
     private var retryAfterSleep = false
     private val sleep = action("task-shell-sleep") {
-        if (currentPreheatSnapshot.isWarming) {
+        if (currentDownlinkUnresponsive) {
+            dismissDownlinkUnresponsiveDialog()
+            host.reconnectCoffeeForDownlinkRecovery()
+        } else if (currentPreheatSnapshot.isWarming) {
             dismissPreheatInfoDialog()
             host.cancelBrewPreparationFromShell()
         } else if (retryAfterSleep) {
@@ -447,6 +458,7 @@ internal class TaskShellStatusView(
             R.string.task_shell_action_connect, R.string.task_shell_action_select, R.string.coffee_connection_retry)
         val plainActions = listOf(R.string.task_shell_action_connecting, R.string.task_shell_action_sleep,
             R.string.task_shell_machine_asleep, R.string.task_shell_sleep_wake,
+            R.string.task_shell_action_downlink_retry,
             R.string.coffee_guide_password_reenter_short)
         val widest = maxOf(iconActions.maxOf { paint.measureText(host.getString(it)) + style.dp(28) },
             plainActions.maxOf { paint.measureText(host.getString(it)) })
@@ -506,6 +518,43 @@ internal class TaskShellStatusView(
         if (dialog.isShowing) dialog.dismiss()
     }
 
+    private fun dismissDownlinkUnresponsiveDialog() {
+        val dialog = downlinkUnresponsiveDialog ?: return
+        downlinkUnresponsiveDialog = null
+        dialog.setOnDismissListener(null)
+        if (dialog.isShowing) dialog.dismiss()
+    }
+
+    private fun showDownlinkUnresponsiveDialog() {
+        if (!currentDownlinkUnresponsive || downlinkUnresponsiveDialog != null || host.isFinishing || host.isDestroyed) return
+        val body = TextView(host).apply {
+            tag = "task-shell-downlink-unresponsive-body"
+            style.apply(this, TaskProductVisualStyle.Type(14, 400, 20), secondary = true)
+            setPadding(0, style.dp(4), 0, style.dp(4))
+            text = host.getString(R.string.downlink_unresponsive_dialog_body)
+        }
+        val dialog = try {
+            AppDialog.show(
+                context = host,
+                title = host.getString(R.string.downlink_unresponsive_dialog_title),
+                body = body,
+                positive = AppDialog.Action(host.getString(R.string.downlink_unresponsive_dialog_got_it)) {},
+                negative = AppDialog.Action(host.getString(R.string.island_downlink_action_reconnect)) {
+                    host.reconnectCoffeeForDownlinkRecovery()
+                },
+            )
+        } catch (_: RuntimeException) {
+            return
+        }
+        dialog.setOnDismissListener {
+            if (downlinkUnresponsiveDialog === dialog) {
+                downlinkUnresponsiveDialog = null
+            }
+        }
+        downlinkUnresponsiveDialog = dialog
+        host.trackDialog(dialog)
+    }
+
     private fun preheatInfoText(model: StudioPreheatNavPresentation.Snapshot): String {
         val target = model.targetC ?: return ""
         val temp = model.formattedTemp()
@@ -555,6 +604,10 @@ internal class TaskShellStatusView(
         quickDialogPreheatTitle = null
         quickDialogPreheatSub = null
         quickDialogCancelBtn = null
+        quickDialogDownlinkPanel = null
+        quickDialogDownlinkTitle = null
+        quickDialogDownlinkSub = null
+        quickDialogDownlinkReconnectBtn = null
         // Clear listener before dismiss so Android's async DISMISS callback cannot
         // detach views already reparented by a newer mode switch or dialog instance.
         dialog.setOnDismissListener(null)
@@ -611,6 +664,40 @@ internal class TaskShellStatusView(
         quickDialogPreheatSub = qdSub
         quickDialogCancelBtn = qdCancel
 
+        val downlinkPanel = LinearLayout(host).apply {
+            tag = "task-shell-quick-dialog-downlink"
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = GONE
+        }
+        val qdDownlinkTitle = TextView(host).apply {
+            style.apply(this, TaskProductVisualStyle.Type(15, 700, 20))
+        }
+        val qdDownlinkSub = TextView(host).apply {
+            style.apply(this, TaskProductVisualStyle.Type(13, 400, 18), secondary = true)
+        }
+        val qdDownlinkReconnect = Button(host).apply {
+            tag = "task-shell-quick-dialog-reconnect-coffee"
+            style.button(this, outline = true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            minHeight = style.dp(48)
+            minimumHeight = style.dp(48)
+            text = host.getString(R.string.island_downlink_action_reconnect)
+            setOnClickListener {
+                dismissQuickDeviceDialog()
+                host.reconnectCoffeeForDownlinkRecovery()
+            }
+        }
+        downlinkPanel.addView(qdDownlinkTitle, LayoutParams(-1, -2))
+        downlinkPanel.addView(qdDownlinkSub, LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
+        downlinkPanel.addView(qdDownlinkReconnect, LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+
+        quickDialogDownlinkPanel = downlinkPanel
+        quickDialogDownlinkTitle = qdDownlinkTitle
+        quickDialogDownlinkSub = qdDownlinkSub
+        quickDialogDownlinkReconnectBtn = qdDownlinkReconnect
+
+        leftHost.addView(downlinkPanel, LayoutParams(-1, -2))
         leftHost.addView(preheatPanel, LayoutParams(-1, -2))
         leftHost.addView(coffeeGroup, LayoutParams(-1, -2))
 
@@ -641,6 +728,10 @@ internal class TaskShellStatusView(
             quickDialogPreheatTitle = null
             quickDialogPreheatSub = null
             quickDialogCancelBtn = null
+            quickDialogDownlinkPanel = null
+            quickDialogDownlinkTitle = null
+            quickDialogDownlinkSub = null
+            quickDialogDownlinkReconnectBtn = null
             restoreGroupsToHiddenHolderIfCompact()
         }
         quickDeviceDialog = dialog
@@ -655,12 +746,43 @@ internal class TaskShellStatusView(
             quickDialogPreheatTitle = null
             quickDialogPreheatSub = null
             quickDialogCancelBtn = null
+            quickDialogDownlinkPanel = null
+            quickDialogDownlinkTitle = null
+            quickDialogDownlinkSub = null
+            quickDialogDownlinkReconnectBtn = null
             restoreGroupsToHiddenHolderIfCompact()
         }
     }
 
     private fun updateQuickDialogPreheatUi() {
+        val downlinkPanel = quickDialogDownlinkPanel
         val panel = quickDialogPreheatPanel ?: return
+        if (currentDownlinkUnresponsive && downlinkPanel != null) {
+            downlinkPanel.visibility = VISIBLE
+            panel.visibility = GONE
+            coffeeGroup.visibility = GONE
+            val danger = host.getColor(R.color.mobile_danger)
+            val titleRaw = "● ${host.getString(R.string.downlink_unresponsive_dialog_title)}"
+            quickDialogDownlinkTitle?.text = SpannableString(titleRaw).apply {
+                setSpan(
+                    StatusDotSpan(diameterPx = 6.5f * host.resources.displayMetrics.density, color = danger),
+                    0,
+                    1,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+            quickDialogDownlinkSub?.text = host.getString(R.string.downlink_unresponsive_dialog_body)
+            val active = host.currentService?.let {
+                it.manualShotActive || it.shotState in setOf(
+                    ExtractionState.STARTING,
+                    ExtractionState.RUNNING,
+                    ExtractionState.STOP_REQUESTED,
+                )
+            } == true
+            quickDialogDownlinkReconnectBtn?.isEnabled = !active
+            return
+        }
+        downlinkPanel?.visibility = GONE
         val model = currentPreheatSnapshot
         if (!model.isWarming) {
             panel.visibility = GONE
@@ -685,6 +807,7 @@ internal class TaskShellStatusView(
 
     override fun onDetachedFromWindow() {
         dismissPreheatInfoDialog()
+        dismissDownlinkUnresponsiveDialog()
         dismissQuickDeviceDialog()
         super.onDetachedFromWindow()
     }
@@ -800,6 +923,10 @@ internal class TaskShellStatusView(
             ExtractionState.STARTING, ExtractionState.RUNNING, ExtractionState.STOP_REQUESTED)
         val settingBusy = owner?.blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING,
             SettingsWriteTracker.State.WAITING_READBACK, SettingsWriteTracker.State.UNKNOWN)
+        val downlinkUnresponsive = owner?.running == true &&
+            owner.coffeeDownlinkControlUnresponsive &&
+            !TaskShellDeviceStatus.connecting(snapshot.coffeeState)
+        currentDownlinkUnresponsive = downlinkUnresponsive
         val statusId = TaskShellDeviceStatus.coffee(
             owner?.manualShotActive == true, owner?.sleepNowState, owner?.machineSettingStatusState,
             owner?.machineControlAttentionMessage != null ||
@@ -814,7 +941,8 @@ internal class TaskShellStatusView(
             shot=owner?.shotState ?: ExtractionState.IDLE,
             shotObservation=owner?.shotStartObservation,
             requiresStartObservation=owner?.usesAutomaticBoilerSettingsSync==true,
-            legacyFlowObserved=owner?.hasObservedExtractionFlow==true)
+            legacyFlowObserved=owner?.hasObservedExtractionFlow==true,
+            downlinkUnresponsive=downlinkUnresponsive)
         val app = host.application as MobileApplication
         val preheatCurveName = owner?.effectivePreheatProfileId?.let { id ->
             runCatching { app.curves.find(id)?.name }.getOrNull()
@@ -831,17 +959,18 @@ internal class TaskShellStatusView(
             sleepRaw = idle?.sleepStateRaw,
         )
         currentPreheatSnapshot = preheatSnap
-        val displayStatusId = if (preheatSnap.holdingReady && statusId in setOf(
+        val displayStatusId = if (!downlinkUnresponsive && preheatSnap.holdingReady && statusId in setOf(
                 R.string.auto_preheat_heating,
                 R.string.task_shell_machine_preheat_ready,
                 R.string.home_boiler_preheat_occupied,
             )) R.string.task_shell_machine_awake else statusId
-        val status = if (preheatSnap.isWarming) host.getString(R.string.preheat_nav_status_warming)
+        val status = if (!downlinkUnresponsive && preheatSnap.isWarming) host.getString(R.string.preheat_nav_status_warming)
             else host.getString(displayStatusId)
-        val compactStatus = if (preheatSnap.isWarming) host.getString(R.string.preheat_nav_status_warming)
+        val compactStatus = if (!downlinkUnresponsive && preheatSnap.isWarming) host.getString(R.string.preheat_nav_status_warming)
             else host.getString(SleepPresentation.compactStatus(displayStatusId))
         val coffeeLine = "● $compactStatus"
         val dotColor = when {
+            downlinkUnresponsive -> host.getColor(R.color.mobile_danger)
             preheatSnap.isWarming -> StudioPreheatNavPresentation.amberDotColor(HoyiUi.dark(host))
             displayStatusId == R.string.task_shell_machine_awake -> host.getColor(R.color.mobile_success)
             else -> style.muted
@@ -860,10 +989,10 @@ internal class TaskShellStatusView(
         }
         val sleepHint=SleepPresentation.hint(owner?.sleepNowState,idle?.sleepStateRaw,(snapshot.coffee as? IdleTelemetry)?.sleepStateRaw)
         val fullHint=sleepHint
-        val hint=SleepPresentation.compactHint(sleepHint)
+        val hint=if (downlinkUnresponsive) null else SleepPresentation.compactHint(sleepHint)
         coffeeHint.visibility=if(hint==null)View.GONE else View.VISIBLE
         if(hint!=null)coffeeHint.text=host.getString(hint)
-        coffeeRetry.visibility=if(snapshot.coffeeState==DeviceState.READY)View.GONE else View.VISIBLE
+        coffeeRetry.visibility=if(downlinkUnresponsive || snapshot.coffeeState==DeviceState.READY)View.GONE else View.VISIBLE
         val coffeeActionKind = CoffeeConnectionGuidance.actionKind(
             state = snapshot.coffeeState,
             failure = snapshot.coffeeFailure,
@@ -876,17 +1005,18 @@ internal class TaskShellStatusView(
             CoffeeConnectionGuidance.CoffeeActionKind.RETRY -> R.string.coffee_connection_retry
         })
         coffeeRetry.label(coffeeAction)
-        if (snapshot.coffeeState != DeviceState.READY &&
+        if (!downlinkUnresponsive && snapshot.coffeeState != DeviceState.READY &&
             coffeeActionKind in setOf(CoffeeConnectionGuidance.CoffeeActionKind.CONNECT,
                 CoffeeConnectionGuidance.CoffeeActionKind.RETRY)) {
             icon(coffeeRetry, if (coffeeActionKind == CoffeeConnectionGuidance.CoffeeActionKind.CONNECT) "new" else "retry")
         } else clearRetryIcon(coffeeRetry)
         coffeeRetry.isEnabled=TaskShellDeviceStatus.canReconnect(snapshot.coffeeState,active)
         coffeeRetry.describe(coffeeName.text.toString()+" · "+status+" · "+coffeeAction)
-        val asleep = displayStatusId in setOf(R.string.task_shell_machine_asleep,R.string.sleep_status_last_confirmed)
-        sleep.visibility=if(snapshot.coffeeState==DeviceState.READY || owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP,SleepNowTracker.State.UNKNOWN))View.VISIBLE else View.GONE
+        val asleep = !downlinkUnresponsive && displayStatusId in setOf(R.string.task_shell_machine_asleep,R.string.sleep_status_last_confirmed)
+        sleep.visibility=if(downlinkUnresponsive || snapshot.coffeeState==DeviceState.READY || owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP,SleepNowTracker.State.UNKNOWN))View.VISIBLE else View.GONE
         retryAfterSleep = asleep
         val sleepAction = when {
+            downlinkUnresponsive -> host.getString(R.string.task_shell_action_downlink_retry)
             preheatSnap.isWarming -> host.getString(
                 if (mode == TaskNavigationMode.BOTTOM) R.string.preheat_nav_cancel_short else R.string.preheat_nav_cancel,
             )
@@ -895,6 +1025,7 @@ internal class TaskShellStatusView(
         }
         sleep.label(sleepAction) // Text alone preserves the full label at the actual 104dp rail width.
         val sleepReason = when {
+            downlinkUnresponsive -> host.getString(R.string.downlink_unresponsive_dialog_body)
             preheatSnap.isWarming -> null
             asleep -> host.getString(R.string.task_shell_sleep_wake_hint)
             owner?.machineControlAttentionMessage != null -> owner.machineControlAttentionMessage
@@ -904,13 +1035,17 @@ internal class TaskShellStatusView(
         }
         sleep.describe(coffeeName.text.toString() + " · " + status + " · " + sleepAction +
             (sleepReason?.let { " · $it" } ?: ""))
-        sleep.isEnabled = if (preheatSnap.isWarming) preheatSnap.canCancel
+        sleep.isEnabled = if (downlinkUnresponsive) !active
+            else if (preheatSnap.isWarming) preheatSnap.canCancel
             else if (asleep) owner?.canReconnectAfterSleep == true else owner?.running == true && !active && !settingBusy &&
             (owner.brewPreparationState == BrewPreparation.State.IDLE || preheatSnap.holdingReady) && idle?.sleepStateRaw == 0 &&
             owner.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP,
                 SleepNowTracker.State.UNKNOWN) && owner.machineControlSafetyMessage == null
 
-        if (preheatSnap.isWarming) {
+        if (!downlinkUnresponsive) {
+            dismissDownlinkUnresponsiveDialog()
+        }
+        if (preheatSnap.isWarming && !downlinkUnresponsive) {
             preheatInfoBody?.text = preheatInfoText(preheatSnap)
         } else {
             dismissPreheatInfoDialog()

@@ -110,6 +110,12 @@ class CoffeeReconnectPolicy {
 
     fun foreground(now:Long){foreground=true;requestSoon(now)}
     fun background(){foreground=false}
+    /** Exit high-frequency reconnect loop (e.g. confirmed downlink fault) while retaining slow reboot recovery. */
+    fun suppressFastRecovery(now:Long) {
+        fastUntil=minOf(fastUntil,now)
+        failures=3
+        if(next<now+30_000L) next=now+30_000L
+    }
     /** Visibility, user interaction and a newly READY scale can shorten waiting, never reset intent. */
     fun requestSoon(now:Long):Boolean {
         if(!recoveryEnabled || environmentPaused || attempting)return false

@@ -80,6 +80,8 @@ internal class ExtractionDynamicIslandView(
     private val onInspectAlarm: () -> Unit,
     private val onVerifyUnknownWrite: (isPreheatRecovery: Boolean) -> Unit,
     private val onConfirmDose: () -> Unit,
+    private val onReconnectCoffee: () -> Unit = {},
+    private val onDismissReconnectedNotice: () -> Unit = {},
 ) : FrameLayout(context) {
 
     private val controller = ExtractionIslandController()
@@ -164,7 +166,11 @@ internal class ExtractionDynamicIslandView(
         isFocusable = true
         setOnClickListener {
             dismissPopover()
-            applyState(controller.collapseTop())
+            if (lastState.top is ExtractionIslandQueue.Item.ReconnectedNotice) {
+                onDismissReconnectedNotice()
+            } else {
+                applyState(controller.collapseTop())
+            }
         }
     }
 
@@ -243,7 +249,11 @@ internal class ExtractionDynamicIslandView(
                     if (dy < -dp(16) && abs(dy) > abs(dx)) {
                         swipeConsumed = true
                         dismissPopover()
-                        applyState(controller.collapseTop())
+                        if (lastState.top is ExtractionIslandQueue.Item.ReconnectedNotice) {
+                            onDismissReconnectedNotice()
+                        } else {
+                            applyState(controller.collapseTop())
+                        }
                         return@setOnTouchListener true
                     }
                 }
@@ -525,6 +535,15 @@ internal class ExtractionDynamicIslandView(
             ExtractionIslandQueue.Viewport.COMPACT_LANDSCAPE ->
                 context.getString(R.string.island_alarm_compact, item.shortLabel)
         }
+        ExtractionIslandQueue.Item.ControlUnresponsive -> when (vp) {
+            ExtractionIslandQueue.Viewport.TABLET ->
+                context.getString(R.string.island_downlink_unresponsive_tablet)
+            ExtractionIslandQueue.Viewport.PHONE_PORTRAIT,
+            ExtractionIslandQueue.Viewport.COMPACT_LANDSCAPE ->
+                context.getString(R.string.island_downlink_unresponsive_narrow)
+        }
+        ExtractionIslandQueue.Item.StartUnresponsive ->
+            context.getString(R.string.island_start_unresponsive_pill)
         is ExtractionIslandQueue.Item.UnknownWrite -> when (vp) {
             ExtractionIslandQueue.Viewport.TABLET -> context.getString(
                 if (item.isPreheatRecovery) R.string.island_unknown_preheat_tablet
@@ -546,13 +565,18 @@ internal class ExtractionDynamicIslandView(
             ExtractionIslandQueue.Viewport.COMPACT_LANDSCAPE ->
                 context.getString(R.string.island_cooling_compact, item.formattedCurrentC, item.targetTempC)
         }
+        ExtractionIslandQueue.Item.ReconnectedNotice ->
+            context.getString(R.string.island_downlink_reconnected_pill)
     }
 
     private fun miniCopy(item: ExtractionIslandQueue.Item): String = when (item) {
         is ExtractionIslandQueue.Item.UnconfirmedDose -> context.getString(R.string.island_dose_mini, item.formattedGrams)
         is ExtractionIslandQueue.Item.CoolingGuide -> context.getString(R.string.island_cooling_mini, item.formattedCurrentC)
         is ExtractionIslandQueue.Item.CriticalAlarm -> item.shortLabel
+        ExtractionIslandQueue.Item.ControlUnresponsive -> context.getString(R.string.island_downlink_unresponsive_narrow)
+        ExtractionIslandQueue.Item.StartUnresponsive -> context.getString(R.string.island_start_unresponsive_pill)
         is ExtractionIslandQueue.Item.UnknownWrite -> context.getString(R.string.island_unknown_compact)
+        ExtractionIslandQueue.Item.ReconnectedNotice -> context.getString(R.string.island_downlink_reconnected_pill)
     }
 
     private fun showPopover() {
@@ -726,6 +750,26 @@ internal class ExtractionDynamicIslandView(
                         onInspectAlarm()
                     }
                 }
+                ExtractionIslandQueue.Item.ControlUnresponsive -> {
+                    titleView.text = context.getString(R.string.island_downlink_unresponsive_pop_title)
+                    descView.maxLines = 4
+                    descView.text = context.getString(R.string.island_downlink_unresponsive_pop_desc)
+                    actionBtn.text = context.getString(R.string.island_downlink_action_reconnect)
+                    actionBtn.setOnClickListener {
+                        dismissPopover()
+                        onReconnectCoffee()
+                    }
+                }
+                ExtractionIslandQueue.Item.StartUnresponsive -> {
+                    titleView.text = context.getString(R.string.island_start_unresponsive_pop_title)
+                    descView.maxLines = 4
+                    descView.text = context.getString(R.string.island_start_unresponsive_pop_desc)
+                    actionBtn.text = context.getString(R.string.island_downlink_action_reconnect)
+                    actionBtn.setOnClickListener {
+                        dismissPopover()
+                        onReconnectCoffee()
+                    }
+                }
                 is ExtractionIslandQueue.Item.UnknownWrite -> {
                     titleView.text = context.getString(R.string.island_unknown_pop_title)
                     descView.text = item.detail.ifBlank { context.getString(R.string.island_unknown_pop_desc) }
@@ -751,6 +795,16 @@ internal class ExtractionDynamicIslandView(
                     actionBtn.setOnClickListener {
                         dismissPopover()
                         applyState(controller.collapseTop())
+                    }
+                }
+                ExtractionIslandQueue.Item.ReconnectedNotice -> {
+                    titleView.text = context.getString(R.string.island_downlink_reconnected_pop_title)
+                    descView.maxLines = 3
+                    descView.text = context.getString(R.string.island_downlink_reconnected_pop_desc)
+                    actionBtn.text = context.getString(R.string.island_downlink_reconnected_pop_action)
+                    actionBtn.setOnClickListener {
+                        dismissPopover()
+                        onDismissReconnectedNotice()
                     }
                 }
             }

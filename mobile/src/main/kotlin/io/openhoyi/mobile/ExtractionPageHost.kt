@@ -15,4 +15,5 @@ internal interface ExtractionPageHost {
     fun liveShortcutBlock(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>? = null): String? = null
     fun extractionDockAllowed(fragment: ExtractionFragment): Boolean = false
     fun openExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>, choice: LiveShortcutChoice) {}
+    fun reconnectCoffeeForDownlinkRecovery() {}
 }

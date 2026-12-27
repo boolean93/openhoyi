@@ -28,24 +28,28 @@ class ShotGate(
     fun startBlock(profile: CurveProfile?, coffee: DeviceState, coffeeFrame: HoyiMessage?, coffeeAt: Long?,
         scale: DeviceState, scaleObservation: ScaleObservation?, now: Long, shot: ExtractionState,
         validated: Boolean = profile?.let(CurveCatalog::validated) == true,
+        downlinkUnresponsive: Boolean = false,
     ): String? =
-        startBlockMessage(profile, coffee, coffeeFrame, coffeeAt, scale, scaleObservation, now, shot, validated)?.render { id, args ->
+        startBlockMessage(profile, coffee, coffeeFrame, coffeeAt, scale, scaleObservation, now, shot,
+            validated, downlinkUnresponsive)?.render { id, args ->
             resolve(id, args.map { requireNotNull(it) }.toTypedArray())
         }
 
     fun startBlockMessage(profile: CurveProfile?, coffee: DeviceState, coffeeFrame: HoyiMessage?, coffeeAt: Long?,
         scale: DeviceState, scaleObservation: ScaleObservation?, now: Long, shot: ExtractionState,
         validated: Boolean = profile?.let(CurveCatalog::validated) == true,
+        downlinkUnresponsive: Boolean = false,
     ): ResourceMessage? =
         when (ExtractionStartGate.block(profile?.targetHundredthsGram, validated, coffee,
             // Real scales share one observation for capabilities, value validity and receive time.
             coffeeFrame, coffeeAt, scale, scaleObservation?.takeIf {
                 ScaleReadingPolicy.supportedWeight(it.hundredthsGram)
-            }?.receivedAtMs, now, shot, scaleTargetSupported(scaleObservation))) {
+            }?.receivedAtMs, now, shot, scaleTargetSupported(scaleObservation), downlinkUnresponsive)) {
             ExtractionStartGate.Block.CURVE_MISSING -> ResourceMessage(R.string.start_block_curve_missing)
             ExtractionStartGate.Block.CURVE_UNVERIFIED -> ResourceMessage(R.string.start_block_curve_unverified)
             ExtractionStartGate.Block.EXTRACTION_UNSETTLED -> ResourceMessage(R.string.start_block_extraction_unsettled)
             ExtractionStartGate.Block.COFFEE_NOT_READY -> ResourceMessage(R.string.start_block_coffee_not_ready)
+            ExtractionStartGate.Block.DOWNLINK_UNRESPONSIVE -> ResourceMessage(R.string.extraction_start_blocked_downlink_unresponsive)
             ExtractionStartGate.Block.IDLE_NOT_FRESH -> ResourceMessage(R.string.start_block_idle_not_fresh)
             ExtractionStartGate.Block.ASLEEP -> ResourceMessage(R.string.start_block_asleep)
             ExtractionStartGate.Block.SLEEP_UNKNOWN -> ResourceMessage(R.string.start_block_sleep_unknown)

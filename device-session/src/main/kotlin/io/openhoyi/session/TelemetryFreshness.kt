@@ -2,7 +2,9 @@ package io.openhoyi.session
 
 /** Monotonic sample-age qualification, separate from elapsed transaction timers. */
 object TelemetryFreshness {
-    fun isFresh(atMs: Long?, nowMs: Long, maxAgeMs: Long = 1500): Boolean =
+    const val DEFAULT_MAX_AGE_MS: Long = 1500L
+
+    fun isFresh(atMs: Long?, nowMs: Long, maxAgeMs: Long = DEFAULT_MAX_AGE_MS): Boolean =
         atMs != null && atMs >= 0 && nowMs >= atMs && maxAgeMs >= 0 &&
             nowMs - atMs <= maxAgeMs
 }

@@ -13,4 +13,5 @@ class CoffeeStartContext internal constructor(
     internal val compensationTenthsC:Int,
     internal val capturedAt:Long,
     internal val allowThermalLeadStart:Boolean=false,
+    internal val allowTareIdleJitter:Boolean=false,
 )
