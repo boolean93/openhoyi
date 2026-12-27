@@ -463,6 +463,15 @@ class MobileApplication : Application() {
             ?.notes?.grind
     }
 
+    internal fun latestDialInNoteForBean(beanId: String?): BeanDialInNote.Snapshot? {
+        val id = beanId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return BeanDialInNote.resolve(
+            beanId = id,
+            entries = journalResult.getOrNull()?.entries().orEmpty(),
+            metadataLastGrind = beanMetadataResult.getOrNull()?.lastGrindOf(id),
+        )
+    }
+
     internal fun resolvedDefaultCurveIdForBean(beanId: String): String? {
         val explicit = beanMetadataResult.getOrNull()?.defaultCurveIdOf(beanId)
         if (!explicit.isNullOrBlank() && runCatching { curves.find(explicit) }.getOrNull() != null) return explicit

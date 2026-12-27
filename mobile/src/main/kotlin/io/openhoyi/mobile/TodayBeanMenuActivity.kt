@@ -75,7 +75,8 @@ class TodayBeanMenuActivity : ThemedActivity() {
     private val wakeupGuard = TodayMenuExtractionWakeupGuard()
 
     private var wallpaperActive = false
-    private var catalog = TodayBeanMenuCatalog(emptyList(), emptyList())
+    private var catalog = TodayBeanMenuCatalog(emptyList(), emptyList(), emptyList())
+    private var manageBalanceByBatchId: Map<String, Long> = emptyMap()
     private var visiblePaletteMap: Map<String, Int> = emptyMap()
     private var resumed = false
     private var service: MobileService? = null
@@ -98,11 +99,13 @@ class TodayBeanMenuActivity : ThemedActivity() {
     private val brewFromMenuLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        if (result.resultCode != RESULT_OK) return@registerForActivityResult
-        val curveId = result.data?.getStringExtra(BeanPreparationActivity.RESULT_START_CURVE_ID)
-            ?.takeIf { it.isNotBlank() }
-        if (curveId != null) {
-            openLiveExtractionInMain(curveId)
+        val action = TodayBeanMenuLogic.resolveBrewReturnAction(
+            resultCode = result.resultCode,
+            okResultCode = RESULT_OK,
+            returnedCurveId = result.data?.getStringExtra(BeanPreparationActivity.RESULT_START_CURVE_ID),
+        )
+        if (action is TodayBeanMenuLogic.BrewReturnAction.OpenExtraction) {
+            openLiveExtractionInMain(action.curveId)
             finish()
         }
     }
@@ -584,7 +587,9 @@ class TodayBeanMenuActivity : ThemedActivity() {
 
     private fun reloadAndRender() {
         val inventory = app.beanInventoryResult.getOrNull()
-        val sources = inventory?.batches().orEmpty().map { balance ->
+        val batches = inventory?.batches().orEmpty()
+        manageBalanceByBatchId = batches.associate { it.batch.id to it.balanceMg }
+        val sources = batches.map { balance ->
             TodayBeanMenuLogic.BatchSource(
                 balance = balance,
                 beanMeta = app.beanMetadataFor(balance.batch.bean.id),
@@ -595,6 +600,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
         catalog = TodayBeanMenuLogic.buildCatalog(
             sources = sources,
             hiddenBatchIds = menuPrefs.hiddenBatchIds(),
+            shownHoldBatchIds = menuPrefs.shownHoldBatchIds(),
         )
         val assigned = DeckPaletteAssigner.assign(catalog.visibleItems.size)
         visiblePaletteMap = catalog.visibleItems.mapIndexed { idx, item ->
@@ -667,7 +673,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val hasHiddenEligible = catalog.eligibleItems.isNotEmpty()
+        val hasHiddenEligible = catalog.eligibleItems.isNotEmpty() || catalog.holdItems.isNotEmpty()
         if (hasHiddenEligible) {
             buttonRow.addView(
                 capsuleButton(
@@ -1921,11 +1927,92 @@ class TodayBeanMenuActivity : ThemedActivity() {
         brewFromMenuLauncher.launch(prepIntent)
     }
 
+    private fun manageStatusOrPhaseLabel(item: TodayBeanMenuItem): String? = when (item.storageStatus) {
+        BeanMetadataStore.STATUS_TRANSIT -> getString(R.string.bean_v3_status_transit)
+        BeanMetadataStore.STATUS_FROZEN -> getString(R.string.bean_v3_status_frozen)
+        BeanMetadataStore.STATUS_CHILLED -> getString(R.string.bean_v3_status_chilled)
+        else -> phaseLabelForMenu(item)
+    }
+
+    private fun buildManageBatchRow(
+        item: TodayBeanMenuItem,
+        swatch: Int,
+        checked: Boolean,
+        palette: DeckPalette,
+        onToggle: (Boolean) -> Unit,
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            tag = "today-menu/manage/batch/${item.batchId}"
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(48)
+            setPadding(style.dp(12), style.dp(8), style.dp(10), style.dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                cornerRadius = style.dp(12).toFloat()
+                setStroke(style.dp(1).coerceAtLeast(1), palette.cardBorder)
+            }
+            isClickable = true
+            isFocusable = true
+        }
+        val dot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(swatch)
+            }
+        }
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val label = styledText(item.displayName, 13.5f, 550, palette.ink).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        textCol.addView(label, LinearLayout.LayoutParams(-1, -2))
+        val remainingGrams = manageBalanceByBatchId[item.batchId]
+            ?.takeIf { it > 0L }
+            ?.let { "${BeanQuantity.formatGrams(it)} g" }
+        val subtitleText = TodayBeanMenuLogic.formatManageBatchSubtitle(
+            batchLabel = getString(R.string.today_menu_manage_batch_number, item.inventoryOrder + 1),
+            daysSinceRoast = item.daysSinceRoast,
+            statusOrPhaseLabel = manageStatusOrPhaseLabel(item),
+            remainingGramsLabel = remainingGrams,
+        )
+        if (subtitleText.isNotEmpty()) {
+            val subtitle = styledText(
+                text = subtitleText,
+                sizeSp = 11f,
+                weight = 400,
+                color = palette.subtle,
+                tag = "today-menu/manage/batch/${item.batchId}/subtitle",
+            ).apply {
+                fontFeatureSettings = "tnum"
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            textCol.addView(subtitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
+        }
+        val check = CheckBox(this).apply {
+            isChecked = checked
+            buttonTintList = ColorStateList.valueOf(palette.primaryBg)
+            contentDescription = if (subtitleText.isNotEmpty()) "${item.displayName} · $subtitleText" else item.displayName
+            setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+        }
+        row.setOnClickListener { check.toggle() }
+        row.addView(dot, LinearLayout.LayoutParams(style.dp(10), style.dp(10)).apply {
+            marginEnd = style.dp(10)
+        })
+        row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+        row.addView(check, LinearLayout.LayoutParams(-2, -2))
+        return row
+    }
+
     private fun showManageDialog() {
         activeManageDialog?.dismiss()
         val palette = resolvePalette()
         val radiusPx = style.dp(20).toFloat()
-        val eligibleAssigned = DeckPaletteAssigner.assign(catalog.eligibleItems.size)
+        val allManageCount = catalog.eligibleItems.size + catalog.holdItems.size
+        val manageAssigned = DeckPaletteAssigner.assign(allManageCount)
 
         val sheet = LinearLayout(this).apply {
             tag = "today-menu/manage/sheet"
@@ -2011,7 +2098,8 @@ class TodayBeanMenuActivity : ThemedActivity() {
             orientation = LinearLayout.VERTICAL
         }
         val hiddenSet = menuPrefs.hiddenBatchIds().toMutableSet()
-        if (catalog.eligibleItems.isEmpty()) {
+        val shownHoldSet = menuPrefs.shownHoldBatchIds().toMutableSet()
+        if (catalog.eligibleItems.isEmpty() && catalog.holdItems.isEmpty()) {
             listCol.addView(
                 styledText(getString(R.string.today_menu_manage_no_eligible), 13f, 400, palette.muted).apply {
                     setPadding(0, style.dp(12), 0, style.dp(12))
@@ -2020,55 +2108,109 @@ class TodayBeanMenuActivity : ThemedActivity() {
             )
         } else {
             catalog.eligibleItems.forEachIndexed { idx, item ->
-                val palIdx = visiblePaletteMap[item.batchId] ?: eligibleAssigned[idx]
+                val palIdx = visiblePaletteMap[item.batchId] ?: manageAssigned[idx]
                 val swatch = DeckPaletteAssigner.glazeAt(palIdx, dark).flatSwatch
-                val row = LinearLayout(this).apply {
-                    tag = "today-menu/manage/batch/${item.batchId}"
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    minimumHeight = style.dp(48)
-                    setPadding(style.dp(12), style.dp(8), style.dp(10), style.dp(8))
-                    background = GradientDrawable().apply {
-                        setColor(Color.TRANSPARENT)
-                        cornerRadius = style.dp(12).toFloat()
-                        setStroke(style.dp(1).coerceAtLeast(1), palette.cardBorder)
-                    }
-                    isClickable = true
-                    isFocusable = true
+                val row = buildManageBatchRow(
+                    item = item,
+                    swatch = swatch,
+                    checked = item.batchId !in hiddenSet,
+                    palette = palette,
+                ) { checked ->
+                    val nextHidden = menuPrefs.setBatchHidden(item.batchId, hidden = !checked)
+                    hiddenSet.clear()
+                    hiddenSet.addAll(nextHidden)
+                    reloadAndRender()
                 }
-                val dot = View(this).apply {
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(swatch)
-                    }
-                }
-                val label = styledText(item.displayName, 13.5f, 550, palette.ink).apply {
-                    maxLines = 2
-                    ellipsize = TextUtils.TruncateAt.END
-                }
-                val check = CheckBox(this).apply {
-                    isChecked = item.batchId !in hiddenSet
-                    buttonTintList = ColorStateList.valueOf(palette.primaryBg)
-                    contentDescription = item.displayName
-                    setOnCheckedChangeListener { _, checked ->
-                        val nextHidden = menuPrefs.setBatchHidden(item.batchId, hidden = !checked)
-                        hiddenSet.clear()
-                        hiddenSet.addAll(nextHidden)
-                        reloadAndRender()
-                    }
-                }
-                row.setOnClickListener { check.toggle() }
-                row.addView(dot, LinearLayout.LayoutParams(style.dp(10), style.dp(10)).apply {
-                    marginEnd = style.dp(10)
-                })
-                row.addView(label, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
-                row.addView(check, LinearLayout.LayoutParams(-2, -2))
                 listCol.addView(
                     row,
                     LinearLayout.LayoutParams(-1, -2).apply {
                         if (idx > 0) topMargin = style.dp(8)
                     },
                 )
+            }
+            if (catalog.holdItems.isNotEmpty()) {
+                var holdExpanded = false
+                val holdTitleView = styledText("", 12f, 500, palette.muted)
+                val holdActionView = styledText(
+                    getString(R.string.today_menu_manage_hold_expand),
+                    11.5f,
+                    500,
+                    palette.subtle,
+                )
+                fun refreshHoldHeader() {
+                    val total = catalog.holdItems.size
+                    val shownCount = catalog.holdItems.count { it.batchId in shownHoldSet }
+                    holdTitleView.text = if (shownCount > 0) {
+                        getString(R.string.today_menu_manage_hold_section_shown, total, shownCount)
+                    } else {
+                        getString(R.string.today_menu_manage_hold_section, total)
+                    }
+                    holdActionView.text = getString(
+                        if (holdExpanded) R.string.today_menu_manage_hold_collapse
+                        else R.string.today_menu_manage_hold_expand,
+                    )
+                }
+                val holdRowsHost = LinearLayout(this).apply {
+                    tag = "today-menu/manage/hold-list"
+                    orientation = LinearLayout.VERTICAL
+                    visibility = View.GONE
+                }
+                val holdToggle = LinearLayout(this).apply {
+                    tag = "today-menu/manage/hold-toggle"
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = style.dp(48)
+                    setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+                    background = GradientDrawable().apply {
+                        setColor(palette.plaqueBg)
+                        cornerRadius = style.dp(12).toFloat()
+                        setStroke(style.dp(1).coerceAtLeast(1), palette.plaqueBorder)
+                    }
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        holdExpanded = !holdExpanded
+                        holdRowsHost.visibility = if (holdExpanded) View.VISIBLE else View.GONE
+                        refreshHoldHeader()
+                    }
+                }
+                holdToggle.addView(holdTitleView, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    marginEnd = style.dp(8)
+                })
+                holdToggle.addView(holdActionView, LinearLayout.LayoutParams(-2, -2))
+                refreshHoldHeader()
+
+                catalog.holdItems.forEachIndexed { idx, item ->
+                    val palIdx = visiblePaletteMap[item.batchId]
+                        ?: manageAssigned[catalog.eligibleItems.size + idx]
+                    val swatch = DeckPaletteAssigner.glazeAt(palIdx, dark).flatSwatch
+                    val row = buildManageBatchRow(
+                        item = item,
+                        swatch = swatch,
+                        checked = item.batchId in shownHoldSet,
+                        palette = palette,
+                    ) { checked ->
+                        val nextShown = menuPrefs.setHoldBatchShown(item.batchId, shown = checked)
+                        shownHoldSet.clear()
+                        shownHoldSet.addAll(nextShown)
+                        refreshHoldHeader()
+                        reloadAndRender()
+                    }
+                    holdRowsHost.addView(
+                        row,
+                        LinearLayout.LayoutParams(-1, -2).apply {
+                            topMargin = style.dp(8)
+                        },
+                    )
+                }
+
+                listCol.addView(
+                    holdToggle,
+                    LinearLayout.LayoutParams(-1, -2).apply {
+                        if (catalog.eligibleItems.isNotEmpty()) topMargin = style.dp(12)
+                    },
+                )
+                listCol.addView(holdRowsHost, LinearLayout.LayoutParams(-1, -2))
             }
         }
         listScroll.addView(listCol, FrameLayout.LayoutParams(-1, -2))

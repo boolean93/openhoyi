@@ -36,6 +36,62 @@ internal object ExtractionHeaderBean {
         val beanWidth: Int,
     )
 
+    data class InfoRow(
+        val label: String,
+        val value: String,
+    )
+
+    data class InfoDialogModel(
+        val title: String,
+        val rows: List<InfoRow>,
+    )
+
+    data class InfoDialogLabels(
+        val doseLabel: String,
+        val flavorLabel: String,
+        val lastGrindLabel: String,
+        val nextAdjustmentLabel: String,
+    ) {
+        companion object {
+            fun from(context: Context): InfoDialogLabels = InfoDialogLabels(
+                doseLabel = context.getString(R.string.task_recipe_dose),
+                flavorLabel = context.getString(R.string.beans_flavor),
+                lastGrindLabel = context.getString(R.string.extraction_bean_info_last_grind),
+                nextAdjustmentLabel = context.getString(R.string.extraction_bean_info_next_adjustment),
+            )
+        }
+    }
+
+    /**
+     * Builds the compact info rows shown when tapping the bean name in the extraction header.
+     * Omits every blank field so no empty rows or placeholders are rendered.
+     */
+    fun buildInfoDialogModel(
+        beanName: String?,
+        doseMg: Long?,
+        flavorNotes: String?,
+        lastGrind: String?,
+        nextAdjustment: String?,
+        labels: InfoDialogLabels,
+    ): InfoDialogModel? {
+        val cleanName = beanName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val rows = buildList {
+            doseMg?.takeIf { it > 0L }?.let {
+                add(InfoRow(labels.doseLabel, "${BeanQuantity.formatGrams(it)} g"))
+            }
+            flavorNotes?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                add(InfoRow(labels.flavorLabel, it))
+            }
+            lastGrind?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                add(InfoRow(labels.lastGrindLabel, it))
+            }
+            nextAdjustment?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                add(InfoRow(labels.nextAdjustmentLabel, it))
+            }
+        }
+        return InfoDialogModel(title = cleanName, rows = rows)
+    }
+
     data class BatchStock(
         val batchId: String,
         val beanId: String,
@@ -379,6 +435,7 @@ internal class ExtractionHeaderBeanBinder(
     private val onConfirmUnconfirmedDose: (() -> Unit)? = null,
 ) {
     private var headerClickable: Boolean? = null
+    private var beanInfoDialog: android.app.AlertDialog? = null
 
     private fun dp(value: Int) = style.dp(value)
 
@@ -387,7 +444,8 @@ internal class ExtractionHeaderBeanBinder(
     }
 
     fun release() {
-        // Kept for lifecycle symmetry with callers.
+        beanInfoDialog?.dismiss()
+        beanInfoDialog = null
     }
 
     fun bind(
@@ -407,8 +465,10 @@ internal class ExtractionHeaderBeanBinder(
             observedCup = observedCup,
             canOpenBeanPrep = canOpenBeanPrep,
             nextPreparedDose = nextPreparedDose,
+            cupBeanId = cupBeanId,
             cupBeanName = cupBeanName,
             cupDoseMg = cupDoseMg,
+            preferredBatchId = preferredBatchId,
         )
         bindQuickAction(
             app = app,
@@ -429,8 +489,10 @@ internal class ExtractionHeaderBeanBinder(
         observedCup: Boolean,
         canOpenBeanPrep: Boolean,
         nextPreparedDose: BeanPreparation.Dose?,
+        cupBeanId: String?,
         cupBeanName: String?,
         cupDoseMg: Long?,
+        preferredBatchId: String?,
     ) {
         val showPrepared = !active && nextPreparedDose != null
         val preparedName = nextPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
@@ -450,6 +512,11 @@ internal class ExtractionHeaderBeanBinder(
             beanView.visibility = View.GONE
             return
         }
+        val activeBeanId = if (showPrepared) nextPreparedDose?.beanId else cupBeanId
+        val activeBeanName = if (showPrepared) preparedName else cupBeanName
+        val activeDoseMg = if (showPrepared) nextPreparedDose?.amountMg else cupDoseMg
+        val activeBatchId = if (showPrepared) nextPreparedDose?.batchId else preferredBatchId
+
         setTextIfChanged(display.label)
         beanView.setTextColor(if (display.unconfirmed) visual.warningInk else style.muted)
         beanView.contentDescription = if (canOpenBeanPrep) {
@@ -457,32 +524,98 @@ internal class ExtractionHeaderBeanBinder(
         } else {
             "${activity.getString(R.string.journal_bean)} ${display.summary}"
         }
-        if (headerClickable != canOpenBeanPrep) {
-            headerClickable = canOpenBeanPrep
-            if (canOpenBeanPrep) {
-                beanView.minWidth = dp(48)
-                beanView.minimumWidth = dp(48)
-                beanView.minHeight = dp(48)
-                beanView.minimumHeight = dp(48)
-                beanView.background = plainRipple
-                beanView.setPadding(dp(2), 0, dp(4), 0)
-                beanView.isFocusable = true
-                beanView.setOnClickListener { openBeanPrep(null) }
-            } else {
-                beanView.minWidth = 0
-                beanView.minimumWidth = 0
-                beanView.minHeight = 0
-                beanView.minimumHeight = 0
-                beanView.background = null
-                beanView.setPadding(0, 0, 0, 0)
-                beanView.setOnClickListener(null)
-                beanView.isClickable = false
-                beanView.isFocusable = false
-            }
-        } else if (canOpenBeanPrep) {
-            beanView.setOnClickListener { openBeanPrep(null) }
+        if (headerClickable != true) {
+            headerClickable = true
+            beanView.minWidth = dp(48)
+            beanView.minimumWidth = dp(48)
+            beanView.minHeight = dp(48)
+            beanView.minimumHeight = dp(48)
+            beanView.background = plainRipple
+            beanView.setPadding(dp(2), 0, dp(4), 0)
+            beanView.isFocusable = true
+        }
+        beanView.setOnClickListener {
+            showBeanInfoDialog(
+                app = app,
+                beanId = activeBeanId,
+                beanName = activeBeanName,
+                doseMg = activeDoseMg,
+                batchId = activeBatchId,
+                canChangeBean = canOpenBeanPrep,
+            )
         }
         beanView.visibility = View.VISIBLE
+    }
+
+    private fun showBeanInfoDialog(
+        app: MobileApplication,
+        beanId: String?,
+        beanName: String?,
+        doseMg: Long?,
+        batchId: String?,
+        canChangeBean: Boolean,
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val dialIn = app.latestDialInNoteForBean(beanId)
+        val lastGrind = dialIn?.grind ?: beanId?.let { app.lastGrindForBean(it) }
+        val flavorNotes = beanId?.let { app.beanFlavorFor(it) }
+        val model = ExtractionHeaderBean.buildInfoDialogModel(
+            beanName = beanName,
+            doseMg = doseMg,
+            flavorNotes = flavorNotes,
+            lastGrind = lastGrind,
+            nextAdjustment = dialIn?.nextAdjustment,
+            labels = ExtractionHeaderBean.InfoDialogLabels.from(activity),
+        ) ?: return
+
+        beanInfoDialog?.dismiss()
+        val body = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "product/extraction/bean-info-dialog"
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        model.rows.forEachIndexed { idx, rowData ->
+            val tile = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = GradientDrawable().apply {
+                    setColor(style.page)
+                    setStroke(dp(1).coerceAtLeast(1), style.border)
+                    cornerRadius = dp(10).toFloat()
+                }
+            }
+            tile.addView(style.text(rowData.label, TaskProductVisualStyle.Type(11, 400, 15), secondary = true))
+            tile.addView(
+                style.text(rowData.value, TaskProductVisualStyle.Type(14, 500, 20)).apply {
+                    fontFeatureSettings = "tnum"
+                    setPadding(0, dp(2), 0, 0)
+                },
+            )
+            body.addView(
+                tile,
+                LinearLayout.LayoutParams(-1, -2).apply {
+                    if (idx > 0) topMargin = dp(8)
+                },
+            )
+        }
+
+        val primaryAction = if (canChangeBean && !isLocked()) {
+            AppDialog.Action(activity.getString(R.string.extraction_bean_info_change)) {
+                openBeanPrep(batchId)
+            }
+        } else {
+            AppDialog.Action(activity.getString(R.string.live_recipe_sheet_close)) {}
+        }
+        val secondaryAction = if (canChangeBean && !isLocked()) {
+            AppDialog.Action(activity.getString(R.string.live_recipe_sheet_close)) {}
+        } else {
+            null
+        }
+        val shown = AppDialog.show(activity, model.title, body, primaryAction, secondaryAction)
+        beanInfoDialog = shown
+        shown.setOnDismissListener {
+            if (beanInfoDialog === shown) beanInfoDialog = null
+        }
     }
 
     private fun bindQuickAction(

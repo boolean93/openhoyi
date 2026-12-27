@@ -20,6 +20,8 @@ internal class TodayMenuPreferences(private val storage: Storage) {
         fun writeBarSignature(value: String): Boolean
         fun readHiddenBatchIds(): Set<String>
         fun writeHiddenBatchIds(ids: Set<String>): Boolean
+        fun readShownHoldBatchIds(): Set<String> = emptySet()
+        fun writeShownHoldBatchIds(ids: Set<String>): Boolean = true
         fun readSharedShopSignature(): String? = null
     }
 
@@ -68,10 +70,36 @@ internal class TodayMenuPreferences(private val storage: Storage) {
         return emptySet()
     }
 
+    fun shownHoldBatchIds(): Set<String> =
+        runCatching { storage.readShownHoldBatchIds() }
+            .getOrDefault(emptySet())
+            .asSequence()
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .toSet()
+
+    fun isHoldBatchShown(batchId: String): Boolean = batchId in shownHoldBatchIds()
+
+    fun setHoldBatchShown(batchId: String, shown: Boolean): Set<String> {
+        val key = batchId.trim()
+        if (key.isEmpty()) return shownHoldBatchIds()
+        val next = shownHoldBatchIds().toMutableSet()
+        if (shown) next.add(key) else next.remove(key)
+        val immutable = next.toSet()
+        runCatching { storage.writeShownHoldBatchIds(immutable) }
+        return immutable
+    }
+
+    fun clearShownHoldBatches(): Set<String> {
+        runCatching { storage.writeShownHoldBatchIds(emptySet()) }
+        return emptySet()
+    }
+
     companion object {
         const val PREFS_NAME = "today_bean_menu"
         const val KEY_BAR_SIGNATURE = "bar_signature"
         const val KEY_HIDDEN_BATCH_IDS = "hidden_batch_ids"
+        const val KEY_SHOWN_HOLD_BATCH_IDS = "shown_hold_batch_ids"
         const val SHARED_SHOP_SIGNATURE_PREFS = "shot_print_preferences"
         const val KEY_SHARED_SHOP_SIGNATURE = "shop_signature"
         const val DEFAULT_BAR_SIGNATURE = "HOYI BAR"
@@ -104,6 +132,12 @@ internal class TodayMenuPreferences(private val storage: Storage) {
 
                 override fun writeHiddenBatchIds(ids: Set<String>): Boolean =
                     prefs.edit().putStringSet(KEY_HIDDEN_BATCH_IDS, HashSet(ids)).commit()
+
+                override fun readShownHoldBatchIds(): Set<String> =
+                    prefs.getStringSet(KEY_SHOWN_HOLD_BATCH_IDS, null)?.toSet().orEmpty()
+
+                override fun writeShownHoldBatchIds(ids: Set<String>): Boolean =
+                    prefs.edit().putStringSet(KEY_SHOWN_HOLD_BATCH_IDS, HashSet(ids)).commit()
 
                 override fun readSharedShopSignature(): String? =
                     sharedPrintPrefs.getString(KEY_SHARED_SHOP_SIGNATURE, null)
@@ -572,9 +606,13 @@ internal data class TodayBeanMenuItem(
     val rescuedProcess: String = "",
     val rescuedRoastLevel: String = "",
     val batchVersionTag: String = "",
+    val storageStatus: String = BeanMetadataStore.STATUS_STOCK,
 ) {
     val hasMenuPhase: Boolean
         get() = daysSinceRoast != null && phase in MENU_VISIBLE_PHASES
+
+    val isHoldBatch: Boolean
+        get() = TodayBeanMenuLogic.isHoldStatus(storageStatus)
 
     val effectiveCountry: String get() = country.ifEmpty { rescuedCountry }
     val effectiveRegion: String get() = region.ifEmpty { rescuedRegion }
@@ -625,6 +663,7 @@ internal data class TodayBeanMenuItem(
 internal data class TodayBeanMenuCatalog(
     val eligibleItems: List<TodayBeanMenuItem>,
     val visibleItems: List<TodayBeanMenuItem>,
+    val holdItems: List<TodayBeanMenuItem> = emptyList(),
 )
 
 /** Pure-JVM filtering, sorting, scarcity badge, title/spec derivation and formatting logic for「今日豆单」. */
@@ -702,6 +741,40 @@ internal object TodayBeanMenuLogic {
         val resolvedDefaultCurveId: String? = null,
     )
 
+    sealed interface BrewReturnAction {
+        data object StayOnMenu : BrewReturnAction
+        data class OpenExtraction(val curveId: String?) : BrewReturnAction
+    }
+
+    /**
+     * Resolves what Today's Bean Menu should do after returning from BeanPreparationActivity.
+     * Any confirmed preparation (RESULT_OK) proceeds directly to Extraction — carrying the
+     * selected/default curve when present, or keeping the current curve when null.
+     */
+    fun resolveBrewReturnAction(
+        resultCode: Int,
+        okResultCode: Int,
+        returnedCurveId: String?,
+    ): BrewReturnAction {
+        if (resultCode != okResultCode) return BrewReturnAction.StayOnMenu
+        return BrewReturnAction.OpenExtraction(
+            curveId = returnedCurveId?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    }
+
+    fun isHoldStatus(storageStatus: String): Boolean =
+        storageStatus == BeanMetadataStore.STATUS_TRANSIT ||
+            storageStatus == BeanMetadataStore.STATUS_FROZEN
+
+    fun isHoldOnShelf(
+        balanceMg: Long,
+        batchMeta: BeanMetadataStore.BatchMetadata,
+    ): Boolean {
+        if (balanceMg <= 0L) return false
+        val status = BeanMetadataStore.effectiveStorageStatus(batchMeta)
+        return isHoldStatus(status)
+    }
+
     fun isEligibleOnShelf(
         balanceMg: Long,
         batchMeta: BeanMetadataStore.BatchMetadata,
@@ -710,7 +783,23 @@ internal object TodayBeanMenuLogic {
         if (balanceMg <= 0L) return false
         val status = BeanMetadataStore.effectiveStorageStatus(batchMeta)
         if (status == BeanMetadataStore.STATUS_DONE) return false
+        if (isHoldStatus(status)) return false
         return true
+    }
+
+    /** Concise single-line subtitle for the barista Manage dialog to distinguish same-name batches. */
+    fun formatManageBatchSubtitle(
+        batchLabel: String,
+        daysSinceRoast: Int?,
+        statusOrPhaseLabel: String?,
+        remainingGramsLabel: String? = null,
+    ): String {
+        val parts = mutableListOf<String>()
+        batchLabel.trim().takeIf { it.isNotEmpty() }?.let { parts += it }
+        daysSinceRoast?.takeIf { it >= 0 }?.let { parts += "D+${it.coerceAtMost(999)}" }
+        statusOrPhaseLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
+        remainingGramsLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { parts += it }
+        return parts.joinToString(" · ")
     }
 
     /**
@@ -1089,9 +1178,9 @@ internal object TodayBeanMenuLogic {
         sources: List<BatchSource>,
         hiddenBatchIds: Set<String>,
         today: LocalDate = LocalDate.now(),
+        shownHoldBatchIds: Set<String> = emptySet(),
     ): TodayBeanMenuCatalog {
-        val eligible = sources.mapIndexedNotNull { index, src ->
-            if (!isEligibleOnShelf(src.balance.balanceMg, src.batchMeta)) return@mapIndexedNotNull null
+        fun toMenuItem(index: Int, src: BatchSource, storageStatus: String): TodayBeanMenuItem {
             val batch = src.balance.batch
             val meta = src.beanMeta
             val batchMeta = src.batchMeta
@@ -1125,7 +1214,7 @@ internal object TodayBeanMenuLogic {
                 structuredRoastLevel = meta.roastLevel.trim(),
             )
             val effectiveRoast = meta.roastLevel.trim().ifEmpty { rescued.roastLevel }
-            TodayBeanMenuItem(
+            return TodayBeanMenuItem(
                 batchId = batch.id,
                 beanId = batch.bean.id,
                 displayName = displayName,
@@ -1159,11 +1248,34 @@ internal object TodayBeanMenuLogic {
                 rescuedProcess = rescued.process,
                 rescuedRoastLevel = rescued.roastLevel,
                 batchVersionTag = rescued.batchVersionTag,
+                storageStatus = storageStatus,
             )
-        }.sortedWith(ITEM_COMPARATOR)
+        }
 
-        val visible = eligible.filterNot { it.batchId in hiddenBatchIds }
-        return TodayBeanMenuCatalog(eligibleItems = eligible, visibleItems = visible)
+        val eligible = mutableListOf<TodayBeanMenuItem>()
+        val hold = mutableListOf<TodayBeanMenuItem>()
+        sources.forEachIndexed { index, src ->
+            val storageStatus = BeanMetadataStore.effectiveStorageStatus(src.batchMeta)
+            when {
+                isEligibleOnShelf(src.balance.balanceMg, src.batchMeta) -> {
+                    eligible += toMenuItem(index, src, storageStatus)
+                }
+                isHoldOnShelf(src.balance.balanceMg, src.batchMeta) -> {
+                    hold += toMenuItem(index, src, storageStatus)
+                }
+            }
+        }
+        val sortedEligible = eligible.sortedWith(ITEM_COMPARATOR)
+        val sortedHold = hold.sortedWith(ITEM_COMPARATOR)
+        val visible = (
+            sortedEligible.filterNot { it.batchId in hiddenBatchIds } +
+                sortedHold.filter { it.batchId in shownHoldBatchIds }
+            ).sortedWith(ITEM_COMPARATOR)
+        return TodayBeanMenuCatalog(
+            eligibleItems = sortedEligible,
+            visibleItems = visible,
+            holdItems = sortedHold,
+        )
     }
 
     private fun recencyDate(item: TodayBeanMenuItem): LocalDate? {
