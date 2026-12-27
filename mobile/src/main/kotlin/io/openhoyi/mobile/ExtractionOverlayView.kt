@@ -24,17 +24,31 @@ import kotlin.math.ceil
 /** A display-only, shared-time plot. Each metric retains its own physical range. */
 internal class ExtractionOverlayView(context: Context, private val visual: ExtractionHistoryVisualStyle? = null,
     private val embeddedHistory: Boolean = false, private val standalonePlotMinimumDp: Float? = null,
-    private val allowSampleInspection: Boolean = true, private val compactLiveAxes: Boolean = false) : LinearLayout(context) {
+    private val allowSampleInspection: Boolean = true, private val compactLiveAxes: Boolean = false,
+    private val compactPhoneStandalone: Boolean = false) : LinearLayout(context) {
     private val productRenderer = visual?.let {
         ProductHistoryChartRenderer(context, it, liveMode = !embeddedHistory,
-            standaloneAxes = standalonePlotMinimumDp != null, embeddedHistory = embeddedHistory,
-            compactLiveAxes = compactLiveAxes)
+            standaloneAxes = standalonePlotMinimumDp != null && !compactPhoneStandalone, embeddedHistory = embeddedHistory,
+            compactLiveAxes = compactLiveAxes || compactPhoneStandalone)
     }
     internal val standalonePlotMinimumHeightPx get() = standaloneMinimumPlotHeight(measuredWidth.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels)
     internal fun standaloneMinimumPlotHeight(width: Int) = standalonePlotMinimumDp?.let {
         configureStandaloneLegendBand(width)
-        requireNotNull(productRenderer).minimumHeightForPlot(it) + kotlin.math.ceil(requireNotNull(productRenderer).standaloneTitleExtra(
-            width, data) + requireNotNull(productRenderer).standaloneLegendExtra()).toInt()
+        val renderer = requireNotNull(productRenderer)
+        if (compactPhoneStandalone) {
+            renderer.minimumCompactStandaloneHeight(width, data, focusMetric, it)
+        } else {
+            renderer.minimumHeightForPlot(it) + kotlin.math.ceil(renderer.standaloneTitleExtra(
+                width, data) + renderer.standaloneLegendExtra()).toInt()
+        }
+    }
+    internal fun standaloneExplanationHeight(width: Int = measuredWidth): Int {
+        if (!compactPhoneStandalone || explanation.visibility != VISIBLE) return 0
+        explanation.measure(
+            MeasureSpec.makeMeasureSpec(width.coerceAtLeast(dp(96f).toInt()), MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        return explanation.measuredHeight
     }
     internal val standaloneHeaderMinimumHeightPx: Int? get() = standalonePlotMinimumDp?.let {
         // Real whole controls and individual original text lines must remain revealable in the native scroll.
@@ -396,7 +410,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         orientation = VERTICAL
         addView(compactNotice, LayoutParams(-1, -2))
         addView(legend, LayoutParams(-1, -2))
-        if (visual == null || !embeddedHistory) addView(explanation, LayoutParams(-1, -2))
+        if ((visual == null || !embeddedHistory) && !compactPhoneStandalone) addView(explanation, LayoutParams(-1, -2))
         addView(referenceCaption, LayoutParams(-1, -2))
     }
     private val header = ScrollView(context).apply {
@@ -488,11 +502,17 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(if (embeddedHistory && visual != null) visual.embeddedChartSurface
-            else visual?.palette?.surface ?: context.getColor(R.color.mobile_surface))
+        setBackgroundColor(when {
+            compactPhoneStandalone && visual?.palette?.studio == true -> Color.TRANSPARENT
+            embeddedHistory && visual != null -> visual.embeddedChartSurface
+            else -> visual?.palette?.surface ?: context.getColor(R.color.mobile_surface)
+        })
         addView(header, LayoutParams(-1, -2))
         addView(fixedAxisNotice, LayoutParams(-1, -2))
         addView(plot, LayoutParams(-1, 0, 1f))
+        if (compactPhoneStandalone) {
+            addView(explanation, LayoutParams(-1, -2))
+        }
         if (standalonePlotMinimumDp != null) {
             // Dedicated history: slim centered controls precede the axes and real plot.
             explanation.tag = "product/history/chart-explanation"
@@ -500,6 +520,10 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         }
         visual?.palette?.let { style ->
             listOf(compactNotice, explanation, referenceCaption, fixedAxisNotice).forEach { style.apply(it, TaskProductVisualStyle.auxiliary, true) }
+            if (compactPhoneStandalone) {
+                style.apply(explanation, TaskProductVisualStyle.Type(12, 400, 16), true)
+                explanation.setPadding(dp(8f).toInt(), dp(2f).toInt(), dp(8f).toInt(), dp(4f).toInt())
+            }
         }
         if (visual != null && embeddedHistory) {
             explanation.tag = "product/history/chart-explanation"
@@ -514,40 +538,55 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     internal val standaloneLegendOverlapsAxes get() = standalonePlotMinimumDp != null && productRenderer?.standaloneLegendBand == true
     private fun configureStandaloneLegendBand(width: Int) {
         if (standalonePlotMinimumDp == null) return
-        val insets = requireNotNull(productRenderer).standaloneCaptionInsets(width, data)
+        val renderer = requireNotNull(productRenderer)
+        val insets = if (compactPhoneStandalone) renderer.liveAxisHeaderCenterGap(width, data, focusMetric)
+            else renderer.standaloneCaptionInsets(width, data)
+        val itemPaddingPx = dp(if (compactPhoneStandalone) 8f else 16f).toInt()
         val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         var wantedHeight = dp(48f).toInt()
         val wanted = (0 until legend.childCount).sumOf { index ->
             val body=(legend.getChildAt(index) as android.widget.FrameLayout).getChildAt(0)
             body.measure(natural,natural);wantedHeight=maxOf(wantedHeight,body.measuredHeight)
-            maxOf(dp(48f).toInt(),body.measuredWidth + dp(16f).toInt())
+            maxOf(dp(48f).toInt(),body.measuredWidth + itemPaddingPx)
         }
         standaloneLegendLeft = kotlin.math.ceil(insets?.first ?: 0f).toInt()
         standaloneLegendWidth = (width - standaloneLegendLeft - kotlin.math.ceil(insets?.second ?: 0f).toInt()).coerceAtLeast(0)
-        requireNotNull(productRenderer).standaloneLegendBand = insets != null && explanation.visibility != VISIBLE && fixedAxisNotice.visibility != VISIBLE && wanted <= standaloneLegendWidth && wanted > 0 && wantedHeight <= dp(48f).toInt()
-        standaloneLegendCenterPx = requireNotNull(productRenderer).bounds(width, dp(1000f).toInt(), data, focusMetric, false).centerX() - standaloneLegendLeft
+        val explanationBlocksOverlap = !compactPhoneStandalone && explanation.visibility == VISIBLE
+        renderer.standaloneLegendBand = insets != null && !explanationBlocksOverlap && fixedAxisNotice.visibility != VISIBLE && wanted <= standaloneLegendWidth && wanted > 0 && wantedHeight <= dp(48f).toInt()
+        standaloneLegendCenterPx = renderer.bounds(width, dp(1000f).toInt(), data, focusMetric, false).centerX() - standaloneLegendLeft
     }
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         if (standalonePlotMinimumDp == null) { super.onLayout(changed,l,t,r,b); return }
+        val explanationHeight = if (compactPhoneStandalone && explanation.visibility == VISIBLE) explanation.measuredHeight else 0
         if (standaloneLegendOverlapsAxes) {
-            plot.layout(0,0,width,height)
-            header.layout(standaloneLegendLeft,0,standaloneLegendLeft+standaloneLegendWidth,header.measuredHeight)
+            val plotBottom = (height - explanationHeight).coerceAtLeast(0)
+            plot.layout(0, 0, width, plotBottom)
+            header.layout(standaloneLegendLeft, 0, standaloneLegendLeft + standaloneLegendWidth, header.measuredHeight)
+            if (explanationHeight > 0) explanation.layout(0, plotBottom, width, plotBottom + explanationHeight)
         } else {
-            header.layout(0,0,width,header.measuredHeight)
+            header.layout(0, 0, width, header.measuredHeight)
             val noticeHeight = fixedAxisNoticeHeight(width)
-            fixedAxisNotice.layout(0,header.measuredHeight,width,header.measuredHeight+noticeHeight)
-            plot.layout(0,header.measuredHeight+noticeHeight,width,header.measuredHeight+noticeHeight+plot.measuredHeight)
+            fixedAxisNotice.layout(0, header.measuredHeight, width, header.measuredHeight + noticeHeight)
+            val plotTop = header.measuredHeight + noticeHeight
+            val plotBottom = if (explanationHeight > 0) (height - explanationHeight).coerceAtLeast(plotTop) else plotTop + plot.measuredHeight
+            plot.layout(0, plotTop, width, plotBottom)
+            if (explanationHeight > 0) explanation.layout(0, plotBottom, width, plotBottom + explanationHeight)
         }
     }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
         val height = (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(0)
-        configureStandaloneLegendBand(MeasureSpec.getSize(widthMeasureSpec))
+        configureStandaloneLegendBand(width)
+        val explanationHeight = if (compactPhoneStandalone && explanation.visibility == VISIBLE) {
+            explanation.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            explanation.measuredHeight
+        } else 0
         if (standaloneLegendOverlapsAxes) {
-            val width = MeasureSpec.getSize(widthMeasureSpec)
             header.measure(MeasureSpec.makeMeasureSpec(standaloneLegendWidth, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(dp(48f).toInt(), MeasureSpec.EXACTLY))
-            plot.measure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(height,MeasureSpec.EXACTLY))
-            setMeasuredDimension(width,height)
+            plot.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec((height - explanationHeight).coerceAtLeast(0), MeasureSpec.EXACTLY))
+            setMeasuredDimension(width, height)
             return
         }
         if (liveCompactChrome) {
@@ -557,10 +596,10 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         }
         if (standalonePlotMinimumDp != null) header.measure(widthMeasureSpec,
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        val plotMinimum = standaloneMinimumPlotHeight(MeasureSpec.getSize(widthMeasureSpec)) ?: plot.minimumAxisHeight(MeasureSpec.getSize(widthMeasureSpec))
+        val plotMinimum = standaloneMinimumPlotHeight(width) ?: plot.minimumAxisHeight(width)
         val headerMinimum = standaloneHeaderMinimumHeightPx ?: dp(48f).toInt()
-        val noticeHeight = fixedAxisNoticeHeight(MeasureSpec.getSize(widthMeasureSpec))
-        val compact = height < plotMinimum + headerMinimum + noticeHeight
+        val noticeHeight = fixedAxisNoticeHeight(width)
+        val compact = height < plotMinimum + headerMinimum + noticeHeight + explanationHeight
         if (compact != compactMode) {
             compactMode = compact
             compactNotice.visibility = if (compact) VISIBLE else GONE
@@ -569,7 +608,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             if (compact) header.scrollTo(0, 0)
         }
         // The notice replaces an unusable plot; only the native header scrolls.
-        val cap = (height - noticeHeight - if (compact) 0 else plotMinimum).coerceAtLeast(0)
+        val cap = (height - noticeHeight - explanationHeight - if (compact) 0 else plotMinimum).coerceAtLeast(0)
         header.measure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST))
         val wanted = header.measuredHeight.coerceAtMost(cap)
         if (header.layoutParams.height != wanted) header.layoutParams.height = wanted
@@ -717,11 +756,20 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         quantity.addView(number); quantity.addView(unit, LayoutParams(-2, -2).apply { marginStart = dp(4f).toInt() })
         if (standalonePlotMinimumDp != null) {
             body.removeView(name)
-            val row = StandaloneReadoutRow(context, palette.dp(6))
+            val row = StandaloneReadoutRow(context, palette.dp(if (compactPhoneStandalone) 4 else 6))
             row.addView(name, ViewGroup.LayoutParams(-2, -2)); row.addView(quantity, ViewGroup.LayoutParams(-2, -2))
             body.addView(row, LayoutParams(-1, -2))
-            palette.apply(number, TaskProductVisualStyle.Type(18, 500, 24))
-            palette.apply(unit, TaskProductVisualStyle.Type(14, 400, 20))
+            if (compactPhoneStandalone) {
+                body.setPadding(dp(2f).toInt(), 0, dp(2f).toInt(), 0)
+                palette.apply(name, TaskProductVisualStyle.Type(12, 400, 18))
+                name.setTextColor(metricColor(metric))
+                palette.apply(number, TaskProductVisualStyle.Type(13, 550, 18))
+                number.fontFeatureSettings = "tnum"
+                palette.apply(unit, TaskProductVisualStyle.Type(11, 400, 16))
+            } else {
+                palette.apply(number, TaskProductVisualStyle.Type(18, 500, 24))
+                palette.apply(unit, TaskProductVisualStyle.Type(14, 400, 20))
+            }
         } else body.addView(quantity)
         val range = palette.text("", TaskProductVisualStyle.Type(12, 400, 18), "chart-range:$metric", true)
         body.addView(range)
@@ -819,9 +867,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     }
 
     private fun hasGaps() = listOf(points, reference).any { samples ->
-        samples.zipWithNext().any { (a, b) -> b.elapsedMs - a.elapsedMs > 1500 } ||
-            samples.any { it.weightHundredthsGram == null } && samples.any { it.weightHundredthsGram != null } ||
-            samples.any { it.chartPressureBar == null }
+        ShotSampleGapPolicy.hasGaps(samples, livePauseBaseline = liveChart)
     }
 
     private fun fixedAxisWarning(): String {
@@ -1058,10 +1104,11 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             }
             if((liveCompactChrome && resources.configuration.orientation!=android.content.res.Configuration.ORIENTATION_PORTRAIT) || standalonePlotMinimumDp != null) {
                 val unspecified=MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED)
+                val itemPad = dp(if (compactPhoneStandalone) 8f else 16f).toInt()
                 val widths=(0 until childCount).map { i ->
                     val body=(getChildAt(i) as android.widget.FrameLayout).getChildAt(0)
                     body.measure(unspecified,unspecified)
-                    body.measuredWidth+dp(16f).toInt()
+                    maxOf(dp(48f).toInt(), body.measuredWidth + itemPad)
                 }
                 if(widths.sum()<=available) {
                     var wantedHeight=dp(48f).toInt()

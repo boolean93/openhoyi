@@ -83,6 +83,9 @@ abstract class ThemedActivity : FragmentActivity() {
         theme.applyStyle(appliedAppearance.palette.nativeOverlay, true)
         if (resources.configuration.locales[0].language == "zh") theme.applyStyle(R.style.MobileChineseTypography, true)
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            window.decorView.isForceDarkAllowed = false
+        }
         EdgeToEdgeWindow.apply(this, appliedAppearance.dark)
     }
 

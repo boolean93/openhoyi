@@ -241,33 +241,83 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
         renderEmbeddedHistoryPreview(body, entry, curve, permanent, app.journalResult.isFailure, openFullPage, visual)
         return
     }
-    val identity = HistoryVisualFlow(this, style.dp(16), style.dp(8)).apply { tag = "product/history/identity-meta" }
-    val curveName = style.text(curve, TaskProductVisualStyle.body, "product/history/identity")
-    val started = style.text(date(entry.startedAtMs), TaskProductVisualStyle.auxiliary, "product/history/date", true)
-    identity.addView(curveName)
-    identity.addView(started)
-    if (entry.status != ShotHistory.Status.ENDED) identity.addView(style.text(status(entry.status), TaskProductVisualStyle.auxiliary, "product/history/status").apply {
-        setTextColor(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningInk else style.accent)
-        background = style.shape(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningSurface else style.selected)
-        keepOwnBackdropTreatment()
-        setPadding(style.dp(8), 0, style.dp(8), 0)
-    })
-
-    val plot = StandaloneHistoryPlot(this, visual)
+    val isPhone = TaskLayoutPolicy.isPhone(resources.configuration.smallestScreenWidthDp)
+    val phoneLandscape = isPhone &&
+        resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_PORTRAIT
+    val reviewFields = permanent?.notes?.let(::historyReviewFields)
+    val plot = StandaloneHistoryPlot(this, visual, phoneLandscape = phoneLandscape)
     val viewport = StandaloneHistoryViewport(this, plot)
     body.addView(viewport, LinearLayout.LayoutParams(-1, 0, 1f))
-    val top = HistoryToolbarRow(this, style.dp(16), style.dp(4)) {
-        val natural = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
-        curveName.measure(natural, natural)
-        started.measure(natural, natural)
-        curveName.measuredWidth + style.dp(16) + started.measuredWidth
+    if (phoneLandscape) {
+        val backButton = android.widget.ImageButton(this).apply {
+            contentDescription = getString(R.string.ui_back)
+            setImageDrawable(HomeVisualIcon.drawable(this@renderProductHistoryDetail, "back", style.accent))
+            setPadding(style.dp(12), style.dp(12), style.dp(12), style.dp(12))
+            minimumWidth = style.dp(48); minimumHeight = style.dp(48)
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(style.selected),
+                null, style.shape(android.graphics.Color.WHITE, radius = 999),
+            )
+            setOnClickListener { finish() }
+        }
+        val curveName = style.text(curve, TaskProductVisualStyle.Type(14, 550, 18), "product/history/identity").apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val started = style.text(date(entry.startedAtMs), TaskProductVisualStyle.Type(11, 400, 15), "product/history/date", true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val subRow = style.row().apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(started, LinearLayout.LayoutParams(-2, -2))
+            if (entry.status != ShotHistory.Status.ENDED) {
+                addView(style.text(status(entry.status), TaskProductVisualStyle.Type(11, 400, 15), "product/history/status").apply {
+                    setTextColor(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningInk else style.accent)
+                    background = style.shape(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningSurface else style.selected, radius = 8)
+                    keepOwnBackdropTreatment()
+                    setPadding(style.dp(6), 0, style.dp(6), 0)
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(6) })
+            }
+        }
+        val textColumn = style.column("product/history/identity-meta").apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(curveName, LinearLayout.LayoutParams(-1, -2))
+            addView(subRow, LinearLayout.LayoutParams(-1, -2))
+        }
+        val leading = style.row().apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(backButton, LinearLayout.LayoutParams(style.dp(48), style.dp(48)))
+            addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(4) })
+            protectPhotoSection(style)
+        }
+        val actions = historyShotActions(style, entry.id, reviewFields, compactLandscape = true)
+        val top = PhoneLandscapeDetailTopBar(this, style, leading, actions)
+        style.add(plot, top)
+    } else {
+        val identity = HistoryVisualFlow(this, style.dp(16), style.dp(8)).apply { tag = "product/history/identity-meta" }
+        val curveName = style.text(curve, TaskProductVisualStyle.body, "product/history/identity")
+        val started = style.text(date(entry.startedAtMs), TaskProductVisualStyle.auxiliary, "product/history/date", true)
+        identity.addView(curveName)
+        identity.addView(started)
+        if (entry.status != ShotHistory.Status.ENDED) identity.addView(style.text(status(entry.status), TaskProductVisualStyle.auxiliary, "product/history/status").apply {
+            setTextColor(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningInk else style.accent)
+            background = style.shape(if (entry.status == ShotHistory.Status.UNKNOWN) visual.warningSurface else style.selected)
+            keepOwnBackdropTreatment()
+            setPadding(style.dp(8), 0, style.dp(8), 0)
+        })
+        val top = HistoryToolbarRow(this, style.dp(16), style.dp(4)) {
+            val natural = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+            curveName.measure(natural, natural)
+            started.measure(natural, natural)
+            curveName.measuredWidth + style.dp(16) + started.measuredWidth
+        }
+        curveName.protectPhotoSection(style, group = identity)
+        started.protectPhotoSection(style, group = identity)
+        top.addView(identity)
+        top.addView(historyShotActions(style, entry.id, reviewFields))
+        style.add(plot, top)
     }
-    curveName.protectPhotoSection(style, group = identity)
-    started.protectPhotoSection(style, group = identity)
-    top.addView(identity)
-    val reviewFields = permanent?.notes?.let(::historyReviewFields)
-    top.addView(historyShotActions(style, entry.id, reviewFields))
-    style.add(plot, top)
     if (entry.status == ShotHistory.Status.UNKNOWN) style.add(plot, style.text(getString(R.string.history_unknown_warning),
         TaskProductVisualStyle.auxiliary, "product/history/warning").apply {
         setTextColor(visual.warningInk)
@@ -293,7 +343,16 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
         if (entry.weightHundredthsGram != null) "g" else null, "product/history/weight")
     // This is a sample observation, not an inferred final outcome or stored new field.
     val sampledWater = metric(R.string.m5_last_sample_water, "—", null, "product/history/sampled-water")
-    val chart = ShotChartView(this, visual, standalonePlotMinimumDp = 160f).apply {
+    val chart = ShotChartView(
+        this,
+        visual,
+        standalonePlotMinimumDp = if (phoneLandscape) {
+            StandaloneHistoryViewportBudget.PHONE_LANDSCAPE_PLOT_MINIMUM_DP
+        } else {
+            StandaloneHistoryViewportBudget.TABLET_PLOT_MINIMUM_DP
+        },
+        compactPhoneStandalone = isPhone,
+    ).apply {
         background = style.shape(if (style.studio) style.page else style.surface)
         clipToOutline = true
         keepOwnBackdropTreatment()
@@ -301,7 +360,7 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
         contentDescription = getString(R.string.extraction_chart)
     }
     plot.chart = chart
-    plot.addView(chart, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = style.dp(4) })
+    plot.addView(chart, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = style.dp(if (phoneLandscape) 2 else 4) })
     val summary = style.column("product/history/summary")
     style.add(summary, metrics)
     val chartStatus = style.text(getString(R.string.history_loading_samples), TaskProductVisualStyle.auxiliary,
@@ -562,71 +621,160 @@ private fun Button.showHistoryReviewLabel(hasNotes: Boolean) {
     )
 }
 
+internal data class PhoneHistoryPrimaryCapsulePalette(
+    val fill: Int,
+    val border: Int?,
+    val ink: Int,
+    val ripple: Int,
+)
+
+/**
+ * Low-glare Studio primary capsule palette for phone history actions (aligned with PR #357
+ * [ExtractionComparePresentation.activePalette]), preventing blinding white slabs on OLED dark screens.
+ * Classic palettes retain brand primary colors. Tablets never call this helper.
+ */
+internal fun phoneHistoryPrimaryCapsulePalette(
+    studio: Boolean,
+    dark: Boolean,
+    photoWallpaper: Boolean,
+    stylePrimary: Int,
+    styleOnPrimary: Int,
+): PhoneHistoryPrimaryCapsulePalette {
+    if (studio) {
+        val active = ExtractionComparePresentation.activePalette(
+            studio = true,
+            dark = dark,
+            photoWallpaper = photoWallpaper,
+            classicAccent = stylePrimary,
+            classicSurfaceFill = stylePrimary,
+        )
+        return PhoneHistoryPrimaryCapsulePalette(
+            fill = active.fill,
+            border = active.border,
+            ink = active.ink,
+            ripple = if (dark) 0x338DC3FF else 0x26185296,
+        )
+    }
+    return PhoneHistoryPrimaryCapsulePalette(
+        fill = stylePrimary,
+        border = null,
+        ink = styleOnPrimary,
+        ripple = 0x33FFFFFF,
+    )
+}
+
 private fun ThemedActivity.styleCompactPhoneHistoryAction(
     button: Button,
     style: TaskProductVisualStyle,
     iconKind: String,
     primary: Boolean,
+    compactLandscape: Boolean = false,
 ) {
-    style.apply(button, TaskProductVisualStyle.Type(14, 500, 20))
+    val dark = HoyiUi.dark(this)
+    val primaryPalette = phoneHistoryPrimaryCapsulePalette(
+        studio = style.studio,
+        dark = dark,
+        photoWallpaper = false,
+        stylePrimary = style.primary,
+        styleOnPrimary = style.onPrimary,
+    )
+    val textSp = if (compactLandscape) 13 else 14
+    val lineSp = if (compactLandscape) 18 else 20
+    val visualHeightDp = if (compactLandscape) 32f else 36f
+    val verticalInsetDp = if (compactLandscape) 8 else 6
+    val iconSizeDp = if (compactLandscape) 15 else 16
+    val baseTextMarginDp = if (compactLandscape) 10f else 11f
+
+    style.apply(button, TaskProductVisualStyle.Type(textSp, 500, lineSp))
     button.gravity = android.view.Gravity.CENTER
     button.minHeight = style.dp(48)
     button.minimumHeight = style.dp(48)
+    // Clear Material Button's default 88dp minWidth so short CJK labels stay compact while keeping 48dp touch floor.
+    button.minWidth = 0
     button.minimumWidth = style.dp(48)
-    if (style.studio) {
-        StudioCapsuleGeometry.applyTo(button, heightDp = 38f, verticalPaddingDp = 6, baseTextMarginDp = 12f, leadingIconDp = 16f)
-    } else {
-        button.setPadding(style.dp(10), style.dp(6), style.dp(10), style.dp(6))
-    }
     button.setTextColor(android.content.res.ColorStateList(
         arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-        intArrayOf(style.onDisabled, if (primary) style.onPrimary else style.accent),
+        intArrayOf(style.onDisabled, if (primary) primaryPalette.ink else style.accent),
     ))
-    HomeVisualIcon.buttonIcon(button, iconKind, iconSizeDp = 16, gapDp = 4, strokeDp = 1.2f)
-    val verticalInset = style.dp(5)
-    fun pill(fill: Int, outline: Boolean): android.graphics.drawable.Drawable =
-        android.graphics.drawable.InsetDrawable(
-            style.shape(fill, outline = outline, radius = if (style.studio) 999 else 10),
-            0, verticalInset, 0, verticalInset,
-        )
+    HomeVisualIcon.buttonIcon(button, iconKind, iconSizeDp = iconSizeDp, gapDp = 4, strokeDp = 1.2f)
+    val verticalInset = style.dp(verticalInsetDp)
+    val cornerRadius = if (style.studio) 999 else 10
+    fun pill(fill: Int, strokeColor: Int?): android.graphics.drawable.Drawable {
+        val shape = style.shape(fill, outline = false, radius = cornerRadius).apply {
+            if (strokeColor != null) setStroke(style.dp(1).coerceAtLeast(1), strokeColor)
+        }
+        return android.graphics.drawable.InsetDrawable(shape, 0, verticalInset, 0, verticalInset)
+    }
     fun buildBackground(photo: Boolean): android.graphics.drawable.Drawable {
+        val activePrimary = if (primary) phoneHistoryPrimaryCapsulePalette(
+            studio = style.studio,
+            dark = dark,
+            photoWallpaper = photo,
+            stylePrimary = style.primary,
+            styleOnPrimary = style.onPrimary,
+        ) else null
         val normalFill = when {
-            primary -> style.primary
+            activePrimary != null -> activePrimary.fill
+            style.studio && photo -> wallpaperTint(style.surface, 220)
             style.studio -> style.surface
             photo -> wallpaperTint(style.surface)
             else -> android.graphics.Color.TRANSPARENT
         }
-        fun ripple(fill: Int, border: Boolean) = android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(if (primary) 0x33FFFFFF else style.selected),
-            pill(fill, border && !style.studio),
-            pill(android.graphics.Color.WHITE, false),
+        val normalStroke = when {
+            activePrimary != null -> activePrimary.border
+            else -> style.border
+        }
+        val rippleColor = activePrimary?.ripple ?: style.selected
+        fun ripple(fill: Int, strokeColor: Int?) = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(rippleColor),
+            pill(fill, strokeColor),
+            pill(android.graphics.Color.WHITE, null),
         )
         return android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), pill(style.disabled, false))
+            addState(intArrayOf(-android.R.attr.state_enabled), pill(style.disabled, null))
             addState(
                 intArrayOf(android.R.attr.state_focused),
-                ripple(if (primary) style.primary else style.selected, true),
+                ripple(activePrimary?.fill ?: style.selected, activePrimary?.border ?: style.border),
             )
-            addState(intArrayOf(), ripple(normalFill, !primary))
+            addState(intArrayOf(), ripple(normalFill, normalStroke))
+        }
+    }
+    fun applyPadding() {
+        if (style.studio) {
+            StudioCapsuleGeometry.applyTo(
+                button,
+                heightDp = visualHeightDp,
+                verticalPaddingDp = verticalInsetDp,
+                baseTextMarginDp = baseTextMarginDp,
+                leadingIconDp = iconSizeDp.toFloat(),
+            )
+        } else {
+            button.setPadding(style.dp(10), verticalInset, style.dp(10), verticalInset)
         }
     }
     button.keepOwnBackdropTreatment()
+    // Apply padding strictly AFTER setting the InsetDrawable background so View.setBackgroundDrawable cannot clobber it.
     button.background = buildBackground(false)
-    if (!primary) {
+    applyPadding()
+    if (!primary || style.studio) {
         button.observeActiveWallpaper((application as MobileApplication).pageBackgrounds) { photo ->
             button.background = buildBackground(photo)
+            applyPadding()
         }
     }
 }
 
 private fun ThemedActivity.historyShotActions(
-    style: TaskProductVisualStyle, shotId: String, reviewFields: Map<Int, String>?,
+    style: TaskProductVisualStyle,
+    shotId: String,
+    reviewFields: Map<Int, String>?,
+    compactLandscape: Boolean = false,
 ): HistoryShotActionGroup {
     val compactPhone = TaskLayoutPolicy.isPhone(resources.configuration.smallestScreenWidthDp)
     return HistoryShotActionGroup(this, style, compactPhone).apply {
         fun addAction(button: Button, iconKind: String, primary: Boolean = false) {
             if (compactPhone) {
-                styleCompactPhoneHistoryAction(button, style, iconKind, primary)
+                styleCompactPhoneHistoryAction(button, style, iconKind, primary, compactLandscape = compactLandscape)
             } else {
                 button.minHeight = style.dp(48)
                 button.minimumHeight = style.dp(48)
@@ -936,8 +1084,62 @@ private class StandaloneHistoryViewport(context: android.content.Context, privat
     }
 }
 
+/** Phone-landscape-only merged header: `[<-] recipe + date` on left, compact action capsules on right. */
+private class PhoneLandscapeDetailTopBar(
+    context: android.content.Context,
+    style: TaskProductVisualStyle,
+    private val leading: View,
+    private val actions: HistoryShotActionGroup,
+) : android.view.ViewGroup(context) {
+    private val gapPx = style.dp(8)
+    private val rowGapPx = style.dp(4)
+    private val minLeadingPx = style.dp(156)
+    private var inline = true
+
+    init {
+        addView(leading)
+        addView(actions)
+    }
+
+    override fun generateDefaultLayoutParams() = LayoutParams(-2, -2)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val available = MeasureSpec.getSize(widthMeasureSpec)
+        val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        actions.measure(MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST), free)
+        inline = minLeadingPx + gapPx + actions.measuredWidth <= available
+        val leadingWidth = if (inline) (available - gapPx - actions.measuredWidth).coerceAtLeast(0) else available
+        leading.measure(MeasureSpec.makeMeasureSpec(leadingWidth, MeasureSpec.EXACTLY), free)
+        val height = if (inline) {
+            maxOf(leading.measuredHeight, actions.measuredHeight)
+        } else {
+            leading.measuredHeight + rowGapPx + actions.measuredHeight
+        }
+        setMeasuredDimension(resolveSize(available, widthMeasureSpec), resolveSize(height, heightMeasureSpec))
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        fun place(view: View, x: Int, y: Int) {
+            val left = if (rtl) width - x - view.measuredWidth else x
+            view.layout(left, y, left + view.measuredWidth, y + view.measuredHeight)
+        }
+        if (inline) {
+            place(leading, 0, (height - leading.measuredHeight) / 2)
+            place(actions, width - actions.measuredWidth, (height - actions.measuredHeight) / 2)
+        } else {
+            place(leading, 0, 0)
+            place(actions, 0, leading.measuredHeight + rowGapPx)
+        }
+    }
+}
+
 /** Chart owns the remaining height; a 160dp real plot survives short windows through page scrolling. */
-private class StandaloneHistoryPlot(context: android.content.Context, visual: ExtractionHistoryVisualStyle) : LinearLayout(context) {
+private class StandaloneHistoryPlot(
+    context: android.content.Context,
+    visual: ExtractionHistoryVisualStyle,
+    private val phoneLandscape: Boolean = false,
+) : LinearLayout(context) {
     private val style = visual.palette
     val metricCells = mutableListOf<EmbeddedHistoryMetricCell>()
     lateinit var chart: ShotChartView
@@ -949,7 +1151,9 @@ private class StandaloneHistoryPlot(context: android.content.Context, visual: Ex
         val width = android.view.View.MeasureSpec.getSize(widthMeasureSpec)
         val exact = android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY)
         val natural = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
-        var chrome = paddingTop + paddingBottom
+        val chartIndex = indexOfChild(chart)
+        var topChrome = paddingTop
+        var footerChrome = paddingBottom
         var notesHeight = 0
         for (index in 0 until childCount) {
             val child = getChildAt(index)
@@ -957,28 +1161,52 @@ private class StandaloneHistoryPlot(context: android.content.Context, visual: Ex
             child.forceLayout(); child.measure(exact, natural)
             val params = child.layoutParams as LayoutParams
             val sectionHeight = child.measuredHeight + params.topMargin + params.bottomMargin
-            if (child === notes) notesHeight = sectionHeight else chrome += sectionHeight
+            when {
+                child === notes -> notesHeight = sectionHeight
+                index < chartIndex -> topChrome += sectionHeight
+                else -> footerChrome += sectionHeight
+            }
         }
+        val chrome = topChrome + footerChrome
         val overlay = chart.getChildAt(0) as LinearLayout
         val header = requireNotNull(overlay.findViewWithTag<ScrollView>("product/extraction/chart-header"))
         val headerContent = header.getChildAt(0)
         headerContent.forceLayout(); headerContent.measure(exact, natural)
         val axesAndPlot = requireNotNull(chart.standaloneMinimumPlotHeight(width))
-        val chartMinimum = axesAndPlot + (if (chart.standaloneLegendOverlapsAxes) 0 else headerContent.measuredHeight) + (overlay as ExtractionOverlayView).fixedAxisNoticeHeight(width) + overlay.paddingTop + overlay.paddingBottom
+        val explanationHeight = chart.standaloneExplanationHeight(width)
+        val chartMinimum = axesAndPlot +
+            (if (chart.standaloneLegendOverlapsAxes) 0 else headerContent.measuredHeight) +
+            (overlay as ExtractionOverlayView).fixedAxisNoticeHeight(width) +
+            explanationHeight +
+            overlay.paddingTop + overlay.paddingBottom
         val params = chart.layoutParams as LayoutParams
         val margins = params.topMargin + params.bottomMargin
-        // Show the start of a saved review when there is room; long notes never shrink the plot below its minimum.
-        val initialNotesSpace = minOf(notesHeight, style.dp(96))
-        val chartHeight = maxOf(chartMinimum, viewportHeightPx - chrome - margins - initialNotesSpace)
-        val contentHeight = chrome + margins + chartHeight + notesHeight
+        val budget = StandaloneHistoryViewportBudget.compute(
+            viewportHeightPx = viewportHeightPx,
+            topChromePx = topChrome,
+            footerChromePx = footerChrome,
+            chartMarginsPx = margins,
+            chartMinimumPx = chartMinimum,
+            notesHeightPx = notesHeight,
+            initialNotesCapPx = style.dp(96),
+            phoneLandscape = phoneLandscape,
+        )
+        val chartHeight = budget.chartHeightPx
+        val contentHeight = budget.contentHeightPx
+        val minimumPlotDp = if (phoneLandscape) {
+            StandaloneHistoryViewportBudget.PHONE_LANDSCAPE_PLOT_MINIMUM_DP.toInt()
+        } else {
+            StandaloneHistoryViewportBudget.TABLET_PLOT_MINIMUM_DP.toInt()
+        }
         params.height = chartHeight; params.weight = 0f
         productLayoutEvidence.put("availableHeightPx", viewportHeightPx).put("availableWidthPx", width)
             .put("resolvedChromeNaturalPx", chrome).put("chartNativeHeaderNaturalPx", headerContent.measuredHeight)
             .put("chartActualPaintAxisMinimumPx", axesAndPlot).put("chartMinimumPx", chartMinimum)
-            .put("minimumPlotDp", 160).put("actualRendererMode", chart.plotRendererMode)
+            .put("minimumPlotDp", minimumPlotDp).put("actualRendererMode", chart.plotRendererMode)
             .put("localContentScroll", contentHeight > viewportHeightPx)
             .put("contentHeightPx", contentHeight).put("chartFirst", true)
-            .put("chartBudgetSource", "complete_native_readouts_below_same_renderer_160dp_plot")
+            .put("chartBudgetSource", if (phoneLandscape) "phone_landscape_first_screen_fit_compact_four_axis"
+                else "complete_native_readouts_below_same_renderer_160dp_plot")
         super.onMeasure(widthMeasureSpec, android.view.View.MeasureSpec.makeMeasureSpec(contentHeight, android.view.View.MeasureSpec.EXACTLY))
     }
 }
