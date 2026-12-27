@@ -12,14 +12,21 @@ import org.json.JSONObject
 import java.util.Locale
 
 /** M1's explicit native glyphs. Decorative only; owning action containers retain their callbacks. */
-internal class HomeVisualIcon(context: Context, private val kind: String, private val tint: Int,
+internal class HomeVisualIcon(context: Context, private val kind: String, private var tint: Int,
     private val strokeDp: Float = 1f, private val solidAccents: Boolean = false) : View(context) {
     var productDrawEvidence = JSONObject()
         private set
+    internal var drawTintOverride: Int? = null
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+    internal fun setTintColor(color: Int) {
+        if (tint == color) return
+        tint = color
+        invalidate()
+    }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        productDrawEvidence = drawGlyph(context, canvas, width, height, kind, tint, tag, strokeDp, solidAccents)
+        val activeTint = drawTintOverride ?: tint
+        productDrawEvidence = drawGlyph(context, canvas, width, height, kind, activeTint, tag, strokeDp, solidAccents)
     }
     companion object {
         fun buttonIcon(

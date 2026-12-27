@@ -1,16 +1,27 @@
 package io.openhoyi.mobile
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
-import android.text.style.ForegroundColorSpan
+import android.text.style.CharacterStyle
 import android.text.style.MetricAffectingSpan
+import android.text.style.UpdateAppearance
 import android.view.Gravity
 import android.view.View
+import android.view.animation.LinearInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.*
 
 internal class TaskNavigationView(private val activity: Activity, private val productVisualStyle: TaskProductVisualStyle? = null,
@@ -25,14 +36,66 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         val mode: TaskNavigationMode,
         val includeTools: Boolean,
         val compactRailGapDp: Int?,
-        val locked: Boolean,
         val visibility: NavigationVisibility,
     )
+    private data class LayoutSignature(
+        val mode: TaskNavigationMode,
+        val width: Int,
+        val height: Int,
+        val paddingLeft: Int,
+        val paddingTop: Int,
+        val paddingRight: Int,
+        val paddingBottom: Int,
+        val fontScale: Float,
+    )
+    private data class TabEntry(
+        val destination: TaskDestination,
+        val item: LinearLayout,
+        val glyph: View,
+        val label: NavTabLabelView,
+        val accessibleLabel: String,
+        val brandHome: Boolean,
+        val studioStyled: Boolean,
+    )
+
     private var rendered: RenderState? = null
     private var navigationLocked = false
     private var lockedToast: Toast? = null
     private var basePadding = SystemBarInsets.ZERO
     private var systemBarInsets = SystemBarInsets.ZERO
+
+    private val tabEntries = mutableListOf<TabEntry>()
+    private val entryByItem = LinkedHashMap<View, TabEntry>()
+    private var selectedDestination: TaskDestination? = null
+
+    private val leadInterpolator = PathInterpolator(
+        NavTabLiquidMotion.LEAD_X1,
+        NavTabLiquidMotion.LEAD_Y1,
+        NavTabLiquidMotion.LEAD_X2,
+        NavTabLiquidMotion.LEAD_Y2,
+    )
+    private val trailInterpolator = PathInterpolator(
+        NavTabLiquidMotion.TRAIL_X1,
+        NavTabLiquidMotion.TRAIL_Y1,
+        NavTabLiquidMotion.TRAIL_X2,
+        NavTabLiquidMotion.TRAIL_Y2,
+    )
+    private val linearInterpolator = LinearInterpolator()
+    private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = chrome.selected
+    }
+    private val liquidPath = Path()
+    private val scratchRect = RectF()
+    private var hasLaidOutIndicator = false
+    private var hasIndicator = false
+    private var lastLayoutSignature: LayoutSignature? = null
+    private var liveBounds = NavTabLiquidMotion.Bounds(0f, 0f, 0f, 0f)
+    private var liveFrame = NavTabLiquidMotion.FrameState(liveBounds, 0f, true)
+    private var indicatorAnimator: ValueAnimator? = null
+    private var animFromBounds = liveBounds
+    private var animToBounds = liveBounds
+    private var animProgress = 1f
 
     fun setSystemBarInsets(insets: SystemBarInsets) {
         if (systemBarInsets == insets) return
@@ -50,6 +113,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             setPadding(left, top, right, bottom)
         }
     }
+
     /** Locks all top-level navigation items while live extraction is actively running. */
     fun setNavigationLocked(locked: Boolean) {
         if (navigationLocked == locked) return
@@ -58,9 +122,19 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             lockedToast?.cancel()
             lockedToast = null
         }
-        rendered = null
-        requestLayout()
+        if (tabEntries.isNotEmpty()) {
+            tabEntries.forEach { entry ->
+                entry.item.contentDescription = contentDescriptionFor(entry.accessibleLabel)
+            }
+        } else {
+            rendered = null
+            requestLayout()
+        }
     }
+
+    private fun contentDescriptionFor(accessibleLabel: String): String =
+        if (navigationLocked) activity.getString(R.string.extraction_nav_locked, accessibleLabel) else accessibleLabel
+
     private class WordmarkLineSpan(
         private val sizePx: Float,
         private val face: Typeface,
@@ -78,6 +152,75 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         }
     }
 
+    private class DynamicColorSpan(private val colorProvider: () -> Int) : CharacterStyle(), UpdateAppearance {
+        override fun updateDrawState(tp: TextPaint) {
+            tp.color = colorProvider()
+        }
+    }
+
+    private class NavTabLabelView(context: Context) : TextView(context) {
+        var isBrandRailWordmark: Boolean = false
+        var wordmarkBaseTint: Int = 0
+        var wordmarkBaseActive: Boolean = false
+        var drawTintOverride: Int? = null
+        var drawActiveOverride: Boolean? = null
+
+        override fun onDraw(canvas: Canvas) {
+            val overrideColor = drawTintOverride
+            if (overrideColor == null || isBrandRailWordmark) {
+                super.onDraw(canvas)
+                return
+            }
+            val textLayout = layout
+            if (textLayout == null) {
+                super.onDraw(canvas)
+                return
+            }
+            val save = canvas.save()
+            canvas.translate(
+                compoundPaddingLeft.toFloat() - scrollX,
+                totalPaddingTop.toFloat() - scrollY,
+            )
+            val savedColor = paint.color
+            paint.color = overrideColor
+            paint.drawableState = drawableState
+            try {
+                textLayout.draw(canvas)
+            } finally {
+                paint.color = savedColor
+                canvas.restoreToCount(save)
+            }
+        }
+    }
+
+    private class NavTabTintImageView(context: Context, private var baseTint: Int) : ImageView(context) {
+        var drawTintOverride: Int? = null
+
+        fun setTintColor(color: Int) {
+            if (baseTint == color) return
+            baseTint = color
+            imageTintList = ColorStateList.valueOf(color)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val override = drawTintOverride
+            val d = drawable
+            if (override == null || d == null) {
+                super.onDraw(canvas)
+                return
+            }
+            val savedCallback = d.callback
+            d.callback = null
+            d.setTint(override)
+            try {
+                super.onDraw(canvas)
+            } finally {
+                d.setTint(baseTint)
+                d.callback = savedCallback
+            }
+        }
+    }
+
     private fun measureWordmarkLine(line: String, sizeSp: Float, weight: Int, letterSpacingEm: Float): Float =
         TextPaint().apply {
             textSize = AppTextUnits.pixels(activity.resources, sizeSp)
@@ -85,11 +228,10 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             letterSpacing = letterSpacingEm
         }.measureText(line)
 
-    private fun buildBrandRailWordmark(spec: NavHomeWordmark.RailSpec, tint: Int, active: Boolean): CharSequence {
+    private fun buildBrandRailWordmark(spec: NavHomeWordmark.RailSpec, label: NavTabLabelView): CharSequence {
         val text = NavHomeWordmark.RAIL_TEXT
         val split = NavHomeWordmark.RAIL_TOP_LINE.length
         val openLineEnd = split + 1 // Include '\n' so line 0 adopts the compact 9sp/8.5sp metrics.
-        val openColor = NavHomeWordmark.openLineColor(tint, active)
         return SpannableStringBuilder(text).apply {
             setSpan(
                 WordmarkLineSpan(
@@ -101,7 +243,17 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 openLineEnd,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
-            setSpan(ForegroundColorSpan(openColor), 0, split, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(
+                DynamicColorSpan {
+                    NavHomeWordmark.openLineColor(
+                        baseTint = label.drawTintOverride ?: label.wordmarkBaseTint,
+                        active = label.drawActiveOverride ?: label.wordmarkBaseActive,
+                    )
+                },
+                0,
+                split,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
             setSpan(
                 WordmarkLineSpan(
                     sizePx = AppTextUnits.pixels(activity.resources, spec.hoyiSizeSp),
@@ -112,7 +264,12 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 text.length,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
-            setSpan(ForegroundColorSpan(tint), openLineEnd, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(
+                DynamicColorSpan { label.drawTintOverride ?: label.wordmarkBaseTint },
+                openLineEnd,
+                text.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
         }
     }
 
@@ -150,12 +307,348 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         } else 24 + 8 + 16
         return kotlin.math.ceil(widest + HoyiUi.dp(activity, extraDp)).toInt()
     }
-    fun refreshSelection() { rendered = null; requestLayout() }
+
+    fun refreshSelection() {
+        val currentRendered = rendered
+        if (currentRendered == null || tabEntries.isEmpty() || activity.navigationVisibility() != currentRendered.visibility) {
+            rendered = null
+            requestLayout()
+            return
+        }
+        syncSelection(animate = true)
+    }
+
+    private fun unselectedTint(): Int = if (chrome.studio) chrome.muted else chrome.ink
+
+    private fun tintFor(active: Boolean): Int = if (active) chrome.selectedInk else unselectedTint()
+
+    private fun applyEntryRestingVisuals(entry: TabEntry, active: Boolean) {
+        val tint = tintFor(active)
+        entry.item.isSelected = active
+        when (val g = entry.glyph) {
+            is StudioNavIconView -> g.setTintColor(tint)
+            is HomeVisualIcon -> g.setTintColor(tint)
+            is NavTabTintImageView -> g.setTintColor(tint)
+        }
+        if (entry.label.isBrandRailWordmark) {
+            entry.label.wordmarkBaseTint = tint
+            entry.label.wordmarkBaseActive = active
+            entry.label.setTextColor(tint)
+            entry.label.invalidate()
+        } else {
+            if (!entry.brandHome && entry.studioStyled) {
+                val nextTypeface = TaskTypography.face(activity, if (active) 700 else 500)
+                if (entry.label.typeface != nextTypeface) {
+                    entry.label.typeface = nextTypeface
+                }
+            }
+            entry.label.setTextColor(tint)
+        }
+    }
+
+    private fun setEntryDrawOverride(entry: TabEntry, tint: Int?, active: Boolean?) {
+        when (val g = entry.glyph) {
+            is StudioNavIconView -> g.drawColorOverride = tint
+            is HomeVisualIcon -> g.drawTintOverride = tint
+            is NavTabTintImageView -> g.drawTintOverride = tint
+        }
+        entry.label.drawTintOverride = tint
+        entry.label.drawActiveOverride = active
+    }
+
+    private fun boundsOf(view: View): NavTabLiquidMotion.Bounds = NavTabLiquidMotion.Bounds(
+        left = view.left.toFloat(),
+        top = view.top.toFloat(),
+        right = view.right.toFloat(),
+        bottom = view.bottom.toFloat(),
+    )
+
+    private fun maxCornerRadiusPx(mode: TaskNavigationMode, targetBounds: NavTabLiquidMotion.Bounds): Float =
+        NavTabLiquidMotion.resolveMaxCornerRadiusPx(
+            mode = mode,
+            studio = chrome.studio,
+            targetBounds = targetBounds,
+            bottomRadiusDp = chrome.navigationCornerRadiusDp(bottomBar = true).toFloat(),
+            classicRadiusDp = chrome.navigationCornerRadiusDp(bottomBar = false).toFloat(),
+            density = resources.displayMetrics.density,
+        )
+
+    private fun updateIndicatorPath(mode: TaskNavigationMode, frame: NavTabLiquidMotion.FrameState, targetBounds: NavTabLiquidMotion.Bounds) {
+        liveFrame = frame
+        liveBounds = frame.bounds
+        val maxR = maxCornerRadiusPx(mode, targetBounds)
+        val contour = NavTabLiquidMotion.buildContour(
+            mode = mode,
+            frame = frame,
+            maxCornerRadiusPx = maxR,
+            density = resources.displayMetrics.density,
+        )
+        NavTabLiquidMotion.writeContourToPath(contour, liquidPath, scratchRect)
+    }
+
+    private fun cancelIndicatorAnimation() {
+        val current = indicatorAnimator ?: return
+        indicatorAnimator = null
+        current.cancel()
+    }
+
+    private fun snapToDestination(destination: TaskDestination?) {
+        cancelIndicatorAnimation()
+        val mode = rendered?.mode
+        val targetEntry = destination?.let { dest -> tabEntries.firstOrNull { it.destination == dest } }
+        if (mode == null || targetEntry == null || targetEntry.item.width <= 0 || targetEntry.item.height <= 0) {
+            hasIndicator = false
+            liquidPath.rewind()
+            invalidate()
+            return
+        }
+        val targetBounds = boundsOf(targetEntry.item)
+        hasIndicator = true
+        hasLaidOutIndicator = true
+        animFromBounds = targetBounds
+        animToBounds = targetBounds
+        animProgress = 1f
+        updateIndicatorPath(
+            mode = mode,
+            frame = NavTabLiquidMotion.FrameState(bounds = targetBounds, elongation = 0f, movingForward = true),
+            targetBounds = targetBounds,
+        )
+        invalidate()
+    }
+
+    private fun syncSelection(animate: Boolean) {
+        val nextDest = destinationProvider()
+        val previousDest = selectedDestination
+        selectedDestination = nextDest
+        tabEntries.forEach { entry ->
+            applyEntryRestingVisuals(entry, active = entry.destination == nextDest)
+        }
+        if (nextDest == previousDest) {
+            if (indicatorAnimator?.isRunning != true && hasLaidOutIndicator) {
+                snapToDestination(nextDest)
+            } else {
+                invalidate()
+            }
+            return
+        }
+
+        val mode = rendered?.mode
+        val targetEntry = nextDest?.let { dest -> tabEntries.firstOrNull { it.destination == dest } }
+        if (mode == null || targetEntry == null) {
+            snapToDestination(nextDest)
+            return
+        }
+
+        val canAnimate = animate &&
+            isAttachedToWindow &&
+            isLaidOut &&
+            width > 0 &&
+            height > 0 &&
+            hasLaidOutIndicator &&
+            hasIndicator &&
+            !liveBounds.isEmpty &&
+            targetEntry.item.width > 0 &&
+            targetEntry.item.height > 0 &&
+            ValueAnimator.areAnimatorsEnabled()
+
+        if (!canAnimate) {
+            snapToDestination(nextDest)
+            return
+        }
+
+        val fromBounds = liveBounds
+        val toBounds = boundsOf(targetEntry.item)
+        if (fromBounds == toBounds) {
+            snapToDestination(nextDest)
+            return
+        }
+
+        cancelIndicatorAnimation()
+        animFromBounds = fromBounds
+        animToBounds = toBounds
+        animProgress = 0f
+        hasIndicator = true
+
+        val density = resources.displayMetrics.density
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = NavTabLiquidMotion.DURATION_MS
+            interpolator = linearInterpolator
+            addUpdateListener { anim ->
+                if (indicatorAnimator !== anim) return@addUpdateListener
+                val raw = anim.animatedValue as Float
+                animProgress = raw
+                val frame = NavTabLiquidMotion.evaluateFrame(
+                    mode = mode,
+                    from = animFromBounds,
+                    to = animToBounds,
+                    rawProgress = raw,
+                    density = density,
+                    leadEasing = leadInterpolator::getInterpolation,
+                    trailEasing = trailInterpolator::getInterpolation,
+                )
+                updateIndicatorPath(mode, frame, animToBounds)
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (cancelled || indicatorAnimator !== animation) return
+                    indicatorAnimator = null
+                    animProgress = 1f
+                    updateIndicatorPath(
+                        mode = mode,
+                        frame = NavTabLiquidMotion.FrameState(bounds = animToBounds, elongation = 0f, movingForward = liveFrame.movingForward),
+                        targetBounds = animToBounds,
+                    )
+                    invalidate()
+                }
+            })
+        }
+        indicatorAnimator = animator
+        animator.start()
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        val mode = rendered?.mode ?: return
+        val signature = LayoutSignature(
+            mode = mode,
+            width = r - l,
+            height = b - t,
+            paddingLeft = paddingLeft,
+            paddingTop = paddingTop,
+            paddingRight = paddingRight,
+            paddingBottom = paddingBottom,
+            fontScale = resources.configuration.fontScale,
+        )
+        if (signature != lastLayoutSignature || !hasLaidOutIndicator) {
+            lastLayoutSignature = signature
+            snapToDestination(selectedDestination)
+            return
+        }
+        val activeAnimator = indicatorAnimator
+        if (activeAnimator != null && activeAnimator.isRunning) {
+            val targetEntry = selectedDestination?.let { dest -> tabEntries.firstOrNull { it.destination == dest } }
+            if (targetEntry != null && targetEntry.item.width > 0 && targetEntry.item.height > 0) {
+                animToBounds = boundsOf(targetEntry.item)
+                val frame = NavTabLiquidMotion.evaluateFrame(
+                    mode = mode,
+                    from = animFromBounds,
+                    to = animToBounds,
+                    rawProgress = animProgress,
+                    density = resources.displayMetrics.density,
+                    leadEasing = leadInterpolator::getInterpolation,
+                    trailEasing = trailInterpolator::getInterpolation,
+                )
+                updateIndicatorPath(mode, frame, animToBounds)
+                invalidate()
+            } else {
+                snapToDestination(selectedDestination)
+            }
+        } else {
+            snapToDestination(selectedDestination)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelIndicatorAnimation()
+        super.onDetachedFromWindow()
+    }
+
+    private fun drawTabItem(canvas: Canvas, item: LinearLayout, includeBackground: Boolean) {
+        val itemSave = canvas.save()
+        canvas.translate(item.left.toFloat() + item.translationX, item.top.toFloat() + item.translationY)
+        try {
+            if (includeBackground) {
+                item.background?.let { bg ->
+                    if (bg.bounds.width() != item.width || bg.bounds.height() != item.height) {
+                        bg.setBounds(0, 0, item.width, item.height)
+                    }
+                    bg.draw(canvas)
+                }
+            }
+            for (index in 0 until item.childCount) {
+                val child = item.getChildAt(index)
+                if (child.visibility != VISIBLE) continue
+                val childSave = canvas.save()
+                canvas.translate(child.left.toFloat() + child.translationX, child.top.toFloat() + child.translationY)
+                try {
+                    child.draw(canvas)
+                } finally {
+                    canvas.restoreToCount(childSave)
+                }
+            }
+        } finally {
+            canvas.restoreToCount(itemSave)
+        }
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        if (!hasIndicator || liquidPath.isEmpty || tabEntries.isEmpty()) {
+            super.dispatchDraw(canvas)
+            return
+        }
+        val baseTint = unselectedTint()
+        val highlightTint = chrome.selectedInk
+        val drawTime = drawingTime
+        try {
+            // Pass 1: draw non-tab children normally and draw every tab directly (bypassing stale
+            // child RenderNodes) in unselected ink with its ripple/focus background.
+            for (index in 0 until childCount) {
+                val child = getChildAt(index)
+                if (child.visibility != VISIBLE) continue
+                val entry = entryByItem[child]
+                if (entry != null) {
+                    setEntryDrawOverride(entry, baseTint, active = false)
+                    drawTabItem(canvas, entry.item, includeBackground = true)
+                } else {
+                    drawChild(canvas, child, drawTime)
+                }
+            }
+
+            // Middle layer: solid flat liquid capsule occluding underlying unselected pixels.
+            canvas.drawPath(liquidPath, pillPaint)
+
+            // Pass 2: clip to liquidPath and draw intersecting tab glyphs/labels in selectedInk.
+            val clipSave = canvas.save()
+            try {
+                canvas.clipPath(liquidPath)
+                for (entry in tabEntries) {
+                    val item = entry.item
+                    if (item.visibility != VISIBLE) continue
+                    val intersects = item.left < liveBounds.right &&
+                        item.right > liveBounds.left &&
+                        item.top < liveBounds.bottom &&
+                        item.bottom > liveBounds.top
+                    if (!intersects) continue
+                    setEntryDrawOverride(entry, highlightTint, active = true)
+                    drawTabItem(canvas, item, includeBackground = false)
+                }
+            } finally {
+                canvas.restoreToCount(clipSave)
+            }
+        } finally {
+            for (entry in tabEntries) {
+                setEntryDrawOverride(entry, null, null)
+            }
+        }
+    }
+
     fun render(mode: TaskNavigationMode, includeTools: Boolean, compactRailGapDp: Int? = null) {
         val visibility = activity.navigationVisibility()
-        val next = RenderState(mode, includeTools, compactRailGapDp, navigationLocked, visibility)
+        val next = RenderState(mode, includeTools, compactRailGapDp, visibility)
         if (rendered == next) return
         rendered = next
+        cancelIndicatorAnimation()
+        hasLaidOutIndicator = false
+        hasIndicator = false
+        lastLayoutSignature = null
+        liquidPath.rewind()
+        tabEntries.clear()
+        entryByItem.clear()
         removeAllViews()
         orientation = if (mode == TaskNavigationMode.RAIL) VERTICAL else HORIZONTAL
         gravity = Gravity.CENTER
@@ -179,6 +672,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         val visibleTools = visibility.visibleTools()
         val firstTool = if (includeTools) visibleTools.firstOrNull() else null
         val items = visibility.visible(includeTools)
+        selectedDestination = destinationProvider()
         items.forEach { destination ->
             val brandHome = activity is MainActivity && destination == TaskDestination.BREW
             val labelId = if (brandHome) R.string.task_home_tab else label(destination)
@@ -187,8 +681,8 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 addView(View(activity), LayoutParams(-1, railGap))
                 addView(View(activity), LayoutParams(-1, 0, 1f))
             }
-            val active = destinationProvider() == destination
-            val tint = if (active) chrome.selectedInk else if (chrome.studio) chrome.muted else chrome.ink
+            val active = selectedDestination == destination
+            val tint = tintFor(active)
             val itemHeightDp = if (compactStudioRail) 48 else if (shellRail) if (shortRail) 48 else if (studioRail) 50 else 60 else if (styledRail) 64 else if (studioBottom) 48 else 48
             val glyphDp = if (compactStudioRail) 18 else if (studioRail) 22 else if (styledRail && (!shellRail || !shortRail)) 24 else 20
             val item = LinearLayout(activity).apply {
@@ -209,21 +703,23 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                     setPadding(0, HoyiUi.dp(activity, if (shortRail) 0 else 4), 0,
                         HoyiUi.dp(activity, if (shortRail) 0 else 4))
                 }
-                contentDescription = if (navigationLocked)
-                    activity.getString(R.string.extraction_nav_locked, accessibleLabel)
-                else accessibleLabel
+                contentDescription = contentDescriptionFor(accessibleLabel)
                 isSelected = active
                 isEnabled = true
                 isClickable = true
                 isFocusable = true
                 alpha = 1f
-                background = chrome.navigationBackground(active, bottomBar = studioBottom)
+                // Shared liquid capsule in dispatchDraw owns the solid active fill; keep ripple & focus ring only.
+                background = chrome.navigationBackground(active = false, bottomBar = studioBottom)
                 setOnClickListener {
                     if (navigationLocked) {
                         lockedToast?.cancel()
                         lockedToast = Toast.makeText(activity, R.string.extraction_nav_locked_toast, Toast.LENGTH_SHORT).also { it.show() }
                     } else {
                         onDestination(destination)
+                        if (destinationProvider() != selectedDestination) {
+                            refreshSelection()
+                        }
                     }
                 }
             }
@@ -238,16 +734,21 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 TaskDestination.BEANS -> "bean"
                 TaskDestination.SCALE -> "scale"
                 TaskDestination.SETTINGS -> "settings"
-            }, tint, strokeDp = chrome.iconStrokeDp, solidAccents = chrome.solidIcons) else ImageView(activity).apply {
-                setImageResource(icon(destination)); imageTintList = ColorStateList.valueOf(tint)
+            }, tint, strokeDp = chrome.iconStrokeDp, solidAccents = chrome.solidIcons) else NavTabTintImageView(activity, tint).apply {
+                setImageResource(icon(destination))
+                drawable?.mutate()
+                imageTintList = ColorStateList.valueOf(tint)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
             val glyphSize = HoyiUi.dp(activity, glyphDp)
             item.addView(glyph, LayoutParams(glyphSize, glyphSize))
-            item.addView(TextView(activity).apply {
+            val labelView = NavTabLabelView(activity).apply {
                 if (brandHome && mode == TaskNavigationMode.RAIL) {
                     val spec = NavHomeWordmark.railSpec(compactStudioRail)
-                    text = buildBrandRailWordmark(spec, tint, active)
+                    isBrandRailWordmark = true
+                    wordmarkBaseTint = tint
+                    wordmarkBaseActive = active
+                    text = buildBrandRailWordmark(spec, this)
                     setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, spec.hoyiSizeSp)
                     typeface = NavHomeWordmark.latinWordmarkTypeface(spec.hoyiWeight)
                     includeFontPadding = false
@@ -297,9 +798,21 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                     setTextColor(tint)
                 }
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LayoutParams(if (mode == TaskNavigationMode.RAIL) -2 else -1, -2).apply {
+            }
+            item.addView(labelView, LayoutParams(if (mode == TaskNavigationMode.RAIL) -2 else -1, -2).apply {
                 if (mode == TaskNavigationMode.RAIL) marginStart = HoyiUi.dp(activity, if (compactStudioRail) 6 else 8)
             })
+            val entry = TabEntry(
+                destination = destination,
+                item = item,
+                glyph = glyph,
+                label = labelView,
+                accessibleLabel = accessibleLabel,
+                brandHome = brandHome,
+                studioStyled = studioRail || studioBottom,
+            )
+            tabEntries += entry
+            entryByItem[item] = entry
             addView(item, if (mode == TaskNavigationMode.RAIL) LayoutParams(if (studioRail) -2 else -1, -2).apply {
                 if (studioRail) gravity = Gravity.CENTER_HORIZONTAL
                 if (styledRail && destination != items.first() && destination != firstTool) topMargin = railGap
