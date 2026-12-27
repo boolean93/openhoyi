@@ -20,6 +20,7 @@ import android.text.style.MetricAffectingSpan
 import android.text.style.UpdateAppearance
 import android.view.Gravity
 import android.view.View
+import android.view.animation.AnimationUtils
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.*
@@ -93,6 +94,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
     private var liveBounds = NavTabLiquidMotion.Bounds(0f, 0f, 0f, 0f)
     private var liveFrame = NavTabLiquidMotion.FrameState(liveBounds, 0f, true)
     private var indicatorAnimator: ValueAnimator? = null
+    private val animationClock = NavTabLiquidMotion.AnimationClock()
     private var animFromBounds = liveBounds
     private var animToBounds = liveBounds
     private var animProgress = 1f
@@ -322,7 +324,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
 
     private fun tintFor(active: Boolean): Int = if (active) chrome.selectedInk else unselectedTint()
 
-    private fun applyEntryRestingVisuals(entry: TabEntry, active: Boolean) {
+    private fun applyEntryRestingVisuals(entry: TabEntry, active: Boolean, deferTypeface: Boolean = false) {
         val tint = tintFor(active)
         entry.item.isSelected = active
         when (val g = entry.glyph) {
@@ -336,13 +338,24 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             entry.label.setTextColor(tint)
             entry.label.invalidate()
         } else {
-            if (!entry.brandHome && entry.studioStyled) {
+            if (!deferTypeface && !entry.brandHome && entry.studioStyled) {
                 val nextTypeface = TaskTypography.face(activity, if (active) 700 else 500)
                 if (entry.label.typeface != nextTypeface) {
                     entry.label.typeface = nextTypeface
                 }
             }
             entry.label.setTextColor(tint)
+        }
+    }
+
+    private fun applyPendingTypefaces() {
+        val currentDest = selectedDestination
+        for (entry in tabEntries) {
+            if (entry.brandHome || !entry.studioStyled) continue
+            val nextTypeface = TaskTypography.face(activity, if (entry.destination == currentDest) 700 else 500)
+            if (entry.label.typeface != nextTypeface) {
+                entry.label.typeface = nextTypeface
+            }
         }
     }
 
@@ -394,6 +407,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
 
     private fun snapToDestination(destination: TaskDestination?) {
         cancelIndicatorAnimation()
+        applyPendingTypefaces()
         val mode = rendered?.mode
         val targetEntry = destination?.let { dest -> tabEntries.firstOrNull { it.destination == dest } }
         if (mode == null || targetEntry == null || targetEntry.item.width <= 0 || targetEntry.item.height <= 0) {
@@ -420,26 +434,13 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         val nextDest = destinationProvider()
         val previousDest = selectedDestination
         selectedDestination = nextDest
-        tabEntries.forEach { entry ->
-            applyEntryRestingVisuals(entry, active = entry.destination == nextDest)
-        }
-        if (nextDest == previousDest) {
-            if (indicatorAnimator?.isRunning != true && hasLaidOutIndicator) {
-                snapToDestination(nextDest)
-            } else {
-                invalidate()
-            }
-            return
-        }
 
         val mode = rendered?.mode
         val targetEntry = nextDest?.let { dest -> tabEntries.firstOrNull { it.destination == dest } }
-        if (mode == null || targetEntry == null) {
-            snapToDestination(nextDest)
-            return
-        }
-
-        val canAnimate = animate &&
+        val willAnimate = animate &&
+            nextDest != previousDest &&
+            mode != null &&
+            targetEntry != null &&
             isAttachedToWindow &&
             isLaidOut &&
             width > 0 &&
@@ -449,21 +450,34 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
             !liveBounds.isEmpty &&
             targetEntry.item.width > 0 &&
             targetEntry.item.height > 0 &&
-            ValueAnimator.areAnimatorsEnabled()
+            ValueAnimator.areAnimatorsEnabled() &&
+            liveBounds != boundsOf(targetEntry.item)
 
-        if (!canAnimate) {
+        // Defer Studio 500<->700 typeface swap while animating so the click frame does not trigger
+        // a full-window requestLayout() + PageBackdropBinding.onGlobalLayout() pass.
+        tabEntries.forEach { entry ->
+            applyEntryRestingVisuals(entry, active = entry.destination == nextDest, deferTypeface = willAnimate)
+        }
+
+        if (nextDest == previousDest) {
+            if (indicatorAnimator?.isRunning != true && hasLaidOutIndicator) {
+                snapToDestination(nextDest)
+            } else {
+                invalidate()
+            }
+            return
+        }
+
+        if (!willAnimate || mode == null || targetEntry == null) {
             snapToDestination(nextDest)
             return
         }
 
         val fromBounds = liveBounds
         val toBounds = boundsOf(targetEntry.item)
-        if (fromBounds == toBounds) {
-            snapToDestination(nextDest)
-            return
-        }
 
         cancelIndicatorAnimation()
+        animationClock.reset()
         animFromBounds = fromBounds
         animToBounds = toBounds
         animProgress = 0f
@@ -472,11 +486,24 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
         val density = resources.displayMetrics.density
         val animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = NavTabLiquidMotion.DURATION_MS
+            repeatCount = ValueAnimator.INFINITE
             interpolator = linearInterpolator
             addUpdateListener { anim ->
                 if (indicatorAnimator !== anim) return@addUpdateListener
-                val raw = anim.animatedValue as Float
+                val raw = animationClock.advance(AnimationUtils.currentAnimationTimeMillis())
                 animProgress = raw
+                if (raw >= 1f) {
+                    indicatorAnimator = null
+                    anim.cancel()
+                    updateIndicatorPath(
+                        mode = mode,
+                        frame = NavTabLiquidMotion.FrameState(bounds = animToBounds, elongation = 0f, movingForward = liveFrame.movingForward),
+                        targetBounds = animToBounds,
+                    )
+                    applyPendingTypefaces()
+                    invalidate()
+                    return@addUpdateListener
+                }
                 val frame = NavTabLiquidMotion.evaluateFrame(
                     mode = mode,
                     from = animFromBounds,
@@ -503,6 +530,7 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                         frame = NavTabLiquidMotion.FrameState(bounds = animToBounds, elongation = 0f, movingForward = liveFrame.movingForward),
                         targetBounds = animToBounds,
                     )
+                    applyPendingTypefaces()
                     invalidate()
                 }
             })
@@ -709,8 +737,8 @@ internal class TaskNavigationView(private val activity: Activity, private val pr
                 isClickable = true
                 isFocusable = true
                 alpha = 1f
-                // Shared liquid capsule in dispatchDraw owns the solid active fill; keep ripple & focus ring only.
-                background = chrome.navigationBackground(active = false, bottomBar = studioBottom)
+                // Shared liquid capsule in dispatchDraw owns the solid active fill; keep keyboard focus ring only (no pressed ripple ghost).
+                background = chrome.navigationFocusBackground(bottomBar = studioBottom)
                 setOnClickListener {
                     if (navigationLocked) {
                         lockedToast?.cancel()

@@ -295,4 +295,33 @@ class NavTabLiquidMotionTest {
         assertEquals(to, end.bounds)
         assertTrue(abs(end.elongation) < 1e-6f)
     }
+
+    @Test fun animationClockPlaysNormalWarmFramesWithoutRebasing() {
+        val clock = NavTabLiquidMotion.AnimationClock()
+        assertEquals(0f, clock.advance(1000L), 1e-6f)
+        // Normal 16ms warm frame is untouched (<= 32ms threshold).
+        assertEquals(16f / 205f, clock.advance(1016L), 1e-5f)
+        assertEquals(100f / 205f, clock.advance(1100L), 1e-5f)
+        assertEquals(1f, clock.advance(1205L), 1e-6f)
+    }
+
+    @Test fun animationClockRebasesOnceAfterColdFirstFrameStallEvenPast205Ms() {
+        val clock = NavTabLiquidMotion.AnimationClock()
+        // VSYNC #1 anchors at t=1000ms.
+        assertEquals(0f, clock.advance(1000L), 1e-6f)
+        // VSYNC #1 cold Fragment layout blocks for 250ms (> 205ms full duration!).
+        // Clock must rebase ONCE to 16ms instead of jumping straight to 1.0.
+        assertEquals(16f / 205f, clock.advance(1250L), 1e-5f)
+        // Next frame (+16ms) advances smoothly to 32ms / 205ms.
+        assertEquals(32f / 205f, clock.advance(1266L), 1e-5f)
+        // Later long frame (tickCount >= 2) must NOT rebase again; animation finishes on time.
+        assertEquals(132f / 205f, clock.advance(1366L), 1e-5f)
+        assertEquals(1f, clock.advance(1439L), 1e-6f)
+
+        // Resetting for rapid-tap interruption cleanly restarts the single-shot guard.
+        clock.reset()
+        assertEquals(0f, clock.advance(2000L), 1e-6f)
+        assertEquals(16f / 205f, clock.advance(2180L), 1e-5f)
+        assertEquals(1f, clock.advance(2369L), 1e-6f)
+    }
 }

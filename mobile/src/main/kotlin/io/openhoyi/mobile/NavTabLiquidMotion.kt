@@ -42,7 +42,49 @@ internal object NavTabLiquidMotion {
     const val BOTTOM_SMOOTH_EDGE0_DP = 3f
     const val BOTTOM_SMOOTH_EDGE1_DP = 16f
 
+    const val FIRST_FRAME_STALL_THRESHOLD_MS = 32L
+    const val FIRST_FRAME_REBASE_STEP_MS = 16L
+
     private const val ELONGATION_EPSILON = 1e-4f
+
+    /**
+     * Animation progress clock with single-shot first-frame stall rebasing:
+     * if VSYNC #1 cold traversal blocks longer than [stallThresholdMs] (e.g. cold Fragment layout),
+     * rebases the start anchor ONCE to `now - rebaseStepMs` so the 205ms motion plays smoothly
+     * instead of jumping to completion. Warm 16ms frames and subsequent ticks are untouched.
+     */
+    class AnimationClock(
+        private val durationMs: Long = DURATION_MS,
+        private val stallThresholdMs: Long = FIRST_FRAME_STALL_THRESHOLD_MS,
+        private val rebaseStepMs: Long = FIRST_FRAME_REBASE_STEP_MS,
+    ) {
+        private var started = false
+        private var startTimeMs = 0L
+        private var tickCount = 0
+
+        fun reset() {
+            started = false
+            startTimeMs = 0L
+            tickCount = 0
+        }
+
+        fun advance(nowMs: Long): Float {
+            if (durationMs <= 0L) return 1f
+            if (!started) {
+                started = true
+                startTimeMs = nowMs
+                tickCount = 0
+                return 0f
+            }
+            tickCount++
+            var elapsed = (nowMs - startTimeMs).coerceAtLeast(0L)
+            if (tickCount == 1 && elapsed > stallThresholdMs) {
+                startTimeMs = nowMs - rebaseStepMs
+                elapsed = rebaseStepMs
+            }
+            return (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        }
+    }
 
     data class Bounds(
         val left: Float,

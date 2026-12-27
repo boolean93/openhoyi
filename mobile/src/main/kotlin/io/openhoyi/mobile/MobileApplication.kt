@@ -441,12 +441,18 @@ class MobileApplication : Application() {
     internal fun isBatchArchived(batchId: String?): Boolean =
         beanMetadataResult.getOrNull()?.isArchived(batchId) == true
 
-    internal fun beanShotsFor(beanId: String): List<BrewJournal.Entry> =
-        journalResult.getOrNull()?.entries().orEmpty().filter { it.notes.beanId == beanId }
+    internal fun beanShotsFor(
+        beanId: String,
+        journalEntries: List<BrewJournal.Entry>? = null,
+    ): List<BrewJournal.Entry> =
+        (journalEntries ?: journalResult.getOrNull()?.entries().orEmpty()).filter { it.notes.beanId == beanId }
 
-    internal fun lastDoseMgForBean(beanId: String): Long? {
+    internal fun lastDoseMgForBean(
+        beanId: String,
+        journalEntries: List<BrewJournal.Entry>? = null,
+    ): Long? {
         beanMetadataResult.getOrNull()?.defaultDoseMgOf(beanId)?.let { return it }
-        journalResult.getOrNull()?.entries().orEmpty()
+        (journalEntries ?: journalResult.getOrNull()?.entries().orEmpty())
             .firstOrNull { it.notes.beanId == beanId && (it.notes.doseMg ?: 0L) > 0L }
             ?.notes?.doseMg?.let { return it }
         val inv = beanInventoryResult.getOrNull() ?: return null
@@ -456,26 +462,35 @@ class MobileApplication : Application() {
             ?.let { -it.deltaMg }
     }
 
-    internal fun lastGrindForBean(beanId: String): String? {
+    internal fun lastGrindForBean(
+        beanId: String,
+        journalEntries: List<BrewJournal.Entry>? = null,
+    ): String? {
         beanMetadataResult.getOrNull()?.lastGrindOf(beanId)?.let { return it }
-        return journalResult.getOrNull()?.entries().orEmpty()
+        return (journalEntries ?: journalResult.getOrNull()?.entries().orEmpty())
             .firstOrNull { it.notes.beanId == beanId && it.notes.grind.isNotBlank() }
             ?.notes?.grind
     }
 
-    internal fun latestDialInNoteForBean(beanId: String?): BeanDialInNote.Snapshot? {
+    internal fun latestDialInNoteForBean(
+        beanId: String?,
+        journalEntries: List<BrewJournal.Entry>? = null,
+    ): BeanDialInNote.Snapshot? {
         val id = beanId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         return BeanDialInNote.resolve(
             beanId = id,
-            entries = journalResult.getOrNull()?.entries().orEmpty(),
+            entries = journalEntries ?: journalResult.getOrNull()?.entries().orEmpty(),
             metadataLastGrind = beanMetadataResult.getOrNull()?.lastGrindOf(id),
         )
     }
 
-    internal fun resolvedDefaultCurveIdForBean(beanId: String): String? {
+    internal fun resolvedDefaultCurveIdForBean(
+        beanId: String,
+        journalEntries: List<BrewJournal.Entry>? = null,
+    ): String? {
         val explicit = beanMetadataResult.getOrNull()?.defaultCurveIdOf(beanId)
         if (!explicit.isNullOrBlank() && runCatching { curves.find(explicit) }.getOrNull() != null) return explicit
-        return journalResult.getOrNull()?.entries().orEmpty()
+        return (journalEntries ?: journalResult.getOrNull()?.entries().orEmpty())
             .firstOrNull { entry ->
                 entry.notes.beanId == beanId &&
                     !ShotHistory.isPassiveCurveId(entry.observation.curveId) &&

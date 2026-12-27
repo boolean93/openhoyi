@@ -124,6 +124,9 @@ internal class BeanMetadataStore(
 
     private var entries: LinkedHashMap<String, Metadata>
     private var batchEntries: LinkedHashMap<String, BatchMetadata>
+    @Volatile
+    var revision: Long = 0L
+        private set
 
     init {
         val loaded = storage.read()?.let(::decode) ?: Snapshot(linkedMapOf(), linkedMapOf())
@@ -417,6 +420,7 @@ internal class BeanMetadataStore(
         }
         storage.write(encode(next, batchEntries))
         entries = next
+        revision++
     }
 
     private fun updateBatch(batchId: String, transform: (BatchMetadata) -> BatchMetadata) {
@@ -433,6 +437,7 @@ internal class BeanMetadataStore(
         }
         storage.write(encode(entries, next))
         batchEntries = next
+        revision++
     }
 
     private fun encode(records: Map<String, Metadata>, batches: Map<String, BatchMetadata>): String {
