@@ -1730,7 +1730,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         })
         compactElapsed.show(elapsedText)
         compactElapsed.contentDescription=elapsedText + if(BuildConfig.MOCK_MODE) " · Mock · " + getString(R.string.extraction_mock_subtitle) else ""
-        val liveCompensation = owner?.trustedBrewCompensationTenthsC
+        val liveCompensation = owner?.displayBrewCompensationTenthsC
         val headerTemp = ExtractionHeaderTemperature.format(frame, liveCompensation)
         compactTemperature.show(headerTemp.text)
         compactTemperature.setTextColor(if (headerTemp.available) style.ink else style.muted)

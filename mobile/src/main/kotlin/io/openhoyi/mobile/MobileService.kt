@@ -981,6 +981,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             "shotState" to shotState.name, "preparingScale" to scalePreflight.toString()))
     }
     private val downlinkRecovery = CoffeeDownlinkRecovery()
+    private val lastKnownCoffeeCompensation = LastKnownCoffeeCompensation()
     private var downlinkExpectedReconnectDisconnect = false
     private var lastTrackedStartSentAtMs: Long? = null
 
@@ -1006,26 +1007,35 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return idle.sleepStateRaw == 0 && io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(idle.alarmBits)
     }
 
-    private fun canRunDownlinkProbeNow(): Boolean {
+    private fun downlinkProbeGuardContext(
+        expectedHub: NativeDeviceHub,
+        expectedGeneration: Long,
+    ): CoffeeDownlinkProbeGuard.Context = CoffeeDownlinkProbeGuard.Context(
+        sameHub = hub === expectedHub,
+        sameGeneration = expectedHub.coffeeGeneration == expectedGeneration,
+        coffeeState = snapshot.coffeeState,
+        downlinkControlUnresponsive = coffeeDownlinkControlUnresponsive,
+        shotState = shotState,
+        manualShotActive = manualShotActive,
+        brewPreparationActive = brewPreparation.active,
+        cupResetBusy = cupResetBusy,
+        scheduleBusy = scheduleBusy,
+        machineWriteRecoveryPending = machineWriteRecovery.pending,
+        shotRecoveryPending = shotRecovery.pending,
+        sleepNowState = sleepNowState,
+        blockingSettingWriteState = blockingSettingWriteState,
+    )
+
+    private fun canAdmitDownlinkProbeNow(): Boolean {
         val current = hub ?: return false
-        return current.canProbeCoffeeDownlink &&
-            !manualShotActive &&
-            !brewPreparation.active &&
-            !cupResetBusy &&
-            !scheduleBusy &&
-            !machineWriteRecovery.pending &&
-            !shotRecovery.pending &&
-            sleepNowState !in setOf(
-                SleepNowTracker.State.WRITING,
-                SleepNowTracker.State.WAITING_ASLEEP,
-                SleepNowTracker.State.UNKNOWN,
-            ) &&
-            blockingSettingWriteState !in setOf(
-                SettingsWriteTracker.State.WRITING,
-                SettingsWriteTracker.State.WAITING_READBACK,
-                SettingsWriteTracker.State.UNKNOWN,
-            )
+        return CoffeeDownlinkProbeGuard.canAdmit(
+            canProbeCoffeeDownlink = current.canProbeCoffeeDownlink,
+            context = downlinkProbeGuardContext(current, current.coffeeGeneration),
+        )
     }
+
+    private fun canDispatchDownlinkProbe(expectedHub: NativeDeviceHub, expectedGeneration: Long): Boolean =
+        CoffeeDownlinkProbeGuard.canDispatch(downlinkProbeGuardContext(expectedHub, expectedGeneration))
 
     private fun onMalformedCoffeeFrame(capturedAtMs: Long) {
         val gen = hub?.coffeeGeneration ?: return
@@ -1054,7 +1064,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             shotState = shotState,
             isMachineAwakeIdle = isDownlinkMachineAwakeIdle(now),
             isManualLeverActive = manualShotActive,
-            canProbeNow = canRunDownlinkProbeNow(),
+            canProbeNow = canAdmitDownlinkProbeNow(),
         )
         executeDownlinkActions(actions)
     }
@@ -1068,7 +1078,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             coffeeState = snapshot.coffeeState,
             isMachineAwakeIdle = isDownlinkMachineAwakeIdle(now),
             isManualLeverActive = manualShotActive,
-            canProbeNow = canRunDownlinkProbeNow(),
+            canProbeNow = canAdmitDownlinkProbeNow(),
         )
         executeDownlinkActions(actions)
     }
@@ -1102,7 +1112,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     ))
                     current.probeCoffeeDownlink(
                         timeoutMs = CoffeeDownlinkRecovery.PROBE_TIMEOUT_MS,
-                        beforeDispatch = { canRunDownlinkProbeNow() },
+                        beforeDispatch = { canDispatchDownlinkProbe(current, probeGen) },
                     ) { opResult ->
                         val outcome = when {
                             opResult is OperationResult.Success -> CoffeeDownlinkProbeOutcome.REPLIED_OK
@@ -1491,6 +1501,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             interruptUpdateInstallation()
         snapshot = when (frame) {
             is Settings -> {
+                hub?.coffeeAddress?.let { address ->
+                    lastKnownCoffeeCompensation.record(address, frame.brewCompensationTenthsC)
+                }
                 observeCupCount(frame)
                 if (acceptsSettingEvidence(temperatureWrite.change,temperatureSettingEvidence,frame)) {
                     temperatureWrite.observe(hub?.coffeeAddress,settingsSampleSerial+1,frame)?.let { result ->
@@ -1699,7 +1712,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         activeShotTargetHundredthsGram = null
                     }
                     series.begin(provisionalId, passiveEvent.first.atMs, passiveCurveId, passive = true, slot = passiveSlot,
-                        brewCompensationTenthsC = trustedBrewCompensationTenthsC)
+                        brewCompensationTenthsC = displayBrewCompensationTenthsC)
                     terminalWeightTracker.reset()
                     ScaleBusinessReading.live(snapshot.scaleObservation, snapshot.scaleState, passiveEvent.first.atMs)
                         ?.let(terminalWeightTracker::record)
@@ -4403,6 +4416,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal val trustedBrewCompensationTenthsC: Int?
         get() = snapshot.settings?.takeIf { machineBrewSettingsAvailable }?.brewCompensationTenthsC
 
+    /**
+     * Display-only brew temperature compensation: uses active 0x83 settings when present, or the
+     * same machine's last known 0x83 compensation exclusively in P1 uplink-preserved read-only mode.
+     * Never falls back to 0 / uncompensated raw temperature.
+     */
+    internal val displayBrewCompensationTenthsC: Int?
+        get() = trustedBrewCompensationTenthsC ?: lastKnownCoffeeCompensation.forUplinkPreservedDisplay(
+            coffeeAddress = hub?.coffeeAddress,
+            coffeeState = snapshot.coffeeState,
+            uplinkPreservedDownlinkFault = hub?.coffeeDownlinkUnresponsive == true,
+        )
+
     fun currentCorrectedBrewTemperature(): Int? {
         val frame = snapshot.coffee as? IdleTelemetry ?: return null
         val comp = trustedBrewCompensationTenthsC ?: return null
@@ -4414,7 +4439,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal fun displayCorrectedBrewTemperature(now: Long = elapsedNow()): Int? {
         val frame = LiveTelemetry.machineDisplay(snapshot.coffee, snapshot.coffeeState, snapshot.coffeeAt, now)
             as? IdleTelemetry ?: return null
-        val comp = trustedBrewCompensationTenthsC ?: return null
+        val comp = displayBrewCompensationTenthsC ?: return null
         return BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC, comp)
     }
     /** One read-only reason for the grey start action in both extraction screens. No writes. */
@@ -6287,6 +6312,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         finally {
             hub = null; hubForeground = false; scaleTrend.clear()
+            lastKnownCoffeeCompensation.clear()
+            downlinkRecovery.reset()
             machineWriterFence.finishDrain(closedSafely)
         }
     }

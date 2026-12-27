@@ -1164,8 +1164,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             canHold = !shotActive && owner?.manualShotActive != true && preparationIdle &&
                 (displayIdle == null || io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(displayIdle.alarmBits)),
             active = inFlight(true) || inFlight(false), targetActive = owner?.boilerTargetDisplayWriteActive == true)
-        val dialCompensation = dial.settings?.brewCompensationTenthsC
-        val liveCompensation = owner?.trustedBrewCompensationTenthsC
+        val dialCompensation = dial.settings?.brewCompensationTenthsC ?: owner?.displayBrewCompensationTenthsC
+        val liveCompensation = owner?.displayBrewCompensationTenthsC
         val readings = MachineHomeReadings.from(dial.frame, dialCompensation)
         val brewCurrent = BrewTemperatureDisplay.correctedOrNull(dial.frame, dialCompensation)?.div(100f)
         val warmingSession = owner?.boilerPresentationSession?.takeIf {
