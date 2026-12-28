@@ -494,7 +494,13 @@ class ShotShareActivity : ThemedActivity() {
             HomeVisualIcon.buttonIcon(this, "print")
             setOnClickListener {
                 val model = currentModel ?: return@setOnClickListener
-                if (!ShotPrintTransport.startSystemPrint(this@ShotShareActivity, model, printOptions.paper)) {
+                if (ShotPrintTransport.startSystemPrint(this@ShotShareActivity, model, printOptions.paper)) {
+                    (application as MobileApplication).analytics.trackShareExported(
+                        contentType = "pdf",
+                        cardTheme = "thermal",
+                        withQrCode = false,
+                    )
+                } else {
                     Toast.makeText(this@ShotShareActivity, R.string.shot_print_system_unavailable, Toast.LENGTH_SHORT).show()
                 }
             }
@@ -902,6 +908,11 @@ class ShotShareActivity : ThemedActivity() {
                 primaryActionButton.isEnabled = !printingInProgress
                 secondaryLeftButton.isEnabled = true
                 result.onSuccess { uri ->
+                    (application as MobileApplication).analytics.trackShareExported(
+                        contentType = "single_cup",
+                        cardTheme = visualMode.key,
+                        withQrCode = visualMode != VisualMode.THERMAL && currentCardOptions().includeRecipeQr,
+                    )
                     startActivity(
                         ShareMediaHelper.shareFileIntent(
                             this,
@@ -942,6 +953,11 @@ class ShotShareActivity : ThemedActivity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (res.isSuccess) {
+                        (application as MobileApplication).analytics.trackShareExported(
+                            contentType = "single_cup",
+                            cardTheme = mode.key,
+                            withQrCode = mode != VisualMode.THERMAL && cardOptions.includeRecipeQr,
+                        )
                         Toast.makeText(this, R.string.share_workbench_saved_gallery, Toast.LENGTH_SHORT).show()
                     } else {
                         launchSafPngSave(fileName)
@@ -1031,6 +1047,13 @@ class ShotShareActivity : ThemedActivity() {
                     }
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (res.isSuccess) {
+                            (application as MobileApplication).analytics.trackShareExported(
+                                contentType = "single_cup",
+                                cardTheme = mode.key,
+                                withQrCode = mode != VisualMode.THERMAL && cardOptions.includeRecipeQr,
+                            )
+                        }
                         Toast.makeText(
                             this,
                             if (res.isSuccess) R.string.share_workbench_saved_gallery else R.string.shot_share_failed,

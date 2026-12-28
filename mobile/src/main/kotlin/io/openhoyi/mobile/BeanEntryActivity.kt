@@ -1093,6 +1093,10 @@ class BeanEntryActivity : ThemedActivity() {
                 }
             }
             saved = true
+            app.analytics.trackBeanAction(
+                action = "create",
+                source = if (aiDraftToken != null) "ai_bag_scan" else "manual",
+            )
             AiActionEditorDrafts.removeBean(aiDraftToken)
             finish()
         }

@@ -997,6 +997,78 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private val lastKnownCoffeeCompensation = LastKnownCoffeeCompensation()
     private var downlinkExpectedReconnectDisconnect = false
     private var lastTrackedStartSentAtMs: Long? = null
+    private var lastAnalyticsCoffeeGeneration: Long? = null
+    private var lastKnownCoffeeFirmwareVersion: String? = null
+    private var lastAnalyticsScaleTicket: Long? = null
+    private var analyticsUnresponsiveShown: Boolean = false
+    private var analyticsPreheatEntry: String = "home"
+    private var analyticsPreheatCancelEntry: String = "extraction"
+    private var analyticsSleepEntry: String = "home"
+    private var analyticsPendingTriggerSource: String = "screen_button"
+    private var analyticsActiveStepCount: Int = 1
+    private var lastAnalyticsStartedShotId: String? = null
+    private var lastAnalyticsFinishedShotId: String? = null
+    private val analyticsOrNull: OpenHoyiAnalytics?
+        get() = if (fixtureShotEffects == null) (application as? MobileApplication)?.analytics else null
+
+    private fun currentAnalyticsMachinePhase(): String = when {
+        manualShotActive || ShotGate.active(shotState) -> "brewing"
+        isNormalPreheatActive || brewPreparation.active -> "preheating"
+        else -> "idle"
+    }
+
+    private fun syncAnalyticsUnresponsiveShown() {
+        val active = coffeeDownlinkControlUnresponsive || coffeeDownlinkStartUnresponsive
+        if (active && !analyticsUnresponsiveShown) {
+            analyticsUnresponsiveShown = true
+            analyticsOrNull?.trackMachineUnresponsive(
+                firmwareVersion = coffeeFirmware?.toString() ?: lastKnownCoffeeFirmwareVersion,
+                action = "shown",
+                machinePhase = currentAnalyticsMachinePhase(),
+            )
+        } else if (!active) {
+            analyticsUnresponsiveShown = false
+        }
+    }
+
+    private fun resolveAnalyticsRecipeType(profileId: String, slot: Int): String {
+        if (slot in 1..5) return "quick_slot"
+        val item = controlledCurveLibrary().find(profileId)
+        return when {
+            item?.sequenceDocument?.mode == CurveSequenceDocument.Mode.AUTO_POUR -> "pour_over"
+            item?.sequenceDocument != null -> "custom_sequence"
+            item?.customDocument != null -> "custom_single"
+            item?.factoryCurve != null -> "factory"
+            else -> "captured"
+        }
+    }
+
+    private fun resolveAnalyticsStepCount(profile: CurveProfile, item: CurveLibraryItem?): Int =
+        item?.sequenceDocument?.let { sequenceController?.runs?.size ?: it.buildRuns().size }
+            ?: item?.factoryCurve?.segmentCount
+            ?: profile.parameters.segmentCount
+
+    private fun emitAnalyticsBrewFinished(
+        shotId: String,
+        durationSec: Double,
+        rawStopReason: String?,
+        aborted: Boolean,
+        reachedTargetWeight: Boolean,
+        stepCount: Int,
+    ) {
+        if (lastAnalyticsFinishedShotId == shotId) return
+        lastAnalyticsFinishedShotId = shotId
+        val manualEarly = rawStopReason == io.openhoyi.session.StopReason.MANUAL.name ||
+            rawStopReason == "手动停止"
+        analyticsOrNull?.trackBrewFinished(
+            durationSec = durationSec,
+            manualEarlyStop = manualEarly,
+            aborted = aborted,
+            rawStopReason = rawStopReason,
+            reachedTargetWeight = reachedTargetWeight,
+            stepCount = stepCount,
+        )
+    }
 
     val coffeeDownlinkSnapshot: CoffeeDownlinkSnapshot
         get() = downlinkRecovery.snapshot
@@ -1099,13 +1171,20 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     /** Explicit manual reconnect for coffee downlink recovery (Island / nav card / dialog). Never touches scale. */
     fun reconnectCoffeeForDownlinkRecovery(address: String? = null): RememberedCoffeeConnection {
         if (manualShotActive) return RememberedCoffeeConnection.BLOCKED
+        analyticsOrNull?.trackMachineUnresponsive(
+            firmwareVersion = coffeeFirmware?.toString() ?: lastKnownCoffeeFirmwareVersion,
+            action = "retry_clicked",
+            machinePhase = currentAnalyticsMachinePhase(),
+        )
         if (mock != null) {
             downlinkRecovery.dismissReconnectedNotice()
             refreshMock(mock)
             return RememberedCoffeeConnection.STARTED
         }
         val actions = downlinkRecovery.onManualReconnectRequested(shotState, manualShotActive)
-        return executeDownlinkActions(actions, explicitAddress = address) ?: RememberedCoffeeConnection.STARTED
+        val outcome = executeDownlinkActions(actions, explicitAddress = address) ?: RememberedCoffeeConnection.STARTED
+        syncAnalyticsUnresponsiveShown()
+        return outcome
     }
 
     private fun executeDownlinkActions(
@@ -1179,6 +1258,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 }
             }
         }
+        syncAnalyticsUnresponsiveShown()
         return result
     }
 
@@ -1285,6 +1365,20 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     brewWaitShotStarted = false
                     saveSeriesCheckpoint(force = true)
                     finishBrewFeedback(false)
+                    series.activeShotId?.let { unknownId ->
+                        val entry = history?.entries?.firstOrNull { it.id == unknownId }
+                        val dur = entry?.observedMachineElapsedSeconds?.toDouble()
+                            ?: ((entry?.observedSampleCoverageMs ?: entry?.elapsedMs)?.div(1000.0))
+                            ?: 0.0
+                        emitAnalyticsBrewFinished(
+                            shotId = unknownId,
+                            durationSec = dur,
+                            rawStopReason = entry?.reason ?: stopReason,
+                            aborted = true,
+                            reachedTargetWeight = false,
+                            stepCount = analyticsActiveStepCount,
+                        )
+                    }
                 }
                 if (fixtureShotEffects==null && !appVisibility.visible && !ShotGate.active(current) && !manualShotActive) hub?.background()
                 if (previous == ExtractionState.STARTING && current == ExtractionState.IDLE &&
@@ -1374,6 +1468,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     fun requestCoffeeRecoverySoon(){if(!BuildConfig.MANUAL_REAL_BLE_EXISTING_ID && appVisibility.visible)hub?.requestCoffeeRecoverySoon()}
     private fun onDeviceState(role: DeviceRole, state: DeviceState) {
+        val prevCoffeeState = snapshot.coffeeState
+        val prevScaleState = snapshot.scaleState
+        val wasUnresponsiveBeforeReady = coffeeDownlinkControlUnresponsive ||
+            coffeeDownlinkStartUnresponsive ||
+            downlinkRecovery.snapshot.phase == io.openhoyi.session.CoffeeDownlinkPhase.AUTO_RECONNECTING
         if (role == DeviceRole.COFFEE && state != DeviceState.READY) {
             // An active planned reconnect carries its own display identity. No completed alias
             // survives a later physical disconnect, even if the address reconnects again.
@@ -1426,18 +1525,45 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             scaleCapabilities = hub?.scaleCapabilities ?: snapshot.scaleCapabilities,
             scaleNonGramUnit = null,
         )
+        if (role == DeviceRole.BOOKOO && state == DeviceState.READY) {
+            val scaleTicket = hub?.scaleConnectionTicket
+            if (prevScaleState != DeviceState.READY &&
+                (scaleTicket == null || scaleTicket != lastAnalyticsScaleTicket)
+            ) {
+                lastAnalyticsScaleTicket = scaleTicket
+                analyticsOrNull?.trackScaleConnected(
+                    protocolId = hub?.scaleProtocolId,
+                    capabilities = hub?.scaleCapabilities ?: snapshot.scaleCapabilities,
+                    isAutoReconnect = hub?.scaleLastConnectAutomatic == true,
+                )
+            }
+        }
         if (role == DeviceRole.COFFEE) when (state) {
             DeviceState.READY -> {
                 boilerDisplayRebound = boilerDisplayRebound?.takeIf { rebound ->
                     hub?.coffeeGeneration == rebound.generation && hub?.coffeeAddress.equals(rebound.address, true)
                 }
+                val devicePrefs = getSharedPreferences("devices", MODE_PRIVATE)
+                val isFirstPair = !devicePrefs.getBoolean("coffeeEverConnected", false) &&
+                    devicePrefs.getString("coffee", null).isNullOrBlank()
                 hub?.coffeeAddress?.let { address ->
                     recentReadyCoffeeAddress=address
-                    if(!getSharedPreferences("devices",MODE_PRIVATE).edit()
+                    if(!devicePrefs.edit()
                             .putString("coffee",address)
                             .putBoolean("coffeeEverConnected",true)
                             .commit())
                         event(ResourceMessage(R.string.service_event_credential_save_failed),"coffee.address_save_failed")
+                }
+                coffeeFirmware?.toString()?.let { lastKnownCoffeeFirmwareVersion = it }
+                val coffeeGen = hub?.coffeeGeneration
+                if (prevCoffeeState != DeviceState.READY &&
+                    (coffeeGen == null || coffeeGen != lastAnalyticsCoffeeGeneration)
+                ) {
+                    lastAnalyticsCoffeeGeneration = coffeeGen
+                    analyticsOrNull?.trackMachineConnected(
+                        firmwareVersion = coffeeFirmware?.toString() ?: lastKnownCoffeeFirmwareVersion,
+                        isFirstPair = isFirstPair,
+                    )
                 }
                 pendingCoffeeCredential?.let { credential ->
                     credential.passwordToSave(hub?.coffeeAddress, state)?.let { password ->
@@ -1455,6 +1581,19 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     freshSettingsHandshake = freshSettingsHandshake,
                     uplinkOnlyDegraded = uplinkDegraded,
                 )
+                if (wasUnresponsiveBeforeReady &&
+                    !coffeeDownlinkControlUnresponsive &&
+                    !coffeeDownlinkStartUnresponsive
+                ) {
+                    analyticsUnresponsiveShown = false
+                    analyticsOrNull?.trackMachineUnresponsive(
+                        firmwareVersion = coffeeFirmware?.toString() ?: lastKnownCoffeeFirmwareVersion,
+                        action = "recovered",
+                        machinePhase = currentAnalyticsMachinePhase(),
+                    )
+                } else {
+                    syncAnalyticsUnresponsiveShown()
+                }
                 if (uplinkDegraded) {
                     logs.record("coffee.downlink.control_unresponsive", mapOf(
                         "ownerId" to ownerId,
@@ -1473,6 +1612,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         generation = hub?.coffeeGeneration ?: 0L,
                         isExpectedReconnectTransition = false,
                     )
+                    syncAnalyticsUnresponsiveShown()
                     if (downlinkRecovery.snapshot.isControlUnresponsive) {
                         hub?.suppressFastCoffeeRecovery(elapsedNow())
                     }
@@ -1484,6 +1624,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     generation = hub?.coffeeGeneration ?: 0L,
                     isExpectedReconnectTransition = expected,
                 )
+                syncAnalyticsUnresponsiveShown()
             }
             else -> Unit
         }
@@ -1626,6 +1767,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         BrewPreparation.correctedTemperature(frame.brewTemperatureHundredthsC,
                             currentSettings.brewCompensationTenthsC))) {
                     event(ResourceMessage(R.string.service_event_preheat_ready), "brew_wait.ready")
+                    analyticsOrNull?.trackPreheatAction(
+                        action = "reached_target",
+                        entry = analyticsPreheatEntry,
+                        targetTempC = brewPreparation.targetC,
+                    )
                 }
                 if (preheatBackgroundNotificationState == StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS) {
                     updatePreheatProgressNotification(displayOnly = true)
@@ -1636,9 +1782,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             is ExtractionTelemetry -> {
                 settingsReadbackGapAt = null
                 clearPendingIdleFreshStart()
+                val wasStartUnresponsive = coffeeDownlinkStartUnresponsive
                 executeDownlinkActions(
                     downlinkRecovery.onExtractionTelemetryObserved(hub?.coffeeGeneration ?: 0L, receivedAtMs),
                 )
+                if (wasStartUnresponsive && !coffeeDownlinkStartUnresponsive) {
+                    analyticsUnresponsiveShown = false
+                    analyticsOrNull?.trackMachineUnresponsive(
+                        firmwareVersion = coffeeFirmware?.toString() ?: lastKnownCoffeeFirmwareVersion,
+                        action = "recovered",
+                        machinePhase = "brewing",
+                    )
+                }
                 val now=elapsedNow()
                 val prep=livePassive(PassiveKind.PREHEAT)
                 if (prep!=null && prep.token==brewPreparation.requestId && !prep.machineWaiting &&
@@ -1838,6 +1993,16 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         if(fixtureShotEffects==null && !appVisibility.visible && !ShotGate.active(shotState))hub?.background()
                         event(ResourceMessage(R.string.service_event_manual_ended), "shot.passive_ended")
                     } else {
+                        if (shortRinse && endedPassiveId != null) {
+                            emitAnalyticsBrewFinished(
+                                shotId = endedPassiveId,
+                                durationSec = timing?.seconds?.toDouble() ?: 0.0,
+                                rawStopReason = terminalReason,
+                                aborted = false,
+                                reachedTargetWeight = false,
+                                stepCount = 1,
+                            )
+                        }
                         discardPassiveSeries(requireDeviceMatch = true, observedEnd = true)
                     }
                     passiveScaleTare.reset()
@@ -1879,6 +2044,27 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 .onFailure { event(ResourceMessage(R.string.service_event_manual_history_failed), "shot.history_error") }
             event(ResourceMessage(if (isRightLever) R.string.lever_auto_started_event else R.string.service_event_manual_started),
                 if (isRightLever) "shot.right_lever_started" else "shot.passive_started")
+            if (lastAnalyticsStartedShotId != historyId) {
+                lastAnalyticsStartedShotId = historyId
+                analyticsActiveStepCount = 1
+                val app = if (fixtureShotEffects == null) application as? MobileApplication else null
+                val hasBean = app?.beanPreparationResult?.getOrNull()?.isPassiveClaimed(historyId) == true
+                val hasScale = snapshot.scaleState == DeviceState.READY && hub?.scaleCapabilities?.weight == true
+                val uiMode = app?.appearancePreferences?.current?.interfaceStyle?.key ?: "studio"
+                val stopStrategy = when {
+                    isRightLever && rightLeverAuto.active && rightLeverAuto.targetHundredthsGram > 0 -> "by_weight"
+                    isRightLever -> "by_water"
+                    else -> "manual"
+                }
+                analyticsOrNull?.trackBrewStarted(
+                    triggerSource = if (isRightLever) "right_lever" else "left_lever",
+                    uiMode = uiMode,
+                    recipeType = if (isRightLever) "right_lever_auto" else "manual_lever",
+                    hasBean = hasBean,
+                    hasScale = hasScale,
+                    stopStrategy = stopStrategy,
+                )
+            }
         }
     }
 
@@ -4385,7 +4571,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return true
     }
 
-    fun enterSleepNow(): String? {
+    fun enterSleepNow(analyticsEntry: String = "home"): String? {
+        analyticsSleepEntry = analyticsEntry
         clearPendingIdleFreshStart()
         interruptUpdateInstallation()
         if (mock != null) {
@@ -4434,6 +4621,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             when (outcome) {
                 MachineWriteResult.Outcome.WAITING -> {
                     event(ResourceMessage(R.string.service_write_sleep_written), "sleep.written")
+                    analyticsOrNull?.trackPreheatAction(
+                        action = "sleep",
+                        entry = analyticsSleepEntry,
+                        targetTempC = snapshot.settings?.brewTemperatureC,
+                    )
                     writeWatchdog.await(token, MachineWriteWatchdog.Request.Sleep(sleepNow)) { serials ->
                         expirePassive(PassiveKind.SLEEP,passiveRequest)
                         recoveryAfterSleepSerial = serials.sleep
@@ -4575,7 +4767,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     /** Explicit use only. A caller permit gates the positive write, never its cancellation. */
     fun useCurveForPreheat(profileId: String, expectedScaleMode: Boolean?, slot: Int,
         sourcePermit: (() -> Boolean)? = null,
-        onPermitSettled: (() -> Unit)? = null): String? {
+        onPermitSettled: (() -> Unit)? = null,
+        analyticsEntry: String = "home"): String? {
+        analyticsPreheatEntry = analyticsEntry
         fun sourceValid() = sourcePermit == null || runCatching(sourcePermit).getOrDefault(false)
         if (!sourceValid()) return getString(R.string.shortcut_start_cancelled)
         val settings = snapshot.settings ?: return autoPreheatRejected(ResourceMessage(R.string.settings_missing))
@@ -4737,8 +4931,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return true
     }
 
-    internal fun cancelPreheatAndEnterSleep(): String? {
-        if (!isNormalPreheatActive) return enterSleepNow()
+    internal fun cancelPreheatAndEnterSleep(analyticsEntry: String = "nav_card"): String? {
+        analyticsSleepEntry = analyticsEntry
+        if (!isNormalPreheatActive) return enterSleepNow(analyticsEntry)
         replacePendingPreheatFollowUp(PendingPreheatFollowUp.EnterSleep)
         if (brewPreparation.state != BrewPreparation.State.CANCELLING) {
             val blocked = cancelBrewPreparationMessage()
@@ -4866,7 +5061,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return autoPreheatMessage
     }
 
-    fun prepareBrew(profileId: String, expectedScaleMode: Boolean?, slot: Int): String? {
+    fun prepareBrew(profileId: String, expectedScaleMode: Boolean?, slot: Int,
+        analyticsEntry: String = "extraction_dialog"): String? {
+        analyticsPreheatEntry = analyticsEntry
         clearPendingIdleFreshStart()
         replacePendingPreheatFollowUp(null)
         val blocked = prepareBrewRequest(profileId, expectedScaleMode, slot, null)
@@ -4957,6 +5154,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 MachineWriteResult.Outcome.WAITING -> {
                     event(ResourceMessage(R.string.service_shot_preheat_written), "brew_wait.written",
                         display = !v2SettingEvidence || BuildConfig.BLE_SAME_ID_QA)
+                    analyticsOrNull?.trackPreheatAction(
+                        action = "start",
+                        entry = analyticsPreheatEntry,
+                        targetTempC = profile.temperatureC,
+                    )
                     preheatTimeoutScheduler(BrewPreparationWatchdog.TIMEOUT_MS) timeout@{
                         if (brewPreparation.isActive(token)) {
                             replacePendingPreheatFollowUp(null)
@@ -5003,7 +5205,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         return null
     }
-    fun cancelBrewPreparation(): String? {
+    fun cancelBrewPreparation(analyticsEntry: String = "extraction"): String? {
+        analyticsPreheatCancelEntry = analyticsEntry
         replacePendingPreheatFollowUp(null)
         autoPreheatResource = null
         return cancelBrewPreparationMessage()?.render { id, args -> getString(id, *args) }
@@ -5061,12 +5264,21 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 current.coffeeAddress?.equals(coffeeAddress, ignoreCase = true) == true &&
                 machineWriteRecovery.clear(recoveryOwner)
             if (cleared) {
+                val cancelledTargetC = brewPreparation.targetC
+                val followUpBeforeConsume = pendingPreheatFollowUp
                 brewPreparation.consumed()
                 autoPreheatInitialTemperature = null
                 autoPreheatIntent?.invalidate()
                 autoPreheatIntent = null
                 autoPreheatResource = if (automaticPermit != null) ResourceMessage(R.string.service_shot_cancel_done) else null
                 event(ResourceMessage(R.string.service_shot_cancel_done), "brew_wait.cancelled")
+                if (followUpBeforeConsume == null) {
+                    analyticsOrNull?.trackPreheatAction(
+                        action = "cancel",
+                        entry = if (automaticPermit != null) "auto_leave" else analyticsPreheatCancelEntry,
+                        targetTempC = cancelledTargetC,
+                    )
+                }
                 val followUp = takePendingPreheatFollowUp()
                 if (followUp != null) {
                     dispatchPreheatFollowUp(followUp)
@@ -5102,8 +5314,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
 
     fun startShot(profileId: String, expectedScaleMode: Boolean? = null, slot: Int = 7,
-        startPermit: (() -> Boolean)? = null): String? {
+        startPermit: (() -> Boolean)? = null,
+        triggerSource: String = "screen_button"): String? {
         interruptUpdateInstallation()
+        analyticsPendingTriggerSource = triggerSource
         dispatchingCurveId = profileId
         return try { startShotChecked(profileId, expectedScaleMode, slot, startPermit) }
         finally { dispatchingCurveId = null }
@@ -5314,6 +5528,27 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         event(ResourceMessage(if (current.extraction.preparingScale) R.string.service_shot_waiting_tare
             else R.string.service_shot_requested, profile.name), "shot.requested")
+        if (lastAnalyticsStartedShotId != shotId) {
+            lastAnalyticsStartedShotId = shotId
+            analyticsActiveStepCount = resolveAnalyticsStepCount(profile, libraryItem)
+            val uiMode = app?.appearancePreferences?.current?.interfaceStyle?.key ?: "studio"
+            val hasBean = preparation.current()?.shotId == shotId
+            val hasScale = scaleWeightControlActive ||
+                (snapshot.scaleState == DeviceState.READY && hub?.scaleCapabilities?.weight == true)
+            val stopStrategy = when {
+                profile.targetHundredthsGram > 0 && profile.scaleMode == true -> "by_weight"
+                profile.maximumWaterMl > 0 -> "by_water"
+                else -> "manual"
+            }
+            analyticsOrNull?.trackBrewStarted(
+                triggerSource = analyticsPendingTriggerSource,
+                uiMode = uiMode,
+                recipeType = resolveAnalyticsRecipeType(profile.id, slot),
+                hasBean = hasBean,
+                hasScale = hasScale,
+                stopStrategy = stopStrategy,
+            )
+        }
         return null
     }
     /** Persist shot identity and consumed-dose ownership before any start dispatch. */
@@ -5880,6 +6115,30 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             entry = entry,
         )
         if (finished == null) return
+        val finishedShotId = finished.first
+        val rawStop = entry?.reason ?: stopReason
+        val isPreflightOnlyAbort = !observedEnd &&
+            entry?.observedRunning != true &&
+            (rawStop == io.openhoyi.session.StopReason.TARE_UNCONFIRMED.name ||
+                rawStop == io.openhoyi.session.StopReason.START_CONDITIONS_CHANGED.name)
+        if (!isPreflightOnlyAbort) {
+            val durSec = entry?.observedMachineElapsedSeconds?.toDouble()
+                ?: ((entry?.observedSampleCoverageMs ?: entry?.elapsedMs)?.div(1000.0))
+                ?: 0.0
+            val targetG = activeShotTargetHundredthsGram ?: activeShotRecipe?.targetHundredthsGram
+            val finalG = completionWeight?.hundredthsGram ?: entry?.weightHundredthsGram
+            val reachedTarget = rawStop == io.openhoyi.session.StopReason.TARGET_WEIGHT.name ||
+                rawStop == "目标液重停机" ||
+                (targetG != null && targetG > 0 && finalG != null && finalG >= targetG)
+            emitAnalyticsBrewFinished(
+                shotId = finishedShotId,
+                durationSec = durSec,
+                rawStopReason = rawStop,
+                aborted = !observedEnd,
+                reachedTargetWeight = reachedTarget,
+                stepCount = analyticsActiveStepCount,
+            )
+        }
         fixtureShotEffects?.let { if(completedCup)it.recordSamples(finished.first,finished.second.size);return }
         requireNotNull(app)
         val retainedIds = historyEntries?.map(ShotHistory.Entry::id)?.toSet()
