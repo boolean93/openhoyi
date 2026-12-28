@@ -39,7 +39,7 @@
     <string name="machine_settings_schedule_wake_time">Wake time</string>
     <string name="machine_settings_schedule_save_sync">Save &amp; sync</string>
     <string name="machine_settings_schedule_preview_live">%1$s · %2$s · Sleep %3$02d:%4$02d, Wake %5$02d:%6$02d</string>
-    <string name="machine_settings_schedule_sync_hint_all">Saves the weekly schedule to the machine and waits for readback confirmation.</string>
+    <string name="machine_settings_schedule_sync_hint_all">Saves the weekly schedule to the machine and waits for confirmation.</string>
     <string name="machine_settings_schedule_sync_hint_day">Saves to the machine while keeping the other six days unchanged.</string>
 
     <string name="settings_queue_syncing">Syncing: %1$s</string>

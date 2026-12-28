@@ -19,6 +19,7 @@ internal data class MachineRecoveryGuide(
     val canRefreshReadback: Boolean,
     val refreshBusy: Boolean,
     val canAcknowledge: Boolean,
+    val canDismiss: Boolean = false,
     val isSplit: Boolean = false,
     val isUnrecognized: Boolean = false,
 ) {
@@ -37,6 +38,7 @@ internal data class MachineRecoveryGuide(
             pendingChange: MachineSettingChange? = null,
             unsentQueueCount: Int = 0,
             isSplit: Boolean = false,
+            canDismiss: Boolean = false,
         ): MachineRecoveryGuide {
             val isUnrecognized = kind == Kind.UNKNOWN
             val titleRes = when (kind) {
@@ -92,6 +94,7 @@ internal data class MachineRecoveryGuide(
             val needsReconnect = connectedOriginal && awakeIdle && !freshEvidenceReady && !canRefreshReadback &&
                 !refreshBusy && !isUnrecognized &&
                 kind in setOf(Kind.SETTING, Kind.SPLIT, Kind.SLEEP_SCHEDULE, Kind.CUP_RESET)
+            val allowDismiss = canDismiss && !isUnrecognized && !isSplit && kind != Kind.SHOT
             return MachineRecoveryGuide(
                 kind = kind,
                 titleRes = titleRes,
@@ -104,6 +107,7 @@ internal data class MachineRecoveryGuide(
                 canRefreshReadback = connectedOriginal && !freshEvidenceReady && canRefreshReadback && !isUnrecognized,
                 refreshBusy = refreshBusy,
                 canAcknowledge = canAcknowledge && !isUnrecognized,
+                canDismiss = allowDismiss,
                 isSplit = isSplit,
                 isUnrecognized = isUnrecognized,
             )

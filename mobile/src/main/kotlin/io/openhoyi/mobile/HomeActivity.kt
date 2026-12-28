@@ -215,6 +215,11 @@ class HomeActivity : ThemedActivity() {
         content.addView(recoveryNotice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         safetyWarning = text(recoveryNotice, "", 17, true).apply { visibility = View.GONE }
         acknowledgeManual = button(recoveryNotice, getString(R.string.home_recovery_button)) {
+            val active = service
+            if (active != null && active.manualSafetyMessage == null && active.dismissUnconfirmedWriteReminder()) {
+                render()
+                return@button
+            }
             val recoveryKind = if (service?.manualSafetyMessage == null)
                 service?.machineWriteRecoveryKind else null
             val title = when (recoveryKind) {
@@ -688,10 +693,12 @@ class HomeActivity : ThemedActivity() {
             ?: owner?.manualSafetyMessage ?: owner?.machineAttentionMessage
         safetyWarning.visibility = if (warning == null) View.GONE else View.VISIBLE
         safetyWarning.show(warning.orEmpty())
+        val canDismissWrite = owner?.manualSafetyMessage == null && owner?.canDismissUnconfirmedWriteReminder == true
         acknowledgeManual.visibility = if (owner?.manualSafetyMessage == null &&
-            (owner?.machineWriteAcknowledgementAvailable != true || owner?.machineModeWritePending==true)) View.GONE else View.VISIBLE
+            ((owner?.machineWriteAcknowledgementAvailable != true && !canDismissWrite) || owner?.machineModeWritePending==true)) View.GONE else View.VISIBLE
+        acknowledgeManual.show(getString(if (canDismissWrite) R.string.home_recovery_clear else R.string.home_recovery_button))
         acknowledgeManual.isEnabled = if (owner?.manualSafetyMessage != null)
-            owner.shotRecoveryClearBlock == null else owner?.machineWriteAcknowledgementAvailable == true
+            owner.shotRecoveryClearBlock == null else canDismissWrite || owner?.machineWriteAcknowledgementAvailable == true
         recoveryNotice.updateVisibility()
         val alarmBanner = machineAlarms.banner(s.alarmBits, s.alarmAt, now)
         prominentAlarm.visibility = if (alarmBanner == null) View.GONE else View.VISIBLE

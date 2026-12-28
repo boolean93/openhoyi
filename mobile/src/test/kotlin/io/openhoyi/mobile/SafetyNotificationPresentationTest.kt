@@ -36,7 +36,8 @@ class SafetyNotificationPresentationTest {
         assertNull(warning(split))
         assertEquals(split,warning(split,splitRecovery=true))
         for (resource in listOf(R.string.machine_recovery_setting,R.string.machine_recovery_cup_reset,
-            R.string.machine_recovery_sleep_schedule,R.string.machine_recovery_sleep_now)) {
+            R.string.machine_recovery_sleep_schedule,R.string.machine_recovery_sleep_now,
+            R.string.machine_recovery_brew_wait)) {
             assertNull(warning(resource,writeProgress=true))
             assertEquals(resource,warning(resource))
         }

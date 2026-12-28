@@ -26,11 +26,12 @@ class ShotRecoveryClearGateTest {
             manual: Boolean = false) =
             gate.block(recovery, address, coffee, idle, at, now, shot, manual)
         assertNull(block())
-        assertEquals("请连接原咖啡机，等待新的待机回报后再确认", block(now = 2501))
-        assertEquals("请连接原咖啡机，等待新的待机回报后再确认", block(at = null))
+        val expectedNotFresh = DefaultStringResources.resolve(R.string.shot_recovery_block_idle_not_fresh, emptyArray())
+        assertEquals(expectedNotFresh, block(now = 2501))
+        assertEquals(expectedNotFresh, block(at = null))
         for (state in DeviceState.entries) {
             assertEquals(if (state == DeviceState.READY) null else
-                "请连接原咖啡机，等待新的待机回报后再确认", block(coffee = state))
+                expectedNotFresh, block(coffee = state))
         }
         for (state in ExtractionState.entries) {
             val unsettled = state in setOf(ExtractionState.STARTING, ExtractionState.RUNNING,

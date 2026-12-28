@@ -1045,6 +1045,10 @@ internal class CoffeeDetailPane(
             onRefreshReadback = { host.currentService?.requestMachineSettingsReadback(includeMissingSchedule = true, force = true) },
             onAcknowledge = { showRecoveryConfirmDialog() },
             onOpenMaintenance = { host.openSettingsMachineSection() },
+            onDismiss = {
+                host.currentService?.dismissUnconfirmedWriteReminder()
+                host.refreshAll()
+            },
         )
         style.add(maintenanceCard, recoveryCard, 4)
 
@@ -1238,19 +1242,24 @@ internal class CoffeeDetailPane(
             lastSleepRaw = (snapshot?.coffee as? IdleTelemetry)?.sleepStateRaw,
         )
 
-        val statusLabel = when (coffeeDisplay) {
-            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> host.getString(R.string.device_hub_status_connected)
-            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> host.getString(R.string.device_hub_status_connected_asleep)
-            DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> host.getString(R.string.sleep_entering)
-            DeviceHubV3Policy.CoffeeDisplayState.NOT_READY ->
+        val downlinkUnresponsive = service?.running == true &&
+            service.coffeeDownlinkControlUnresponsive &&
+            !TaskShellDeviceStatus.connecting(state)
+        val statusLabel = when {
+            downlinkUnresponsive -> host.getString(R.string.task_shell_machine_downlink_unresponsive)
+            coffeeDisplay == DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> host.getString(R.string.device_hub_status_connected)
+            coffeeDisplay == DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> host.getString(R.string.device_hub_status_connected_asleep)
+            coffeeDisplay == DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> host.getString(R.string.sleep_entering)
+            else ->
                 if (state == DeviceState.DISCONNECTED) host.getString(R.string.device_hub_status_disconnected)
                 else DeviceStatusText.coffeeLabel(host, state, snapshot?.coffeeFailure)
         }
-        val statusTone = when (coffeeDisplay) {
-            DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> DeviceHubChrome.StatusTone.LIVE
-            DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> DeviceHubChrome.StatusTone.NEUTRAL
-            DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> DeviceHubChrome.StatusTone.WARN
-            DeviceHubV3Policy.CoffeeDisplayState.NOT_READY -> when {
+        val statusTone = when {
+            downlinkUnresponsive -> DeviceHubChrome.StatusTone.DANGER
+            coffeeDisplay == DeviceHubV3Policy.CoffeeDisplayState.CONNECTED -> DeviceHubChrome.StatusTone.LIVE
+            coffeeDisplay == DeviceHubV3Policy.CoffeeDisplayState.ASLEEP -> DeviceHubChrome.StatusTone.NEUTRAL
+            coffeeDisplay == DeviceHubV3Policy.CoffeeDisplayState.ENTERING_SLEEP -> DeviceHubChrome.StatusTone.WARN
+            else -> when {
                 state == DeviceState.FAILED || state == DeviceState.UNSUPPORTED -> DeviceHubChrome.StatusTone.DANGER
                 TaskShellDeviceStatus.connecting(state) -> DeviceHubChrome.StatusTone.WARN
                 else -> DeviceHubChrome.StatusTone.NEUTRAL
@@ -1310,11 +1319,17 @@ internal class CoffeeDetailPane(
         DeviceHubChrome.updateText(primaryConnBtn, connLabel)
         primaryConnBtn.isEnabled = allowed && (ready || actionKind != CoffeeConnectionGuidance.CoffeeActionKind.CONNECTING)
 
-        // Fault alarm banner appears ONLY when an actual alarm bit is raised
+        // Fault alarm banner appears when an actual alarm bit is raised or downlink control is unresponsive
         val hasAlarm = (snapshot?.alarmBits ?: 0) != 0
         val alarmText = MachineAlarms(host).describe(snapshot?.alarmBits, snapshot?.alarmAt, SystemClock.elapsedRealtime())
         if (hasAlarm) {
             DeviceHubChrome.updateText(faultBanner, alarmText)
+            faultBanner.visibility = View.VISIBLE
+        } else if (downlinkUnresponsive) {
+            DeviceHubChrome.updateText(
+                faultBanner,
+                "${host.getString(R.string.downlink_unresponsive_dialog_title)} · ${host.getString(R.string.downlink_unresponsive_dialog_body)}",
+            )
             faultBanner.visibility = View.VISIBLE
         } else {
             faultBanner.visibility = View.GONE

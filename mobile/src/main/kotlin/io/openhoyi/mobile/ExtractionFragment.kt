@@ -798,8 +798,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 text = getString(R.string.lever_auto_mismatch_banner)
                 textSize = 13f
                 setTextColor(visual.warningInk)
-                maxLines = 2
-                ellipsize = android.text.TextUtils.TruncateAt.END
+                setSingleLine(false)
+                maxLines = Int.MAX_VALUE
+                ellipsize = null
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Button(host).apply {
                 text = getString(R.string.feedback_done)
@@ -2121,10 +2122,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 settingNeedsAttention ||
                 sleepNeedsAttention ||
                 !owner?.manualSafetyMessage.isNullOrBlank() ||
-                !owner?.machineWriteSafetyMessage.isNullOrBlank()
+                !owner?.machineAttentionMessage.isNullOrBlank()
             )
         val unknownKindForIsland = when {
-            showPreheatRecovery || preparation == BrewPreparation.State.UNKNOWN || hasUnconsumedBrewWaitRecovery ->
+            showPreheatRecovery || preparation == BrewPreparation.State.UNKNOWN ||
+                (hasUnconsumedBrewWaitRecovery && preparation != BrewPreparation.State.CANCELLING) ->
                 ExtractionIslandQueue.UnknownWriteKind.PREHEAT
             owner?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.SLEEP_NOW || sleepNeedsAttention ->
                 ExtractionIslandQueue.UnknownWriteKind.SLEEP
@@ -2145,7 +2147,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 getString(R.string.island_unknown_pop_desc_sleep)
             unknownKindForIsland == ExtractionIslandQueue.UnknownWriteKind.SETTING ->
                 getString(R.string.island_unknown_pop_desc_setting)
-            !owner?.machineWriteSafetyMessage.isNullOrBlank() -> owner?.machineWriteSafetyMessage.orEmpty()
+            !owner?.machineAttentionMessage.isNullOrBlank() -> owner?.machineAttentionMessage.orEmpty()
             else -> ""
         }
         val unconfirmedBeanNameForIsland = unconfirmedPreparedDose?.let {
