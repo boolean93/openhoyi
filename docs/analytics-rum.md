@@ -1,6 +1,6 @@
 # OpenHOYI 腾讯云用户体验监控（RUM / TDEM）接入与本地 AI 分析指南
 
-本文档记录 OpenHOYI Android 端接入腾讯云用户体验监控（RUM / 底层 Android SDK `com.tencent.tdem:tdem:0.1.24`）的线上配置、环境隔离策略、首期 14 个核心事件 Schema，以及本地拉数喂给 AI 分析的操作方式。
+本文档记录 OpenHOYI Android 端接入腾讯云用户体验监控（RUM / 底层 Android SDK `com.tencent.tdem:tdem:0.1.24`）的线上配置、环境隔离策略、首期 15 个核心事件 Schema，以及本地拉数喂给 AI 分析的操作方式。
 
 ---
 
@@ -88,7 +88,13 @@ python3 scripts/rum_pull_for_ai.py --input local_analytics/rum_events.jsonl --su
 | `ui_style` | string | `studio` / `classic` |
 | `theme_mode` | string | `light` / `dark` |
 
-### 首期 14 个核心事件（位于每条事件的 `properties`）
+### 首期 15 个核心事件（位于每条事件的 `properties`）
+
+#### 0. 应用活跃兜底（1 个）
+
+| 事件名 | 触发时机 | 属性字段与取值说明 |
+| --- | --- | --- |
+| `app_open` | 进程首次进入前台触发 1 次 `cold`；切后台停留 `>= 30 分钟` 后切回前台触发 1 次 `warm`（短时切后台 `< 30 分钟` 与界面重建不重复触发；用于兜底纯浏览打开用户的 DAU / MAU） | `launch_type`（`cold` / `warm`） |
 
 #### 1. 外设生态与稳定性（4 个）
 

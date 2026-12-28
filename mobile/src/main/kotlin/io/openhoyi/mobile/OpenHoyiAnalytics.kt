@@ -120,6 +120,7 @@ internal data class AnalyticsCommonContext(
 /** Pure domain rules & privacy sanitization for OpenHOYI's 14 core RUM events. */
 internal object OpenHoyiAnalyticsPolicy {
     const val PURGE_FLUSH_THRESHOLD_SECONDS = 12.0
+    const val WARM_OPEN_MIN_BACKGROUND_MS = 30L * 60L * 1000L
 
     private val FORBIDDEN_EXACT_KEYS = setOf(
         "api_key",
@@ -171,6 +172,7 @@ internal object OpenHoyiAnalyticsPolicy {
     )
 
     val CORE_EVENT_NAMES: Set<String> = setOf(
+        "app_open",
         "machine_connected",
         "machine_unresponsive",
         "scale_connected",
@@ -367,8 +369,13 @@ internal class OpenHoyiAnalytics(
     private val contextProvider: () -> AnalyticsCommonContext,
     private val sink: AnalyticsSink,
     private val sdkInitializer: (AnalyticsEnvironment, String) -> Unit = { _, _ -> },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val initialized = AtomicBoolean(false)
+    private val visibilityLock = Any()
+    private var hasForegrounded = false
+    private var inForeground = false
+    private var lastBackgroundAtMs: Long? = null
 
     val isEnabled: Boolean
         get() = environment.shouldEnable()
@@ -397,6 +404,47 @@ internal class OpenHoyiAnalytics(
             val tags = common.toTags()
             val safeProps = OpenHoyiAnalyticsPolicy.sanitizeProperties(properties)
             sink.track(name, tags, safeProps)
+        }
+    }
+
+    // 0. 应用活跃兜底 (1)
+
+    fun trackAppOpen(launchType: String) {
+        val normalized = if (launchType == "warm") "warm" else "cold"
+        trackEvent(
+            name = "app_open",
+            properties = mapOf("launch_type" to normalized),
+        )
+    }
+
+    fun onAppForegrounded(nowMs: Long = clock()) {
+        val launchType: String? = synchronized(visibilityLock) {
+            if (inForeground) return@synchronized null
+            inForeground = true
+            if (!hasForegrounded) {
+                hasForegrounded = true
+                lastBackgroundAtMs = null
+                "cold"
+            } else {
+                val bgAt = lastBackgroundAtMs
+                lastBackgroundAtMs = null
+                if (bgAt != null && nowMs - bgAt >= OpenHoyiAnalyticsPolicy.WARM_OPEN_MIN_BACKGROUND_MS) {
+                    "warm"
+                } else {
+                    null
+                }
+            }
+        }
+        if (launchType != null) {
+            trackAppOpen(launchType)
+        }
+    }
+
+    fun onAppBackgrounded(nowMs: Long = clock()) {
+        synchronized(visibilityLock) {
+            if (!hasForegrounded || !inForeground) return
+            inForeground = false
+            lastBackgroundAtMs = nowMs
         }
     }
 
@@ -644,6 +692,7 @@ internal class OpenHoyiAnalytics(
                 sdkInitializer = { env, devId ->
                     initTdemSdk(app, env, devId)
                 },
+                clock = android.os.SystemClock::elapsedRealtime,
             )
         }
 

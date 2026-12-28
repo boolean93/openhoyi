@@ -72,6 +72,9 @@ class MobileApplication : Application() {
         }
         installCrashHandler()
         analytics.initIfEnabled()
+        visibility.observe("analytics-app-open") { visible ->
+            if (visible) analytics.onAppForegrounded() else analytics.onAppBackgrounded()
+        }
         if (BuildConfig.MOCK_MODE) visibility.observe("mock-lifecycle-diagnostics") {
             android.util.Log.i("OpenHoyiLifecycle", if (it) "visible" else "hidden")
         }

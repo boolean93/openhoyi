@@ -235,10 +235,56 @@ class OpenHoyiAnalyticsTest {
     }
 
     @Test
-    fun allFourteenCoreEventsEmitExpectedSchemaAndCommonTags() {
+    fun appOpenEmitsColdOnceAndWarmOnlyAfterThirtyMinutesInBackground() {
+        val sink = RecordingSink()
+        val analytics = buildAnalytics(env = enabledEnv(), sink = sink)
+        val thirtyMinMs = OpenHoyiAnalyticsPolicy.WARM_OPEN_MIN_BACKGROUND_MS
+
+        // Initial background callback before any foreground must be ignored.
+        analytics.onAppBackgrounded(nowMs = 1_000L)
+        assertTrue(sink.events.isEmpty())
+
+        // Cold start: first foreground emits cold once; duplicate foreground is idempotent.
+        analytics.onAppForegrounded(nowMs = 2_000L)
+        analytics.onAppForegrounded(nowMs = 3_000L)
+        assertEquals(1, sink.events.size)
+        assertEquals("app_open", sink.events[0].name)
+        assertEquals(mapOf("launch_type" to "cold"), sink.events[0].properties)
+
+        // Short background (< 30 min) -> no warm event.
+        analytics.onAppBackgrounded(nowMs = 10_000L)
+        analytics.onAppForegrounded(nowMs = 10_000L + thirtyMinMs - 1L)
+        assertEquals(1, sink.events.size)
+
+        // Long background (>= 30 min exact boundary) -> emits warm once.
+        analytics.onAppBackgrounded(nowMs = 2_000_000L)
+        analytics.onAppForegrounded(nowMs = 2_000_000L + thirtyMinMs)
+        assertEquals(2, sink.events.size)
+        assertEquals("app_open", sink.events[1].name)
+        assertEquals(mapOf("launch_type" to "warm"), sink.events[1].properties)
+
+        // Another short background right after warm -> no duplicate.
+        analytics.onAppBackgrounded(nowMs = 4_000_000L)
+        analytics.onAppForegrounded(nowMs = 4_060_000L)
+        assertEquals(2, sink.events.size)
+    }
+
+    @Test
+    fun appOpenIsSilentNoOpWhenAnalyticsDisabled() {
+        val sink = RecordingSink()
+        val analytics = buildAnalytics(env = enabledEnv(isDebug = true, forceEnableInDebug = false), sink = sink)
+        analytics.onAppForegrounded(nowMs = 1_000L)
+        analytics.onAppBackgrounded(nowMs = 2_000L)
+        analytics.onAppForegrounded(nowMs = 2_000L + OpenHoyiAnalyticsPolicy.WARM_OPEN_MIN_BACKGROUND_MS + 1_000L)
+        assertTrue(sink.events.isEmpty())
+    }
+
+    @Test
+    fun allFifteenCoreEventsEmitExpectedSchemaAndCommonTags() {
         val sink = RecordingSink()
         val analytics = buildAnalytics(env = enabledEnv(), sink = sink)
 
+        analytics.trackAppOpen("cold")
         analytics.trackMachineConnected("1.1.3", isFirstPair = true)
         analytics.trackMachineUnresponsive("1.1.3", action = "shown", machinePhase = "idle")
         analytics.trackScaleConnected(
@@ -272,7 +318,7 @@ class OpenHoyiAnalyticsTest {
         analytics.trackDoucangSync(action = "incremental_sync", success = true)
         analytics.trackBackupAction(action = "export", success = true)
 
-        assertEquals(14, sink.events.size)
+        assertEquals(15, sink.events.size)
         assertEquals(OpenHoyiAnalyticsPolicy.CORE_EVENT_NAMES, sink.events.map { it.name }.toSet())
 
         val expectedTags = mapOf(
@@ -288,6 +334,10 @@ class OpenHoyiAnalyticsTest {
         }
 
         val byName = sink.events.associateBy { it.name }
+        assertEquals(
+            mapOf("launch_type" to "cold"),
+            byName.getValue("app_open").properties,
+        )
         assertEquals(
             mapOf("firmware_version" to "1.1.3", "is_first_pair" to true),
             byName.getValue("machine_connected").properties,

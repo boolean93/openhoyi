@@ -43,6 +43,7 @@ DEFAULT_APP_NAME = "OpenHOYI"
 DEFAULT_OUTPUT_PATH = Path("local_analytics/rum_events.jsonl")
 
 CORE_EVENTS = (
+    "app_open",
     "machine_connected",
     "machine_unresponsive",
     "scale_connected",
@@ -850,8 +851,8 @@ def generate_markdown_summary(
         lines.append(f"  - 停机原因分布：{dict(brew_stop_reasons)}")
     lines.append("")
 
-    # 14 core events PV/UV ranking
-    lines.append("## 6. 首期 14 个核心功能事件 PV / UV 排行")
+    # 15 core events PV/UV ranking
+    lines.append("## 6. 首期 15 个核心事件 PV / UV 排行")
     lines.append("")
     lines.append("| 排名 | 事件名 | PV（次数） | UV（设备数） | 渗透率（UV / 总设备） |")
     lines.append("| ---: | --- | ---: | ---: | ---: |")

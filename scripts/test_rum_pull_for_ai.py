@@ -179,7 +179,30 @@ class RumPullForAiTest(unittest.TestCase):
             self.assertIn("有效成杯 1 (50.0%)", summary)
             self.assertIn("空放冲洗 (<12s) 1 (50.0%)", summary)
             self.assertIn("| 1 | `brew_finished` | 2 | 1 | 50.0% |", summary)
+            self.assertIn("`app_open`", summary)
             self.assertIn("`ai_used`", summary)
+
+    def test_app_open_counts_browse_only_user_in_dau_mau_and_ranking(self):
+        ts = 1735344000000
+        events = [
+            {
+                "name": "app_open",
+                "timestamp": ts,
+                "tags": {
+                    "device_id": "oh_browser_only",
+                    "app_version": "0.2.0",
+                    "build_channel": "release",
+                    "form_factor": "phone_portrait",
+                    "ui_style": "studio",
+                    "theme_mode": "light",
+                },
+                "properties": {"launch_type": "cold"},
+            }
+        ]
+        summary = rum.generate_markdown_summary(events, now_ms=ts + 1000)
+        self.assertIn("覆盖总去重设备（UV）：**1**", summary)
+        self.assertIn("近 30 天滚动 MAU：**1**", summary)
+        self.assertIn("| 1 | `app_open` | 1 | 1 | 100.0% |", summary)
 
     def test_summary_excludes_dev_and_mock_events_by_default_and_includes_with_flag(self):
         ts = 1735344000000
