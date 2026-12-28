@@ -287,24 +287,124 @@ class OpenHoyiAnalyticsTest {
             assertEquals("Common tags mismatch on ${ev.name}", expectedTags, ev.tags)
         }
 
-        val brewFinished = sink.events.first { it.name == "brew_finished" }
-        assertEquals("valid_cup", brewFinished.properties["outcome"])
-        assertEquals("auto_weight", brewFinished.properties["actual_stop_reason"])
-        assertEquals(28.4, brewFinished.properties["duration_sec"])
-        assertEquals(true, brewFinished.properties["reached_target_weight"])
-        assertEquals(3, brewFinished.properties["step_count"])
+        val byName = sink.events.associateBy { it.name }
+        assertEquals(
+            mapOf("firmware_version" to "1.1.3", "is_first_pair" to true),
+            byName.getValue("machine_connected").properties,
+        )
+        assertEquals(
+            mapOf("firmware_version" to "1.1.3", "action" to "shown", "machine_phase" to "idle"),
+            byName.getValue("machine_unresponsive").properties,
+        )
+        assertEquals(
+            mapOf(
+                "brand_family" to "bookoo",
+                "model" to "bookoo",
+                "capability_tier" to "stop_by_weight",
+                "is_auto_reconnect" to false,
+            ),
+            byName.getValue("scale_connected").properties,
+        )
+        assertEquals(
+            mapOf("printer_type" to "label", "paper_or_model" to "t50_pro", "result" to "success"),
+            byName.getValue("printer_used").properties,
+        )
+        assertEquals(
+            mapOf("action" to "start", "entry" to "home", "target_temp_c" to 93),
+            byName.getValue("preheat_action").properties,
+        )
+        assertEquals(
+            mapOf(
+                "trigger_source" to "right_lever",
+                "ui_mode" to "studio",
+                "recipe_type" to "pour_over",
+                "has_bean" to true,
+                "has_scale" to true,
+                "stop_strategy" to "by_weight",
+            ),
+            byName.getValue("brew_started").properties,
+        )
+        assertEquals(
+            mapOf(
+                "outcome" to "valid_cup",
+                "actual_stop_reason" to "auto_weight",
+                "duration_sec" to 28.4,
+                "reached_target_weight" to true,
+                "step_count" to 3,
+            ),
+            byName.getValue("brew_finished").properties,
+        )
+        assertEquals(
+            mapOf(
+                "entry" to "finish_dialog",
+                "has_rating" to true,
+                "has_next_tip" to true,
+                "has_bean" to true,
+            ),
+            byName.getValue("brew_note_saved").properties,
+        )
+        assertEquals(
+            mapOf("action" to "create", "source" to "ai_bag_scan"),
+            byName.getValue("bean_action").properties,
+        )
+        assertEquals(
+            mapOf("source" to "qr_scan", "recipe_kind" to "espresso", "result" to "success"),
+            byName.getValue("recipe_imported").properties,
+        )
+        assertEquals(
+            mapOf("content_type" to "single_cup", "card_theme" to "obsidian", "with_qr_code" to true),
+            byName.getValue("share_exported").properties,
+        )
+        assertEquals(
+            mapOf("scene" to "cup_review", "result" to "success"),
+            byName.getValue("ai_used").properties,
+        )
+        assertEquals(
+            mapOf("action" to "incremental_sync", "result" to "success"),
+            byName.getValue("doucang_sync").properties,
+        )
+        assertEquals(
+            mapOf("action" to "export", "result" to "success"),
+            byName.getValue("backup_action").properties,
+        )
     }
 
     @Test
-    fun sanitizerStripsSensitiveKeysAndRedactsUrlsIpsAndApiKeys() {
+    fun sanitizerStripsSensitiveKeysAndRedactsUrlsIpsAndApiKeysWithoutFalsePositives() {
+        // Safe domain keys containing short substrings like "ip" or "port" must never be dropped.
+        assertFalse(OpenHoyiAnalyticsPolicy.isForbiddenKey("recipe_type"))
+        assertFalse(OpenHoyiAnalyticsPolicy.isForbiddenKey("has_next_tip"))
+        assertFalse(OpenHoyiAnalyticsPolicy.isForbiddenKey("recipe_kind"))
+        assertFalse(OpenHoyiAnalyticsPolicy.isForbiddenKey("share_exported"))
+        assertFalse(OpenHoyiAnalyticsPolicy.isForbiddenKey("exported"))
+
+        // Real sensitive keys (snake_case, kebab-case, camelCase) must be blocked.
+        for (bad in listOf(
+            "ip", "client_ip", "clientIp", "lan_ip",
+            "port", "local_port", "serverPort",
+            "host", "server_host",
+            "url", "share_url", "uri",
+            "api_key", "apiKey", "deepseek_api_key", "apikey",
+            "bean_name", "beanName", "roaster", "flavor_notes",
+            "prompt", "message", "reply", "secret", "auth_token", "password",
+            "note_text", "raw_text", "qr_text", "share_link", "file_path",
+            "email", "phone",
+        )) {
+            assertTrue("Expected forbidden key: $bad", OpenHoyiAnalyticsPolicy.isForbiddenKey(bad))
+        }
+
         val sanitized = OpenHoyiAnalyticsPolicy.sanitizeProperties(
             mapOf(
                 "scene" to "free_chat",
+                "recipe_type" to "pour_over",
+                "has_next_tip" to true,
+                "recipe_kind" to "espresso",
                 "api_key" to "sk-1234567890abcdef",
                 "bean_name" to "Geisha Panama",
                 "roaster" to "Secret Roastery",
                 "flavor_notes" to "jasmine peach",
                 "lan_ip" to "192.168.1.42",
+                "local_port" to 8080,
                 "share_link" to "https://share-h5.xbloom.com/abc",
                 "prompt" to "tell me how to dial in",
                 "model" to "https://evil.example/leak",
@@ -315,6 +415,9 @@ class OpenHoyiAnalyticsTest {
         assertEquals(
             mapOf(
                 "scene" to "free_chat",
+                "recipe_type" to "pour_over",
+                "has_next_tip" to true,
+                "recipe_kind" to "espresso",
                 "model" to "unknown",
                 "paper_or_model" to "unknown",
                 "firmware_version" to "unknown",

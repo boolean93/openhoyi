@@ -6,9 +6,11 @@ import hashlib
 import hmac
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rum_pull_for_ai as rum
 
 

@@ -121,8 +121,19 @@ internal data class AnalyticsCommonContext(
 internal object OpenHoyiAnalyticsPolicy {
     const val PURGE_FLUSH_THRESHOLD_SECONDS = 12.0
 
-    private val FORBIDDEN_KEY_SUBSTRINGS = listOf(
+    private val FORBIDDEN_EXACT_KEYS = setOf(
         "api_key",
+        "apikey",
+        "bean_name",
+        "roaster",
+        "note_text",
+        "raw_text",
+        "qr_text",
+        "share_link",
+        "file_path",
+    )
+
+    private val FORBIDDEN_KEY_TOKENS = setOf(
         "apikey",
         "secret",
         "token",
@@ -130,22 +141,29 @@ internal object OpenHoyiAnalyticsPolicy {
         "prompt",
         "message",
         "reply",
-        "bean_name",
         "roaster",
         "flavor",
-        "note_text",
-        "raw_text",
         "ip",
         "host",
         "port",
         "url",
         "uri",
-        "qr_text",
-        "share_link",
-        "file_path",
         "email",
         "phone",
     )
+
+    private val FORBIDDEN_TOKEN_PAIRS = setOf(
+        "api" to "key",
+        "bean" to "name",
+        "note" to "text",
+        "raw" to "text",
+        "qr" to "text",
+        "share" to "link",
+        "file" to "path",
+    )
+
+    private val CAMEL_BOUNDARY_REGEX = Regex("([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
+    private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
 
     private val URL_OR_IP_REGEX = Regex(
         pattern = "(https?://|\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b|openhoyi://|sk-[A-Za-z0-9]{8,})",
@@ -272,11 +290,28 @@ internal object OpenHoyiAnalyticsPolicy {
         return singleLine.ifEmpty { fallback }
     }
 
-    fun isForbiddenKey(key: String): Boolean {
-        val normalized = key.trim().lowercase(Locale.US)
-        return FORBIDDEN_KEY_SUBSTRINGS.any { forbidden ->
-            normalized == forbidden || normalized.endsWith("_$forbidden") || normalized.contains(forbidden)
+    private fun tokenizeKey(key: String): List<String> {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val withCamelSplits = CAMEL_BOUNDARY_REGEX.replace(trimmed) { match ->
+            if (match.groupValues[1].isNotEmpty()) "${match.groupValues[1]}_${match.groupValues[2]}"
+            else "${match.groupValues[3]}_${match.groupValues[4]}"
         }
+        return withCamelSplits.lowercase(Locale.US)
+            .split(NON_ALNUM_REGEX)
+            .filter { it.isNotEmpty() }
+    }
+
+    fun isForbiddenKey(key: String): Boolean {
+        val tokens = tokenizeKey(key)
+        if (tokens.isEmpty()) return false
+        val canonical = tokens.joinToString("_")
+        if (canonical in FORBIDDEN_EXACT_KEYS) return true
+        if (tokens.any { it in FORBIDDEN_KEY_TOKENS }) return true
+        for (i in 0 until tokens.lastIndex) {
+            if ((tokens[i] to tokens[i + 1]) in FORBIDDEN_TOKEN_PAIRS) return true
+        }
+        return false
     }
 
     fun sanitizeProperties(raw: Map<String, Any>): Map<String, Any> {
