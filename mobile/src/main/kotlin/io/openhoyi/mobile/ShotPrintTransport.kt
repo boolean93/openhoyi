@@ -140,6 +140,12 @@ internal object ShotPrintTransport {
         } finally {
             runCatching { socket.close() }
         }
+    }.also { result ->
+        (context.applicationContext as? MobileApplication)?.analytics?.trackPrinterUsed(
+            printerType = "thermal",
+            paperOrModel = options.paper.key,
+            success = result.isSuccess,
+        )
     }
 
     fun startSystemPrint(

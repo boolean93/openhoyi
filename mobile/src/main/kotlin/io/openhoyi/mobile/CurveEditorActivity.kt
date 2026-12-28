@@ -1177,6 +1177,7 @@ class CurveEditorActivity : ThemedActivity() {
             if (asCopy) {
                 val copyDoc = doc.copy(id = CustomCurveDocument.newId())
                 val saved = runCatching { available.saveCopy(copyDoc) }.getOrNull()
+                (application as MobileApplication).analytics.trackRecipeImported("clone_template", "espresso", success = saved != null)
                 if (saved != null) finishSaved(saved.id, useAfterSave)
                 else { error.setText(R.string.profiles_save_failed); setSaveEnabled(true) }
                 return
@@ -1205,6 +1206,11 @@ class CurveEditorActivity : ThemedActivity() {
                     (application as MobileApplication).curveDeletionGuards.values.none { it(id) }
                 } else if (sourceId == null) doc.also { available.save(it) } else available.saveCopy(doc)
             }.getOrNull()
+            val recipeSource = when {
+                sourceId != null -> "clone_template"
+                else -> "create_custom"
+            }
+            (application as MobileApplication).analytics.trackRecipeImported(recipeSource, "espresso", success = saved != null)
             if (saved != null) finishSaved(saved.id, useAfterSave)
             else { error.setText(if (aiRequested) R.string.ai_curve_editor_expired else R.string.profiles_save_failed); setSaveEnabled(!aiRequested) }
         }

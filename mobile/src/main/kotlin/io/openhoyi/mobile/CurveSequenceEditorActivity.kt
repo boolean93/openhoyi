@@ -1161,6 +1161,7 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             val savedDoc = savedResult.getOrNull()
             when {
                 savedResult.isSuccess && savedDoc != null -> {
+                    app.analytics.trackRecipeImported("create_pour_over", "pour_over", success = true)
                     AiActionEditorDrafts.removeSequence(aiDraftToken)
                     setResult(
                         Activity.RESULT_OK,
@@ -1170,8 +1171,14 @@ class CurveSequenceEditorActivity : ThemedActivity() {
                     )
                     finish()
                 }
-                savedResult.isSuccess -> showExpiredDraftDialog(finishOnDismiss = false)
-                else -> Toast.makeText(this, R.string.profiles_save_failed, Toast.LENGTH_LONG).show()
+                savedResult.isSuccess -> {
+                    app.analytics.trackRecipeImported("create_pour_over", "pour_over", success = false)
+                    showExpiredDraftDialog(finishOnDismiss = false)
+                }
+                else -> {
+                    app.analytics.trackRecipeImported("create_pour_over", "pour_over", success = false)
+                    Toast.makeText(this, R.string.profiles_save_failed, Toast.LENGTH_LONG).show()
+                }
             }
             return
         }
@@ -1179,7 +1186,13 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             store.save(doc, expectedOriginal)
             doc
         }
+        val isNewOrClone = editingExistingUserId == null
+        val sourceSeqId = intent.getStringExtra(SEQUENCE_ID)
+        val seqSource = if (sourceSeqId != null && CurveSequenceDocument.isPresetId(sourceSeqId)) "clone_template" else "create_pour_over"
         saved.onSuccess {
+            if (isNewOrClone) {
+                app.analytics.trackRecipeImported(seqSource, "pour_over", success = true)
+            }
             setResult(
                 Activity.RESULT_OK,
                 Intent()
@@ -1188,6 +1201,9 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             )
             finish()
         }.onFailure {
+            if (isNewOrClone) {
+                app.analytics.trackRecipeImported(seqSource, "pour_over", success = false)
+            }
             Toast.makeText(this, R.string.profiles_save_failed, Toast.LENGTH_LONG).show()
         }
     }

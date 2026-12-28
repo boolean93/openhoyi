@@ -137,7 +137,8 @@ internal class BrewFeedbackDialog(private val activity: Activity, saved: Bundle?
                 try {
                     activity.startActivity(
                         Intent(activity, BrewReviewActivity::class.java)
-                            .putExtra(BrewReviewActivity.SHOT_ID, historyId),
+                            .putExtra(BrewReviewActivity.SHOT_ID, historyId)
+                            .putExtra(BrewReviewActivity.ANALYTICS_ENTRY, "finish_dialog"),
                     )
                 } catch (_: RuntimeException) {
                     /* Ignore if host cannot launch review screen. */

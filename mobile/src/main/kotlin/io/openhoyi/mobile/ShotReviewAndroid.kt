@@ -35,6 +35,11 @@ internal class AppShotReview(private val context: Context) {
     private val controller by lazy {
         AutomaticShotReview(scope, ::current, ledger, ::send, publishIfCurrent = { cfg, publish ->
             withAuthorization(cfg, publish)
+        }, onOutcomeSettled = { status ->
+            (context.applicationContext as? MobileApplication)?.analytics?.trackAiUsed(
+                scene = "cup_review",
+                success = status == ShotReviewStatus.READY,
+            )
         })
     }
     init { key.observeMutation(::cancelTransport) }

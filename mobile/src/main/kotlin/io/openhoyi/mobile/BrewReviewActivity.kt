@@ -18,6 +18,7 @@ class BrewReviewActivity : ThemedActivity() {
     companion object {
         const val SHOT_ID = "shotId"
         internal const val AI_DRAFT = "io.openhoyi.mobile.ai_review_draft"
+        internal const val ANALYTICS_ENTRY = "io.openhoyi.mobile.analytics_entry"
     }
     private var aiDraftToken: String? = null
     private var aiPrefilled = false
@@ -748,6 +749,16 @@ class BrewReviewActivity : ThemedActivity() {
                 runCatching { available.editUserNotes(entry.observation.id, notes) }.isSuccess
             }
             if (savedOk) {
+                if (notes != entry.notes) {
+                    val analyticsEntry = intent.getStringExtra(ANALYTICS_ENTRY)
+                        ?: if (aiDraftToken != null) "ai_chat" else "history"
+                    app.analytics.trackBrewNoteSaved(
+                        entry = analyticsEntry,
+                        hasRating = notes.rating != null,
+                        hasNextTip = notes.nextAdjustment.isNotBlank() || notes.taste.isNotBlank(),
+                        hasBean = !notes.beanId.isNullOrBlank() || !notes.beanName.isNullOrBlank(),
+                    )
+                }
                 if (bean != null) {
                     runCatching {
                         val meta = app.beanMetadataResult.getOrThrow()

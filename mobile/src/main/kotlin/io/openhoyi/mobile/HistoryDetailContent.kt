@@ -201,7 +201,11 @@ internal fun ThemedActivity.renderHistoryDetail(body: LinearLayout, shotId: Stri
     }
     if (permanent != null) {
         action(getString(R.string.journal_review), primary = true) {
-            startActivity(Intent(this, BrewReviewActivity::class.java).putExtra(BrewReviewActivity.SHOT_ID, entry.id))
+            startActivity(
+                Intent(this, BrewReviewActivity::class.java)
+                    .putExtra(BrewReviewActivity.SHOT_ID, entry.id)
+                    .putExtra(BrewReviewActivity.ANALYTICS_ENTRY, "history"),
+            )
         }
         action(getString(R.string.journal_compare), leading = standalone) { showHistoryCupPicker(entry.id) }
     }
@@ -812,8 +816,11 @@ private fun ThemedActivity.historyShotActions(
             tag = "product/history/review"
             HomeVisualIcon.buttonIcon(this, "edit")
             setOnClickListener {
-                startActivity(Intent(this@historyShotActions, BrewReviewActivity::class.java)
-                    .putExtra(BrewReviewActivity.SHOT_ID, shotId))
+                startActivity(
+                    Intent(this@historyShotActions, BrewReviewActivity::class.java)
+                        .putExtra(BrewReviewActivity.SHOT_ID, shotId)
+                        .putExtra(BrewReviewActivity.ANALYTICS_ENTRY, "history"),
+                )
             }
         }, "edit")
         addAction(style.button(Button(context), outline = true).apply {

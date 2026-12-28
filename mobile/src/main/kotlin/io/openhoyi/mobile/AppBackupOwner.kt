@@ -154,6 +154,7 @@ internal class AppBackupOwner(
                 if (result.isSuccess) "backup.manual_export_finished" else "backup.manual_export_failed",
                 mapOf("status" to result.fold({ "ok" }, { it.javaClass.simpleName })),
             )
+            app.analytics.trackBackupAction("export", success = result.isSuccess)
             main.post {
                 publish(state.copy(
                     operation = Operation.IDLE,
@@ -177,6 +178,9 @@ internal class AppBackupOwner(
                 val stream = app.contentResolver.openInputStream(uri)
                     ?: throw IOException("Cannot open backup source")
                 stream.use { input -> engine.inspectBackup(input) }
+            }
+            if (result.isFailure) {
+                app.analytics.trackBackupAction("restore", success = false)
             }
             main.post {
                 publish(state.copy(operation = Operation.IDLE))
@@ -202,6 +206,11 @@ internal class AppBackupOwner(
                 if (result.isSuccess) "backup.restore_finished" else "backup.restore_failed",
                 mapOf("status" to result.fold({ "ok" }, { it.javaClass.simpleName })),
             )
+            // Restore success is reported on restart in MainActivity (EXTRA_BACKUP_RESTORED)
+            // because restartApplicationProcess() kills this process immediately.
+            if (result.isFailure) {
+                app.analytics.trackBackupAction("restore", success = false)
+            }
             main.post {
                 publish(state.copy(operation = Operation.IDLE))
                 result.fold(
@@ -287,6 +296,7 @@ internal class AppBackupOwner(
                 if (result.isSuccess) "backup.auto_finished" else "backup.auto_failed",
                 mapOf("status" to result.fold({ "ok" }, { it.javaClass.simpleName })),
             )
+            app.analytics.trackBackupAction("export", success = result.isSuccess)
             main.post {
                 autoRunScheduled = false
                 publish(state.copy(

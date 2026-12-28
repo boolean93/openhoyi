@@ -8,12 +8,23 @@ class CurveImportPreviewActivity : ThemedActivity() {
     companion object {
         const val DOCUMENT = "curveDocument"
         const val IMPORT_NOTICE = "importNotice"
+        internal const val IMPORT_SOURCE = "io.openhoyi.mobile.import_source"
         internal const val IMPORT_STATUS = "io.openhoyi.mobile.import_status"
         internal const val STATUS_SAVED = "SAVED"
         internal const val STATUS_ALREADY_EXISTS = "ALREADY_EXISTS"
     }
+    private fun analyticsImportSource(): String =
+        intent.getStringExtra(IMPORT_SOURCE)?.takeIf { it.isNotBlank() } ?: "paste_link"
     private fun finishImported(id: String, useAfterSave: Boolean, alreadyExists: Boolean = false) {
         finishedSave = true
+        if (!alreadyExists) {
+            val recipeKind = if (sequenceDocument != null) "pour_over" else "espresso"
+            (application as MobileApplication).analytics.trackRecipeImported(
+                source = analyticsImportSource(),
+                recipeKind = recipeKind,
+                success = true,
+            )
+        }
         setResult(
             RESULT_OK,
             android.content.Intent()
@@ -119,7 +130,10 @@ class CurveImportPreviewActivity : ThemedActivity() {
                 copy.isEnabled = false
                 runCatching { store.saveCopy(seq) }
                     .onSuccess { saved -> finishImported(saved.id, useAfterSave = false) }
-                    .onFailure { copy.isEnabled = true }
+                    .onFailure {
+                        (application as MobileApplication).analytics.trackRecipeImported(analyticsImportSource(), "pour_over", success = false)
+                        copy.isEnabled = true
+                    }
             }
         } else {
             val saveAndUse = HoyiUi.button(this, dock, getString(R.string.curve_import_save_and_use), primary = true) {}.apply {
@@ -139,7 +153,10 @@ class CurveImportPreviewActivity : ThemedActivity() {
                         useAfterSave = useAfterSave,
                         alreadyExists = it.status == CurveSequenceStore.ImportStatus.ALREADY_EXISTS,
                     )
-                }.onFailure { save.isEnabled = true; saveAndUse.isEnabled = true }
+                }.onFailure {
+                    (application as MobileApplication).analytics.trackRecipeImported(analyticsImportSource(), "pour_over", success = false)
+                    save.isEnabled = true; saveAndUse.isEnabled = true
+                }
             }
             saveAndUse.setOnClickListener { runImport(useAfterSave = true) }
             save.setOnClickListener { runImport(useAfterSave = false) }
@@ -310,7 +327,10 @@ class CurveImportPreviewActivity : ThemedActivity() {
                 copy.isEnabled = false
                 runCatching { store.saveCopy(doc) }
                     .onSuccess { saved -> finishImported(saved.id, useAfterSave = false) }
-                    .onFailure { showSaveError(); copy.isEnabled = true }
+                    .onFailure {
+                        (application as MobileApplication).analytics.trackRecipeImported(analyticsImportSource(), "espresso", success = false)
+                        showSaveError(); copy.isEnabled = true
+                    }
             }
             HoyiUi.button(this, dock, getString(R.string.profiles_keep_existing)) { finish() }.apply {
                 style.button(this); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
@@ -333,7 +353,10 @@ class CurveImportPreviewActivity : ThemedActivity() {
                         useAfterSave = useAfterSave,
                         alreadyExists = it.status == CustomCurveStore.ImportStatus.ALREADY_EXISTS,
                     )
-                }.onFailure { showSaveError(); save.isEnabled = true; saveAndUse.isEnabled = true }
+                }.onFailure {
+                    (application as MobileApplication).analytics.trackRecipeImported(analyticsImportSource(), "espresso", success = false)
+                    showSaveError(); save.isEnabled = true; saveAndUse.isEnabled = true
+                }
             }
             saveAndUse.setOnClickListener { runImport(useAfterSave = true) }
             save.setOnClickListener { runImport(useAfterSave = false) }

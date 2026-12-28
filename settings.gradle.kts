@@ -40,7 +40,15 @@ dependencyResolutionManagement {
             }
             maven("https://maven-central.storage-download.googleapis.com/maven2")
             mavenCentral()
+            exclusiveContent {
+                forRepository { maven("https://maven.cnb.cool/tencent-dem/release/-/packages/") }
+                filter { includeGroup("com.tencent.tdem") }
+            }
         } else {
+            exclusiveContent {
+                forRepository { maven("https://maven.cnb.cool/tencent-dem/release/-/packages/") }
+                filter { includeGroup("com.tencent.tdem") }
+            }
             mavenCentral()
             // Optional repository mirror for networks unable to reach dl.google.com.
             if (providers.gradleProperty("googleMirror").orNull == "aliyun") {

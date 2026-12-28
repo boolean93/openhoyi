@@ -23,6 +23,12 @@
 -dontwarn java.lang.management.ManagementFactory
 -dontwarn java.lang.management.RuntimeMXBean
 
+# Tencent Cloud RUM / TDEM SDK entrypoints (alongside AAR consumer rules).
+-keep public class com.tencent.tdem.TDEM { *; }
+-keep public class com.tencent.tdem.TDEM$Companion { *; }
+-keep public class com.tencent.tdem.TDEMConfiguration { public *; }
+-keep public class com.tencent.tdem.TDEMConfiguration$* { public *; }
+
 # kotlinx-serialization-core ships its own serializer/Companion consumer rules.
 # App data uses explicit JSON codecs, not reflective field-name serialization.
 # App tools use explicit ToolDescriptor schemas, not @Tool annotated reflection.

@@ -511,7 +511,7 @@ class MainActivity : ThemedActivity() {
         shellStatus.present(service)
     }
     internal fun cancelBrewPreparationFromShell() {
-        service?.cancelBrewPreparation()
+        service?.cancelBrewPreparation(analyticsEntry = "nav_card")
         shellStatus.present(service)
     }
 
@@ -521,13 +521,13 @@ class MainActivity : ThemedActivity() {
             val targetC = owner.effectivePreheatTargetC ?: owner.brewPreparationTargetC
             if (targetC != null) {
                 trackDialog(StudioPreheatConfirmDialogs.confirmSleep(this, targetC) {
-                    service?.cancelPreheatAndEnterSleep()?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+                    service?.cancelPreheatAndEnterSleep(analyticsEntry = "nav_card")?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
                     shellStatus.present(service)
                 })
                 return
             }
         }
-        owner?.enterSleepNow()?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+        owner?.enterSleepNow(analyticsEntry = "nav_card")?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
         shellStatus.present(service)
     }
     private fun openScale() {
@@ -664,6 +664,7 @@ class MainActivity : ThemedActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null && intent.getBooleanExtra(AppBackupOwner.EXTRA_BACKUP_RESTORED, false)) {
             intent.removeExtra(AppBackupOwner.EXTRA_BACKUP_RESTORED)
+            (application as MobileApplication).analytics.trackBackupAction("restore", success = true)
             Toast.makeText(this, R.string.backup_restore_completed, Toast.LENGTH_LONG).show()
         }
         pendingAiCurveReference = savedInstanceState?.getString(AiCurveLibraryRoute.EXTRA_CARD)
@@ -1156,12 +1157,17 @@ class MainActivity : ThemedActivity() {
             }
         }
         if (preheatPermit != null) shortcutStart = preheatPermit
+        val preheatEntry = when (entry) {
+            is ShortcutEntry.Home -> "home"
+            is ShortcutEntry.Live -> "extraction_dock"
+        }
         val preheatMessage = owner.useCurveForPreheat(
             expected.id,
             expected.scaleMode,
             route.wireSlot,
             preheatPermit?.let { it::allows },
             onPermitSettled = settlePreheatPermit,
+            analyticsEntry = preheatEntry,
         )
         if (preheatMessage != null) {
             settlePreheatPermit?.invoke()
@@ -1190,7 +1196,11 @@ class MainActivity : ThemedActivity() {
             startContextValid() && owner.studioStartBlock(expected) == null
         }
         shortcutStart = permit
-        fragment.tryShortcutStart(expected, permit)
+        val shortcutTriggerSource = when (entry) {
+            is ShortcutEntry.Home -> if (entry.sourceSlot in 1..5) "home_quick_slot" else "continue_cup"
+            is ShortcutEntry.Live -> "extraction_dock"
+        }
+        fragment.tryShortcutStart(expected, permit, triggerSource = shortcutTriggerSource)
     }
 
     private fun extractionSwitchBlockedMessage(): String? {
