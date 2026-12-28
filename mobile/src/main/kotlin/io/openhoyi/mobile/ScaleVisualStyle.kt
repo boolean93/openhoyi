@@ -277,6 +277,9 @@ internal fun TextView.presentScaleTareStatus(
     disconnected: Boolean = false,
     stale: Boolean = false,
     style: TaskProductVisualStyle? = null,
+    softwareTareMode: Boolean = false,
+    softwareTareActive: Boolean = false,
+    softwareTareUnverifiedUnit: Boolean = false,
 ) {
     val (resource, tone) = when (state) {
         StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO -> R.string.scale_tare_waiting to ScaleStatusTone.INACTIVE
@@ -286,6 +289,9 @@ internal fun TextView.presentScaleTareStatus(
         else -> when {
             disconnected -> R.string.scale_tare_disconnected_hint to ScaleStatusTone.INACTIVE
             stale -> R.string.scale_tare_stale_hint to ScaleStatusTone.CAUTION
+            softwareTareMode && softwareTareActive -> R.string.scale_tare_software_active to ScaleStatusTone.LIVE
+            softwareTareMode && softwareTareUnverifiedUnit -> R.string.scale_tare_software_unverified_hint to ScaleStatusTone.CAUTION
+            softwareTareMode -> R.string.scale_tare_software_hint to ScaleStatusTone.INACTIVE
             unsupported -> R.string.scale_tare_unsupported to ScaleStatusTone.CAUTION
             else -> null to ScaleStatusTone.INACTIVE
         }

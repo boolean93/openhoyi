@@ -214,6 +214,23 @@ class RightLeverAutoController(
         }
     }
 
+    /** Records an App-side software tare baseline established by the shared passive tare coordinator. */
+    fun onSoftwareBaselineLocked(baselineHundredthsGram: Int, atMs: Long) {
+        if (!active || scaleDisarmed) return
+        if (!ScaleReadingPolicy.supportedWeight(baselineHundredthsGram)) return
+        clearSavedBaseline()
+        tareRequested = true
+        tareDispatchSucceeded = true
+        tareRequestedAtMs = atMs
+        this.baselineHundredthsGram = baselineHundredthsGram
+        baselineSetAtMs = atMs
+        baselineFromFallback = false
+        tareConfirmed = true
+        cupRebaseInProgress = false
+        cupRebaseStartedAtMs = null
+        lastSampleAtMs = atMs
+    }
+
     private fun clearSavedBaseline() {
         savedBaselineHundredthsGram = null
         savedBaselineSetAtMs = 0L

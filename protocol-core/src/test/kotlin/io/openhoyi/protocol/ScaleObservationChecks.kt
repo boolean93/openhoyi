@@ -43,6 +43,17 @@ fun targetWeightCapabilityChecks() {
     check(!documented.copy(capabilities=ScaleCapabilities(tare=true)).eligibleForTargetWeight)
     check(!documented.copy(capabilities=documented.capabilities.copy(weight=false)).eligibleForTargetWeight)
     check(!documented.copy(capabilities=documented.capabilities.copy(tare=false)).eligibleForTargetWeight)
+    val softwareReadOnly = generic.copy(
+        capabilities = ScaleCapabilities(softwareTare = true, unitVerified = false),
+        evidence = ScaleEvidence.LIVE_READ_ONLY,
+    )
+    check(softwareReadOnly.eligibleForTargetWeight && !softwareReadOnly.eligibleForControl)
+    check(softwareReadOnly.capabilities.supportsAnyTare && softwareReadOnly.capabilities.supportsAutomaticTare)
+    check(softwareReadOnly.capabilities.tareMode == ScaleTareMode.SOFTWARE)
+    check(!softwareReadOnly.copy(evidence = ScaleEvidence.OFFLINE_CANDIDATE).eligibleForTargetWeight)
+    check(!softwareReadOnly.copy(evidence = ScaleEvidence.DOCUMENTED_TRANSPORT).eligibleForTargetWeight)
+    check(!softwareReadOnly.copy(capabilities = softwareReadOnly.capabilities.copy(tare = true)).eligibleForTargetWeight)
+    check(!softwareReadOnly.copy(capabilities = softwareReadOnly.capabilities.copy(weight = false)).eligibleForTargetWeight)
     check(generic.eligibleForTargetWeight)
     println("PASS target-weight evidence and capability boundaries")
 }

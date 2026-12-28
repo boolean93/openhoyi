@@ -193,7 +193,7 @@ internal object LabelPrinterActionPolicy {
 
 /** Pure v3 action and copy policies shared across left rail and detail panes. */
 internal object DeviceHubV3Policy {
-    enum class ScaleSummaryKind { FULL, MANUAL_STOP, TARE_ONLY, READ_ONLY, UNBOUND }
+    enum class ScaleSummaryKind { FULL, MANUAL_STOP, TARE_ONLY, SOFTWARE_TARE, READ_ONLY, UNBOUND }
 
     enum class CoffeeDisplayState { NOT_READY, CONNECTED, ENTERING_SLEEP, ASLEEP }
 
@@ -424,6 +424,7 @@ internal object DeviceHubV3Policy {
         capabilities.automaticTare && capabilities.supportsTargetWeight -> ScaleSummaryKind.FULL
         capabilities.tare && capabilities.supportsTargetWeight -> ScaleSummaryKind.MANUAL_STOP
         capabilities.tare -> ScaleSummaryKind.TARE_ONLY
+        capabilities.softwareTare && capabilities.supportsTargetWeight -> ScaleSummaryKind.SOFTWARE_TARE
         else -> ScaleSummaryKind.READ_ONLY
     }
 }

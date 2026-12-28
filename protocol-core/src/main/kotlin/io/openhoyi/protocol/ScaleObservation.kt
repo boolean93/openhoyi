@@ -1,5 +1,8 @@
 package io.openhoyi.protocol
 
+/** How scale zeroing is performed: hardware BLE write or App-side software baseline offset. */
+enum class ScaleTareMode { HARDWARE, SOFTWARE }
+
 /** Capabilities distinguish verified and documented support, not a brand-name promise. Device timers and battery
  * stay unavailable until a captured format and transport path actually support them. */
 data class ScaleCapabilities(
@@ -13,8 +16,20 @@ data class ScaleCapabilities(
     val automaticTare:Boolean = false,
     /** Explicit protocol-supported target weight; not hardware validation or automatic tare. */
     val protocolSupportedWeightControl:Boolean = false,
+    /** App-side software tare offset (zeroing in App without any BLE write) for live read-only scales. */
+    val softwareTare:Boolean = false,
+    /** Whether the wire protocol confirms gram unit (false when unit is not reported on the wire). */
+    val unitVerified:Boolean = true,
 ) {
-    val supportsTargetWeight:Boolean get() = weight && (validatedWeightControl || protocolSupportedWeightControl)
+    val supportsAnyTare:Boolean get() = tare || softwareTare
+    val supportsAutomaticTare:Boolean get() = automaticTare || softwareTare
+    val tareMode:ScaleTareMode? get() = when {
+        tare -> ScaleTareMode.HARDWARE
+        softwareTare -> ScaleTareMode.SOFTWARE
+        else -> null
+    }
+    val supportsTargetWeight:Boolean get() = weight &&
+        (validatedWeightControl || protocolSupportedWeightControl || softwareTare)
 }
 enum class ScaleEvidence { VERIFIED_TRANSPORT, OFFLINE_CANDIDATE, LIVE_READ_ONLY, DOCUMENTED_TRANSPORT }
 
@@ -31,10 +46,13 @@ data class ScaleObservation(
 ) {
     val eligibleForControl:Boolean get() = evidence==ScaleEvidence.VERIFIED_TRANSPORT &&
         capabilities.weight && capabilities.validatedWeightControl
-    /** Target-weight control may use explicitly supported documented protocols, never read-only/offline. */
+    /** Target-weight control may use verified, explicitly supported documented protocols,
+     * or live read-only scales with App-side software tare — never offline candidates. */
     val eligibleForTargetWeight:Boolean get() = eligibleForControl ||
         (evidence==ScaleEvidence.DOCUMENTED_TRANSPORT && capabilities.weight &&
-            capabilities.tare && capabilities.protocolSupportedWeightControl)
+            capabilities.tare && capabilities.protocolSupportedWeightControl) ||
+        (evidence==ScaleEvidence.LIVE_READ_ONLY && capabilities.weight &&
+            !capabilities.tare && capabilities.softwareTare)
 }
 
 object ScaleObservationDecoder {

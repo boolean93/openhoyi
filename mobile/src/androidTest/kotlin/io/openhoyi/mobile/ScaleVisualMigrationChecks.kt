@@ -1536,7 +1536,7 @@ internal class ScaleVisualMigrationChecks(private val test: Instrumentation) {
                     val text = nodes(card).filterIsInstance<TextView>().joinToString(" ") { it.text }
                     check(text.contains(candidate.advertisedName) && text.contains(candidate.address))
                     if (candidate.scaleProtocolId == io.openhoyi.session.FelicitaReadOnlyScaleProtocolAdapter.id)
-                        check(text.contains(target.getString(R.string.scale_tag_read_only_weight)))
+                        check(text.contains(target.getString(R.string.scale_tag_software_tare)))
                 }
             }
         }

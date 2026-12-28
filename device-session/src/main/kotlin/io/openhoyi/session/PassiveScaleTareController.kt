@@ -46,6 +46,7 @@ class PassiveScaleTareController(
         val baselineHundredthsGram: Int,
         val confirmedAtMs: Long,
         val generation: Int = 1,
+        val softwareTare: Boolean = false,
     )
 
     var active: Boolean = false
@@ -133,6 +134,7 @@ class PassiveScaleTareController(
         scaleEpoch: Long = armedScaleEpoch,
         sampleSerial: Long? = null,
         tareBusy: Boolean = false,
+        scaleCanSoftwareTare: Boolean = false,
     ): Action {
         if (!active || scaleDisarmed) return Action.NONE
         if (!scaleReady || scaleEpoch != armedScaleEpoch) {
@@ -168,21 +170,40 @@ class PassiveScaleTareController(
         }
 
         // 1. Initial single-shot auto-tare (immediate by default, bounded to opening window).
-        if (!tareRequested && scaleCanTare && !tareBusy &&
-            elapsedWallMs >= tareDelayMs && elapsedWallMs <= initialTareWindowMs
-        ) {
-            tareRequested = true
-            tareDispatchSucceeded = false
-            tareRequestedAtMs = nowMs
-            tareRequestedSampleSerial = sampleSerial
-            return Action.TARE
+        if (!tareRequested && elapsedWallMs >= tareDelayMs && elapsedWallMs <= initialTareWindowMs) {
+            if (scaleCanTare && !tareBusy) {
+                tareRequested = true
+                tareDispatchSucceeded = false
+                tareRequestedAtMs = nowMs
+                tareRequestedSampleSerial = sampleSerial
+                return Action.TARE
+            }
+            if (!scaleCanTare && scaleCanSoftwareTare && fresh != null) {
+                val id = shotId ?: return Action.NONE
+                tareRequested = true
+                tareDispatchSucceeded = true
+                tareRequestedAtMs = fresh.receivedAtMs
+                tareRequestedSampleSerial = sampleSerial
+                baselineGeneration += 1
+                confirmedBaseline = ConfirmedBaseline(
+                    shotId = id,
+                    baselineHundredthsGram = fresh.hundredthsGram,
+                    confirmedAtMs = fresh.receivedAtMs,
+                    generation = baselineGeneration,
+                    softwareTare = true,
+                )
+                lastNearZeroRawHundredthsGram = fresh.hundredthsGram
+                lastNearZeroAtMs = fresh.receivedAtMs
+                sustainedLiquidAccumulated = false
+                return Action.NONE
+            }
         }
 
         if (fresh == null) return Action.NONE
 
         // 2. If cup placement was detected, wait for the cup to settle, then dispatch ONE re-tare.
         if (cupPlacementPending) {
-            if (!scaleCanTare) {
+            if (!scaleCanTare && !scaleCanSoftwareTare) {
                 clearCupPlacementPending()
                 suspendedBaseline = null
                 retareFailed = true
@@ -205,22 +226,46 @@ class PassiveScaleTareController(
                 settleStableSinceMs = fresh.receivedAtMs
             }
             val settled = settleStableSinceMs?.let { fresh.receivedAtMs - it >= cupSettleDurationMs } == true
-            if (settled && !tareBusy) {
-                clearCupPlacementPending()
-                suspendedBaseline = null
-                cupPlacementRetareUsed = true
-                retareFailed = false
-                tareDispatchSucceeded = false
-                tareRequestedAtMs = nowMs
-                tareRequestedSampleSerial = sampleSerial
-                return Action.CUP_PLACEMENT_RETARE
+            if (settled) {
+                if (scaleCanTare && !tareBusy) {
+                    clearCupPlacementPending()
+                    suspendedBaseline = null
+                    cupPlacementRetareUsed = true
+                    retareFailed = false
+                    tareDispatchSucceeded = false
+                    tareRequestedAtMs = nowMs
+                    tareRequestedSampleSerial = sampleSerial
+                    return Action.CUP_PLACEMENT_RETARE
+                }
+                if (!scaleCanTare && scaleCanSoftwareTare) {
+                    val id = shotId ?: return Action.NONE
+                    clearCupPlacementPending()
+                    suspendedBaseline = null
+                    cupPlacementRetareUsed = true
+                    retareFailed = false
+                    tareDispatchSucceeded = true
+                    tareRequestedAtMs = fresh.receivedAtMs
+                    tareRequestedSampleSerial = sampleSerial
+                    baselineGeneration += 1
+                    confirmedBaseline = ConfirmedBaseline(
+                        shotId = id,
+                        baselineHundredthsGram = fresh.hundredthsGram,
+                        confirmedAtMs = fresh.receivedAtMs,
+                        generation = baselineGeneration,
+                        softwareTare = true,
+                    )
+                    lastNearZeroRawHundredthsGram = fresh.hundredthsGram
+                    lastNearZeroAtMs = fresh.receivedAtMs
+                    sustainedLiquidAccumulated = false
+                    return Action.NONE
+                }
             }
             return Action.NONE
         }
 
-        // 3. Confirm near-zero baseline after an active tare dispatch succeeded.
+        // 3. Confirm near-zero baseline after an active hardware tare dispatch succeeded.
         val currentBaseline = confirmedBaseline
-        if (currentBaseline == null && tareDispatchSucceeded && !retareFailed) {
+        if (currentBaseline == null && tareDispatchSucceeded && !retareFailed && scaleCanTare) {
             val tareAt = tareRequestedAtMs
             if (tareAt != null && nowMs - tareAt <= postTareZeroWindowMs) {
                 val afterTare = fresh.receivedAtMs > tareAt ||
@@ -239,7 +284,9 @@ class PassiveScaleTareController(
         }
 
         // 4. Detect cup placement after lever pull (at most once per shot, within opening window).
-        if (!cupPlacementRetareUsed && !retareFailed && scaleCanTare && tareDispatchSucceeded && elapsedWallMs <= cupPlacementWindowMs) {
+        if (!cupPlacementRetareUsed && !retareFailed && (scaleCanTare || scaleCanSoftwareTare) &&
+            tareDispatchSucceeded && elapsedWallMs <= cupPlacementWindowMs
+        ) {
             val net = if (currentBaseline != null) fresh.hundredthsGram - currentBaseline.baselineHundredthsGram
                 else fresh.hundredthsGram - (lastNearZeroRawHundredthsGram ?: 0)
             val anchorRaw = lastNearZeroRawHundredthsGram

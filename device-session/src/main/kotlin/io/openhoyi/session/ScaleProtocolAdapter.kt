@@ -93,7 +93,7 @@ object ScaleProtocolRegistry {
  * Beanconqueror b975d393 constants.ts + felicita-readme.md. No application-level writes. */
 object FelicitaReadOnlyScaleProtocolAdapter:ScaleProtocolAdapter by OfflineScaleProtocolAdapter(LegacyScaleFamily.FELICITA) {
     override val id="felicita-ascii-read-only"
-    override val capabilities=ScaleCapabilities(battery=true)
+    override val capabilities=ScaleCapabilities(battery=true,softwareTare=true,unitVerified=true)
     override val readOnlyTransport=true
     override val notifyEndpoint=Endpoint("0000ffe0-0000-1000-8000-00805f9b34fb","0000ffe1-0000-1000-8000-00805f9b34fb")
     override fun decode(bytes:ByteArray,receivedAtMs:Long):DecodeResult<ScaleObservation> = newDecoder()(bytes,receivedAtMs)

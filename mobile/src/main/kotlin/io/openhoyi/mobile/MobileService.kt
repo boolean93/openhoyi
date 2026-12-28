@@ -584,12 +584,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private fun observeScaleReadoutProof() {
         val controller = hub?.extraction
         val proof = controller?.displayTareBaseline?.let {
-            ExtractionScaleReadout.Proof(it.shotSerial,it.baselineHundredthsGram,it.confirmedAtMs)
+            ExtractionScaleReadout.Proof(it.shotSerial,it.baselineHundredthsGram,it.confirmedAtMs,it.softwareTare)
         }
         extractionScaleReadout.observeProof(scaleReadoutOwner(),proof,controller?.state ?: shotState)
         if (passiveScaleTare.active) {
             val passiveProof = passiveScaleTare.confirmedBaseline?.let {
-                ExtractionScaleReadout.PassiveProof(it.shotId, it.baselineHundredthsGram, it.confirmedAtMs, it.generation)
+                ExtractionScaleReadout.PassiveProof(it.shotId, it.baselineHundredthsGram, it.confirmedAtMs, it.generation, it.softwareTare)
             }
             extractionScaleReadout.observePassiveProof(
                 passiveScaleReadoutOwner(passiveScaleTare.shotId),
@@ -602,7 +602,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     internal fun extractionScaleValue(now: Long): ExtractionScaleReadout.Value {
         observeScaleReadoutProof()
-        return extractionScaleReadout.value(snapshot.scaleObservation, snapshot.scaleState, now,
+        val sample = if (!extractionScaleReadout.hasShot && !ShotGate.active(shotState) && !manualShotActive)
+            displayScaleObservation()
+        else snapshot.scaleObservation
+        return extractionScaleReadout.value(sample, snapshot.scaleState, now,
             shotState == ExtractionState.OUTCOME_UNKNOWN)
     }
     private fun scaleOrigin(): ExtractionScaleReadout.ScaleOrigin? {
@@ -1318,6 +1321,19 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal fun scaleTrendAt(now: Long): List<ScaleTrendWindow.Point> = scaleTrend.points(now)
     private var scaleConnectionEpoch = 0L
     private var scaleObservationSerial = 0L
+    private var manualSoftwareTareOffsetHundredthsGram: Int? = null
+    private var lastSyncedPassiveSoftwareBaselineGen = 0
+    val manualSoftwareTareActive: Boolean
+        get() = manualSoftwareTareOffsetHundredthsGram != null &&
+            snapshot.scaleState == DeviceState.READY &&
+            snapshot.scaleCapabilities?.let { !it.tare && it.softwareTare } == true
+    internal fun displayScaleObservation(observation: ScaleObservation? = snapshot.scaleObservation): ScaleObservation? {
+        val obs = observation ?: return null
+        val offset = manualSoftwareTareOffsetHundredthsGram
+            ?.takeIf { !obs.capabilities.tare && obs.capabilities.softwareTare }
+            ?: return obs
+        return obs.copy(hundredthsGram = obs.hundredthsGram - offset)
+    }
     private val beanDoseCapture = BeanDoseCapturePolicy()
     internal fun resetBeanDoseCapture() = beanDoseCapture.reset()
     internal fun beanDoseCaptureAt(now: Long): Int? {
@@ -1332,7 +1348,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private fun onScaleObservation(observation: ScaleObservation) {
         scaleObservationSerial++
         if (BuildConfig.MOCK_MODE && mockScaleVisualInput.isInstalled) mockScaleVisualObservationSerial++
-        scaleTrend.observe(observation, snapshot.scaleState, elapsedNow())
+        scaleTrend.observe(displayScaleObservation(observation), snapshot.scaleState, elapsedNow())
         snapshot = snapshot.copy(scaleObservation = observation, scaleCapabilities = observation.capabilities)
         // Consume every notification, not just the last frame at the UI refresh.
         val now = elapsedNow()
@@ -1354,6 +1370,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
 
         if(state==DeviceState.READY)selectingDevice=false
         if (role == DeviceRole.BOOKOO && state != DeviceState.READY) {
+            manualSoftwareTareOffsetHundredthsGram = null
             scaleConnectionEpoch++; beanDoseCapture.reset()
             terminalWeightTracker.reset()
             scaleTrend.observe(null, state, elapsedNow())
@@ -1819,6 +1836,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         rightLeverAuto.reset()
         rightLeverAutoStopInFlight = false
         rightLeverAutoStopUnknown = false
+        lastSyncedPassiveSoftwareBaselineGen = 0
         if (clearSnapshot) rightLeverAutoSnapshot = null
     }
 
@@ -1889,6 +1907,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 scaleEpoch = scaleConnectionEpoch,
                 sampleSerial = scaleObservationSerial,
                 tareBusy = tareBusy,
+                scaleCanSoftwareTare = !caps.tare && caps.softwareTare,
             )
             if (!wasCupPending && passiveScaleTare.cupPlacementPending && rightLeverAuto.active) {
                 rightLeverAuto.onCupPlacementRebaseStart(now)
@@ -1900,6 +1919,21 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 rightLeverAuto.active
             ) {
                 rightLeverAuto.onCupPlacementRebaseCancelled()
+            }
+            val confirmedSoftware = passiveScaleTare.confirmedBaseline?.takeIf { it.softwareTare }
+            if (confirmedSoftware != null && confirmedSoftware.generation != lastSyncedPassiveSoftwareBaselineGen) {
+                lastSyncedPassiveSoftwareBaselineGen = confirmedSoftware.generation
+                if (rightLeverAuto.active) {
+                    rightLeverAuto.onSoftwareBaselineLocked(
+                        confirmedSoftware.baselineHundredthsGram,
+                        confirmedSoftware.confirmedAtMs,
+                    )
+                }
+                val kind = if (rightLeverAutoActive) "right_lever" else "manual"
+                logs.record(
+                    "passive_scale.software_tare_locked",
+                    mapOf("kind" to kind, "generation" to confirmedSoftware.generation.toString()),
+                )
             }
             if (action == PassiveScaleTareController.Action.TARE ||
                 action == PassiveScaleTareController.Action.CUP_PLACEMENT_RETARE
@@ -2515,6 +2549,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 else R.string.service_event_communication_error), "scale.connect_failed"); return
         }
         autoConnect.pause(DeviceRole.BOOKOO,false)
+        manualSoftwareTareOffsetHundredthsGram = null
         snapshot = snapshot.copy(scaleObservation = null, scaleCapabilities = null)
         scaleTrend.clear() // A selected scale starts a new display history, not a mixed-device line.
         event(ResourceMessage(R.string.service_scale_connect))
@@ -2634,6 +2669,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val current = hub ?: return getString(R.string.service_unavailable)
         if (ShotGate.active(shotState)) return getString(R.string.service_tare_shot_block)
         if (snapshot.scaleState != DeviceState.READY) return getString(R.string.service_tare_not_ready)
+        if (!current.scaleCapabilities.tare && current.scaleCapabilities.softwareTare) {
+            val now = elapsedNow()
+            val live = LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now)
+                ?: return getString(R.string.scale_tare_stale_hint)
+            manualSoftwareTareOffsetHundredthsGram = live.hundredthsGram
+            scaleConnectionEpoch++
+            beanDoseCapture.reset()
+            scaleTrend.clear()
+            scaleTrend.observe(displayScaleObservation(live), snapshot.scaleState, now)
+            event(ResourceMessage(R.string.scale_software_tare_applied), "scale.software_tare_applied")
+            return null
+        }
         if (tareState in setOf(StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO))
             return getString(R.string.service_tare_waiting)
         val scaleAddress=current.scaleAddress
@@ -6311,7 +6358,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             Log.w(TAG, "device owner close failed: ${error.javaClass.simpleName}; suppressed=${error.suppressed.size}")
         }
         finally {
-            hub = null; hubForeground = false; scaleTrend.clear()
+            hub = null; hubForeground = false; manualSoftwareTareOffsetHundredthsGram = null; scaleTrend.clear()
             lastKnownCoffeeCompensation.clear()
             downlinkRecovery.reset()
             machineWriterFence.finishDrain(closedSafely)

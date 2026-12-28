@@ -149,7 +149,9 @@ class ScaleFragment : Fragment() {
             val service=owner ?: return@button
             if(BuildConfig.MOCK_MODE || !changesAllowed()) {message(getString(R.string.scale_active_guard));return@button}
             service.resetBeanDoseCapture()
-            message(service.tareScale() ?: getString(R.string.scale_tare_requested));renderScale()
+            val softwareOnly = service.snapshot.scaleCapabilities?.let { !it.tare && it.softwareTare } == true
+            val error = service.tareScale()
+            message(error ?: getString(if (softwareOnly) R.string.scale_software_tare_applied else R.string.scale_tare_requested));renderScale()
         }.apply {
             if (style.studio) ScaleStudioChrome.styleTareButton(this, style, primary = true, compact = compactStudioLandscape)
             else style.button(this, primary = true)
@@ -409,14 +411,15 @@ class ScaleFragment : Fragment() {
     private fun renderScale() {
         if(!::weight.isInitialized)return
         val service=owner;val snapshot=service?.snapshot;val now=MobileMonotonicClock.elapsedRealtime()
-        val live=snapshot?.let {LiveTelemetry.scale(it.scaleObservation,it.scaleState,now)}
+        val live=snapshot?.let {LiveTelemetry.scale(service.displayScaleObservation(it.scaleObservation),it.scaleState,now)}
         val digits=if(getSharedPreferences("scale_tool",MODE_PRIVATE).getBoolean("one_decimal",false))1 else 2
         setWeightReading(live?.let {getString(R.string.scale_weight_format,String.format(Locale.getDefault(),"%.${digits}f",it.hundredthsGram/100.0))}
             ?: getString(R.string.scale_unavailable))
         val freshnessTone = when {
             snapshot?.scaleState != DeviceState.READY -> ScaleStatusTone.INACTIVE
             live == null || BuildConfig.MOCK_MODE -> ScaleStatusTone.CAUTION
-            live.evidence == ScaleEvidence.OFFLINE_CANDIDATE || live.evidence == ScaleEvidence.LIVE_READ_ONLY -> ScaleStatusTone.CAUTION
+            live.evidence == ScaleEvidence.OFFLINE_CANDIDATE -> ScaleStatusTone.CAUTION
+            live.evidence == ScaleEvidence.LIVE_READ_ONLY && (!live.capabilities.softwareTare || !live.capabilities.unitVerified) -> ScaleStatusTone.CAUTION
             else -> ScaleStatusTone.LIVE
         }
         freshness.setIfChanged(getString(when {
@@ -424,6 +427,7 @@ class ScaleFragment : Fragment() {
             live==null->R.string.scale_stale
             BuildConfig.MOCK_MODE->R.string.scale_mock_notice
             live.evidence==ScaleEvidence.OFFLINE_CANDIDATE->R.string.scale_offline_evidence
+            live.evidence==ScaleEvidence.LIVE_READ_ONLY && live.capabilities.softwareTare->R.string.scale_read_only_software_live
             live.evidence==ScaleEvidence.LIVE_READ_ONLY->R.string.scale_read_only_live
             live.evidence==ScaleEvidence.DOCUMENTED_TRANSPORT && live.eligibleForTargetWeight->R.string.scale_documented_target_live
             live.evidence==ScaleEvidence.DOCUMENTED_TRANSPORT->R.string.scale_documented_live
@@ -462,14 +466,19 @@ class ScaleFragment : Fragment() {
         guard.visibility=if(guard.text.isEmpty())android.view.View.GONE else android.view.View.VISIBLE
         tare.setIfChanged(getString(if (service?.tareState in setOf(StandaloneTare.State.UNKNOWN, StandaloneTare.State.FAILED))
             R.string.scale_tare_retry else R.string.scale_tare))
-        tare.isEnabled=realScale && allowed && connected && snapshot?.scaleCapabilities?.tare==true &&
+        val softwareTareMode = connected && realScale && snapshot?.scaleCapabilities?.let { !it.tare && it.softwareTare } == true
+        tare.isEnabled=realScale && allowed && connected && snapshot?.scaleCapabilities?.supportsAnyTare==true &&
+            (!softwareTareMode || live != null) &&
             service?.tareState !in setOf(StandaloneTare.State.WRITING,StandaloneTare.State.WAITING_ZERO)
         tareStatus.presentScaleTareStatus(
             state = service?.tareState,
-            unsupported = connected && realScale && snapshot?.scaleCapabilities?.tare == false,
+            unsupported = connected && realScale && snapshot?.scaleCapabilities?.supportsAnyTare == false,
             disconnected = !connected,
             stale = connected && live == null,
             style = studioPalette,
+            softwareTareMode = softwareTareMode,
+            softwareTareActive = service?.manualSoftwareTareActive == true,
+            softwareTareUnverifiedUnit = snapshot?.scaleCapabilities?.unitVerified == false,
         )
         val tenths=timer.elapsedMs(now)/100
         timerValue.setIfChanged(getString(R.string.scale_timer_format,tenths/600,(tenths/10)%60,tenths%10))

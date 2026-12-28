@@ -119,10 +119,17 @@ class MissingScaleFallbackTest {
 
         val weightControlAdapters = listOf(
             BookooScaleProtocolAdapter,
+            BookooUltraLegacyScaleProtocolAdapter,
+            TimemoreDotScaleProtocolAdapter,
+            TimemoreBasicLinkScaleProtocolAdapter,
             TimemoreEspScaleProtocolAdapter,
             FelicitaScaleProtocolAdapter,
             DiFluidScaleProtocolAdapter,
             DiFluidTiScaleProtocolAdapter,
+            AcaiaLegacyScaleProtocolAdapter,
+            AcaiaPearlScaleProtocolAdapter,
+            FelicitaReadOnlyScaleProtocolAdapter,
+            TimemoreLegacyReadOnlyScaleProtocolAdapter,
         )
         for (adapter in weightControlAdapters) {
             val obs = sampleFor(adapter)
@@ -130,25 +137,52 @@ class MissingScaleFallbackTest {
             assertFalse(adapter.id, MissingScaleFallback.weightControlActive(DeviceState.DISCONNECTED, obs, mockMode = false))
         }
 
-        val nonControlAdapters = listOf(
-            BookooUltraLegacyScaleProtocolAdapter,
-            TimemoreDotScaleProtocolAdapter,
-            TimemoreBasicLinkScaleProtocolAdapter,
-            AcaiaLegacyScaleProtocolAdapter,
-            AcaiaPearlScaleProtocolAdapter,
-            FelicitaReadOnlyScaleProtocolAdapter,
-            TimemoreLegacyReadOnlyScaleProtocolAdapter,
-        )
-        for (adapter in nonControlAdapters) {
-            val obs = sampleFor(adapter)
-            assertFalse(adapter.id, MissingScaleFallback.weightControlActive(DeviceState.READY, obs, mockMode = false))
-        }
-
+        // Offline / synthetic non-tare observations never gain real-mode target-weight control.
+        val offlineObs = ScaleObservation(0, 1000L, ScaleCapabilities(), ScaleEvidence.OFFLINE_CANDIDATE, raw = ByteFrame(byteArrayOf()))
+        assertFalse(MissingScaleFallback.weightControlActive(DeviceState.READY, offlineObs, mockMode = false))
         // Ordinary Mock mode emits OFFLINE_CANDIDATE observations and relies on mockMode=true.
-        val mockObs = ScaleObservation(0, 1000L, ScaleCapabilities(), ScaleEvidence.OFFLINE_CANDIDATE, raw = ByteFrame(byteArrayOf()))
-        assertTrue(MissingScaleFallback.weightControlActive(DeviceState.READY, mockObs, mockMode = true))
-        assertFalse(MissingScaleFallback.weightControlActive(DeviceState.DISCONNECTED, mockObs, mockMode = true))
+        assertTrue(MissingScaleFallback.weightControlActive(DeviceState.READY, offlineObs, mockMode = true))
+        assertFalse(MissingScaleFallback.weightControlActive(DeviceState.DISCONNECTED, offlineObs, mockMode = true))
         assertFalse(MissingScaleFallback.weightControlActive(DeviceState.READY, null, mockMode = false))
+    }
+
+    @Test fun softwareTareNoticeIdentifiesReadOnlyUnitVerificationStatusOnly() {
+        assertEquals(
+            MissingScaleFallback.SoftwareTareNotice.UNVERIFIED_UNIT,
+            MissingScaleFallback.softwareTareNoticeFor(
+                DeviceState.READY,
+                TimemoreLegacyReadOnlyScaleProtocolAdapter.capabilities,
+                mockMode = false,
+            ),
+        )
+        assertEquals(
+            MissingScaleFallback.SoftwareTareNotice.VERIFIED_UNIT,
+            MissingScaleFallback.softwareTareNoticeFor(
+                DeviceState.READY,
+                FelicitaReadOnlyScaleProtocolAdapter.capabilities,
+                mockMode = false,
+            ),
+        )
+        assertNull(
+            MissingScaleFallback.softwareTareNoticeFor(
+                DeviceState.DISCONNECTED,
+                TimemoreLegacyReadOnlyScaleProtocolAdapter.capabilities,
+                mockMode = false,
+            ),
+        )
+        assertNull(
+            MissingScaleFallback.softwareTareNoticeFor(
+                DeviceState.READY,
+                TimemoreLegacyReadOnlyScaleProtocolAdapter.capabilities,
+                mockMode = true,
+            ),
+        )
+        for (adapter in ScaleProtocolRegistry.connectable) {
+            assertNull(
+                adapter.id,
+                MissingScaleFallback.softwareTareNoticeFor(DeviceState.READY, adapter.capabilities, mockMode = false),
+            )
+        }
     }
 
     @Test fun connectedNonControlScaleFallsBackToSafeNormalWaterLimitWithNoWeightControlReason() {

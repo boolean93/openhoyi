@@ -5,7 +5,7 @@ import io.openhoyi.protocol.*
 /** DOT TES017 / Basic3 Link TES016 (public v1.0.3 protocol) and Black Mirror ESP TES015 (TIMEMORE 2.7.1).
  * No hardware/control validation. Decode state (units, battery and fragmented packets) belongs to one connection. */
 abstract class TimemoreDocumentedScaleProtocolAdapter(final override val id:String):ScaleProtocolAdapter {
-    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true,automaticTare=true)
+    override val capabilities=ScaleCapabilities(tare=true,deviceFlow=true,battery=true,automaticTare=true,protocolSupportedWeightControl=true)
     override val writeEndpoint=Endpoint("0000fff0-0000-1000-8000-00805f9b34fb","0000fff2-0000-1000-8000-00805f9b34fb")
     override val notifyEndpoint=Endpoint(writeEndpoint.service,"0000fff1-0000-1000-8000-00805f9b34fb")
     override val transportVerified=false
@@ -104,7 +104,7 @@ object TimemoreEspScaleProtocolAdapter:TimemoreDocumentedScaleProtocolAdapter("t
  * Primary=second sensor on the wire; no claim that all Black Mirror 2/DUO firmware shares it. */
 object TimemoreLegacyReadOnlyScaleProtocolAdapter:ScaleProtocolAdapter {
     override val id="timemore-legacy-read-only"
-    override val capabilities=ScaleCapabilities()
+    override val capabilities=ScaleCapabilities(softwareTare=true,unitVerified=false)
     override val writeEndpoint:Endpoint?=null
     override val notifyEndpoint=Endpoint("0000181d-0000-1000-8000-00805f9b34fb","00002a9d-0000-1000-8000-00805f9b34fb")
     override val initializationCommands=emptyList<TimedCommand>()

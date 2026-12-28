@@ -278,4 +278,66 @@ class PassiveScaleTareControllerTest {
         controller.evaluate(7000L, true, true, WeightReading(0, 6950L), 1L)
         assertNull(controller.confirmedBaseline)
     }
+
+    @Test
+    fun softwareTareLocksNonZeroInitialWeightRebasesCupWithinSixSecondsAndSupportsCancel() {
+        val controller = PassiveScaleTareController()
+        controller.begin("sw-manual-1", 1000L, initialElapsedSeconds = 0, scaleReadyAtStart = true, initialScaleEpoch = 1L)
+
+        // 1. Scale already has 12.50g tray offset at lever pull -> immediate software lock with ZERO BLE tare action.
+        assertEquals(
+            PassiveScaleTareController.Action.NONE,
+            controller.evaluate(1100L, true, scaleCanTare = false, WeightReading(1250, 1080L), 1L, scaleCanSoftwareTare = true),
+        )
+        assertTrue(controller.tareRequested)
+        assertEquals(1250, controller.confirmedBaseline?.baselineHundredthsGram)
+        assertEquals(1, controller.confirmedBaseline?.generation)
+        assertEquals(true, controller.confirmedBaseline?.softwareTare)
+
+        // 2. Steady stream refreshes rolling anchor before cup lands at +2s (12.50g -> 192.50g, jump +180g).
+        assertEquals(
+            PassiveScaleTareController.Action.NONE,
+            controller.evaluate(2500L, true, scaleCanTare = false, WeightReading(1255, 2480L), 1L, scaleCanSoftwareTare = true),
+        )
+        assertEquals(
+            PassiveScaleTareController.Action.NONE,
+            controller.evaluate(3000L, true, scaleCanTare = false, WeightReading(19250, 2980L), 1L, scaleCanSoftwareTare = true),
+        )
+        assertTrue(controller.cupPlacementPending)
+        assertNull(controller.confirmedBaseline)
+
+        // 3. Cup lifted back off before settling -> cancels pending and restores gen 1 software baseline!
+        assertEquals(
+            PassiveScaleTareController.Action.NONE,
+            controller.evaluate(3150L, true, scaleCanTare = false, WeightReading(1260, 3120L), 1L, scaleCanSoftwareTare = true),
+        )
+        assertFalse(controller.cupPlacementPending)
+        assertEquals(1250, controller.confirmedBaseline?.baselineHundredthsGram)
+        assertEquals(1, controller.confirmedBaseline?.generation)
+
+        // 4. Steady empty reading refreshes anchor, then cup placed at +3.5s and settles 300ms within +-1.0g -> software re-tare gen 2!
+        assertEquals(
+            PassiveScaleTareController.Action.NONE,
+            controller.evaluate(4000L, true, scaleCanTare = false, WeightReading(1260, 3980L), 1L, scaleCanSoftwareTare = true),
+        )
+        assertEquals(
+            PassiveScaleTareController.Action.NONE,
+            controller.evaluate(4500L, true, scaleCanTare = false, WeightReading(19300, 4480L), 1L, scaleCanSoftwareTare = true),
+        )
+        assertTrue(controller.cupPlacementPending)
+        assertEquals(
+            PassiveScaleTareController.Action.NONE,
+            controller.evaluate(4850L, true, scaleCanTare = false, WeightReading(19340, 4800L), 1L, scaleCanSoftwareTare = true),
+        )
+        assertFalse(controller.cupPlacementPending)
+        assertTrue(controller.cupPlacementRetareUsed)
+        assertEquals(19340, controller.confirmedBaseline?.baselineHundredthsGram)
+        assertEquals(2, controller.confirmedBaseline?.generation)
+        assertEquals(true, controller.confirmedBaseline?.softwareTare)
+
+        // 5. Disconnect permanently revokes software baseline.
+        controller.onScaleDisconnected()
+        assertTrue(controller.scaleDisarmed)
+        assertNull(controller.confirmedBaseline)
+    }
 }

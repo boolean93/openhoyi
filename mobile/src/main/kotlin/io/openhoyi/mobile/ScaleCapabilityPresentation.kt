@@ -27,7 +27,7 @@ internal object ScaleCapabilityPresentation {
         val readOnly = evidence == ScaleEvidence.LIVE_READ_ONLY
         if (capabilities.weight) {
             tags += ScaleCapabilityTag(
-                labelRes = if (readOnly) R.string.scale_tag_read_only_weight else R.string.scale_tag_live_weight,
+                labelRes = if (readOnly && !capabilities.softwareTare) R.string.scale_tag_read_only_weight else R.string.scale_tag_live_weight,
                 supported = true,
             )
         }
@@ -36,6 +36,8 @@ internal object ScaleCapabilityPresentation {
                 ScaleCapabilityTag(R.string.scale_tag_remote_tare, supported = true)
             capabilities.tare ->
                 ScaleCapabilityTag(R.string.scale_tag_manual_tare, supported = true)
+            capabilities.softwareTare ->
+                ScaleCapabilityTag(R.string.scale_tag_software_tare, supported = true)
             else ->
                 ScaleCapabilityTag(R.string.scale_tag_tare_on_scale, supported = false, caution = true)
         }
@@ -46,6 +48,9 @@ internal object ScaleCapabilityPresentation {
         }
         if (capabilities.battery) {
             tags += ScaleCapabilityTag(R.string.scale_tag_battery, supported = true)
+        }
+        if (readOnly && capabilities.softwareTare && !capabilities.unitVerified) {
+            tags += ScaleCapabilityTag(R.string.scale_tag_confirm_grams, supported = false, caution = true)
         }
         if (evidence == ScaleEvidence.DOCUMENTED_TRANSPORT) {
             tags += ScaleCapabilityTag(R.string.scale_tag_community_protocol, supported = false)
@@ -102,18 +107,30 @@ internal object ScaleCapabilityPresentation {
             else -> R.string.scale_capability_yes
         }
         val tareStatus = when {
-            !capabilities.tare -> R.string.scale_capability_no
-            !capabilities.automaticTare -> R.string.scale_capability_manual_only
-            else -> availability(true)
+            capabilities.tare && !capabilities.automaticTare -> R.string.scale_capability_manual_only
+            capabilities.tare -> availability(true)
+            capabilities.softwareTare -> R.string.scale_capability_software_tare
+            else -> R.string.scale_capability_no
+        }
+        val autoTareStatus = when {
+            capabilities.automaticTare -> availability(true)
+            capabilities.softwareTare -> R.string.scale_capability_software_tare
+            else -> R.string.scale_capability_no
+        }
+        val targetStopStatus = when {
+            !capabilities.supportsTargetWeight -> R.string.scale_capability_no
+            evidence == ScaleEvidence.LIVE_READ_ONLY && capabilities.softwareTare ->
+                R.string.scale_capability_software_target_stop
+            else -> availability(
+                true,
+                hardwareValidated = capabilities.validatedWeightControl && evidence == ScaleEvidence.VERIFIED_TRANSPORT,
+            )
         }
         val rows = listOf(
             R.string.scale_capability_weight to availability(capabilities.weight),
             R.string.scale_capability_tare to tareStatus,
-            R.string.scale_capability_target_stop to availability(
-                capabilities.supportsTargetWeight,
-                hardwareValidated = capabilities.validatedWeightControl && evidence == ScaleEvidence.VERIFIED_TRANSPORT,
-            ),
-            R.string.scale_capability_auto_tare to availability(capabilities.automaticTare),
+            R.string.scale_capability_target_stop to targetStopStatus,
+            R.string.scale_capability_auto_tare to autoTareStatus,
             R.string.scale_capability_flow to availability(capabilities.deviceFlow),
             R.string.scale_capability_battery to availability(capabilities.battery),
             R.string.scale_capability_timer to availability(capabilities.deviceTimer),

@@ -204,6 +204,12 @@ class DeviceHubModelTest {
             ),
         )
         assertEquals(
+            DeviceHubV3Policy.ScaleSummaryKind.SOFTWARE_TARE,
+            DeviceHubV3Policy.scaleSummaryKind(
+                ScaleCapabilities(weight = true, tare = false, softwareTare = true, unitVerified = false),
+            ),
+        )
+        assertEquals(
             DeviceHubV3Policy.ScaleSummaryKind.READ_ONLY,
             DeviceHubV3Policy.scaleSummaryKind(
                 ScaleCapabilities(weight = true, tare = false, automaticTare = false, validatedWeightControl = false),

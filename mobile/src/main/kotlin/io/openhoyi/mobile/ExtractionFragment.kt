@@ -1803,10 +1803,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             else -> "—"
         }))
         val scaleDisplay = cupOwner?.extractionScaleValue(now)
-            ?: ExtractionScaleReadout.live(snapshot.scaleObservation, snapshot.scaleState, now)
+            ?: ExtractionScaleReadout.live(owner?.displayScaleObservation(snapshot.scaleObservation) ?: snapshot.scaleObservation, snapshot.scaleState, now)
         val readoutShotActive = owner?.manualShotActive == true ||
             ShotGate.active(owner?.shotState ?: ExtractionState.IDLE)
-        val readoutManuallyTared = owner?.tareState == io.openhoyi.session.StandaloneTare.State.CONFIRMED
+        val readoutManuallyTared = owner?.tareState == io.openhoyi.session.StandaloneTare.State.CONFIRMED ||
+            owner?.manualSoftwareTareActive == true
         scaleReadout.present(scaleDisplay, shotActive = readoutShotActive, manuallyTared = readoutManuallyTared)
         val scale = LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now)?.hundredthsGram
         val points = ExtractionReference.align(rawPoints).points
@@ -2154,6 +2155,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         if (currentIslandItems.isNotEmpty()) {
             PreheatToast.dismiss(host)
         }
+        val softwareTareNotice = MissingScaleFallback.softwareTareNoticeFor(
+            snapshot.scaleState,
+            snapshot.scaleCapabilities,
+            mockMode = BuildConfig.MOCK_MODE && owner?.isFirmwareVmActive != true,
+        )
         val showMissingScaleBanner = !taskHost.observeOnly && !showPreheatRecovery && missingScaleWarning != null &&
             when (missingScaleWarning.reason) {
                 MissingScaleFallback.Reason.SCALE_DISCONNECTED ->
@@ -2161,7 +2167,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 MissingScaleFallback.Reason.SCALE_NO_WEIGHT_CONTROL ->
                     !outcomeUnknown && (showStart || (active && owner?.manualShotActive != true && !compactLandscapeLayout))
             }
-        missingScaleBanner.visibility = if (showMissingScaleBanner) View.VISIBLE else View.GONE
+        val showSoftwareTareBanner = !showMissingScaleBanner && !showPreheatRecovery && !outcomeUnknown &&
+            softwareTareNotice != null && !(active && compactLandscapeLayout)
+        missingScaleBanner.visibility = if (showMissingScaleBanner || showSoftwareTareBanner) View.VISIBLE else View.GONE
         if (showMissingScaleBanner && missingScaleWarning != null) {
             val isDisconnected = missingScaleWarning.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED
             missingScaleConnectButton.visibility = if (isDisconnected) View.VISIBLE else View.GONE
@@ -2175,6 +2183,18 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 else R.string.extraction_non_control_scale_banner,
                 number(missingScaleWarning.targetHundredthsGram),
                 missingScaleWarning.fallbackWaterMl,
+            ))
+        } else if (showSoftwareTareBanner && softwareTareNotice != null) {
+            missingScaleConnectButton.visibility = View.GONE
+            val vPad = dp(if (compactLandscapeLayout) 4 else 6)
+            val endPad = dp(12)
+            if (missingScaleBanner.paddingTop != vPad || missingScaleBanner.paddingRight != endPad) {
+                missingScaleBanner.setPadding(dp(12), vPad, endPad, vPad)
+            }
+            missingScaleMessage.show(getString(
+                if (softwareTareNotice == MissingScaleFallback.SoftwareTareNotice.UNVERIFIED_UNIT)
+                    R.string.extraction_software_tare_unverified_unit_banner
+                else R.string.extraction_software_tare_banner,
             ))
         }
         val coffeeDisconnectedIdle = !active && !outcomeUnknown && snapshot.coffeeState != DeviceState.READY

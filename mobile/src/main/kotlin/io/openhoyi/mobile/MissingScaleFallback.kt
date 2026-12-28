@@ -1,5 +1,6 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.protocol.ScaleCapabilities
 import io.openhoyi.protocol.ScaleObservation
 import io.openhoyi.session.DeviceState
 
@@ -10,6 +11,12 @@ internal object MissingScaleFallback {
     enum class Reason {
         SCALE_DISCONNECTED,
         SCALE_NO_WEIGHT_CONTROL,
+    }
+
+    /** Persistent lightweight notice for read-only scales using App-side software tare. */
+    enum class SoftwareTareNotice {
+        UNVERIFIED_UNIT,
+        VERIFIED_UNIT,
     }
 
     data class Warning(
@@ -25,6 +32,16 @@ internal object MissingScaleFallback {
         mockMode: Boolean = false,
     ): Boolean = scaleState == DeviceState.READY &&
         (mockMode || scaleObservation?.eligibleForTargetWeight == true)
+
+    fun softwareTareNoticeFor(
+        scaleState: DeviceState,
+        capabilities: ScaleCapabilities?,
+        mockMode: Boolean = false,
+    ): SoftwareTareNotice? {
+        if (mockMode || scaleState != DeviceState.READY || capabilities == null) return null
+        if (capabilities.tare || !capabilities.softwareTare) return null
+        return if (capabilities.unitVerified) SoftwareTareNotice.VERIFIED_UNIT else SoftwareTareNotice.UNVERIFIED_UNIT
+    }
 
     fun configuredTargetHundredthsGram(item: CurveLibraryItem?): Int {
         if (item == null) return 0

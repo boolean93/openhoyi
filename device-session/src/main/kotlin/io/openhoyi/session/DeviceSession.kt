@@ -41,6 +41,9 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                 !scaleAdapter.capabilities.protocolSupportedWeightControl) {
                 "Read-only scale adapter cannot expose control or characteristic writes"
             } else {
+                require(!scaleAdapter.capabilities.softwareTare) {
+                    "Writable scale adapter must use hardware tare, not software tare"
+                }
                 require(!scaleAdapter.capabilities.automaticTare ||
                     (scaleAdapter.capabilities.tare && scaleAdapter.tareCommand!=null)) {
                     "Automatic tare requires writable tare transport"

@@ -4,15 +4,23 @@
     <string name="scale_tag_read_only_weight">Read-only weight</string>
     <string name="scale_tag_remote_tare">Remote tare</string>
     <string name="scale_tag_manual_tare">Manual tare</string>
+    <string name="scale_tag_software_tare">App software tare</string>
     <string name="scale_tag_tare_on_scale">Tare on scale</string>
     <string name="scale_tag_target_stop">Stop by weight</string>
     <string name="scale_tag_no_target_stop">No stop by weight</string>
     <string name="scale_tag_battery">Battery</string>
+    <string name="scale_tag_confirm_grams">Confirm g unit</string>
     <string name="scale_tag_community_protocol">Community protocol</string>
     <string name="scale_capability_target_stop">Stop by target weight</string>
     <string name="scale_capability_auto_tare">Auto-tare on brew</string>
     <string name="scale_capability_manual_only">Manual only</string>
+    <string name="scale_capability_software_tare">App software tare (scale shows gross)</string>
+    <string name="scale_capability_software_target_stop">Supported via software tare</string>
     <string name="scale_tare_disconnected_hint">Scale disconnected — connect a scale in Devices first</string>
     <string name="scale_tare_stale_hint">Scale connected, but no weight received for 1.5 s (check if sleeping)</string>
+    <string name="scale_tare_software_active">Zeroed in App (scale shows gross)</string>
+    <string name="scale_tare_software_hint">App software tare (scale shows gross)</string>
+    <string name="scale_tare_software_unverified_hint">App software tare · confirm grams (g) on scale</string>
+    <string name="scale_software_tare_applied">Zeroed in App (scale display shows gross weight)</string>
     <string name="extraction_scale_untared">Untared</string>
 </resources>

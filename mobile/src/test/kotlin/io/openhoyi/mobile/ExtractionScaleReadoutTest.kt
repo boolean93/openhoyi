@@ -327,4 +327,40 @@ class ExtractionScaleReadoutTest {
         )
     }
 
+    @Test fun softwareTareAcceptsNonZeroCupBaselineForAppAndPassiveWhileHardwareStaysNearZeroOnly() {
+        // 1. Hardware proof still rejects non-zero baseline (> 0.50g).
+        val hw = ExtractionScaleReadout()
+        hw.begin("hw-1", 3600, owner())
+        hw.observeProof(owner(), ExtractionScaleReadout.Proof(1L, 18000, 1000L, softwareTare = false), ExtractionState.RUNNING)
+        assertEquals(ExtractionScaleReadout.Source.RAW_SCALE, hw.value(sample(21600, 2000L), ready, 2000L).source)
+
+        // 2. App software-tare proof accepts 180.00g cup baseline and yields 36.00g beverage net.
+        val appSw = ExtractionScaleReadout()
+        appSw.begin("sw-app", 3600, owner())
+        appSw.observeProof(owner(), ExtractionScaleReadout.Proof(1L, 18000, 1000L, softwareTare = true), ExtractionState.RUNNING)
+        val liveApp = appSw.value(sample(21600, 18000L), ready, 18000L)
+        assertEquals(ExtractionScaleReadout.Source.BEVERAGE, liveApp.source)
+        assertEquals(3600, liveApp.hundredthsGram)
+        appSw.completionFrame(completionBrewing(), 1000L)
+        appSw.completionFrame(completionIdle(), 18000L, reading = sample(21600, 18000L))
+        appSw.finish(true)
+        assertEquals(
+            ExtractionScaleReadout.CompletionWeight(3600, ExtractionScaleReadout.Source.BEVERAGE),
+            appSw.completionWeight("sw-app"),
+        )
+
+        // 3. Passive software-tare proof accepts non-zero gen 1 -> cup re-tare gen 2 (195.00g) and preserves net yield.
+        val pOwner = ExtractionScaleReadout.PassiveOwner(hub, "sw-manual", 1L, "AA:BB:CC:DD:EE:FF")
+        val passiveSw = ExtractionScaleReadout()
+        passiveSw.begin("sw-manual", null, passiveOwner = pOwner)
+        passiveSw.observePassiveProof(pOwner, ExtractionScaleReadout.PassiveProof("sw-manual", 1250, 1100L, generation = 1, softwareTare = true))
+        assertEquals(0, passiveSw.value(sample(1250, 1200L), ready, 1200L).hundredthsGram)
+        passiveSw.observePassiveProof(pOwner, null, reTaring = true)
+        assertEquals(ExtractionScaleReadout.Source.RAW_SCALE, passiveSw.value(sample(19500, 3000L), ready, 3000L).source)
+        passiveSw.observePassiveProof(pOwner, ExtractionScaleReadout.PassiveProof("sw-manual", 19500, 3400L, generation = 2, softwareTare = true))
+        val livePassive = passiveSw.value(sample(23100, 18000L), ready, 18000L)
+        assertEquals(ExtractionScaleReadout.Source.BEVERAGE, livePassive.source)
+        assertEquals(3600, livePassive.hundredthsGram)
+    }
+
 }

@@ -355,4 +355,36 @@ class RightLeverAutoControllerTest {
         assertEquals(15, lateRebase.baselineHundredthsGram)
         assertTrue(lateRebase.tareConfirmed)
     }
+
+    @Test
+    fun softwareTareBaselineAndCupPlacementRebaseStopRightLeverAtTargetWeight() {
+        val controller = RightLeverAutoController()
+        val exp = requireNotNull(
+            RightLeverAutoController.SnapshotExpectation.fromStoredFrameHex(pressureFixedHex, 3600, 100)
+        )
+        controller.begin("shot-sw-1", 1000L, exp)
+        // Initial software baseline locked at 15.00g empty tray offset.
+        controller.onSoftwareBaselineLocked(1500, 1100L)
+        assertEquals(1500, controller.baselineHundredthsGram)
+        assertTrue(controller.tareConfirmed)
+
+        // Cup lands at 2.5s -> suspended while settling, then re-locked at 195.00g in software.
+        controller.onCupPlacementRebaseStart(3500L)
+        assertNull(controller.baselineHundredthsGram)
+        controller.onSoftwareBaselineLocked(19500, 3850L)
+        assertEquals(19500, controller.baselineHundredthsGram)
+        assertTrue(controller.tareConfirmed)
+
+        // At 8s: 195.00 + 34.90 + 1.00 comp = 35.90g < 36.00g -> does not stop yet.
+        controller.observeMachineFrame(frame(elapsedSeconds = 8), 9000L)
+        assertEquals(
+            RightLeverAutoController.Action.NONE,
+            controller.evaluate(9050L, true, true, scaleCanTare = false, WeightReading(22990, 9020L)),
+        )
+        // Reaches 195.00 + 35.00 + 1.00 comp = 36.00g -> STOP_TARGET_WEIGHT!
+        assertEquals(
+            RightLeverAutoController.Action.STOP_TARGET_WEIGHT,
+            controller.evaluate(9300L, true, true, scaleCanTare = false, WeightReading(23000, 9280L)),
+        )
+    }
 }

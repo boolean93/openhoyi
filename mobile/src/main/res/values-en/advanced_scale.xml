@@ -36,7 +36,7 @@
     <string name="scale_owner_required">Grant Bluetooth permission and turn Bluetooth on in connection management first</string>
     <string name="scale_owner_failed">The Bluetooth session has not started. Open connection management.</string>
     <string name="scale_connection_manager">Manage connection</string>
-    <string name="scale_offline_evidence">BOOKOO, Felicita, DiFluid, and TIMEMORE ESP support stop-by-weight. Other connected scales record live weight and fall back to water-volume stop on weight-target recipes; tare-capable models support remote tare (Acaia AP supports manual tare only). Saved read-only Felicita selections stay read-only until reselected.</string>
+    <string name="scale_offline_evidence">BOOKOO (including ULTRA), Felicita, DiFluid, TIMEMORE (DOT / Basic3 Link / ESP), and Acaia (A / AP) all support remote/auto-tare and stop-by-weight. Read-only scales (legacy TIMEMORE and saved read-only Felicita) use App software tare for auto-tare and stop-by-weight while the scale display shows gross weight; reselecting Felicita switches to hardware tare.</string>
     <string name="scale_documented_live">Connected · live weight (community protocol)</string>
     <string name="scale_capability_documented">Community protocol</string>
     <!-- zh/en copy only by owner decision; other locales use English fallback until translated. -->
@@ -59,6 +59,7 @@
     <string name="scale_dose_capture">Use current bean weight as this shot’s dose</string>
     <string name="scale_dose_not_ready">Only a stable, fresh, positive reading of real bean weight can be captured, with no extraction in progress</string>
     <string name="scale_read_only_live">Connected · read-only (tare on scale)</string>
+    <string name="scale_read_only_software_live">Connected · App software tare &amp; stop by weight (scale shows gross)</string>
     <string name="scale_capability_read_only">Read-only</string>
     <string name="scale_connection_close_uncertain">Scale disconnect is unconfirmed. Restart the app before reconnecting</string>
     <string name="scale_memory_failed">Scale and protocol could not be saved; automatic reconnect may be unavailable next launch</string>
