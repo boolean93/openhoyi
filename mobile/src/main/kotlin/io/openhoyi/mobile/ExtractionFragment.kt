@@ -1965,14 +1965,17 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             blocked == null && owner.machineBrewSettingsAvailable && studio && !temperatureReady &&
             !settingBusy && !sleepBusy &&
             preparation == BrewPreparation.State.IDLE
+        val hasUnconsumedBrewWaitRecovery =
+            owner?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT &&
+                owner.brewWaitConsumedByActiveShot != true
         cancelPrepare.isEnabled = owner?.running == true && owner?.manualShotActive != true &&
             (preparation != BrewPreparation.State.IDLE ||
-                owner?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT && preparation == BrewPreparation.State.IDLE) &&
+                hasUnconsumedBrewWaitRecovery && preparation == BrewPreparation.State.IDLE) &&
             owner?.brewWaitCancelBlock == null
         // Only remove non-actionable preparation controls during a running cup.
         // Unresolved preparation/recovery states retain their controls and fixed status.
         val hideIdlePreparation = active && normalPreparation && !prepare.isEnabled && !cancelPrepare.isEnabled &&
-            owner?.machineWriteRecoveryKind != MachineWriteRecoveryState.Kind.BREW_WAIT
+            !hasUnconsumedBrewWaitRecovery
         preparationTools.visibility = if (hideIdlePreparation || taskHost.observeOnly) View.GONE else View.VISIBLE
         cancelPrepare.show(if (preparation == BrewPreparation.State.CANCEL_WRITTEN)
             getString(R.string.extraction_cancel_prepare_again) else getString(R.string.extraction_cancel_prepare))
@@ -2103,7 +2106,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 View.VISIBLE else View.GONE
         val showPreheatRecovery = !taskHost.observeOnly && owner?.running == true &&
             owner.manualSafetyMessage == null &&
-            owner.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT &&
+            hasUnconsumedBrewWaitRecovery &&
             owner.machineWriteAcknowledgementAvailable
         if (!showPreheatRecovery) lastPreheatRecoveryFeedback = null
         // P0-4 Scheme B: full-width preheatRecoveryBanner is replaced by Dynamic Island P2 micro-capsule.
@@ -2120,12 +2123,29 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 !owner?.manualSafetyMessage.isNullOrBlank() ||
                 !owner?.machineWriteSafetyMessage.isNullOrBlank()
             )
+        val unknownKindForIsland = when {
+            showPreheatRecovery || preparation == BrewPreparation.State.UNKNOWN || hasUnconsumedBrewWaitRecovery ->
+                ExtractionIslandQueue.UnknownWriteKind.PREHEAT
+            owner?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.SLEEP_NOW || sleepNeedsAttention ->
+                ExtractionIslandQueue.UnknownWriteKind.SLEEP
+            owner?.machineWriteRecoveryKind in setOf(
+                MachineWriteRecoveryState.Kind.SETTING,
+                MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE,
+                MachineWriteRecoveryState.Kind.CUP_RESET,
+            ) || settingNeedsAttention ->
+                ExtractionIslandQueue.UnknownWriteKind.SETTING
+            else -> ExtractionIslandQueue.UnknownWriteKind.GENERIC
+        }
         val unknownDetailText = when {
-            showPreheatRecovery -> lastPreheatRecoveryFeedback ?: owner?.machineWriteSafetyMessage ?: getString(R.string.machine_recovery_brew_wait)
+            showPreheatRecovery -> lastPreheatRecoveryFeedback ?: getString(R.string.island_unknown_pop_desc_preheat)
             !owner?.manualSafetyMessage.isNullOrBlank() -> owner?.manualSafetyMessage.orEmpty()
+            unknownKindForIsland == ExtractionIslandQueue.UnknownWriteKind.PREHEAT ->
+                getString(R.string.island_unknown_pop_desc_preheat)
+            unknownKindForIsland == ExtractionIslandQueue.UnknownWriteKind.SLEEP ->
+                getString(R.string.island_unknown_pop_desc_sleep)
+            unknownKindForIsland == ExtractionIslandQueue.UnknownWriteKind.SETTING ->
+                getString(R.string.island_unknown_pop_desc_setting)
             !owner?.machineWriteSafetyMessage.isNullOrBlank() -> owner?.machineWriteSafetyMessage.orEmpty()
-            settingNeedsAttention -> getString(R.string.machine_settings_setting_unknown)
-            sleepNeedsAttention -> getString(R.string.home_sleep_button) + getString(R.string.home_sleep_unknown_suffix)
             else -> ""
         }
         val unconfirmedBeanNameForIsland = unconfirmedPreparedDose?.let {
@@ -2141,6 +2161,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             preheatRecoveryUnknown = showPreheatRecovery,
             genericWriteUnknown = genericWriteUnknown,
             unknownDetail = unknownDetailText,
+            unknownKind = unknownKindForIsland,
             unconfirmedDoseBeanName = unconfirmedBeanNameForIsland,
             unconfirmedDoseAmountMg = unconfirmedPreparedDose?.amountMg,
             studio = studio,
@@ -2446,22 +2467,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
     }
 
-    private fun verifyUnknownWriteFromIsland(isPreheatRecovery: Boolean) {
+    private fun verifyUnknownWriteFromIsland(@Suppress("UNUSED_PARAMETER") isPreheatRecovery: Boolean) {
         if (taskHost.observeOnly) return
-        if (isPreheatRecovery) {
-            AlertDialog.Builder(host)
-                .setTitle(getString(R.string.home_recovery_preheat_title))
-                .setMessage(getString(R.string.home_recovery_preheat_message))
-                .setPositiveButton(getString(R.string.home_recovery_clear)) { _, _ ->
-                    val active = service
-                    active?.acknowledgeManualSafety()
-                    lastPreheatRecoveryFeedback = if (active?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT) {
-                        active.snapshot.messageForDisplay { id, args -> getString(id, *args) }.takeIf { it.isNotBlank() }
-                    } else null
-                    render()
-                }
-                .setNegativeButton(getString(R.string.machine_settings_cancel), null)
-                .let(::showTransient)
+        val active = service
+        if (active?.dismissUnconfirmedWriteReminder() == true) {
+            lastPreheatRecoveryFeedback = null
+            render()
             return
         }
         val main = host as? MainActivity

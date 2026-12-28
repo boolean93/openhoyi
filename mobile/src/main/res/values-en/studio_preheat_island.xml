@@ -9,13 +9,21 @@
     <string name="island_alarm_pop_title">Hardware alarm · %1$s</string>
     <string name="island_alarm_pop_action">Inspect</string>
 
-    <string name="island_unknown_preheat_tablet">Preheat write unknown · Verify &amp; clear</string>
-    <string name="island_unknown_generic_tablet">Machine write unknown · Verify &amp; clear</string>
-    <string name="island_unknown_phone">Write unknown · Check</string>
-    <string name="island_unknown_compact">Unknown · Clear</string>
-    <string name="island_unknown_pop_title">Write state unknown (protection)</string>
-    <string name="island_unknown_pop_desc">Connection was interrupted. Verify machine state before clearing protection.</string>
-    <string name="island_unknown_pop_action">Verify &amp; clear</string>
+    <string name="island_unknown_preheat_tablet">Preheat status unconfirmed · Check machine</string>
+    <string name="island_unknown_generic_tablet">Last action unconfirmed · Check machine</string>
+    <string name="island_unknown_preheat_phone">Check machine preheat</string>
+    <string name="island_unknown_phone">Check coffee machine</string>
+    <string name="island_unknown_preheat_compact">Check preheat</string>
+    <string name="island_unknown_compact">Check machine</string>
+    <string name="island_unknown_pop_title">Check coffee machine</string>
+    <string name="island_unknown_pop_title_preheat">Preheat status unconfirmed</string>
+    <string name="island_unknown_pop_title_sleep">Sleep status unconfirmed</string>
+    <string name="island_unknown_pop_title_setting">Setting change unconfirmed</string>
+    <string name="island_unknown_pop_desc">Bluetooth dropped before the last action was confirmed. Reconnecting restores status automatically, or tap Clear if the machine is off or normal.</string>
+    <string name="island_unknown_pop_desc_preheat">Bluetooth dropped before preheat status was confirmed. Reconnecting restores status automatically, or tap Clear if the machine is off or normal.</string>
+    <string name="island_unknown_pop_desc_sleep">Bluetooth dropped before sleep status was confirmed. Reconnecting restores status automatically, or tap Clear if the machine is off or normal.</string>
+    <string name="island_unknown_pop_desc_setting">Bluetooth dropped before the setting change was confirmed. Reconnecting syncs current settings automatically, or tap Clear if the machine is off or normal.</string>
+    <string name="island_unknown_pop_action">Clear</string>
 
     <string name="island_dose_tablet">%1$s %2$sg dose unconfirmed</string>
     <string name="island_dose_phone">%1$sg unconfirmed</string>

@@ -531,10 +531,14 @@ internal class ServicePreheatCancellationChecks(private val test: Instrumentatio
                                 retainedDisconnected++
                             } else {
                                 check(session.state == DeviceState.READY && queues[0].active && !queues[0].inFlight && coffeeCloses == 0)
+                                // Different machine's healthy idle telemetry must never clear machine A's BREW_WAIT.
+                                field(session, "activeAddress").set(session, "AA:BB:CC:DD:EE:02")
+                                notifyIdle(8000)
+                                assertPending()
+                                // Same machine's fresh healthy idle telemetry auto-clears BREW_WAIT with zero extra writes.
+                                field(session, "activeAddress").set(session, address)
                                 notifyIdle(8000)
                                 check(field(instance, "idleSampleSerial").getLong(instance) > idleBefore)
-                                assertPending() // Uncertain cancel outcomes still require explicit confirmation.
-                                instance.acknowledgeManualSafety()
                                 check(!recovery(instance).pending && preparation.state == BrewPreparation.State.IDLE)
                                 check(prefs.getString("pending_kind", null) == null && prefs.getString("pending_address", null) == null)
                                 check(!recovery(attach()).pending && calls.size == 2)

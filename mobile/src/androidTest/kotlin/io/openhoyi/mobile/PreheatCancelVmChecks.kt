@@ -305,43 +305,30 @@ internal class PreheatCancelVmChecks(private val test: Instrumentation) {
             }
 
             val driver = requireNotNull(coffeeDriverMethod.invoke(holder))
+            val writesBeforeUnknownCancel = wireEntries().count { it.first == "RX" }
             setUnknownMethod.invoke(driver, true)
             try {
                 onMain {
                     val err = service.cancelBrewPreparation()
                     check(err == null) { "VM unknown-injected cancelBrewPreparation rejected: $err" }
                 }
-                await("vm-unknown-cancel-retained", 10_000L) {
-                    service.brewPreparationState == BrewPreparation.State.UNKNOWN &&
-                        service.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT &&
-                        service.machineControlSafetyMessage != null &&
-                        service.machineWriteAcknowledgementAvailable
-                }
             } finally {
                 setUnknownMethod.invoke(driver, false)
             }
 
-            await("vm-extraction-island-p2-visible", 5_000L) {
-                val root = page.active("extraction").requireView()
-                val oldBanner = root.findViewWithTag<View>("product/extraction/preheat-recovery")
-                val island = root.findViewWithTag<View>("product/extraction/island-pill")
-                oldBanner != null && oldBanner.visibility == View.GONE &&
-                    island != null && island.isShown
-            }
-            capture("04-vm-unknown-dynamic-island-p2")
-
-            // Wait for fresh STM32 0x40 idle report, then clear in-place via acknowledgeManualSafety.
-            SystemClock.sleep(1_200L)
-            onMain {
-                service.acknowledgeManualSafety()
-            }
-            await("vm-unknown-cleared-in-place", 5_000L) {
+            // Same-machine fresh STM32 0x40 idle report must auto-clear BREW_WAIT with zero extra 0x11 writes.
+            await("vm-unknown-auto-cleared-on-fresh-idle", 10_000L) {
                 service.machineWriteRecoveryKind == null &&
                     service.brewPreparationState == BrewPreparation.State.IDLE &&
+                    service.machineWriteSafetyMessage == null &&
                     page.active("extraction").requireView()
                         .findViewWithTag<View>("product/extraction/preheat-recovery")?.visibility == View.GONE
             }
-            capture("05-vm-cleared-in-place")
+            val writesAfterAutoClear = wireEntries().count { it.first == "RX" }
+            check(writesAfterAutoClear <= writesBeforeUnknownCancel + 1) {
+                "Auto-clear must not resend extra 0x11/0x02 commands (before=$writesBeforeUnknownCancel after=$writesAfterAutoClear)"
+            }
+            capture("05-vm-auto-cleared-on-fresh-idle")
 
             // 4) Normal extraction start after preheat ready (or at target temp) on real STM32F103 1.1.4 firmware.
             val atTargetProfile = candidates.firstOrNull {

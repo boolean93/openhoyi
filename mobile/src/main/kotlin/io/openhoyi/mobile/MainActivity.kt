@@ -1274,6 +1274,7 @@ class MainActivity : ThemedActivity() {
         val showPreheatRecovery = owner.running &&
             owner.manualSafetyMessage == null &&
             owner.machineWriteRecoveryKind == io.openhoyi.session.MachineWriteRecoveryState.Kind.BREW_WAIT &&
+            !owner.brewWaitConsumedByActiveShot &&
             owner.machineWriteAcknowledgementAvailable
         val genericUnknown = !showPreheatRecovery && (
             owner.brewPreparationState == BrewPreparation.State.UNKNOWN ||
