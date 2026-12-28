@@ -91,7 +91,7 @@ class OpenHoyiAnalyticsTest {
     }
 
     @Test
-    fun environmentGatingBlocksDebugByDefaultAndAlwaysBlocksMock() {
+    fun environmentGatingBlocksDebugAndMockByDefaultAndAllowsExplicitForceFlag() {
         val debugDefault = enabledEnv(isDebug = true, isMockMode = false, forceEnableInDebug = false)
         assertFalse(debugDefault.shouldEnable())
         assertEquals("disabled", debugDefault.buildChannel())
@@ -106,11 +106,40 @@ class OpenHoyiAnalyticsTest {
         assertEquals("release", release.buildChannel())
         assertEquals("production", release.tdemEnv())
 
-        val mockNormal = enabledEnv(isDebug = true, isMockMode = true, forceEnableInDebug = true)
-        assertFalse(mockNormal.shouldEnable())
+        val mockDefault = enabledEnv(isDebug = true, isMockMode = true, forceEnableInDebug = false)
+        assertFalse(mockDefault.shouldEnable())
+        assertEquals("disabled", mockDefault.buildChannel())
 
-        val mockOptimized = enabledEnv(isDebug = false, isMockMode = true, forceEnableInDebug = true)
-        assertFalse(mockOptimized.shouldEnable())
+        val mockOptimizedDefault = enabledEnv(isDebug = false, isMockMode = true, forceEnableInDebug = false)
+        assertFalse(mockOptimizedDefault.shouldEnable())
+        assertEquals("disabled", mockOptimizedDefault.buildChannel())
+
+        val mockForced = enabledEnv(isDebug = true, isMockMode = true, forceEnableInDebug = true)
+        assertTrue(mockForced.shouldEnable())
+        assertEquals("mock_forced", mockForced.buildChannel())
+        assertEquals("development", mockForced.tdemEnv())
+
+        val mockOptimizedForced = enabledEnv(isDebug = false, isMockMode = true, forceEnableInDebug = true)
+        assertTrue(mockOptimizedForced.shouldEnable())
+        assertEquals("mock_forced", mockOptimizedForced.buildChannel())
+        assertEquals("development", mockOptimizedForced.tdemEnv())
+    }
+
+    @Test
+    fun mockForcedAllowsInitAndTracksWithMockForcedChannel() {
+        val sink = RecordingSink()
+        var initCalls = 0
+        val analytics = buildAnalytics(
+            env = enabledEnv(isDebug = true, isMockMode = true, forceEnableInDebug = true),
+            sink = sink,
+            onInit = { _, _ -> initCalls++ },
+        )
+        assertTrue(analytics.initIfEnabled())
+        assertEquals(1, initCalls)
+
+        analytics.trackMachineConnected("mock", isFirstPair = true)
+        assertEquals(1, sink.events.size)
+        assertEquals("mock_forced", sink.events.single().tags["build_channel"])
     }
 
     @Test

@@ -419,6 +419,7 @@ def normalize_event(raw: dict[str, Any], *, tz_offset_hours: int = 8) -> dict[st
 
     device_id = pick_meta("device_id", "user_id", "uin", "aid", "client_id")
     app_version = pick_meta("app_version", "version", "appVersion")
+    env = pick_meta("env")
     build_channel = pick_meta("build_channel", "env")
     form_factor = pick_meta("form_factor")
     ui_style = pick_meta("ui_style")
@@ -463,6 +464,7 @@ def normalize_event(raw: dict[str, Any], *, tz_offset_hours: int = 8) -> dict[st
         "device_id": device_id,
         "app_version": app_version,
         "build_channel": build_channel,
+        "env": env,
         "form_factor": form_factor,
         "ui_style": ui_style,
         "theme_mode": theme_mode,
@@ -553,15 +555,46 @@ def _fmt_pct(part: int, whole: int) -> str:
     return f"{(part * 100.0) / whole:.1f}%"
 
 
+DEV_BUILD_CHANNELS = frozenset({"debug_forced", "mock_forced", "debug", "mock", "development"})
+DEV_ENVS = frozenset({"development", "debug", "test", "local"})
+
+
+def is_dev_or_mock_event(event: dict[str, Any]) -> bool:
+    """Return True if an event came from debug_forced/mock_forced or development env."""
+    channel = _attr(event, "build_channel").lower()
+    if channel in DEV_BUILD_CHANNELS:
+        return True
+    env = _attr(event, "env").lower()
+    return env in DEV_ENVS
+
+
 def generate_markdown_summary(
     events: list[dict[str, Any]],
     *,
     tz_offset_hours: int = 8,
     now_ms: int | None = None,
+    include_dev: bool = False,
 ) -> str:
     """Generate a structured Markdown analytics digest for human or local AI reading."""
-    normalized = [normalize_event(ev, tz_offset_hours=tz_offset_hours) for ev in events]
+    all_normalized = [normalize_event(ev, tz_offset_hours=tz_offset_hours) for ev in events]
+    excluded_dev_count = 0
+    if include_dev:
+        normalized = all_normalized
+    else:
+        normalized = []
+        for ev in all_normalized:
+            if is_dev_or_mock_event(ev):
+                excluded_dev_count += 1
+            else:
+                normalized.append(ev)
+
     if not normalized:
+        if excluded_dev_count > 0:
+            return (
+                "# OpenHOYI RUM 埋点分析摘要\n\n"
+                f"暂无正式环境事件数据（已默认排除 **{excluded_dev_count}** 条联调测试事件 `debug_forced` / `mock_forced` / `development`，"
+                "如需查看联调数据请加 `--include-dev`）。\n"
+            )
         return "# OpenHOYI RUM 埋点分析摘要\n\n暂无事件数据。\n"
 
     tz = timezone(timedelta(hours=tz_offset_hours))
@@ -693,6 +726,14 @@ def generate_markdown_summary(
     lines.append("")
     lines.append(f"- 时间范围：`{min_date}` ~ `{max_date}`（时区 UTC{tz_offset_hours:+d}）")
     lines.append(f"- 事件总数：**{len(normalized)}** 条")
+    if include_dev:
+        dev_in_scope = sum(1 for ev in normalized if is_dev_or_mock_event(ev))
+        lines.append(f"- 联调模式（`--include-dev`）：已包含 **{dev_in_scope}** 条 `debug_forced` / `mock_forced` / `development` 测试事件")
+    elif excluded_dev_count > 0:
+        lines.append(
+            f"- 过滤提示：已默认排除 **{excluded_dev_count}** 条联调测试事件（`debug_forced` / `mock_forced` / `development`），"
+            "加 `--include-dev` 可纳入联调验收统计"
+        )
     lines.append(f"- 覆盖总去重设备（UV）：**{len(all_devices)}**")
     lines.append(f"- 近 30 天滚动 MAU：**{len(rolling_30d_devices)}**")
     lines.append(f"- 日均活跃设备（平均 DAU）：**{avg_dau:.1f}**")
@@ -913,6 +954,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--window-hours", type=int, default=24, help="Slice duration in hours per query window (default: 24).")
     parser.add_argument("--tz-offset", type=int, default=8, help="Timezone offset hours for daily grouping (default: 8).")
     parser.add_argument("--summary", action="store_true", help="Print Markdown analytics summary to stdout.")
+    parser.add_argument(
+        "--include-dev",
+        action="store_true",
+        help="Include debug_forced/mock_forced/development events in --summary (excluded by default).",
+    )
     parser.add_argument("--summary-out", type=Path, help="Optional file path to save the Markdown summary.")
     return parser
 
@@ -925,7 +971,11 @@ def main(argv: list[str] | None = None) -> int:
         events = load_jsonl_events(args.input, tz_offset_hours=args.tz_offset)
         if not args.summary and not args.summary_out:
             args.summary = True
-        summary = generate_markdown_summary(events, tz_offset_hours=args.tz_offset)
+        summary = generate_markdown_summary(
+            events,
+            tz_offset_hours=args.tz_offset,
+            include_dev=args.include_dev,
+        )
         if args.summary_out:
             args.summary_out.parent.mkdir(parents=True, exist_ok=True)
             args.summary_out.write_text(summary, encoding="utf-8")
@@ -997,7 +1047,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.summary or args.summary_out:
         events = load_jsonl_events(args.output, tz_offset_hours=args.tz_offset)
-        summary = generate_markdown_summary(events, tz_offset_hours=args.tz_offset, now_ms=end_ms)
+        summary = generate_markdown_summary(
+            events,
+            tz_offset_hours=args.tz_offset,
+            now_ms=end_ms,
+            include_dev=args.include_dev,
+        )
         if args.summary_out:
             args.summary_out.parent.mkdir(parents=True, exist_ok=True)
             args.summary_out.write_text(summary, encoding="utf-8")

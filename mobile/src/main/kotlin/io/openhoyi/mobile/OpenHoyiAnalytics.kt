@@ -34,12 +34,13 @@ internal data class AnalyticsEnvironment(
 ) {
     fun shouldEnable(): Boolean {
         if (projectKey.isBlank() || serverUrl.isBlank()) return false
-        if (isMockMode) return false
-        return !isDebug || forceEnableInDebug
+        if (!isDebug && !isMockMode) return true
+        return forceEnableInDebug
     }
 
     fun buildChannel(): String = when {
         !isDebug && !isMockMode -> "release"
+        isMockMode && forceEnableInDebug -> "mock_forced"
         isDebug && !isMockMode && forceEnableInDebug -> "debug_forced"
         else -> "disabled"
     }
@@ -619,7 +620,7 @@ internal class OpenHoyiAnalytics(
                 .userId(deviceId)
                 .version(env.appVersion)
                 .env(env.tdemEnv())
-                .logLevel(if (env.isDebug) LogLevel.DEBUG else LogLevel.WARN)
+                .logLevel(if (env.isDebug || env.isMockMode) LogLevel.DEBUG else LogLevel.WARN)
                 .devicePluginConfig(DevicePluginConfig(enabled = true))
                 .crashPluginConfig(CrashPluginConfig(enabled = true))
                 .anrPluginConfig(AnrPluginConfig(enabled = true))

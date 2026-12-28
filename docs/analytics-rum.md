@@ -22,9 +22,10 @@
    - 不引入 ASM 字节码插桩插件 `tdem-plugin`，并显式关闭 `Behavior` / `Http` / `Lag` / `Launch` / `Struggle` / `Replay` 六个侵入式插件；仅保留核心会话、`Device`、`Crash`、`ANR` 及自定义 `TDEM.getInstance()?.track(name, tags, properties)` 上报，确保对 BLE 通信、AI/LAN 网络与 UI 渲染零副作用。
 2. **Release / Debug / Mock 隔离**：
    - **Release（正式版 & Develop Prerelease，`!BuildConfig.DEBUG && !BuildConfig.MOCK_MODE`）**：默认自动初始化并上报（`build_channel = "release"`, TDEM `env = "production"`）。
-   - **Debug 默认构建**：默认关闭（`NoOpAnalyticsSink`），不污染真实用户 DAU/MAU。
-   - **Debug 联调强制开启**：构建时传入 `-PenableRumInDebug=true`（映射为 `BuildConfig.RUM_FORCE_ENABLE_DEBUG = true`），上报时自动标记 `build_channel = "debug_forced"`、TDEM `env = "development"`。
-   - **Mock 构建（`BuildConfig.MOCK_MODE == true`）**：始终关闭，避免自动化门禁与模拟验收数据混入线上。
+   - **Debug & Mock 默认构建（`forceEnableInDebug == false`）**：默认 **100% 关闭**（`NoOpAnalyticsSink`），确保日常开发、CI Mock 门禁与模拟演示绝不污染真实用户 DAU/MAU。
+   - **显式联调开关 `-PenableRumInDebug=true`（`BuildConfig.RUM_FORCE_ENABLE_DEBUG = true`）**：允许 Debug 与标准 Mock 包（`io.openhoyi.mobile.mock`）开启联调上报，以便在平板上安全装机验收而不影响真实 DEV 包数据：
+     - Mock 包：`build_channel = "mock_forced"`，TDEM `env = "development"`
+     - Debug 包：`build_channel = "debug_forced"`，TDEM `env = "development"`
    - 可选 Gradle 覆盖属性：`-PrumProjectKey=...`、`-PrumServerUrl=...`。
 3. **持久化匿名设备 ID**：
    - 首次启动生成 `oh_<32位随机十六进制>`，独立保存于 `openhoyi_analytics` SharedPreferences（不纳入应用备份 `AppBackupSpec`，避免跨机恢复覆盖设备 ID），同时传入 TDEM 的 `deviceId` 和 `userId` 实现精准 DAU/MAU 去重。
@@ -63,8 +64,11 @@ python3 scripts/rum_pull_for_ai.py --since-last --summary
 # 显式指定数字 Project ID（跳过 DescribeProjects 查询）
 python3 scripts/rum_pull_for_ai.py --project-id 123456 --days 14 --summary
 
-# 纯离线模式：无需网络和密钥，直接基于本地 JSONL 生成摘要或保存给本地 AI 分析
+# 纯离线模式：无需网络和密钥，直接基于本地 JSONL 生成摘要或保存给本地 AI 分析（默认自动排除 debug_forced/mock_forced/development 联调数据）
 python3 scripts/rum_pull_for_ai.py --input local_analytics/rum_events.jsonl --summary --summary-out local_analytics/summary.md
+
+# 联调验收模式：纳入 debug_forced / mock_forced / development 测试事件进行核对
+python3 scripts/rum_pull_for_ai.py --input local_analytics/rum_events.jsonl --summary --include-dev
 ```
 
 > 提示：`local_analytics/` 已加入 `.gitignore`，拉回来的原始 JSONL 和摘要不会误提交进仓库。本地 AI 可直接读取 `local_analytics/rum_events.jsonl` 做任意交叉统计（如“平板用户 vs 手机用户挂秤率对比”“固件版本 vs 蓝牙无响应恢复率”等）。
@@ -79,7 +83,7 @@ python3 scripts/rum_pull_for_ai.py --input local_analytics/rum_events.jsonl --su
 | --- | --- | --- |
 | `device_id` | string | 匿名设备标识（`oh_<hex>`），用于 DAU / MAU 去重 |
 | `app_version` | string | 应用版本名（`BuildConfig.VERSION_NAME`） |
-| `build_channel` | string | `release` / `debug_forced` |
+| `build_channel` | string | `release` / `debug_forced` / `mock_forced` |
 | `form_factor` | string | `tablet`（`sw >= 600dp`）/ `phone_portrait` / `phone_landscape` |
 | `ui_style` | string | `studio` / `classic` |
 | `theme_mode` | string | `light` / `dark` |

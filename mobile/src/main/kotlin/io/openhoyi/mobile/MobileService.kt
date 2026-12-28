@@ -779,8 +779,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 val currentSettings = snapshot.settings
                 if (currentSettings != null && brewPreparation.observe(++idleSampleSerial,
                         BrewPreparation.correctedTemperature(idle.brewTemperatureHundredthsC,
-                            currentSettings.brewCompensationTenthsC)))
+                            currentSettings.brewCompensationTenthsC))) {
                     event(ResourceMessage(R.string.service_event_mock_temperature_ready), "mock.brew_wait_ready")
+                    analyticsOrNull?.trackPreheatAction(
+                        action = "reached_target",
+                        entry = analyticsPreheatEntry,
+                        targetTempC = brewPreparation.targetC,
+                    )
+                }
                 if (preheatBackgroundNotificationState == StudioPreheatBackgroundGuard.NotificationState.ACTIVE_PROGRESS) {
                     updatePreheatProgressNotification(displayOnly = true)
                 }
@@ -2628,12 +2634,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         lastAttemptedCoffeeAddress = address
         if (mock != null) {
             if (password == CoffeeConnectionGuidance.FACTORY_DEFAULT_PASSWORD) {
+                val isFirstPair = !mock.hasPairedCoffeeOnce
                 mock.coffeeState = DeviceState.READY
                 mock.coffeeFailure = null
                 mock.hasPairedCoffeeOnce = true
                 autoConnect.pause(DeviceRole.COFFEE, false)
                 refreshMock(mock)
                 event(ResourceMessage(R.string.service_coffee_mock), "mock.connect.ready")
+                analyticsOrNull?.trackMachineConnected(
+                    firmwareVersion = coffeeFirmware?.toString() ?: "mock",
+                    isFirstPair = isFirstPair,
+                )
             } else {
                 mock.coffeeState = DeviceState.FAILED
                 mock.coffeeFailure = io.openhoyi.session.CoffeeSessionFailure.AUTH
@@ -2739,6 +2750,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (mock != null) {
             applyMockScaleReconnect(mock, { autoConnect.pause(DeviceRole.BOOKOO, it) }) { refreshMock(mock) }
             event(ResourceMessage(R.string.service_scale_mock), "mock.connect")
+            analyticsOrNull?.trackScaleConnected(
+                protocolId = protocolId,
+                capabilities = io.openhoyi.session.ScaleSelectionPolicy.adapter(protocolId)?.capabilities
+                    ?: snapshot.scaleCapabilities,
+                isAutoReconnect = false,
+            )
             return
         }
         if (manualShotActive) { event(ResourceMessage(R.string.service_scale_manual_block)); return }
@@ -4580,6 +4597,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             if (result == null) {
                 refreshMock(mock)
                 event(ResourceMessage(R.string.service_write_sleep_mock), "mock.sleep")
+                analyticsOrNull?.trackPreheatAction(
+                    action = "sleep",
+                    entry = analyticsSleepEntry,
+                    targetTempC = snapshot.settings?.brewTemperatureC,
+                )
             }
             return result
         }
@@ -5096,6 +5118,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             refreshMock(mock, now)
             onPermitSettled?.invoke()
             event(ResourceMessage(R.string.service_shot_preheat_mock_target, profile.temperatureC.toString()), "mock.brew_wait")
+            analyticsOrNull?.trackPreheatAction(
+                action = "start",
+                entry = analyticsPreheatEntry,
+                targetTempC = profile.temperatureC,
+            )
             return null
         }
         if (manualShotActive) return getString(R.string.service_shot_preheat_manual_block)
@@ -5221,6 +5248,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val result = mock.cancelPreheatMessage(now)
             if (result != null) return result
             val token = brewPreparation.beginCancel() ?: return ResourceMessage(R.string.service_shot_cancel_mock_pending)
+            val cancelledTargetC = brewPreparation.targetC
+            val followUpBeforeConsume = pendingPreheatFollowUp
             brewPreparation.cancelled(token, OperationResult.Success())
             brewPreparation.consumed()
             autoPreheatInitialTemperature = null
@@ -5228,6 +5257,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             autoPreheatIntent = null
             refreshMock(mock, now)
             event(ResourceMessage(R.string.service_shot_cancel_mock_done), "mock.brew_wait_cancelled")
+            if (followUpBeforeConsume == null) {
+                analyticsOrNull?.trackPreheatAction(
+                    action = "cancel",
+                    entry = if (automaticPermit != null) "auto_leave" else analyticsPreheatCancelEntry,
+                    targetTempC = cancelledTargetC,
+                )
+            }
             val followUp = takePendingPreheatFollowUp()
             if (followUp != null) {
                 dispatchPreheatFollowUp(followUp)
@@ -5395,6 +5431,26 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             beginBrewFeedback(shotId, if (slot == 7) 8 else slot, profile.parameters.preinfusionSeconds)
             if (scenarioOwner == null) event(ResourceMessage(R.string.service_shot_mock_started, profile.name), "mock.shot_started")
             else event(ResourceMessage(R.string.service_shot_requested, profile.name), "mock.synthetic_shot_requested")
+            if (lastAnalyticsStartedShotId != shotId) {
+                lastAnalyticsStartedShotId = shotId
+                analyticsActiveStepCount = resolveAnalyticsStepCount(profile, libraryItem)
+                val uiMode = app?.appearancePreferences?.current?.interfaceStyle?.key ?: "studio"
+                val hasBean = preparation.current()?.shotId == shotId
+                val hasScale = scaleWeightControlActive || snapshot.scaleState == DeviceState.READY
+                val stopStrategy = when {
+                    profile.targetHundredthsGram > 0 && profile.scaleMode == true -> "by_weight"
+                    profile.maximumWaterMl > 0 -> "by_water"
+                    else -> "manual"
+                }
+                analyticsOrNull?.trackBrewStarted(
+                    triggerSource = analyticsPendingTriggerSource,
+                    uiMode = uiMode,
+                    recipeType = resolveAnalyticsRecipeType(profile.id, slot),
+                    hasBean = hasBean,
+                    hasScale = hasScale,
+                    stopStrategy = stopStrategy,
+                )
+            }
             return null
         }
         leverWriteBlock?.let { return it }

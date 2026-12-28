@@ -179,6 +179,66 @@ class RumPullForAiTest(unittest.TestCase):
             self.assertIn("| 1 | `brew_finished` | 2 | 1 | 50.0% |", summary)
             self.assertIn("`ai_used`", summary)
 
+    def test_summary_excludes_dev_and_mock_events_by_default_and_includes_with_flag(self):
+        ts = 1735344000000
+        events = [
+            {
+                "name": "machine_connected",
+                "timestamp": ts,
+                "tags": {
+                    "device_id": "oh_prod_1",
+                    "build_channel": "release",
+                    "form_factor": "tablet",
+                },
+                "properties": {"firmware_version": "1.1.3", "is_first_pair": True},
+            },
+            {
+                "name": "machine_connected",
+                "timestamp": ts + 1000,
+                "tags": {
+                    "device_id": "oh_qa_mock",
+                    "build_channel": "mock_forced",
+                    "form_factor": "tablet",
+                },
+                "properties": {"firmware_version": "mock", "is_first_pair": True},
+            },
+            {
+                "name": "ai_used",
+                "timestamp": ts + 2000,
+                "tags": {
+                    "device_id": "oh_dev_debug",
+                    "build_channel": "debug_forced",
+                    "form_factor": "phone_portrait",
+                },
+                "properties": {"scene": "free_chat", "result": "success"},
+            },
+            {
+                "name": "backup_action",
+                "timestamp": ts + 3000,
+                "env": "development",
+                "tags": {
+                    "device_id": "oh_dev_env",
+                    "form_factor": "phone_portrait",
+                },
+                "properties": {"action": "export", "result": "success"},
+            },
+        ]
+
+        prod_only = rum.generate_markdown_summary(events, now_ms=ts + 10_000, include_dev=False)
+        self.assertIn("事件总数：**1** 条", prod_only)
+        self.assertIn("覆盖总去重设备（UV）：**1**", prod_only)
+        self.assertIn("已默认排除 **3** 条联调测试事件", prod_only)
+
+        with_dev = rum.generate_markdown_summary(events, now_ms=ts + 10_000, include_dev=True)
+        self.assertIn("事件总数：**4** 条", with_dev)
+        self.assertIn("覆盖总去重设备（UV）：**4**", with_dev)
+        self.assertIn("已包含 **3** 条 `debug_forced` / `mock_forced` / `development` 测试事件", with_dev)
+
+        # Only dev/mock events present -> clear message when excluded.
+        dev_only = rum.generate_markdown_summary(events[1:], now_ms=ts + 10_000, include_dev=False)
+        self.assertIn("暂无正式环境事件数据", dev_only)
+        self.assertIn("已默认排除 **3** 条联调测试事件", dev_only)
+
 
 if __name__ == "__main__":
     unittest.main()
