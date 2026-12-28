@@ -9,21 +9,21 @@
     <string name="island_alarm_pop_title">Hardware alarm · %1$s</string>
     <string name="island_alarm_pop_action">Inspect</string>
 
-    <string name="island_unknown_preheat_tablet">Preheat status unconfirmed · Check machine</string>
-    <string name="island_unknown_generic_tablet">Last action unconfirmed · Check machine</string>
-    <string name="island_unknown_preheat_phone">Check machine preheat</string>
-    <string name="island_unknown_phone">Check coffee machine</string>
-    <string name="island_unknown_preheat_compact">Check preheat</string>
-    <string name="island_unknown_compact">Check machine</string>
-    <string name="island_unknown_pop_title">Check coffee machine</string>
-    <string name="island_unknown_pop_title_preheat">Preheat status unconfirmed</string>
-    <string name="island_unknown_pop_title_sleep">Sleep status unconfirmed</string>
-    <string name="island_unknown_pop_title_setting">Setting change unconfirmed</string>
-    <string name="island_unknown_pop_desc">Bluetooth dropped before the last action was confirmed. Reconnecting restores status automatically, or tap Clear if the machine is off or normal.</string>
-    <string name="island_unknown_pop_desc_preheat">Bluetooth dropped before preheat status was confirmed. Reconnecting restores status automatically, or tap Clear if the machine is off or normal.</string>
-    <string name="island_unknown_pop_desc_sleep">Bluetooth dropped before sleep status was confirmed. Reconnecting restores status automatically, or tap Clear if the machine is off or normal.</string>
-    <string name="island_unknown_pop_desc_setting">Bluetooth dropped before the setting change was confirmed. Reconnecting syncs current settings automatically, or tap Clear if the machine is off or normal.</string>
-    <string name="island_unknown_pop_action">Clear</string>
+    <string name="island_unknown_preheat_tablet">Dropped · Check if still heating</string>
+    <string name="island_unknown_generic_tablet">Dropped · Check the machine</string>
+    <string name="island_unknown_preheat_phone">Check if heating</string>
+    <string name="island_unknown_phone">Check machine</string>
+    <string name="island_unknown_preheat_compact">Check heat</string>
+    <string name="island_unknown_compact">Check</string>
+    <string name="island_unknown_pop_title">Last action wasn\'t confirmed</string>
+    <string name="island_unknown_pop_title_preheat">Not sure if preheating stopped</string>
+    <string name="island_unknown_pop_title_sleep">Not sure if machine is asleep</string>
+    <string name="island_unknown_pop_title_setting">Not sure if setting saved</string>
+    <string name="island_unknown_pop_desc">Bluetooth dropped before the last action finished. Reconnect to auto-check and clear this, or tap Dismiss if the machine looks fine (won\'t send any command).</string>
+    <string name="island_unknown_pop_desc_preheat">Bluetooth dropped during preheat. Reconnect to auto-check and clear this, or tap Dismiss if the machine looks fine (won\'t send any command).</string>
+    <string name="island_unknown_pop_desc_sleep">Bluetooth dropped before sleep finished. Reconnect to auto-check and clear this, or tap Dismiss if the machine looks fine (won\'t send any command).</string>
+    <string name="island_unknown_pop_desc_setting">Bluetooth dropped while saving. Reconnect to sync and clear this, or tap Dismiss if the machine looks fine (won\'t send any command).</string>
+    <string name="island_unknown_pop_action">Dismiss</string>
 
     <string name="island_dose_tablet">%1$s %2$sg dose unconfirmed</string>
     <string name="island_dose_phone">%1$sg unconfirmed</string>

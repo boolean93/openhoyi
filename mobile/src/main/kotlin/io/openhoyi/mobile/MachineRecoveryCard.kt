@@ -132,7 +132,7 @@ internal class MachineRecoveryCard(
             else R.string.recovery_guide_action_refresh
         )
         acknowledgeButton.visibility = if (guide.isUnrecognized) GONE else VISIBLE
-        dismissActionActive = !guide.canAcknowledge && guide.canDismiss
+        dismissActionActive = guide.canDismiss
         acknowledgeButton.isEnabled = guide.canAcknowledge || guide.canDismiss
         acknowledgeButton.text = context.getString(
             if (dismissActionActive) R.string.home_recovery_clear

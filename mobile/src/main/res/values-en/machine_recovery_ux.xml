@@ -1,19 +1,19 @@
 <resources>
-    <string name="recovery_guide_title_setting">Setting change unconfirmed</string>
-    <string name="recovery_guide_title_schedule">Weekly schedule unconfirmed</string>
-    <string name="recovery_guide_title_cups">Cup count reset unconfirmed</string>
-    <string name="recovery_guide_title_sleep">Sleep status unconfirmed</string>
-    <string name="recovery_guide_title_preheat">Preheat status unconfirmed</string>
-    <string name="recovery_guide_title_shot">Previous shot end unconfirmed</string>
+    <string name="recovery_guide_title_setting">Not sure if setting saved</string>
+    <string name="recovery_guide_title_schedule">Not sure if schedule saved</string>
+    <string name="recovery_guide_title_cups">Not sure if cup count reset</string>
+    <string name="recovery_guide_title_sleep">Not sure if machine is asleep</string>
+    <string name="recovery_guide_title_preheat">Not sure if preheating stopped</string>
+    <string name="recovery_guide_title_shot">Check if brewing stopped</string>
     <string name="recovery_guide_title_unknown">Unrecognized previous record</string>
 
-    <string name="recovery_guide_body_setting">Bluetooth dropped before the setting change was confirmed. Reconnecting syncs current settings automatically without resending.</string>
-    <string name="recovery_guide_body_setting_item">Bluetooth dropped while changing “%1$s”. Reconnecting syncs current settings automatically without resending.</string>
-    <string name="recovery_guide_body_schedule">Bluetooth dropped while saving the weekly schedule. Reconnecting reads the latest schedule automatically without resending.</string>
-    <string name="recovery_guide_body_cups">Bluetooth dropped before the cup count reset was confirmed. Reconnecting reads the current count automatically without resending.</string>
-    <string name="recovery_guide_body_sleep">Bluetooth dropped before sleep status was confirmed. Reconnecting updates the machine state automatically without resending sleep.</string>
-    <string name="recovery_guide_body_preheat">Bluetooth dropped before preheat status was confirmed. Reconnecting restores status automatically, or tap Cancel preheat on the Brew screen if needed.</string>
-    <string name="recovery_guide_body_shot">Bluetooth dropped before the previous extraction finished. Check that the machine has stopped brewing before resuming.</string>
+    <string name="recovery_guide_body_setting">Bluetooth dropped while saving. Check the machine, then reconnect to sync—or dismiss this notice if it looks fine (no command will be sent).</string>
+    <string name="recovery_guide_body_setting_item">Bluetooth dropped while saving “%1$s”. Check the machine, then reconnect to sync—or dismiss this notice if it looks fine (no command will be sent).</string>
+    <string name="recovery_guide_body_schedule">Bluetooth dropped while saving the weekly schedule. Check the machine, then reconnect to check it—or dismiss this notice if it looks fine (no command will be sent).</string>
+    <string name="recovery_guide_body_cups">Bluetooth dropped during cup reset. Check the machine, then reconnect to check the count—or dismiss this notice if it looks fine (no command will be sent).</string>
+    <string name="recovery_guide_body_sleep">Bluetooth dropped before sleep finished (use the lever to wake). Check the machine, then reconnect to auto-check—or dismiss this notice if it looks fine (no command will be sent).</string>
+    <string name="recovery_guide_body_preheat">Bluetooth dropped during preheat. Check the machine, then reconnect to auto-check—or dismiss this notice if it looks fine (no command will be sent).</string>
+    <string name="recovery_guide_body_shot">Bluetooth dropped mid-shot. Confirm brewing has stopped, then reconnect to standby to resume. History won\'t change.</string>
     <string name="recovery_guide_body_unknown">Remote control is paused for safety. Reconnect this coffee machine and open Maintenance to export diagnostic logs.</string>
     <string name="recovery_guide_unsent_summary">%1$d queued setting changes were automatically paused and not sent.</string>
 

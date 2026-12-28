@@ -133,6 +133,7 @@ class MachineRecoveryGuideTest {
             )
             assertTrue("Expected offline dismiss enabled for $kind", offline.canDismiss)
             assertFalse(offline.canAcknowledge)
+            assertTrue("Dismissible reminder ($kind) must omit redundant step checklist", offline.steps.isEmpty())
         }
 
         val shotOffline = MachineRecoveryGuide.build(
@@ -146,6 +147,7 @@ class MachineRecoveryGuideTest {
             canDismiss = true,
         )
         assertFalse(shotOffline.canDismiss)
+        assertEquals(2, shotOffline.steps.size)
 
         val splitOffline = MachineRecoveryGuide.build(
             kind = MachineRecoveryGuide.Kind.SPLIT,
@@ -159,5 +161,6 @@ class MachineRecoveryGuideTest {
             canDismiss = true,
         )
         assertFalse(splitOffline.canDismiss)
+        assertEquals(3, splitOffline.steps.size)
     }
 }
