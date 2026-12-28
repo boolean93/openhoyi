@@ -9,13 +9,21 @@
     <string name="island_alarm_pop_title">硬件阻断告警 · %1$s</string>
     <string name="island_alarm_pop_action">排查指引</string>
 
-    <string name="island_unknown_preheat_tablet">预热写入状态未知 · 需核对清除</string>
-    <string name="island_unknown_generic_tablet">设备写入状态未知 · 需核对清除</string>
-    <string name="island_unknown_phone">写入状态未知 · 核对</string>
-    <string name="island_unknown_compact">写入未知 · 清除</string>
-    <string name="island_unknown_pop_title">写入状态未知（断连保护）</string>
-    <string name="island_unknown_pop_desc">通信曾中断，请确认机身状态后清除保护标记。</string>
-    <string name="island_unknown_pop_action">核对并清除</string>
+    <string name="island_unknown_preheat_tablet">上次预热状态未确认 · 请检查咖啡机</string>
+    <string name="island_unknown_generic_tablet">上次操作未确认 · 请检查咖啡机</string>
+    <string name="island_unknown_preheat_phone">预热状态待确认</string>
+    <string name="island_unknown_phone">咖啡机状态待确认</string>
+    <string name="island_unknown_preheat_compact">预热待确认</string>
+    <string name="island_unknown_compact">状态待确认</string>
+    <string name="island_unknown_pop_title">咖啡机状态待确认</string>
+    <string name="island_unknown_pop_title_preheat">上次预热状态未确认</string>
+    <string name="island_unknown_pop_title_sleep">上次休眠未确认</string>
+    <string name="island_unknown_pop_title_setting">上次设置未确认</string>
+    <string name="island_unknown_pop_desc">刚才蓝牙断开，上次操作未能确认。连回咖啡机会自动恢复；若机器已关机或无异常，点右侧清除。</string>
+    <string name="island_unknown_pop_desc_preheat">刚才蓝牙断开，不确定咖啡机是否已停止预热。连回机器会自动恢复；若机器已关机或无异常，点右侧清除。</string>
+    <string name="island_unknown_pop_desc_sleep">刚才蓝牙断开，不确定咖啡机是否已进入休眠。连回机器会自动恢复；若机器已关机或无异常，点右侧清除。</string>
+    <string name="island_unknown_pop_desc_setting">刚才蓝牙断开，不确定设置是否已保存。连回机器会自动同步当前设置；若机器已关机或无异常，点右侧清除。</string>
+    <string name="island_unknown_pop_action">清除提醒</string>
 
     <string name="island_dose_tablet">%1$s %2$sg 粉量待确认</string>
     <string name="island_dose_phone">%1$sg 粉量待确认</string>

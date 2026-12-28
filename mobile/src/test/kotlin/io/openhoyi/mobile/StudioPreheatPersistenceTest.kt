@@ -4,6 +4,8 @@ import io.openhoyi.session.AutoPreheatIntent
 import io.openhoyi.session.BrewPreparation
 import io.openhoyi.session.BrewWriteDispatchPermit
 import io.openhoyi.session.DeviceState
+import io.openhoyi.session.MachineRecoveryWarningPolicy
+import io.openhoyi.session.MachineWriteAutoClearPolicy
 import io.openhoyi.session.MachineWriteRecoveryState
 import io.openhoyi.session.MachineWriteRegistration
 import io.openhoyi.session.MachineWriteResult
@@ -578,5 +580,139 @@ class StudioPreheatPersistenceTest {
                 hasActiveContent = false,
             ),
         )
+    }
+
+    @Test
+    fun preheatConsumedByActiveExtractionEmitsZeroUnknownWriteWarningThroughoutBrew() {
+        val h = AsyncPreheatSwitchHarness()
+        h.establishReadyPreheat(profileId = "pourover-seq", targetC = 92)
+        assertNull(
+            MachineRecoveryText.resource(
+                h.recovery.kind,
+                h.brewPreparation.state,
+                consumedByActiveShot = false,
+            ),
+        )
+
+        // Mirrors MobileService.startShotChecked(): consumes brewPreparation (state -> IDLE)
+        // while keeping durable BREW_WAIT armed (brewWaitShotStarted = true) until shot finishes.
+        h.brewPreparation.consumed()
+        assertEquals(BrewPreparation.State.IDLE, h.brewPreparation.state)
+        assertEquals(MachineWriteRecoveryState.Kind.BREW_WAIT, h.recovery.kind)
+
+        // During the entire active shot (single-stage OR multi-stage pour-over), warning must be null!
+        assertNull(
+            MachineRecoveryWarningPolicy.warningKind(
+                h.recovery.kind,
+                h.brewPreparation.state,
+                consumedByActiveShot = true,
+            ),
+        )
+        assertNull(
+            MachineRecoveryText.resource(
+                h.recovery.kind,
+                h.brewPreparation.state,
+                consumedByActiveShot = true,
+            ),
+        )
+
+        // Dynamic Island Facts with null machineWriteSafetyMessage produces ZERO P2 capsules.
+        val islandItems = ExtractionIslandQueue.build(
+            ExtractionIslandQueue.Facts(
+                extracting = true,
+                observeOnly = false,
+                running = true,
+                alarmBits = 0,
+                primaryAlarmShortLabel = null,
+                alarmDetail = null,
+                preheatRecoveryUnknown = false,
+                genericWriteUnknown = false,
+                unknownDetail = null,
+                unconfirmedDoseBeanName = null,
+                unconfirmedDoseAmountMg = null,
+                studio = true,
+                targetTempC = 92,
+                correctedTempHundredthsC = 9150,
+            ),
+        )
+        assertTrue(islandItems.isEmpty())
+    }
+
+    @Test
+    fun disconnectedPreheatAutoClearsOnSameMachineTelemetryWithoutResendingCommands() {
+        val h = AsyncPreheatSwitchHarness()
+        h.establishReadyPreheat(profileId = "pourover-seq", targetC = 92)
+        val writesBeforeDisconnect = h.sentTargets.size
+
+        // Disconnect puts BrewPreparation into UNKNOWN while durable BREW_WAIT remains bound to machine A.
+        h.brewPreparation.disconnected()
+        assertEquals(BrewPreparation.State.UNKNOWN, h.brewPreparation.state)
+        assertEquals(MachineWriteRecoveryState.Kind.BREW_WAIT, h.recovery.kind)
+        assertEquals(
+            R.string.machine_recovery_brew_wait,
+            MachineRecoveryText.resource(h.recovery.kind, h.brewPreparation.state, consumedByActiveShot = false),
+        )
+
+        // Machine B telemetry must NOT clear Machine A's pending BREW_WAIT.
+        val otherMachine = MachineWriteAutoClearPolicy.evaluateAutoClear(
+            MachineWriteAutoClearPolicy.AutoClearFacts(
+                recoveryKind = h.recovery.kind,
+                recoveryMatchesConnectedDevice = h.recovery.matchesDevice("11:22:33:44:55:66"),
+                connectedReady = true,
+                connectedAddressPresent = true,
+                downlinkControlUnresponsive = false,
+                opaqueV2RecoveryFence = false,
+                splitOwned = false,
+                frame = MachineWriteAutoClearPolicy.LiveStatusFrame.IDLE_AWAKE_CLEAR,
+                frameFresh = true,
+                brewState = h.brewPreparation.state,
+                brewWaitConsumedByActiveShot = false,
+                settingsState = io.openhoyi.session.SettingsWriteTracker.State.IDLE,
+                cupResetState = io.openhoyi.session.CupResetTracker.State.IDLE,
+                scheduleState = io.openhoyi.session.SleepScheduleWriteTracker.State.IDLE,
+                sleepNowState = io.openhoyi.session.SleepNowTracker.State.IDLE,
+                idleSerialAfterBoundary = true,
+                sleepSerialAfterBoundary = true,
+                settingsFreshAfterBoundary = true,
+                cupPairMatchedAfterBoundary = true,
+                schedulePairFreshAfterBoundary = true,
+                hasFreshAwakeOrAsleepIdle = true,
+            ),
+        )
+        assertEquals(MachineWriteAutoClearPolicy.Target.NONE, otherMachine)
+        assertTrue(h.recovery.pending)
+
+        // Same Machine A reconnects and reports fresh normal idle -> auto-clears with ZERO extra writes!
+        val sameMachine = MachineWriteAutoClearPolicy.evaluateAutoClear(
+            MachineWriteAutoClearPolicy.AutoClearFacts(
+                recoveryKind = h.recovery.kind,
+                recoveryMatchesConnectedDevice = h.recovery.matchesDevice(h.address),
+                connectedReady = true,
+                connectedAddressPresent = true,
+                downlinkControlUnresponsive = false,
+                opaqueV2RecoveryFence = false,
+                splitOwned = false,
+                frame = MachineWriteAutoClearPolicy.LiveStatusFrame.IDLE_AWAKE_CLEAR,
+                frameFresh = true,
+                brewState = h.brewPreparation.state,
+                brewWaitConsumedByActiveShot = false,
+                settingsState = io.openhoyi.session.SettingsWriteTracker.State.IDLE,
+                cupResetState = io.openhoyi.session.CupResetTracker.State.IDLE,
+                scheduleState = io.openhoyi.session.SleepScheduleWriteTracker.State.IDLE,
+                sleepNowState = io.openhoyi.session.SleepNowTracker.State.IDLE,
+                idleSerialAfterBoundary = true,
+                sleepSerialAfterBoundary = true,
+                settingsFreshAfterBoundary = true,
+                cupPairMatchedAfterBoundary = true,
+                schedulePairFreshAfterBoundary = true,
+                hasFreshAwakeOrAsleepIdle = true,
+            ),
+        )
+        assertEquals(MachineWriteAutoClearPolicy.Target.BREW_WAIT_RECORD, sameMachine)
+        assertTrue(h.recovery.clear())
+        h.brewPreparation.consumed()
+        assertFalse(h.recovery.pending)
+        assertEquals(BrewPreparation.State.IDLE, h.brewPreparation.state)
+        assertEquals(writesBeforeDisconnect, h.sentTargets.size)
     }
 }

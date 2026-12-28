@@ -68,6 +68,17 @@ private class ExtractionIslandChevronDrawable(
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
+/** ScrollView with an explicit vertical ceiling so stacked alerts stay above the bottom dock. */
+private class BoundedIslandScrollView(
+    context: Context,
+    private val maxHeightPx: Int,
+) : ScrollView(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val boundedHeight = MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST)
+        super.onMeasure(widthMeasureSpec, boundedHeight)
+    }
+}
+
 /**
  * Floating "Dynamic Island" micro-capsule slotted in `chartHost`'s `liveTopMargin` center gap.
  * Adds 0px layout height above the plot and keeps >= 14dp clearance from the 9 bar curve peak.
@@ -544,13 +555,22 @@ internal class ExtractionDynamicIslandView(
         }
         ExtractionIslandQueue.Item.StartUnresponsive ->
             context.getString(R.string.island_start_unresponsive_pill)
-        is ExtractionIslandQueue.Item.UnknownWrite -> when (vp) {
-            ExtractionIslandQueue.Viewport.TABLET -> context.getString(
-                if (item.isPreheatRecovery) R.string.island_unknown_preheat_tablet
-                else R.string.island_unknown_generic_tablet,
-            )
-            ExtractionIslandQueue.Viewport.PHONE_PORTRAIT -> context.getString(R.string.island_unknown_phone)
-            ExtractionIslandQueue.Viewport.COMPACT_LANDSCAPE -> context.getString(R.string.island_unknown_compact)
+        is ExtractionIslandQueue.Item.UnknownWrite -> {
+            val isPreheat = item.kind == ExtractionIslandQueue.UnknownWriteKind.PREHEAT || item.isPreheatRecovery
+            when (vp) {
+                ExtractionIslandQueue.Viewport.TABLET -> context.getString(
+                    if (isPreheat) R.string.island_unknown_preheat_tablet
+                    else R.string.island_unknown_generic_tablet,
+                )
+                ExtractionIslandQueue.Viewport.PHONE_PORTRAIT -> context.getString(
+                    if (isPreheat) R.string.island_unknown_preheat_phone
+                    else R.string.island_unknown_phone,
+                )
+                ExtractionIslandQueue.Viewport.COMPACT_LANDSCAPE -> context.getString(
+                    if (isPreheat) R.string.island_unknown_preheat_compact
+                    else R.string.island_unknown_compact,
+                )
+            }
         }
         is ExtractionIslandQueue.Item.UnconfirmedDose -> when (vp) {
             ExtractionIslandQueue.Viewport.TABLET -> context.getString(R.string.island_dose_tablet, item.beanName, item.formattedGrams)
@@ -575,7 +595,13 @@ internal class ExtractionDynamicIslandView(
         is ExtractionIslandQueue.Item.CriticalAlarm -> item.shortLabel
         ExtractionIslandQueue.Item.ControlUnresponsive -> context.getString(R.string.island_downlink_unresponsive_narrow)
         ExtractionIslandQueue.Item.StartUnresponsive -> context.getString(R.string.island_start_unresponsive_pill)
-        is ExtractionIslandQueue.Item.UnknownWrite -> context.getString(R.string.island_unknown_compact)
+        is ExtractionIslandQueue.Item.UnknownWrite -> context.getString(
+            if (item.kind == ExtractionIslandQueue.UnknownWriteKind.PREHEAT || item.isPreheatRecovery) {
+                R.string.island_unknown_preheat_compact
+            } else {
+                R.string.island_unknown_compact
+            },
+        )
         ExtractionIslandQueue.Item.ReconnectedNotice -> context.getString(R.string.island_downlink_reconnected_pill)
     }
 
@@ -635,7 +661,18 @@ internal class ExtractionDynamicIslandView(
         val listHost = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
-        val scroll = ScrollView(context).apply {
+        val parentView = parent as? View
+        val parentW = parentView?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val parentH = parentView?.height?.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val anchorBottom = bottom.takeIf { it > 0 } ?: (top + pillContainer.height)
+        val maxListHeight = ExtractionIslandPopoverPolicy.maxScrollListHeightPx(
+            parentHeightPx = parentH,
+            anchorBottomPx = anchorBottom,
+            density = resources.displayMetrics.density,
+        )
+        val scroll = BoundedIslandScrollView(context, maxListHeight).apply {
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             addView(listHost, LayoutParams(-1, -2))
         }
         rootCard.addView(scroll, LinearLayout.LayoutParams(-1, -2))
@@ -644,8 +681,7 @@ internal class ExtractionDynamicIslandView(
         popoverListHost = listHost
         rebuildPopoverRows()
 
-        val parentW = (parent as? View)?.width ?: resources.displayMetrics.widthPixels
-        val popWidth = dp(348).coerceAtMost((parentW - dp(24)).coerceAtLeast(dp(260)))
+        val popWidth = ExtractionIslandPopoverPolicy.popoverWidthPx(parentW, resources.displayMetrics.density)
         val popup = PopupWindow(rootCard, popWidth, LinearLayout.LayoutParams.WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -702,17 +738,18 @@ internal class ExtractionDynamicIslandView(
                 includeFontPadding = false
                 setTextColor(palette.ink)
                 fontFeatureSettings = "tnum"
-                maxLines = 1
+                maxLines = ExtractionIslandPopoverPolicy.TITLE_MAX_LINES
                 ellipsize = TextUtils.TruncateAt.END
             }
             val descView = TextView(context).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 typeface = TaskTypography.face(context, 400)
                 includeFontPadding = false
+                setLineSpacing(dp(2).toFloat(), 1.0f)
                 setTextColor(style.muted)
                 fontFeatureSettings = "tnum"
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
+                maxLines = ExtractionIslandPopoverPolicy.DESC_MAX_LINES
+                ellipsize = if (ExtractionIslandPopoverPolicy.DESC_ELLIPSIZE_ENABLED) TextUtils.TruncateAt.END else null
             }
             val actionBtn = TextView(context).apply {
                 tag = "product/extraction/island-action-${item.id}"
@@ -752,7 +789,6 @@ internal class ExtractionDynamicIslandView(
                 }
                 ExtractionIslandQueue.Item.ControlUnresponsive -> {
                     titleView.text = context.getString(R.string.island_downlink_unresponsive_pop_title)
-                    descView.maxLines = 4
                     descView.text = context.getString(R.string.island_downlink_unresponsive_pop_desc)
                     actionBtn.text = context.getString(R.string.island_downlink_action_reconnect)
                     actionBtn.setOnClickListener {
@@ -762,7 +798,6 @@ internal class ExtractionDynamicIslandView(
                 }
                 ExtractionIslandQueue.Item.StartUnresponsive -> {
                     titleView.text = context.getString(R.string.island_start_unresponsive_pop_title)
-                    descView.maxLines = 4
                     descView.text = context.getString(R.string.island_start_unresponsive_pop_desc)
                     actionBtn.text = context.getString(R.string.island_downlink_action_reconnect)
                     actionBtn.setOnClickListener {
@@ -771,8 +806,20 @@ internal class ExtractionDynamicIslandView(
                     }
                 }
                 is ExtractionIslandQueue.Item.UnknownWrite -> {
-                    titleView.text = context.getString(R.string.island_unknown_pop_title)
-                    descView.text = item.detail.ifBlank { context.getString(R.string.island_unknown_pop_desc) }
+                    val titleRes = when (item.kind) {
+                        ExtractionIslandQueue.UnknownWriteKind.PREHEAT -> R.string.island_unknown_pop_title_preheat
+                        ExtractionIslandQueue.UnknownWriteKind.SLEEP -> R.string.island_unknown_pop_title_sleep
+                        ExtractionIslandQueue.UnknownWriteKind.SETTING -> R.string.island_unknown_pop_title_setting
+                        ExtractionIslandQueue.UnknownWriteKind.GENERIC -> R.string.island_unknown_pop_title
+                    }
+                    val fallbackDescRes = when (item.kind) {
+                        ExtractionIslandQueue.UnknownWriteKind.PREHEAT -> R.string.island_unknown_pop_desc_preheat
+                        ExtractionIslandQueue.UnknownWriteKind.SLEEP -> R.string.island_unknown_pop_desc_sleep
+                        ExtractionIslandQueue.UnknownWriteKind.SETTING -> R.string.island_unknown_pop_desc_setting
+                        ExtractionIslandQueue.UnknownWriteKind.GENERIC -> R.string.island_unknown_pop_desc
+                    }
+                    titleView.text = context.getString(titleRes)
+                    descView.text = item.detail.ifBlank { context.getString(fallbackDescRes) }
                     actionBtn.text = context.getString(R.string.island_unknown_pop_action)
                     actionBtn.setOnClickListener {
                         dismissPopover()
@@ -799,7 +846,6 @@ internal class ExtractionDynamicIslandView(
                 }
                 ExtractionIslandQueue.Item.ReconnectedNotice -> {
                     titleView.text = context.getString(R.string.island_downlink_reconnected_pop_title)
-                    descView.maxLines = 3
                     descView.text = context.getString(R.string.island_downlink_reconnected_pop_desc)
                     actionBtn.text = context.getString(R.string.island_downlink_reconnected_pop_action)
                     actionBtn.setOnClickListener {

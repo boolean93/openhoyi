@@ -27,6 +27,8 @@ internal object ExtractionIslandQueue {
 
     enum class Viewport { TABLET, PHONE_PORTRAIT, COMPACT_LANDSCAPE }
 
+    enum class UnknownWriteKind { PREHEAT, SLEEP, SETTING, GENERIC }
+
     sealed class Item(
         val id: String,
         val priority: Priority,
@@ -49,6 +51,7 @@ internal object ExtractionIslandQueue {
         data class UnknownWrite(
             val isPreheatRecovery: Boolean,
             val detail: String,
+            val kind: UnknownWriteKind = if (isPreheatRecovery) UnknownWriteKind.PREHEAT else UnknownWriteKind.GENERIC,
         ) : Item("unknown", Priority.P2_UNKNOWN_WRITE, Tone.WARN, dismissible = false)
 
         data class UnconfirmedDose(
@@ -80,6 +83,7 @@ internal object ExtractionIslandQueue {
         val preheatRecoveryUnknown: Boolean,
         val genericWriteUnknown: Boolean,
         val unknownDetail: String?,
+        val unknownKind: UnknownWriteKind? = null,
         val unconfirmedDoseBeanName: String?,
         val unconfirmedDoseAmountMg: Long?,
         val studio: Boolean,
@@ -120,9 +124,15 @@ internal object ExtractionIslandQueue {
 
         // P2: Unknown write / disconnect protection recovery (replaces full-width preheatRecoveryBanner)
         if (!facts.observeOnly && facts.running && (facts.preheatRecoveryUnknown || facts.genericWriteUnknown)) {
+            val resolvedKind = facts.unknownKind ?: if (facts.preheatRecoveryUnknown) {
+                UnknownWriteKind.PREHEAT
+            } else {
+                UnknownWriteKind.GENERIC
+            }
             items += Item.UnknownWrite(
-                isPreheatRecovery = facts.preheatRecoveryUnknown,
+                isPreheatRecovery = facts.preheatRecoveryUnknown || resolvedKind == UnknownWriteKind.PREHEAT,
                 detail = facts.unknownDetail.orEmpty(),
+                kind = resolvedKind,
             )
         }
 
@@ -375,6 +385,40 @@ internal object ExtractionIslandPolicy {
         controlUnresponsive: Boolean,
     ): Int? = hardwareAlarmStartLabelRes(running, alarmBits)
         ?: if (running && controlUnresponsive) R.string.extraction_start_button_blocked_downlink else null
+}
+
+/**
+ * Popover typography & safe scroll bounds for `ExtractionDynamicIslandView`.
+ * Popover detail lines must never hard-truncate actionable explanations at 2 lines (`…`),
+ * while multi-alert stacks remain bounded above the bottom `actionDock`.
+ */
+internal object ExtractionIslandPopoverPolicy {
+    const val TITLE_MAX_LINES = 2
+    const val DESC_MAX_LINES = Int.MAX_VALUE
+    const val DESC_ELLIPSIZE_ENABLED = false
+    const val MAX_POPOVER_WIDTH_DP = 360
+    const val MIN_POPOVER_WIDTH_DP = 260
+    const val HORIZONTAL_MARGIN_DP = 24
+    const val MAX_LIST_HEIGHT_DP = 280
+    const val MIN_LIST_HEIGHT_DP = 112
+    const val DOCK_CLEARANCE_DP = 84
+
+    fun popoverWidthPx(parentWidthPx: Int, density: Float): Int {
+        fun dp(v: Int) = (v * density).toInt()
+        val available = (parentWidthPx - dp(HORIZONTAL_MARGIN_DP)).coerceAtLeast(dp(MIN_POPOVER_WIDTH_DP))
+        return dp(MAX_POPOVER_WIDTH_DP).coerceAtMost(available)
+    }
+
+    fun maxScrollListHeightPx(
+        parentHeightPx: Int,
+        anchorBottomPx: Int,
+        density: Float,
+    ): Int {
+        fun dp(v: Int) = (v * density).toInt()
+        val chromeReserve = dp(48) + dp(DOCK_CLEARANCE_DP)
+        val available = (parentHeightPx - anchorBottomPx - chromeReserve).coerceAtLeast(dp(MIN_LIST_HEIGHT_DP))
+        return dp(MAX_LIST_HEIGHT_DP).coerceAtMost(available)
+    }
 }
 
 /** Exact 4-theme frosted translucent tokens matching studio-island-spec-v1.html. */

@@ -18,6 +18,7 @@ class ExtractionIslandStateTest {
         preheatRecoveryUnknown: Boolean = false,
         genericWriteUnknown: Boolean = false,
         unknownDetail: String? = null,
+        unknownKind: ExtractionIslandQueue.UnknownWriteKind? = null,
         unconfirmedDoseBeanName: String? = null,
         unconfirmedDoseAmountMg: Long? = null,
         studio: Boolean = true,
@@ -36,6 +37,7 @@ class ExtractionIslandStateTest {
         preheatRecoveryUnknown = preheatRecoveryUnknown,
         genericWriteUnknown = genericWriteUnknown,
         unknownDetail = unknownDetail,
+        unknownKind = unknownKind,
         unconfirmedDoseBeanName = unconfirmedDoseBeanName,
         unconfirmedDoseAmountMg = unconfirmedDoseAmountMg,
         studio = studio,
@@ -70,7 +72,7 @@ class ExtractionIslandStateTest {
                 primaryAlarmShortLabel = "水箱缺水",
                 alarmDetail = "C11 水箱缺水",
                 preheatRecoveryUnknown = true,
-                unknownDetail = "预热写入状态未知",
+                unknownDetail = "上次预热状态未确认",
                 unconfirmedDoseBeanName = "瑰夏花魁",
                 unconfirmedDoseAmountMg = 18_000L,
                 targetTempC = 88,
@@ -598,5 +600,89 @@ class ExtractionIslandStateTest {
         assertTrue(base != base.copy(fontScale = 1.1f))
         assertTrue(base != base.copy(localeTag = "en-US"))
         assertTrue(base != base.copy(selectedColor = 0x33FFFFFF))
+    }
+
+    @Test
+    fun unknownWriteCopyUsesPlainLanguageWithoutTechnicalJargonInBothLocales() {
+        fun loadStrings(localeFolder: String, filename: String): Map<String, String> {
+            val file = listOf(
+                java.io.File("src/main/res/$localeFolder/$filename"),
+                java.io.File("mobile/src/main/res/$localeFolder/$filename"),
+            ).first { it.isFile }
+            val nodes = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+                .newDocumentBuilder()
+                .parse(file)
+                .getElementsByTagName("string")
+            val result = LinkedHashMap<String, String>()
+            for (i in 0 until nodes.length) {
+                val node = nodes.item(i)
+                val name = node.attributes?.getNamedItem("name")?.nodeValue ?: continue
+                result[name] = node.textContent
+            }
+            return result
+        }
+
+        val zhIsland = loadStrings("values", "studio_preheat_island.xml")
+        val enIsland = loadStrings("values-en", "studio_preheat_island.xml")
+        assertEquals(zhIsland.keys, enIsland.keys)
+
+        val unknownKeys = listOf(
+            "island_unknown_preheat_tablet",
+            "island_unknown_generic_tablet",
+            "island_unknown_preheat_phone",
+            "island_unknown_phone",
+            "island_unknown_preheat_compact",
+            "island_unknown_compact",
+            "island_unknown_pop_title",
+            "island_unknown_pop_title_preheat",
+            "island_unknown_pop_title_sleep",
+            "island_unknown_pop_title_setting",
+            "island_unknown_pop_desc",
+            "island_unknown_pop_desc_preheat",
+            "island_unknown_pop_desc_sleep",
+            "island_unknown_pop_desc_setting",
+            "island_unknown_pop_action",
+        )
+        val bannedZhJargon = listOf("设备写入状态未知", "写入状态未知", "断连保护", "原咖啡机", "核对并清除", "保护标记")
+        val bannedEnJargon = listOf("Write state unknown", "Preheat write unknown", "Machine write unknown", "Verify & clear", "original coffee machine")
+        for (key in unknownKeys) {
+            val zh = requireNotNull(zhIsland[key]) { "Missing ZH key $key" }
+            val en = requireNotNull(enIsland[key]) { "Missing EN key $key" }
+            assertTrue("Empty ZH copy for $key", zh.isNotBlank())
+            assertTrue("Empty EN copy for $key", en.isNotBlank())
+            bannedZhJargon.forEach { jargon ->
+                assertFalse("ZH $key still contains banned jargon '$jargon': $zh", zh.contains(jargon))
+            }
+            bannedEnJargon.forEach { jargon ->
+                assertFalse("EN $key still contains banned jargon '$jargon': $en", en.contains(jargon, ignoreCase = true))
+            }
+        }
+        assertEquals("清除提醒", zhIsland["island_unknown_pop_action"])
+        assertEquals("Clear", enIsland["island_unknown_pop_action"])
+
+        // Popover policy never hard-truncates explanation text at 2 lines and bounds scroll height safely.
+        assertEquals(Int.MAX_VALUE, ExtractionIslandPopoverPolicy.DESC_MAX_LINES)
+        assertFalse(ExtractionIslandPopoverPolicy.DESC_ELLIPSIZE_ENABLED)
+        assertTrue(ExtractionIslandPopoverPolicy.TITLE_MAX_LINES >= 2)
+        // Tablet 1280x800 @2x, phone portrait 360x800 @3x, compact landscape 720x360 @2x.
+        assertEquals(720, ExtractionIslandPopoverPolicy.popoverWidthPx(parentWidthPx = 2560, density = 2f))
+        assertEquals(1008, ExtractionIslandPopoverPolicy.popoverWidthPx(parentWidthPx = 1080, density = 3f))
+        val compactMaxH = ExtractionIslandPopoverPolicy.maxScrollListHeightPx(
+            parentHeightPx = 720,
+            anchorBottomPx = 160,
+            density = 2f,
+        )
+        assertTrue("Compact landscape popover scroll ceiling ($compactMaxH) must stay above bottom dock", compactMaxH in 224..560)
+
+        // UnknownWriteKind propagates cleanly through ExtractionIslandQueue.Facts -> Item.UnknownWrite.
+        val sleepItem = ExtractionIslandQueue.build(
+            baseFacts(
+                genericWriteUnknown = true,
+                unknownKind = ExtractionIslandQueue.UnknownWriteKind.SLEEP,
+                unknownDetail = zhIsland.getValue("island_unknown_pop_desc_sleep"),
+            ),
+        ).single() as ExtractionIslandQueue.Item.UnknownWrite
+        assertEquals(ExtractionIslandQueue.UnknownWriteKind.SLEEP, sleepItem.kind)
+        assertFalse(sleepItem.isPreheatRecovery)
     }
 }

@@ -365,11 +365,16 @@ class ExtractionActivity : ThemedActivity() {
                 minimumWidth = dp(48)
                 setPadding(dp(10), dp(4), dp(6), dp(4))
                 setOnClickListener {
+                    val active = service
+                    if (active?.dismissUnconfirmedWriteReminder() == true) {
+                        lastPreheatRecoveryFeedback = null
+                        render()
+                        return@setOnClickListener
+                    }
                     AlertDialog.Builder(this@ExtractionActivity)
                         .setTitle(getString(R.string.home_recovery_preheat_title))
                         .setMessage(getString(R.string.home_recovery_preheat_message))
                         .setPositiveButton(getString(R.string.home_recovery_clear)) { _, _ ->
-                            val active = service
                             active?.acknowledgeManualSafety()
                             lastPreheatRecoveryFeedback = if (active?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT) {
                                 active.snapshot.messageForDisplay { id, args -> getString(id, *args) }.takeIf { it.isNotBlank() }
@@ -957,14 +962,17 @@ class ExtractionActivity : ThemedActivity() {
             blocked == null && owner.machineBrewSettingsAvailable && studio && !temperatureReady &&
             !settingBusy && !sleepBusy &&
             preparation == BrewPreparation.State.IDLE
+        val hasUnconsumedBrewWaitRecovery =
+            owner?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT &&
+                owner.brewWaitConsumedByActiveShot != true
         cancelPrepare.isEnabled = owner?.running == true && owner?.manualShotActive != true &&
             (preparation != BrewPreparation.State.IDLE ||
-                owner?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT && preparation == BrewPreparation.State.IDLE) &&
+                hasUnconsumedBrewWaitRecovery && preparation == BrewPreparation.State.IDLE) &&
             owner?.brewWaitCancelBlock == null
         // Only remove non-actionable preparation controls during a running cup.
         // Unresolved preparation/recovery states retain their controls and fixed status.
         val hideIdlePreparation = active && normalPreparation && !prepare.isEnabled && !cancelPrepare.isEnabled &&
-            owner?.machineWriteRecoveryKind != MachineWriteRecoveryState.Kind.BREW_WAIT
+            !hasUnconsumedBrewWaitRecovery
         preparationTools.visibility = if (hideIdlePreparation) View.GONE else View.VISIBLE
         cancelPrepare.show(if (preparation == BrewPreparation.State.CANCEL_WRITTEN)
             getString(R.string.extraction_cancel_prepare_again) else getString(R.string.extraction_cancel_prepare))
@@ -1019,7 +1027,7 @@ class ExtractionActivity : ThemedActivity() {
         stop.show(if (owner?.scalePreflight == true) getString(R.string.home_start_cancel) else getString(stopAction.labelResource))
         val showPreheatRecovery = !observeOnly && owner?.running == true &&
             owner.manualSafetyMessage == null &&
-            owner.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT &&
+            hasUnconsumedBrewWaitRecovery &&
             owner.machineWriteAcknowledgementAvailable
         if (!showPreheatRecovery) lastPreheatRecoveryFeedback = null
         preheatRecoveryBanner.visibility = if (showPreheatRecovery) View.VISIBLE else View.GONE

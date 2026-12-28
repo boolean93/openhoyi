@@ -1,23 +1,23 @@
 <resources>
-    <string name="recovery_guide_title_setting">上次设置未收到咖啡机确认</string>
-    <string name="recovery_guide_title_schedule">每周开关机计划可能未保存完整</string>
-    <string name="recovery_guide_title_cups">累计杯数重置未收到确认</string>
-    <string name="recovery_guide_title_sleep">休眠指令未收到确认</string>
-    <string name="recovery_guide_title_preheat">预热状态未收到确认</string>
-    <string name="recovery_guide_title_shot">上次萃取结束未收到确认</string>
-    <string name="recovery_guide_title_unknown">检测到无法识别的历史操作记录</string>
+    <string name="recovery_guide_title_setting">上次设置未确认</string>
+    <string name="recovery_guide_title_schedule">每周开关机计划未确认</string>
+    <string name="recovery_guide_title_cups">累计杯数清零未确认</string>
+    <string name="recovery_guide_title_sleep">上次休眠未确认</string>
+    <string name="recovery_guide_title_preheat">上次预热状态未确认</string>
+    <string name="recovery_guide_title_shot">上次萃取结束未确认</string>
+    <string name="recovery_guide_title_unknown">无法识别的历史记录</string>
 
-    <string name="recovery_guide_body_setting">刚才的设置修改未收到咖啡机确认，已暂停后续修改且不会自动重发。请先核对机器当前状态。</string>
-    <string name="recovery_guide_body_setting_item">修改“%1$s”时未收到咖啡机确认，已暂停后续修改且不会自动重发。请先核对机器当前状态。</string>
-    <string name="recovery_guide_body_schedule">同步每周开关机计划时失去确认，已暂停修改且不会自动补发。请查看咖啡机上的每日时间。</string>
-    <string name="recovery_guide_body_cups">累计杯数重置未收到咖啡机确认，已暂停相关操作且不会自动重发。请查看咖啡机屏幕杯数。</string>
-    <string name="recovery_guide_body_sleep">休眠操作未收到咖啡机确认，已暂停相关控制且不会自动重发。请查看机器是否已进入休眠。</string>
-    <string name="recovery_guide_body_preheat">预热或取消结果未收到确认，请确认咖啡机是否仍在预热；必要时可先在萃取页点“取消预热”。</string>
-    <string name="recovery_guide_body_shot">上次萃取结束状态未收到确认，请先确认咖啡机已停止出水，再恢复远程控制。</string>
-    <string name="recovery_guide_body_unknown">为防止误操作已暂停远程控制，请连接原咖啡机后前往维护页导出诊断日志排查。</string>
+    <string name="recovery_guide_body_setting">刚才蓝牙断开，不确定设置是否已保存。连回咖啡机会自动同步当前设置，不会重复修改。</string>
+    <string name="recovery_guide_body_setting_item">修改“%1$s”时蓝牙断开，不确定是否已保存。连回咖啡机会自动同步，不会重复修改。</string>
+    <string name="recovery_guide_body_schedule">刚才蓝牙断开，每周开关机计划可能未完整保存。连回咖啡机会自动读取最新计划，不会重复保存。</string>
+    <string name="recovery_guide_body_cups">刚才蓝牙断开，不确定累计杯数是否已清零。连回咖啡机会自动读取当前杯数，不会重复清零。</string>
+    <string name="recovery_guide_body_sleep">刚才蓝牙断开，不确定咖啡机是否已进入休眠。连回机器会自动更新状态，不会重复休眠。</string>
+    <string name="recovery_guide_body_preheat">刚才蓝牙断开，不确定咖啡机是否已停止预热。连回机器会自动恢复，也可在萃取页点“取消预热”。</string>
+    <string name="recovery_guide_body_shot">上次萃取结束时蓝牙断开，请先确认咖啡机已停止出水，再恢复操作。</string>
+    <string name="recovery_guide_body_unknown">为避免误操作已暂停远程控制，请连回这台咖啡机后前往维护页导出诊断日志排查。</string>
     <string name="recovery_guide_unsent_summary">排队中的其余 %1$d 项设置已自动暂停，均未发送。</string>
 
-    <string name="recovery_guide_step_connect">已连接原咖啡机</string>
+    <string name="recovery_guide_step_connect">已连接这台咖啡机</string>
     <string name="recovery_guide_step_awake">咖啡机处于待机唤醒状态</string>
     <string name="recovery_guide_step_settings">已读取咖啡机当前设置</string>
     <string name="recovery_guide_step_reconnect_settings">请重新连接咖啡机以读取最新设置</string>
