@@ -656,6 +656,19 @@ class MobileApplication : Application() {
         journal
     }.onFailure { journalObservationFailure = it }
 
+    internal fun isLowPressureProfileId(curveId: String): Boolean {
+        if (CurveSequenceDocument.isSequenceId(curveId)) return true
+        if (ShotHistory.isPassiveCurveId(curveId)) return false
+        val item = runCatching { curves.find(curveId) }.getOrNull() ?: return false
+        if (item.sequenceDocument != null) return true
+        val preview = CurveStageParameters.preview(item)
+        if (!preview.renderable || preview.stages.isEmpty()) return false
+        return preview.stages.all { stage ->
+            stage.unit == CurveStageParameters.Unit.FLOW_ML_PER_SECOND ||
+                (stage.unit == CurveStageParameters.Unit.PRESSURE_BAR && stage.target <= 20)
+        }
+    }
+
     internal fun buildShotEvidence(
         entry: ShotHistory.Entry,
         points: List<ShotPoint>,
@@ -670,6 +683,7 @@ class MobileApplication : Application() {
         machineTimingInterrupted = entry.machineTimingInterrupted,
         stopReason = entry.reason,
         endedAtMs = entry.endedAtMs,
+        isLowPressureProfile = isLowPressureProfileId(entry.curveId),
         points = points,
         completionWeight = completionWeight,
     )

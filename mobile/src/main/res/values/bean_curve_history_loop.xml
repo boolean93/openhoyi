@@ -143,4 +143,28 @@
     <string name="home_dose_default_ready">默认萃取豆（自动带入）</string>
     <string name="home_dose_default_skipped">默认豆已跳过本杯</string>
     <string name="home_dose_default_unavailable">默认豆库存不足或已停用</string>
+
+    <!-- v2 Ledger consume source & Studio v2.1 bean UI -->
+    <string name="beans_ledger_source_lever">物理拨杆</string>
+    <string name="beans_ledger_source_lever_suffix">· 拨杆</string>
+    <string name="beans_ledger_source_generic_consume">萃取消耗</string>
+    <string name="extraction_bean_pill_this_cup_only">仅本杯</string>
+    <string name="extraction_bean_pill_skipped">本杯不用豆 · 点此恢复默认</string>
+    <string name="extraction_bean_pill_select">+ 选择咖啡豆</string>
+    <string name="extraction_bean_pill_select_desc">选择咖啡豆</string>
+    <string name="dose_studio_card_title">投粉量</string>
+    <string name="dose_studio_scale_pill">取电子秤读数</string>
+    <string name="dose_studio_scale_pill_value">秤 %1$s g</string>
+    <string name="dose_studio_step_minus_desc">减少 0.5 克</string>
+    <string name="dose_studio_step_plus_desc">增加 0.5 克</string>
+    <string name="dose_studio_preview_line">扣减后余 %1$s g（当前 %2$s g）</string>
+    <string name="default_bean_badge_with_dose">默认 · %1$sg</string>
+    <string name="beans_default_curve_change_btn">更换曲线</string>
+    <string name="beans_default_curve_choose_btn">选择曲线</string>
+    <string name="beans_default_curve_unbind">取消绑定</string>
+    <string name="beans_default_curve_confirm">确认绑定</string>
+    <string name="extraction_bean_dialog_close">关闭</string>
+    <string name="extraction_bean_dialog_this_cup_badge">仅本杯</string>
+    <string name="extraction_bean_fallback_stock_left">仅剩 %1$s g</string>
+    <string name="extraction_bean_fallback_stock_needed">默认需 %1$s g</string>
 </resources>

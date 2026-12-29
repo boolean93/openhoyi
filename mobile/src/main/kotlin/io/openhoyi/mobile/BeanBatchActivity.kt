@@ -420,7 +420,14 @@ class BeanBatchActivity : ThemedActivity() {
         val recentHeading = pair(style.text(getString(R.string.batch_recent_events), TaskProductVisualStyle.section), ledgerButton, "recent-heading", true)
         eventsCard.addView(recentHeading, LinearLayout.LayoutParams(-1, -2))
         val eventWeights = listOf(0.9f, 1.0f, 1.35f, 1.45f)
-        fun eventRow(values: List<String>, heading: Boolean, key: String, unknownTime: Boolean = false, bottomRule: Boolean = true): LinearLayout = style.row(key).apply {
+        fun eventRow(
+            values: List<String>,
+            heading: Boolean,
+            key: String,
+            unknownTime: Boolean = false,
+            bottomRule: Boolean = true,
+            formattedReason: BeanLedgerReasonFormatter.Formatted? = null,
+        ): LinearLayout = style.row(key).apply {
             setPadding(0, style.dp(if (heading) 8 else 10), 0, style.dp(if (heading) 8 else 10))
             if (bottomRule) foreground = rules()
             if (heading) {
@@ -430,22 +437,34 @@ class BeanBatchActivity : ThemedActivity() {
                 gravity = android.view.Gravity.CENTER_VERTICAL
             }
             values.forEachIndexed { index, value ->
-                addView(
-                    style.text(
-                        value,
-                        if (heading) TaskProductVisualStyle.auxiliary.copy(weight = 500) else TaskProductVisualStyle.body,
-                        secondary = heading || (index == 2 && unknownTime),
-                    ).apply {
-                        setPaddingRelative(style.dp(6), 0, style.dp(6), 0)
-                        if (!heading) {
-                            if (index == 2) fontFeatureSettings = "tnum"
-                            maxLines = 2
-                            ellipsize = android.text.TextUtils.TruncateAt.END
-                            tag = "full-text-details"
-                        }
-                    },
-                    LinearLayout.LayoutParams(0, -2, eventWeights[index]),
-                )
+                if (!heading && index == 3 && formattedReason != null) {
+                    val cell = BeanLedgerReasonFormatter.createCellView(
+                        context = this@BeanBatchActivity,
+                        style = style,
+                        formatted = formattedReason,
+                        textTag = "full-text-details",
+                        paddingStartPx = style.dp(6),
+                        paddingEndPx = style.dp(6),
+                    )
+                    addView(cell, LinearLayout.LayoutParams(0, -2, eventWeights[index]))
+                } else {
+                    addView(
+                        style.text(
+                            value,
+                            if (heading) TaskProductVisualStyle.auxiliary.copy(weight = 500) else TaskProductVisualStyle.body,
+                            secondary = heading || (index == 2 && unknownTime),
+                        ).apply {
+                            setPaddingRelative(style.dp(6), 0, style.dp(6), 0)
+                            if (!heading) {
+                                if (index == 2) fontFeatureSettings = "tnum"
+                                maxLines = 2
+                                ellipsize = android.text.TextUtils.TruncateAt.END
+                                tag = "full-text-details"
+                            }
+                        },
+                        LinearLayout.LayoutParams(0, -2, eventWeights[index]),
+                    )
+                }
             }
         }
         val tableHeading = eventRow(
@@ -457,6 +476,8 @@ class BeanBatchActivity : ThemedActivity() {
         val recent = style.column("product/batch/events")
         val recentScroll = ScrollView(this).apply { tag = "product/batch/events-scroll"; addView(recent) }
         val events = inventory.events().asReversed().filter { it.batchId == item.batch.id }.take(5)
+        val shotLookup = BeanLedgerReasonFormatter.buildLookup(app)
+        val reasonLabels = BeanLedgerReasonFormatter.Labels.from(this)
         if (events.isEmpty()) {
             style.add(recent, style.text(getString(R.string.beans_ledger_empty), TaskProductVisualStyle.body, secondary = true), 12)
         }
@@ -469,7 +490,8 @@ class BeanBatchActivity : ThemedActivity() {
             val change = (if (event.deltaMg > 0) "+" else "") + BeanQuantity.formatGrams(event.deltaMg) + " g"
             val timeCell = BeanEventTimeFormat.formatTableCell(event.occurredAtEpochMs)
             val timeDetail = BeanEventTimeFormat.detailLabel(this, event.occurredAtEpochMs)
-            val reason = event.reason ?: "—"
+            val formattedReason = BeanLedgerReasonFormatter.formatForApp(this, app, event, shotLookup, reasonLabels)
+            val reason = formattedReason.fullText
             val values = listOf(kind, change, timeCell, reason)
             recent.addView(
                 eventRow(
@@ -478,6 +500,7 @@ class BeanBatchActivity : ThemedActivity() {
                     "product/batch/events/row/${event.eventId}",
                     unknownTime = event.occurredAtEpochMs == null,
                     bottomRule = rowIndex < events.lastIndex,
+                    formattedReason = formattedReason,
                 ).apply {
                     isFocusable = true
                     minimumHeight = style.dp(48)

@@ -150,8 +150,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var compactMode: TextView
     private lateinit var compactGuidance: TextView
     private lateinit var compactIdentity: TextView
-    private lateinit var compactBean: TextView
-    private lateinit var compactBeanRipple: android.graphics.drawable.Drawable
+    private lateinit var compactBean: ExtractionHeaderBeanPillView
     private lateinit var beanQuickAction: ExtractionBeanQuickActionView
     private lateinit var compactBeanBinder: ExtractionHeaderBeanBinder
     private lateinit var identityRow: ExtractionIdentityRow
@@ -216,29 +215,16 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         val metaType = if (compactLandscape) TaskProductVisualStyle.Type(14, 400, 20) else TaskProductVisualStyle.Type(15, 400, 22)
         val tempType = if (compactLandscape) TaskProductVisualStyle.Type(15, 500, 20) else TaskProductVisualStyle.Type(16, 500, 22)
-        val beanType = if (compactLandscape) TaskProductVisualStyle.Type(12, 400, 18) else TaskProductVisualStyle.Type(13, 400, 20)
         compactIdentity = style.text("", identityType, "product/extraction/identity").apply {
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        compactBeanRipple = android.graphics.drawable.InsetDrawable(
-            android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(style.selected),
-                null,
-                android.graphics.drawable.GradientDrawable().apply {
-                    setColor(android.graphics.Color.WHITE)
-                    cornerRadius = dp(8).toFloat()
-                },
-            ),
-            0, dp(6), 0, dp(6),
+        compactBean = ExtractionHeaderBeanPillView(
+            context = host,
+            style = style,
+            visual = visual,
+            compact = compactLandscape,
         )
-        compactBean = style.text("", beanType, "product/extraction/bean", secondary = true).apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, dp(4), 0)
-            visibility = View.GONE
-        }
-        identityRow = ExtractionIdentityRow(host, compactIdentity, compactBean, dp(if (compactLandscape) 4 else 6))
+        identityRow = ExtractionIdentityRow(host, compactIdentity, compactBean, dp(if (compactLandscape) 6 else 8))
         compactClock = style.text("", metaType, "product/extraction/clock").apply {
             if (compactLandscape) { setSingleLine(true); ellipsize = android.text.TextUtils.TruncateAt.END }
         }
@@ -966,8 +952,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         )
         compactBeanBinder = ExtractionHeaderBeanBinder(
             activity = host,
-            beanView = compactBean,
-            plainRipple = compactBeanRipple,
+            beanPillView = compactBean,
             quickActionView = beanQuickAction,
             style = style,
             visual = visual,

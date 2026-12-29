@@ -39,6 +39,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
     private var amountAutoFilledForBatch: String? = null
     private var amount: EditText? = null
     private var capture: Button? = null
+    private var studioCaptureStyle: Boolean = false
     private var scaleGuard: TextView? = null
     private var error: TextView? = null
     private var errorResource: Int? = null
@@ -213,23 +214,41 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             balance: Long,
             description: String,
             interactive: Boolean,
+            defaultBadgeDoseMg: Long? = null,
         ): LinearLayout {
+            val batchNo = beanBatchNumber(inventory, id)
             val row = style.row().apply {
                 tag = (if (interactive) "dose-batch-" else "dose-batch-summary-") + id
                 contentDescription = description; minimumHeight = style.dp(72)
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(style.dp(16), style.dp(8), style.dp(16), style.dp(8))
+                setPadding(style.dp(if (style.studio) 12 else 16), style.dp(8), style.dp(if (style.studio) 12 else 16), style.dp(8))
                 if (interactive) { isClickable = true; isFocusable = true }
             }
-            row.addView(android.widget.FrameLayout(this).apply {
-                tag = "product/preparation/choice/$id/icon"
-                addView(HomeVisualIcon(this@BeanPreparationActivity, "bean", style.ink))
-            }, LinearLayout.LayoutParams(style.dp(24), style.dp(24)).apply { marginEnd = style.dp(12) })
+            if (style.studio) {
+                row.addView(MorandiCoverBadgeView(this).apply {
+                    tag = "product/preparation/choice/$id/icon"
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    bindText("BEAN", batchNo, id)
+                }, LinearLayout.LayoutParams(style.dp(46), style.dp(46)).apply { marginEnd = style.dp(12) })
+            } else {
+                row.addView(android.widget.FrameLayout(this).apply {
+                    tag = "product/preparation/choice/$id/icon"
+                    addView(HomeVisualIcon(this@BeanPreparationActivity, "bean", style.ink))
+                }, LinearLayout.LayoutParams(style.dp(24), style.dp(24)).apply { marginEnd = style.dp(12) })
+            }
             val identity = style.column()
             row.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
             val nameView = style.text(name, TaskProductVisualStyle.body, "product/preparation/choice/$id/name")
+            val defaultBadgeView = defaultBadgeDoseMg?.let { doseMg ->
+                DefaultBeanUi.createDefaultBadgeWithDose(
+                    context = this,
+                    style = style,
+                    doseMg = doseMg,
+                    tag = "product/preparation/choice/$id/default-badge",
+                )
+            }
             val batchView = style.text(
-                getString(R.string.beans_batch_id, beanBatchNumber(inventory, id)),
+                getString(R.string.beans_batch_id, batchNo),
                 TaskProductVisualStyle.auxiliary,
                 "product/preparation/choice/$id/batch",
                 true,
@@ -245,20 +264,30 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                     gravity = android.view.Gravity.CENTER_VERTICAL
                     isBaselineAligned = false
                     addView(nameView, LayoutParams(-2, -2))
+                    defaultBadgeView?.let { addView(it, LayoutParams(-2, -2)) }
                     addView(batchView, LayoutParams(-2, -2))
                 }
                 override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                     val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
                     nameView.measure(free, free)
+                    defaultBadgeView?.measure(free, free)
                     batchView.measure(free, free)
                     val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                    val defaultGap = if (defaultBadgeView != null) defaultBadgeView.measuredWidth + style.dp(6) else 0
                     val inline = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED ||
-                        nameView.measuredWidth + style.dp(8) + batchView.measuredWidth <= available
+                        nameView.measuredWidth + defaultGap + style.dp(8) + batchView.measuredWidth <= available
                     orientation = if (inline) HORIZONTAL else VERTICAL
                     gravity = if (inline) android.view.Gravity.CENTER_VERTICAL else android.view.Gravity.NO_GRAVITY
                     (nameView.layoutParams as LayoutParams).apply {
                         width = if (inline) -2 else -1
-                        marginEnd = if (inline) style.dp(8) else 0
+                        marginEnd = if (inline) style.dp(6) else 0
+                    }
+                    defaultBadgeView?.let { b ->
+                        (b.layoutParams as LayoutParams).apply {
+                            width = -2
+                            marginEnd = if (inline) style.dp(6) else 0
+                            topMargin = if (inline) 0 else style.dp(4)
+                        }
                     }
                     (batchView.layoutParams as LayoutParams).apply {
                         width = -2
@@ -321,12 +350,26 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         }
         fun decorateChoice(row: LinearLayout, selected: Boolean) {
             row.isSelected = selected
-            (row.getChildAt(0) as android.widget.FrameLayout).apply {
-                removeAllViews(); addView(HomeVisualIcon(this@BeanPreparationActivity, "bean", if (selected) style.accent else style.ink))
+            if (style.studio) {
+                val warmSelected = if (DefaultBeanUi.isDarkTheme(this)) android.graphics.Color.parseColor("#26262A")
+                    else android.graphics.Color.parseColor("#EFEFEB")
+                row.background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(style.selected),
+                    style.shape(
+                        if (selected) warmSelected else android.graphics.Color.TRANSPARENT,
+                        outline = selected,
+                        radius = 14,
+                    ),
+                    style.shape(android.graphics.Color.WHITE, radius = 14),
+                )
+            } else {
+                (row.getChildAt(0) as? android.widget.FrameLayout)?.apply {
+                    removeAllViews(); addView(HomeVisualIcon(this@BeanPreparationActivity, "bean", if (selected) style.accent else style.ink))
+                }
+                val fill = if (selected) style.selected else style.page
+                row.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected),
+                    style.shape(fill), style.shape(android.graphics.Color.WHITE))
             }
-            val fill = if (selected) style.selected else style.page
-            row.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected),
-                style.shape(fill), style.shape(android.graphics.Color.WHITE))
         }
         support.addView(style.text(getString(R.string.bean_workflow_selection), TaskProductVisualStyle.section),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(16) })
@@ -591,8 +634,30 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 else R.string.dose_confirm_one_step,
             )
         }
+        val metadataStore = app.beanMetadataResult.getOrNull()
+        val defaultBadgeTargetBatchId = DefaultBeanResolver.resolvedDefaultBadgeBatchId(
+            defaultConfig = currentDefaultCfg,
+            batches = DefaultBeanResolver.snapshotsFrom(inventory, metadataStore),
+            lastDoseMgForBean = app::lastDoseMgForBean,
+        )
+        val defaultBadgeDoseMg = currentDefaultCfg?.let { app.defaultBeanDoseMgFor(it.beanId) }
+        var studioPreviewLine: TextView? = null
+        val quickDoseChips = linkedMapOf<Long, TextView>()
+        fun highlightQuickDoseChips(currentMg: Long?) {
+            if (!style.studio) return
+            quickDoseChips.forEach { (mg, chip) ->
+                val active = currentMg != null && currentMg == mg
+                chip.setTextColor(if (active) style.onPrimary else style.ink)
+                chip.background = style.shape(
+                    if (active) style.primary else style.surface,
+                    outline = !active,
+                    radius = 999,
+                )
+            }
+        }
         fun rebuildQuickDoses(beanId: String) {
             quickDoseRow.removeAllViews()
+            quickDoseChips.clear()
             val lastMg = app.lastDoseMgForBean(beanId)
             val presets = linkedMapOf<Long, String>()
             if (lastMg != null && lastMg > 0L) {
@@ -602,11 +667,12 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 presets.putIfAbsent(mg, "${BeanQuantity.formatGrams(mg)} g")
             }
             presets.forEach { (mg, label) ->
-                val chip = style.text(label, TaskProductVisualStyle.auxiliary, "product/preparation/quick-dose/$mg").apply {
+                val chip = style.text(label, TaskProductVisualStyle.Type(13, 500, 18), "product/preparation/quick-dose/$mg").apply {
                     minHeight = style.dp(36)
                     gravity = Gravity.CENTER
+                    fontFeatureSettings = "tnum"
                     setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
-                    background = style.shape(style.page, outline = true, radius = 999)
+                    background = style.shape(if (style.studio) style.surface else style.page, outline = true, radius = 999)
                     isClickable = true
                     isFocusable = true
                     setOnClickListener {
@@ -616,8 +682,10 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                         amount?.setSelection(formatted.length)
                     }
                 }
+                quickDoseChips[mg] = chip
                 quickDoseRow.addView(chip)
             }
+            highlightQuickDoseChips(runCatching { BeanQuantity.parseGrams(amount?.text?.toString().orEmpty()) }.getOrNull())
         }
         fun updatePreview() {
             val batch = batches.find { it.batch.id == draftBatchId }
@@ -626,9 +694,21 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 errorResource = null
                 error?.text = ""
             }
-            if (batch != null && mg != null && mg > 0 && mg <= batch.balanceMg)
-                preview.update(batch.balanceMg, batch.balanceMg - mg)
-            else preview.update(null, null)
+            highlightQuickDoseChips(mg)
+            if (batch != null && mg != null && mg > 0 && mg <= batch.balanceMg) {
+                val after = batch.balanceMg - mg
+                preview.update(batch.balanceMg, after)
+                studioPreviewLine?.text = getString(
+                    R.string.dose_studio_preview_line,
+                    BeanQuantity.formatGrams(after),
+                    BeanQuantity.formatGrams(batch.balanceMg),
+                )
+            } else {
+                preview.update(null, null)
+                studioPreviewLine?.text = batch?.let {
+                    getString(R.string.beans_balance, BeanQuantity.formatGrams(it.balanceMg))
+                }.orEmpty()
+            }
         }
         val choices = linkedMapOf<String, LinearLayout>()
         fun updateChoice() {
@@ -650,9 +730,21 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             val phase = app.beanPhaseFor(batch.batch)
             val identityMeta = BeanArchivePresentation.compactIdentityMeta(this, meta, includeBrewStyle = true)
             val phaseBadge = BeanArchivePresentation.rowPhaseBadge(this, batchMeta, phase)
+            val storageStatus = metadataStore?.effectiveStorageStatus(batch.batch.id).orEmpty()
+            val isDisabled = app.isBatchArchived(batch.batch.id) ||
+                storageStatus.equals(BeanMetadataStore.STATUS_DONE, ignoreCase = true) ||
+                storageStatus.equals(BeanMetadataStore.STATUS_FROZEN, ignoreCase = true)
+            val showDefaultBadge = DefaultBeanResolver.shouldShowListDefaultBadge(
+                batchId = batch.batch.id,
+                beanId = batch.batch.bean.id,
+                isDisabled = isDisabled,
+                defaultBeanId = currentDefaultCfg?.beanId,
+                resolvedTargetBatchId = defaultBadgeTargetBatchId,
+            )
             choices[batch.batch.id] = choice(batch.batch.id, resolvedName, app.beanFlavorFor(batch.batch.bean.id), identityMeta, phaseBadge, batch.balanceMg,
                 getString(R.string.dose_batch_choice, resolvedName, BeanQuantity.formatGrams(batch.balanceMg),
-                    getString(R.string.beans_batch_id, beanBatchNumber(inventory, batch.batch.id))), true).apply {
+                    getString(R.string.beans_batch_id, beanBatchNumber(inventory, batch.batch.id))), true,
+                defaultBadgeDoseMg = if (showDefaultBadge) defaultBadgeDoseMg else null).apply {
                 setOnClickListener {
                     draftBatchId = batch.batch.id
                     if (!setAsDefaultTouched) {
@@ -685,40 +777,175 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 renderPreparation()
             }
         }
-        amount = beanInput(form, R.string.dose_amount, true).apply {
-            formStyle.input(this, "preparation", "amount"); setText(draftAmount)
-        }
-        workspace.editor = amount
-        val doseLabel = (0 until form.childCount).map(form::getChildAt).filterIsInstance<TextView>().first { it.labelFor == amount?.id }
-        formStyle.label(doseLabel, belowGap = false)
-        formStyle.unit(requireNotNull(amount), "g", "preparation", "amount")
-        val doseInput = amount!!.parent as View
-        form.removeView(doseLabel); form.removeView(doseInput)
-        val doseRow = object : LinearLayout(this) {
-            init { isBaselineAligned = false; gravity = android.view.Gravity.CENTER_VERTICAL
-                addView(doseLabel); addView(doseInput) }
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val natural = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                doseLabel.measure(natural, natural); doseInput.measure(natural, natural)
-                val width = View.MeasureSpec.getSize(widthMeasureSpec)
-                val inputMinimum = maxOf(style.dp(52), doseInput.measuredWidth)
-                val labelNatural = doseLabel.measuredWidth
-                val inline = labelNatural + style.dp(8) + inputMinimum <= width
-                productLayoutEvidence.put("doseRowAvailableWidthPx", width).put("doseLabelNaturalWidthPx", labelNatural)
-                    .put("doseInputNaturalMinimumWidthPx", inputMinimum).put("doseRowInline", inline)
-                orientation = if (inline) HORIZONTAL else VERTICAL
-                (doseLabel.layoutParams as LayoutParams).apply { this.width = if (inline) -2 else -1; height = -2; weight = 0f }
-                val direction = this.layoutDirection
-                (doseInput.layoutParams as LayoutParams).apply {
-                    this.width = if (inline) 0 else -1; height = -2; weight = if (inline) 1f else 0f
-                    marginStart = if (inline) style.dp(8) else 0; marginEnd = 0
-                    topMargin = if (inline) 0 else style.dp(8); resolveLayoutDirection(direction)
-                }
-                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        studioCaptureStyle = style.studio
+        if (style.studio) {
+            val doseCard = style.column("product/preparation/studio-dose-card").apply {
+                background = DefaultBeanUi.warmSlotDrawable(this@BeanPreparationActivity, style, radiusDp = 16)
+                setPadding(style.dp(14), style.dp(12), style.dp(14), style.dp(12))
+                keepOwnBackdropTreatment()
             }
+            val cardTop = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
+            cardTop.addView(
+                style.text(getString(R.string.dose_studio_card_title), TaskProductVisualStyle.Type(14, 500, 20)),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) },
+            )
+            val scaleBtn = Button(this).apply {
+                text = getString(R.string.dose_studio_scale_pill)
+                isAllCaps = false
+                style.apply(this, TaskProductVisualStyle.Type(12, 500, 16))
+                minHeight = style.dp(36)
+                minimumHeight = style.dp(36)
+                minWidth = style.dp(48)
+                minimumWidth = style.dp(48)
+                elevation = 0f
+                stateListAnimator = null
+                backgroundTintList = null
+                setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(style.selected),
+                    style.shape(style.surface, outline = true, radius = 999),
+                    style.shape(android.graphics.Color.WHITE, radius = 999),
+                )
+                HomeVisualIcon.buttonIcon(this, "scale", iconSizeDp = 14)
+                setOnClickListener {
+                    if (!captureAllowed()) {
+                        val msg = if (BuildConfig.MOCK_MODE) R.string.dose_scale_mock_disabled else R.string.dose_scale_blocked
+                        errorResource = msg; this@BeanPreparationActivity.error?.setText(msg); return@setOnClickListener
+                    }
+                    rememberDraft()
+                    startActivityForResult(Intent(this@BeanPreparationActivity, ScaleActivity::class.java).putExtra(ScaleActivity.EXTRA_CAPTURE_BEAN_DOSE, true), CAPTURE)
+                }
+            }
+            capture = scaleBtn
+            cardTop.addView(scaleBtn, LinearLayout.LayoutParams(-2, -2))
+            doseCard.addView(cardTop, LinearLayout.LayoutParams(-1, -2))
+
+            fun stepDose(deltaMg: Long) {
+                val cur = runCatching { BeanQuantity.parseGrams(amount?.text?.toString().orEmpty()) }.getOrNull()
+                    ?: DefaultBeanPreference.FALLBACK_DOSE_MG
+                val next = (cur + deltaMg).coerceIn(500L, BeanMetadataStore.MAX_DOSE_MG)
+                val formatted = BeanQuantity.formatGrams(next)
+                draftAmount = formatted
+                amount?.setText(formatted)
+                amount?.setSelection(formatted.length)
+            }
+            fun createStepButton(symbol: String, descRes: Int, tagName: String, deltaMg: Long): Button = Button(this).apply {
+                text = symbol
+                tag = tagName
+                contentDescription = getString(descRes)
+                isAllCaps = false
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f)
+                typeface = TaskTypography.face(this@BeanPreparationActivity, 500)
+                setTextColor(style.ink)
+                gravity = Gravity.CENTER
+                elevation = 0f
+                stateListAnimator = null
+                backgroundTintList = null
+                minWidth = style.dp(44)
+                minimumWidth = style.dp(44)
+                minHeight = style.dp(44)
+                minimumHeight = style.dp(44)
+                setPadding(0, 0, 0, 0)
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(style.selected),
+                    style.shape(style.surface, outline = true, radius = 999),
+                    style.shape(android.graphics.Color.WHITE, radius = 999),
+                )
+                setOnClickListener { stepDose(deltaMg) }
+            }
+
+            val edit = EditText(this).apply {
+                tag = "product/form/preparation/amount"
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setText(draftAmount)
+                hint = "18"
+                setHintTextColor(style.muted)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 28f)
+                typeface = TaskTypography.face(this@BeanPreparationActivity, 700)
+                fontFeatureSettings = "tnum"
+                setTextColor(style.ink)
+                gravity = Gravity.CENTER
+                setSingleLine(true)
+                minHeight = style.dp(52)
+                minimumHeight = style.dp(52)
+                minWidth = style.dp(72)
+                setPadding(style.dp(10), style.dp(6), style.dp(10), style.dp(6))
+                background = style.shape(style.surface, outline = true, radius = 12)
+                contentDescription = getString(R.string.dose_studio_card_title)
+            }
+            amount = edit
+            workspace.editor = edit
+
+            val stepperRow = style.row("product/preparation/studio-stepper").apply {
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val minusBtn = createStepButton("−", R.string.dose_studio_step_minus_desc, "product/preparation/step-minus", -500L)
+            val plusBtn = createStepButton("+", R.string.dose_studio_step_plus_desc, "product/preparation/step-plus", 500L)
+            val centerGroup = style.row().apply { gravity = Gravity.CENTER }
+            centerGroup.addView(edit, LinearLayout.LayoutParams(style.dp(104), -2))
+            centerGroup.addView(
+                style.text("g", TaskProductVisualStyle.Type(16, 500, 22), secondary = true),
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(6) },
+            )
+            stepperRow.addView(minusBtn, LinearLayout.LayoutParams(style.dp(44), style.dp(44)))
+            stepperRow.addView(centerGroup, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                marginStart = style.dp(8); marginEnd = style.dp(8)
+            })
+            stepperRow.addView(plusBtn, LinearLayout.LayoutParams(style.dp(44), style.dp(44)))
+            doseCard.addView(stepperRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+            doseCard.addView(quickDoseRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+
+            val previewLine = style.text("", TaskProductVisualStyle.Type(12, 400, 18), "product/preparation/studio-preview-line", secondary = true).apply {
+                fontFeatureSettings = "tnum"
+                gravity = Gravity.CENTER_HORIZONTAL
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            studioPreviewLine = previewLine
+            doseCard.addView(previewLine, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+
+            scaleGuard = style.text("", TaskProductVisualStyle.Type(11, 400, 16), "product/preparation/scale-guard", true).also {
+                it.gravity = Gravity.CENTER_HORIZONTAL
+                it.visibility = View.GONE
+                doseCard.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
+            }
+            form.addView(doseCard, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            amount = beanInput(form, R.string.dose_amount, true).apply {
+                formStyle.input(this, "preparation", "amount"); setText(draftAmount)
+            }
+            workspace.editor = amount
+            val doseLabel = (0 until form.childCount).map(form::getChildAt).filterIsInstance<TextView>().first { it.labelFor == amount?.id }
+            formStyle.label(doseLabel, belowGap = false)
+            formStyle.unit(requireNotNull(amount), "g", "preparation", "amount")
+            val doseInput = amount!!.parent as View
+            form.removeView(doseLabel); form.removeView(doseInput)
+            val doseRow = object : LinearLayout(this) {
+                init { isBaselineAligned = false; gravity = android.view.Gravity.CENTER_VERTICAL
+                    addView(doseLabel); addView(doseInput) }
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val natural = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                    doseLabel.measure(natural, natural); doseInput.measure(natural, natural)
+                    val width = View.MeasureSpec.getSize(widthMeasureSpec)
+                    val inputMinimum = maxOf(style.dp(52), doseInput.measuredWidth)
+                    val labelNatural = doseLabel.measuredWidth
+                    val inline = labelNatural + style.dp(8) + inputMinimum <= width
+                    productLayoutEvidence.put("doseRowAvailableWidthPx", width).put("doseLabelNaturalWidthPx", labelNatural)
+                        .put("doseInputNaturalMinimumWidthPx", inputMinimum).put("doseRowInline", inline)
+                    orientation = if (inline) HORIZONTAL else VERTICAL
+                    (doseLabel.layoutParams as LayoutParams).apply { this.width = if (inline) -2 else -1; height = -2; weight = 0f }
+                    val direction = this.layoutDirection
+                    (doseInput.layoutParams as LayoutParams).apply {
+                        this.width = if (inline) 0 else -1; height = -2; weight = if (inline) 1f else 0f
+                        marginStart = if (inline) style.dp(8) else 0; marginEnd = 0
+                        topMargin = if (inline) 0 else style.dp(8); resolveLayoutDirection(direction)
+                    }
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }
+            form.addView(doseRow, LinearLayout.LayoutParams(-1, -2))
+            form.addView(quickDoseRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
         }
-        form.addView(doseRow, LinearLayout.LayoutParams(-1, -2))
-        form.addView(quickDoseRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
         amount?.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updatePreview() }
@@ -731,7 +958,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 isClickable = true
                 isFocusable = true
                 setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
-                background = style.shape(style.page, outline = true, radius = 12)
+                background = DefaultBeanUi.warmSlotDrawable(this@BeanPreparationActivity, style, radiusDp = 12)
                 setOnClickListener {
                     showBeanCurvePickerDialog(draftCurveId, allowClear = false) { pickedId ->
                         if (pickedId != null) {
@@ -756,36 +983,35 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             curveRow.addView(changeText, LinearLayout.LayoutParams(-2, -2))
             support.addView(curveRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
         }
-        capture = HoyiUi.button(this, support, getString(R.string.dose_scale)) {
-            if (!captureAllowed()) {
-                val msg = if (BuildConfig.MOCK_MODE) R.string.dose_scale_mock_disabled else R.string.dose_scale_blocked
-                errorResource = msg; error?.setText(msg); return@button
+        if (!style.studio) {
+            capture = HoyiUi.button(this, support, getString(R.string.dose_scale)) {
+                if (!captureAllowed()) {
+                    val msg = if (BuildConfig.MOCK_MODE) R.string.dose_scale_mock_disabled else R.string.dose_scale_blocked
+                    errorResource = msg; error?.setText(msg); return@button
+                }
+                rememberDraft()
+                startActivityForResult(Intent(this, ScaleActivity::class.java).putExtra(ScaleActivity.EXTRA_CAPTURE_BEAN_DOSE, true), CAPTURE)
             }
-            rememberDraft()
-            startActivityForResult(Intent(this, ScaleActivity::class.java).putExtra(ScaleActivity.EXTRA_CAPTURE_BEAN_DOSE, true), CAPTURE)
+            capture?.let { style.button(it, outline = true); HomeVisualIcon.buttonIcon(it, "scale")
+                it.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) } }
+            if (!BuildConfig.MOCK_MODE) {
+                style.add(support, style.text(getString(R.string.dose_scale_hint), TaskProductVisualStyle.auxiliary, secondary = true), 6)
+            }
+            scaleGuard = style.text("", TaskProductVisualStyle.auxiliary, "product/preparation/scale-guard", true).also {
+                it.visibility = View.GONE
+                style.add(support, it, 6)
+            }
+            support.addView(preview, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = style.dp(10)
+                bottomMargin = style.dp(8)
+            })
+            style.add(support, style.text(getString(R.string.dose_confirm_deducts_hint), TaskProductVisualStyle.auxiliary, "product/preparation/deduct-hint", true), 8)
         }
-        capture?.let { style.button(it, outline = true); HomeVisualIcon.buttonIcon(it, "scale")
-            it.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) } }
-        if (!BuildConfig.MOCK_MODE) {
-            style.add(support, style.text(getString(R.string.dose_scale_hint), TaskProductVisualStyle.auxiliary, secondary = true), 6)
-        }
-        scaleGuard = style.text("", TaskProductVisualStyle.auxiliary, "product/preparation/scale-guard", true).also {
-            it.visibility = View.GONE
-            style.add(support, it, 6)
-        }
-        support.addView(preview, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = style.dp(10)
-            bottomMargin = style.dp(8)
-        })
-        style.add(support, style.text(getString(R.string.dose_confirm_deducts_hint), TaskProductVisualStyle.auxiliary, "product/preparation/deduct-hint", true), 8)
         defaultOptionHost.visibility = View.VISIBLE
         defaultOptionHost.removeAllViews()
-        val defaultCheckBoxView = View(this).apply {
-            tag = "product/preparation/set-default-checkbox"
-        }
         val defaultPrimaryLabel = style.text(
-            getString(R.string.dose_set_default_checkbox),
-            TaskProductVisualStyle.Type(13, 500, 18),
+            getString(R.string.default_bean_toggle_label),
+            TaskProductVisualStyle.Type(14, 500, 20),
             "product/preparation/set-default-label",
         ).apply {
             maxLines = 1
@@ -793,7 +1019,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         }
         val defaultReplaceHint = style.text(
             "",
-            TaskProductVisualStyle.Type(11, 400, 16),
+            TaskProductVisualStyle.Type(12, 400, 16),
             "product/preparation/set-default-replace-hint",
             secondary = true,
         ).apply {
@@ -802,152 +1028,214 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             visibility = View.GONE
         }
-        val checkGap = style.dp(10)
-        val hintGap = style.dp(8)
-        val defaultOptionRow = object : LinearLayout(this) {
-            init {
-                orientation = HORIZONTAL
-                tag = "product/preparation/set-default-row"
+        if (style.studio) {
+            val defaultSwitch = HoyiSwitch(this).apply {
+                tag = "product/preparation/set-default-checkbox"
+                isChecked = setAsDefaultChecked
+                jumpDrawablesToCurrentState()
+            }
+            val switchRow = style.row("product/preparation/set-default-row").apply {
                 gravity = Gravity.CENTER_VERTICAL
-                isBaselineAligned = false
                 minimumHeight = style.dp(48)
-                setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+                setPadding(style.dp(4), style.dp(4), style.dp(2), style.dp(4))
                 isClickable = true
                 isFocusable = true
-                val shape = style.shape(style.page, outline = true, radius = 12)
-                val mask = style.shape(android.graphics.Color.WHITE, radius = 12)
-                background = android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(style.selected),
-                    shape,
-                    mask,
+                style.clickable(this)
+            }
+            val labelCol = style.column()
+            labelCol.addView(defaultPrimaryLabel, LinearLayout.LayoutParams(-1, -2))
+            defaultReplaceHint.gravity = Gravity.START
+            labelCol.addView(defaultReplaceHint, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(1) })
+            switchRow.addView(labelCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
+            switchRow.addView(defaultSwitch, LinearLayout.LayoutParams(-2, -2))
+            defaultOptionHost.addView(switchRow, LinearLayout.LayoutParams(-1, -2))
+
+            var syncingSwitch = false
+            updateDefaultOptionBar = { selectedBeanId ->
+                val existingDefault = app.defaultBeanPreferences.current()
+                val alreadyDefault = existingDefault?.beanId == selectedBeanId
+                syncingSwitch = true
+                if (defaultSwitch.isChecked != setAsDefaultChecked) {
+                    defaultSwitch.isChecked = setAsDefaultChecked
+                }
+                syncingSwitch = false
+                defaultPrimaryLabel.text = getString(
+                    if (alreadyDefault && setAsDefaultChecked) R.string.dose_set_default_already
+                    else R.string.default_bean_toggle_label,
                 )
-                keepOwnBackdropTreatment()
-            }
-
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val widthMode = MeasureSpec.getMode(widthMeasureSpec)
-                if (widthMode == MeasureSpec.UNSPECIFIED) {
-                    (defaultPrimaryLabel.layoutParams as LayoutParams).apply { width = -2; weight = 0f; marginEnd = 0 }
-                    (defaultReplaceHint.layoutParams as LayoutParams).apply { width = -2; weight = 0f }
-                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-                    return
-                }
-                val available = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
-                val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-                val checkSize = style.dp(18)
-                val afterCheck = (available - checkSize - checkGap).coerceAtLeast(0)
-                defaultPrimaryLabel.measure(free, free)
-                val primaryNatural = defaultPrimaryLabel.measuredWidth
-                if (defaultReplaceHint.visibility == View.GONE) {
-                    (defaultPrimaryLabel.layoutParams as LayoutParams).apply {
-                        width = minOf(primaryNatural, afterCheck)
-                        weight = 0f
-                        marginEnd = 0
-                    }
+                if (setAsDefaultChecked && existingDefault != null && !alreadyDefault) {
+                    val oldFallback = allBatches.firstOrNull { it.batch.bean.id == existingDefault.beanId }?.batch?.bean?.name
+                    val oldName = app.beanDisplayNameFor(existingDefault.beanId, oldFallback ?: existingDefault.beanId)
+                    defaultReplaceHint.text = getString(R.string.dose_set_default_replace_hint, oldName)
+                    defaultReplaceHint.visibility = View.VISIBLE
                 } else {
-                    val primaryAllocated = minOf(primaryNatural, afterCheck)
-                    val remainingForHint = (afterCheck - primaryAllocated - hintGap).coerceAtLeast(0)
-                    (defaultPrimaryLabel.layoutParams as LayoutParams).apply {
-                        width = primaryAllocated
-                        weight = 0f
-                        marginEnd = if (remainingForHint > 0) hintGap else 0
-                    }
-                    (defaultReplaceHint.layoutParams as LayoutParams).apply {
-                        width = remainingForHint
-                        weight = 0f
-                    }
+                    defaultReplaceHint.text = ""
+                    defaultReplaceHint.visibility = View.GONE
                 }
-                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                switchRow.contentDescription = listOfNotNull(
+                    defaultPrimaryLabel.text.toString(),
+                    defaultReplaceHint.text.toString().takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
             }
-        }
-        defaultOptionRow.addView(
-            defaultCheckBoxView,
-            LinearLayout.LayoutParams(style.dp(18), style.dp(18)).apply { marginEnd = checkGap },
-        )
-        defaultOptionRow.addView(
-            defaultPrimaryLabel,
-            LinearLayout.LayoutParams(-2, -2),
-        )
-        defaultOptionRow.addView(
-            defaultReplaceHint,
-            LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_VERTICAL },
-        )
-        defaultOptionHost.addView(defaultOptionRow, LinearLayout.LayoutParams(-1, -2))
-
-        fun renderDefaultCheckBoxIcon(checked: Boolean) {
-            val density = resources.displayMetrics.density
-            val fill = if (checked) style.accent else android.graphics.Color.TRANSPARENT
-            val checkInk = style.onAccent
-            val strokeColor = if (checked) fill else style.muted
-            defaultCheckBoxView.background = object : android.graphics.drawable.Drawable() {
-                private val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                private val checkPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                    color = checkInk
-                    this.style = android.graphics.Paint.Style.STROKE
-                    strokeWidth = 1.9f * density
-                    strokeCap = android.graphics.Paint.Cap.ROUND
-                    strokeJoin = android.graphics.Paint.Join.ROUND
+            defaultSwitch.setOnCheckedChangeListener { _, checked ->
+                if (syncingSwitch) return@setOnCheckedChangeListener
+                setAsDefaultTouched = true
+                setAsDefaultChecked = checked
+                val currentBeanId = batches.firstOrNull { it.batch.id == draftBatchId }?.batch?.bean?.id
+                if (currentBeanId != null) updateDefaultOptionBar(currentBeanId)
+            }
+            switchRow.setOnClickListener { defaultSwitch.isChecked = !defaultSwitch.isChecked }
+        } else {
+            val defaultCheckBoxView = View(this).apply {
+                tag = "product/preparation/set-default-checkbox"
+            }
+            val checkGap = style.dp(10)
+            val hintGap = style.dp(8)
+            val defaultOptionRow = object : LinearLayout(this) {
+                init {
+                    orientation = HORIZONTAL
+                    tag = "product/preparation/set-default-row"
+                    gravity = Gravity.CENTER_VERTICAL
+                    isBaselineAligned = false
+                    minimumHeight = style.dp(48)
+                    setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+                    isClickable = true
+                    isFocusable = true
+                    val shape = style.shape(style.page, outline = true, radius = 12)
+                    val mask = style.shape(android.graphics.Color.WHITE, radius = 12)
+                    background = android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(style.selected),
+                        shape,
+                        mask,
+                    )
+                    keepOwnBackdropTreatment()
                 }
-                private val rect = android.graphics.RectF()
-                private val path = android.graphics.Path()
-                override fun draw(canvas: android.graphics.Canvas) {
-                    val inset = 0.9f * density
-                    rect.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
-                    val r = 5f * density
-                    if (checked) {
-                        bgPaint.style = android.graphics.Paint.Style.FILL
-                        bgPaint.color = fill
-                        canvas.drawRoundRect(rect, r, r, bgPaint)
-                        val w = bounds.width().toFloat()
-                        val h = bounds.height().toFloat()
-                        path.reset()
-                        path.moveTo(bounds.left + w * 0.26f, bounds.top + h * 0.52f)
-                        path.lineTo(bounds.left + w * 0.44f, bounds.top + h * 0.70f)
-                        path.lineTo(bounds.left + w * 0.76f, bounds.top + h * 0.32f)
-                        canvas.drawPath(path, checkPaint)
+
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+                    if (widthMode == MeasureSpec.UNSPECIFIED) {
+                        (defaultPrimaryLabel.layoutParams as LayoutParams).apply { width = -2; weight = 0f; marginEnd = 0 }
+                        (defaultReplaceHint.layoutParams as LayoutParams).apply { width = -2; weight = 0f }
+                        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                        return
+                    }
+                    val available = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+                    val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                    val checkSize = style.dp(18)
+                    val afterCheck = (available - checkSize - checkGap).coerceAtLeast(0)
+                    defaultPrimaryLabel.measure(free, free)
+                    val primaryNatural = defaultPrimaryLabel.measuredWidth
+                    if (defaultReplaceHint.visibility == View.GONE) {
+                        (defaultPrimaryLabel.layoutParams as LayoutParams).apply {
+                            width = minOf(primaryNatural, afterCheck)
+                            weight = 0f
+                            marginEnd = 0
+                        }
                     } else {
-                        bgPaint.style = android.graphics.Paint.Style.STROKE
-                        bgPaint.strokeWidth = 1.5f * density
-                        bgPaint.color = strokeColor
-                        canvas.drawRoundRect(rect, r, r, bgPaint)
+                        val primaryAllocated = minOf(primaryNatural, afterCheck)
+                        val remainingForHint = (afterCheck - primaryAllocated - hintGap).coerceAtLeast(0)
+                        (defaultPrimaryLabel.layoutParams as LayoutParams).apply {
+                            width = primaryAllocated
+                            weight = 0f
+                            marginEnd = if (remainingForHint > 0) hintGap else 0
+                        }
+                        (defaultReplaceHint.layoutParams as LayoutParams).apply {
+                            width = remainingForHint
+                            weight = 0f
+                        }
                     }
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
                 }
-                override fun setAlpha(alpha: Int) { bgPaint.alpha = alpha; checkPaint.alpha = alpha }
-                override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
-                    bgPaint.colorFilter = colorFilter
-                    checkPaint.colorFilter = colorFilter
-                }
-                @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
             }
-        }
-
-        updateDefaultOptionBar = { selectedBeanId ->
-            val existingDefault = app.defaultBeanPreferences.current()
-            val alreadyDefault = existingDefault?.beanId == selectedBeanId
-            renderDefaultCheckBoxIcon(setAsDefaultChecked)
-            defaultPrimaryLabel.text = getString(
-                if (alreadyDefault && setAsDefaultChecked) R.string.dose_set_default_already
-                else R.string.dose_set_default_checkbox,
+            defaultOptionRow.addView(
+                defaultCheckBoxView,
+                LinearLayout.LayoutParams(style.dp(18), style.dp(18)).apply { marginEnd = checkGap },
             )
-            if (setAsDefaultChecked && existingDefault != null && !alreadyDefault) {
-                val oldFallback = allBatches.firstOrNull { it.batch.bean.id == existingDefault.beanId }?.batch?.bean?.name
-                val oldName = app.beanDisplayNameFor(existingDefault.beanId, oldFallback ?: existingDefault.beanId)
-                defaultReplaceHint.text = getString(R.string.dose_set_default_replace_hint, oldName)
-                defaultReplaceHint.visibility = View.VISIBLE
-            } else {
-                defaultReplaceHint.text = ""
-                defaultReplaceHint.visibility = View.GONE
+            defaultOptionRow.addView(
+                defaultPrimaryLabel,
+                LinearLayout.LayoutParams(-2, -2),
+            )
+            defaultOptionRow.addView(
+                defaultReplaceHint,
+                LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_VERTICAL },
+            )
+            defaultOptionHost.addView(defaultOptionRow, LinearLayout.LayoutParams(-1, -2))
+
+            fun renderDefaultCheckBoxIcon(checked: Boolean) {
+                val density = resources.displayMetrics.density
+                val fill = if (checked) style.accent else android.graphics.Color.TRANSPARENT
+                val checkInk = style.onAccent
+                val strokeColor = if (checked) fill else style.muted
+                defaultCheckBoxView.background = object : android.graphics.drawable.Drawable() {
+                    private val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                    private val checkPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = checkInk
+                        this.style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 1.9f * density
+                        strokeCap = android.graphics.Paint.Cap.ROUND
+                        strokeJoin = android.graphics.Paint.Join.ROUND
+                    }
+                    private val rect = android.graphics.RectF()
+                    private val path = android.graphics.Path()
+                    override fun draw(canvas: android.graphics.Canvas) {
+                        val inset = 0.9f * density
+                        rect.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
+                        val r = 5f * density
+                        if (checked) {
+                            bgPaint.style = android.graphics.Paint.Style.FILL
+                            bgPaint.color = fill
+                            canvas.drawRoundRect(rect, r, r, bgPaint)
+                            val w = bounds.width().toFloat()
+                            val h = bounds.height().toFloat()
+                            path.reset()
+                            path.moveTo(bounds.left + w * 0.26f, bounds.top + h * 0.52f)
+                            path.lineTo(bounds.left + w * 0.44f, bounds.top + h * 0.70f)
+                            path.lineTo(bounds.left + w * 0.76f, bounds.top + h * 0.32f)
+                            canvas.drawPath(path, checkPaint)
+                        } else {
+                            bgPaint.style = android.graphics.Paint.Style.STROKE
+                            bgPaint.strokeWidth = 1.5f * density
+                            bgPaint.color = strokeColor
+                            canvas.drawRoundRect(rect, r, r, bgPaint)
+                        }
+                    }
+                    override fun setAlpha(alpha: Int) { bgPaint.alpha = alpha; checkPaint.alpha = alpha }
+                    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+                        bgPaint.colorFilter = colorFilter
+                        checkPaint.colorFilter = colorFilter
+                    }
+                    @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+                }
             }
-            defaultOptionRow.contentDescription = listOfNotNull(
-                defaultPrimaryLabel.text.toString(),
-                defaultReplaceHint.text.toString().takeIf { it.isNotBlank() },
-            ).joinToString(" · ")
-        }
-        defaultOptionRow.setOnClickListener {
-            setAsDefaultTouched = true
-            setAsDefaultChecked = !setAsDefaultChecked
-            val currentBeanId = batches.firstOrNull { it.batch.id == draftBatchId }?.batch?.bean?.id
-            if (currentBeanId != null) updateDefaultOptionBar(currentBeanId)
+
+            updateDefaultOptionBar = { selectedBeanId ->
+                val existingDefault = app.defaultBeanPreferences.current()
+                val alreadyDefault = existingDefault?.beanId == selectedBeanId
+                renderDefaultCheckBoxIcon(setAsDefaultChecked)
+                defaultPrimaryLabel.text = getString(
+                    if (alreadyDefault && setAsDefaultChecked) R.string.dose_set_default_already
+                    else R.string.dose_set_default_checkbox,
+                )
+                if (setAsDefaultChecked && existingDefault != null && !alreadyDefault) {
+                    val oldFallback = allBatches.firstOrNull { it.batch.bean.id == existingDefault.beanId }?.batch?.bean?.name
+                    val oldName = app.beanDisplayNameFor(existingDefault.beanId, oldFallback ?: existingDefault.beanId)
+                    defaultReplaceHint.text = getString(R.string.dose_set_default_replace_hint, oldName)
+                    defaultReplaceHint.visibility = View.VISIBLE
+                } else {
+                    defaultReplaceHint.text = ""
+                    defaultReplaceHint.visibility = View.GONE
+                }
+                defaultOptionRow.contentDescription = listOfNotNull(
+                    defaultPrimaryLabel.text.toString(),
+                    defaultReplaceHint.text.toString().takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
+            }
+            defaultOptionRow.setOnClickListener {
+                setAsDefaultTouched = true
+                setAsDefaultChecked = !setAsDefaultChecked
+                val currentBeanId = batches.firstOrNull { it.batch.id == draftBatchId }?.batch?.bean?.id
+                if (currentBeanId != null) updateDefaultOptionBar(currentBeanId)
+            }
         }
         val select = action(getString(if (launchExtraction) R.string.dose_confirm_and_brew else R.string.dose_confirm_one_step), primary = true) {}
         primaryActionBtn = select
@@ -1008,8 +1296,12 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 renderPreparation()
             }
         }
-        val back = action(getString(R.string.dose_return)) { finish() }
-        workspace.actionRowButtons = select to back
+        if (!style.studio) {
+            val back = action(getString(R.string.dose_return)) { finish() }
+            workspace.actionRowButtons = select to back
+        } else {
+            workspace.actionRowButtons = null
+        }
         renderScale()
     }
 
@@ -1209,7 +1501,18 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
     private fun captureAllowed(): Boolean = !BuildConfig.MOCK_MODE && changesAllowed() && owner?.machineControlSafetyMessage == null
     override fun renderScale() {
         preheatChip?.present(owner)
-        capture?.isEnabled = newSelection && captureAllowed()
+        val allowed = newSelection && captureAllowed()
+        capture?.isEnabled = allowed
+        if (studioCaptureStyle) {
+            val liveWeight = owner?.let { svc ->
+                ScaleBusinessReading.live(svc.snapshot.scaleObservation, svc.snapshot.scaleState, android.os.SystemClock.elapsedRealtime())
+            }?.hundredthsGram?.takeIf { it > 0 }
+            capture?.text = if (liveWeight != null) {
+                getString(R.string.dose_studio_scale_pill_value, BeanQuantity.formatGrams(liveWeight * 10L))
+            } else {
+                getString(R.string.dose_studio_scale_pill)
+            }
+        }
         val guardText = when {
             BuildConfig.MOCK_MODE -> getString(R.string.dose_scale_mock_disabled)
             owner == null -> getString(R.string.dose_scale_wait)
@@ -1218,7 +1521,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         }
         scaleGuard?.apply {
             text = guardText
-            visibility = if (guardText.isEmpty()) View.GONE else View.VISIBLE
+            visibility = if (guardText.isEmpty() || (studioCaptureStyle && BuildConfig.MOCK_MODE)) View.GONE else View.VISIBLE
         }
     }
     @Deprecated("Platform activity results")

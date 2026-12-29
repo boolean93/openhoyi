@@ -311,6 +311,8 @@ class BeanInventoryActivity : ThemedActivity() {
                     })
             }
             val events = inventory.events().asReversed().filter { it.batchId == item.batch.id }.take(3)
+            val shotLookup = BeanLedgerReasonFormatter.buildLookup(app)
+            val reasonLabels = BeanLedgerReasonFormatter.Labels.from(this)
             if (events.isEmpty()) HoyiUi.label(this, metadata, getString(R.string.beans_ledger_empty), TaskVisualTokens.BODY_SP, muted = true)
             events.forEach { event ->
                 val kind = getString(when (event.kind) {
@@ -319,7 +321,8 @@ class BeanInventoryActivity : ThemedActivity() {
                     io.openhoyi.bean.InventoryEventKind.ADJUST -> R.string.beans_event_adjust
                 })
                 val delta = (if (event.deltaMg > 0) "+" else "") + BeanQuantity.formatGrams(event.deltaMg) + " g"
-                val reason = event.reason ?: "—"
+                val formattedReason = BeanLedgerReasonFormatter.formatForApp(this, app, event, shotLookup, reasonLabels)
+                val reason = formattedReason.fullText
                 val timeCell = BeanEventTimeFormat.formatTableCell(event.occurredAtEpochMs)
                 val timeDetail = BeanEventTimeFormat.detailLabel(this, event.occurredAtEpochMs)
                 val line = LinearLayout(this).apply {
@@ -339,15 +342,25 @@ class BeanInventoryActivity : ThemedActivity() {
                 metadata.addView(line, LinearLayout.LayoutParams(-1, -2))
                 val cellKeys = listOf("type", "change", "time", "reason")
                 listOf(kind, delta, timeCell, reason).forEachIndexed { index, value ->
-                    productStyle.text(value, TaskProductVisualStyle.body,
-                        "product/inventory/events/${event.eventId}/${cellKeys[index]}",
-                        secondary = index == 2 && event.occurredAtEpochMs == null).apply {
-                        line.addView(this)
-                        layoutParams = LinearLayout.LayoutParams(0, -2, eventWeights[index]).apply {
-                            if (index < eventWeights.lastIndex) marginEnd = HoyiUi.dp(this@BeanInventoryActivity, TaskVisualTokens.RELATED_GAP_DP)
+                    if (index == 3) {
+                        val reasonCell = BeanLedgerReasonFormatter.createCellView(
+                            context = this,
+                            style = productStyle,
+                            formatted = formattedReason,
+                            textTag = "product/inventory/events/${event.eventId}/${cellKeys[index]}",
+                        )
+                        line.addView(reasonCell, LinearLayout.LayoutParams(0, -2, eventWeights[index]))
+                    } else {
+                        productStyle.text(value, TaskProductVisualStyle.body,
+                            "product/inventory/events/${event.eventId}/${cellKeys[index]}",
+                            secondary = index == 2 && event.occurredAtEpochMs == null).apply {
+                            line.addView(this)
+                            layoutParams = LinearLayout.LayoutParams(0, -2, eventWeights[index]).apply {
+                                if (index < eventWeights.lastIndex) marginEnd = HoyiUi.dp(this@BeanInventoryActivity, TaskVisualTokens.RELATED_GAP_DP)
+                            }
+                            if (index == 2) fontFeatureSettings = "tnum"
+                            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                         }
-                        if (index == 2) fontFeatureSettings = "tnum"
-                        maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                     }
                 }
             }

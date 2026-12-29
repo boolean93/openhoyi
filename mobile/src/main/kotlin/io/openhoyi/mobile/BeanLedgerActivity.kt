@@ -86,7 +86,10 @@ class BeanLedgerActivity : ThemedActivity() {
         listScroll = (list.parent as ScrollView).apply { tag = "product/ledger/list-scroll" }
         list.tag = "product/ledger/list"
         listScroll?.post { listScroll?.scrollTo(0, savedScrollY) }
+        val app = application as MobileApplication
         val events = inventory.events().filter { batchId == null || it.batchId == batchId }.asReversed()
+        val shotLookup = BeanLedgerReasonFormatter.buildLookup(app)
+        val reasonLabels = BeanLedgerReasonFormatter.Labels.from(this)
         if (events.isEmpty()) style.add(list, style.text(getString(R.string.beans_ledger_empty), TaskProductVisualStyle.body, secondary = true), 16)
         events.forEach { event ->
             val kind = getString(when (event.kind) {
@@ -99,11 +102,12 @@ class BeanLedgerActivity : ThemedActivity() {
             val balance = BeanQuantity.formatGrams(event.balanceMg) + " g"
             val bean = batches[event.batchId]?.batch?.bean?.name ?: getString(R.string.beans_missing)
             val batch = getString(R.string.beans_batch_id, beanBatchNumber(inventory, event.batchId))
-            val reason = event.reason ?: "—"
+            val formattedReason = BeanLedgerReasonFormatter.formatForApp(this, app, event, shotLookup, reasonLabels)
+            val reason = formattedReason.fullText
             val timeCell = BeanEventTimeFormat.formatTableCell(event.occurredAtEpochMs)
             val timeDetail = BeanEventTimeFormat.detailLabel(this, event.occurredAtEpochMs)
             val values = listOf(kind, change, balance, timeCell, "$bean · $batch", reason)
-            ledgerRow(list, values, false, unknownTime = event.occurredAtEpochMs == null).apply {
+            ledgerRow(list, values, false, unknownTime = event.occurredAtEpochMs == null, formattedReason = formattedReason).apply {
                 tag = "product/ledger/row/${event.eventId}"
                 if (event.kind == InventoryEventKind.ADD) listOf(0, 1).forEach { index ->
                     val cell = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT)
@@ -133,6 +137,7 @@ class BeanLedgerActivity : ThemedActivity() {
         values: List<String>,
         heading: Boolean,
         unknownTime: Boolean = false,
+        formattedReason: BeanLedgerReasonFormatter.Formatted? = null,
     ): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -176,24 +181,49 @@ class BeanLedgerActivity : ThemedActivity() {
                     fontFeatureSettings = "tnum"
                 }, LinearLayout.LayoutParams(-2, -2))
                 row.addView(meta, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
-                row.addView(style.text(getString(R.string.beans_reason) + ": " + values[5], TaskProductVisualStyle.body).apply {
-                    setPadding(style.dp(8), 0, style.dp(8), 0)
-                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+                val reasonView = if (formattedReason != null) {
+                    BeanLedgerReasonFormatter.createCellView(
+                        context = this,
+                        style = style,
+                        formatted = formattedReason,
+                        maxLinesWhenPlain = Int.MAX_VALUE,
+                        prefixLabel = getString(R.string.beans_reason) + ": ",
+                        paddingStartPx = style.dp(8),
+                        paddingEndPx = style.dp(8),
+                    )
+                } else {
+                    style.text(getString(R.string.beans_reason) + ": " + values[5], TaskProductVisualStyle.body).apply {
+                        setPadding(style.dp(8), 0, style.dp(8), 0)
+                    }
+                }
+                row.addView(reasonView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
             }
             return row
         }
         val weights = listOf(0.9f, 0.95f, 0.95f, 1.3f, 1.55f, 1.35f)
         values.forEachIndexed { index, value ->
-            style.text(value, if (heading) TaskProductVisualStyle.auxiliary.copy(weight = 500) else TaskProductVisualStyle.body,
-                secondary = heading || (index == 3 && unknownTime)).apply {
-                row.addView(this)
-                layoutParams = LinearLayout.LayoutParams(0, -2, weights[index])
-                setPadding(HoyiUi.dp(this@BeanLedgerActivity, 8), 0, HoyiUi.dp(this@BeanLedgerActivity, 8), 0)
-                if (!heading) {
-                    if (index == 3) fontFeatureSettings = "tnum"
-                    maxLines = 2
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    tag = "full-text-details"
+            if (!heading && index == 5 && formattedReason != null) {
+                val cell = BeanLedgerReasonFormatter.createCellView(
+                    context = this,
+                    style = style,
+                    formatted = formattedReason,
+                    textTag = "full-text-details",
+                    paddingStartPx = HoyiUi.dp(this@BeanLedgerActivity, 8),
+                    paddingEndPx = HoyiUi.dp(this@BeanLedgerActivity, 8),
+                )
+                row.addView(cell, LinearLayout.LayoutParams(0, -2, weights[index]))
+            } else {
+                style.text(value, if (heading) TaskProductVisualStyle.auxiliary.copy(weight = 500) else TaskProductVisualStyle.body,
+                    secondary = heading || (index == 3 && unknownTime)).apply {
+                    row.addView(this)
+                    layoutParams = LinearLayout.LayoutParams(0, -2, weights[index])
+                    setPadding(HoyiUi.dp(this@BeanLedgerActivity, 8), 0, HoyiUi.dp(this@BeanLedgerActivity, 8), 0)
+                    if (!heading) {
+                        if (index == 3) fontFeatureSettings = "tnum"
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        tag = "full-text-details"
+                    }
                 }
             }
         }

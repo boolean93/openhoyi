@@ -493,6 +493,20 @@ internal object StudioMorandiPalette {
         return (draft?.stages?.size ?: factory?.segmentCount ?: captured?.parameters?.segmentCount ?: 1).coerceAtLeast(1)
     }
 
+    fun forCurveNocturnal(item: CurveLibraryItem): Int {
+        if (item.sequenceDocument != null) return nocturnalSageGreen
+        val preview = CurveStageParameters.preview(item)
+        val hasFlow = preview.stages.any { it.unit == CurveStageParameters.Unit.FLOW_ML_PER_SECOND }
+        if (hasFlow) return nocturnalSageGreen
+        return when (item.category) {
+            CurveCategoryFilter.LIGHT.legacyKey -> nocturnalSoftBlush
+            CurveCategoryFilter.DARK.legacyKey -> nocturnalWarmOat
+            CurveCategoryFilter.MEDIUM.legacyKey -> nocturnalDustyBlue
+            CurveCategoryFilter.SUPER.legacyKey -> nocturnalMistLavender
+            else -> forSeedNocturnal(item.id)
+        }
+    }
+
     fun forSeed(seed: String): Int = swatches[seedIndex(seed, swatches.size)]
 
     fun forSeedNocturnal(seed: String): Int = nocturnalSwatches[seedIndex(seed, nocturnalSwatches.size)]
@@ -517,8 +531,16 @@ internal class MorandiCoverBadgeView(context: Context) : View(context) {
     private var badgeCount = "3"
     private var cornerDp = 12f
 
-    fun bind(color: Int, tag: String, count: String, cornerRadiusDp: Float = 12f) {
+    fun bind(
+        color: Int,
+        tag: String,
+        count: String,
+        cornerRadiusDp: Float = 12f,
+        nocturnalInk: Boolean = false,
+    ) {
         bgPaint.color = color
+        tagPaint.color = if (nocturnalInk) 0xE6F2F2F5.toInt() else 0xB8101214.toInt()
+        watermarkPaint.color = if (nocturnalInk) 0x38FFFFFF else 0x38101214
         badgeTag = tag
         badgeCount = count
         cornerDp = cornerRadiusDp
@@ -533,8 +555,28 @@ internal class MorandiCoverBadgeView(context: Context) : View(context) {
         )
     }
 
+    fun bindCurveAdaptive(item: CurveLibraryItem, dark: Boolean, cornerRadiusDp: Float = 12f) {
+        bind(
+            color = if (dark) StudioMorandiPalette.forCurveNocturnal(item) else StudioMorandiPalette.forCurve(item),
+            tag = StudioMorandiPalette.tagForCurve(item),
+            count = StudioMorandiPalette.stagesForCurve(item).toString(),
+            cornerRadiusDp = cornerRadiusDp,
+            nocturnalInk = dark,
+        )
+    }
+
     fun bindText(tag: String, count: String, seed: String) {
         bind(StudioMorandiPalette.forSeed(seed), tag, count)
+    }
+
+    fun bindTextAdaptive(tag: String, count: String, seed: String, dark: Boolean, cornerRadiusDp: Float = 12f) {
+        bind(
+            color = if (dark) StudioMorandiPalette.forSeedNocturnal(seed) else StudioMorandiPalette.forSeed(seed),
+            tag = tag,
+            count = count,
+            cornerRadiusDp = cornerRadiusDp,
+            nocturnalInk = dark,
+        )
     }
 
     override fun onDraw(canvas: Canvas) {
