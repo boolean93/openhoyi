@@ -307,4 +307,164 @@ class ExtractionUnknownWriteRegressionTest {
         assertFalse(recovery.pending)
         assertNull(MachineRecoveryText.resource(recovery.kind, brewPreparation.state, consumedByActiveShot = false))
     }
+
+    @Test
+    fun quietNonSafetyKindsStaySilentAcrossAllSurfacesWhileSafetyAlertsRemainStrictlyVisible() {
+        val quietKinds = listOf(
+            MachineWriteRecoveryState.Kind.SETTING,
+            MachineWriteRecoveryState.Kind.CUP_RESET,
+            MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE,
+            MachineWriteRecoveryState.Kind.SLEEP_NOW,
+        )
+        for (kind in quietKinds) {
+            assertTrue(MachineRecoveryWarningPolicy.isQuietNonSafety(kind))
+            assertNull(MachineRecoveryWarningPolicy.warningKind(kind, BrewPreparation.State.IDLE))
+            assertNull(MachineRecoveryText.resource(kind, BrewPreparation.State.IDLE))
+            assertNull(MachineRecoveryGuide.visibleKindForWrite(kind, BrewPreparation.State.IDLE))
+            assertFalse(
+                HomeRecoveryNoticePolicy.shouldShowAcknowledgeButton(
+                    splitRecovery = false,
+                    hasManualSafetyMessage = false,
+                    machineWriteRecoveryKind = kind,
+                    brewPreparationState = BrewPreparation.State.IDLE,
+                    brewWaitConsumedByActiveShot = false,
+                    machineWriteAcknowledgementAvailable = true,
+                    localWriteProgress = false,
+                ),
+            )
+            val warning = MachineRecoveryText.resource(kind, BrewPreparation.State.IDLE)
+            assertNull(SafetyNotificationPresentation.from(null, null, warning).warningResource)
+        }
+
+        // All 5 true safety/fault classes remain strictly visible:
+        // 1. Critical hardware alarm (C11)
+        val alarmItems = ExtractionIslandQueue.build(
+            ExtractionIslandQueue.Facts(
+                extracting = false,
+                observeOnly = false,
+                running = true,
+                alarmBits = 1 shl 10,
+                primaryAlarmShortLabel = "C11",
+                alarmDetail = "C11",
+                preheatRecoveryUnknown = false,
+                genericWriteUnknown = false,
+                unknownDetail = null,
+                unconfirmedDoseBeanName = null,
+                unconfirmedDoseAmountMg = null,
+                studio = true,
+                targetTempC = 93,
+                correctedTempHundredthsC = 9300,
+            ),
+        )
+        assertTrue(alarmItems.single() is ExtractionIslandQueue.Item.CriticalAlarm)
+
+        // 2. SHOT / SPLIT recovery
+        assertTrue(
+            HomeRecoveryNoticePolicy.shouldShowAcknowledgeButton(
+                splitRecovery = false,
+                hasManualSafetyMessage = true,
+                machineWriteRecoveryKind = null,
+                brewPreparationState = BrewPreparation.State.IDLE,
+                brewWaitConsumedByActiveShot = false,
+                machineWriteAcknowledgementAvailable = false,
+                localWriteProgress = false,
+            ),
+        )
+        assertTrue(
+            HomeRecoveryNoticePolicy.shouldShowAcknowledgeButton(
+                splitRecovery = true,
+                hasManualSafetyMessage = false,
+                machineWriteRecoveryKind = null,
+                brewPreparationState = BrewPreparation.State.IDLE,
+                brewWaitConsumedByActiveShot = false,
+                machineWriteAcknowledgementAvailable = false,
+                localWriteProgress = false,
+            ),
+        )
+        assertEquals(
+            R.string.service_v2_split_pending,
+            SafetyNotificationPresentation.machineAttention(
+                R.string.service_v2_split_pending,
+                writeProgress = false,
+                splitRecovery = true,
+            ),
+        )
+
+        // 3. True disconnected BREW_WAIT (unconsumed)
+        assertEquals(
+            R.string.machine_recovery_brew_wait,
+            MachineRecoveryText.resource(
+                MachineWriteRecoveryState.Kind.BREW_WAIT,
+                BrewPreparation.State.UNKNOWN,
+                consumedByActiveShot = false,
+            ),
+        )
+        assertEquals(
+            MachineRecoveryGuide.Kind.BREW_WAIT,
+            MachineRecoveryGuide.visibleKindForWrite(
+                MachineWriteRecoveryState.Kind.BREW_WAIT,
+                BrewPreparation.State.IDLE,
+                consumedByActiveShot = false,
+            ),
+        )
+        assertTrue(
+            HomeRecoveryNoticePolicy.shouldShowAcknowledgeButton(
+                splitRecovery = false,
+                hasManualSafetyMessage = false,
+                machineWriteRecoveryKind = MachineWriteRecoveryState.Kind.BREW_WAIT,
+                brewPreparationState = BrewPreparation.State.IDLE,
+                brewWaitConsumedByActiveShot = false,
+                machineWriteAcknowledgementAvailable = true,
+                localWriteProgress = false,
+            ),
+        )
+
+        // 4. Downlink control unresponsive (PR #363)
+        val downlinkItems = ExtractionIslandQueue.build(
+            ExtractionIslandQueue.Facts(
+                extracting = false,
+                observeOnly = false,
+                running = true,
+                alarmBits = 0,
+                primaryAlarmShortLabel = null,
+                alarmDetail = null,
+                preheatRecoveryUnknown = false,
+                genericWriteUnknown = false,
+                unknownDetail = null,
+                unconfirmedDoseBeanName = null,
+                unconfirmedDoseAmountMg = null,
+                studio = true,
+                targetTempC = 93,
+                correctedTempHundredthsC = 9300,
+                controlUnresponsive = true,
+            ),
+        )
+        assertEquals(listOf(ExtractionIslandQueue.Item.ControlUnresponsive), downlinkItems)
+
+        // 5. Corrupt durable record Kind.UNKNOWN / V2 fail-closed fence
+        assertEquals(
+            R.string.machine_recovery_unknown,
+            MachineRecoveryText.resource(MachineWriteRecoveryState.Kind.UNKNOWN, BrewPreparation.State.IDLE),
+        )
+        assertEquals(
+            MachineRecoveryGuide.Kind.UNKNOWN,
+            MachineRecoveryGuide.visibleKindForWrite(MachineWriteRecoveryState.Kind.UNKNOWN),
+        )
+        assertEquals(
+            R.string.machine_recovery_unknown,
+            SafetyNotificationPresentation.machineAttention(
+                R.string.machine_recovery_unknown,
+                writeProgress = false,
+                splitRecovery = false,
+            ),
+        )
+        assertEquals(
+            R.string.service_v2_split_recovery_blocked,
+            SafetyNotificationPresentation.machineAttention(
+                R.string.service_v2_split_recovery_blocked,
+                writeProgress = false,
+                splitRecovery = false,
+            ),
+        )
+    }
 }

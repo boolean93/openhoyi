@@ -959,7 +959,6 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             blocking !in setOf(
                 SettingsWriteTracker.State.WRITING,
                 SettingsWriteTracker.State.WAITING_READBACK,
-                SettingsWriteTracker.State.UNKNOWN,
             ) &&
             owner.scheduleWriteState !in setOf(
                 io.openhoyi.session.SleepScheduleWriteTracker.State.WRITING,
@@ -972,7 +971,6 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             owner.sleepNowState !in setOf(
                 SleepNowTracker.State.WRITING,
                 SleepNowTracker.State.WAITING_ASLEEP,
-                SleepNowTracker.State.UNKNOWN,
             )
     }
 
@@ -1073,8 +1071,17 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val splitRecovery=owner?.splitRecoveryChoices?.isNotEmpty()==true
         val canDismissWrite = !splitRecovery && owner?.manualSafetyMessage == null &&
             owner?.canDismissUnconfirmedWriteReminder == true
-        acknowledgeManual.visibility = if (!splitRecovery && owner?.manualSafetyMessage == null &&
-            ((owner?.machineWriteAcknowledgementAvailable != true && !canDismissWrite) || localWriteProgress)) View.GONE else View.VISIBLE
+        val showAcknowledge = HomeRecoveryNoticePolicy.shouldShowAcknowledgeButton(
+            splitRecovery = splitRecovery,
+            hasManualSafetyMessage = owner?.manualSafetyMessage != null,
+            machineWriteRecoveryKind = owner?.machineWriteRecoveryKind,
+            brewPreparationState = owner?.brewPreparationState ?: BrewPreparation.State.IDLE,
+            brewWaitConsumedByActiveShot = owner?.brewWaitConsumedByActiveShot == true,
+            machineWriteAcknowledgementAvailable = owner?.machineWriteAcknowledgementAvailable == true,
+            localWriteProgress = localWriteProgress,
+            canDismissWrite = canDismissWrite,
+        )
+        acknowledgeManual.visibility = if (showAcknowledge) View.VISIBLE else View.GONE
         acknowledgeManual.show(getString(if (canDismissWrite) R.string.home_recovery_clear else R.string.home_recovery_button))
         acknowledgeManual.isEnabled = if (owner?.manualSafetyMessage != null)
             owner.shotRecoveryClearBlock == null else splitRecovery || canDismissWrite || owner?.machineWriteAcknowledgementAvailable == true
@@ -1121,14 +1128,13 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             else -> getString(stopAction.labelResource)
         })
         val settingBusy = owner?.blockingSettingWriteState in setOf(
-            SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK,
-            SettingsWriteTracker.State.UNKNOWN)
+            SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK)
         val preparationIdle = owner?.brewPreparationState == BrewPreparation.State.IDLE
         val freshAwakeIdle = s.coffee is IdleTelemetry && s.coffee.sleepStateRaw == 0 &&
             s.coffeeAt?.let { now >= it && now - it <= 1500 } == true
         leverButton.isEnabled = running && !shotActive && owner?.manualShotActive != true &&
             owner?.machineControlSafetyMessage == null && !settingBusy &&
-            owner?.sleepNowState != SleepNowTracker.State.UNKNOWN && preparationIdle &&
+            preparationIdle &&
             s.coffeeState == DeviceState.READY && owner?.machineSettingsFresh == true && freshAwakeIdle
         machineModes.render(owner)
         dialogMachineModes?.render(owner)
@@ -1159,7 +1165,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val idle = liveMachine as? IdleTelemetry
         val displayIdle = displayMachine as? IdleTelemetry
         val sleepBusy = owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,
-            SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN)
+            SleepNowTracker.State.WAITING_ASLEEP)
         sleepButton.isEnabled = running && !shotActive && owner?.manualShotActive != true &&
             owner?.machineControlSafetyMessage == null && !settingBusy && !sleepBusy && preparationIdle && coffeeFresh &&
             idle?.sleepStateRaw == 0
@@ -1222,7 +1228,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         val softPreheatReady = softPreheatBrew && owner?.brewPreparationState == BrewPreparation.State.READY
         fun allowSwitchOrObservation(toggle:HoyiSwitch,recovery:Boolean,brew:Boolean) {
             val softAllowed = softPreheatBrew && (brew || softPreheatReady)
-            val admit=(boilerEditable || softAllowed) && !recovery
+            val admit=(boilerEditable || softAllowed)
             val observation=if(!admit && !simulatedMock)owner?.captureBoilerReadbackRetry(recovery,brew) else null
             toggle.readbackRetry=observation?.let { retry ->
                 {if(service===owner) {retry();render()}}

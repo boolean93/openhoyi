@@ -13,11 +13,28 @@ class MachineRecoveryWarningPolicyTest {
                 MachineRecoveryWarningPolicy.warningKind(MachineWriteRecoveryState.Kind.BREW_WAIT,state))
     }
 
-    @Test fun otherPendingWritesAndUnknownRecordsAlwaysRemainVisible() {
-        MachineWriteRecoveryState.Kind.entries.filter { it != MachineWriteRecoveryState.Kind.BREW_WAIT }.forEach { kind ->
+    @Test fun quietNonSafetyKindsNeverEmitWarningsWhileCorruptUnknownRemainsVisible() {
+        val quietKinds = listOf(
+            MachineWriteRecoveryState.Kind.SETTING,
+            MachineWriteRecoveryState.Kind.CUP_RESET,
+            MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE,
+            MachineWriteRecoveryState.Kind.SLEEP_NOW,
+        )
+        quietKinds.forEach { kind ->
+            assertTrue(MachineRecoveryWarningPolicy.isQuietNonSafety(kind))
             BrewPreparation.State.entries.forEach { phase ->
-                assertEquals(kind,MachineRecoveryWarningPolicy.warningKind(kind,phase))
+                assertNull(MachineRecoveryWarningPolicy.warningKind(kind, phase, consumedByActiveShot = false))
+                assertNull(MachineRecoveryWarningPolicy.warningKind(kind, phase, consumedByActiveShot = true))
             }
+        }
+        assertFalse(MachineRecoveryWarningPolicy.isQuietNonSafety(MachineWriteRecoveryState.Kind.BREW_WAIT))
+        assertFalse(MachineRecoveryWarningPolicy.isQuietNonSafety(MachineWriteRecoveryState.Kind.UNKNOWN))
+        assertFalse(MachineRecoveryWarningPolicy.isQuietNonSafety(null))
+        BrewPreparation.State.entries.forEach { phase ->
+            assertEquals(
+                MachineWriteRecoveryState.Kind.UNKNOWN,
+                MachineRecoveryWarningPolicy.warningKind(MachineWriteRecoveryState.Kind.UNKNOWN, phase),
+            )
         }
     }
 
@@ -33,11 +50,11 @@ class MachineRecoveryWarningPolicyTest {
                 consumedByActiveShot = true,
             ),
         )
-        // Other pending write kinds are unaffected by consumedByActiveShot.
+        // Corrupt UNKNOWN records are never suppressed by consumedByActiveShot.
         assertEquals(
-            MachineWriteRecoveryState.Kind.SETTING,
+            MachineWriteRecoveryState.Kind.UNKNOWN,
             MachineRecoveryWarningPolicy.warningKind(
-                MachineWriteRecoveryState.Kind.SETTING,
+                MachineWriteRecoveryState.Kind.UNKNOWN,
                 BrewPreparation.State.IDLE,
                 consumedByActiveShot = true,
             ),

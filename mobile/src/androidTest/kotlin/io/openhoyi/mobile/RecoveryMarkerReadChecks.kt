@@ -90,12 +90,14 @@ internal class RecoveryMarkerReadChecks(private val test:Instrumentation) {
                             } else if(hasPending)check(if(role=="SHOT")shot.address==null else machine.kind==MachineWriteRecoveryState.Kind.UNKNOWN && machine.address==null)
                             if(role=="MACHINE" && mode=="VALID")check(machine.kind==MachineWriteRecoveryState.Kind.SETTING)
                             if(role=="MACHINE" && mode=="RESIDUAL")check(machine.kind==MachineWriteRecoveryState.Kind.UNKNOWN)
+                            val isQuietNonSafety = role == "MACHINE" && mode == "VALID"
+                            val expectsBlock = hasPending && !isQuietNonSafety
                             val warning=service.machineControlSafetyMessage
-                            check((warning!=null)==hasPending)
+                            check((warning!=null)==expectsBlock)
                             val entries=listOf(service.changeMachineSetting(MachineSettingChange.BrewTemperature(93)),service.resetCupCount(25),
                                 service.changeSleepSchedule(schedule,schedule),service.enterSleepNow(),service.prepareBrew("fixture",false,7),service.startShot("fixture",false,7))
-                            if(hasPending) { check(entries.all { it==warning });blocked+=6 }
-                            else { check(entries.all { it==service.getString(R.string.service_unavailable) });clear++ }
+                            if(expectsBlock) { check(entries.all { it==warning });blocked+=6 }
+                            else { check(entries.all { it==service.getString(R.string.service_unavailable) }); if (!hasPending) clear++ }
                             check(mode=="ABSENT" || marker.exists())
                             records++
                         }
@@ -117,6 +119,6 @@ internal class RecoveryMarkerReadChecks(private val test:Instrumentation) {
                 cleanup?.let { throw it }
             }
         }
-        check(records==20 && blocked==108 && clear==2 && tares==4)
+        check(records==20 && blocked==102 && clear==2 && tares==4)
     }
 }

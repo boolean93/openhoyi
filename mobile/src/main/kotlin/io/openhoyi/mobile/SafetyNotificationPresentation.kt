@@ -16,7 +16,7 @@ data class SafetyNotificationPresentation private constructor(
                 R.string.machine_recovery_setting,
                 R.string.machine_recovery_cup_reset,
                 R.string.machine_recovery_sleep_schedule,
-                R.string.machine_recovery_sleep_now,
+                R.string.machine_recovery_sleep_now -> null
                 R.string.machine_recovery_brew_wait -> resource.takeUnless { writeProgress }
                 R.string.service_v2_split_pending -> resource.takeIf { splitRecovery }
                 else -> resource

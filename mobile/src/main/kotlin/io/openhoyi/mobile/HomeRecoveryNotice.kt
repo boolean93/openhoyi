@@ -5,6 +5,41 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.MachineRecoveryWarningPolicy
+import io.openhoyi.session.MachineWriteRecoveryState
+
+/**
+ * Pure visibility policy for the Home recovery banner and its acknowledge button.
+ * Keeps `SETTING`, `CUP_RESET`, `SLEEP_SCHEDULE`, and `SLEEP_NOW` completely quiet while
+ * preserving `SHOT`, `SPLIT`, unconsumed `BREW_WAIT`, and corrupt `UNKNOWN` alerts.
+ */
+internal object HomeRecoveryNoticePolicy {
+    fun shouldShowAcknowledgeButton(
+        splitRecovery: Boolean,
+        hasManualSafetyMessage: Boolean,
+        machineWriteRecoveryKind: MachineWriteRecoveryState.Kind?,
+        brewPreparationState: BrewPreparation.State,
+        brewWaitConsumedByActiveShot: Boolean,
+        machineWriteAcknowledgementAvailable: Boolean,
+        localWriteProgress: Boolean,
+        canDismissWrite: Boolean = false,
+    ): Boolean {
+        if (splitRecovery || hasManualSafetyMessage) return true
+        if (localWriteProgress || (!machineWriteAcknowledgementAvailable && !canDismissWrite)) return false
+        if (MachineRecoveryWarningPolicy.warningKind(
+                machineWriteRecoveryKind,
+                brewPreparationState,
+                brewWaitConsumedByActiveShot,
+            ) != null
+        ) {
+            return true
+        }
+        return machineWriteRecoveryKind == null &&
+            brewPreparationState == BrewPreparation.State.UNKNOWN &&
+            canDismissWrite
+    }
+}
 
 /**
  * Pure geometry policy for top banners on `HomeFragment` so they never collide with the

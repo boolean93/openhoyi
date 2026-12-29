@@ -214,7 +214,8 @@ internal class MockUpgradeChecks(private val test: Instrumentation) {
                 mockField.set(subject, null)
                 for (field in listOf("hub", "mock")) check(MobileService::class.java.getDeclaredField(field)
                     .apply { isAccessible = true }.get(subject) == null)
-                check(subject.machineControlSafetyMessage != null && subject.machineWriteSafetyMessage != null)
+                // Shot recovery keeps machineControlSafetyMessage non-null; persisted SETTING stays quiet.
+                check(subject.machineControlSafetyMessage != null && subject.machineWriteSafetyMessage == null)
             } finally { mockField.set(subject, originalMock) }
         }
         verifyAdvanced(expected.getLong("advancedAt"))

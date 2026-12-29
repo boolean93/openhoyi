@@ -900,10 +900,8 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             }
         }
         cupResetButton.isEnabled = strictEditable && snapshot.settings?.cupCount?.let { it > 0 && it == idle?.cupCount } == true &&
-            owner?.cupResetState != CupResetTracker.State.UNKNOWN &&
             owner?.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP)
         scheduleButtons.forEach { it.isEnabled = strictEditable &&
-            owner?.scheduleWriteState != SleepScheduleWriteTracker.State.UNKNOWN &&
             owner?.sleepScheduleFresh == true }
         sleepScheduleButton.isEnabled = sleepSwitchEditable &&
             (snapshot.settings?.flags?.and(0x01) == 1 ||

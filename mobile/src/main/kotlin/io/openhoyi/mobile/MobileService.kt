@@ -3,6 +3,7 @@ package io.openhoyi.mobile
 import io.openhoyi.session.ShotDispatchPermit
 import io.openhoyi.session.ShotRecoveryState
 import io.openhoyi.session.MachineRecoveryActivity
+import io.openhoyi.session.MachineRecoveryWarningPolicy
 import io.openhoyi.session.MachineWriteWatchdog
 import io.openhoyi.session.MachineWriteDisconnection
 import io.openhoyi.session.MachineWriteDispatchPermit
@@ -266,7 +267,20 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         MachineWriteRecoveryState.Kind.BREW_WAIT -> brewPreparation.state == BrewPreparation.State.CANCELLING
         else -> false
     }
-    /** True when any unresolved safety record (excluding a normal in-flight routine setting write) holds the gate. */
+    /**
+     * True when [machineWriteRecovery] holds a safety-critical record (`BREW_WAIT`, `UNKNOWN`)
+     * or an actively in-flight write (`ongoingMachineWrite`). Residual quiet non-safety records
+     * (`SETTING`, `CUP_RESET`, `SLEEP_SCHEDULE`, `SLEEP_NOW`) return false so hidden reminders
+     * can never silently deadlock user actions.
+     */
+    private val hasBlockingMachineWriteRecovery: Boolean
+        get() {
+            val kind = machineWriteRecovery.kind ?: return false
+            if (MachineRecoveryWarningPolicy.isQuietNonSafety(kind)) return ongoingMachineWrite
+            return true
+        }
+    /** True when any unresolved safety record (excluding a normal in-flight routine setting write or
+     * quiet residual non-safety record) holds the gate. */
     internal val hasUnresolvedSafetyBlockForSettingQueue: Boolean get() {
         if (leverWriteBlock != null || shotRecovery.pending || opaqueV2RecoveryFence) return true
         if (machineOperations?.splitStorageFailed == true ||
@@ -275,14 +289,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             splitRecoveryChoices.isNotEmpty()
         ) return true
         if (machineWriteRecovery.pending) {
-            return !(machineWriteRecovery.kind == MachineWriteRecoveryState.Kind.SETTING && ongoingSettingsWrite)
+            val kind = machineWriteRecovery.kind
+            if (MachineRecoveryWarningPolicy.isQuietNonSafety(kind)) {
+                return ongoingMachineWrite && kind != MachineWriteRecoveryState.Kind.SETTING
+            }
+            return true
         }
         return false
     }
     /** Display-only update gate. The service remains the sole machine-control authority. */
     internal val updateInterruptionBlocked: Boolean get() = releaseUpdateInterruptionBlocked(
         shotState, manualShotActive, scalePreflight, brewPreparation.active, tareState,
-        shotRecovery.pending, machineWriteRecovery.pending, blockingSettingWriteState,
+        shotRecovery.pending, hasBlockingMachineWriteRecovery, blockingSettingWriteState,
         cupResetBusy, scheduleBusy, sleepNow.state, leverInFlight != null, leverStore.blocked) ||
         machineOperations?.splitOwned == true ||
         (hub == null && io.openhoyi.bluetooth.SharedPreferenceTareStorage(this).read())
@@ -821,7 +839,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private fun automaticAllowed(role:DeviceRole):Boolean = !BuildConfig.MANUAL_REAL_BLE_EXISTING_ID && holdsMachineWriter() && io.openhoyi.session.AutomaticConnectionGate.allows(
         role,autoConnect.enabled(role),autoConnect.paused(role),appVisibility.visible,
         selectingDevice || snapshot.scanning,manualShotActive,shotState,shotRecovery.pending,
-        machineWriteRecovery.kind,cupResetBusy || scheduleBusy,brewPreparation.state)
+        machineWriteRecovery.kind,cupResetBusy || scheduleBusy || ongoingMachineWrite,brewPreparation.state)
     private fun refreshAutomaticIntent(){
         hub?.refreshAutomaticIntent(autoConnect.paused(DeviceRole.BOOKOO),autoConnect.paused(DeviceRole.COFFEE))
         initialKnownCoffeeChecked=false
@@ -1114,7 +1132,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         brewPreparationActive = brewPreparation.active,
         cupResetBusy = cupResetBusy,
         scheduleBusy = scheduleBusy,
-        machineWriteRecoveryPending = machineWriteRecovery.pending,
+        machineWriteRecoveryPending = hasBlockingMachineWriteRecovery,
         shotRecoveryPending = shotRecovery.pending,
         sleepNowState = sleepNowState,
         blockingSettingWriteState = blockingSettingWriteState,
@@ -2626,7 +2644,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             idle?.sleepStateRaw, (snapshot.coffee as? IdleTelemetry)?.sleepStateRaw,
             manualShotActive || ShotGate.active(shotState), blockingSettingWriteState,
             brewPreparationState != BrewPreparation.State.IDLE,
-            cupResetBusy || scheduleBusy || leverInFlight != null || leverStore.blocked || machineWriteRecovery.pending)
+            cupResetBusy || scheduleBusy || leverInFlight != null || leverStore.blocked || hasBlockingMachineWriteRecovery)
     }
     fun reconnectAfterSleep(address: String): RememberedCoffeeConnection {
         if (!canReconnectAfterSleep) return RememberedCoffeeConnection.BLOCKED
@@ -2642,7 +2660,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val prefs=getSharedPreferences("devices",MODE_PRIVATE)
         if(!autoConnect.enabled(DeviceRole.COFFEE)||autoConnect.paused(DeviceRole.COFFEE))return
         val address=recentReadyCoffeeAddress ?: return
-        if(!shotRecovery.matchesDevice(address) || !machineWriteRecovery.matchesDevice(address))return
+        if(!shotRecovery.matchesDevice(address) || (hasBlockingMachineWriteRecovery && !machineWriteRecovery.matchesDevice(address)))return
         // Credential availability is checked by the reconnect callback, so a temporary
         // Keystore failure at startup cannot consume this one-time restore opportunity.
         hub?.ensureKnownCoffee(address)
@@ -2740,7 +2758,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             return true
         }
         if (!machineWriteRecovery.matchesDevice(address)) {
-            event(ResourceMessage(R.string.service_connection_write_device_mismatch), "machine_write.device_mismatch"); return false
+            if (hasBlockingMachineWriteRecovery) {
+                event(ResourceMessage(R.string.service_connection_write_device_mismatch), "machine_write.device_mismatch"); return false
+            }
+            clearQuietNonSafetyRecoveryIfIdle("connect_other_device")
         }
         if(!automatic)manualDeviceUse()
         if (cupResetBusy) { event(ResourceMessage(R.string.service_connection_cups_busy)); return false }
@@ -2894,8 +2915,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             settingWriteState = blockingSettingWriteState,
             sleepNowState = sleepNowState,
             machineControlSafetyMessage = machineControlSafetyMessage,
-            settingWriteUnresolved = settingWriteUnresolved,
-            sleepNowUnresolved = sleepNowUnresolved,
+            settingWriteUnresolved = false,
+            sleepNowUnresolved = false,
             sleepSupported = sleepSupported,
         )
     }
@@ -3448,6 +3469,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             !io.openhoyi.session.MachineModeFirmwarePolicy.permits(change, coffeeFirmware)) {
             return getString(R.string.slow_global_firmware_required)
         }
+        if (!routineSettingQueue.active) {
+            clearQuietNonSafetyRecoveryIfIdle("submit_setting")
+        }
         if (!routineSettingQueue.enqueue(intent, snapshot.settings)) return null
         return pumpRoutineSettings()
     }
@@ -3633,7 +3657,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 refreshBusy = false,
             )
         }
-        val writeKind = machineWriteRecovery.kind ?: return null
+        val writeKind = MachineRecoveryWarningPolicy.warningKind(
+            machineWriteRecovery.kind,
+            brewPreparation.state,
+            brewWaitConsumedByActiveShot,
+        ) ?: return null
         if (ongoingMachineWrite) return null
         val connected = snapshot.coffeeState == DeviceState.READY && machineWriteRecovery.matchesDevice(hub?.coffeeAddress)
         val current = hub
@@ -3771,8 +3799,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if(!overlap) machineControlSafetyMessage?.let { return it }
         val current = hub ?: return getString(R.string.service_unavailable)
         if (temperatureWrite.busy) return getString(R.string.service_write_setting_pending)
-        if (settingWriteUnresolved) return settingWriteUnresolvedMessage
-        if (sleepNowUnresolved) return sleepNowUnresolvedMessage
         if (cupResetBusy) return getString(R.string.service_write_cups_waiting)
         if (scheduleBusy && !overlap) return getString(R.string.service_write_schedule_waiting)
         if(overlap && (leverWriteBlock!=null || shotRecovery.pending)) return getString(R.string.service_v2_split_pending)
@@ -3808,6 +3834,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             return getString(R.string.service_write_setting_already_observed)
         val coffeeAddress = current.coffeeAddress ?: return getString(R.string.service_write_setting_identity_missing)
         if(overlap)return requestSplitBoiler(current,change)
+        clearQuietNonSafetyRecoveryIfIdle("change_setting")
         if(io.openhoyi.session.SettingsReadbackPolicy.isTemperature(change))
             return changeTemperatureInBackground(current,coffeeAddress,change)
         lastSettingWasTemperature=false
@@ -4041,9 +4068,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             controlRecoveryBlocked = MachineControlGate.block(shotRecovery.pending, machineWriteSafetyMessage, restartShotWarning) != null,
             leverActive = leverInFlight != null || leverStore.active,
             operationActive = manualShotActive || ShotGate.active(shotState) || brewPreparation.active || cupResetBusy || scheduleBusy ||
-                blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK,
-                    SettingsWriteTracker.State.UNKNOWN) || sleepNow.state in setOf(SleepNowTracker.State.WRITING,
-                    SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN))
+                blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK) ||
+                sleepNow.state in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP))
     }
     /** A bounded settings synchronization, not a retry of the user's machine command. */
     private fun refreshStaleMachineSettings(explicit:Boolean=false,switchRetry:Boolean=false,includeMissingSchedule:Boolean=false,force:Boolean=false):Boolean {
@@ -4132,9 +4158,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if(!holdsMachineWriter())return getString(R.string.service_unavailable)
         MachineControlGate.block(shotRecovery.pending, machineWriteSafetyMessage, restartShotWarning)?.let { return it }
         if (manualShotActive || ShotGate.active(shotState) || brewPreparation.active || cupResetBusy || scheduleBusy ||
-            blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK,
-                SettingsWriteTracker.State.UNKNOWN) || sleepNow.state in setOf(SleepNowTracker.State.WRITING,
-                SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN))
+            blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK) ||
+            sleepNow.state in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP))
             return getString(R.string.service_write_operation_pending)
         if (mock != null) return null
         if (snapshot.coffeeState != DeviceState.READY) return getString(R.string.start_block_coffee_not_ready)
@@ -4164,6 +4189,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             .getOrNull() ?: return getString(R.string.lever_changed)
         val current = hub
         val generation = current?.coffeeGeneration
+        clearQuietNonSafetyRecoveryIfIdle("send_lever_recipe")
         val token = leverStore.begin(MachineLeverRecipeStore.Snapshot(expectedAddress, profile.id, profile.name,
             frame, System.currentTimeMillis(), expectedFirmware,
             targetHundredthsGram = resolved.targetHundredthsGram,
@@ -4196,7 +4222,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     holdsMachineWriter() && hub === current && current.coffeeGeneration == generation && leverDeviceAddress == expectedAddress &&
                         snapshot.coffeeState == DeviceState.READY && !leverStore.blocked &&
                         !manualShotActive && !ShotGate.active(shotState) && !brewPreparation.active &&
-                        !machineWriteRecovery.pending && !cupResetBusy && !scheduleBusy &&
+                        !hasBlockingMachineWriteRecovery && !cupResetBusy && !scheduleBusy &&
                         blockingSettingWriteState !in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK)
                 }) { refresh ->
                     if (refresh !is OperationResult.Success)
@@ -4251,10 +4277,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (manualShotActive) return getString(R.string.service_write_cups_manual_block)
         machineControlSafetyMessage?.let { return it }
         val current = hub ?: return getString(R.string.service_unavailable)
-        if (settingWriteUnresolved) return settingWriteUnresolvedMessage
-        if (sleepNowUnresolved) return sleepNowUnresolvedMessage
-        if (cupReset.state == CupResetTracker.State.UNKNOWN)
-            return getString(R.string.service_write_cups_previous_unknown)
         if (cupResetBusy) return getString(R.string.service_write_cups_pending)
         if (scheduleBusy || blockingSettingWriteState in
             setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK) ||
@@ -4274,6 +4296,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (expectedCount !in 1..65535 || settingsCount != expectedCount || idle.cupCount != expectedCount)
             return getString(R.string.service_write_cups_changed)
         val coffeeAddress = current.coffeeAddress ?: return getString(R.string.service_write_cups_identity_missing)
+        clearQuietNonSafetyRecoveryIfIdle("reset_cup_count")
         val token = when (val registration = MachineWriteRegistration.begin(machineWriteRecovery,
             coffeeAddress, MachineWriteRegistration.Request.CupReset(cupReset, expectedCount, cupSettingsSerial, cupIdleSerial))) {
             MachineWriteRegistration.Result.Busy -> return getString(R.string.service_write_cups_pending)
@@ -4335,12 +4358,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (manualShotActive) return getString(R.string.service_write_schedule_manual_block)
         machineControlSafetyMessage?.let { return it }
         val current = hub ?: return getString(R.string.service_unavailable)
-        if (settingWriteUnresolved) return settingWriteUnresolvedMessage
-        if (sleepNowUnresolved) return sleepNowUnresolvedMessage
         if (cupResetBusy) return getString(R.string.service_write_cups_waiting)
         if (ShotGate.active(shotState)) return getString(R.string.service_write_schedule_shot_block)
-        if (scheduleWriteState == SleepScheduleWriteTracker.State.UNKNOWN)
-            return getString(R.string.service_write_schedule_previous_unknown)
         if (scheduleBusy || blockingSettingWriteState in
             setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK))
             return getString(R.string.service_write_setting_previous_pending)
@@ -4363,6 +4382,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (changedDays == 0) return getString(R.string.service_write_schedule_already_observed)
         if (!SleepScheduleEdit.accepts(expected, target, allDays)) return getString(R.string.service_write_schedule_one_day_only)
         val coffeeAddress = current.coffeeAddress ?: return getString(R.string.service_write_schedule_identity_missing)
+        clearQuietNonSafetyRecoveryIfIdle("change_sleep_schedule")
         if(splitAdmissionEnabled)return requestSplitWeek(current,expected,target)
         val token = when (val registration = MachineWriteRegistration.begin(machineWriteRecovery,
             coffeeAddress, MachineWriteRegistration.Request.Schedule(scheduleWrite, target, firstSleepSerial, secondSleepSerial, snapshot.sleepFirst, snapshot.sleepSecond))) {
@@ -4444,7 +4464,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val idlePermits=idle == null || (idle.value.sleepStateRaw==0 && io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(idle.value.alarmBits))
         return snapshot.coffeeState==DeviceState.READY && idlePermits &&
             !manualShotActive && !shotRecovery.pending && !ShotGate.active(shotState) && !brewPreparation.active &&
-            !cupResetBusy && !temperatureWrite.busy && !sleepNowUnresolved &&
+            !cupResetBusy && !temperatureWrite.busy &&
             sleepNow.state !in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP) &&
             leverWriteBlock==null
     }
@@ -4456,7 +4476,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             TelemetryFreshness.isFresh(idle.capturedAtMs,elapsedNow()) &&
             idle.value.sleepStateRaw==0 && io.openhoyi.session.CoffeeAlarmPolicy.permitsNewControl(idle.value.alarmBits) &&
             !manualShotActive && !shotRecovery.pending && !ShotGate.active(shotState) && !brewPreparation.active &&
-            !cupResetBusy && !temperatureWrite.busy && !sleepNowUnresolved &&
+            !cupResetBusy && !temperatureWrite.busy &&
             sleepNow.state !in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP) &&
             leverWriteBlock==null
     }
@@ -4772,8 +4792,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (manualShotActive) return getString(R.string.service_write_sleep_manual_block)
         machineControlSafetyMessage?.let { return it }
         val current = hub ?: return getString(R.string.service_unavailable)
-        if (settingWriteUnresolved) return settingWriteUnresolvedMessage
-        if (sleepNowUnresolved) return sleepNowUnresolvedMessage
         if (cupResetBusy) return getString(R.string.service_write_cups_waiting)
         if (scheduleBusy) return getString(R.string.service_write_schedule_waiting)
         if (ShotGate.active(shotState)) return getString(R.string.service_write_sleep_shot_block)
@@ -4788,6 +4806,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (idle.sleepStateRaw == 1) return getString(R.string.service_write_sleep_already_asleep)
         if (idle.sleepStateRaw != 0) return getString(R.string.service_write_sleep_state_unknown)
         val coffeeAddress = current.coffeeAddress ?: return getString(R.string.service_write_sleep_identity_missing)
+        clearQuietNonSafetyRecoveryIfIdle("enter_sleep_now")
         val token = when (val registration = MachineWriteRegistration.begin(machineWriteRecovery,
             coffeeAddress, MachineWriteRegistration.Request.Sleep(sleepNow, sleepSampleSerial))) {
             MachineWriteRegistration.Result.Busy -> return getString(R.string.service_write_sleep_pending)
@@ -4931,9 +4950,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             if (!deferrable) return gateBlock
         }
         if ((!quietReadback || !ongoingSettingsWrite) &&
-            blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK,
-                SettingsWriteTracker.State.UNKNOWN)) return getString(R.string.service_shot_settings_start_block)
-        if (sleepNowState == SleepNowTracker.State.UNKNOWN) return getString(R.string.service_shot_sleep_start_block)
+            blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK))
+            return getString(R.string.service_shot_settings_start_block)
         if (MachineRecoveryActivity.isBusy(sleepNowState))
             return getString(if(readiness) R.string.sleep_entering else R.string.service_shot_sleep_start_block)
         // Temperature preparation is start-only: callers must still be able to preheat.
@@ -5292,8 +5310,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (manualShotActive) return getString(R.string.service_shot_preheat_manual_block)
         machineControlSafetyMessage?.let { return it }
         val current = hub ?: return getString(R.string.service_unavailable)
-        if (settingWriteUnresolved) return settingWriteUnresolvedMessage
-        if (sleepNowUnresolved) return sleepNowUnresolvedMessage
         if (cupResetBusy) return getString(R.string.service_write_cups_waiting)
         if (scheduleBusy) return getString(R.string.service_write_schedule_waiting)
         if (brewPreparation.active) return getString(R.string.service_shot_preheat_pending)
@@ -5318,6 +5334,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val actual = currentCorrectedBrewTemperature() ?: return getString(R.string.service_shot_temperature_waiting)
         if (BrewPreparation.isAtTarget(actual, profile.temperatureC)) return getString(R.string.service_shot_preheat_already_ready)
         val coffeeAddress = current.coffeeAddress ?: return getString(R.string.service_shot_preheat_identity_missing)
+        clearQuietNonSafetyRecoveryIfIdle("prepare_brew")
         val token = when (val registration = MachineWriteRegistration.begin(machineWriteRecovery,
             coffeeAddress, MachineWriteRegistration.Request.BrewWait(brewPreparation, profile.id, profile.temperatureC))) {
             MachineWriteRegistration.Result.Busy -> return getString(R.string.service_shot_preheat_failed)
@@ -5632,8 +5649,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val current = hub ?: return getString(R.string.service_unavailable)
         val profile = selectedCurve(profileId, slot)
         tareStartBlock(forTargetWeight = (profile?.targetHundredthsGram ?: 0) > 0)?.let { return it }
-        if (settingWriteUnresolved) return settingWriteUnresolvedMessage
-        if (sleepNowUnresolved) return sleepNowUnresolvedMessage
         if (cupResetBusy) return getString(R.string.service_shot_cups_start_block)
         if (scheduleBusy) return getString(R.string.service_shot_schedule_start_block)
         if (sleepNow.state in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP))
@@ -5692,6 +5707,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             "targetHundredthsGram" to profile.targetHundredthsGram.toString(),
             "scaleMode" to (profile.scaleMode?.toString() ?: "captured"), "slot" to slot.toString()))
         val coffeeAddress=current.coffeeAddress ?: return getString(R.string.service_shot_identity_missing)
+        clearQuietNonSafetyRecoveryIfIdle("shot_start")
         val shotId = beginPreparedShot(profile.id, slot, preparation) ?: return getString(R.string.dose_start_unavailable)
         val originalMachineIntent=MachineWriteRecoveryState.Record(machineWriteRecovery.kind,machineWriteRecovery.address)
         if (!shotRecovery.arm(coffeeAddress)) {
@@ -5703,7 +5719,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         appRecoveryOwner=AppRecoveryOwner(current,coffeeAddress,shotOwner,machineOwner,current.coffeeGeneration)
         if (!current.extraction.start(profile.parameters, profile.targetHundredthsGram, profile.compensationHundredthsGram) {
                 val selected=selectedCurve(profileId,slot)
-                val busy=settingWriteUnresolved || sleepNowUnresolved || cupResetBusy || scheduleBusy ||
+                val busy=cupResetBusy || scheduleBusy ||
                     sleepNow.state in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP) ||
                     blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING,SettingsWriteTracker.State.WAITING_READBACK)
                 callerPermits() && shotRecovery.owns(shotOwner) && (machineOwner==null || machineWriteRecovery.owns(machineOwner)) &&
@@ -6000,7 +6016,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (snapshot.coffeeState != DeviceState.READY || manualShotActive) return
         if (ShotGate.active(current.extraction.state)) return
         if (!holdsMachineWriter() || !shotRecovery.owns(owner.shot)) return
-        if (settingWriteUnresolved || sleepNowUnresolved || cupResetBusy || scheduleBusy ||
+        if (cupResetBusy || scheduleBusy ||
             temperatureWrite.busy || brewPreparation.active) return
         if (blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK)) return
         if (sleepNow.state in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP)) return
@@ -7131,6 +7147,85 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         refreshSafetyNotification()
         return true
     }
+
+    /**
+     * Silently supersedes a residual (non-in-flight) quiet non-safety recovery record or `UNKNOWN`
+     * in-memory tracker (`SETTING`, `CUP_RESET`, `SLEEP_SCHEDULE`, `SLEEP_NOW`) when the user
+     * starts a new action or switches coffee machines. Never clears safety-critical records
+     * (`SHOT`, `BREW_WAIT`, `Kind.UNKNOWN`, `SPLIT`, `opaqueV2RecoveryFence`, `leverStore`),
+     * never disturbs an active in-flight write, and never replays any BLE write command.
+     */
+    private fun clearQuietNonSafetyRecoveryIfIdle(reason: String) {
+        if (machineOperations?.splitOwned == true || opaqueV2RecoveryFence) return
+        val kind = machineWriteRecovery.kind
+        if (kind != null && !MachineRecoveryWarningPolicy.isQuietNonSafety(kind)) return
+        if (ongoingMachineWrite) return
+        var clearedSomething = false
+        var prefix = "machine_write"
+        if (kind != null && MachineRecoveryWarningPolicy.isQuietNonSafety(kind)) {
+            if (!machineWriteRecovery.clear()) return
+            clearedSomething = true
+            prefix = when (kind) {
+                MachineWriteRecoveryState.Kind.SETTING -> "settings"
+                MachineWriteRecoveryState.Kind.CUP_RESET -> "cups"
+                MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE -> "sleep_schedule"
+                MachineWriteRecoveryState.Kind.SLEEP_NOW -> "sleep"
+                else -> "machine_write"
+            }
+        }
+        if (settingsWrite.state == SettingsWriteTracker.State.UNKNOWN) {
+            val ownFallback = boilerFallback
+            if (ownFallback != null && hub === ownFallback.hub) {
+                boilerFallback = null
+                ownFallback.hub.completeBoilerReadbackRecovery()
+            }
+            settingsWrite.unknownAcknowledgementToken()?.let {
+                if (settingsWrite.acknowledgeUnknown(it)) {
+                    clearedSomething = true
+                    if (prefix == "machine_write") prefix = "settings"
+                }
+            }
+            routineSettingQueue.clearNotices()
+            settingRecoveryOwner = null
+            ordinarySettingEvidence = null
+            ordinarySettingRequestedSource = null
+        }
+        if (cupReset.state == CupResetTracker.State.UNKNOWN) {
+            cupReset.unknownAcknowledgementToken()?.let {
+                if (cupReset.acknowledgeUnknown(it)) {
+                    clearedSomething = true
+                    if (prefix == "machine_write") prefix = "cups"
+                }
+            }
+            passiveRequests.remove(PassiveKind.CUPS)
+        }
+        if (scheduleWrite.state == SleepScheduleWriteTracker.State.UNKNOWN) {
+            scheduleWrite.unknownAcknowledgementToken()?.let {
+                if (scheduleWrite.acknowledgeUnknown(it)) {
+                    clearedSomething = true
+                    if (prefix == "machine_write") prefix = "sleep_schedule"
+                }
+            }
+            passiveRequests.remove(PassiveKind.WEEKLY)
+        }
+        if (sleepNow.state == SleepNowTracker.State.UNKNOWN) {
+            sleepNow.unknownAcknowledgementToken()?.let {
+                if (sleepNow.acknowledgeUnknown(it)) {
+                    clearedSomething = true
+                    if (prefix == "machine_write") prefix = "sleep"
+                }
+            }
+            passiveRequests.remove(PassiveKind.SLEEP)
+        }
+        if (clearedSomething) {
+            logs.record("${prefix}.recovery_quiet_superseded", mapOf(
+                "ownerId" to ownerId,
+                "reason" to reason,
+                "coffeeState" to snapshot.coffeeState.name,
+            ))
+            refreshSafetyNotification()
+        }
+    }
     private fun closeDeviceOwner() {
         check(Looper.myLooper() == Looper.getMainLooper()) { "Device owner close must use main looper" }
         machineWriterFence.beginDrain()
@@ -7182,7 +7277,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         val mayStopWithoutClearing = opaqueV2RecoveryFence || machineOperations?.splitRecoveryBlocked==true ||
             machineOperations?.restoredAndResolved==true
-        if (!mayStopWithoutClearing && (machineWriteRecovery.pending || machineOperations?.splitOwned == true)) {
+        if (!mayStopWithoutClearing && (hasBlockingMachineWriteRecovery || machineOperations?.splitOwned == true)) {
             event(ResourceMessage(R.string.service_event_write_shutdown_block), "service.stop_deferred")
             return
         }

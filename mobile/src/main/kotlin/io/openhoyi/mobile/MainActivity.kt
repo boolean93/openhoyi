@@ -1288,10 +1288,8 @@ class MainActivity : ThemedActivity() {
             owner.machineWriteAcknowledgementAvailable
         val genericUnknown = !showPreheatRecovery && (
             owner.brewPreparationState == BrewPreparation.State.UNKNOWN ||
-                owner.blockingSettingWriteState == io.openhoyi.session.SettingsWriteTracker.State.UNKNOWN ||
-                owner.sleepNowState == io.openhoyi.session.SleepNowTracker.State.UNKNOWN ||
                 !owner.manualSafetyMessage.isNullOrBlank() ||
-                !owner.machineWriteSafetyMessage.isNullOrBlank()
+                !owner.machineControlAttentionMessage.isNullOrBlank()
             )
         val facts = ExtractionIslandQueue.Facts(
             extracting = ShotGate.active(owner.shotState) || owner.manualShotActive || owner.rightLeverAutoActive,

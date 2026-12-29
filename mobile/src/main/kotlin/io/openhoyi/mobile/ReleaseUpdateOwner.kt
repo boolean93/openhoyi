@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.PowerManager
 import androidx.fragment.app.FragmentActivity
 import io.openhoyi.bluetooth.SharedPreferenceTareStorage
+import io.openhoyi.session.MachineRecoveryWarningPolicy
 import io.openhoyi.session.MachineWriteRecoveryState
 import io.openhoyi.session.ShotRecoveryState
 import java.util.concurrent.Executors
@@ -82,7 +83,9 @@ internal class ReleaseUpdateOwner(private val app: MobileApplication) : Applicat
     internal fun updateBlocked(): Boolean = runCatching {
         service?.updateInterruptionBlocked ?: (
             ShotRecoveryState(RecoveryPreferenceStorage.shot(app)).pending ||
-                MachineWriteRecoveryState(RecoveryPreferenceStorage.machine(app)).pending ||
+                MachineWriteRecoveryState(RecoveryPreferenceStorage.machine(app)).kind?.let {
+                    !MachineRecoveryWarningPolicy.isQuietNonSafety(it)
+                } == true ||
                 SharedPreferenceTareStorage(app).read() || app.leverRecipes.blocked)
     }.getOrDefault(true)
     internal fun currentActivity() = resumed
