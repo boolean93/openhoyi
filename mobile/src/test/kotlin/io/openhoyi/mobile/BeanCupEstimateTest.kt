@@ -1,6 +1,7 @@
 package io.openhoyi.mobile
 
 import android.graphics.Color
+import android.view.Gravity
 import io.openhoyi.bean.BatchBalance
 import io.openhoyi.bean.Bean
 import io.openhoyi.bean.BeanBatch
@@ -366,5 +367,40 @@ class BeanCupEstimateTest {
             today = today,
         )
         assertNull(futureRoast.daysSinceRoastFallback)
+    }
+
+    @Test
+    fun classicDualMetricRowBottomAlignsDenominatorWithoutNestedBaselineConflict() {
+        // Classic inline: never enables conflicting nested LinearLayout baseline alignment;
+        // anchors denominator to Gravity.BOTTOM with subtle optical bottom margin (3dp) so it
+        // aligns with the 32sp main number baseline instead of floating at the top.
+        val classicInline = DualMetricRowLayoutPolicy.resolve(studio = false, inline = true)
+        assertTrue(classicInline.inline)
+        assertFalse(classicInline.baselineAligned)
+        assertEquals(Gravity.BOTTOM, classicInline.gravity)
+        assertEquals(6, classicInline.suffixMarginStartDp)
+        assertEquals(0, classicInline.suffixTopMarginDp)
+        assertEquals(3, classicInline.suffixBottomMarginDp)
+
+        // Classic stacked (narrow width): cleanly stacks denominator below main metric with zero bottom lift.
+        val classicStacked = DualMetricRowLayoutPolicy.resolve(studio = false, inline = false)
+        assertFalse(classicStacked.inline)
+        assertFalse(classicStacked.baselineAligned)
+        assertEquals(Gravity.START, classicStacked.gravity)
+        assertEquals(0, classicStacked.suffixMarginStartDp)
+        assertEquals(4, classicStacked.suffixTopMarginDp)
+        assertEquals(0, classicStacked.suffixBottomMarginDp)
+
+        // Studio inline & stacked remain unchanged (already verified on device).
+        val studioInline = DualMetricRowLayoutPolicy.resolve(studio = true, inline = true)
+        assertFalse(studioInline.baselineAligned)
+        assertEquals(Gravity.BOTTOM, studioInline.gravity)
+        assertEquals(1, studioInline.suffixBottomMarginDp)
+
+        val studioStacked = DualMetricRowLayoutPolicy.resolve(studio = true, inline = false)
+        assertFalse(studioStacked.baselineAligned)
+        assertEquals(Gravity.START, studioStacked.gravity)
+        assertEquals(4, studioStacked.suffixTopMarginDp)
+        assertEquals(0, studioStacked.suffixBottomMarginDp)
     }
 }

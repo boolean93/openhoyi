@@ -800,11 +800,49 @@ internal object BeanDetailBentoViews {
 }
 
 /**
- * Places [mainGroup] (dot-matrix/number + unit) and [totalSuffix] ("/ 250 g" or "/ 共 13 杯")
- * on the same bottom baseline when space permits, and stacks [totalSuffix] cleanly underneath
- * on narrow viewports so large numbers never clip or squeeze the main dot-matrix display.
+ * Pure-JVM layout policy for [DualMetricValueRow].
+ * Keeps outer `baselineAligned = false` in BOTH Studio and Classic modes so nested horizontal
+ * `LinearLayout` children (whose `getBaseline()` defaults to `-1`) never conflict and float
+ * the denominator suffix to the top of the row; uses `Gravity.BOTTOM` + optical bottom margin
+ * when inline, and clean vertical stacking when narrow.
  */
-private class DualMetricValueRow(
+internal object DualMetricRowLayoutPolicy {
+    data class Spec(
+        val inline: Boolean,
+        val baselineAligned: Boolean,
+        val gravity: Int,
+        val suffixMarginStartDp: Int,
+        val suffixTopMarginDp: Int,
+        val suffixBottomMarginDp: Int,
+    )
+
+    fun resolve(studio: Boolean, inline: Boolean): Spec = if (inline) {
+        Spec(
+            inline = true,
+            baselineAligned = false,
+            gravity = Gravity.BOTTOM,
+            suffixMarginStartDp = 6,
+            suffixTopMarginDp = 0,
+            suffixBottomMarginDp = if (studio) 1 else 3,
+        )
+    } else {
+        Spec(
+            inline = false,
+            baselineAligned = false,
+            gravity = Gravity.START,
+            suffixMarginStartDp = 0,
+            suffixTopMarginDp = 4,
+            suffixBottomMarginDp = 0,
+        )
+    }
+}
+
+/**
+ * Places [mainGroup] (dot-matrix/number + unit) and [totalSuffix] ("/ 250 g" or "/ 共 13 杯")
+ * on the same bottom line when space permits, and stacks [totalSuffix] cleanly underneath
+ * on narrow viewports so large numbers never clip or squeeze the main display.
+ */
+internal class DualMetricValueRow(
     context: Context,
     private val style: TaskProductVisualStyle,
     private val mainGroup: View,
@@ -813,9 +851,10 @@ private class DualMetricValueRow(
     private val inlineGapPx = style.dp(6)
 
     init {
+        val initial = DualMetricRowLayoutPolicy.resolve(style.studio, inline = true)
         orientation = HORIZONTAL
-        gravity = if (style.studio) Gravity.BOTTOM else Gravity.NO_GRAVITY
-        isBaselineAligned = !style.studio
+        gravity = initial.gravity
+        isBaselineAligned = initial.baselineAligned
         addView(mainGroup, LayoutParams(-2, -2))
         addView(totalSuffix, LayoutParams(-2, -2))
     }
@@ -833,18 +872,14 @@ private class DualMetricValueRow(
         mainGroup.measure(free, free)
         totalSuffix.measure(free, free)
         val inline = !bounded || mainGroup.measuredWidth + inlineGapPx + totalSuffix.measuredWidth <= avail
-        orientation = if (inline) HORIZONTAL else VERTICAL
-        isBaselineAligned = inline && !style.studio
-        gravity = when {
-            !inline -> Gravity.START
-            style.studio -> Gravity.BOTTOM
-            else -> Gravity.NO_GRAVITY
-        }
+        val spec = DualMetricRowLayoutPolicy.resolve(style.studio, inline)
+        orientation = if (spec.inline) HORIZONTAL else VERTICAL
+        isBaselineAligned = spec.baselineAligned
+        gravity = spec.gravity
         (totalSuffix.layoutParams as LayoutParams).apply {
-            marginStart = if (inline) inlineGapPx else 0
-            topMargin = if (inline) 0 else style.dp(4)
-            // Keep secondary suffix optically seated near the bottom baseline of the main metric.
-            bottomMargin = if (inline && style.studio) style.dp(1) else 0
+            marginStart = style.dp(spec.suffixMarginStartDp)
+            topMargin = style.dp(spec.suffixTopMarginDp)
+            bottomMargin = style.dp(spec.suffixBottomMarginDp)
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
