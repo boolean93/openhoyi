@@ -1067,6 +1067,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     }
     override fun onResume() {
         super.onResume();feedbackUi.start();visible=true
+        seriesSelector?.refreshReadings()
         recipeDock.invalidate()
         stopStageRecipeObserver = stageRecipePreference.observe { render() }
         taskHost.observeService(serviceObserver);handler.post(refresh)
@@ -1871,7 +1872,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             panel.present(elapsed, pTenths, scale, headerTemp.text, stagesCount, activeStage, scaleDisplay.number, stagePhase, stageProgress)
         }
         chart.unavailableLiveMetrics = buildSet {
-            if (frame == null) addAll(listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.TEMPERATURE))
+            if (frame == null) addAll(listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.WATER_FLOW, ChartMetric.TEMPERATURE))
             if (scale == null) addAll(listOf(ChartMetric.FLOW, ChartMetric.YIELD))
         }
         seriesSelector?.refreshReadings()

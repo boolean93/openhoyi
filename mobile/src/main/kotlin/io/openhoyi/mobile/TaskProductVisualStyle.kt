@@ -69,7 +69,7 @@ internal class TaskProductVisualStyle(val context: Context) {
     val homeDialProgress = brand.homeDialProgress
     val pressure = pick("#176BD1", "#8CB8FF")
     // Data inks retain their original reading across brand palettes.
-    val flowMetric = pick("#087A78", "#83D6D0")
+    val flowMetric = if (studio) pick("#00758F", "#4AC3D4") else pick("#007796", "#33C9E8")
     val scaleMetric = pick("#087A78", "#83D6D0")
     val stageColors = listOf(flowMetric, pressure, pick("#A46500", "#F2C16D"), pick("#7941A5", "#C7A3EB"))
     fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()

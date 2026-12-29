@@ -93,6 +93,7 @@ class ChartThemeTokensTest {
             ChartMetric.WATER,
             ChartMetric.YIELD,
             ChartMetric.FLOW,
+            ChartMetric.WATER_FLOW,
             ChartMetric.TEMPERATURE,
         )) {
             val raw = ChartThemeTokens.liveMetricColor(metric, studio = true, dark = true)

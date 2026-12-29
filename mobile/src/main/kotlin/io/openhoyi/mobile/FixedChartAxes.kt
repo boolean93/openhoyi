@@ -19,7 +19,7 @@ internal object FixedChartAxes {
     fun axis(metric: ChartMetric): ChartAxisScale.YAxis = when (metric) {
         ChartMetric.PRESSURE -> ChartAxisScale.YAxis(ChartRange(0f, 15f), 3f)
         ChartMetric.WATER -> ChartAxisScale.YAxis(ChartRange(0f, 100f), 20f)
-        ChartMetric.FLOW -> ChartAxisScale.YAxis(ChartRange(0f, 5f), 1f)
+        ChartMetric.FLOW, ChartMetric.WATER_FLOW -> ChartAxisScale.YAxis(ChartRange(0f, 5f), 1f)
         ChartMetric.TEMPERATURE -> ChartAxisScale.YAxis(ChartRange(80f, 100f), 5f)
         ChartMetric.YIELD, ChartMetric.WEIGHT -> ChartAxisScale.YAxis(ChartRange(0f, 60f), 10f)
     }

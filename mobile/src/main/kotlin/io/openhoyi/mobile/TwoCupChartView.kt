@@ -28,7 +28,7 @@ internal class TwoCupComparisonData(
     val secondPoints = second.toList()
     val firstTimeline = alignedFirst ?: ExtractionReference.align(firstPoints)
     val secondTimeline = alignedSecond ?: ExtractionReference.align(secondPoints)
-    val projection = FourMetricChartProjection.build(firstTimeline.points, secondTimeline.points)
+    val projection = FourMetricChartProjection.build(firstTimeline.points, secondTimeline.points, includeWaterFlow = true)
     val hasAlignedSamples = firstTimeline.points.isNotEmpty() || secondTimeline.points.isNotEmpty()
 
     companion object {

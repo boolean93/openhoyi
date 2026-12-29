@@ -654,7 +654,7 @@ internal object LiveCurveStageProjection {
                 add(
                     LiveChartStageOverlay.BlueprintStage(
                         id = "#${idx + 1}",
-                        targetMetric = if (isFlow) ChartMetric.FLOW else ChartMetric.PRESSURE,
+                        targetMetric = if (isFlow) ChartMetric.WATER_FLOW else ChartMetric.PRESSURE,
                         targetValue = targetVal,
                         targetText = targetTxt,
                         conditionText = "${run.plannedWaterMl}mL · ${run.desiredTemperatureC}°C",
@@ -752,7 +752,7 @@ internal object LiveCurveStageProjection {
                 startMs = startMs,
                 endMs = pourEndMs.coerceAtLeast(startMs),
                 id = "#${i + 1}",
-                targetMetric = if (isFlow) ChartMetric.FLOW else ChartMetric.PRESSURE,
+                targetMetric = if (isFlow) ChartMetric.WATER_FLOW else ChartMetric.PRESSURE,
                 targetValue = targetVal,
                 targetText = targetTxt,
                 subText = "${run.plannedWaterMl}mL · ${run.desiredTemperatureC}°C",
@@ -845,7 +845,7 @@ internal object LiveCurveStageProjection {
             return previewStages.mapIndexed { idx, st ->
                 val metric = when (st.unit) {
                     CurveStageParameters.Unit.PRESSURE_BAR -> ChartMetric.PRESSURE
-                    CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> ChartMetric.FLOW
+                    CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> ChartMetric.WATER_FLOW
                     CurveStageParameters.Unit.RAW_UNKNOWN -> null
                 }
                 val value = if (metric != null) st.target / 10f else null
@@ -869,7 +869,7 @@ internal object LiveCurveStageProjection {
         val waters = listOf(p.firstFlowTenths, p.secondFlowTenths, p.thirdFlowTenths, p.fourthFlowTenths)
         return targets.mapIndexed { idx, target ->
             val flow = p.variableFlowLogic && (idx > 0 || p.firstSegmentFlowMode)
-            val metric = if (flow) ChartMetric.FLOW else ChartMetric.PRESSURE
+            val metric = if (flow) ChartMetric.WATER_FLOW else ChartMetric.PRESSURE
             val text = if (flow) String.format(Locale.ROOT, "%.1f mL/s", target / 10.0)
             else String.format(Locale.ROOT, "%.1f bar", target / 10.0)
             StageSpec(idx, metric, target / 10f, text, waters.getOrElse(idx) { 0 })
@@ -1106,7 +1106,7 @@ internal object IdleBlueprintLayout {
     }
 
     fun flowAxis(stages: List<LiveChartStageOverlay.BlueprintStage>): ChartAxisScale.YAxis? {
-        val maxF = stages.filter { it.targetMetric == ChartMetric.FLOW }
+        val maxF = stages.filter { it.targetMetric == ChartMetric.WATER_FLOW }
             .mapNotNull { it.targetValue }.maxOrNull() ?: return null
         val high = maxOf(5f, kotlin.math.ceil(maxF + 1f))
         val step = if (high <= 6f) 1f else 2f
