@@ -715,4 +715,111 @@ class StudioPreheatPersistenceTest {
         assertEquals(BrewPreparation.State.IDLE, h.brewPreparation.state)
         assertEquals(writesBeforeDisconnect, h.sentTargets.size)
     }
+
+    @Test
+    fun physicalLeverPassiveShotDuringPreheatConsumesBrewWaitWithoutFalseWarningAndClearsOnEnd() {
+        val h = AsyncPreheatSwitchHarness()
+        h.establishReadyPreheat(profileId = "espresso-92", targetC = 92)
+        val detector = io.openhoyi.session.PassiveShotDetector()
+        val passiveFrame1 = io.openhoyi.protocol.ExtractionTelemetry(
+            slotOrPhase = 6,
+            elapsedSeconds = 1,
+            pressureTenthsBar = 40,
+            totalWaterTenthsMl = 20,
+            brewTemperatureHundredthsC = 9300,
+            flowTenthsMlPerSecond = 20,
+            statusBits = 64, // valveOpen = true, brewWait = false
+            manualStageRaw = 0,
+            raw = io.openhoyi.protocol.ByteFrame(byteArrayOf(0x80.toByte())),
+        )
+        val passiveFrame2 = passiveFrame1.copy(elapsedSeconds = 2, totalWaterTenthsMl = 45)
+
+        // Frame 1 registers candidate; preheat is still READY so no recovery warning.
+        assertTrue(detector.observe(passiveFrame1, atMs = 1_000L, appShotInProgress = false).isEmpty())
+        assertNull(MachineRecoveryText.resource(h.recovery.kind, h.brewPreparation.state, consumedByActiveShot = false))
+
+        // Frame 2 emits PassiveShotDetector.Event.Started -> mirrors MobileService.consumeActivePreheatForPassiveShot().
+        val startEvents = detector.observe(passiveFrame2, atMs = 1_500L, appShotInProgress = false)
+        assertTrue(startEvents.any { it is io.openhoyi.session.PassiveShotDetector.Event.Started })
+        assertTrue(detector.active)
+
+        val owner = h.recovery.captureOwnership()
+        h.brewPreparation.consumed()
+        var brewWaitPassiveShotStarted = true
+        assertEquals(BrewPreparation.State.IDLE, h.brewPreparation.state)
+        assertEquals(MachineWriteRecoveryState.Kind.BREW_WAIT, h.recovery.kind)
+
+        // Throughout the physical lever shot:
+        // 1. Warning policy suppresses BREW_WAIT (zero orange capsule / Home banner).
+        // 2. Auto-clear and user-dismiss both defer until the passive shot settles.
+        val consumedNow = brewWaitPassiveShotStarted && detector.active
+        assertTrue(consumedNow)
+        assertNull(MachineRecoveryWarningPolicy.warningKind(h.recovery.kind, h.brewPreparation.state, consumedByActiveShot = consumedNow))
+        assertNull(MachineRecoveryText.resource(h.recovery.kind, h.brewPreparation.state, consumedByActiveShot = consumedNow))
+        assertEquals(
+            MachineWriteAutoClearPolicy.Target.NONE,
+            MachineWriteAutoClearPolicy.evaluateUserDismiss(
+                MachineWriteAutoClearPolicy.UserDismissFacts(
+                    recoveryKind = h.recovery.kind,
+                    manualSafetyPending = false,
+                    opaqueV2RecoveryFence = false,
+                    splitOwned = false,
+                    shotActive = true,
+                    brewWaitConsumedByActiveShot = consumedNow,
+                    brewState = h.brewPreparation.state,
+                    settingsState = io.openhoyi.session.SettingsWriteTracker.State.IDLE,
+                    cupResetState = io.openhoyi.session.CupResetTracker.State.IDLE,
+                    scheduleState = io.openhoyi.session.SleepScheduleWriteTracker.State.IDLE,
+                    sleepNowState = io.openhoyi.session.SleepNowTracker.State.IDLE,
+                ),
+            ),
+        )
+
+        // Lever closed -> machine returns to idle for > 2.8s -> Event.Ended cleanly clears durable BREW_WAIT.
+        val idle = io.openhoyi.protocol.IdleTelemetry(
+            brewTemperatureHundredthsC = 9280,
+            steamTemperatureHundredthsC = 12800,
+            brewPressureTenthsBar = 0,
+            steamPressureTenthsBar = 15,
+            sleepStateRaw = 0,
+            alarmBits = 0,
+            cupCount = 10,
+            extraSensorRaw = 0,
+            raw = io.openhoyi.protocol.ByteFrame(byteArrayOf(0x40)),
+        )
+        val endEvents = detector.observe(idle, atMs = 4_600L, appShotInProgress = false)
+        assertEquals(listOf(io.openhoyi.session.PassiveShotDetector.Event.Ended), endEvents)
+        assertFalse(detector.active)
+        assertTrue(h.recovery.clear(owner))
+        brewWaitPassiveShotStarted = false
+        assertFalse(h.recovery.pending)
+        assertNull(MachineRecoveryText.resource(h.recovery.kind, h.brewPreparation.state, consumedByActiveShot = false))
+    }
+
+    @Test
+    fun serialPreheatCancellingTransitionKeepsAttentionQuietWithoutFlicker() {
+        val h = AsyncPreheatSwitchHarness()
+        h.establishReadyPreheat(profileId = "curve-a", targetC = 92)
+
+        // Entering CANCELLING during SwitchTarget / StepBoilerTarget / ApplySetting / EnterSleep / CancelPreheat:
+        // MachineRecoveryWarningPolicy keeps the write gate armed (BREW_WAIT), while
+        // SafetyNotificationPresentation.machineAttention(..., writeProgress = true) suppresses UI flicker!
+        val cancelToken = requireNotNull(h.brewPreparation.beginCancel())
+        assertEquals(BrewPreparation.State.CANCELLING, h.brewPreparation.state)
+        val safetyRes = MachineRecoveryText.resource(h.recovery.kind, h.brewPreparation.state, consumedByActiveShot = false)
+        assertEquals(R.string.machine_recovery_brew_wait, safetyRes)
+        assertNull(
+            SafetyNotificationPresentation.machineAttention(
+                resource = safetyRes,
+                writeProgress = true,
+                splitRecovery = false,
+            ),
+        )
+
+        // Once CANCELLING completes and record clears, attention remains null even with writeProgress = false.
+        assertTrue(h.brewPreparation.cancelled(cancelToken, OperationResult.Success()))
+        assertTrue(h.recovery.clear())
+        h.brewPreparation.consumed()
+        assertNull(MachineRecoveryText.resource(h.recovery.kind, h.brewPreparation.state, consumedByActiveShot = false))
+    }
 }

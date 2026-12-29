@@ -6,6 +6,29 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
+/**
+ * Pure geometry policy for top banners on `HomeFragment` so they never collide with the
+ * floating top-right "Today's Bean Menu" button (`48dp` target + `16dp` end margin = `64dp`).
+ */
+internal object HomeTopBannerLayout {
+    const val TODAY_MENU_WIDTH_DP = 48
+    const val TODAY_MENU_END_MARGIN_DP = 16
+    const val TODAY_MENU_BREATHING_GAP_DP = 12
+    const val TOP_OVERLAY_RESERVED_END_DP =
+        TODAY_MENU_WIDTH_DP + TODAY_MENU_END_MARGIN_DP + TODAY_MENU_BREATHING_GAP_DP
+
+    /**
+     * Extra `marginEnd` (in dp) inside `HomeFragment`'s `content` column so top banners stay
+     * comfortably clear of the floating `todayMenuButton` in wide/tablet landscape.
+     * In portrait and short landscape (`720×360`), `todayMenuButton` is docked inline rather
+     * than overlaid on `viewportHost`, so no extra end margin is needed.
+     */
+    fun topOverlayEndMarginDp(phoneHome: Boolean, shortHome: Boolean, pageSideDp: Int): Int {
+        if (phoneHome || shortHome) return 0
+        return (TOP_OVERLAY_RESERVED_END_DP - pageSideDp).coerceAtLeast(0)
+    }
+}
+
 /** Only the recovery message and its existing acknowledgment share this surface. */
 internal class HomeRecoveryNotice(private val style: TaskProductVisualStyle) : LinearLayout(style.context) {
     private val warningStyle = ExtractionHistoryVisualStyle(context)
@@ -20,15 +43,21 @@ internal class HomeRecoveryNotice(private val style: TaskProductVisualStyle) : L
             setStroke(style.dp(1), warningStyle.warningBorder)
         }
         keepOwnBackdropTreatment()
-        setPadding(style.dp(14), style.dp(6), style.dp(10), style.dp(6))
+        setPadding(style.dp(14), style.dp(8), style.dp(12), style.dp(8))
         visibility = GONE
     }
 
     fun arrange(message: TextView, action: Button) {
         message.setTextColor(warningStyle.warningInk)
+        message.setSingleLine(false)
+        message.maxLines = Int.MAX_VALUE
+        message.ellipsize = null
+        message.setLineSpacing(style.dp(2).toFloat(), 1.0f)
         message.layoutParams = if (inline) LayoutParams(0, -2, 1f) else LayoutParams(-1, -2)
+        action.setSingleLine(true)
+        action.maxLines = 1
         action.layoutParams = LayoutParams(-2, -2).apply {
-            if (inline) marginStart = style.dp(12) else topMargin = style.dp(2)
+            if (inline) marginStart = style.dp(12) else topMargin = style.dp(6)
         }
         if (inline) action.maxWidth = style.dp(resources.configuration.screenWidthDp / 3)
     }

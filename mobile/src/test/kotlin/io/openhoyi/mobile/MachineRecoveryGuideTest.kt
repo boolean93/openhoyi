@@ -108,7 +108,59 @@ class MachineRecoveryGuideTest {
         assertTrue(guide.isUnrecognized)
         assertTrue(guide.steps.isEmpty())
         assertFalse(guide.canAcknowledge)
+        assertFalse(guide.canDismiss)
         assertFalse(guide.canConnect)
         assertFalse(guide.canRefreshReadback)
+    }
+
+    @Test fun writeRecoveryAllowsOfflineDismissWhileShotAndSplitNeverRelaxSafetyGate() {
+        for (kind in listOf(
+            MachineRecoveryGuide.Kind.BREW_WAIT,
+            MachineRecoveryGuide.Kind.SETTING,
+            MachineRecoveryGuide.Kind.SLEEP_NOW,
+            MachineRecoveryGuide.Kind.CUP_RESET,
+            MachineRecoveryGuide.Kind.SLEEP_SCHEDULE,
+        )) {
+            val offline = MachineRecoveryGuide.build(
+                kind = kind,
+                connectedOriginal = false,
+                awakeIdle = false,
+                freshEvidenceReady = false,
+                canAcknowledge = false,
+                canRefreshReadback = false,
+                refreshBusy = false,
+                canDismiss = true,
+            )
+            assertTrue("Expected offline dismiss enabled for $kind", offline.canDismiss)
+            assertFalse(offline.canAcknowledge)
+            assertTrue("Dismissible reminder ($kind) must omit redundant step checklist", offline.steps.isEmpty())
+        }
+
+        val shotOffline = MachineRecoveryGuide.build(
+            kind = MachineRecoveryGuide.Kind.SHOT,
+            connectedOriginal = false,
+            awakeIdle = false,
+            freshEvidenceReady = false,
+            canAcknowledge = false,
+            canRefreshReadback = false,
+            refreshBusy = false,
+            canDismiss = true,
+        )
+        assertFalse(shotOffline.canDismiss)
+        assertEquals(2, shotOffline.steps.size)
+
+        val splitOffline = MachineRecoveryGuide.build(
+            kind = MachineRecoveryGuide.Kind.SPLIT,
+            connectedOriginal = false,
+            awakeIdle = false,
+            freshEvidenceReady = false,
+            canAcknowledge = false,
+            canRefreshReadback = false,
+            refreshBusy = false,
+            isSplit = true,
+            canDismiss = true,
+        )
+        assertFalse(splitOffline.canDismiss)
+        assertEquals(3, splitOffline.steps.size)
     }
 }

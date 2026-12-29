@@ -232,7 +232,7 @@ internal class StudioPreheatChipView(
             typeface = TaskTypography.face(activity, 550)
             includeFontPadding = false
             setTextColor(style.ink)
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
         val tempView = TextView(activity).apply {
@@ -242,7 +242,9 @@ internal class StudioPreheatChipView(
             includeFontPadding = false
             fontFeatureSettings = "tnum"
             setTextColor(style.muted)
-            maxLines = 1
+            setSingleLine(false)
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
         }
         val cancelBtn = Button(activity).apply {
             tag = "studio/preheat-chip/cancel"

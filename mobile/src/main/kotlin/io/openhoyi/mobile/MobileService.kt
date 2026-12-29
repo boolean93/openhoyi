@@ -263,6 +263,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE -> scheduleBusy && machineWriteRecovery.owns(scheduleRecoveryOwner)
         MachineWriteRecoveryState.Kind.SLEEP_NOW -> MachineRecoveryActivity.isBusy(sleepNow.state) &&
             machineWriteRecovery.owns(sleepRecoveryOwner)
+        MachineWriteRecoveryState.Kind.BREW_WAIT -> brewPreparation.state == BrewPreparation.State.CANCELLING
         else -> false
     }
     /** True when any unresolved safety record (excluding a normal in-flight routine setting write) holds the gate. */
@@ -298,7 +299,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val pendingShot = brewWait && shotRecovery.pending
         return MachineRecoveryActivity.available(kind, cupReset.state, settingsWrite.state,
             scheduleWrite.state, sleepNow.state, brewPreparation.state, pendingShot,
-            brewWait && !pendingShot && ShotGate.active(shotState))
+            brewWait && !pendingShot && (ShotGate.active(shotState) || manualShotActive))
     }
     val machineWriteRecoveryKind: MachineWriteRecoveryState.Kind? get() = machineWriteRecovery.kind
     private var recoveryAfterSettingsSerial = 0L
@@ -538,11 +539,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private var idleSampleSerial = 0L
     private var recoveryAfterBrewWaitIdleSerial = 0L
     private var brewWaitShotStarted = false
+    private var brewWaitPassiveShotStarted = false
+    private var passiveBrewWaitOwner: MachineWriteRecoveryState.Ownership? = null
     internal val brewWaitConsumedByActiveShot: Boolean
-        get() = brewWaitShotStarted &&
-            machineWriteRecovery.kind == MachineWriteRecoveryState.Kind.BREW_WAIT &&
-            ShotGate.active(shotState) &&
-            shotState != ExtractionState.OUTCOME_UNKNOWN
+        get() = machineWriteRecovery.kind == MachineWriteRecoveryState.Kind.BREW_WAIT && (
+            (brewWaitShotStarted && ShotGate.active(shotState) && shotState != ExtractionState.OUTCOME_UNKNOWN) ||
+                (brewWaitPassiveShotStarted && manualShotActive)
+            )
     internal val preheatMachineWaitingObserved: Boolean get() =
         livePassive(PassiveKind.PREHEAT)?.let { it.token==brewPreparation.requestId && it.machineWaiting }==true
     val brewPreparationState: BrewPreparation.State get() = brewPreparation.state
@@ -1647,6 +1650,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             series.interruptElapsed(endAlreadyObserved = shotState == ExtractionState.ENDED_OBSERVED && !manualShotActive)
         if (role == DeviceRole.COFFEE && state != DeviceState.READY &&
             passiveShot.disconnected() == PassiveShotDetector.Event.Interrupted) {
+            brewWaitPassiveShotStarted = false
+            passiveBrewWaitOwner = null
             resetRightLeverAutoState(clearSnapshot = false)
             val committed = passiveCommitted
             passiveCommitted = false
@@ -1873,6 +1878,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         else -> ShotHistory.LEVER_AUTO_CURVE_ID
                     }
                     passiveSlot = if (isRightLever) ShotHistory.RIGHT_LEVER_SLOT else 6
+                    consumeActivePreheatForPassiveShot(currentAddress)
                     resetRightLeverAutoState(clearSnapshot = true)
                     passiveScaleTare.begin(
                         id = provisionalId,
@@ -1993,12 +1999,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         markManualTerminal(ManualShotPresentationGate.Outcome.ENDED)
                         manualPresentation.ended(terminalManualPoints())
                         clearPassiveRecovery(requireDeviceMatch = true)
+                        clearPassiveBrewWaitRecovery(requireDeviceMatch = true)
                         passiveHistoryId = null
                         observeFeedbackEndCupCount(frame, receivedAtMs, elapsedNow())
                         finishSeries(true, passiveConfirmed = true)
                         if(fixtureShotEffects==null && !appVisibility.visible && !ShotGate.active(shotState))hub?.background()
                         event(ResourceMessage(R.string.service_event_manual_ended), "shot.passive_ended")
+                        refreshSafetyNotification()
                     } else {
+                        clearPassiveBrewWaitRecovery(requireDeviceMatch = true)
                         if (shortRinse && endedPassiveId != null) {
                             emitAnalyticsBrewFinished(
                                 shotId = endedPassiveId,
@@ -2010,6 +2019,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                             )
                         }
                         discardPassiveSeries(requireDeviceMatch = true, observedEnd = true)
+                        refreshSafetyNotification()
                     }
                     passiveScaleTare.reset()
                 }
@@ -2021,6 +2031,37 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if(frame is io.openhoyi.protocol.IdleTelemetry && !passiveShot.active)
             manualPresentation.observedIdle()
         if(frame is IdleTelemetry)attemptBoilerFallback()
+    }
+
+    private fun consumeActivePreheatForPassiveShot(currentAddress: String?) {
+        if (brewPreparation.state !in setOf(BrewPreparation.State.WAITING_TEMP, BrewPreparation.State.READY)) return
+        clearAutoPreheatOnShotStart()
+        brewPreparation.consumed()
+        if (machineWriteRecovery.kind == MachineWriteRecoveryState.Kind.BREW_WAIT &&
+            machineWriteRecovery.matchesDevice(currentAddress)
+        ) {
+            passiveBrewWaitOwner = machineWriteRecovery.captureOwnership()
+            brewWaitPassiveShotStarted = true
+            logs.record("brew_wait.consumed_by_passive_shot", mapOf(
+                "ownerId" to ownerId,
+                "slot" to passiveSlot.toString(),
+            ))
+        }
+    }
+
+    private fun clearPassiveBrewWaitRecovery(requireDeviceMatch: Boolean) {
+        if (!brewWaitPassiveShotStarted) return
+        val owner = passiveBrewWaitOwner
+        brewWaitPassiveShotStarted = false
+        passiveBrewWaitOwner = null
+        if (machineWriteRecovery.kind == MachineWriteRecoveryState.Kind.BREW_WAIT &&
+            (!requireDeviceMatch || machineWriteRecovery.matchesDevice(hub?.coffeeAddress))
+        ) {
+            if (!machineWriteRecovery.clear(owner)) {
+                event(ResourceMessage(R.string.service_event_preheat_clear_failed), "brew_wait.recovery_clear_failed")
+            }
+            passiveRequests.remove(PassiveKind.PREHEAT)
+        }
     }
 
     private fun resetRightLeverAutoState(clearSnapshot: Boolean) {
@@ -3702,6 +3743,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             refreshBusy = staleSettingsRefreshBusy || boilerSettingsRecoveryBusy || sleepScheduleRecoveryBusy,
             pendingChange = if (writeKind == MachineWriteRecoveryState.Kind.SETTING) settingsWrite.change else null,
             unsentQueueCount = unsentCount,
+            canDismiss = canDismissUnconfirmedWriteReminder,
         )
     }
 
@@ -5303,6 +5345,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 MachineWriteResult.Outcome.WAITING -> {
                     event(ResourceMessage(R.string.service_shot_preheat_written), "brew_wait.written",
                         display = !v2SettingEvidence || BuildConfig.BLE_SAME_ID_QA)
+                    if (manualShotActive) {
+                        consumeActivePreheatForPassiveShot(current.coffeeAddress)
+                        refreshSafetyNotification()
+                        return@done
+                    }
                     analyticsOrNull?.trackPreheatAction(
                         action = "start",
                         entry = analyticsPreheatEntry,
@@ -6990,18 +7037,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
     }
 
-    /**
-     * Explicit user dismissal from the Dynamic Island popover (works both online and offline /
-     * after switching to another coffee machine). Never dispatches any outbound BLE control write.
-     */
-    fun dismissUnconfirmedWriteReminder(): Boolean {
-        val target = MachineWriteAutoClearPolicy.evaluateUserDismiss(
+    private fun userDismissTarget(): MachineWriteAutoClearPolicy.Target =
+        MachineWriteAutoClearPolicy.evaluateUserDismiss(
             MachineWriteAutoClearPolicy.UserDismissFacts(
                 recoveryKind = machineWriteRecovery.kind,
                 manualSafetyPending = manualSafetyResource != null,
                 opaqueV2RecoveryFence = opaqueV2RecoveryFence,
                 splitOwned = machineOperations?.splitOwned == true,
-                shotActive = ShotGate.active(shotState) || shotRecovery.pending,
+                shotActive = ShotGate.active(shotState) || shotRecovery.pending || manualShotActive,
                 brewWaitConsumedByActiveShot = brewWaitConsumedByActiveShot,
                 brewState = brewPreparation.state,
                 settingsState = settingsWrite.state,
@@ -7010,6 +7053,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 sleepNowState = sleepNow.state,
             ),
         )
+
+    val canDismissUnconfirmedWriteReminder: Boolean
+        get() = userDismissTarget() != MachineWriteAutoClearPolicy.Target.NONE
+
+    /**
+     * Explicit user dismissal from the Dynamic Island popover, Home recovery banner, or Device Hub
+     * (works both online and offline / after switching to another coffee machine). Never dispatches
+     * any outbound BLE control write.
+     */
+    fun dismissUnconfirmedWriteReminder(): Boolean {
+        val target = userDismissTarget()
         if (target == MachineWriteAutoClearPolicy.Target.NONE) return false
         return applyMachineWriteClearTarget(target, logTagSuffix = "user_cleared")
     }
@@ -7197,6 +7251,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         finishBrewFeedback(false)
         if (isFirmwareVmActive) MockFirmwareVm.releaseDrivers()
         if (passiveShot.disconnected() == PassiveShotDetector.Event.Interrupted) {
+            brewWaitPassiveShotStarted = false
+            passiveBrewWaitOwner = null
             resetRightLeverAutoState(clearSnapshot = true)
             passiveScaleTare.reset()
             val committed = passiveCommitted
