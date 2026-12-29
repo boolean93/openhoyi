@@ -3807,7 +3807,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val overlap = SettingsReadbackPolicy.isBoiler(change) && allowsSplitBoiler()
         if(!overlap) machineControlSafetyMessage?.let { return it }
         val current = hub ?: return getString(R.string.service_unavailable)
-        if (temperatureWrite.busy) return getString(R.string.service_write_setting_pending)
+        if (temperatureWrite.busy || blockingSettingWriteState in setOf(
+                SettingsWriteTracker.State.WRITING,
+                SettingsWriteTracker.State.WAITING_READBACK,
+            )) return getString(R.string.service_write_setting_pending)
         if (cupResetBusy) return getString(R.string.service_write_cups_waiting)
         if (scheduleBusy && !overlap) return getString(R.string.service_write_schedule_waiting)
         if(overlap && (leverWriteBlock!=null || shotRecovery.pending)) return getString(R.string.service_v2_split_pending)
@@ -4803,6 +4806,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val current = hub ?: return getString(R.string.service_unavailable)
         if (cupResetBusy) return getString(R.string.service_write_cups_waiting)
         if (scheduleBusy) return getString(R.string.service_write_schedule_waiting)
+        if (sleepNow.state in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP))
+            return getString(R.string.service_write_sleep_pending)
         if (ShotGate.active(shotState)) return getString(R.string.service_write_sleep_shot_block)
         if (blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK))
             return getString(R.string.service_write_setting_waiting)
@@ -7199,7 +7204,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (machineOperations?.splitOwned == true || opaqueV2RecoveryFence) return
         val kind = machineWriteRecovery.kind
         if (kind != null && !MachineRecoveryWarningPolicy.isQuietNonSafety(kind)) return
-        if (ongoingMachineWrite) return
+        if (ongoingMachineWrite ||
+            MachineRecoveryActivity.isBusy(settingsWrite.state) ||
+            cupResetBusy ||
+            scheduleBusy ||
+            MachineRecoveryActivity.isBusy(sleepNow.state)
+        ) return
         var clearedSomething = false
         var prefix = "machine_write"
         if (kind != null && MachineRecoveryWarningPolicy.isQuietNonSafety(kind)) {
