@@ -1,19 +1,19 @@
 <resources>
-    <string name="recovery_guide_title_setting">上次设置未确认</string>
-    <string name="recovery_guide_title_schedule">每周开关机计划未确认</string>
-    <string name="recovery_guide_title_cups">累计杯数清零未确认</string>
-    <string name="recovery_guide_title_sleep">上次休眠未确认</string>
-    <string name="recovery_guide_title_preheat">上次预热状态未确认</string>
-    <string name="recovery_guide_title_shot">上次萃取结束未确认</string>
+    <string name="recovery_guide_title_setting">刚才的设置不确定改好没</string>
+    <string name="recovery_guide_title_schedule">定时开关机不确定存好没</string>
+    <string name="recovery_guide_title_cups">杯数不确定清零没</string>
+    <string name="recovery_guide_title_sleep">不确定机器睡着没</string>
+    <string name="recovery_guide_title_preheat">不确定机器还在不在加热</string>
+    <string name="recovery_guide_title_shot">先看一眼机器停没停水</string>
     <string name="recovery_guide_title_unknown">无法识别的历史记录</string>
 
-    <string name="recovery_guide_body_setting">刚才蓝牙断开，不确定设置是否已保存。连回咖啡机会自动同步当前设置，不会重复修改。</string>
-    <string name="recovery_guide_body_setting_item">修改“%1$s”时蓝牙断开，不确定是否已保存。连回咖啡机会自动同步，不会重复修改。</string>
-    <string name="recovery_guide_body_schedule">刚才蓝牙断开，每周开关机计划可能未完整保存。连回咖啡机会自动读取最新计划，不会重复保存。</string>
-    <string name="recovery_guide_body_cups">刚才蓝牙断开，不确定累计杯数是否已清零。连回咖啡机会自动读取当前杯数，不会重复清零。</string>
-    <string name="recovery_guide_body_sleep">刚才蓝牙断开，不确定咖啡机是否已进入休眠。连回机器会自动更新状态，不会重复休眠。</string>
-    <string name="recovery_guide_body_preheat">刚才蓝牙断开，不确定咖啡机是否已停止预热。连回机器会自动恢复，也可在萃取页点“取消预热”。</string>
-    <string name="recovery_guide_body_shot">上次萃取结束时蓝牙断开，请先确认咖啡机已停止出水，再恢复操作。</string>
+    <string name="recovery_guide_body_setting">刚才蓝牙断了，不确定设置保存没。你可以先看一眼机器，再重连同步核对；确认没问题也可以直接关掉这条提示（不会发送任何机器指令）。</string>
+    <string name="recovery_guide_body_setting_item">修改「%1$s」时蓝牙断了，不确定保存没。你可以先看一眼机器，再重连同步核对；确认没问题也可以直接关掉这条提示（不会发送任何机器指令）。</string>
+    <string name="recovery_guide_body_schedule">刚才蓝牙断了，不确定定时开关机计划存好没。你可以先看一眼机器，再重连核对计划；确认没问题也可以直接关掉这条提示（不会发送任何机器指令）。</string>
+    <string name="recovery_guide_body_cups">刚才蓝牙断了，不确定累计杯数清零没。你可以先看一眼机器，再重连核对杯数；确认没问题也可以直接关掉这条提示（不会发送任何机器指令）。</string>
+    <string name="recovery_guide_body_sleep">刚才蓝牙断了，不确定咖啡机睡着没（唤醒需拨动拨杆）。你可以先看一眼机器，再重连自动核对；确认没问题也可以直接关掉这条提示（不会发送任何机器指令）。</string>
+    <string name="recovery_guide_body_preheat">刚才蓝牙断了，不确定咖啡机还在不在加热。你可以先看一眼机器，再重连自动核对；确认没问题也可以直接关掉这条提示（不会发送任何机器指令）。</string>
+    <string name="recovery_guide_body_shot">刚才蓝牙断了。请确认咖啡机已停水，重连待机后再继续操作（历史记录不会被改动）。</string>
     <string name="recovery_guide_body_unknown">为避免误操作已暂停远程控制，请连回这台咖啡机后前往维护页导出诊断日志排查。</string>
     <string name="recovery_guide_unsent_summary">排队中的其余 %1$d 项设置已自动暂停，均未发送。</string>
 

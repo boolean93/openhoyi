@@ -40,9 +40,11 @@ class SafetyNotificationPresentationTest {
             assertNull(warning(resource,writeProgress=true))
             assertNull(warning(resource,writeProgress=false))
         }
+        assertNull(warning(R.string.machine_recovery_brew_wait,writeProgress=true))
+        assertEquals(R.string.machine_recovery_brew_wait,warning(R.string.machine_recovery_brew_wait,writeProgress=false))
         for (resource in listOf(R.string.service_v2_split_storage_failed,
             R.string.service_v2_split_recovery_blocked,R.string.service_v2_split_restart_required,
-            R.string.machine_recovery_brew_wait, R.string.machine_recovery_unknown)) {
+            R.string.machine_recovery_unknown)) {
             assertEquals(resource,warning(resource,writeProgress=true))
             assertEquals(resource,warning(resource,writeProgress=false))
         }

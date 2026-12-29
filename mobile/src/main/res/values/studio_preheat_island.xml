@@ -9,21 +9,21 @@
     <string name="island_alarm_pop_title">硬件阻断告警 · %1$s</string>
     <string name="island_alarm_pop_action">排查指引</string>
 
-    <string name="island_unknown_preheat_tablet">上次预热状态未确认 · 请检查咖啡机</string>
-    <string name="island_unknown_generic_tablet">上次操作未确认 · 请检查咖啡机</string>
-    <string name="island_unknown_preheat_phone">预热状态待确认</string>
-    <string name="island_unknown_phone">咖啡机状态待确认</string>
-    <string name="island_unknown_preheat_compact">预热待确认</string>
-    <string name="island_unknown_compact">状态待确认</string>
-    <string name="island_unknown_pop_title">咖啡机状态待确认</string>
-    <string name="island_unknown_pop_title_preheat">上次预热状态未确认</string>
-    <string name="island_unknown_pop_title_sleep">上次休眠未确认</string>
-    <string name="island_unknown_pop_title_setting">上次设置未确认</string>
-    <string name="island_unknown_pop_desc">刚才蓝牙断开，上次操作未能确认。连回咖啡机会自动恢复；若机器已关机或无异常，点右侧清除。</string>
-    <string name="island_unknown_pop_desc_preheat">刚才蓝牙断开，不确定咖啡机是否已停止预热。连回机器会自动恢复；若机器已关机或无异常，点右侧清除。</string>
-    <string name="island_unknown_pop_desc_sleep">刚才蓝牙断开，不确定咖啡机是否已进入休眠。连回机器会自动恢复；若机器已关机或无异常，点右侧清除。</string>
-    <string name="island_unknown_pop_desc_setting">刚才蓝牙断开，不确定设置是否已保存。连回机器会自动同步当前设置；若机器已关机或无异常，点右侧清除。</string>
-    <string name="island_unknown_pop_action">清除提醒</string>
+    <string name="island_unknown_preheat_tablet">刚断过蓝牙，不确定还在不在加热</string>
+    <string name="island_unknown_generic_tablet">刚断过蓝牙，请看一眼机器</string>
+    <string name="island_unknown_preheat_phone">不确定还在不在加热</string>
+    <string name="island_unknown_phone">看一眼咖啡机</string>
+    <string name="island_unknown_preheat_compact">看下停热没</string>
+    <string name="island_unknown_compact">待确认</string>
+    <string name="island_unknown_pop_title">刚才的操作不确定生效没</string>
+    <string name="island_unknown_pop_title_preheat">不确定机器还在不在加热</string>
+    <string name="island_unknown_pop_title_sleep">不确定机器睡着没</string>
+    <string name="island_unknown_pop_title_setting">刚才的设置不确定改好没</string>
+    <string name="island_unknown_pop_desc">刚才蓝牙断了，不确定上一步操作生效没。重连查到正常后会自动消失；你看过机器没事，点「关闭提醒」即可（不会操作咖啡机）。</string>
+    <string name="island_unknown_pop_desc_preheat">刚才蓝牙断了，不确定咖啡机还在不在加热。重连查到正常后会自动消失；你看过机器没事，点「关闭提醒」即可（不会操作咖啡机）。</string>
+    <string name="island_unknown_pop_desc_sleep">刚才蓝牙断了，不确定咖啡机睡着没。重连查到正常后会自动消失；你看过机器没事，点「关闭提醒」即可（不会操作咖啡机）。</string>
+    <string name="island_unknown_pop_desc_setting">刚才蓝牙断了，不确定设置保存没。重连同步后会自动消失；你看过机器没事，点「关闭提醒」即可（不会操作咖啡机）。</string>
+    <string name="island_unknown_pop_action">关闭提醒</string>
 
     <string name="island_dose_tablet">%1$s %2$sg 粉量待确认</string>
     <string name="island_dose_phone">%1$sg 粉量待确认</string>

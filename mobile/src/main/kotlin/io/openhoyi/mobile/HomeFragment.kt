@@ -170,7 +170,9 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         // Very short landscapes keep the existing one-dp inset so the entire
         // 48dp shortcut target remains reachable without compulsory scrolling.
         val shortcutBottomBreathingRoom = if (!shortHome) 8 else 0
-        val pageSide = dp(if (compactLandscape) 12 else 22)
+        val pageSideDp = if (compactLandscape) 12 else 22
+        val pageSide = dp(pageSideDp)
+        val topBannerEndMargin = dp(HomeTopBannerLayout.topOverlayEndMarginDp(phoneHome, shortHome, pageSideDp))
         val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             val inset = if (shortHome) 1 else 4
@@ -248,12 +250,20 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             setMargins(dp(24), dp(4), dp(24), dp(if (phoneLandscapeHome) 12 else if (shortHome) 4 else 12))
         })
         recoveryNotice = HomeRecoveryNotice(productStyle)
-        content.addView(recoveryNotice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        content.addView(recoveryNotice, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(if (shortHome) 2 else 4)
+            marginEnd = topBannerEndMargin
+            bottomMargin = dp(6)
+        })
         safetyWarning = text(recoveryNotice, "", 17, true).apply { visibility = View.GONE }
         acknowledgeManual = button(recoveryNotice, getString(R.string.home_recovery_button)) {
             val active=service
             if(active!=null && active.manualSafetyMessage==null && active.splitRecoveryChoices.isNotEmpty()) {
                 showSplitRecovery(active)
+                return@button
+            }
+            if (active != null && active.manualSafetyMessage == null && active.dismissUnconfirmedWriteReminder()) {
+                render()
                 return@button
             }
             val recoveryKind = if (service?.manualSafetyMessage == null)
@@ -315,7 +325,11 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             onConnect = { host.openCoffeeConnectionWizard() },
             onHelp = { host.openCoffeeConnectionHelp() },
         )
-        content.addView(connectBanner, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        content.addView(connectBanner, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(if (shortHome) 2 else 4)
+            marginEnd = topBannerEndMargin
+            bottomMargin = dp(6)
+        })
         prominentAlarm = TextView(host).apply {
             textSize = 16f
             typeface = TaskTypography.face(context, 700)
@@ -323,7 +337,10 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             background = HoyiUi.shape(host, R.color.mobile_accent_soft, 12, R.color.mobile_border)
             visibility = View.GONE
         }
-        content.addView(prominentAlarm, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        content.addView(prominentAlarm, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(12)
+            marginEnd = topBannerEndMargin
+        })
 
         // Device controls retain their live views and write gates in an explicit panel.
         // Only this auxiliary panel scrolls; the main task surface remains fixed.
@@ -1052,6 +1069,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         safetyWarning.visibility = if (warning == null) View.GONE else View.VISIBLE
         safetyWarning.show(warning.orEmpty())
         val splitRecovery=owner?.splitRecoveryChoices?.isNotEmpty()==true
+        val canDismissWrite = !splitRecovery && owner?.manualSafetyMessage == null &&
+            owner?.canDismissUnconfirmedWriteReminder == true
         val showAcknowledge = HomeRecoveryNoticePolicy.shouldShowAcknowledgeButton(
             splitRecovery = splitRecovery,
             hasManualSafetyMessage = owner?.manualSafetyMessage != null,
@@ -1060,10 +1079,12 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             brewWaitConsumedByActiveShot = owner?.brewWaitConsumedByActiveShot == true,
             machineWriteAcknowledgementAvailable = owner?.machineWriteAcknowledgementAvailable == true,
             localWriteProgress = localWriteProgress,
+            canDismissWrite = canDismissWrite,
         )
         acknowledgeManual.visibility = if (showAcknowledge) View.VISIBLE else View.GONE
+        acknowledgeManual.show(getString(if (canDismissWrite) R.string.home_recovery_clear else R.string.home_recovery_button))
         acknowledgeManual.isEnabled = if (owner?.manualSafetyMessage != null)
-            owner.shotRecoveryClearBlock == null else splitRecovery || owner?.machineWriteAcknowledgementAvailable == true
+            owner.shotRecoveryClearBlock == null else splitRecovery || canDismissWrite || owner?.machineWriteAcknowledgementAvailable == true
         recoveryNotice.updateVisibility()
         val shotActiveNow = owner?.shotState?.let(ShotGate::active) == true
         connectBanner.present(CoffeeConnectionGuidance.shouldShowHomeBanner(

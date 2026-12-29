@@ -798,8 +798,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 text = getString(R.string.lever_auto_mismatch_banner)
                 textSize = 13f
                 setTextColor(visual.warningInk)
-                maxLines = 2
-                ellipsize = android.text.TextUtils.TruncateAt.END
+                setSingleLine(false)
+                maxLines = Int.MAX_VALUE
+                ellipsize = null
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Button(host).apply {
                 text = getString(R.string.feedback_done)
@@ -2124,7 +2125,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 !attention.isNullOrBlank()
             )
         val unknownKindForIsland = when {
-            showPreheatRecovery || preparation == BrewPreparation.State.UNKNOWN || hasUnconsumedBrewWaitRecovery ->
+            showPreheatRecovery || preparation == BrewPreparation.State.UNKNOWN ||
+                (hasUnconsumedBrewWaitRecovery && preparation != BrewPreparation.State.CANCELLING) ->
                 ExtractionIslandQueue.UnknownWriteKind.PREHEAT
             else -> ExtractionIslandQueue.UnknownWriteKind.GENERIC
         }

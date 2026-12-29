@@ -15,7 +15,7 @@
     <string name="lever_changed">曲线或设备已变化，请重新选择</string>
     <string name="lever_record_failed">发送记录无法保存，已阻止继续操作</string>
     <string name="lever_firmware_unsupported">当前固件暂不支持设置拨杆配方</string>
-    <string name="lever_reconnect_original">请连接原咖啡机并等待空闲后处理</string>
+    <string name="lever_reconnect_original">请先连回刚才那台咖啡机，待机器空闲后再处理</string>
     <string name="lever_ack_action">知悉，结束本次尝试</string>
     <string name="lever_choose_curve">选择曲线</string>
     <string name="lever_auto_label">右拨杆自动萃取</string>

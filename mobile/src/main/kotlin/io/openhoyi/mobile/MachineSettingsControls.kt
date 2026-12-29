@@ -163,6 +163,10 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                     .putExtra(MainActivity.EXTRA_INITIAL_DESTINATION, TaskDestination.SETTINGS.name)
                     .putExtra("settingsSection", "maintenance"))
             },
+            onDismiss = {
+                service?.dismissUnconfirmedWriteReminder()
+                render()
+            },
         )
         fun buildQueueBanner(tagPrefix: String, fillColor: Int = style.surface): QueueBannerView {
             val root = LinearLayout(host).apply {
@@ -577,6 +581,10 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 onRefreshReadback = { refreshReadback() },
                 onAcknowledge = { showRecoveryConfirmDialog() },
                 onOpenMaintenance = { openSection("maintenance") },
+                onDismiss = {
+                    service?.dismissUnconfirmedWriteReminder()
+                    render()
+                },
             ).also { scheduleRecoveryCard = it }
             scheduleSection.addView(schedRecovery, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
             style.add(scheduleSection, standbyCard)
@@ -591,6 +599,10 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                     onRefreshReadback = { refreshReadback() },
                     onAcknowledge = { showRecoveryConfirmDialog() },
                     onOpenMaintenance = { openSection("maintenance") },
+                    onDismiss = {
+                        service?.dismissUnconfirmedWriteReminder()
+                        render()
+                    },
                 ).also { maintenanceRecoveryCard = it }
                 val maintWarning = ExtractionHistoryVisualStyle(host)
                 val maintBanner = style.text("", TaskProductVisualStyle.auxiliary, "settings/maintenance/blocked-banner").apply {

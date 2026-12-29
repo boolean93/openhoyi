@@ -27,6 +27,7 @@ class HomeRecoveryNoticePolicyTest {
                         brewWaitConsumedByActiveShot = false,
                         machineWriteAcknowledgementAvailable = true,
                         localWriteProgress = false,
+                        canDismissWrite = true,
                     ),
                 )
             }
@@ -59,7 +60,7 @@ class HomeRecoveryNoticePolicyTest {
                 localWriteProgress = false,
             ),
         )
-        // 3. True disconnected BREW_WAIT (unconsumed, not normal preheat)
+        // 3. True disconnected BREW_WAIT (unconsumed, not normal preheat, including offline dismiss)
         assertTrue(
             HomeRecoveryNoticePolicy.shouldShowAcknowledgeButton(
                 splitRecovery = false,
@@ -69,6 +70,18 @@ class HomeRecoveryNoticePolicyTest {
                 brewWaitConsumedByActiveShot = false,
                 machineWriteAcknowledgementAvailable = true,
                 localWriteProgress = false,
+            ),
+        )
+        assertTrue(
+            HomeRecoveryNoticePolicy.shouldShowAcknowledgeButton(
+                splitRecovery = false,
+                hasManualSafetyMessage = false,
+                machineWriteRecoveryKind = MachineWriteRecoveryState.Kind.BREW_WAIT,
+                brewPreparationState = BrewPreparation.State.IDLE,
+                brewWaitConsumedByActiveShot = false,
+                machineWriteAcknowledgementAvailable = false,
+                localWriteProgress = false,
+                canDismissWrite = true,
             ),
         )
         // Active normal preheat or shot-consumed BREW_WAIT stays quiet
