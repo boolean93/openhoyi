@@ -736,16 +736,14 @@ internal class ExtractionHeaderBeanBinder(
         }
         if (horizontalActions != null) {
             val (leftAction, rightAction) = horizontalActions
-            val row = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                isBaselineAligned = false
-                tag = "app-dialog-actions"
-            }
+            val equalMinHeight = dp(56)
+            val buttonGap = dp(8)
             val leftBtn = android.widget.Button(activity).apply {
                 text = leftAction.label
                 tag = "app-dialog-negative"
                 style.button(this, primary = false, outline = true)
+                minHeight = equalMinHeight
+                minimumHeight = equalMinHeight
                 setSingleLine(false); maxLines = Int.MAX_VALUE; ellipsize = null
                 setOnClickListener { dialog.dismiss(); leftAction.onClick() }
             }
@@ -753,11 +751,43 @@ internal class ExtractionHeaderBeanBinder(
                 text = rightAction.label
                 tag = "app-dialog-positive"
                 style.button(this, primary = true, outline = false)
+                minHeight = equalMinHeight
+                minimumHeight = equalMinHeight
                 setSingleLine(false); maxLines = Int.MAX_VALUE; ellipsize = null
                 setOnClickListener { dialog.dismiss(); rightAction.onClick() }
             }
-            row.addView(leftBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
-            row.addView(rightBtn, LinearLayout.LayoutParams(0, -2, 1f))
+            val row = object : LinearLayout(activity) {
+                init {
+                    orientation = HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isBaselineAligned = false
+                    tag = "app-dialog-actions"
+                    addView(leftBtn, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = buttonGap })
+                    addView(rightBtn, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+                }
+
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+                    if (widthMode == MeasureSpec.UNSPECIFIED) {
+                        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                        return
+                    }
+                    val totalWidth = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+                    val eachWidth = ((totalWidth - buttonGap) / 2).coerceAtLeast(0)
+                    val wSpec = MeasureSpec.makeMeasureSpec(eachWidth, MeasureSpec.EXACTLY)
+                    val freeH = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                    leftBtn.measure(wSpec, freeH)
+                    rightBtn.measure(wSpec, freeH)
+                    val matchedHeight = maxOf(equalMinHeight, leftBtn.measuredHeight, rightBtn.measuredHeight)
+                    val exactH = MeasureSpec.makeMeasureSpec(matchedHeight, MeasureSpec.EXACTLY)
+                    leftBtn.measure(wSpec, exactH)
+                    rightBtn.measure(wSpec, exactH)
+                    setMeasuredDimension(
+                        MeasureSpec.getSize(widthMeasureSpec),
+                        matchedHeight + paddingTop + paddingBottom,
+                    )
+                }
+            }
             actionsBox.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
         verticalActions.forEachIndexed { idx, (act, isPrimary) ->
@@ -807,6 +837,7 @@ internal class ExtractionHeaderBeanBinder(
         doseMg: Long,
         batchId: String?,
     ) {
+        if (isLocked()) return
         val dialIn = app.latestDialInNoteForBean(beanId)
         val lastGrind = dialIn?.grind ?: app.lastGrindForBean(beanId)
         val flavorNotes = app.beanFlavorFor(beanId)
@@ -823,12 +854,15 @@ internal class ExtractionHeaderBeanBinder(
             showDefaultBadge = true,
             body = buildInfoRowsView(model),
             horizontalActions = AppDialog.Action(activity.getString(R.string.extraction_bean_skip_action)) {
+                if (isLocked()) return@Action
                 app.skipNextShotDefaultBean()
                 onRefresh()
             } to AppDialog.Action(activity.getString(R.string.extraction_bean_info_change)) {
+                if (isLocked()) return@Action
                 openBeanPrep(batchId)
             },
             footerLink = activity.getString(R.string.extraction_bean_clear_default) to {
+                if (isLocked()) return@to
                 app.clearDefaultExtractionBean()
                 onRefresh()
             },
@@ -839,6 +873,7 @@ internal class ExtractionHeaderBeanBinder(
         app: MobileApplication,
         override: DefaultBeanResolver.EffectiveBeanState.ExplicitOverride,
     ) {
+        if (isLocked()) return
         val dose = override.dose
         val beanName = app.beanDisplayNameFor(dose.beanId, dose.beanName)
         val dialIn = app.latestDialInNoteForBean(dose.beanId)
@@ -857,6 +892,7 @@ internal class ExtractionHeaderBeanBinder(
         }
         val footerLink: Pair<String, () -> Unit>? = if (dose.deductOnBrew) {
             activity.getString(R.string.extraction_bean_cancel_override) to {
+                if (isLocked()) return@to
                 app.cancelDeferredPreparation()
                 onRefresh()
             }
@@ -868,6 +904,7 @@ internal class ExtractionHeaderBeanBinder(
             showDefaultBadge = false,
             body = buildInfoRowsView(model, topNotice = notice),
             horizontalActions = AppDialog.Action(activity.getString(R.string.extraction_bean_set_as_default)) {
+                if (isLocked()) return@Action
                 app.setDefaultExtractionBean(
                     beanId = dose.beanId,
                     preferredBatchId = dose.batchId,
@@ -876,6 +913,7 @@ internal class ExtractionHeaderBeanBinder(
                 )
                 onRefresh()
             } to AppDialog.Action(activity.getString(R.string.extraction_bean_info_change)) {
+                if (isLocked()) return@Action
                 openBeanPrep(dose.batchId)
             },
             footerLink = footerLink,
@@ -886,6 +924,7 @@ internal class ExtractionHeaderBeanBinder(
         app: MobileApplication,
         state: DefaultBeanResolver.EffectiveBeanState,
     ) {
+        if (isLocked()) return
         val (title, message, useRemaining) = when (state) {
             is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient -> Triple(
                 activity.getString(R.string.extraction_bean_fallback_insufficient_title),
@@ -929,6 +968,7 @@ internal class ExtractionHeaderBeanBinder(
             actions += AppDialog.Action(
                 activity.getString(R.string.extraction_bean_fallback_use_remaining, remText),
             ) {
+                if (isLocked()) return@Action
                 performQuickRefill(
                     app,
                     ExtractionHeaderBean.RefillOutcome.Ready(
@@ -943,12 +983,14 @@ internal class ExtractionHeaderBeanBinder(
             actions += AppDialog.Action(
                 activity.getString(R.string.extraction_bean_fallback_change_default),
             ) {
+                if (isLocked()) return@Action
                 openBeanPrep(null, precheckSetDefault = true)
             } to false
         } else {
             actions += AppDialog.Action(
                 activity.getString(R.string.extraction_bean_fallback_change_default),
             ) {
+                if (isLocked()) return@Action
                 openBeanPrep(null, precheckSetDefault = true)
             } to true
         }
@@ -958,6 +1000,7 @@ internal class ExtractionHeaderBeanBinder(
             body = body,
             verticalActions = actions,
             footerLink = activity.getString(R.string.extraction_bean_clear_default) to {
+                if (isLocked()) return@to
                 app.clearDefaultExtractionBean()
                 onRefresh()
             },
@@ -1105,6 +1148,7 @@ internal class ExtractionHeaderBeanBinder(
                     showLeadingIcon = false,
                 )
                 quickActionView.setOnClickListener {
+                    if (isLocked()) return@setOnClickListener
                     app.defaultBeanPreferences.restoreAfterSkip()
                     onRefresh()
                 }

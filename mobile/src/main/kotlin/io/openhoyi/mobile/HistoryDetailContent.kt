@@ -571,10 +571,12 @@ private fun ThemedActivity.showHistoryMoreActions(
                 .setPositiveButton(R.string.history_revert_bean_confirm) { _, _ ->
                     val outcome = runCatching {
                         val journal = app.journalResult.getOrThrow()
-                        prepForRevert.revertSettledShot(
+                        DefaultBeanShotBinder.revertSettledShot(
                             shotId = entry.id,
+                            preparation = prepForRevert,
                             inventory = invForRevert,
                             journal = journal,
+                            preference = app.defaultBeanPreferences,
                             reason = getString(R.string.dose_revert_ledger_reason),
                         )
                     }.getOrNull()

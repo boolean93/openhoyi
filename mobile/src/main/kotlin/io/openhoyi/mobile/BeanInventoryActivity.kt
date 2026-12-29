@@ -376,10 +376,30 @@ class BeanInventoryActivity : ThemedActivity() {
             }
         }
         val app = application as MobileApplication
+        val defaultCfg = app.defaultBeanPreferences.current()
+        val metadataStore = app.beanMetadataResult.getOrNull()
+        val defaultBadgeTargetBatchId = DefaultBeanResolver.resolvedDefaultBadgeBatchId(
+            defaultConfig = defaultCfg,
+            batches = DefaultBeanResolver.snapshotsFrom(inventory, metadataStore),
+            lastDoseMgForBean = app::lastDoseMgForBean,
+        )
         batches.forEach { item ->
             val beanFlavor = app.beanFlavorFor(item.batch.bean.id)
+            val isArchived = app.isBatchArchived(item.batch.id)
+            val storageStatus = metadataStore?.effectiveStorageStatus(item.batch.id).orEmpty()
+            val isDisabled = isArchived ||
+                storageStatus.equals(BeanMetadataStore.STATUS_DONE, ignoreCase = true) ||
+                storageStatus.equals(BeanMetadataStore.STATUS_FROZEN, ignoreCase = true)
+            val showDefaultBadge = DefaultBeanResolver.shouldShowListDefaultBadge(
+                batchId = item.batch.id,
+                beanId = item.batch.bean.id,
+                isDisabled = isDisabled,
+                defaultBeanId = defaultCfg?.beanId,
+                resolvedTargetBatchId = defaultBadgeTargetBatchId,
+            )
             val description = listOfNotNull(
                 item.batch.bean.name,
+                if (showDefaultBadge) getString(R.string.default_bean_toggle_label) else null,
                 beanFlavor,
                 getString(R.string.beans_balance, BeanQuantity.formatGrams(item.balanceMg)) +
                     " · " + getString(R.string.beans_batch_id, beanBatchNumber(inventory, item.batch.id)),
@@ -402,7 +422,7 @@ class BeanInventoryActivity : ThemedActivity() {
             val metaParts = beanInventoryV3Support.rowMetaParts(this, app, item.batch)
             val resolvedRowName = app.beanDisplayNameFor(item.batch.bean.id, item.batch.bean.name)
             val nameView = productStyle.text(resolvedRowName, TaskProductVisualStyle.body, "$semantic/name")
-            if (app.defaultBeanPreferences.isDefaultBean(item.batch.bean.id)) {
+            if (showDefaultBadge) {
                 productStyle.add(
                     identity,
                     DefaultBeanUi.createNameWithDefaultBadge(this, productStyle, nameView, "$semantic/default-badge"),

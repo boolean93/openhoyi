@@ -26,26 +26,19 @@ internal object DefaultBeanUi {
      * Compact 18dp solid high-contrast "默认" / "Default" pill badge.
      * - Studio Light: #111113 fill, #FFFFFF text
      * - Studio Dark / OLED: #FFFFFF fill, #000000 text
-     * - Classic: accent fill, #FFFFFF text
+     * - Classic Light/Dark: theme accent fill with adaptive high-contrast onAccent foreground
      */
     fun createDefaultBadge(
         context: Context,
         style: TaskProductVisualStyle,
         tag: String = "product/default-bean/badge",
     ): TextView {
-        val dark = isDarkTheme(context)
-        val fillColor = when {
-            style.studio && dark -> Color.WHITE
-            style.studio -> Color.parseColor("#111113")
-            else -> style.accent
-        }
-        val textColor = when {
-            style.studio && dark -> Color.BLACK
-            else -> Color.WHITE
-        }
+        val fillColor = style.accent
+        val textColor = style.onAccent
         return TextView(context).apply {
             this.tag = tag
             text = context.getString(R.string.default_bean_badge)
+            contentDescription = context.getString(R.string.default_bean_toggle_label)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = TaskTypography.face(context, 500)
             includeFontPadding = false
@@ -134,6 +127,7 @@ internal object DefaultBeanUi {
             isClickable = true
             isFocusable = true
             style.clickable(this)
+            contentDescription = "${activity.getString(R.string.default_bean_toggle_label)} · $beanName"
         }
         val label = style.text(
             activity.getString(R.string.default_bean_toggle_label),
@@ -142,7 +136,7 @@ internal object DefaultBeanUi {
         )
         val toggle = HoyiSwitch(activity).apply {
             tag = "$tagPrefix/default-bean-switch"
-            contentDescription = activity.getString(R.string.default_bean_toggle_label)
+            contentDescription = "${activity.getString(R.string.default_bean_toggle_label)} · $beanName"
             isChecked = isDefault
             jumpDrawablesToCurrentState()
         }

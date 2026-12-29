@@ -21,7 +21,31 @@ internal object DefaultBeanResolver {
         val beanName: String,
         val balanceMg: Long,
         val archived: Boolean,
-    )
+        val storageStatus: String = "",
+        val openedOnEpochDay: Long? = null,
+        val roastedOnEpochDay: Long? = null,
+        val purchasedOnEpochDay: Long? = null,
+    ) {
+        val isDisabled: Boolean
+            get() = archived ||
+                storageStatus.equals(BeanMetadataStore.STATUS_DONE, ignoreCase = true) ||
+                storageStatus.equals(BeanMetadataStore.STATUS_FROZEN, ignoreCase = true)
+    }
+
+    private val earliestOpenedComparator = Comparator<BatchSnapshot> { a, b ->
+        compareNullableEpochDay(a.openedOnEpochDay, b.openedOnEpochDay)
+            .takeIf { it != 0 }
+            ?: compareNullableEpochDay(a.roastedOnEpochDay, b.roastedOnEpochDay)
+                .takeIf { it != 0 }
+            ?: compareNullableEpochDay(a.purchasedOnEpochDay, b.purchasedOnEpochDay)
+    }
+
+    private fun compareNullableEpochDay(a: Long?, b: Long?): Int = when {
+        a != null && b != null -> a.compareTo(b)
+        a != null -> -1
+        b != null -> 1
+        else -> 0
+    }
 
     sealed interface EffectiveBeanState {
         /** Highest priority: explicit single-cup BeanPreparation override. */
@@ -151,7 +175,7 @@ internal object DefaultBeanResolver {
             )
         }
         val resolvedName = displayName?.takeIf { it.isNotBlank() } ?: beanBatches.first().beanName
-        val activeBatches = beanBatches.filter { !it.archived }
+        val activeBatches = beanBatches.filter { !it.isDisabled }
         if (activeBatches.isEmpty()) {
             return EffectiveBeanState.DefaultArchived(
                 beanId = beanId,
@@ -169,12 +193,12 @@ internal object DefaultBeanResolver {
             )
         }
 
-        val bestFit = activeBatches
+        val earliestEligible = activeBatches
             .filter { it.balanceMg >= doseMg }
-            .maxByOrNull { it.balanceMg }
-        if (bestFit != null) {
+            .minWithOrNull(earliestOpenedComparator)
+        if (earliestEligible != null) {
             return EffectiveBeanState.DefaultReady(
-                batchId = bestFit.batchId,
+                batchId = earliestEligible.batchId,
                 beanId = beanId,
                 beanName = resolvedName,
                 doseMg = doseMg,
@@ -197,6 +221,42 @@ internal object DefaultBeanResolver {
         )
     }
 
+    /**
+     * Determines whether a bean inventory list row should show the solid "默认" badge.
+     * Archived/disabled old batches never show the badge; when an active batch is resolved as the
+     * current target (ready or highest-remaining insufficient batch), only that active batch row is badged.
+     */
+    fun shouldShowListDefaultBadge(
+        batchId: String,
+        beanId: String,
+        isDisabled: Boolean,
+        defaultBeanId: String?,
+        resolvedTargetBatchId: String?,
+    ): Boolean {
+        if (isDisabled || defaultBeanId.isNullOrBlank() || beanId != defaultBeanId) return false
+        return resolvedTargetBatchId == null || batchId == resolvedTargetBatchId
+    }
+
+    fun resolvedDefaultBadgeBatchId(
+        defaultConfig: DefaultBeanPreference.Config?,
+        batches: List<BatchSnapshot>,
+        lastDoseMgForBean: (String) -> Long? = { null },
+    ): String? {
+        if (defaultConfig == null) return null
+        return when (
+            val state = evaluateDefaultBean(
+                config = defaultConfig,
+                batches = batches,
+                lastDoseMg = lastDoseMgForBean(defaultConfig.beanId),
+                displayName = null,
+            )
+        ) {
+            is EffectiveBeanState.DefaultReady -> state.batchId
+            is EffectiveBeanState.DefaultInsufficient -> state.batchId
+            else -> null
+        }
+    }
+
     fun snapshotsFrom(
         inventory: BeanInventory,
         metadata: BeanMetadataStore?,
@@ -208,6 +268,10 @@ internal object DefaultBeanResolver {
             beanName = metadata?.displayNameOf(beanId) ?: item.batch.bean.name,
             balanceMg = item.balanceMg,
             archived = metadata?.isArchived(item.batch.id) == true,
+            storageStatus = metadata?.effectiveStorageStatus(item.batch.id).orEmpty(),
+            openedOnEpochDay = (metadata?.effectiveOpenedOn(item.batch) ?: item.batch.openedOn)?.toEpochDay(),
+            roastedOnEpochDay = (metadata?.effectiveRoastedOn(item.batch) ?: item.batch.roastedOn)?.toEpochDay(),
+            purchasedOnEpochDay = item.batch.purchasedOn?.toEpochDay(),
         )
     }
 }
@@ -347,6 +411,39 @@ internal object DefaultBeanShotBinder {
             }
         }
     }.getOrDefault(false)
+
+    /**
+     * Reverts a settled shot while preventing auto-default shots (or historical shots when a default
+     * bean is active) from writing back a stale `shotId = null` explicit pending preparation.
+     */
+    fun revertSettledShot(
+        shotId: String,
+        preparation: BeanPreparation,
+        inventory: BeanInventory,
+        journal: BrewJournal,
+        preference: DefaultBeanPreference?,
+        reason: String,
+    ): BeanPreparation.RevertOutcome {
+        val current = preparation.current()
+        val isMatchingCurrent = current != null && current.shotId == shotId
+        val isAutoDefaultShot = isMatchingCurrent && DefaultBeanResolver.isAutoDefaultEventId(current?.eventId)
+        val hasActiveDefault = preference?.current() != null
+        val restorePending = when {
+            isAutoDefaultShot -> false
+            isMatchingCurrent -> true
+            hasActiveDefault -> false
+            else -> true
+        }
+        val outcome = preparation.revertSettledShot(
+            shotId = shotId,
+            inventory = inventory,
+            journal = journal,
+            reason = reason,
+            restorePending = restorePending,
+        )
+        cleanupReleasedDefaultDose(preparation)
+        return outcome
+    }
 
     /**
      * Handles post-shot settlement side effects:

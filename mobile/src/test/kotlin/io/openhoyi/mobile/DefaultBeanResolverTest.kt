@@ -300,10 +300,32 @@ class DefaultBeanResolverTest {
         DefaultBeanShotBinder.onShotFinished(true, realEv, true, realReport, prep, inventory, metadata, pref)
         assertEquals(82_000L, inventory.batches().single().balanceMg)
 
-        val revert = prep.revertSettledShot("lever-real", inventory, journal, "非萃取退回")
+        val revert = DefaultBeanShotBinder.revertSettledShot(
+            shotId = "lever-real",
+            preparation = prep,
+            inventory = inventory,
+            journal = journal,
+            preference = pref,
+            reason = "非萃取退回",
+        )
         assertEquals(BeanPreparation.RevertOutcome.REVERTED, revert)
         assertEquals(100_000L, inventory.batches().single().balanceMg)
         assertNull(journal.find("lever-real")?.notes?.beanId)
+        // Auto-default revert must NOT leave a stale shotId=null explicit pending dose.
+        assertNull(prep.current())
+
+        // 24 hours later a passive lever shot still claims the default bean (not expired by 2h explicit window).
+        now += 24L * 60L * 60L * 1000L
+        val afterRevertClaim = DefaultBeanShotBinder.claimForPassiveShot(
+            shotId = "lever-after-revert",
+            preparation = prep,
+            inventory = inventory,
+            metadata = metadata,
+            preference = pref,
+            nowMs = now,
+        )
+        assertNotNull(afterRevertClaim)
+        assertEquals("bean-a", afterRevertClaim!!.beanId)
     }
 
     @Test
@@ -368,5 +390,188 @@ class DefaultBeanResolverTest {
         DefaultBeanShotBinder.onShotFinished(true, ev2, false, report2, prep, inventory, metadata, pref)
         assertEquals(0L, inventory.batches().single().balanceMg)
         assertEquals(19_000L, pref.current()?.doseMg)
+    }
+
+    @Test
+    fun rolloverPrefersEarliestOpenedBatchThenRoastedThenPurchasedOverLargestBalance() {
+        val batches = listOf(
+            // New full bag opened later: must NOT beat earlier opened half bag.
+            DefaultBeanResolver.BatchSnapshot(
+                batchId = "b-new-full",
+                beanId = "bean-a",
+                beanName = "耶加雪菲",
+                balanceMg = 250_000L,
+                archived = false,
+                openedOnEpochDay = 20_500L,
+                roastedOnEpochDay = 20_495L,
+            ),
+            // Earlier opened half bag (still >= 18g): must be picked first.
+            DefaultBeanResolver.BatchSnapshot(
+                batchId = "b-old-half",
+                beanId = "bean-a",
+                beanName = "耶加雪菲",
+                balanceMg = 45_000L,
+                archived = false,
+                openedOnEpochDay = 20_480L,
+                roastedOnEpochDay = 20_470L,
+            ),
+            // Unopened full bag: loses to opened bag.
+            DefaultBeanResolver.BatchSnapshot(
+                batchId = "b-unopened",
+                beanId = "bean-a",
+                beanName = "耶加雪菲",
+                balanceMg = 250_000L,
+                archived = false,
+                openedOnEpochDay = null,
+                roastedOnEpochDay = 20_460L,
+            ),
+        )
+        val resolved = DefaultBeanResolver.resolve(
+            defaultConfig = DefaultBeanPreference.Config("bean-a", "b-depleted-old", 18_000L),
+            skipNextShot = false,
+            explicitPendingDose = null,
+            batches = batches,
+        )
+        assertEquals(
+            DefaultBeanResolver.EffectiveBeanState.DefaultReady("b-old-half", "bean-a", "耶加雪菲", 18_000L),
+            resolved,
+        )
+
+        // When no batch has openedOn, falls back to earliest roastedOn then purchasedOn.
+        val unopenedBatches = listOf(
+            DefaultBeanResolver.BatchSnapshot(
+                batchId = "b-roast-late",
+                beanId = "bean-a",
+                beanName = "耶加雪菲",
+                balanceMg = 250_000L,
+                archived = false,
+                openedOnEpochDay = null,
+                roastedOnEpochDay = 20_490L,
+                purchasedOnEpochDay = 20_492L,
+            ),
+            DefaultBeanResolver.BatchSnapshot(
+                batchId = "b-roast-early",
+                beanId = "bean-a",
+                beanName = "耶加雪菲",
+                balanceMg = 60_000L,
+                archived = false,
+                openedOnEpochDay = null,
+                roastedOnEpochDay = 20_470L,
+                purchasedOnEpochDay = 20_495L,
+            ),
+        )
+        val fallbackResolved = DefaultBeanResolver.resolve(
+            defaultConfig = DefaultBeanPreference.Config("bean-a", null, 18_000L),
+            skipNextShot = false,
+            explicitPendingDose = null,
+            batches = unopenedBatches,
+        )
+        assertEquals(
+            DefaultBeanResolver.EffectiveBeanState.DefaultReady("b-roast-early", "bean-a", "耶加雪菲", 18_000L),
+            fallbackResolved,
+        )
+    }
+
+    @Test
+    fun treatsStatusDoneAndFrozenAsDisabledAndHidesListBadgeOnArchivedBatches() {
+        val doneOnly = listOf(
+            DefaultBeanResolver.BatchSnapshot(
+                batchId = "b-done",
+                beanId = "bean-a",
+                beanName = "耶加雪菲",
+                balanceMg = 50_000L,
+                archived = false,
+                storageStatus = BeanMetadataStore.STATUS_DONE,
+            ),
+        )
+        assertEquals(
+            DefaultBeanResolver.EffectiveBeanState.DefaultArchived("bean-a", "耶加雪菲"),
+            DefaultBeanResolver.resolve(
+                defaultConfig = DefaultBeanPreference.Config("bean-a", "b-done", 18_000L),
+                skipNextShot = false,
+                explicitPendingDose = null,
+                batches = doneOnly,
+            ),
+        )
+
+        val frozenOnly = listOf(
+            DefaultBeanResolver.BatchSnapshot(
+                batchId = "b-frozen",
+                beanId = "bean-a",
+                beanName = "耶加雪菲",
+                balanceMg = 100_000L,
+                archived = false,
+                storageStatus = BeanMetadataStore.STATUS_FROZEN,
+            ),
+        )
+        assertEquals(
+            DefaultBeanResolver.EffectiveBeanState.DefaultArchived("bean-a", "耶加雪菲"),
+            DefaultBeanResolver.resolve(
+                defaultConfig = DefaultBeanPreference.Config("bean-a", "b-frozen", 18_000L),
+                skipNextShot = false,
+                explicitPendingDose = null,
+                batches = frozenOnly,
+            ),
+        )
+
+        val mixed = listOf(
+            DefaultBeanResolver.BatchSnapshot("b-old-arch", "bean-a", "耶加雪菲", 0L, archived = true, storageStatus = BeanMetadataStore.STATUS_DONE),
+            DefaultBeanResolver.BatchSnapshot("b-active", "bean-a", "耶加雪菲", 180_000L, archived = false, storageStatus = BeanMetadataStore.STATUS_STOCK),
+        )
+        val cfg = DefaultBeanPreference.Config("bean-a", "b-old-arch", 18_000L)
+        val targetBatchId = DefaultBeanResolver.resolvedDefaultBadgeBatchId(cfg, mixed)
+        assertEquals("b-active", targetBatchId)
+        assertFalse(
+            DefaultBeanResolver.shouldShowListDefaultBadge("b-old-arch", "bean-a", isDisabled = true, defaultBeanId = "bean-a", resolvedTargetBatchId = targetBatchId),
+        )
+        assertTrue(
+            DefaultBeanResolver.shouldShowListDefaultBadge("b-active", "bean-a", isDisabled = false, defaultBeanId = "bean-a", resolvedTargetBatchId = targetBatchId),
+        )
+    }
+
+    @Test
+    fun revertingHistoricalShotDoesNotHijackCurrentDefaultWhileExplicitShotStillRestores() {
+        val inventory = BeanInventory(MemInventoryStorage())
+        inventory.addBatch("add-a", BeanBatch("batch-a", Bean("bean-a", "旧豆A"), 100_000L))
+        inventory.addBatch("add-b", BeanBatch("batch-b", Bean("bean-b", "新默认豆B"), 100_000L))
+        val metadata = BeanMetadataStore(MemTextStorage())
+        val journal = BrewJournal(MemTextStorage())
+        val prep = BeanPreparation(MemTextStorage())
+        val pref = DefaultBeanPreference(MemDefaultPrefStorage())
+
+        // Shot 1: Explicit single-cup prep with bean A (no default configured yet).
+        prep.prepare("explicit-1", "batch-a", "bean-a", "旧豆A", 18_000L, inventory)
+        prep.claim("shot-explicit-1")
+        journal.observe(BrewJournal.Observation("shot-explicit-1", "factory-v3-001", 1_000L, 29_000L, 28_000L, "ENDED", null, 3600, 28, 1, null, false))
+        val ev1 = BeanPreparation.ShotEvidence(ShotHistory.Status.ENDED, "factory-v3-001", 7, true, 28, endedAtMs = 29_000L, points = brewingPoints())
+        prep.settlePending(journal, inventory) { ev1 }
+        assertEquals(82_000L, inventory.batches().first { it.batch.id == "batch-a" }.balanceMg)
+
+        // Reverting an explicit single-cup shot preserves original restore-to-pending behavior.
+        val explicitRevert = DefaultBeanShotBinder.revertSettledShot("shot-explicit-1", prep, inventory, journal, pref, "误记")
+        assertEquals(BeanPreparation.RevertOutcome.REVERTED, explicitRevert)
+        assertEquals(100_000L, inventory.batches().first { it.batch.id == "batch-a" }.balanceMg)
+        assertEquals("bean-a", prep.current()?.beanId)
+        assertNull(prep.current()?.shotId)
+        prep.cancel()
+
+        // Shot 2: Historical auto-default shot with bean A, then user switches default bean to bean B.
+        pref.set("bean-a", "batch-a", 18_000L)
+        DefaultBeanShotBinder.claimForAppShot("shot-old-a", prep, inventory, metadata, pref)
+        journal.observe(BrewJournal.Observation("shot-old-a", "factory-v3-001", 40_000L, 68_000L, 28_000L, "ENDED", null, 3600, 28, 1, null, false))
+        val ev2 = BeanPreparation.ShotEvidence(ShotHistory.Status.ENDED, "factory-v3-001", 7, true, 28, endedAtMs = 68_000L, points = brewingPoints())
+        prep.settlePending(journal, inventory) { ev2 }
+
+        // User switches default to bean B, then reverts older shot-old-a from history detail.
+        pref.set("bean-b", "batch-b", 19_000L)
+        val histRevert = DefaultBeanShotBinder.revertSettledShot("shot-old-a", prep, inventory, journal, pref, "历史退豆")
+        assertEquals(BeanPreparation.RevertOutcome.REVERTED, histRevert)
+        assertEquals(100_000L, inventory.batches().first { it.batch.id == "batch-a" }.balanceMg)
+        assertNull(prep.current())
+
+        // Next cup cleanly resolves to new default bean B without being hijacked by reverted bean A.
+        val nextClaim = DefaultBeanShotBinder.claimForAppShot("shot-new-b", prep, inventory, metadata, pref)
+        assertEquals("bean-b", nextClaim?.beanId)
+        assertEquals(19_000L, nextClaim?.amountMg)
     }
 }

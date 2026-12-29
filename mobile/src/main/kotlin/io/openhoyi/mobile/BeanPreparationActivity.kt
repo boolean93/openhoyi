@@ -156,9 +156,16 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         }, LinearLayout.LayoutParams(-1, 0, 1f))
         val defaultOptionHost = style.column("product/preparation/default-option-host").apply {
             visibility = View.GONE
-        }.also { workspace.defaultOptionBar = it }
+        }.also {
+            workspace.defaultOptionBar = it
+            workspace.supportContent = support
+        }
+        workspace.secondaryBody.addView(defaultOptionHost, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = style.dp(8)
+            bottomMargin = style.dp(2)
+        })
         val actions = style.column("product/preparation/actions").also { workspace.actions = it }
-        workspace.secondaryBody.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+        workspace.secondaryBody.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
         fun action(value: String, primary: Boolean = false, onClick: () -> Unit): Button =
             HoyiUi.button(this, actions, value, primary = primary, action = onClick).apply {
                 style.button(this, primary, outline = !primary)
@@ -773,9 +780,6 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         style.add(support, style.text(getString(R.string.dose_confirm_deducts_hint), TaskProductVisualStyle.auxiliary, "product/preparation/deduct-hint", true), 8)
         defaultOptionHost.visibility = View.VISIBLE
         defaultOptionHost.removeAllViews()
-        support.addView(defaultOptionHost, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = style.dp(10)
-        })
         val defaultCheckBoxView = View(this).apply {
             tag = "product/preparation/set-default-checkbox"
         }
@@ -795,30 +799,74 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         ).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
             visibility = View.GONE
         }
-        val defaultOptionRow = style.row("product/preparation/set-default-row").apply {
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = style.dp(48)
-            setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
-            isClickable = true
-            isFocusable = true
-            val shape = style.shape(style.page, outline = true, radius = 12)
-            val mask = style.shape(android.graphics.Color.WHITE, radius = 12)
-            background = android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(style.selected),
-                shape,
-                mask,
-            )
-            keepOwnBackdropTreatment()
+        val checkGap = style.dp(10)
+        val hintGap = style.dp(8)
+        val defaultOptionRow = object : LinearLayout(this) {
+            init {
+                orientation = HORIZONTAL
+                tag = "product/preparation/set-default-row"
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                minimumHeight = style.dp(48)
+                setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+                isClickable = true
+                isFocusable = true
+                val shape = style.shape(style.page, outline = true, radius = 12)
+                val mask = style.shape(android.graphics.Color.WHITE, radius = 12)
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(style.selected),
+                    shape,
+                    mask,
+                )
+                keepOwnBackdropTreatment()
+            }
+
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+                if (widthMode == MeasureSpec.UNSPECIFIED) {
+                    (defaultPrimaryLabel.layoutParams as LayoutParams).apply { width = -2; weight = 0f; marginEnd = 0 }
+                    (defaultReplaceHint.layoutParams as LayoutParams).apply { width = -2; weight = 0f }
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                    return
+                }
+                val available = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+                val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                val checkSize = style.dp(18)
+                val afterCheck = (available - checkSize - checkGap).coerceAtLeast(0)
+                defaultPrimaryLabel.measure(free, free)
+                val primaryNatural = defaultPrimaryLabel.measuredWidth
+                if (defaultReplaceHint.visibility == View.GONE) {
+                    (defaultPrimaryLabel.layoutParams as LayoutParams).apply {
+                        width = minOf(primaryNatural, afterCheck)
+                        weight = 0f
+                        marginEnd = 0
+                    }
+                } else {
+                    val primaryAllocated = minOf(primaryNatural, afterCheck)
+                    val remainingForHint = (afterCheck - primaryAllocated - hintGap).coerceAtLeast(0)
+                    (defaultPrimaryLabel.layoutParams as LayoutParams).apply {
+                        width = primaryAllocated
+                        weight = 0f
+                        marginEnd = if (remainingForHint > 0) hintGap else 0
+                    }
+                    (defaultReplaceHint.layoutParams as LayoutParams).apply {
+                        width = remainingForHint
+                        weight = 0f
+                    }
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
         }
         defaultOptionRow.addView(
             defaultCheckBoxView,
-            LinearLayout.LayoutParams(style.dp(18), style.dp(18)).apply { marginEnd = style.dp(10) },
+            LinearLayout.LayoutParams(style.dp(18), style.dp(18)).apply { marginEnd = checkGap },
         )
         defaultOptionRow.addView(
             defaultPrimaryLabel,
-            LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) },
+            LinearLayout.LayoutParams(-2, -2),
         )
         defaultOptionRow.addView(
             defaultReplaceHint,
@@ -827,15 +875,9 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         defaultOptionHost.addView(defaultOptionRow, LinearLayout.LayoutParams(-1, -2))
 
         fun renderDefaultCheckBoxIcon(checked: Boolean) {
-            val dark = DefaultBeanUi.isDarkTheme(this)
             val density = resources.displayMetrics.density
-            val fill = when {
-                !checked -> android.graphics.Color.TRANSPARENT
-                style.studio && dark -> android.graphics.Color.WHITE
-                style.studio -> android.graphics.Color.parseColor("#111113")
-                else -> style.accent
-            }
-            val checkInk = if (style.studio && dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            val fill = if (checked) style.accent else android.graphics.Color.TRANSPARENT
+            val checkInk = style.onAccent
             val strokeColor = if (checked) fill else style.muted
             defaultCheckBoxView.background = object : android.graphics.drawable.Drawable() {
                 private val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
@@ -1212,6 +1254,7 @@ private class PreparationWorkspace(context: android.content.Context, private val
     val secondaryBody = style.column()
     var editor: EditText? = null
     var defaultOptionBar: View? = null
+    var supportContent: LinearLayout? = null
     var actions: View? = null
     var actionRowButtons: Pair<Button, Button>? = null
     private var originalActionGravity: Int? = null
@@ -1243,11 +1286,14 @@ private class PreparationWorkspace(context: android.content.Context, private val
             }
             defaultOptionBar?.takeIf { it.parent is android.view.ViewGroup && it.parent !== this }?.let { bar ->
                 (bar.parent as android.view.ViewGroup).removeView(bar)
-                addView(bar, LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+                addView(bar, LayoutParams(-1, -2).apply {
+                    topMargin = style.dp(8)
+                    bottomMargin = style.dp(2)
+                })
             }
             actions?.takeIf { it.parent === secondaryBody }?.let { dock ->
                 secondaryBody.removeView(dock)
-                addView(dock, LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+                addView(dock, LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
             }
             evidence.put("portraitContinuousScroll", true)
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -1286,6 +1332,47 @@ private class PreparationWorkspace(context: android.content.Context, private val
         }
         // Always measure the original vertical arrangement first, never the previous compact result.
         setActionRow(false)
+        val imeVisible = android.os.Build.VERSION.SDK_INT >= 30 &&
+            rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        // Keep the default-bean option bar pinned directly above actions in split landscape;
+        // only move it inside the scrollable support column when a short IME window would otherwise
+        // squeeze the focused dose editor below its required minimum budget.
+        val bar = defaultOptionBar
+        val scrollHost = supportContent
+        var pinnedOptionHeight = 0
+        if (bar != null && bar.visibility == View.VISIBLE) {
+            bar.measure(exact, free)
+            val measuredBarTotal = bar.measuredHeight + style.dp(10) // 8dp top + 2dp bottom
+            val actMarginsOnly = ((actions?.layoutParams as? LayoutParams)?.let { it.topMargin + it.bottomMargin }) ?: 0
+            val estEditorMin = editor?.let { field ->
+                field.measure(exact, free)
+                maxOf(style.dp(52), field.measuredHeight, field.minimumHeight, field.minHeight)
+            } ?: 0
+            val estPanePad = secondaryBody.paddingTop + secondaryBody.paddingBottom
+            val estEditorBudget = maxOf(estEditorMin, style.dp(48))
+            val compactEstH = maxOf(style.dp(56), style.dp(48))
+            val shouldScrollUnderIme = imeVisible && split &&
+                (height - estPanePad - actMarginsOnly - compactEstH - measuredBarTotal < estEditorBudget)
+            if (shouldScrollUnderIme && scrollHost != null) {
+                if (bar.parent !== scrollHost) {
+                    (bar.parent as? android.view.ViewGroup)?.removeView(bar)
+                    scrollHost.addView(bar, LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
+                }
+                pinnedOptionHeight = 0
+            } else {
+                if (bar.parent !== secondaryBody) {
+                    (bar.parent as? android.view.ViewGroup)?.removeView(bar)
+                    val actionIdx = actions?.let { secondaryBody.indexOfChild(it) }?.takeIf { it >= 0 }
+                        ?: secondaryBody.childCount
+                    secondaryBody.addView(bar, actionIdx, LayoutParams(-1, -2).apply {
+                        topMargin = style.dp(8)
+                        bottomMargin = style.dp(2)
+                    })
+                }
+                val barLp = bar.layoutParams as? LayoutParams
+                pinnedOptionHeight = bar.measuredHeight + (barLp?.topMargin ?: 0) + (barLp?.bottomMargin ?: 0)
+            }
+        }
         actions?.measure(exact, free)
         val actionParams = actions?.layoutParams as? LayoutParams
         val verticalActionHeight = actions?.measuredHeight ?: 0
@@ -1296,9 +1383,7 @@ private class PreparationWorkspace(context: android.content.Context, private val
         } ?: 0
         val panePadding = secondaryBody.paddingTop + secondaryBody.paddingBottom
         val editorBudget = maxOf(editorMinimum, style.dp(48))
-        val verticalRequired = panePadding + verticalActionHeight + actionMargins + editorBudget
-        val imeVisible = android.os.Build.VERSION.SDK_INT >= 30 &&
-            rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        val verticalRequired = panePadding + pinnedOptionHeight + verticalActionHeight + actionMargins + editorBudget
         val eligible = buttons != null && dock?.childCount == 2 && editor?.isFocused == true
         var saveNaturalWidth = 0
         var backNaturalWidth = 0
@@ -1318,7 +1403,7 @@ private class PreparationWorkspace(context: android.content.Context, private val
                 save.measure(View.MeasureSpec.makeMeasureSpec(saveAllocatedWidth, View.MeasureSpec.EXACTLY), free)
                 back.measure(View.MeasureSpec.makeMeasureSpec(backNaturalWidth, View.MeasureSpec.EXACTLY), free)
                 compactNaturalHeight = maxOf(save.measuredHeight, back.measuredHeight)
-                if (height - panePadding - actionMargins - compactNaturalHeight >= editorBudget) {
+                if (height - panePadding - pinnedOptionHeight - actionMargins - compactNaturalHeight >= editorBudget) {
                     compact = true; compactReason = "enabled"
                 } else compactReason = "compact_budget_insufficient"
             } else compactReason = "natural_width_insufficient"
@@ -1328,12 +1413,12 @@ private class PreparationWorkspace(context: android.content.Context, private val
         if (compact) setActionRow(true) else setActionRow(false)
         actions?.measure(exact, free)
         var actionHeight = actions?.measuredHeight ?: 0
-        if (compact && height - panePadding - actionMargins - actionHeight < editorBudget) {
+        if (compact && height - panePadding - pinnedOptionHeight - actionMargins - actionHeight < editorBudget) {
             compact = false; compactReason = "measured_compact_budget_insufficient"
             setActionRow(false); actions?.measure(exact, free)
             actionHeight = actions?.measuredHeight ?: 0
         }
-        val minimumSecondary = panePadding + actionHeight + actionMargins + editorBudget
+        val minimumSecondary = panePadding + pinnedOptionHeight + actionHeight + actionMargins + editorBudget
         val stackedGap = if (split) 0 else style.dp(24)
         val secondaryHeight = if (split) height else minOf(minimumSecondary, (height - stackedGap).coerceAtLeast(0))
         val primaryHeight = (height - secondaryHeight - stackedGap).coerceAtLeast(0)
@@ -1357,7 +1442,7 @@ private class PreparationWorkspace(context: android.content.Context, private val
             .put("secondaryPaddingPx", panePadding).put("actionsNaturalHeightPx", actionHeight).put("actionsMarginsPx", actionMargins)
             .put("editorNaturalMinimumPx", editorMinimum).put("minimumSecondaryHeightPx", minimumSecondary)
             .put("secondaryBudgetSatisfiable", secondaryHeight >= minimumSecondary)
-            .put("supportViewportBudgetPx", (secondaryHeight - panePadding - actionHeight - actionMargins).coerceAtLeast(0))
+            .put("supportViewportBudgetPx", (secondaryHeight - panePadding - pinnedOptionHeight - actionHeight - actionMargins).coerceAtLeast(0))
             .put("actionRowImeVisible",imeVisible).put("actionRowEligible",eligible)
             .put("actionsVerticalRequiredPx",verticalRequired).put("actionsVerticalNaturalHeightPx",verticalActionHeight)
             .put("actionsInnerWidthPx",innerWidth).put("saveNaturalWidthPx",saveNaturalWidth)
