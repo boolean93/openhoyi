@@ -86,8 +86,9 @@ internal class AiChatViewState : ViewModel() {
     var failureAttemptId: String? = null
     var failureNotice = 0
     var notice = 0
+    var selectedTemplateId: String? = null
     val committedActionFingerprints = mutableSetOf<String>()
-    fun clearCurrent() { ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId); lines.clear(); committedActionFingerprints.clear(); submission.clear(); unfinished = null; otherDraft = null; selectionStart = 0; selectionEnd = 0; notice = 0; diagnostic = null; failureAttemptId = null; failureNotice = 0 }
+    fun clearCurrent() { ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId); lines.clear(); committedActionFingerprints.clear(); submission.clear(); unfinished = null; otherDraft = null; selectedTemplateId = null; selectionStart = 0; selectionEnd = 0; notice = 0; diagnostic = null; failureAttemptId = null; failureNotice = 0 }
     fun clear() { clearCurrent(); inactive.clear(); protocol = AiProtocolHistory.empty() }
     override fun onCleared() = clear()
 }
@@ -529,6 +530,7 @@ class AiChatActivity : ThemedActivity() {
                 memory.ocr.add(AiOcrRecord(document, status, extracted, result.pages, result.referenceInput, result.referenceOutput))
                 referenced = true; memory.attachmentGeneration++; memory.contextGeneration++
                 memory.notice = ocrNotice(status); persistSession()
+                (application as MobileApplication).analytics.trackAiUsed("doc_ocr", success = true)
                 shouldContinue = status == AiOcrStatus.READY && continueText != null
             } catch (_: CancellationException) {
                 if (current()) {
@@ -536,6 +538,7 @@ class AiChatActivity : ThemedActivity() {
                     memory.notice = R.string.ai_ocr_unknown
                 }
             } catch (failure: Exception) {
+                (application as MobileApplication).analytics.trackAiUsed("doc_ocr", success = false)
                 if (current()) {
                     val status = if (failure is AiOcrFailure && failure.problem == AiOcrProblem.LIMIT) AiOcrStatus.LIMIT else AiOcrStatus.UNKNOWN
                     memory.ocr.removeAll { it.original.id == document.id }; memory.ocr.add(AiOcrRecord(document, status))
@@ -733,14 +736,14 @@ class AiChatActivity : ThemedActivity() {
                 input.requestFocus()
                 input.setSelection(cursor)
             }
-            AiPromptTemplates.ApplyAction.INSERT_DIRECTLY -> applyPromptTemplate(text)
+            AiPromptTemplates.ApplyAction.INSERT_DIRECTLY -> applyPromptTemplate(text, template.id)
             AiPromptTemplates.ApplyAction.CONFIRM_OVERWRITE -> {
                 attachmentDialog = AlertDialog.Builder(this)
                     .setTitle(R.string.ai_template_replace_title)
                     .setMessage(R.string.ai_template_replace_body)
                     .setNegativeButton(R.string.ai_cancel, null)
                     .setPositiveButton(R.string.ai_template_replace_confirm) { _, _ ->
-                        if (!busy && !attachmentBusy) applyPromptTemplate(text)
+                        if (!busy && !attachmentBusy) applyPromptTemplate(text, template.id)
                     }
                     .create().also { dialog ->
                         dialog.setOnDismissListener { if (attachmentDialog === dialog) attachmentDialog = null }
@@ -749,7 +752,8 @@ class AiChatActivity : ThemedActivity() {
             }
         }
     }
-    private fun applyPromptTemplate(text: String) {
+    private fun applyPromptTemplate(text: String, templateId: String? = null) {
+        memory.selectedTemplateId = templateId
         presentation.setDraftCapacity(AiChatPolicy.INPUT_CHARS)
         input.setText(text)
         val cursor = AiPromptTemplates.cursorIndex(text).coerceIn(0, input.length())
@@ -976,12 +980,23 @@ class AiChatActivity : ThemedActivity() {
         val text = line.wireText
         val attachments = line.attachments
         val preservesDraft = line.completionShotId != null
+        val activeTemplateId = if (preservesDraft) null else memory.selectedTemplateId
+        val hasImageAttachment = attachments.any { it.kind == AiAttachmentKind.IMAGE }
+        val baseScene = when {
+            line.completionShotId != null -> "cup_review"
+            activeTemplateId == "bean_bag" -> "bag_ocr"
+            activeTemplateId in setOf("custom_curve", "sequence") -> "recipe_edit"
+            activeTemplateId != null -> "quick_chip"
+            hasImageAttachment -> "bag_ocr"
+            else -> "free_chat"
+        }
         if (busy || attachmentBusy) return
         if (!AiChatPolicy.accepts(memory.lines, text)) {
             memory.notice = R.string.ai_storage_limit
             render()
             return
         }
+        if (!preservesDraft) memory.selectedTemplateId = null
         if (preservesDraft) {
             // The completion question is not a draft and never inherits draft attachments.
             rememberInput()
@@ -1135,12 +1150,20 @@ class AiChatActivity : ThemedActivity() {
                 rememberInput()
                 preview.finish()
                 requestDiagnostics.succeeded(attempt)
+                val resolvedScene = when {
+                    line.completionShotId != null -> "cup_review"
+                    actionCards.any { it.kind == AiActionCard.Kind.BEAN_CREATE || it.kind == AiActionCard.Kind.BEAN_ADD_BATCH } && hasImageAttachment -> "bag_ocr"
+                    proposalCard != null || actionCards.any { it.domain == AiActionCard.Domain.SEQUENCE } -> "recipe_edit"
+                    else -> baseScene
+                }
+                (application as MobileApplication).analytics.trackAiUsed(resolvedScene, success = true)
             } catch (_: CancellationException) {
                 if (token == generation) { preview.interrupt(); memory.notice = R.string.ai_interrupted }
                 requestDiagnostics.cancelled(attempt)
                 // Explicit stop already updates the generation and visible state.
             } catch (failure: AiFailure) {
                 requestDiagnostics.failed(attempt, failure.problem, failure.diagnostic)
+                (application as MobileApplication).analytics.trackAiUsed(baseScene, success = false)
                 if (token == generation) {
                     if (failure.problem == AiProblem.REFUSED) preview.clear() else preview.interrupt()
                     memory.diagnostic = failure.diagnostic
@@ -1178,6 +1201,7 @@ class AiChatActivity : ThemedActivity() {
                 }
             } catch (_: Exception) {
                 requestDiagnostics.failed(attempt, AiProblem.NETWORK, initialization.failure(AiFailureKind.SDK))
+                (application as MobileApplication).analytics.trackAiUsed(baseScene, success = false)
                 if (token == generation) {
                     preview.interrupt()
                     memory.notice = R.string.ai_error_local_processing

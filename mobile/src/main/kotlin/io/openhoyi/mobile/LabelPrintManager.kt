@@ -385,6 +385,14 @@ internal class LabelPrintManager(private val app: MobileApplication) {
                     if (stillConnected) scheduleIdleDisconnect()
                 }
             }
+            val modelHint = snapshot.deviceInfo?.modelHint
+                ?: preferences.current().boundModelHint
+                ?: "t50_pro"
+            app.analytics.trackPrinterUsed(
+                printerType = "label",
+                paperOrModel = modelHint,
+                success = result.isSuccess,
+            )
             mainHandler.post { onFinished(result) }
         }
         activePrintJob = job

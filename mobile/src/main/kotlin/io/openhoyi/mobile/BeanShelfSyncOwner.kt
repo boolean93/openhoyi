@@ -104,6 +104,8 @@ internal class BeanShelfSyncBackend(
     private val onPendingChanged: (List<SyncServerHost.PendingPairRequest>) -> Unit = {},
     private val onStateChanged: () -> Unit = {},
     private val onLog: (String, String) -> Unit = { _, _ -> },
+    private val onAnalyticsSync: (String, Boolean) -> Unit = { _, _ -> },
+    private val onAnalyticsBeanCreated: () -> Unit = {},
 ) : SyncServerHost.SyncServerDelegate {
 
     private data class ActiveSessionStats(
@@ -153,6 +155,7 @@ internal class BeanShelfSyncBackend(
 
     override fun onClientPaired(info: SyncServerHost.PairedClientInfo) {
         onLog("INFO", "已配对设备：${info.clientDeviceName.ifBlank { info.clientId }}")
+        onAnalyticsSync("first_pair", true)
         onStateChanged()
     }
 
@@ -720,6 +723,7 @@ internal class BeanShelfSyncBackend(
         secretsStoreProvider().touchLastConnected(clientId, now)
         val deviceLabel = secretsStoreProvider().findDevice(clientId)?.clientDeviceName.orEmpty().ifBlank { clientId }
         onLog("INFO", "与 $deviceLabel 同步完成：$summary")
+        onAnalyticsSync("incremental_sync", true)
         onStateChanged()
 
         val resp = SyncDtos.SessionCommitResponse()
@@ -829,6 +833,7 @@ internal class BeanShelfSyncBackend(
             ),
             occurredAtEpochMs = nowMs,
         )
+        onAnalyticsBeanCreated()
 
         val desiredBalance = dto.balanceMg.coerceIn(0L, initialMg)
         if (initialMg - desiredBalance > SyncProtocol.BALANCE_EPSILON_MG) {
@@ -1244,6 +1249,8 @@ internal class BeanShelfSyncOwner(private val app: MobileApplication) {
             onPendingChanged = { list -> pendingRequests = list },
             onStateChanged = { publishState() },
             onLog = ::appendLog,
+            onAnalyticsSync = { action, ok -> app.analytics.trackDoucangSync(action, ok) },
+            onAnalyticsBeanCreated = { app.analytics.trackBeanAction("create", "doucang_sync") },
         )
     }
 
@@ -1285,7 +1292,7 @@ internal class BeanShelfSyncOwner(private val app: MobileApplication) {
     fun setEnabled(enabled: Boolean) {
         prefs.enabled = enabled
         if (enabled) {
-            startServerInternal()
+            startServerInternal(userInitiated = true)
         } else {
             stopServerInternal()
             releaseSyncKeepaliveService()
@@ -1312,6 +1319,7 @@ internal class BeanShelfSyncOwner(private val app: MobileApplication) {
 
     fun rejectPairing(pairSessionId: String): Boolean {
         val rejected = serverHost.rejectPairing(pairSessionId)
+        if (rejected) app.analytics.trackDoucangSync("first_pair", success = false)
         publishState()
         return rejected
     }
@@ -1353,10 +1361,11 @@ internal class BeanShelfSyncOwner(private val app: MobileApplication) {
         stopServerInternal()
     }
 
-    private fun startServerInternal() {
+    private fun startServerInternal(userInitiated: Boolean = false) {
         val procName = currentProcessName()
         if (!beanShelfSyncProcessAllowed(app.packageName, procName, BuildConfig.MOCK_MODE)) {
             appendLog("WARN", "子进程禁止启动同步服务：$procName")
+            if (userInitiated) app.analytics.trackDoucangSync("enable_service", success = false)
             return
         }
         synchronized(lock) {
@@ -1370,9 +1379,11 @@ internal class BeanShelfSyncOwner(private val app: MobileApplication) {
                 val bound = serverHost.start(preferredPort, true)
                 lastError = null
                 appendLog("INFO", "局域网同步服务已启动，监听端口 $bound")
+                if (userInitiated) app.analytics.trackDoucangSync("enable_service", success = true)
                 startNsdLocked(bound)
             } catch (e: Exception) {
                 lastError = e.message ?: e.javaClass.simpleName
+                if (userInitiated) app.analytics.trackDoucangSync("enable_service", success = false)
                 appendLog("ERROR", "启动同步服务失败：$lastError")
             }
             publishStateLocked()

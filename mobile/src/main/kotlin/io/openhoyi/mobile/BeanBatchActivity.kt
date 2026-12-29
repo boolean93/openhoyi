@@ -556,7 +556,10 @@ class BeanBatchActivity : ThemedActivity() {
                 val saved = runCatching {
                     app.beanMetadataResult.getOrThrow().setArchived(item.batch.id, !isArchived, updatedAtMs = System.currentTimeMillis())
                 }
-                if (saved.isSuccess) render()
+                if (saved.isSuccess) {
+                    if (!isArchived) app.analytics.trackBeanAction(action = "archive_empty", source = "manual")
+                    render()
+                }
                 else android.widget.Toast.makeText(this, R.string.beans_archive_save_failed, android.widget.Toast.LENGTH_SHORT).show()
             }
         }

@@ -387,6 +387,11 @@ class CurveShareActivity : ThemedActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 shareCardButton.isEnabled = true
                 result.onSuccess { uri ->
+                    (application as MobileApplication).analytics.trackShareExported(
+                        contentType = "recipe_code",
+                        cardTheme = options.theme.key,
+                        withQrCode = options.includeQr,
+                    )
                     startActivity(
                         ShareMediaHelper.shareFileIntent(
                             this,
@@ -421,6 +426,11 @@ class CurveShareActivity : ThemedActivity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (res.isSuccess) {
+                        (application as MobileApplication).analytics.trackShareExported(
+                            contentType = "recipe_code",
+                            cardTheme = options.theme.key,
+                            withQrCode = options.includeQr,
+                        )
                         Toast.makeText(this, R.string.share_workbench_saved_gallery, Toast.LENGTH_SHORT).show()
                     } else {
                         launchSafCardSave(fileName)
@@ -524,6 +534,13 @@ class CurveShareActivity : ThemedActivity() {
                     }
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (result.isSuccess) {
+                            (application as MobileApplication).analytics.trackShareExported(
+                                contentType = "recipe_code",
+                                cardTheme = options.theme.key,
+                                withQrCode = options.includeQr,
+                            )
+                        }
                         Toast.makeText(
                             this,
                             if (result.isSuccess) R.string.curve_share_card_saved else R.string.curve_share_card_failed,

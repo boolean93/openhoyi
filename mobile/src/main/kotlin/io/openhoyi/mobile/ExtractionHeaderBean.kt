@@ -759,6 +759,7 @@ internal class ExtractionHeaderBeanBinder(
         }
         quickActionView.isEnabled = true
         if (confirmed.isSuccess) {
+            app.analytics.trackBeanAction(action = "quick_prep", source = "manual")
             runCatching {
                 app.beanMetadataResult.getOrThrow().setDefaultDoseMg(target.beanId, target.doseMg, updatedAtMs = System.currentTimeMillis())
             }

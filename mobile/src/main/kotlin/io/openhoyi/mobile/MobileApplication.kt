@@ -38,6 +38,7 @@ class MobileApplication : Application() {
     internal val openMcp by lazy { OpenMcpOwner(this) }
     internal val diagnosticStorage by lazy { DiagnosticStorageOwner(this) }
     internal val labelPrinters by lazy { LabelPrintManager(this) }
+    internal val analytics by lazy { OpenHoyiAnalytics.createForApplication(this) }
     @Volatile internal var latestSnapshotProvider: () -> MobileSnapshot? = { null }
     @Volatile internal var activeExtractionUnsettledProvider: () -> Boolean = { false }
     @Volatile internal var activeSeriesShotIdProvider: () -> String? = { null }
@@ -70,6 +71,10 @@ class MobileApplication : Application() {
             MockFirmwareVm.attachApplication(this)
         }
         installCrashHandler()
+        analytics.initIfEnabled()
+        visibility.observe("analytics-app-open") { visible ->
+            if (visible) analytics.onAppForegrounded() else analytics.onAppBackgrounded()
+        }
         if (BuildConfig.MOCK_MODE) visibility.observe("mock-lifecycle-diagnostics") {
             android.util.Log.i("OpenHoyiLifecycle", if (it) "visible" else "hidden")
         }

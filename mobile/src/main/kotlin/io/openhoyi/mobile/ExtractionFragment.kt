@@ -1329,7 +1329,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     }
 
     /** Synchronous only: this is never called from bind, resume, restore, render or temperature updates. */
-    internal fun tryShortcutStart(expected: CurveProfile, permit: ShortcutStartPermit) {
+    internal fun tryShortcutStart(
+        expected: CurveProfile,
+        permit: ShortcutStartPermit,
+        triggerSource: String = "screen_button",
+    ) {
         val owner = service ?: run { permit.revoke(); toast(getString(R.string.service_unavailable)); return }
         val library = (application as MobileApplication).curves
         val item = selected()
@@ -1358,7 +1362,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         if (!permit.claim()) { toast(getString(R.string.shortcut_start_cancelled)); render(); return }
         // Existing service gates and scale tare remain authoritative, including at final dispatch.
-        owner.startShot(expected.id, expected.scaleMode, presetSlot, permit::allows)?.let {
+        owner.startShot(expected.id, expected.scaleMode, presetSlot, permit::allows, triggerSource = triggerSource)?.let {
             permit.revoke(); toast(it)
         }
         render()

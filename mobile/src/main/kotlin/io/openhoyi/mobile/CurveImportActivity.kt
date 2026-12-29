@@ -255,6 +255,7 @@ class CurveImportActivity : ThemedActivity() {
         }
         if (raw.isEmpty()) return
         if (raw.toByteArray(Charsets.UTF_8).size > CurveSequenceDocument.MAX_BYTES) {
+            (application as MobileApplication).analytics.trackRecipeImported("paste_link", "espresso", success = false)
             error.setText(R.string.profiles_import_invalid)
             return
         }
@@ -262,46 +263,56 @@ class CurveImportActivity : ThemedActivity() {
         val decoded = attempt.getOrNull()
         if (decoded != null) {
             startActivity(Intent(this, CurveImportPreviewActivity::class.java)
-                .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encodeAsJson()))
+                .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encodeAsJson())
+                .putExtra(CurveImportPreviewActivity.IMPORT_SOURCE, "paste_link"))
             finish()
         } else {
             text.setText(raw)
             val err = attempt.exceptionOrNull()
             if (err is UnsupportedCurveShareVersionException) {
+                (application as MobileApplication).analytics.trackRecipeImported("paste_link", "espresso", success = false)
                 showUnsupportedVersionNotice(err)
             } else if (XBloomLinkParser.parse(raw) != null) {
-                fetchAndPreviewXBloomLink(raw, finishOnSuccess = true)
+                fetchAndPreviewXBloomLink(raw, finishOnSuccess = true, importSource = "paste_link")
             } else {
+                (application as MobileApplication).analytics.trackRecipeImported("paste_link", "espresso", success = false)
                 error.setText(R.string.profiles_import_invalid)
             }
         }
     }
 
-    private fun preview(value: String) {
+    private fun preview(value: String, importSource: String = "paste_link") {
         val attempt = runCatching { CurveShareCodec.decodeAnyImportInput(value) }
         val decoded = attempt.getOrNull()
         if (decoded != null) {
             error.text = ""
             startActivityForResult(
                 Intent(this, CurveImportPreviewActivity::class.java)
-                    .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encodeAsJson()),
+                    .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encodeAsJson())
+                    .putExtra(CurveImportPreviewActivity.IMPORT_SOURCE, importSource),
                 PREVIEW,
             )
             return
         }
         val err = attempt.exceptionOrNull()
         if (err is UnsupportedCurveShareVersionException) {
+            (application as MobileApplication).analytics.trackRecipeImported(importSource, "espresso", success = false)
             showUnsupportedVersionNotice(err)
             return
         }
         if (XBloomLinkParser.parse(value) != null) {
-            fetchAndPreviewXBloomLink(value)
+            fetchAndPreviewXBloomLink(value, importSource = importSource)
             return
         }
+        (application as MobileApplication).analytics.trackRecipeImported(importSource, "espresso", success = false)
         error.setText(R.string.profiles_import_invalid)
     }
 
-    private fun fetchAndPreviewXBloomLink(rawLink: String, finishOnSuccess: Boolean = false) {
+    private fun fetchAndPreviewXBloomLink(
+        rawLink: String,
+        finishOnSuccess: Boolean = false,
+        importSource: String = "paste_link",
+    ) {
         val token = ++activeXBloomRequestToken
         error.text = ""
         previewButton?.apply {
@@ -321,6 +332,7 @@ class CurveImportActivity : ThemedActivity() {
                     val previewIntent = Intent(this, CurveImportPreviewActivity::class.java)
                         .putExtra(CurveImportPreviewActivity.DOCUMENT, imported.share.encodeAsJson())
                         .putExtra(CurveImportPreviewActivity.IMPORT_NOTICE, imported.formatImportNotice(this))
+                        .putExtra(CurveImportPreviewActivity.IMPORT_SOURCE, importSource)
                     if (finishOnSuccess) {
                         startActivity(previewIntent)
                         finish()
@@ -328,6 +340,7 @@ class CurveImportActivity : ThemedActivity() {
                         startActivityForResult(previewIntent, PREVIEW)
                     }
                 }.onFailure { failure ->
+                    (application as MobileApplication).analytics.trackRecipeImported(importSource, "pour_over", success = false)
                     if (failure is XBloomImportError) {
                         error.text = XBloomCurveImporter.formatErrorMessage(this, failure)
                     } else {
@@ -369,7 +382,7 @@ class CurveImportActivity : ThemedActivity() {
                 val scanned = data?.getStringExtra(CurveQrScannerActivity.EXTRA_CURVE_TEXT)?.trim().orEmpty()
                 if (scanned.isEmpty()) return
                 text.setText(scanned)
-                preview(scanned)
+                preview(scanned, importSource = "qr_scan")
             }
             PICK_IMAGE -> {
                 val uri = data?.data ?: return
@@ -382,20 +395,27 @@ class CurveImportActivity : ThemedActivity() {
                         when (outcome) {
                             is QrCurveDecodeOutcome.CurveFound -> {
                                 text.setText(outcome.rawLink)
-                                preview(outcome.rawLink)
+                                preview(outcome.rawLink, importSource = "qr_scan")
                             }
                             is QrCurveDecodeOutcome.ExternalLinkFound -> {
                                 text.setText(outcome.rawLink)
-                                preview(outcome.rawLink)
+                                preview(outcome.rawLink, importSource = "qr_scan")
                             }
                             is QrCurveDecodeOutcome.UnsupportedVersion -> {
                                 text.setText(outcome.rawLink)
+                                (application as MobileApplication).analytics.trackRecipeImported("qr_scan", "espresso", success = false)
                                 showUnsupportedVersionNotice(
                                     UnsupportedCurveShareVersionException(outcome.foundVersion, outcome.maxSupportedVersion),
                                 )
                             }
-                            is QrCurveDecodeOutcome.NonCurveQrFound -> error.setText(R.string.curve_import_qr_unrecognized)
-                            QrCurveDecodeOutcome.NoQrFound -> error.setText(R.string.curve_import_qr_not_found)
+                            is QrCurveDecodeOutcome.NonCurveQrFound -> {
+                                (application as MobileApplication).analytics.trackRecipeImported("qr_scan", "espresso", success = false)
+                                error.setText(R.string.curve_import_qr_unrecognized)
+                            }
+                            QrCurveDecodeOutcome.NoQrFound -> {
+                                (application as MobileApplication).analytics.trackRecipeImported("qr_scan", "espresso", success = false)
+                                error.setText(R.string.curve_import_qr_not_found)
+                            }
                         }
                     }
                 }, "curve-qr-image-import").start()

@@ -767,6 +767,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 preparation.prepare(nextEventId, batch.id, batch.bean.id, resolvedName, mg, inventory)
             } }
             if (result.isSuccess) {
+                app.analytics.trackBeanAction(action = "quick_prep", source = "manual")
                 editingDeferred = false
                 errorResource = null
                 runCatching {

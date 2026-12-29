@@ -62,6 +62,7 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
     private var automaticScaleAttempts=0
     private var closed=false
     private var automaticScaleConnecting=false
+    private var lastScaleConnectAutomatic=false
     private var automaticCoffeeConnecting=false
     private var foreground=false
     private var coffeeWasReady=false
@@ -160,6 +161,8 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
     val scaleCapabilities:ScaleCapabilities get()=scaleControl.capabilities
     val scaleConnectionBlocked:Boolean get()=scaleSlot.blocked
     val scaleProtocolId:String? get()=scaleSlot.current?.selection?.protocolId
+    val scaleConnectionTicket:Long? get()=scaleSlot.current?.ticket
+    val scaleLastConnectAutomatic:Boolean get()=lastScaleConnectAutomatic
     val scaleAddress:String? get()=scaleSlot.current?.owner?.device?.session?.let { it.address.takeIf { _->it.state==DeviceState.READY } }
     /** Display-only non-gram unit reported by the active scale (e.g. "oz"); never a control permit. */
     val scaleNonGramUnit:String? get()=scaleSlot.current?.owner?.device?.session?.scaleNonGramUnit
@@ -299,6 +302,7 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         if(explicit){scanner.cancel(ScanCoordinator.Owner.AUTOMATIC);reconnect.explicitConnect(SystemClock.elapsedRealtime())}
         val request=++scaleRequest
         automaticScaleConnecting=!explicit
+        lastScaleConnectAutomatic=!explicit
         candidate=selection
         standaloneTare.disconnected()
         extraction.scaleDisconnected()

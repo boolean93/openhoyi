@@ -383,4 +383,189 @@ class MachineWriteAutoClearPolicyTest {
             dismiss(brewState = BrewPreparation.State.WAITING_TEMP),
         )
     }
+
+    @Test fun extractionTelemetryClassificationDistinguishesActiveBloomFromPreheatWaitAndClosingTail() {
+        // 0x40 (valveOpen=true, brewWait=false): active pumping -> EXTRACTION_ACTIVE
+        assertEquals(
+            MachineWriteAutoClearPolicy.LiveStatusFrame.EXTRACTION_ACTIVE,
+            MachineWriteAutoClearPolicy.classifyExtractionFrame(valveOpen = true, brewWait = false),
+        )
+        // 0x60 (valveOpen=true, brewWait=true): active bloom pause (闷蒸) -> EXTRACTION_ACTIVE,
+        // so stale/post-restart BREW_WAIT / SLEEP_NOW / SETTING auto-clear during bloom.
+        val bloomFrame = MachineWriteAutoClearPolicy.classifyExtractionFrame(valveOpen = true, brewWait = true)
+        assertEquals(MachineWriteAutoClearPolicy.LiveStatusFrame.EXTRACTION_ACTIVE, bloomFrame)
+        assertEquals(
+            MachineWriteAutoClearPolicy.Target.BREW_WAIT_RECORD,
+            MachineWriteAutoClearPolicy.evaluateAutoClear(
+                baseAutoFacts(
+                    recoveryKind = MachineWriteRecoveryState.Kind.BREW_WAIT,
+                    brewState = BrewPreparation.State.IDLE,
+                    frame = requireNotNull(bloomFrame),
+                    idleSerialAfterBoundary = false,
+                ),
+            ),
+        )
+        assertEquals(
+            MachineWriteAutoClearPolicy.Target.SLEEP_NOW_RECORD,
+            MachineWriteAutoClearPolicy.evaluateAutoClear(
+                baseAutoFacts(
+                    recoveryKind = MachineWriteRecoveryState.Kind.SLEEP_NOW,
+                    sleepNowState = SleepNowTracker.State.UNKNOWN,
+                    frame = requireNotNull(bloomFrame),
+                    sleepSerialAfterBoundary = false,
+                ),
+            ),
+        )
+
+        // 0x20 (valveOpen=false, brewWait=true): Studio 0x11 preheat wait -> EXTRACTION_BREW_WAIT (never auto-clears BREW_WAIT).
+        val preheatWaitFrame = MachineWriteAutoClearPolicy.classifyExtractionFrame(valveOpen = false, brewWait = true)
+        assertEquals(MachineWriteAutoClearPolicy.LiveStatusFrame.EXTRACTION_BREW_WAIT, preheatWaitFrame)
+        assertEquals(
+            MachineWriteAutoClearPolicy.Target.NONE,
+            MachineWriteAutoClearPolicy.evaluateAutoClear(
+                baseAutoFacts(
+                    recoveryKind = MachineWriteRecoveryState.Kind.BREW_WAIT,
+                    brewState = BrewPreparation.State.IDLE,
+                    frame = requireNotNull(preheatWaitFrame),
+                ),
+            ),
+        )
+
+        // 0x00 (valveOpen=false, brewWait=false): valve-closing tail -> null (ignored; wait for 0x40 IdleTelemetry).
+        assertEquals(
+            null,
+            MachineWriteAutoClearPolicy.classifyExtractionFrame(valveOpen = false, brewWait = false),
+        )
+    }
+
+    @Test fun factoryBlankUnconfiguredWeeklySchedulePairQualifiesAsLiveReadbackForAutoClear() {
+        val raw = io.openhoyi.protocol.ByteFrame(byteArrayOf())
+        val unconfiguredDay = io.openhoyi.protocol.SleepDay(0x7F, 0xFF, 0xFF, 0xFF)
+        val firstBlank = io.openhoyi.protocol.SleepPart(0, 0, List(4) { unconfiguredDay }, raw)
+        val secondBlank = io.openhoyi.protocol.SleepPart(4, null, List(3) { unconfiguredDay }, raw)
+
+        assertFalse(SleepScheduleFreshness.isFresh(firstBlank, 1_000L, secondBlank, 2_000L, 2_500L))
+        assertTrue(SleepScheduleFreshness.isUnconfigured(firstBlank, secondBlank))
+        assertTrue(SleepScheduleFreshness.hasLiveReadbackPair(firstBlank, 1_000L, secondBlank, 2_000L, 2_500L))
+
+        val configuredDay = io.openhoyi.protocol.SleepDay(22, 0, 7, 30)
+        val firstConfigured = io.openhoyi.protocol.SleepPart(0, 0x80, List(4) { configuredDay }, raw)
+        val secondConfigured = io.openhoyi.protocol.SleepPart(4, null, List(3) { configuredDay }, raw)
+        assertTrue(SleepScheduleFreshness.hasLiveReadbackPair(firstConfigured, 1_000L, secondConfigured, 2_000L, 2_500L))
+
+        // Corrupt non-0xFF invalid time must NOT qualify as a live readback pair.
+        val corruptDay = io.openhoyi.protocol.SleepDay(25, 99, 7, 30)
+        val firstCorrupt = io.openhoyi.protocol.SleepPart(0, 0x80, List(4) { corruptDay }, raw)
+        val secondCorrupt = io.openhoyi.protocol.SleepPart(4, null, List(3) { corruptDay }, raw)
+        assertFalse(SleepScheduleFreshness.hasLiveReadbackPair(firstCorrupt, 1_000L, secondCorrupt, 2_000L, 2_500L))
+        // Missing second part or >10s gap must NOT qualify.
+        assertFalse(SleepScheduleFreshness.hasLiveReadbackPair(firstBlank, 1_000L, null, null, 2_500L))
+        assertFalse(SleepScheduleFreshness.hasLiveReadbackPair(firstBlank, 1_000L, secondBlank, 12_000L, 12_500L))
+    }
+
+    @Test fun recoveryReadbackRefreshPolicyCoversSameConnectionCupResetAndPostRestartScheduleWithSafetyGuards() {
+        fun refreshFacts(
+            kind: MachineWriteRecoveryState.Kind? = MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE,
+            matchesDevice: Boolean = true,
+            connectedReady: Boolean = true,
+            downlinkUnresponsive: Boolean = false,
+            opaqueFence: Boolean = false,
+            splitOwned: Boolean = false,
+            awakeClearIdleFresh: Boolean = true,
+            extractionActive: Boolean = false,
+            shotRecoveryPending: Boolean = false,
+            leverActive: Boolean = false,
+            otherWriteBusy: Boolean = false,
+            refreshBusy: Boolean = false,
+            canRefreshStaleSettings: Boolean = true,
+            specificRecoveryRefreshEligible: Boolean = false,
+            alreadyHasFreshEvidence: Boolean = false,
+            settingsState: SettingsWriteTracker.State = SettingsWriteTracker.State.IDLE,
+            cupResetState: CupResetTracker.State = CupResetTracker.State.IDLE,
+            scheduleState: SleepScheduleWriteTracker.State = SleepScheduleWriteTracker.State.IDLE,
+            elapsedSinceObservedMs: Long = 4_000L,
+            elapsedSinceLastRefreshMs: Long? = null,
+        ) = MachineWriteAutoClearPolicy.RecoveryReadbackRefreshFacts(
+            recoveryKind = kind,
+            recoveryMatchesConnectedDevice = matchesDevice,
+            connectedReady = connectedReady,
+            downlinkControlUnresponsive = downlinkUnresponsive,
+            opaqueV2RecoveryFence = opaqueFence,
+            splitOwned = splitOwned,
+            awakeClearIdleFresh = awakeClearIdleFresh,
+            extractionActive = extractionActive,
+            shotRecoveryPending = shotRecoveryPending,
+            leverActive = leverActive,
+            otherWriteBusy = otherWriteBusy,
+            refreshBusy = refreshBusy,
+            canRefreshStaleSettings = canRefreshStaleSettings,
+            specificRecoveryRefreshEligible = specificRecoveryRefreshEligible,
+            alreadyHasFreshEvidence = alreadyHasFreshEvidence,
+            settingsState = settingsState,
+            cupResetState = cupResetState,
+            scheduleState = scheduleState,
+            elapsedSinceObservedMs = elapsedSinceObservedMs,
+            elapsedSinceLastRefreshMs = elapsedSinceLastRefreshMs,
+        )
+
+        // Post-restart SLEEP_SCHEDULE (tracker IDLE) waits 3.5s grace for natural connect frames, then triggers read-only 0x01.
+        assertFalse(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(elapsedSinceObservedMs = 3_499L)))
+        assertTrue(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(elapsedSinceObservedMs = 3_500L)))
+
+        // Same-connection CUP_RESET UNKNOWN triggers read-only 0x01 after grace, respects 15s cooldown.
+        assertTrue(
+            MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(
+                refreshFacts(
+                    kind = MachineWriteRecoveryState.Kind.CUP_RESET,
+                    cupResetState = CupResetTracker.State.UNKNOWN,
+                ),
+            ),
+        )
+        assertFalse(
+            MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(
+                refreshFacts(
+                    kind = MachineWriteRecoveryState.Kind.CUP_RESET,
+                    cupResetState = CupResetTracker.State.UNKNOWN,
+                    elapsedSinceLastRefreshMs = 14_999L,
+                ),
+            ),
+        )
+        assertTrue(
+            MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(
+                refreshFacts(
+                    kind = MachineWriteRecoveryState.Kind.CUP_RESET,
+                    cupResetState = CupResetTracker.State.UNKNOWN,
+                    elapsedSinceLastRefreshMs = 15_000L,
+                ),
+            ),
+        )
+
+        // Post-restart SETTING (tracker IDLE) also refreshes if settings evidence is still missing.
+        assertTrue(
+            MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(
+                refreshFacts(kind = MachineWriteRecoveryState.Kind.SETTING),
+            ),
+        )
+
+        // Safety guards: never refresh on wrong machine, active extraction, downlink fault, BREW_WAIT/SLEEP_NOW/UNKNOWN,
+        // already-fresh evidence, active write, or when specific recovery refresh already handles it.
+        assertFalse(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(matchesDevice = false)))
+        assertFalse(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(extractionActive = true)))
+        assertFalse(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(downlinkUnresponsive = true)))
+        assertFalse(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(shotRecoveryPending = true)))
+        assertFalse(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(otherWriteBusy = true)))
+        assertFalse(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(alreadyHasFreshEvidence = true)))
+        assertFalse(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(specificRecoveryRefreshEligible = true)))
+        assertFalse(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(kind = MachineWriteRecoveryState.Kind.BREW_WAIT)))
+        assertFalse(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(kind = MachineWriteRecoveryState.Kind.SLEEP_NOW)))
+        assertFalse(MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(refreshFacts(kind = MachineWriteRecoveryState.Kind.UNKNOWN)))
+        assertFalse(
+            MachineWriteAutoClearPolicy.shouldRequestRecoveryReadback(
+                refreshFacts(
+                    kind = MachineWriteRecoveryState.Kind.CUP_RESET,
+                    cupResetState = CupResetTracker.State.WAITING_ZERO,
+                ),
+            ),
+        )
+    }
 }

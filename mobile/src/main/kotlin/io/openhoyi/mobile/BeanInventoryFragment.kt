@@ -733,7 +733,10 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     val saved = runCatching {
                         app.beanMetadataResult.getOrThrow().setArchived(item.batch.id, !isArchived, updatedAtMs = System.currentTimeMillis())
                     }
-                    if (saved.isSuccess) rerender.run()
+                    if (saved.isSuccess) {
+                        if (!isArchived) app.analytics.trackBeanAction(action = "archive_empty", source = "manual")
+                        rerender.run()
+                    }
                     else android.widget.Toast.makeText(host, R.string.beans_archive_save_failed, android.widget.Toast.LENGTH_SHORT).show()
                 }
             }

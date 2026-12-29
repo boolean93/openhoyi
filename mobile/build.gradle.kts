@@ -123,6 +123,15 @@ if (realBleExistingId) {
         throw GradleException("Real BLE on the existing ID requires an explicit Debug version code >=170 and a matching version name")
     }
 }
+val enableRumInDebug = providers.gradleProperty("enableRumInDebug").orNull?.let {
+    when (it) { "true" -> true; "false" -> false; else -> throw GradleException("enableRumInDebug must be true or false") }
+} ?: false
+val rumProjectKey = providers.gradleProperty("rumProjectKey").orNull?.trim()
+    ?.takeIf { it.isNotEmpty() } ?: "efcNGgRhLVyv"
+val rumServerUrl = providers.gradleProperty("rumServerUrl").orNull?.trim()
+    ?.takeIf { it.isNotEmpty() } ?: "https://dem.rumt-zh.com"
+fun quoteBuildConfigString(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 android {
     namespace = "io.openhoyi.mobile"
     compileSdk = 35
@@ -133,6 +142,9 @@ android {
         buildConfigField("boolean", "BLE_V2_DELIVERY", bleV2Delivery.toString())
         buildConfigField("boolean", "BLE_SAME_ID_QA", "false")
         buildConfigField("boolean", "BLE_V2_SPLIT_ADMISSION", bleV2SplitAdmission.toString())
+        buildConfigField("boolean", "RUM_FORCE_ENABLE_DEBUG", enableRumInDebug.toString())
+        buildConfigField("String", "RUM_PROJECT_KEY", quoteBuildConfigString(rumProjectKey))
+        buildConfigField("String", "RUM_SERVER_URL", quoteBuildConfigString(rumServerUrl))
         minSdk = 26
         targetSdk = 35
         // Filter transitive AndroidX locales as well as application translations.
@@ -266,6 +278,7 @@ dependencies {
     implementation("androidx.camera:camera-core:1.5.2")
     implementation("androidx.camera:camera-camera2:1.5.2")
     implementation("androidx.camera:camera-lifecycle:1.5.2")
+    implementation("com.tencent.tdem:tdem:0.1.24")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

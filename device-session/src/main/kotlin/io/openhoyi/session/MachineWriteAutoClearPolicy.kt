@@ -26,6 +26,92 @@ object MachineWriteAutoClearPolicy {
         SLEEP_PART,
     }
 
+    /**
+     * Classifies a live `0x80` [io.openhoyi.protocol.ExtractionTelemetry] frame using both `valveOpen`
+     * (`statusBits & 0x40`) and `brewWait` (`statusBits & 0x20`):
+     * - `valveOpen == true` (`0x40` pumping or `0x60` active bloom `闷蒸`) -> [LiveStatusFrame.EXTRACTION_ACTIVE]
+     * - `!valveOpen && brewWait` (`0x20` Studio `0x11` preheat wait) -> [LiveStatusFrame.EXTRACTION_BREW_WAIT]
+     * - `!valveOpen && !brewWait` (`0x00` valve-closing tail) -> `null` (wait for `0x40` idle)
+     */
+    fun classifyExtractionFrame(valveOpen: Boolean, brewWait: Boolean): LiveStatusFrame? = when {
+        valveOpen -> LiveStatusFrame.EXTRACTION_ACTIVE
+        brewWait -> LiveStatusFrame.EXTRACTION_BREW_WAIT
+        else -> null
+    }
+
+    const val RECOVERY_READBACK_GRACE_MS = 3_500L
+    const val RECOVERY_READBACK_COOLDOWN_MS = 15_000L
+
+    data class RecoveryReadbackRefreshFacts(
+        val recoveryKind: MachineWriteRecoveryState.Kind?,
+        val recoveryMatchesConnectedDevice: Boolean,
+        val connectedReady: Boolean,
+        val downlinkControlUnresponsive: Boolean,
+        val opaqueV2RecoveryFence: Boolean,
+        val splitOwned: Boolean,
+        val awakeClearIdleFresh: Boolean,
+        val extractionActive: Boolean,
+        val shotRecoveryPending: Boolean,
+        val leverActive: Boolean,
+        val otherWriteBusy: Boolean,
+        val refreshBusy: Boolean,
+        val canRefreshStaleSettings: Boolean,
+        val specificRecoveryRefreshEligible: Boolean,
+        val alreadyHasFreshEvidence: Boolean,
+        val settingsState: SettingsWriteTracker.State,
+        val cupResetState: CupResetTracker.State,
+        val scheduleState: SleepScheduleWriteTracker.State,
+        val elapsedSinceObservedMs: Long,
+        val elapsedSinceLastRefreshMs: Long?,
+    )
+
+    /**
+     * Pure gate deciding whether a residual `SETTING` / `CUP_RESET` / `SLEEP_SCHEDULE` recovery record
+     * (including same-connection `CUP_RESET` `UNKNOWN` and post-restart `IDLE` trackers) should trigger
+     * a bounded read-only `0x01` readback refresh so fresh `0x83` frames arrive and auto-clear safely.
+     */
+    fun shouldRequestRecoveryReadback(facts: RecoveryReadbackRefreshFacts): Boolean {
+        val kind = facts.recoveryKind ?: return false
+        if (kind !in setOf(
+                MachineWriteRecoveryState.Kind.SETTING,
+                MachineWriteRecoveryState.Kind.CUP_RESET,
+                MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE,
+            )
+        ) {
+            return false
+        }
+        if (!facts.recoveryMatchesConnectedDevice ||
+            !facts.connectedReady ||
+            facts.downlinkControlUnresponsive ||
+            facts.opaqueV2RecoveryFence ||
+            facts.splitOwned ||
+            !facts.awakeClearIdleFresh ||
+            facts.extractionActive ||
+            facts.shotRecoveryPending ||
+            facts.leverActive ||
+            facts.otherWriteBusy ||
+            facts.refreshBusy ||
+            !facts.canRefreshStaleSettings ||
+            facts.specificRecoveryRefreshEligible ||
+            facts.alreadyHasFreshEvidence
+        ) {
+            return false
+        }
+        val trackerEligible = when (kind) {
+            MachineWriteRecoveryState.Kind.SETTING ->
+                facts.settingsState in setOf(SettingsWriteTracker.State.IDLE, SettingsWriteTracker.State.UNKNOWN)
+            MachineWriteRecoveryState.Kind.CUP_RESET ->
+                facts.cupResetState in setOf(CupResetTracker.State.IDLE, CupResetTracker.State.UNKNOWN)
+            MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE ->
+                facts.scheduleState in setOf(SleepScheduleWriteTracker.State.IDLE, SleepScheduleWriteTracker.State.UNKNOWN)
+            else -> false
+        }
+        if (!trackerEligible) return false
+        if (facts.elapsedSinceObservedMs < RECOVERY_READBACK_GRACE_MS) return false
+        val sinceLast = facts.elapsedSinceLastRefreshMs
+        return sinceLast == null || sinceLast >= RECOVERY_READBACK_COOLDOWN_MS
+    }
+
     data class AutoClearFacts(
         val recoveryKind: MachineWriteRecoveryState.Kind?,
         val recoveryMatchesConnectedDevice: Boolean,

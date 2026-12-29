@@ -127,6 +127,7 @@ internal class AutomaticShotReview(
     private val publishIfCurrent: (ShotReviewConfig, () -> Unit) -> Boolean = { cfg, publish ->
         if (!current(cfg)) false else { publish(); true }
     },
+    private val onOutcomeSettled: (ShotReviewStatus) -> Unit = {},
 ) {
     private val active = ConcurrentHashMap.newKeySet<String>()
     private val revision = kotlinx.coroutines.flow.MutableStateFlow(0L)
@@ -167,6 +168,7 @@ internal class AutomaticShotReview(
                     if (reserved) runCatching {
                         if (!publishIfCurrent(config) { ledger.finish(id, outcome) })
                             ledger.finish(id, ShotReviewResult(ShotReviewStatus.UNKNOWN))
+                        onOutcomeSettled(outcome.status)
                     }
                 } finally {
                     active.remove(id)
