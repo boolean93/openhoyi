@@ -1,6 +1,8 @@
 package io.openhoyi.mobile
 
 import android.app.Dialog
+import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
@@ -18,6 +20,7 @@ internal class ChartSeriesSelector(
     private val context = chart.context
     private val style = TaskProductVisualStyle(context)
     private val visual = ExtractionHistoryVisualStyle(context)
+    private val seriesPreferences = context.getSharedPreferences(ChartSeriesSelection.PREFERENCES, Context.MODE_PRIVATE)
     private val checks = linkedMapOf<ChartMetric, CheckBox>()
     private val readings = linkedMapOf<ChartMetric, TextView>()
     private var dismiss: (() -> Unit)? = null
@@ -34,6 +37,25 @@ internal class ChartSeriesSelector(
         compoundDrawablePadding = dp(6)
         setOnClickListener { show() }
     }
+    private val preferenceSync = ChartSeriesPreferenceSync(
+        readVisible = {
+            chart.refreshSeriesPreference()
+            chart.visibleMetrics
+        },
+        registerListener = { onKey ->
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> onKey(key) }
+            seriesPreferences.registerOnSharedPreferenceChangeListener(listener)
+            val unregister = { seriesPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
+            unregister
+        },
+        onVisibleChanged = { visible ->
+            checks.forEach { (metric, check) ->
+                val checked = metric in visible
+                if (check.isChecked != checked) check.isChecked = checked
+            }
+            refresh()
+        },
+    )
     private fun updateButtonSurface(filtered: Boolean) {
         val chipRadius = dp(if (style.studio) 999 else 10).toFloat()
         val smallPill = compactHeight || compactButton
@@ -64,7 +86,14 @@ internal class ChartSeriesSelector(
         button.setTextColor(if (filtered) style.accent else style.ink)
     }
     private var compactButton = false
-    init { refresh() }
+    init {
+        refresh()
+        button.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { preferenceSync.attach() }
+            override fun onViewDetachedFromWindow(v: View) { preferenceSync.detach() }
+        })
+        if (button.isAttachedToWindow) preferenceSync.attach()
+    }
 
     fun setCompactButton(compact: Boolean) {
         if (compactButton == compact) return
@@ -81,11 +110,14 @@ internal class ChartSeriesSelector(
         button.contentDescription = label
         updateButtonSurface(chart.visibleMetrics.size < selectableLiveMetrics.size)
     }
-    fun refreshReadings() { readings.forEach { (metric, view) ->
-        val value = chart.metricReadout(metric)
-        view.text = value
-        checks[metric]?.let { it.contentDescription = "${it.text}: $value" }
-    } }
+    fun refreshReadings() {
+        preferenceSync.sync()
+        readings.forEach { (metric, view) ->
+            val value = chart.metricReadout(metric)
+            view.text = value
+            checks[metric]?.let { it.contentDescription = "${it.text}: $value" }
+        }
+    }
     fun close() { dismiss?.invoke(); dismiss = null; readings.clear(); checks.clear() }
     private fun show() {
         close()
@@ -136,7 +168,7 @@ internal class ChartSeriesSelector(
                 setOnClickListener {
                     if (!chart.toggleMetric(metric)) announceForAccessibility(context.getString(R.string.chart_series_keep_one))
                     isChecked = metric in chart.visibleMetrics
-                    refresh()
+                    preferenceSync.sync(forceNotify = true)
                 }
             }
             checks[metric] = check

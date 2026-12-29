@@ -35,11 +35,12 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     internal fun standaloneMinimumPlotHeight(width: Int) = standalonePlotMinimumDp?.let {
         configureStandaloneLegendBand(width)
         val renderer = requireNotNull(productRenderer)
+        val visibleData = displayedData(data)
         if (compactPhoneStandalone) {
-            renderer.minimumCompactStandaloneHeight(width, data, focusMetric, it)
+            renderer.minimumCompactStandaloneHeight(width, visibleData, focusMetric, it, historicalSnapshot = true)
         } else {
             renderer.minimumHeightForPlot(it) + kotlin.math.ceil(renderer.standaloneTitleExtra(
-                width, data) + renderer.standaloneLegendExtra()).toInt()
+                width, visibleData) + renderer.standaloneLegendExtra()).toInt()
         }
     }
     internal fun standaloneExplanationHeight(width: Int = measuredWidth): Int {
@@ -181,14 +182,14 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     private var previousRanges: Map<ChartMetric, ChartRange> = emptyMap()
     private var data = FourMetricChartProjection.build(emptyList(), emptyList())
     private var selected: ChartMetric? = null
-    private val seriesPreferences = context.getSharedPreferences("chart_series", Context.MODE_PRIVATE)
+    private val seriesPreferences = context.getSharedPreferences(ChartSeriesSelection.PREFERENCES, Context.MODE_PRIVATE)
     private val seriesPreferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == "visible") refreshSeriesPreference()
+        if (key == null || key == ChartSeriesSelection.VISIBLE_KEY) refreshSeriesPreference()
     }
-    var visibleMetrics: Set<ChartMetric> = ChartSeriesSelection.decode(seriesPreferences.getStringSet("visible", null))
+    var visibleMetrics: Set<ChartMetric> = ChartSeriesSelection.decode(seriesPreferences.getStringSet(ChartSeriesSelection.VISIBLE_KEY, null))
         private set
-    private fun refreshSeriesPreference() {
-        val next = ChartSeriesSelection.decode(seriesPreferences.getStringSet("visible", null))
+    internal fun refreshSeriesPreference() {
+        val next = ChartSeriesSelection.decode(seriesPreferences.getStringSet(ChartSeriesSelection.VISIBLE_KEY, null))
         if (next == visibleMetrics) return
         val flowChanged = (ChartMetric.WATER_FLOW in visibleMetrics) != (ChartMetric.WATER_FLOW in next) ||
             (ChartMetric.FLOW in visibleMetrics) != (ChartMetric.FLOW in next)
@@ -199,6 +200,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             previousSteps = previousSteps - setOf(ChartMetric.WATER_FLOW, ChartMetric.FLOW)
             snapAxisOnNextBuild = true
             rebuildProjection()
+            requestLayout()
         } else {
             updateSelection()
             requestLayout()
@@ -211,13 +213,14 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         if (next == visibleMetrics) return false
         val flowChanged = metric == ChartMetric.WATER_FLOW || metric == ChartMetric.FLOW
         visibleMetrics = next
-        seriesPreferences.edit().putStringSet("visible", next.map { it.name }.toSet()).apply()
+        seriesPreferences.edit().putStringSet(ChartSeriesSelection.VISIBLE_KEY, next.map { it.name }.toSet()).apply()
         if (selected !in next) selected = null
         if (flowChanged) {
             previousRanges = previousRanges - setOf(ChartMetric.WATER_FLOW, ChartMetric.FLOW)
             previousSteps = previousSteps - setOf(ChartMetric.WATER_FLOW, ChartMetric.FLOW)
             snapAxisOnNextBuild = true
             rebuildProjection()
+            requestLayout()
         } else {
             updateSelection()
             requestLayout() // The live name/unit pairs may occupy a different number of bands.
@@ -233,7 +236,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         return "${latest?.let { (if (it.estimated) "≈ " else "") + format(it.value) } ?: "—"} ${displayUnit(metric)}"
     }
     private fun displayedData(source: FourMetricChartData): FourMetricChartData =
-        if (liveChart) source.copy(series = source.series.filter { it.metric in visibleMetrics }) else source
+        SharedFlowAxis.filterVisible(source, visibleMetrics, liveChart)
     private val focusMetric get() = selected?.takeIf { !liveChart || it in visibleMetrics } ?: (if (liveChart) selectableLiveMetrics.firstOrNull { it in visibleMetrics } else null) ?: ChartMetric.PRESSURE
     private val buttons = linkedMapOf<ChartMetric, Button>()
     private val focusIndicators=linkedMapOf<ChartMetric,Drawable>()
@@ -581,8 +584,12 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     private fun configureStandaloneLegendBand(width: Int) {
         if (standalonePlotMinimumDp == null) return
         val renderer = requireNotNull(productRenderer)
-        val insets = if (compactPhoneStandalone) renderer.liveAxisHeaderCenterGap(width, data, focusMetric)
-            else renderer.standaloneCaptionInsets(width, data)
+        val visibleData = displayedData(data)
+        val insets = if (compactPhoneStandalone) {
+            renderer.liveAxisHeaderCenterGap(width, visibleData, focusMetric, historicalSnapshot = true)
+        } else {
+            renderer.standaloneCaptionInsets(width, visibleData)
+        }
         val itemPaddingPx = dp(if (compactPhoneStandalone) 8f else 16f).toInt()
         val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         var wantedHeight = dp(48f).toInt()
@@ -595,7 +602,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         standaloneLegendWidth = (width - standaloneLegendLeft - kotlin.math.ceil(insets?.second ?: 0f).toInt()).coerceAtLeast(0)
         val explanationBlocksOverlap = !compactPhoneStandalone && explanation.visibility == VISIBLE
         renderer.standaloneLegendBand = insets != null && !explanationBlocksOverlap && fixedAxisNotice.visibility != VISIBLE && wanted <= standaloneLegendWidth && wanted > 0 && wantedHeight <= dp(48f).toInt()
-        standaloneLegendCenterPx = renderer.bounds(width, dp(1000f).toInt(), data, focusMetric, false).centerX() - standaloneLegendLeft
+        standaloneLegendCenterPx = renderer.bounds(width, dp(1000f).toInt(), visibleData, focusMetric, false, historicalSnapshot = true).centerX() - standaloneLegendLeft
     }
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         if (standalonePlotMinimumDp == null) { super.onLayout(changed,l,t,r,b); return }
@@ -794,10 +801,27 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         plot.isEnabled = points.isNotEmpty() || (liveChart && stageOverlay != null && onRecipeOverlayClick != null)
     }
 
+    private fun rangeTextForInfo(metric: ChartMetric): String {
+        val slotMetric = SharedFlowAxis.rangeSlotMetric(metric)
+        liveRanges[slotMetric]?.text?.toString()?.takeIf { it.isNotBlank() }?.let { return it }
+        if (metric == ChartMetric.WATER_FLOW || metric == ChartMetric.FLOW) {
+            return SharedFlowAxis.formatFlowRange(
+                data = data,
+                mode = currentFlowMode(),
+                metric = metric,
+                missingText = context.getString(R.string.task_chart_missing_scale),
+                formatNumber = ::format,
+            )
+        }
+        return data.series.firstOrNull { it.metric == metric }?.range?.let {
+            "${format(it.low)}–${format(it.high)} ${displayUnit(metric)}"
+        } ?: context.getString(R.string.task_chart_missing_scale)
+    }
+
     private fun showStandaloneMetricInfo(metric: ChartMetric) {
         val palette = requireNotNull(visual).palette
         val content = LinearLayout(context).apply { orientation = VERTICAL }
-        content.addView(palette.text(liveRanges[metric]?.text?.toString().orEmpty(), TaskProductVisualStyle.body, "chart-range:$metric"))
+        content.addView(palette.text(rangeTextForInfo(metric), TaskProductVisualStyle.body, "chart-range:$metric"))
         content.addView(palette.text(explanation.text, TaskProductVisualStyle.auxiliary, "product/history/metric-explanation"))
         AppDialog.show(context, metricName(metric), content,
             AppDialog.Action(context.getString(android.R.string.ok)) {})
@@ -856,6 +880,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 visibility = GONE
             }
+            val dualUnitViews = mutableListOf<TextView>()
             fun buildDualRow(rowMetric: ChartMetric, shortLabelRes: Int, unitText: String): Pair<TextView, TextView> {
                 val row = LinearLayout(context).apply {
                     orientation = HORIZONTAL
@@ -888,16 +913,27 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                     "product/extraction/metric/$rowMetric/dual-unit",
                 ).apply {
                     setSingleLine(true)
+                    gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
                     setTextColor(palette.muted)
                 }
+                dualUnitViews += unitView
                 row.addView(label, LayoutParams(-2, -2))
                 row.addView(num, LayoutParams(0, -2, 1f).apply { marginStart = dp(4f).toInt() })
                 row.addView(unitView, LayoutParams(-2, -2).apply { marginStart = dp(2f).toInt() })
                 dual.addView(row, LayoutParams(-1, -2))
                 return label to num
             }
-            val (wLabel, wNum) = buildDualRow(ChartMetric.WATER_FLOW, R.string.task_chart_water_flow_short, "mL/s")
-            val (cLabel, cNum) = buildDualRow(ChartMetric.FLOW, R.string.task_chart_cup_flow_short, "g/s")
+            val (wLabel, wNum) = buildDualRow(ChartMetric.WATER_FLOW, R.string.task_chart_water_flow_short, ChartMetric.WATER_FLOW.unit)
+            val (cLabel, cNum) = buildDualRow(ChartMetric.FLOW, R.string.task_chart_cup_flow_short, ChartMetric.FLOW.unit)
+            val unitPaint = dualUnitViews.first().paint
+            val lockedUnitWidth = DualFlowColumnLayout.lockedUnitColumnWidthPx { unit ->
+                maxOf(unitPaint.measureText(unit), android.text.Layout.getDesiredWidth(unit, unitPaint))
+            }
+            dualUnitViews.forEach { unitView ->
+                unitView.minWidth = lockedUnitWidth
+                unitView.minimumWidth = lockedUnitWidth
+                unitView.layoutParams = (unitView.layoutParams as LayoutParams).apply { width = lockedUnitWidth }
+            }
             dualFlowBody = dual
             dualWaterName = wLabel
             dualWaterNumber = wNum
@@ -938,7 +974,13 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                     if (view.text.toString() != cupValue) view.text = cupValue
                     view.setTextColor(if (cupValue == "—") palette.muted else palette.ink)
                 }
-                val sharedRange = (waterSeries ?: cupSeries)?.range?.let { "${format(it.low)}–${format(it.high)} mL/s · g/s" }.orEmpty()
+                val sharedRange = SharedFlowAxis.formatFlowRange(
+                    data = data,
+                    mode = SharedFlowAxis.Mode.DUAL,
+                    metric = ChartMetric.WATER_FLOW,
+                    missingText = context.getString(R.string.task_chart_missing_scale),
+                    formatNumber = ::format,
+                )
                 liveRanges[ChartMetric.FLOW]?.let { if (it.text.toString() != sharedRange) it.text = sharedRange }
                 button.contentDescription =
                     "${metricName(ChartMetric.WATER_FLOW)} $waterValue mL/s; ${metricName(ChartMetric.FLOW)} $cupValue g/s; $sharedRange; " +
@@ -975,8 +1017,13 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                     numberView.setTextColor(if (activeValue == "—") palette.muted else palette.ink)
                 }
             }
-            val range = activeSeries?.range?.let { "${format(it.low)}–${format(it.high)} ${displayUnit(activeMetric)}" }
-                ?: context.getString(R.string.task_chart_missing_scale)
+            val range = SharedFlowAxis.formatFlowRange(
+                data = data,
+                mode = mode,
+                metric = activeMetric,
+                missingText = context.getString(R.string.task_chart_missing_scale),
+                formatNumber = ::format,
+            )
             liveRanges[ChartMetric.FLOW]?.let { if (it.text.toString() != range) it.text = range }
             val sourceNote = if (activeMetric == ChartMetric.WATER_FLOW)
                 context.getString(R.string.task_chart_water_flow_source)

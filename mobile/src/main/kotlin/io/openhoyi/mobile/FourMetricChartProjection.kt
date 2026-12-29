@@ -73,6 +73,77 @@ internal object SharedFlowAxis {
         ChartMetric.FLOW -> null
         else -> ChartMetric.WATER_FLOW
     }
+
+    /** Maps WATER_FLOW onto the shared flow readout slot (keyed by FLOW in liveTiles/liveRanges). */
+    fun rangeSlotMetric(metric: ChartMetric): ChartMetric =
+        if (metric == ChartMetric.WATER_FLOW) ChartMetric.FLOW else metric
+
+    /** Formats the flow axis range for both slot content descriptions and standalone info dialogs. */
+    fun formatFlowRange(
+        data: FourMetricChartData,
+        mode: Mode,
+        metric: ChartMetric,
+        missingText: String,
+        formatNumber: (Float) -> String,
+    ): String {
+        val water = data.series.firstOrNull { it.metric == ChartMetric.WATER_FLOW }
+        val cup = data.series.firstOrNull { it.metric == ChartMetric.FLOW }
+        return when (mode) {
+            Mode.DUAL -> (water ?: cup)?.range?.let {
+                "${formatNumber(it.low)}–${formatNumber(it.high)} mL/s · g/s"
+            } ?: missingText
+            Mode.WATER_ONLY -> (water ?: cup)?.range?.let {
+                "${formatNumber(it.low)}–${formatNumber(it.high)} ${ChartMetric.WATER_FLOW.unit}"
+            } ?: missingText
+            Mode.CUP_ONLY, Mode.NONE -> {
+                val active = if (metric == ChartMetric.WATER_FLOW) (water ?: cup) else cup
+                val unit = if (metric == ChartMetric.WATER_FLOW) ChartMetric.WATER_FLOW.unit else ChartMetric.FLOW.unit
+                active?.range?.let { "${formatNumber(it.low)}–${formatNumber(it.high)} $unit" } ?: missingText
+            }
+        }
+    }
+
+    /** Filters live/standalone series down to the user's currently visible curves. */
+    fun filterVisible(
+        data: FourMetricChartData,
+        visibleMetrics: Set<ChartMetric>,
+        liveChart: Boolean,
+    ): FourMetricChartData =
+        if (liveChart) data.copy(series = data.series.filter { it.metric in visibleMetrics }) else data
+
+    /** Planned left/right axis columns from visible series, collapsing dual flow into one right column. */
+    fun axisColumns(
+        data: FourMetricChartData,
+        unavailableMetrics: Set<ChartMetric> = emptySet(),
+        historicalSnapshot: Boolean = false,
+    ): Pair<List<ChartMetric>, List<ChartMetric>> {
+        val left = listOf(ChartMetric.TEMPERATURE, ChartMetric.PRESSURE)
+            .filter { m -> data.series.any { it.metric == m } }
+        val flowMode = mode(data, unavailableMetrics, historicalSnapshot)
+        val flowRepresentative = when (flowMode) {
+            Mode.WATER_ONLY, Mode.DUAL -> ChartMetric.WATER_FLOW
+            Mode.CUP_ONLY -> ChartMetric.FLOW
+            Mode.NONE -> null
+        }
+        val right = buildList {
+            flowRepresentative?.let { add(it) }
+            listOf(ChartMetric.YIELD, ChartMetric.WATER)
+                .filter { m -> data.series.any { it.metric == m } }
+                .forEach { add(it) }
+        }
+        return left to right
+    }
+}
+
+/** Shared column geometry for the dual-flow readout slot so decimal points align vertically. */
+internal object DualFlowColumnLayout {
+    val UNITS: List<String> = listOf(ChartMetric.WATER_FLOW.unit, ChartMetric.FLOW.unit)
+
+    fun lockedUnitColumnWidthPx(measureText: (String) -> Float): Int =
+        UNITS.maxOf { kotlin.math.ceil(measureText(it).toDouble()).toInt() }.coerceAtLeast(0)
+
+    fun numberRightEdgePx(rowContentWidthPx: Int, unitGapPx: Int, lockedUnitWidthPx: Int): Int =
+        (rowContentWidthPx - lockedUnitWidthPx - unitGapPx).coerceAtLeast(0)
 }
 
 internal data class ChartValue(val elapsedMs: Long, val value: Float, val estimated: Boolean = false)

@@ -1066,6 +1066,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     }
     override fun onResume() {
         super.onResume();feedbackUi.start();visible=true
+        seriesSelector?.refreshReadings()
         recipeDock.invalidate()
         stopStageRecipeObserver = stageRecipePreference.observe { render() }
         taskHost.observeService(serviceObserver);handler.post(refresh)

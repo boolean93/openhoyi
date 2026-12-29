@@ -257,4 +257,170 @@ class WaterFlowChartTest {
         )!!
         assertFalse(defaultVisible.entries.any { it.metric == ChartMetric.WATER_FLOW })
     }
+
+    @Test fun dualFlowUnitColumnLockAlignsDecimalPointsAcrossRows() {
+        val widthsNormal = mapOf("mL/s" to 26.3f, "g/s" to 17.8f)
+        val lockedNormal = DualFlowColumnLayout.lockedUnitColumnWidthPx { widthsNormal.getValue(it) }
+        assertEquals(27, lockedNormal)
+        assertTrue(lockedNormal >= widthsNormal.getValue("mL/s"))
+        assertTrue(lockedNormal >= widthsNormal.getValue("g/s"))
+
+        // Both rows share the exact same row width and locked unit column width, so the right edge
+        // of the right-aligned tnum number column is identical (decimal points vertically aligned).
+        val rowContentWidth = 148
+        val unitGap = 4
+        val waterNumberRightEdge = DualFlowColumnLayout.numberRightEdgePx(rowContentWidth, unitGap, lockedNormal)
+        val cupNumberRightEdge = DualFlowColumnLayout.numberRightEdgePx(rowContentWidth, unitGap, lockedNormal)
+        assertEquals(waterNumberRightEdge, cupNumberRightEdge)
+        assertEquals(117, waterNumberRightEdge)
+
+        // Large app font size scales the locked column proportionally without clipping "mL/s".
+        val lockedLarge = DualFlowColumnLayout.lockedUnitColumnWidthPx { widthsNormal.getValue(it) * 1.2f }
+        assertEquals(32, lockedLarge)
+        assertTrue(lockedLarge > lockedNormal)
+    }
+
+    @Test fun sharedFlowRangeTextResolvesWaterFlowNonEmptyAcrossModes() {
+        assertEquals(ChartMetric.FLOW, SharedFlowAxis.rangeSlotMetric(ChartMetric.WATER_FLOW))
+        assertEquals(ChartMetric.FLOW, SharedFlowAxis.rangeSlotMetric(ChartMetric.FLOW))
+        assertEquals(ChartMetric.PRESSURE, SharedFlowAxis.rangeSlotMetric(ChartMetric.PRESSURE))
+
+        val fmt: (Float) -> String = { String.format(java.util.Locale.ROOT, "%.1f", it) }
+        val withScale = listOf(
+            point(0, waterFlowTenths = 60, weightHundredths = 0),
+            point(1000, waterFlowTenths = 55, weightHundredths = 180),
+        )
+        val withoutScale = listOf(
+            point(0, waterFlowTenths = 60, weightHundredths = null),
+            point(1000, waterFlowTenths = 55, weightHundredths = null),
+        )
+        val dualData = FourMetricChartProjection.build(
+            withScale,
+            emptyList(),
+            liveFlow = true,
+            includeLiveWeight = true,
+            visibleLiveMetrics = ChartSeriesSelection.defaults + ChartMetric.WATER_FLOW,
+        )
+        val dualWaterRange = SharedFlowAxis.formatFlowRange(
+            dualData, SharedFlowAxis.Mode.DUAL, ChartMetric.WATER_FLOW, "missing", fmt,
+        )
+        val dualCupRange = SharedFlowAxis.formatFlowRange(
+            dualData, SharedFlowAxis.Mode.DUAL, ChartMetric.FLOW, "missing", fmt,
+        )
+        assertTrue("Dual range for WATER_FLOW must be non-blank and carry shared unit: $dualWaterRange",
+            dualWaterRange.isNotBlank() && dualWaterRange.endsWith("mL/s · g/s"))
+        assertEquals(dualCupRange, dualWaterRange)
+
+        val waterOnlyData = FourMetricChartProjection.build(
+            withoutScale,
+            emptyList(),
+            liveFlow = true,
+            includeLiveWeight = true,
+            visibleLiveMetrics = setOf(ChartMetric.PRESSURE, ChartMetric.WATER_FLOW),
+        )
+        val waterOnlyRange = SharedFlowAxis.formatFlowRange(
+            waterOnlyData, SharedFlowAxis.Mode.WATER_ONLY, ChartMetric.WATER_FLOW, "missing", fmt,
+        )
+        assertTrue("Water-only range must be non-blank and use mL/s: $waterOnlyRange",
+            waterOnlyRange.isNotBlank() && waterOnlyRange.endsWith("mL/s") && !waterOnlyRange.contains("g/s"))
+
+        val cupOnlyRange = SharedFlowAxis.formatFlowRange(
+            dualData, SharedFlowAxis.Mode.CUP_ONLY, ChartMetric.FLOW, "missing", fmt,
+        )
+        assertTrue("Cup-only range must use g/s: $cupOnlyRange", cupOnlyRange.endsWith("g/s") && !cupOnlyRange.contains("mL/s"))
+
+        val emptySeries = dualData.copy(series = emptyList())
+        assertEquals(
+            "missing",
+            SharedFlowAxis.formatFlowRange(emptySeries, SharedFlowAxis.Mode.WATER_ONLY, ChartMetric.WATER_FLOW, "missing", fmt),
+        )
+    }
+
+    @Test fun seriesPreferenceSyncRefreshesCountOnExternalChangeAndCleansUpOnDetach() {
+        var persisted: Set<String>? = null
+        val listeners = mutableListOf<(String?) -> Unit>()
+        var chartVisible = ChartSeriesSelection.defaults
+        val observedCounts = mutableListOf<Int>()
+
+        val sync = ChartSeriesPreferenceSync(
+            readVisible = {
+                // Mirrors chart.refreshSeriesPreference() + chart.visibleMetrics so listener order never causes stale reads.
+                chartVisible = ChartSeriesSelection.decode(persisted)
+                chartVisible
+            },
+            registerListener = { listener ->
+                listeners += listener
+                { listeners.remove(listener) }
+            },
+            onVisibleChanged = { visible -> observedCounts += visible.size },
+        )
+
+        assertFalse(sync.isListening)
+        sync.attach()
+        assertTrue(sync.isListening)
+        assertEquals(listOf(4), observedCounts)
+
+        // Unrelated preference key is ignored.
+        listeners.toList().forEach { it("unrelated_key") }
+        assertEquals(listOf(4), observedCounts)
+
+        // External screen toggles WATER_FLOW on -> immediately refreshes button count to 5.
+        persisted = (ChartSeriesSelection.defaults + ChartMetric.WATER_FLOW).map { it.name }.toSet()
+        listeners.toList().forEach { it(ChartSeriesSelection.VISIBLE_KEY) }
+        assertEquals(listOf(4, 5), observedCounts)
+
+        // Detach unregisters cleanly so further changes do not leak callbacks.
+        sync.detach()
+        assertFalse(sync.isListening)
+        assertTrue(listeners.isEmpty())
+
+        // External change while detached is ignored until re-attached or manually synced (onResume/refreshReadings).
+        persisted = selectableLiveMetrics.map { it.name }.toSet()
+        assertEquals(listOf(4, 5), observedCounts)
+        sync.sync()
+        assertEquals(listOf(4, 5, 6), observedCounts)
+
+        // External change back to 4 while detached is caught up immediately on re-attach.
+        persisted = ChartSeriesSelection.defaults.map { it.name }.toSet()
+        sync.attach()
+        assertEquals(listOf(4, 5, 6, 4), observedCounts)
+        sync.detach()
+    }
+
+    @Test fun standaloneVisibleFilteringAndAxisColumnsExcludeHiddenSeriesAndMergeDualFlow() {
+        val samples = listOf(
+            point(0, waterFlowTenths = 42, weightHundredths = 0, beverageHundredths = 0),
+            point(1000, waterFlowTenths = 38, weightHundredths = 180, beverageHundredths = 180),
+        )
+        val fullProjection = FourMetricChartProjection.build(
+            samples,
+            emptyList(),
+            liveFlow = true,
+            includeLiveWeight = true,
+        )
+        assertEquals(6, fullProjection.series.size)
+
+        // Default 4 visible curves must exclude hidden WATER_FLOW and YIELD from standalone legend/axis estimates.
+        val visibleDefault = SharedFlowAxis.filterVisible(fullProjection, ChartSeriesSelection.defaults, liveChart = true)
+        assertEquals(4, visibleDefault.series.size)
+        val (leftDefault, rightDefault) = SharedFlowAxis.axisColumns(visibleDefault, historicalSnapshot = true)
+        assertEquals(listOf(ChartMetric.TEMPERATURE, ChartMetric.PRESSURE), leftDefault)
+        assertEquals(listOf(ChartMetric.FLOW, ChartMetric.WATER), rightDefault)
+
+        // Unfiltered 6-series data would wrongly include YIELD as a 3rd right column.
+        val (_, rightUnfiltered) = SharedFlowAxis.axisColumns(fullProjection, historicalSnapshot = true)
+        assertEquals(listOf(ChartMetric.WATER_FLOW, ChartMetric.YIELD, ChartMetric.WATER), rightUnfiltered)
+
+        // Enabling WATER_FLOW merges dual flow into 1 shared right column (still 2 right columns when YIELD is off).
+        val visibleFive = SharedFlowAxis.filterVisible(
+            fullProjection,
+            ChartSeriesSelection.defaults + ChartMetric.WATER_FLOW,
+            liveChart = true,
+        )
+        val (_, rightFive) = SharedFlowAxis.axisColumns(visibleFive, historicalSnapshot = true)
+        assertEquals(listOf(ChartMetric.WATER_FLOW, ChartMetric.WATER), rightFive)
+
+        // Historical non-live mode preserves full series untouched.
+        assertEquals(fullProjection, SharedFlowAxis.filterVisible(fullProjection, setOf(ChartMetric.PRESSURE), liveChart = false))
+    }
 }

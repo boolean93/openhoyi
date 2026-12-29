@@ -519,9 +519,14 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
     fun standaloneTitleExtra(width: Int, data: FourMetricChartData): Float =
         if (standaloneAxes) (captions(width, data).maxOfOrNull { it.row } ?: 0) * line else 0f
     /** Horizontal center gap between left and right stacked live-axis headers, if all headers sit on one band. */
-    fun liveAxisHeaderCenterGap(width: Int, data: FourMetricChartData, focused: ChartMetric): Pair<Float, Float>? {
+    fun liveAxisHeaderCenterGap(
+        width: Int,
+        data: FourMetricChartData,
+        focused: ChartMetric,
+        historicalSnapshot: Boolean = standaloneAxes,
+    ): Pair<Float, Float>? {
         if (!stackedLiveAxes) return null
-        val planned = liveAxes(width, data, focused)
+        val planned = liveAxes(width, data, focused, historicalSnapshot = historicalSnapshot)
         if (!planned.all || planned.axes.isEmpty() || planned.axes.any { it.captionBand > 0 }) return null
         fun halfWidth(axis: LiveAxis): Float = if (axis.sharedFlow) {
             (maxOf(dualFlowNameWidth(), dualFlowUnitWidth(compactLiveAxes || width < dp(480f))) + dp(2f)) / 2f
@@ -538,8 +543,9 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         data: FourMetricChartData,
         focused: ChartMetric,
         plotMinimumDp: Float,
+        historicalSnapshot: Boolean = true,
     ): Int {
-        val axes = liveAxes(width, data, focused)
+        val axes = liveAxes(width, data, focused, historicalSnapshot = historicalSnapshot)
         return kotlin.math.ceil(plotMinimumDp * context.resources.displayMetrics.density + liveTopMargin(axes) + liveBottomMargin()).toInt()
     }
     private fun liveTopMargin(axes: LiveAxes): Float {
@@ -556,8 +562,15 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
     private fun liveBounds(axes: LiveAxes, height: Int) = RectF(axes.left,
         liveTopMargin(axes),
         axes.right, height - liveBottomMargin())
-    fun bounds(width: Int, height: Int, data: FourMetricChartData, focused: ChartMetric, comparison: Boolean): RectF {
-        if (stackedLiveAxes && !comparison) return liveBounds(liveAxes(width, data, focused), height)
+    fun bounds(
+        width: Int,
+        height: Int,
+        data: FourMetricChartData,
+        focused: ChartMetric,
+        comparison: Boolean,
+        historicalSnapshot: Boolean = standaloneAxes,
+    ): RectF {
+        if (stackedLiveAxes && !comparison) return liveBounds(liveAxes(width, data, focused, historicalSnapshot = historicalSnapshot), height)
         val compactAxes = compactAxes(width, data)
         val selected = data.series.filter { comparison && it.metric == focused || !comparison }
         val all = !comparison && showAllAxes(width, data)
