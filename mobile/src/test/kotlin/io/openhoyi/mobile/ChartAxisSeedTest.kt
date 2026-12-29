@@ -52,10 +52,13 @@ class ChartAxisSeedTest {
             targetWeightHundredthsGram = null, temperatureC = 92)
         assertEquals(ChartRange(90f, 94f), targets.getValue(ChartMetric.TEMPERATURE))
         assertEquals(ChartRange(0f, 2f), targets.getValue(ChartMetric.FLOW))
-        // A measurable flow target still gets 50% headroom above the 2 g/s floor.
-        assertEquals(ChartRange(0f, 3f), ChartAxisSeed.ranges(peakPressureTenthsBar = null,
+        assertEquals(ChartRange(0f, 2f), targets.getValue(ChartMetric.WATER_FLOW))
+        // A measurable flow target seeds WATER_FLOW (mL/s) with 50% headroom while FLOW (g/s) stays 0-2.
+        val withFlowTarget = ChartAxisSeed.ranges(peakPressureTenthsBar = null,
             targetWeightHundredthsGram = null, temperatureC = 92,
-            flowTargetTenthsMlPerSecond = 20).getValue(ChartMetric.FLOW))
+            flowTargetTenthsMlPerSecond = 20)
+        assertEquals(ChartRange(0f, 3f), withFlowTarget.getValue(ChartMetric.WATER_FLOW))
+        assertEquals(ChartRange(0f, 2f), withFlowTarget.getValue(ChartMetric.FLOW))
     }
 
     @Test fun flowCurvesDoNotInventAPressureTarget() {
@@ -63,6 +66,8 @@ class ChartAxisSeedTest {
         val targets = ChartAxisSeed.from(CurveProfile("flow", "flow", "manual", 0, flow))
         assertFalse(targets.containsKey(ChartMetric.PRESSURE))
         assertEquals(ChartRange(90f, 94f), targets.getValue(ChartMetric.TEMPERATURE))
+        assertEquals(ChartRange(0f, 6f), targets.getValue(ChartMetric.WATER_FLOW))
+        assertEquals(ChartRange(0f, 2f), targets.getValue(ChartMetric.FLOW))
     }
 
     @Test fun curveProfileProducesExpectedTargetsFromItsParameters() {

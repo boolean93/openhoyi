@@ -9,7 +9,7 @@ import android.widget.Spinner
 
 /** Real controls and actual cup identities. No journal or sample mutations. */
 internal object TwoCupComparisonPageChecks {
-    val metrics = listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.TEMPERATURE, ChartMetric.WEIGHT, ChartMetric.YIELD)
+    val metrics = listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.WATER_FLOW, ChartMetric.TEMPERATURE, ChartMetric.WEIGHT, ChartMetric.YIELD)
 
     fun chart(root: View, metric: ChartMetric): TwoCupChartView =
         checkNotNull(root.findViewWithTag<TwoCupChartView>("comparison-chart-${metric.name}")) { "Missing chart for $metric" }

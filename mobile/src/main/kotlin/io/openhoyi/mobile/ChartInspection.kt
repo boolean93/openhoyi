@@ -12,11 +12,15 @@ internal object ChartInspection {
         if (after == points.size) return points.lastIndex
         return if (target - points[after - 1].elapsedMs <= points[after].elapsedMs - target) after - 1 else after
     }
-    fun values(point: ShotPoint, liveFlow: Boolean = false, flow: Float? = null, includeLiveWeight: Boolean = false): Map<ChartMetric, Float?> = linkedMapOf(
-        ChartMetric.PRESSURE to point.chartPressureBar,
-        ChartMetric.WATER to point.waterTenthsMl / 10f,
-        (if (liveFlow) ChartMetric.FLOW else ChartMetric.WEIGHT) to
-            (if (liveFlow) flow else point.weightHundredthsGram?.div(100f)),
-        ChartMetric.TEMPERATURE to point.displayTemperatureC,
-    ).also { if ((liveFlow && includeLiveWeight) || (!liveFlow && point.beverageHundredthsGram != null)) it[ChartMetric.YIELD] = point.beverageHundredthsGram?.div(100f) }
+    fun values(point: ShotPoint, liveFlow: Boolean = false, flow: Float? = null, includeLiveWeight: Boolean = false): Map<ChartMetric, Float?> = linkedMapOf<ChartMetric, Float?>().apply {
+        put(ChartMetric.PRESSURE, point.chartPressureBar)
+        put(ChartMetric.WATER, point.waterTenthsMl / 10f)
+        if (liveFlow && includeLiveWeight) put(ChartMetric.WATER_FLOW, point.chartWaterFlowMlPerSecond)
+        put(if (liveFlow) ChartMetric.FLOW else ChartMetric.WEIGHT,
+            if (liveFlow) flow else point.weightHundredthsGram?.div(100f))
+        put(ChartMetric.TEMPERATURE, point.displayTemperatureC)
+        if ((liveFlow && includeLiveWeight) || (!liveFlow && point.beverageHundredthsGram != null)) {
+            put(ChartMetric.YIELD, point.beverageHundredthsGram?.div(100f))
+        }
+    }
 }
