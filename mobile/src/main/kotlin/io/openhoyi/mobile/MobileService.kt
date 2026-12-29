@@ -1032,9 +1032,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private var analyticsPreheatCancelEntry: String = "extraction"
     private var analyticsSleepEntry: String = "home"
     private var analyticsPendingTriggerSource: String = "screen_button"
-    private var analyticsActiveStepCount: Int = 1
-    private var lastAnalyticsStartedShotId: String? = null
-    private var lastAnalyticsFinishedShotId: String? = null
+    private val brewAnalyticsTracker = BrewAnalyticsSessionTracker()
     private val analyticsOrNull: OpenHoyiAnalytics?
         get() = if (fixtureShotEffects == null) (application as? MobileApplication)?.analytics else null
 
@@ -1078,22 +1076,28 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private fun emitAnalyticsBrewFinished(
         shotId: String,
         durationSec: Double,
-        rawStopReason: String?,
+        entryReason: String?,
+        appFallbackStopReason: String?,
         aborted: Boolean,
-        reachedTargetWeight: Boolean,
-        stepCount: Int,
+        finalWeightHundredthsGram: Int?,
+        overrideStepCount: Int? = null,
     ) {
-        if (lastAnalyticsFinishedShotId == shotId) return
-        lastAnalyticsFinishedShotId = shotId
-        val manualEarly = rawStopReason == io.openhoyi.session.StopReason.MANUAL.name ||
-            rawStopReason == "手动停止"
-        analyticsOrNull?.trackBrewFinished(
+        val payload = brewAnalyticsTracker.consumeFinish(
+            shotId = shotId,
             durationSec = durationSec,
-            manualEarlyStop = manualEarly,
+            entryReason = entryReason,
+            appFallbackStopReason = appFallbackStopReason,
             aborted = aborted,
-            rawStopReason = rawStopReason,
-            reachedTargetWeight = reachedTargetWeight,
-            stepCount = stepCount,
+            finalWeightHundredthsGram = finalWeightHundredthsGram,
+            overrideStepCount = overrideStepCount,
+        ) ?: return
+        analyticsOrNull?.trackBrewFinished(
+            durationSec = payload.durationSec,
+            manualEarlyStop = payload.manualEarlyStop,
+            aborted = payload.aborted,
+            rawStopReason = payload.rawStopReason,
+            reachedTargetWeight = payload.reachedTargetWeight,
+            stepCount = payload.stepCount,
         )
     }
 
@@ -1400,10 +1404,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         emitAnalyticsBrewFinished(
                             shotId = unknownId,
                             durationSec = dur,
-                            rawStopReason = entry?.reason ?: stopReason,
+                            entryReason = entry?.reason,
+                            appFallbackStopReason = stopReason,
                             aborted = true,
-                            reachedTargetWeight = false,
-                            stepCount = analyticsActiveStepCount,
+                            finalWeightHundredthsGram = null,
                         )
                     }
                 }
@@ -2029,11 +2033,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                         if (shortRinse && endedPassiveId != null) {
                             emitAnalyticsBrewFinished(
                                 shotId = endedPassiveId,
-                                durationSec = timing?.seconds?.toDouble() ?: 0.0,
-                                rawStopReason = terminalReason,
+                                durationSec = timing?.seconds?.toDouble()
+                                    ?: (timing?.sampleCoverageMs?.div(1000.0))
+                                    ?: 0.0,
+                                entryReason = terminalReason,
+                                appFallbackStopReason = null,
                                 aborted = false,
-                                reachedTargetWeight = false,
-                                stepCount = 1,
+                                finalWeightHundredthsGram = null,
+                                overrideStepCount = 1,
                             )
                         }
                         discardPassiveSeries(requireDeviceMatch = true, observedEnd = true)
@@ -2109,9 +2116,16 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 .onFailure { event(ResourceMessage(R.string.service_event_manual_history_failed), "shot.history_error") }
             event(ResourceMessage(if (isRightLever) R.string.lever_auto_started_event else R.string.service_event_manual_started),
                 if (isRightLever) "shot.right_lever_started" else "shot.passive_started")
-            if (lastAnalyticsStartedShotId != historyId) {
-                lastAnalyticsStartedShotId = historyId
-                analyticsActiveStepCount = 1
+            val passiveTargetG = if (isRightLever && rightLeverAuto.active) {
+                rightLeverAuto.targetHundredthsGram.takeIf { it > 0 }
+            } else null
+            if (brewAnalyticsTracker.onBrewStarted(
+                    shotId = historyId,
+                    stepCount = 1,
+                    isPassive = true,
+                    targetHundredthsGram = passiveTargetG,
+                )
+            ) {
                 val app = if (fixtureShotEffects == null) application as? MobileApplication else null
                 val hasBean = app?.beanPreparationResult?.getOrNull()?.isPassiveClaimed(historyId) == true
                 val hasScale = snapshot.scaleState == DeviceState.READY && hub?.scaleCapabilities?.weight == true
@@ -5617,9 +5631,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             beginBrewFeedback(shotId, if (slot == 7) 8 else slot, profile.parameters.preinfusionSeconds)
             if (scenarioOwner == null) event(ResourceMessage(R.string.service_shot_mock_started, profile.name), "mock.shot_started")
             else event(ResourceMessage(R.string.service_shot_requested, profile.name), "mock.synthetic_shot_requested")
-            if (lastAnalyticsStartedShotId != shotId) {
-                lastAnalyticsStartedShotId = shotId
-                analyticsActiveStepCount = resolveAnalyticsStepCount(profile, libraryItem)
+            if (brewAnalyticsTracker.onBrewStarted(
+                    shotId = shotId,
+                    stepCount = resolveAnalyticsStepCount(profile, libraryItem),
+                    isPassive = false,
+                    targetHundredthsGram = profile.targetHundredthsGram,
+                )
+            ) {
                 val uiMode = app?.appearancePreferences?.current?.interfaceStyle?.key ?: "studio"
                 val hasBean = preparation.current()?.shotId == shotId
                 val hasScale = scaleWeightControlActive || snapshot.scaleState == DeviceState.READY
@@ -5769,9 +5787,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         event(ResourceMessage(if (current.extraction.preparingScale) R.string.service_shot_waiting_tare
             else R.string.service_shot_requested, profile.name), "shot.requested")
-        if (lastAnalyticsStartedShotId != shotId) {
-            lastAnalyticsStartedShotId = shotId
-            analyticsActiveStepCount = resolveAnalyticsStepCount(profile, libraryItem)
+        if (brewAnalyticsTracker.onBrewStarted(
+                shotId = shotId,
+                stepCount = resolveAnalyticsStepCount(profile, libraryItem),
+                isPassive = false,
+                targetHundredthsGram = profile.targetHundredthsGram,
+            )
+        ) {
             val uiMode = app?.appearancePreferences?.current?.interfaceStyle?.key ?: "studio"
             val hasBean = preparation.current()?.shotId == shotId
             val hasScale = scaleWeightControlActive ||
@@ -6362,22 +6384,21 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             entry?.observedRunning != true &&
             (rawStop == io.openhoyi.session.StopReason.TARE_UNCONFIRMED.name ||
                 rawStop == io.openhoyi.session.StopReason.START_CONDITIONS_CHANGED.name)
-        if (!isPreflightOnlyAbort) {
+        if (isPreflightOnlyAbort) {
+            brewAnalyticsTracker.cancelActive(finishedShotId)
+        } else {
             val durSec = entry?.observedMachineElapsedSeconds?.toDouble()
                 ?: ((entry?.observedSampleCoverageMs ?: entry?.elapsedMs)?.div(1000.0))
+                ?: (observedSampleCoverage(finished.second)?.div(1000.0))
                 ?: 0.0
-            val targetG = activeShotTargetHundredthsGram ?: activeShotRecipe?.targetHundredthsGram
             val finalG = completionWeight?.hundredthsGram ?: entry?.weightHundredthsGram
-            val reachedTarget = rawStop == io.openhoyi.session.StopReason.TARGET_WEIGHT.name ||
-                rawStop == "目标液重停机" ||
-                (targetG != null && targetG > 0 && finalG != null && finalG >= targetG)
             emitAnalyticsBrewFinished(
                 shotId = finishedShotId,
                 durationSec = durSec,
-                rawStopReason = rawStop,
+                entryReason = entry?.reason,
+                appFallbackStopReason = stopReason,
                 aborted = !observedEnd,
-                reachedTargetWeight = reachedTarget,
-                stepCount = analyticsActiveStepCount,
+                finalWeightHundredthsGram = finalG,
             )
         }
         fixtureShotEffects?.let { if(completedCup)it.recordSamples(finished.first,finished.second.size);return }

@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""Pull OpenHOYI Tencent Cloud RUM raw events into local JSONL and summarize for AI analysis.
+"""Pull OpenHOYI Tencent Cloud TDEM (RUM 2.0) events into local JSONL and summarize for AI analysis.
 
 Zero third-party dependencies (Python 3 standard library only).
 
-Environment variables (required only when pulling from Tencent Cloud):
+Credentials (required only when pulling from Tencent Cloud):
   TENCENTCLOUD_SECRET_ID   CAM sub-account SecretId (QcloudRUMReadOnlyAccess)
   TENCENTCLOUD_SECRET_KEY  CAM sub-account SecretKey
   TENCENTCLOUD_TOKEN       Optional STS session token
 
+By default, any credential missing from environment variables is loaded from
+`~/.config/openhoyi/rum-readonly.env` (if present). Environment variables always take priority.
+
 Examples:
-  # Pull last 30 days incrementally into local_analytics/rum_events.jsonl and print summary
-  python3 scripts/rum_pull_for_ai.py --days 30 --summary
+  # Pull last 7 days incrementally via TDEM (RUM 2.0) OpenAPI and print Markdown summary
+  python3 scripts/rum_pull_for_ai.py --days 7 --summary
+
+  # Pull from a custom env file and save summary to disk
+  python3 scripts/rum_pull_for_ai.py --days 30 --env-file ~/.config/openhoyi/rum-readonly.env --summary --summary-out local_analytics/summary.md
 
   # Offline summary from an existing JSONL file (no credentials or network required)
   python3 scripts/rum_pull_for_ai.py --input local_analytics/rum_events.jsonl --summary
@@ -40,6 +46,9 @@ DEFAULT_INSTANCE_ID = "rum-FMtRSvz8pUGJ"
 DEFAULT_APP_ID = "app-JCN5YQkPLKQN"
 DEFAULT_PROJECT_KEY = "efcNGgRhLVyv"
 DEFAULT_APP_NAME = "OpenHOYI"
+DEFAULT_CATEGORY = "custom"
+DEFAULT_PAGE_SIZE = 100
+DEFAULT_ENV_FILE = Path.home() / ".config" / "openhoyi" / "rum-readonly.env"
 DEFAULT_OUTPUT_PATH = Path("local_analytics/rum_events.jsonl")
 
 CORE_EVENTS = (
@@ -136,12 +145,69 @@ def build_tc3_headers(
     return headers
 
 
+def parse_env_file(path: Path) -> dict[str, str]:
+    """Parse KEY=VAL or `export KEY=VAL` lines from a local env file."""
+    parsed: dict[str, str] = {}
+    if not path.is_file():
+        return parsed
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export ") or line.startswith("export\t"):
+            line = line[6:].strip()
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        elif " #" in val:
+            val = val.split(" #", 1)[0].rstrip()
+        parsed[key] = val
+    return parsed
+
+
+def load_credentials(
+    *,
+    env: dict[str, str] | os._Environ[str] | None = None,
+    env_file: Path | None = None,
+    default_env_file: Path = DEFAULT_ENV_FILE,
+) -> tuple[str, str, str | None]:
+    """Resolve Tencent Cloud credentials with environment variables taking precedence over env file."""
+    source_env = os.environ if env is None else env
+    file_values: dict[str, str] = {}
+    if env_file is not None:
+        expanded = env_file.expanduser()
+        if not expanded.is_file():
+            raise FileNotFoundError(f"Env file not found: {expanded}")
+        file_values = parse_env_file(expanded)
+    else:
+        expanded_default = default_env_file.expanduser()
+        if expanded_default.is_file():
+            file_values = parse_env_file(expanded_default)
+
+    def pick(name: str) -> str:
+        env_val = str(source_env.get(name, "")).strip()
+        if env_val:
+            return env_val
+        return str(file_values.get(name, "")).strip()
+
+    secret_id = pick("TENCENTCLOUD_SECRET_ID")
+    secret_key = pick("TENCENTCLOUD_SECRET_KEY")
+    token = pick("TENCENTCLOUD_TOKEN") or None
+    return secret_id, secret_key, token
+
+
 class RumApiError(RuntimeError):
-    """Raised when Tencent Cloud RUM API returns an error payload or HTTP failure."""
+    """Raised when Tencent Cloud RUM/TDEM API returns an error payload or HTTP failure."""
 
 
 class TencentRumClient:
-    """Minimal stdlib-only client for Tencent Cloud RUM API v3."""
+    """Minimal stdlib-only client for Tencent Cloud TDEM (RUM 2.0) API v3."""
 
     def __init__(
         self,
@@ -204,95 +270,98 @@ class TencentRumClient:
             raise RumApiError(f"Tencent Cloud RUM API error [{code}]: {msg} (RequestId={req_id})")
         return response
 
-    def list_projects(self, limit: int = 100) -> list[dict[str, Any]]:
-        projects: list[dict[str, Any]] = []
-        offset = 0
-        while True:
-            resp = self.call("DescribeProjects", {"Limit": limit, "Offset": offset})
-            batch = resp.get("ProjectSet") or []
-            if not isinstance(batch, list):
-                break
-            projects.extend(item for item in batch if isinstance(item, dict))
-            total = int(resp.get("TotalCount") or len(projects))
-            if not batch or len(projects) >= total:
-                break
-            offset += len(batch)
-        return projects
-
-    def resolve_project_id(
+    def fetch_tdem_summary(
         self,
         *,
-        project_key: str = DEFAULT_PROJECT_KEY,
-        instance_id: str = DEFAULT_INSTANCE_ID,
-        app_name: str = DEFAULT_APP_NAME,
-    ) -> int:
-        projects = self.list_projects()
-        return match_project_id(
-            projects,
-            project_key=project_key,
-            instance_id=instance_id,
-            app_name=app_name,
-        )
-
-    def fetch_log_page(
-        self,
-        *,
-        project_id: int,
+        app_id: str = DEFAULT_APP_ID,
         start_ms: int,
         end_ms: int,
-        query: str = "",
-        limit: int = 100,
-        page: int = 1,
-        order_by: str = "asc",
-    ) -> list[dict[str, Any]]:
-        resp = self.call(
-            "DescribeRumLogList",
+        category: str = DEFAULT_CATEGORY,
+    ) -> dict[str, Any]:
+        """Call DescribeTDEMEventSearchSummary for stability & aggregate overview."""
+        return self.call(
+            "DescribeTDEMEventSearchSummary",
             {
-                "ID": int(project_id),
-                "StartTime": str(int(start_ms)),
-                "EndTime": str(int(end_ms)),
-                "Query": query,
-                "Limit": int(limit),
-                "Page": int(page),
-                "OrderBy": order_by,
+                "AppId": app_id,
+                "StartTime": int(start_ms),
+                "EndTime": int(end_ms),
+                "Category": category,
             },
         )
-        return extract_log_records(resp.get("Result"))
+
+    def fetch_tdem_events_page(
+        self,
+        *,
+        app_id: str = DEFAULT_APP_ID,
+        start_ms: int,
+        end_ms: int,
+        category: str = DEFAULT_CATEGORY,
+        page_size: int = DEFAULT_PAGE_SIZE,
+        page: int = 1,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Call DescribeTDEMEventSearch for one 1-based page. Returns (events, total)."""
+        resp = self.call(
+            "DescribeTDEMEventSearch",
+            {
+                "AppId": app_id,
+                "StartTime": int(start_ms),
+                "EndTime": int(end_ms),
+                "Category": category,
+                "PageSize": int(page_size),
+                "Page": int(page),
+            },
+        )
+        raw_events = resp.get("Events") or []
+        events = [item for item in raw_events if isinstance(item, dict)] if isinstance(raw_events, list) else []
+        total_raw = resp.get("Total")
+        total = int(total_raw) if isinstance(total_raw, (int, float)) or (isinstance(total_raw, str) and total_raw.isdigit()) else len(events)
+        return events, total
 
 
-def match_project_id(
-    projects: list[dict[str, Any]],
-    *,
-    project_key: str = DEFAULT_PROJECT_KEY,
-    instance_id: str = DEFAULT_INSTANCE_ID,
-    app_name: str = DEFAULT_APP_NAME,
-) -> int:
-    """Resolve numeric RUM Project ID from DescribeProjects output."""
-    key_norm = project_key.strip()
-    inst_norm = instance_id.strip()
-    name_norm = app_name.strip().lower()
+def extract_tdem_stability(summary_resp: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Parse DescribeTDEMEventSearchSummary response into a flat stability/overview dict."""
+    if not isinstance(summary_resp, dict):
+        return None
+    category_counts: dict[str, int] = {}
+    raw_counts = summary_resp.get("CategoryCounts")
+    if isinstance(raw_counts, list):
+        for item in raw_counts:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("Key", "")).strip()
+            if not key:
+                continue
+            val = item.get("Value", 0)
+            try:
+                category_counts[key] = int(val)
+            except (TypeError, ValueError):
+                continue
+    elif isinstance(raw_counts, dict):
+        for k, v in raw_counts.items():
+            try:
+                category_counts[str(k)] = int(v)
+            except (TypeError, ValueError):
+                continue
 
-    for item in projects:
-        if key_norm and str(item.get("Key", "")).strip() == key_norm:
-            return int(item["ID"])
-    for item in projects:
-        if (
-            inst_norm
-            and str(item.get("InstanceID", "")).strip() == inst_norm
-            and str(item.get("Name", "")).strip().lower() == name_norm
-        ):
-            return int(item["ID"])
-    for item in projects:
-        if name_norm and str(item.get("Name", "")).strip().lower() == name_norm:
-            return int(item["ID"])
-    available = [
-        f"ID={p.get('ID')} Key={p.get('Key')} InstanceID={p.get('InstanceID')} Name={p.get('Name')}"
-        for p in projects[:10]
-    ]
-    raise RumApiError(
-        f"Could not find RUM project matching key={project_key!r}, instance_id={instance_id!r}, "
-        f"name={app_name!r}. Found {len(projects)} project(s): {'; '.join(available)}"
-    )
+    def opt_int(field: str) -> int | None:
+        raw = summary_resp.get(field)
+        if raw is None or raw == "":
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
+    return {
+        "category_counts": category_counts,
+        "crash": category_counts.get("crash", 0),
+        "anr": category_counts.get("anr", 0),
+        "no_response": category_counts.get("no_response", 0),
+        "custom": category_counts.get("custom", 0),
+        "total": opt_int("Total"),
+        "visitors": opt_int("Visitors"),
+        "users": opt_int("Users"),
+    }
 
 
 def _maybe_parse_json(value: Any) -> Any:
@@ -307,29 +376,42 @@ def _maybe_parse_json(value: Any) -> Any:
         return value
 
 
-def extract_log_records(result_field: Any) -> list[dict[str, Any]]:
-    """Unwrap DescribeRumLogList's Result field across known RUM response shapes."""
-    parsed = _maybe_parse_json(result_field)
-    if parsed is None:
-        return []
-    if isinstance(parsed, list):
-        return [item for item in parsed if isinstance(item, dict)]
+def _parse_kv_list_or_dict(source: Any) -> dict[str, Any]:
+    """Convert TDEM `[{"Key": k, "Value": v}]` lists or dicts into a plain dict."""
+    parsed = _maybe_parse_json(source)
+    out: dict[str, Any] = {}
     if isinstance(parsed, dict):
-        for key in ("results", "logs", "list", "data", "items", "LogList", "Results"):
-            candidate = _maybe_parse_json(parsed.get(key))
-            if isinstance(candidate, list):
-                return [item for item in candidate if isinstance(item, dict)]
-            if isinstance(candidate, dict):
-                nested = extract_log_records(candidate)
-                if nested:
-                    return nested
-        if any(k in parsed for k in ("event_name", "name", "type", "timestamp", "time")):
-            return [parsed]
-    return []
+        for k, v in parsed.items():
+            if v is not None:
+                out[str(k)] = v
+    elif isinstance(parsed, list):
+        for item in parsed:
+            if not isinstance(item, dict):
+                continue
+            key = item.get("Key") if "Key" in item else item.get("key")
+            val = item.get("Value") if "Value" in item else item.get("value")
+            if key is not None and str(key).strip() and val is not None:
+                out[str(key).strip()] = val
+    return out
+
+
+def _merge_kv(target: dict[str, Any], source: Any) -> None:
+    for k, v in _parse_kv_list_or_dict(source).items():
+        if v is not None:
+            target[k] = v
 
 
 def _parse_timestamp_ms(record: dict[str, Any]) -> int:
-    for key in ("timestamp_ms", "timestamp", "time", "ts", "client_time", "report_time", "create_time"):
+    for key in (
+        "timestamp_ms",
+        "Timestamp",
+        "timestamp",
+        "time",
+        "ts",
+        "client_time",
+        "report_time",
+        "create_time",
+    ):
         raw = record.get(key)
         if raw is None or raw == "":
             continue
@@ -349,24 +431,32 @@ def _parse_timestamp_ms(record: dict[str, Any]) -> int:
     return 0
 
 
-def _merge_dict(target: dict[str, Any], source: Any) -> None:
-    parsed = _maybe_parse_json(source)
-    if isinstance(parsed, dict):
-        for k, v in parsed.items():
-            if v is not None:
-                target[str(k)] = v
-
-
 def normalize_event(raw: dict[str, Any], *, tz_offset_hours: int = 8) -> dict[str, Any]:
-    """Normalize a raw RUM/TDEM record into a flat, deduplicable analytics record."""
+    """Normalize a raw TDEM (RUM 2.0) or legacy RUM record into a flat, deduplicable record."""
     if "event_name" in raw and "tags" in raw and "properties" in raw and "uid" in raw:
-        # Already normalized JSONL record.
+        # Already normalized JSONL record; recompute date in requested tz_offset_hours.
         ts_ms = _parse_timestamp_ms(raw)
         tz = timezone(timedelta(hours=tz_offset_hours))
-        date_str = raw.get("date") or (
-            datetime.fromtimestamp(ts_ms / 1000.0, tz=tz).strftime("%Y-%m-%d") if ts_ms > 0 else "unknown"
+        date_str = (
+            datetime.fromtimestamp(ts_ms / 1000.0, tz=tz).strftime("%Y-%m-%d")
+            if ts_ms > 0
+            else (raw.get("date") or "unknown")
         )
-        return {**raw, "timestamp_ms": ts_ms, "date": date_str}
+        tags = {str(k): str(v) for k, v in _parse_kv_list_or_dict(raw.get("tags")).items()}
+        props = _parse_kv_list_or_dict(raw.get("properties"))
+        env_val = str(raw.get("env") or raw.get("environment") or tags.get("environment") or tags.get("env") or "").strip()
+        event_id = str(raw.get("event_id") or "").strip()
+        if not event_id and str(raw.get("uid", "")).startswith("id:"):
+            event_id = str(raw["uid"])[3:]
+        return {
+            **raw,
+            "event_id": event_id,
+            "timestamp_ms": ts_ms,
+            "date": date_str,
+            "env": env_val,
+            "tags": tags,
+            "properties": props,
+        }
 
     tags: dict[str, str] = {}
     properties: dict[str, Any] = {}
@@ -378,30 +468,35 @@ def normalize_event(raw: dict[str, Any], *, tz_offset_hours: int = 8) -> dict[st
             nested_containers.append(parsed)
 
     raw_tags: dict[str, Any] = {}
-    _merge_dict(raw_tags, raw.get("tags"))
+    _merge_kv(raw_tags, raw.get("Tags"))
+    _merge_kv(raw_tags, raw.get("tags"))
     for box in nested_containers:
-        _merge_dict(raw_tags, box.get("tags"))
+        _merge_kv(raw_tags, box.get("Tags"))
+        _merge_kv(raw_tags, box.get("tags"))
     for k, v in raw_tags.items():
         tags[k] = str(v)
 
-    _merge_dict(properties, raw.get("properties"))
-    _merge_dict(properties, raw.get("props"))
-    _merge_dict(properties, raw.get("ext"))
+    _merge_kv(properties, raw.get("EventProperties"))
+    _merge_kv(properties, raw.get("properties"))
+    _merge_kv(properties, raw.get("props"))
+    _merge_kv(properties, raw.get("ext"))
     for box in nested_containers:
-        _merge_dict(properties, box.get("properties"))
-        _merge_dict(properties, box.get("props"))
-        _merge_dict(properties, box.get("attributes"))
+        _merge_kv(properties, box.get("EventProperties"))
+        _merge_kv(properties, box.get("properties"))
+        _merge_kv(properties, box.get("props"))
+        _merge_kv(properties, box.get("attributes"))
 
     for ext_key in ("ext1", "ext2", "ext3"):
         parsed_ext = _maybe_parse_json(raw.get(ext_key))
         if isinstance(parsed_ext, dict):
-            _merge_dict(properties, parsed_ext)
+            _merge_kv(properties, parsed_ext)
 
     event_name = ""
     for candidate in (
+        raw.get("EventName"),
         raw.get("event_name"),
         raw.get("name"),
-        *(box.get("event_name") or box.get("name") for box in nested_containers),
+        *(box.get("EventName") or box.get("event_name") or box.get("name") for box in nested_containers),
         raw.get("type"),
     ):
         if isinstance(candidate, str) and candidate.strip():
@@ -410,21 +505,25 @@ def normalize_event(raw: dict[str, Any], *, tz_offset_hours: int = 8) -> dict[st
     if not event_name:
         event_name = "unknown"
 
-    def pick_meta(field: str, *fallbacks: str) -> str:
-        for key in (field, *fallbacks):
+    def pick_meta(*keys: str) -> str:
+        for key in keys:
             for source in (tags, properties, raw, *nested_containers):
                 val = source.get(key)
                 if val is not None and str(val).strip():
                     return str(val).strip()
         return ""
 
-    device_id = pick_meta("device_id", "user_id", "uin", "aid", "client_id")
-    app_version = pick_meta("app_version", "version", "appVersion")
-    env = pick_meta("env")
-    build_channel = pick_meta("build_channel", "env")
+    device_id = pick_meta("device_id", "DeviceId", "UserId", "user_id", "uin", "aid", "client_id")
+    app_version = pick_meta("app_version", "AppVersion", "version")
+    env = pick_meta("environment", "env")
+    build_channel = pick_meta("build_channel", "environment", "env")
     form_factor = pick_meta("form_factor")
     ui_style = pick_meta("ui_style")
     theme_mode = pick_meta("theme_mode")
+    session_id = pick_meta("SessionId", "session_id")
+    device_type = pick_meta("DeviceType", "device_type")
+    province = pick_meta("Province", "province")
+    city = pick_meta("City", "city")
 
     ts_ms = _parse_timestamp_ms(raw)
     if ts_ms == 0:
@@ -439,9 +538,10 @@ def normalize_event(raw: dict[str, Any], *, tz_offset_hours: int = 8) -> dict[st
         else "unknown"
     )
 
-    explicit_id = raw.get("event_id") or raw.get("id") or raw.get("log_id")
-    if explicit_id is not None and str(explicit_id).strip():
-        uid = f"id:{explicit_id}"
+    explicit_id = raw.get("EventId") or raw.get("event_id") or raw.get("id") or raw.get("log_id")
+    event_id_str = str(explicit_id).strip() if explicit_id is not None and str(explicit_id).strip() else ""
+    if event_id_str:
+        uid = f"id:{event_id_str}"
     else:
         canonical = json.dumps(
             {
@@ -459,19 +559,31 @@ def normalize_event(raw: dict[str, Any], *, tz_offset_hours: int = 8) -> dict[st
 
     return {
         "uid": uid,
+        "event_id": event_id_str,
         "timestamp_ms": ts_ms,
         "date": date_str,
         "event_name": event_name,
         "device_id": device_id,
+        "session_id": session_id,
         "app_version": app_version,
         "build_channel": build_channel,
         "env": env,
         "form_factor": form_factor,
         "ui_style": ui_style,
         "theme_mode": theme_mode,
+        "device_type": device_type,
+        "province": province,
+        "city": city,
         "tags": tags,
         "properties": properties,
     }
+
+
+def _dedupe_key(event: dict[str, Any]) -> str:
+    event_id = str(event.get("event_id") or "").strip()
+    if event_id:
+        return f"id:{event_id}"
+    return str(event.get("uid") or "")
 
 
 def load_jsonl_events(path: Path, *, tz_offset_hours: int = 8) -> list[dict[str, Any]]:
@@ -492,30 +604,50 @@ def load_jsonl_events(path: Path, *, tz_offset_hours: int = 8) -> list[dict[str,
     return events
 
 
-def append_deduplicated_jsonl(
+def merge_deduplicated_jsonl(
     path: Path,
     incoming_raw: list[dict[str, Any]],
     *,
     tz_offset_hours: int = 8,
 ) -> tuple[int, int]:
-    """Incrementally append unique normalized events to JSONL. Returns (added, total)."""
+    """Incrementally merge & deduplicate by EventId/uid, sort by Timestamp, and write JSONL.
+
+    Returns (added_count, total_count).
+    """
     existing = load_jsonl_events(path, tz_offset_hours=tz_offset_hours)
-    seen = {ev["uid"] for ev in existing if ev.get("uid")}
-    to_append: list[dict[str, Any]] = []
+    by_key: dict[str, dict[str, Any]] = {}
+    for ev in existing:
+        key = _dedupe_key(ev)
+        if key and key not in by_key:
+            by_key[key] = ev
+
+    initial_count = len(by_key)
+    added = 0
     for raw in incoming_raw:
         norm = normalize_event(raw, tz_offset_hours=tz_offset_hours)
-        uid = norm["uid"]
-        if uid in seen:
+        key = _dedupe_key(norm)
+        if not key or key in by_key:
             continue
-        seen.add(uid)
-        to_append.append(norm)
+        by_key[key] = norm
+        added += 1
 
-    if to_append:
+    if added > 0 or (existing and len(by_key) != len(existing)):
+        ordered = sorted(
+            by_key.values(),
+            key=lambda item: (item["timestamp_ms"], _dedupe_key(item)),
+        )
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            for item in to_append:
+        tmp_path = path.with_suffix(path.suffix + ".tmp")
+        with tmp_path.open("w", encoding="utf-8") as handle:
+            for item in ordered:
                 handle.write(json.dumps(item, ensure_ascii=False, separators=(",", ":")) + "\n")
-    return len(to_append), len(existing) + len(to_append)
+        tmp_path.replace(path)
+
+    return added, initial_count + added
+
+
+# Backward-compatible alias
+append_deduplicated_jsonl = merge_deduplicated_jsonl
 
 
 def _attr(event: dict[str, Any], key: str, default: str = "") -> str:
@@ -561,9 +693,12 @@ DEV_ENVS = frozenset({"development", "debug", "test", "local"})
 
 
 def is_dev_or_mock_event(event: dict[str, Any]) -> bool:
-    """Return True if an event came from debug_forced/mock_forced or development env."""
+    """Return True if an event came from debug_forced/mock_forced or development environment."""
     channel = _attr(event, "build_channel").lower()
     if channel in DEV_BUILD_CHANNELS:
+        return True
+    environment = _attr(event, "environment").lower()
+    if environment in DEV_ENVS:
         return True
     env = _attr(event, "env").lower()
     return env in DEV_ENVS
@@ -575,6 +710,7 @@ def generate_markdown_summary(
     tz_offset_hours: int = 8,
     now_ms: int | None = None,
     include_dev: bool = False,
+    tdem_summary: dict[str, Any] | None = None,
 ) -> str:
     """Generate a structured Markdown analytics digest for human or local AI reading."""
     all_normalized = [normalize_event(ev, tz_offset_hours=tz_offset_hours) for ev in events]
@@ -589,16 +725,22 @@ def generate_markdown_summary(
             else:
                 normalized.append(ev)
 
-    if not normalized:
-        if excluded_dev_count > 0:
-            return (
-                "# OpenHOYI RUM 埋点分析摘要\n\n"
-                f"暂无正式环境事件数据（已默认排除 **{excluded_dev_count}** 条联调测试事件 `debug_forced` / `mock_forced` / `development`，"
-                "如需查看联调数据请加 `--include-dev`）。\n"
-            )
-        return "# OpenHOYI RUM 埋点分析摘要\n\n暂无事件数据。\n"
+    stability = extract_tdem_stability(tdem_summary)
 
-    tz = timezone(timedelta(hours=tz_offset_hours))
+    if not normalized:
+        lines = ["# OpenHOYI RUM 埋点分析摘要", ""]
+        if stability is not None:
+            lines.extend(_render_stability_section(stability))
+        if excluded_dev_count > 0:
+            lines.append(
+                f"暂无正式环境事件数据（已默认排除 **{excluded_dev_count}** 条联调测试事件 "
+                "`debug_forced` / `mock_forced` / `development`，如需查看联调数据请加 `--include-dev`）。"
+            )
+        else:
+            lines.append("暂无事件数据。")
+        lines.append("")
+        return "\n".join(lines)
+
     valid_ts = [ev["timestamp_ms"] for ev in normalized if ev["timestamp_ms"] > 0]
     ref_now_ms = now_ms if now_ms is not None else (max(valid_ts) if valid_ts else int(time.time() * 1000))
     window_30d_start = ref_now_ms - 30 * 86_400_000
@@ -740,6 +882,9 @@ def generate_markdown_summary(
     lines.append(f"- 日均活跃设备（平均 DAU）：**{avg_dau:.1f}**")
     lines.append("")
 
+    if stability is not None:
+        lines.extend(_render_stability_section(stability))
+
     # Natural month MAU
     lines.append("## 1. 自然月 MAU")
     lines.append("")
@@ -878,6 +1023,29 @@ def generate_markdown_summary(
     return "\n".join(lines)
 
 
+def _render_stability_section(stability: dict[str, Any]) -> list[str]:
+    lines = [
+        "## 0. TDEM 稳定性概览（本次拉取窗口）",
+        "",
+        f"- 崩溃 (`crash`)：**{stability['crash']}**",
+        f"- 卡死 (`anr`)：**{stability['anr']}**",
+        f"- 无响应 (`no_response`)：**{stability['no_response']}**",
+    ]
+    extras: list[str] = []
+    if stability.get("custom") is not None:
+        extras.append(f"custom={stability['custom']}")
+    if stability.get("total") is not None:
+        extras.append(f"Total={stability['total']}")
+    if stability.get("visitors") is not None:
+        extras.append(f"Visitors={stability['visitors']}")
+    if stability.get("users") is not None:
+        extras.append(f"Users={stability['users']}")
+    if extras:
+        lines.append(f"- 窗口汇总：{', '.join(extras)}")
+    lines.append("")
+    return lines
+
+
 def _parse_time_arg(value: str, *, tz_offset_hours: int = 8) -> int:
     text = value.strip()
     if text.isdigit():
@@ -890,48 +1058,42 @@ def _parse_time_arg(value: str, *, tz_offset_hours: int = 8) -> int:
     return int(dt.timestamp() * 1000)
 
 
-def pull_events_range(
+def pull_tdem_events_range(
     client: TencentRumClient,
     *,
-    project_id: int,
+    app_id: str = DEFAULT_APP_ID,
     start_ms: int,
     end_ms: int,
-    query: str = "",
-    limit: int = 100,
-    window_hours: int = 24,
-    max_pages_per_window: int = 100,
-    sleep_sec: float = 0.08,
+    category: str = DEFAULT_CATEGORY,
+    page_size: int = DEFAULT_PAGE_SIZE,
+    max_pages: int = 500,
+    sleep_sec: float = 0.05,
 ) -> list[dict[str, Any]]:
-    """Pull raw logs across time windows to stay within per-query pagination limits."""
+    """Auto-paginate DescribeTDEMEventSearch across all pages for [start_ms, end_ms]."""
     collected: list[dict[str, Any]] = []
-    window_ms = max(1, window_hours) * 3_600_000
-    cursor = start_ms
-    while cursor < end_ms:
-        win_end = min(end_ms, cursor + window_ms)
-        for page in range(1, max_pages_per_window + 1):
-            batch = client.fetch_log_page(
-                project_id=project_id,
-                start_ms=cursor,
-                end_ms=win_end,
-                query=query,
-                limit=limit,
-                page=page,
-                order_by="asc",
-            )
-            if not batch:
-                break
-            collected.extend(batch)
-            if len(batch) < limit:
-                break
-            if sleep_sec > 0:
-                time.sleep(sleep_sec)
-        cursor = win_end
+    size = min(100, max(1, int(page_size)))
+    for page in range(1, max_pages + 1):
+        batch, total = client.fetch_tdem_events_page(
+            app_id=app_id,
+            start_ms=start_ms,
+            end_ms=end_ms,
+            category=category,
+            page_size=size,
+            page=page,
+        )
+        if not batch:
+            break
+        collected.extend(batch)
+        if len(collected) >= total or len(batch) < size:
+            break
+        if sleep_sec > 0:
+            time.sleep(sleep_sec)
     return collected
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Pull Tencent Cloud RUM logs for OpenHOYI and generate Markdown summaries for AI."
+        description="Pull Tencent Cloud TDEM (RUM 2.0) events for OpenHOYI and generate Markdown summaries for AI."
     )
     parser.add_argument("--input", type=Path, help="Analyze an existing JSONL file offline (skips API pull).")
     parser.add_argument(
@@ -940,20 +1102,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=DEFAULT_OUTPUT_PATH,
         help=f"Local JSONL file for incremental storage (default: {DEFAULT_OUTPUT_PATH}).",
     )
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=None,
+        help=f"Optional env file for CAM credentials (auto-checks {DEFAULT_ENV_FILE} when omitted; env vars win).",
+    )
+    parser.add_argument("--app-id", default=DEFAULT_APP_ID, help=f"TDEM AppId (default: {DEFAULT_APP_ID}).")
+    parser.add_argument("--category", default=DEFAULT_CATEGORY, help=f"TDEM event category (default: {DEFAULT_CATEGORY}).")
+    parser.add_argument("--page-size", type=int, default=DEFAULT_PAGE_SIZE, help=f"Page size per API call, max 100 (default: {DEFAULT_PAGE_SIZE}).")
     parser.add_argument("--days", type=int, default=7, help="Pull the last N days when --start is not set (default: 7).")
     parser.add_argument("--start", type=str, help="Start time (ISO-8601 or unix ms/sec).")
     parser.add_argument("--end", type=str, help="End time (ISO-8601 or unix ms/sec). Defaults to now.")
     parser.add_argument("--since-last", action="store_true", help="Start from the latest timestamp already in --output (with 5-min overlap).")
-    parser.add_argument("--project-id", type=int, help="Explicit numeric Tencent RUM Project ID (skips DescribeProjects).")
-    parser.add_argument("--project-key", default=DEFAULT_PROJECT_KEY, help=f"RUM project key (default: {DEFAULT_PROJECT_KEY}).")
-    parser.add_argument("--instance-id", default=DEFAULT_INSTANCE_ID, help=f"RUM instance/GID (default: {DEFAULT_INSTANCE_ID}).")
-    parser.add_argument("--app-name", default=DEFAULT_APP_NAME, help=f"RUM application name (default: {DEFAULT_APP_NAME}).")
     parser.add_argument("--region", default=DEFAULT_REGION, help=f"Tencent Cloud region (default: {DEFAULT_REGION}).")
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT, help=f"RUM API endpoint (default: {DEFAULT_ENDPOINT}).")
-    parser.add_argument("--query", default="", help="Optional DescribeRumLogList query filter.")
-    parser.add_argument("--limit", type=int, default=100, help="Page size per API call, max 100 (default: 100).")
-    parser.add_argument("--window-hours", type=int, default=24, help="Slice duration in hours per query window (default: 24).")
-    parser.add_argument("--tz-offset", type=int, default=8, help="Timezone offset hours for daily grouping (default: 8).")
+    parser.add_argument("--tz-offset", type=int, default=8, help="Timezone offset hours for daily grouping (default: 8, Beijing Time).")
     parser.add_argument("--summary", action="store_true", help="Print Markdown analytics summary to stdout.")
     parser.add_argument(
         "--include-dev",
@@ -984,13 +1148,16 @@ def main(argv: list[str] | None = None) -> int:
             print(summary)
         return 0
 
-    secret_id = os.environ.get("TENCENTCLOUD_SECRET_ID", "").strip()
-    secret_key = os.environ.get("TENCENTCLOUD_SECRET_KEY", "").strip()
-    token = os.environ.get("TENCENTCLOUD_TOKEN", "").strip() or None
+    try:
+        secret_id, secret_key, token = load_credentials(env_file=args.env_file)
+    except FileNotFoundError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
     if not secret_id or not secret_key:
         print(
-            "Error: TENCENTCLOUD_SECRET_ID and TENCENTCLOUD_SECRET_KEY environment variables are required "
-            "(or pass --input <path.jsonl> --summary for offline analysis).",
+            "Error: TENCENTCLOUD_SECRET_ID and TENCENTCLOUD_SECRET_KEY are required "
+            f"(set via env vars or {args.env_file or DEFAULT_ENV_FILE}, or pass --input <path.jsonl> --summary).",
             file=sys.stderr,
         )
         return 2
@@ -1017,32 +1184,32 @@ def main(argv: list[str] | None = None) -> int:
         endpoint=args.endpoint,
         token=token,
     )
-    project_id = args.project_id
-    if project_id is None:
-        project_id = client.resolve_project_id(
-            project_key=args.project_key,
-            instance_id=args.instance_id,
-            app_name=args.app_name,
-        )
-        print(f"Resolved RUM Project ID: {project_id} (key={args.project_key})", file=sys.stderr)
 
-    raw_records = pull_events_range(
+    tdem_summary_resp: dict[str, Any] | None = None
+    if args.summary or args.summary_out:
+        tdem_summary_resp = client.fetch_tdem_summary(
+            app_id=args.app_id,
+            start_ms=start_ms,
+            end_ms=end_ms,
+            category=args.category,
+        )
+
+    raw_records = pull_tdem_events_range(
         client,
-        project_id=project_id,
+        app_id=args.app_id,
         start_ms=start_ms,
         end_ms=end_ms,
-        query=args.query,
-        limit=min(100, max(1, args.limit)),
-        window_hours=args.window_hours,
+        category=args.category,
+        page_size=args.page_size,
     )
-    added, total = append_deduplicated_jsonl(
+    added, total = merge_deduplicated_jsonl(
         args.output,
         raw_records,
         tz_offset_hours=args.tz_offset,
     )
     print(
-        f"Pulled {len(raw_records)} raw record(s); appended {added} new unique event(s) "
-        f"(total {total} in {args.output}).",
+        f"Pulled {len(raw_records)} raw TDEM event(s) from {args.app_id}; "
+        f"merged {added} new unique event(s) (total {total} in {args.output}).",
         file=sys.stderr,
     )
 
@@ -1053,6 +1220,7 @@ def main(argv: list[str] | None = None) -> int:
             tz_offset_hours=args.tz_offset,
             now_ms=end_ms,
             include_dev=args.include_dev,
+            tdem_summary=tdem_summary_resp,
         )
         if args.summary_out:
             args.summary_out.parent.mkdir(parents=True, exist_ok=True)
