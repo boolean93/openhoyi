@@ -214,8 +214,8 @@ class LiveCurveStageOverlayTest {
             labels = labels,
         )!!
         assertEquals(ChartMetric.PRESSURE, overlay.blueprintStages[0].targetMetric)
-        assertEquals(ChartMetric.FLOW, overlay.blueprintStages[1].targetMetric)
-        assertEquals(ChartMetric.FLOW, overlay.blueprintStages[2].targetMetric)
+        assertEquals(ChartMetric.WATER_FLOW, overlay.blueprintStages[1].targetMetric)
+        assertEquals(ChartMetric.WATER_FLOW, overlay.blueprintStages[2].targetMetric)
     }
 
     @Test
@@ -287,7 +287,7 @@ class LiveCurveStageOverlayTest {
         assertNull(IdleBlueprintLayout.flowAxis(stages))
 
         val flowStages = listOf(
-            LiveChartStageOverlay.BlueprintStage("#1", ChartMetric.FLOW, 4f, "4.0 mL/s", "45mL · 93°C", LiveChartStageOverlay.SegmentKind.STAGE, 45f),
+            LiveChartStageOverlay.BlueprintStage("#1", ChartMetric.WATER_FLOW, 4f, "4.0 mL/s", "45mL · 93°C", LiveChartStageOverlay.SegmentKind.STAGE, 45f),
         )
         val fAxis = IdleBlueprintLayout.flowAxis(flowStages)!!
         assertEquals(ChartRange(0f, 5f), fAxis.range)

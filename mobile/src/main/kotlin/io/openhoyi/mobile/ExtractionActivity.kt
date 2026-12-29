@@ -719,10 +719,9 @@ class ExtractionActivity : ThemedActivity() {
         val readinessBlock = if (owner == null) blocked
             else owner.extractionReadinessMessage(profile, item != null && profile == null)
         val settingBusy = owner?.blockingSettingWriteState in setOf(
-            SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK,
-            SettingsWriteTracker.State.UNKNOWN)
+            SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK)
         val sleepBusy = owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,
-            SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN)
+            SleepNowTracker.State.WAITING_ASLEEP)
         val slotLabel = if (presetSlot == 7) "" else getString(R.string.extraction_slot_suffix, presetSlot.toString())
         val observedCup = owner?.chartPoints?.isNotEmpty() == true || active || state == ExtractionState.OUTCOME_UNKNOWN
         val displayCurve = if (observedCup) owner?.chartCurveId?.let(library::find) else item

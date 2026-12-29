@@ -32,9 +32,8 @@ internal object TaskShellDeviceStatus {
             alarmBlocked -> R.string.task_shell_machine_unavailable
             active -> R.string.task_shell_machine_extraction
             shotStatus != null -> shotStatus
-            sleep in setOf(SleepNowTracker.State.UNKNOWN,SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP) ->
+            sleep in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP) ->
                 SleepPresentation.status(sleep,sleepRaw,lastSleepRaw)
-            setting == SettingsWriteTracker.State.UNKNOWN -> R.string.task_shell_machine_unknown
             sleep == SleepNowTracker.State.CONFIRMED && sleepRaw==null && lastSleepRaw==1 -> R.string.sleep_status_last_confirmed
             unavailable || PreheatStatusPresentation.abnormal(preparation) -> R.string.task_shell_machine_unavailable
             sleepRaw!=1 && preparation in setOf(BrewPreparation.State.WRITING,BrewPreparation.State.WAITING_TEMP) ->

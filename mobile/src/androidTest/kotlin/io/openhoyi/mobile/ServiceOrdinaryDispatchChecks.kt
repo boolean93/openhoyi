@@ -680,7 +680,7 @@ internal class ServiceOrdinaryDispatchChecks(private val test: Instrumentation) 
                             check(state()==finalState && calls.size==finalCount && prefs.all==saved)
                             val reloaded=attach()
                             check(recovery(reloaded).kind==kind && recovery(reloaded).address==address && recovery(reloaded).pending)
-                            check(reloaded.machineControlSafetyMessage!=null);retainedReloads++
+                            check(reloaded.machineControlSafetyMessage==null);retainedReloads++
                             check(systemLookups==0 && permissionChecks==0 && componentCalls==0 && scaleExecutions==0)
                             fakeWrites+=writes;checkedFixtures++
                             return@runOnMainSync
@@ -754,7 +754,7 @@ internal class ServiceOrdinaryDispatchChecks(private val test: Instrumentation) 
                         val reloaded=attach()
                         if(allowed || partial) {
                             check(recovery(reloaded).kind==kind && recovery(reloaded).address==address)
-                            check(reloaded.machineControlSafetyMessage!=null && recovery(reloaded).pending);retainedReloads++
+                            check(reloaded.machineControlSafetyMessage==null && recovery(reloaded).pending);retainedReloads++
                         } else { check(!recovery(reloaded).pending);clearedReloads++ }
                         check(session.state==DeviceState.READY && session.address==address && queues[0].active && !queues[0].inFlight)
                         check(!queues[1].active && coffeeCloses==0 && scaleExecutions==0)

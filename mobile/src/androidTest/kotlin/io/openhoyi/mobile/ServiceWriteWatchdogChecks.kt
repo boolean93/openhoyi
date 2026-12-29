@@ -228,19 +228,18 @@ internal class ServiceWriteWatchdogChecks(private val test: Instrumentation) {
                         check(session.state == DeviceState.READY && session.address == address)
                         check(queues[0].active && !queues[0].inFlight && !queues[1].active && coffeeCloses == 0 && scaleExecutions == 0)
                         fakeDispatches += dispatches
-                        fun checkBlocked(service: MobileService) {
-                            val warning = requireNotNull(service.machineControlSafetyMessage)
-                            val resources = MachineRecoveryText.resource(kind, BrewPreparation.State.UNKNOWN)
-                            check(warning == service.getString(requireNotNull(resources)))
-                            val entries = listOf(service.changeMachineSetting(change), service.resetCupCount(settings.cupCount),
-                                service.changeSleepSchedule(expected, target), service.enterSleepNow(),
-                                service.prepareBrew(selected.id, selected.scaleMode, 7), service.startShot(selected.id, selected.scaleMode, 7))
-                            check(entries.all { it == warning }) { "$kind entries=$entries warning=$warning" }
-                            blockedEntries += entries.size
+                        fun checkQuietRetained(service: MobileService, detached: Boolean) {
+                            check(service.machineControlSafetyMessage == null && service.machineWriteSafetyMessage == null)
+                            if (detached) {
+                                val entries = listOf(service.changeMachineSetting(change), service.resetCupCount(settings.cupCount),
+                                    service.changeSleepSchedule(expected, target), service.enterSleepNow(),
+                                    service.prepareBrew(selected.id, selected.scaleMode, 7), service.startShot(selected.id, selected.scaleMode, 7))
+                                check(entries.all { it == service.getString(R.string.service_unavailable) }) { "$kind entries=$entries" }
+                            }
                             check(recovery(service).pending && recovery(service).kind == kind && recovery(service).address == address)
                             check(prefs.all == saved && calls.size == dispatches && scaleExecutions == 0)
                         }
-                        checkBlocked(instance)
+                        checkQuietRetained(instance, detached = false)
                         // No new readback: restore the expiry counters before testing human acknowledgement.
                         serialNames.forEachIndexed { index, name -> field(instance, name).setLong(instance, 11L + index) }
                         instance.acknowledgeManualSafety()
@@ -254,7 +253,7 @@ internal class ServiceWriteWatchdogChecks(private val test: Instrumentation) {
                         check(instance.snapshot.messageForDisplay { resource, args -> instance.getString(resource, *args) } == instance.getString(waitingResource))
                         check(prefs.all == saved && recovery(instance).pending && calls.size == dispatches)
                         val reloaded = attach() // Real storage adapter reads the committed record anew.
-                        checkBlocked(reloaded)
+                        checkQuietRetained(reloaded, detached = true)
                         before.filterKeys { it != "machine_write_safety" }.forEach { (name, values) ->
                             check(app.getSharedPreferences(fixtures.getValue(name), Context.MODE_PRIVATE).all == values)
                         }
@@ -280,6 +279,6 @@ internal class ServiceWriteWatchdogChecks(private val test: Instrumentation) {
                 original.forEach { (name, values) -> check(app.getSharedPreferences(name, Context.MODE_PRIVATE).all == values) }
             }
         }
-        check(checkedFixtures == 4 && blockedEntries == 48 && fakeDispatches == 5)
+        check(checkedFixtures == 4 && blockedEntries == 0 && fakeDispatches == 5)
     }
 }

@@ -390,8 +390,19 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
                 onShotDeleted = { finish() }, onBeanReverted = { recreate() }, onLaunchBeanPrep = null)
         }
     }
+    val seriesSelector = chart.createSeriesSelector(compactHeight = phoneLandscape || isPhone).also { selector ->
+        if (isPhone) selector.setCompactButton(true)
+        chart.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                selector.close()
+                v.removeOnAttachStateChangeListener(this)
+            }
+        })
+    }
     footer.addView(style.row().apply {
         gravity = android.view.Gravity.CENTER_VERTICAL
+        addView(seriesSelector.button, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) })
         addView(style.button(Button(this@renderProductHistoryDetail), outline = true).apply {
             text = getString(R.string.history_outcome_title) + " / " + getString(R.string.journal_notes_title)
             tag = "product/history/details"
@@ -429,6 +440,7 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
                 val recovered = app.recoverViewedSampleCoverage(entry, it)
                 chart.stageMarkersMs = if (CurveSequenceDocument.isSequenceId(entry.curveId)) SequenceStageMarkers.fromPoints(it) else emptyList()
                 chart.points = it
+                seriesSelector.refreshReadings()
                 timingQuantity.present(recovered.timingValue ?: "—", if (recovered.timingValue != null) "s" else null)
                 metrics.findViewWithTag<android.widget.TextView>("product/history/elapsed/label")?.text = getString(recovered.timingLabel)
                 sampledWater.present(it.lastOrNull()?.waterTenthsMl?.let { water -> "%.1f".format(Locale.ROOT, water / 10.0) } ?: "—",

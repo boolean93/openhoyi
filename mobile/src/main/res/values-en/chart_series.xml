@@ -1,5 +1,5 @@
 <resources>
-    <string name="chart_series_count">Curves %1$d/5</string>
+    <string name="chart_series_count">Curves %1$d/6</string>
     <string name="chart_series_title">Visible curves</string>
     <string name="chart_series_close">Close</string>
     <string name="chart_series_keep_one">Keep at least one curve</string>
