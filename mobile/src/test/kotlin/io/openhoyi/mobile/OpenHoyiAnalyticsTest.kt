@@ -486,4 +486,167 @@ class OpenHoyiAnalyticsTest {
         val analytics = buildAnalytics(env = enabledEnv(), sink = explodingSink)
         analytics.trackAiUsed("free_chat", success = true)
     }
+
+    @Test
+    fun brewSessionTrackerBlocksGhostZeroSecondFinishesAndStaleFieldInheritance() {
+        val sink = RecordingSink()
+        val analytics = buildAnalytics(env = enabledEnv(), sink = sink)
+        val tracker = BrewAnalyticsSessionTracker()
+
+        fun finishAndTrack(
+            shotId: String,
+            durationSec: Double,
+            entryReason: String?,
+            appFallbackStopReason: String?,
+            aborted: Boolean,
+            finalWeightHundredthsGram: Int?,
+        ) {
+            val payload = tracker.consumeFinish(
+                shotId = shotId,
+                durationSec = durationSec,
+                entryReason = entryReason,
+                appFallbackStopReason = appFallbackStopReason,
+                aborted = aborted,
+                finalWeightHundredthsGram = finalWeightHundredthsGram,
+            ) ?: return
+            analytics.trackBrewFinished(
+                durationSec = payload.durationSec,
+                manualEarlyStop = payload.manualEarlyStop,
+                aborted = payload.aborted,
+                rawStopReason = payload.rawStopReason,
+                reachedTargetWeight = payload.reachedTargetWeight,
+                stepCount = payload.stepCount,
+            )
+        }
+
+        // 1. Uncommitted short passive flush before preheat (no brew_started) -> MUST NOT emit brew_finished
+        finishAndTrack(
+            shotId = "provisional-before-preheat",
+            durationSec = 0.0,
+            entryReason = null,
+            appFallbackStopReason = null,
+            aborted = false,
+            finalWeightHundredthsGram = null,
+        )
+        assertTrue(sink.events.isEmpty())
+
+        // 2. Normal 24s App shot with TARGET_WEIGHT & 2 steps -> emits 1 valid_cup
+        assertTrue(tracker.onBrewStarted("shot-cup-1", stepCount = 2, isPassive = false, targetHundredthsGram = 3600))
+        // Duplicate start for same shotId is ignored
+        assertFalse(tracker.onBrewStarted("shot-cup-1", stepCount = 2, isPassive = false, targetHundredthsGram = 3600))
+        finishAndTrack(
+            shotId = "shot-cup-1",
+            durationSec = 24.0,
+            entryReason = "TARGET_WEIGHT",
+            appFallbackStopReason = "TARGET_WEIGHT",
+            aborted = false,
+            finalWeightHundredthsGram = 3620,
+        )
+        assertEquals(1, sink.events.size)
+        assertEquals(
+            mapOf(
+                "outcome" to "valid_cup",
+                "actual_stop_reason" to "auto_weight",
+                "duration_sec" to 24.0,
+                "reached_target_weight" to true,
+                "step_count" to 2,
+            ),
+            sink.events[0].properties,
+        )
+
+        // 3. Duplicate finish callback for the same cup -> MUST NOT emit again
+        finishAndTrack(
+            shotId = "shot-cup-1",
+            durationSec = 24.0,
+            entryReason = "TARGET_WEIGHT",
+            appFallbackStopReason = "TARGET_WEIGHT",
+            aborted = false,
+            finalWeightHundredthsGram = 3620,
+        )
+        assertEquals(1, sink.events.size)
+
+        // 4. Subsequent idle/preheat/uncommitted flush with stale hub stopReason=TARGET_WEIGHT -> MUST NOT emit
+        finishAndTrack(
+            shotId = "provisional-after-preheat",
+            durationSec = 0.0,
+            entryReason = null,
+            appFallbackStopReason = "TARGET_WEIGHT",
+            aborted = false,
+            finalWeightHundredthsGram = null,
+        )
+        // Even if BLE disconnects during an uncommitted flush -> MUST NOT emit 0s aborted ghost
+        finishAndTrack(
+            shotId = "provisional-disconnect",
+            durationSec = 0.0,
+            entryReason = null,
+            appFallbackStopReason = "TARGET_WEIGHT",
+            aborted = true,
+            finalWeightHundredthsGram = null,
+        )
+        assertEquals(1, sink.events.size)
+
+        // 5. Subsequent committed passive shot MUST NOT inherit stale App stopReason=TARGET_WEIGHT or stepCount=2
+        assertTrue(tracker.onBrewStarted("shot-passive-2", stepCount = 1, isPassive = true, targetHundredthsGram = null))
+        finishAndTrack(
+            shotId = "shot-passive-2",
+            durationSec = 15.0,
+            entryReason = null,
+            appFallbackStopReason = "TARGET_WEIGHT",
+            aborted = false,
+            finalWeightHundredthsGram = 4000,
+        )
+        assertEquals(2, sink.events.size)
+        assertEquals(
+            mapOf(
+                "outcome" to "valid_cup",
+                "actual_stop_reason" to "auto_water",
+                "duration_sec" to 15.0,
+                "reached_target_weight" to false,
+                "step_count" to 1,
+            ),
+            sink.events[1].properties,
+        )
+
+        // 6. Genuine short flushes (4.0s and 6.0s) that DID start still emit purge_flush accurately
+        assertTrue(tracker.onBrewStarted("shot-flush-4s", stepCount = 1, isPassive = false, targetHundredthsGram = 0))
+        finishAndTrack(
+            shotId = "shot-flush-4s",
+            durationSec = 4.0,
+            entryReason = "MANUAL",
+            appFallbackStopReason = "MANUAL",
+            aborted = false,
+            finalWeightHundredthsGram = null,
+        )
+        assertTrue(tracker.onBrewStarted("shot-flush-6s", stepCount = 1, isPassive = true, targetHundredthsGram = null))
+        finishAndTrack(
+            shotId = "shot-flush-6s",
+            durationSec = 6.0,
+            entryReason = "机器待机回报",
+            appFallbackStopReason = "TARGET_WEIGHT",
+            aborted = false,
+            finalWeightHundredthsGram = null,
+        )
+        assertEquals(4, sink.events.size)
+        assertEquals("purge_flush", sink.events[2].properties["outcome"])
+        assertEquals(4.0, sink.events[2].properties["duration_sec"])
+        assertEquals("manual_or_lever", sink.events[2].properties["actual_stop_reason"])
+        assertEquals(false, sink.events[2].properties["reached_target_weight"])
+        assertEquals("purge_flush", sink.events[3].properties["outcome"])
+        assertEquals(6.0, sink.events[3].properties["duration_sec"])
+        assertEquals("auto_water", sink.events[3].properties["actual_stop_reason"])
+        assertEquals(false, sink.events[3].properties["reached_target_weight"])
+
+        // 7. Preflight-only abort clears active session so stray finish never emits
+        assertTrue(tracker.onBrewStarted("shot-preflight-fail", stepCount = 3, isPassive = false, targetHundredthsGram = 3600))
+        tracker.cancelActive("shot-preflight-fail")
+        finishAndTrack(
+            shotId = "shot-preflight-fail",
+            durationSec = 0.0,
+            entryReason = "TARE_UNCONFIRMED",
+            appFallbackStopReason = "TARE_UNCONFIRMED",
+            aborted = true,
+            finalWeightHundredthsGram = null,
+        )
+        assertEquals(4, sink.events.size)
+    }
 }

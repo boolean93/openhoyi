@@ -333,6 +333,99 @@ internal object OpenHoyiAnalyticsPolicy {
     }
 }
 
+/**
+ * Tracks the single active brew analytics session so `brew_finished` is only emitted once
+ * for a shot that genuinely emitted `brew_started`, and per-shot metadata never leaks into
+ * subsequent idle, preheat, or uncommitted flush callbacks.
+ */
+internal class BrewAnalyticsSessionTracker {
+    data class ActiveSession(
+        val shotId: String,
+        val stepCount: Int,
+        val isPassive: Boolean,
+        val targetHundredthsGram: Int?,
+    )
+
+    data class FinishPayload(
+        val shotId: String,
+        val durationSec: Double,
+        val manualEarlyStop: Boolean,
+        val aborted: Boolean,
+        val rawStopReason: String?,
+        val reachedTargetWeight: Boolean,
+        val stepCount: Int,
+    )
+
+    private var activeSession: ActiveSession? = null
+    private var lastStartedShotId: String? = null
+    private var lastFinishedShotId: String? = null
+
+    val currentActiveShotId: String?
+        get() = activeSession?.shotId
+
+    fun onBrewStarted(
+        shotId: String,
+        stepCount: Int,
+        isPassive: Boolean,
+        targetHundredthsGram: Int?,
+    ): Boolean {
+        if (shotId.isBlank()) return false
+        if (lastStartedShotId == shotId) return false
+        lastStartedShotId = shotId
+        activeSession = ActiveSession(
+            shotId = shotId,
+            stepCount = stepCount.coerceAtLeast(1),
+            isPassive = isPassive,
+            targetHundredthsGram = targetHundredthsGram?.takeIf { it > 0 },
+        )
+        return true
+    }
+
+    fun cancelActive(shotId: String) {
+        if (activeSession?.shotId == shotId) {
+            activeSession = null
+            lastFinishedShotId = shotId
+        }
+    }
+
+    fun consumeFinish(
+        shotId: String,
+        durationSec: Double,
+        entryReason: String?,
+        appFallbackStopReason: String?,
+        aborted: Boolean,
+        finalWeightHundredthsGram: Int?,
+        overrideStepCount: Int? = null,
+    ): FinishPayload? {
+        if (shotId.isBlank()) return null
+        if (lastFinishedShotId == shotId) return null
+        val session = activeSession ?: return null
+        if (session.shotId != shotId) return null
+
+        // Atomically clear active context before returning so stale fields can never be reused.
+        activeSession = null
+        lastFinishedShotId = shotId
+
+        val rawStop = entryReason ?: if (!session.isPassive) appFallbackStopReason else null
+        val manualEarly = rawStop == io.openhoyi.session.StopReason.MANUAL.name || rawStop == "手动停止"
+        val targetG = session.targetHundredthsGram
+        val reachedTarget = !aborted && (
+            rawStop == io.openhoyi.session.StopReason.TARGET_WEIGHT.name ||
+                rawStop == "目标液重停机" ||
+                (targetG != null && finalWeightHundredthsGram != null && finalWeightHundredthsGram >= targetG)
+            )
+        return FinishPayload(
+            shotId = shotId,
+            durationSec = durationSec,
+            manualEarlyStop = manualEarly,
+            aborted = aborted,
+            rawStopReason = rawStop,
+            reachedTargetWeight = reachedTarget,
+            stepCount = (overrideStepCount ?: session.stepCount).coerceAtLeast(1),
+        )
+    }
+}
+
 /** Sink abstraction for TDEM SDK / NoOp / JVM unit-test recording. */
 internal interface AnalyticsSink {
     fun track(name: String, tags: Map<String, String>, properties: Map<String, Any>)

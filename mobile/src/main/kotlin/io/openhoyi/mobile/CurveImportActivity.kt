@@ -28,6 +28,7 @@ class CurveImportActivity : ThemedActivity() {
     private lateinit var error: TextView
     private var previewButton: android.widget.Button? = null
     private var activeXBloomRequestToken: Long = 0L
+    private val importFailureTracker = CurveImportFailureTracker()
     private var formScroll: android.widget.ScrollView? = null
     val productLayoutEvidence = org.json.JSONObject()
     val productRestoreEvidence = org.json.JSONObject()
@@ -128,8 +129,13 @@ class CurveImportActivity : ThemedActivity() {
         HoyiUi.button(this, sources, getString(R.string.curve_import_paste_short)) {
             // Clipboard is read only after this explicit user action, never on resume/start.
             val value = runCatching {
-                (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.itemCount > 0 }
-                    ?.getItemAt(0)?.coerceToText(this)?.toString()
+                val clip = (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+                if (clip != null && clip.itemCount > 0) {
+                    (0 until clip.itemCount)
+                        .asSequence()
+                        .mapNotNull { idx -> clip.getItemAt(idx)?.coerceToText(this)?.toString() }
+                        .firstOrNull { it.isNotBlank() }
+                } else null
             }.getOrNull()
             if (value == null || value.toByteArray(Charsets.UTF_8).size > CurveSequenceDocument.MAX_BYTES) error.setText(R.string.profiles_import_invalid)
             else { text.setText(value); error.text = "" }
@@ -157,6 +163,7 @@ class CurveImportActivity : ThemedActivity() {
             override fun beforeTextChanged(value: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(value: CharSequence?, start: Int, before: Int, count: Int) {
                 activeXBloomRequestToken++
+                importFailureTracker.onInputChanged(value?.toString().orEmpty())
                 previewAction.setText(R.string.profiles_import_preview)
                 // Only empty input is unavailable. Every nonempty value still uses the original decode on click.
                 previewAction.isEnabled = !value.isNullOrEmpty()
@@ -247,21 +254,29 @@ class CurveImportActivity : ThemedActivity() {
         handleIncomingIntent(intent)
     }
 
+    private fun trackImportFailureOnce(importSource: String, recipeKind: String, rawInput: String) {
+        if (importFailureTracker.shouldTrackFailure(importSource, rawInput)) {
+            (application as MobileApplication).analytics.trackRecipeImported(importSource, recipeKind, success = false)
+        }
+    }
+
     private fun handleIncomingIntent(incoming: Intent?) {
         val raw = when (incoming?.action) {
             Intent.ACTION_VIEW -> incoming.dataString?.trim().orEmpty()
-            Intent.ACTION_SEND -> incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            Intent.ACTION_SEND -> (incoming.getStringExtra(Intent.EXTRA_TEXT)
+                ?: incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())?.trim().orEmpty()
             else -> return
         }
         if (raw.isEmpty()) return
         if (raw.toByteArray(Charsets.UTF_8).size > CurveSequenceDocument.MAX_BYTES) {
-            (application as MobileApplication).analytics.trackRecipeImported("paste_link", "espresso", success = false)
+            trackImportFailureOnce("paste_link", "espresso", raw)
             error.setText(R.string.profiles_import_invalid)
             return
         }
         val attempt = runCatching { CurveShareCodec.decodeAnyImportInput(raw) }
         val decoded = attempt.getOrNull()
         if (decoded != null) {
+            importFailureTracker.onSuccess()
             startActivity(Intent(this, CurveImportPreviewActivity::class.java)
                 .putExtra(CurveImportPreviewActivity.DOCUMENT, decoded.encodeAsJson())
                 .putExtra(CurveImportPreviewActivity.IMPORT_SOURCE, "paste_link"))
@@ -270,12 +285,12 @@ class CurveImportActivity : ThemedActivity() {
             text.setText(raw)
             val err = attempt.exceptionOrNull()
             if (err is UnsupportedCurveShareVersionException) {
-                (application as MobileApplication).analytics.trackRecipeImported("paste_link", "espresso", success = false)
+                trackImportFailureOnce("paste_link", "espresso", raw)
                 showUnsupportedVersionNotice(err)
             } else if (XBloomLinkParser.parse(raw) != null) {
                 fetchAndPreviewXBloomLink(raw, finishOnSuccess = true, importSource = "paste_link")
             } else {
-                (application as MobileApplication).analytics.trackRecipeImported("paste_link", "espresso", success = false)
+                trackImportFailureOnce("paste_link", "espresso", raw)
                 error.setText(R.string.profiles_import_invalid)
             }
         }
@@ -285,6 +300,7 @@ class CurveImportActivity : ThemedActivity() {
         val attempt = runCatching { CurveShareCodec.decodeAnyImportInput(value) }
         val decoded = attempt.getOrNull()
         if (decoded != null) {
+            importFailureTracker.onSuccess()
             error.text = ""
             startActivityForResult(
                 Intent(this, CurveImportPreviewActivity::class.java)
@@ -296,7 +312,7 @@ class CurveImportActivity : ThemedActivity() {
         }
         val err = attempt.exceptionOrNull()
         if (err is UnsupportedCurveShareVersionException) {
-            (application as MobileApplication).analytics.trackRecipeImported(importSource, "espresso", success = false)
+            trackImportFailureOnce(importSource, "espresso", value)
             showUnsupportedVersionNotice(err)
             return
         }
@@ -304,7 +320,7 @@ class CurveImportActivity : ThemedActivity() {
             fetchAndPreviewXBloomLink(value, importSource = importSource)
             return
         }
-        (application as MobileApplication).analytics.trackRecipeImported(importSource, "espresso", success = false)
+        trackImportFailureOnce(importSource, "espresso", value)
         error.setText(R.string.profiles_import_invalid)
     }
 
@@ -328,6 +344,7 @@ class CurveImportActivity : ThemedActivity() {
                     isEnabled = this@CurveImportActivity.text.text.isNotEmpty()
                 }
                 result.onSuccess { imported ->
+                    importFailureTracker.onSuccess()
                     error.text = ""
                     val previewIntent = Intent(this, CurveImportPreviewActivity::class.java)
                         .putExtra(CurveImportPreviewActivity.DOCUMENT, imported.share.encodeAsJson())
@@ -340,7 +357,7 @@ class CurveImportActivity : ThemedActivity() {
                         startActivityForResult(previewIntent, PREVIEW)
                     }
                 }.onFailure { failure ->
-                    (application as MobileApplication).analytics.trackRecipeImported(importSource, "pour_over", success = false)
+                    trackImportFailureOnce(importSource, "pour_over", rawLink)
                     if (failure is XBloomImportError) {
                         error.text = XBloomCurveImporter.formatErrorMessage(this, failure)
                     } else {

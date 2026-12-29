@@ -98,6 +98,23 @@ class XBloomCurveImportTest {
         val collective = XBloomLinkParser.parse("https://collective.xbloom.com/recipe/780826")
         assertEquals(XBloomLinkTarget.CollectiveRecipeId(780826L), collective)
 
+        // Literal '+' inside Base64 RSA ID must not be corrupted into space by URLDecoder
+        val rawPlus = XBloomLinkParser.parse("https://share-h5.xbloom.com/?id=abc+def/123==")
+        assertEquals(XBloomLinkTarget.ShareId("abc+def/123==", XBloomRegion.GLOBAL), rawPlus)
+
+        // Hash-router style xBloom link, Markdown wrapper, zero-width chars, uppercase ID, quotes
+        val hashRouter = XBloomLinkParser.parse("配方：https://share-h5.xbloomcoffee.cn/#/?ID=hash%2BToken%3D%3D！")
+        assertEquals(XBloomLinkTarget.ShareId("hash+Token==", XBloomRegion.CHINA), hashRouter)
+
+        val markdownWrapped = XBloomLinkParser.parse("[手冲配方](\u200Bhttps://share-h5.xbloom.com/?id=mdToken%3D%3D)")
+        assertEquals(XBloomLinkTarget.ShareId("mdToken==", XBloomRegion.GLOBAL), markdownWrapped)
+
+        val quoted = XBloomLinkParser.parse("'https://share-h5.xbloom.com/?id=quotedToken=='")
+        assertEquals(XBloomLinkTarget.ShareId("quotedToken==", XBloomRegion.GLOBAL), quoted)
+
+        val localizedCollective = XBloomLinkParser.parse("https://www.collective.xbloom.com/zh/recipe/780826?from=share")
+        assertEquals(XBloomLinkTarget.CollectiveRecipeId(780826L), localizedCollective)
+
         assertNull(XBloomLinkParser.parse("https://example.com/?id=abc"))
         assertNull(XBloomLinkParser.parse("openhoyi://curve#abc"))
         assertNull(XBloomLinkParser.parse("{\"schema\":1}"))

@@ -45,26 +45,39 @@
 3. 权限策略搜索并仅勾选 **`QcloudRUMReadOnlyAccess`**（只读，不可改配置、不可删数据）。
 4. 创建完成后复制生成的 `SecretId` 和 `SecretKey`（切勿写入 Git 仓库）。
 
-### 2. 配置本地环境变量并一键增量拉取 + 生成摘要
+### 2. 配置本地只读密钥并一键增量拉取 + 生成摘要
+
+推荐将只读密钥保存在仓库外的 `~/.config/openhoyi/rum-readonly.env`（`chmod 600`，严禁写入 Git 仓库）：
 
 ```bash
+mkdir -p ~/.config/openhoyi
+cat > ~/.config/openhoyi/rum-readonly.env <<'EOF'
 export TENCENTCLOUD_SECRET_ID="你的只读SecretId"
 export TENCENTCLOUD_SECRET_KEY="你的只读SecretKey"
+EOF
+chmod 600 ~/.config/openhoyi/rum-readonly.env
+```
 
-# 增量拉取近 30 天原始埋点到 local_analytics/rum_events.jsonl（已加入 .gitignore），并输出 Markdown 摘要
-python3 scripts/rum_pull_for_ai.py --days 30 --summary
+脚本走腾讯云 **TDEM（RUM 2.0）OpenAPI**（`DescribeTDEMEventSearch` + `DescribeTDEMEventSearchSummary`，Endpoint `rum.tencentcloudapi.com`，Version `2021-06-22`，默认 Region `ap-guangzhou`，默认 AppId `app-JCN5YQkPLKQN`）。运行时优先读取当前环境变量中的 `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY`；若环境变量未设置，会自动读取 `~/.config/openhoyi/rum-readonly.env`（也可通过 `--env-file` 指定路径）。
+
+```bash
+# 增量拉取近 7 天原始埋点到 local_analytics/rum_events.jsonl（按 EventId 去重并按 Timestamp 排序），同时拉取 crash/anr/no_response 稳定性概览并输出 Markdown 摘要
+python3 scripts/rum_pull_for_ai.py --days 7 --summary
 ```
 
 常用参数：
 
 ```bash
-# 从上次拉取的最后一条事件继续增量拉取（带 5 分钟重叠窗口，自动去重）
+# 从上次拉取的最后一条事件继续增量拉取（带 5 分钟重叠窗口，自动按 EventId 去重）
 python3 scripts/rum_pull_for_ai.py --since-last --summary
 
-# 显式指定数字 Project ID（跳过 DescribeProjects 查询）
-python3 scripts/rum_pull_for_ai.py --project-id 123456 --days 14 --summary
+# 指定自定义时间范围、AppId、事件分类与分页大小（默认 --app-id app-JCN5YQkPLKQN --category custom --page-size 100）
+python3 scripts/rum_pull_for_ai.py --app-id app-JCN5YQkPLKQN --start 2026-12-28T00:00:00+08:00 --end 2026-12-30T00:00:00+08:00 --category custom --page-size 100 --summary
 
-# 纯离线模式：无需网络和密钥，直接基于本地 JSONL 生成摘要或保存给本地 AI 分析（默认自动排除 debug_forced/mock_forced/development 联调数据）
+# 显式指定密钥文件（环境变量仍然优先于文件）
+python3 scripts/rum_pull_for_ai.py --env-file ~/.config/openhoyi/rum-readonly.env --days 30 --summary
+
+# 纯离线模式：无需网络和密钥，直接基于本地 JSONL 生成摘要或保存给本地 AI 分析（默认自动排除 debug_forced/mock_forced/development 联调数据，按北京时间 UTC+8 核算 DAU）
 python3 scripts/rum_pull_for_ai.py --input local_analytics/rum_events.jsonl --summary --summary-out local_analytics/summary.md
 
 # 联调验收模式：纳入 debug_forced / mock_forced / development 测试事件进行核对
@@ -111,7 +124,7 @@ python3 scripts/rum_pull_for_ai.py --input local_analytics/rum_events.jsonl --su
 | --- | --- | --- |
 | `preheat_action` | 预热下发、到达目标温度、用户取消预热或下发休眠 | `action`（`start` / `cancel` / `reached_target` / `sleep`）；`entry`（`home` / `nav_card` / `extraction_dock` / `extraction_dialog` / `extraction` / `auto_leave`）；`target_temp_c`（int，可选） |
 | `brew_started` | 萃取真正开始（App 启动或物理拨杆识别确认，单杯去重） | `trigger_source`（`screen_button` / `home_quick_slot` / `continue_cup` / `extraction_dock` / `right_lever` / `left_lever`）；`ui_mode`（`studio` / `classic`）；`recipe_type`（`factory` / `custom_single` / `pour_over` / `custom_sequence` / `quick_slot` / `manual_lever` / `right_lever_auto` / `captured`）；`has_bean`（boolean）；`has_scale`（boolean）；`stop_strategy`（`by_weight` / `by_water` / `manual`） |
-| `brew_finished` | 萃取结束、短冲洗结束或中断（按 `shotId` 去重） | `outcome`（`valid_cup` / `purge_flush`［时长 `< 12s`］/ `manual_early_stop` / `aborted`）；`actual_stop_reason`（`auto_weight` / `auto_water` / `manual_or_lever` / `disconnect_fallback` / `other`）；`duration_sec`（number，保留 1 位小数）；`reached_target_weight`（boolean）；`step_count`（int，曲线段数/手冲分段数） |
+| `brew_finished` | 仅对已触发 `brew_started` 的活跃萃取上报一次（按 `shotId` 消费后立刻清空会话上下文，未触发 `brew_started` 的短时被动放水/状态刷新不再产生 0 秒幽灵上报，也不复用上一杯残留字段） | `outcome`（`valid_cup` / `purge_flush`［时长 `< 12s`］/ `manual_early_stop` / `aborted`）；`actual_stop_reason`（`auto_weight` / `auto_water` / `manual_or_lever` / `disconnect_fallback` / `other`）；`duration_sec`（number，保留 1 位小数）；`reached_target_weight`（boolean）；`step_count`（int，曲线段数/手冲分段数） |
 | `brew_note_saved` | 用户保存单杯冲煮复盘/笔记且内容有变化 | `entry`（`finish_dialog` / `history` / `ai_chat`）；`has_rating`（boolean）；`has_next_tip`（boolean）；`has_bean`（boolean） |
 
 #### 3. 豆库、AI 与高价值功能渗透（6 个）
@@ -119,7 +132,7 @@ python3 scripts/rum_pull_for_ai.py --input local_analytics/rum_events.jsonl --su
 | 事件名 | 触发时机 | 属性字段与取值说明 |
 | --- | --- | --- |
 | `bean_action` | 豆库建豆/入库、快捷备豆或归档空豆批次 | `action`（`create` / `quick_prep` / `archive_empty`）；`source`（`manual` / `ai_bag_scan` / `doucang_sync`） |
-| `recipe_imported` | 配方导入（扫码/链接/预览落库）或编辑器新建/复制模板 | `source`（`qr_scan` / `paste_link` / `create_custom` / `create_pour_over` / `clone_template`）；`recipe_kind`（`espresso` / `pour_over`）；`result`（`success` / `failure`） |
+| `recipe_imported` | 配方导入（扫码/链接/预览落库）或编辑器新建/复制模板；支持从带中文说明、标点、Markdown 链接或代码围栏的分享文案中提取链接/JSON；空白输入与对同一未改动非法文本的重复点击不重复上报 `failure` | `source`（`qr_scan` / `paste_link` / `create_custom` / `create_pour_over` / `clone_template`）；`recipe_kind`（`espresso` / `pour_over`）；`result`（`success` / `failure`） |
 | `share_exported` | 分享/保存单杯卡、配方码卡片或系统 PDF 打印 | `content_type`（`single_cup` / `recipe_code` / `pdf`）；`card_theme`（`porcelain` / `obsidian` / `thermal` / `none`）；`with_qr_code`（boolean） |
 | `ai_used` | HOYI.AI 对话、自动/手动杯评、快捷模板、豆袋识别、配方编辑或文档 OCR 完成/失败 | `scene`（`free_chat` / `cup_review` / `quick_chip` / `bag_ocr` / `recipe_edit` / `doc_ocr`）；`result`（`success` / `failure`） |
 | `doucang_sync` | 豆仓 App 局域网联动开启服务、配对结果、增量同步完成 | `action`（`enable_service` / `first_pair` / `incremental_sync`）；`result`（`success` / `failure`） |

@@ -340,4 +340,90 @@ class CurveShareCodecTest {
         assertEquals(doc.temperatureC, single.temperatureC)
         assertEquals(doc.stages, single.stages)
     }
+
+    @Test
+    fun extractsShareLinksWithoutWhitespaceAndWithChineseWrappersPunctuationOrInvisibleChars() {
+        val url = CurveShareCodec.encodeShareUrl(sampleFlow)
+        val payload = CurveShareCodec.encodePayload(sampleFlow)
+        val deepLink = CurveShareCodec.encodeDeepLink(sampleFlow)
+
+        val wrappedInputs = listOf(
+            // No whitespace between Chinese text and URL (common in WeChat / Xiaohongshu)
+            "配方链接：$url",
+            "分享一条浅烘曲线${url}超好喝",
+            "「$url」",
+            // Markdown link with no whitespace
+            "[浅烘花香]($url)",
+            // Trailing ASCII and Chinese punctuation
+            "$url。",
+            "$url!",
+            "$url)",
+            // Zero-width space / BOM copied from rich text
+            "\uFEFF配方：\u200B$url\u200C。",
+            // Query parameter format on GitHub Pages embedded inside Chinese text
+            "试试这个：https://boolean93.github.io/openhoyi/curve/?d=$payload，口感干净",
+            "带参数：https://boolean93.github.io/openhoyi/curve/index.html?from=wx&c=$payload！",
+            // Uppercase scheme/host and #c= / #d= prefixes
+            "HTTPS://BOOLEAN93.GITHUB.IO/openhoyi/curve/#c=$payload",
+            "点这里导入：$deepLink。",
+            // Multiple links where first is broken/non-OpenHOYI and second is valid
+            "先看https://example.com/blog 再导入$url",
+            // Bare share payload copied without URL prefix
+            payload,
+            "#$payload",
+            "c=$payload",
+        )
+
+        for (raw in wrappedInputs) {
+            val decoded = CurveShareCodec.decodeAnyImportInput(raw)
+            assertTrue("Expected SingleCurve for input: $raw", decoded is DecodedCurveShare.SingleCurve)
+            val curve = (decoded as DecodedCurveShare.SingleCurve).document
+            assertEquals("Name mismatch for input: $raw", sampleFlow.name, curve.name)
+            assertEquals("Stages mismatch for input: $raw", sampleFlow.stages, curve.stages)
+        }
+    }
+
+    @Test
+    fun decodesMarkdownFencedAndProseWrappedJsonWhileRejectingInvalidJson() {
+        val json = sampleFlow.encode()
+        val fenced = "这是整理好的配方：\n```json\n$json\n```\n可直接粘贴导入。"
+        val bareFence = "```\n$json\n```"
+        val proseWrapped = "配方数据如下：$json 以上"
+
+        for (raw in listOf(fenced, bareFence, proseWrapped)) {
+            val decoded = CurveShareCodec.decodeAnyImportInput(raw)
+            assertTrue("Expected SingleCurve for: $raw", decoded is DecodedCurveShare.SingleCurve)
+            assertEquals(sampleFlow, (decoded as DecodedCurveShare.SingleCurve).document)
+        }
+
+        // Invalid inputs must still fail cleanly
+        for (bad in listOf("", "   \n\t ", "\u200B", "随便一段文字", "{bad", "```json\n{\"schema\":99}\n```")) {
+            assertTrue("Expected failure for: $bad", runCatching { CurveShareCodec.decodeAnyImportInput(bad) }.isFailure)
+        }
+    }
+
+    @Test
+    fun failureTrackerSuppressesBlankAndRepeatedIdenticalClicks() {
+        val tracker = CurveImportFailureTracker()
+        // Blank / invisible-only inputs never count as import failures
+        assertEquals(false, tracker.shouldTrackFailure("paste_link", ""))
+        assertEquals(false, tracker.shouldTrackFailure("paste_link", "   \n\t "))
+        assertEquals(false, tracker.shouldTrackFailure("paste_link", "\u200B\uFEFF"))
+
+        // Rapid 7 clicks on the exact same failing input record only once
+        assertTrue(tracker.shouldTrackFailure("paste_link", "https://bad.example/recipe"))
+        repeat(6) {
+            assertEquals(false, tracker.shouldTrackFailure("paste_link", "https://bad.example/recipe"))
+            assertEquals(false, tracker.shouldTrackFailure("paste_link", "  https://bad.example/recipe  "))
+        }
+
+        // Editing input to a different failing text records again
+        tracker.onInputChanged("https://another.bad/recipe")
+        assertTrue(tracker.shouldTrackFailure("paste_link", "https://another.bad/recipe"))
+        assertEquals(false, tracker.shouldTrackFailure("paste_link", "https://another.bad/recipe"))
+
+        // After success, a subsequent failure is tracked fresh
+        tracker.onSuccess()
+        assertTrue(tracker.shouldTrackFailure("paste_link", "https://another.bad/recipe"))
+    }
 }
