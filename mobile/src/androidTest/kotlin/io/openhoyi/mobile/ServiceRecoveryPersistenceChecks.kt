@@ -227,10 +227,17 @@ internal class ServiceRecoveryPersistenceChecks(private val test: Instrumentatio
                                 }
                             } else {
                                 check(busyWarning == null)
+                                if (tracker is SettingsWriteTracker) {
+                                    // Quiet in-flight ordinary setting writes must still block concurrent temperature writes.
+                                    check(entries[0] == instance.getString(R.string.service_write_setting_pending))
+                                    val temperatureWrite = (field(instance, "temperatureWrite\$delegate").get(instance) as Lazy<*>)
+                                        .value as BackgroundTemperatureWrite
+                                    check(!temperatureWrite.busy && temperatureWrite.state == SettingsWriteTracker.State.IDLE)
+                                }
                                 check(entries.all { it != null })
                                 check(instance.startShot(selected.id, selected.scaleMode, 7) != null)
                             }
-                            check(drivers.all { it.executions == 0 } && curvePrefs.all == curveBefore)
+                            check(attempts == 0 && drivers.all { it.executions == 0 } && curvePrefs.all == curveBefore)
                         }
                         checkBusyGate() // WRITING must not permit acknowledgement.
                         when (tracker) {
