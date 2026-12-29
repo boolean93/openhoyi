@@ -15,7 +15,7 @@
     <string name="lever_changed">Recipe or device changed. Select it again.</string>
     <string name="lever_record_failed">Cannot save the send record. Further control is blocked.</string>
     <string name="lever_firmware_unsupported">This firmware does not support setting a lever recipe yet</string>
-    <string name="lever_reconnect_original">Reconnect the original machine and wait until it is idle</string>
+    <string name="lever_reconnect_original">Reconnect that coffee machine and wait until it is idle</string>
     <string name="lever_ack_action">Acknowledge and end this attempt</string>
     <string name="lever_choose_curve">Choose recipe</string>
     <string name="lever_auto_label">Right-lever auto extraction</string>

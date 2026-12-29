@@ -109,4 +109,38 @@
     <string name="extraction_bean_info_last_grind">上次研磨</string>
     <string name="extraction_bean_info_next_adjustment">下杯建议</string>
     <string name="extraction_bean_info_change">换豆 / 改粉重</string>
+
+    <!-- Persistent default extraction bean -->
+    <string name="default_bean_badge">默认</string>
+    <string name="default_bean_toggle_label">默认萃取豆</string>
+    <string name="default_bean_dose_chip">默认粉量 %1$s g</string>
+    <string name="default_bean_dose_dialog_title">设置默认粉量</string>
+    <string name="default_bean_dose_dialog_hint">自动带入萃取时将使用此默认粉量</string>
+    <string name="default_bean_dose_save">保存</string>
+    <string name="default_bean_dose_invalid">请输入大于 0 且不超过 1000 的克数</string>
+    <string name="dose_set_default_checkbox">同时设为默认萃取豆</string>
+    <string name="dose_set_default_already">已是当前默认萃取豆</string>
+    <string name="dose_set_default_replace_hint">将替换「%1$s」</string>
+    <string name="extraction_bean_default_ready_desc">默认豆 %1$s %2$s g 已就绪，点击查看或调整</string>
+    <string name="extraction_bean_skip_action">本杯不用豆</string>
+    <string name="extraction_bean_restore_short">↺ 恢复 %1$sg</string>
+    <string name="extraction_bean_restore_desc">已跳过本杯默认豆 %1$s，点击恢复 %2$s g</string>
+    <string name="extraction_bean_set_as_default">设为默认豆</string>
+    <string name="extraction_bean_clear_default">取消默认豆</string>
+    <string name="extraction_bean_cancel_override">取消本杯换豆，恢复默认</string>
+    <string name="extraction_bean_override_notice">仅本杯生效，萃完后将恢复默认豆「%1$s」</string>
+    <string name="extraction_bean_warn_insufficient_short">仅余 %1$sg</string>
+    <string name="extraction_bean_warn_depleted_short">已喝完</string>
+    <string name="extraction_bean_warn_disabled_short">已停用</string>
+    <string name="extraction_bean_fallback_insufficient_title">默认豆余量不足</string>
+    <string name="extraction_bean_fallback_insufficient_body">%1$s 当前仅余 %2$s g，不足默认粉量 %3$s g。仍可直接萃取（本杯不记豆），或选择以下操作：</string>
+    <string name="extraction_bean_fallback_use_remaining">本杯用完剩余 %1$s g</string>
+    <string name="extraction_bean_fallback_depleted_title">默认豆已喝完</string>
+    <string name="extraction_bean_fallback_depleted_body">%1$s 已无剩余库存。仍可直接萃取（本杯不记豆），或换一支默认豆：</string>
+    <string name="extraction_bean_fallback_disabled_title">默认豆已停用</string>
+    <string name="extraction_bean_fallback_disabled_body">%1$s 已归档或不可用。仍可直接萃取（本杯不记豆），或换一支默认豆：</string>
+    <string name="extraction_bean_fallback_change_default">换一支默认豆</string>
+    <string name="home_dose_default_ready">默认萃取豆（自动带入）</string>
+    <string name="home_dose_default_skipped">默认豆已跳过本杯</string>
+    <string name="home_dose_default_unavailable">默认豆库存不足或已停用</string>
 </resources>

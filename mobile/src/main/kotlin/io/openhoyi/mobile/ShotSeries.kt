@@ -31,6 +31,10 @@ data class ShotPoint(
     internal val chartPressureBar: Float?
         get() = if (brewing == false && statusBits?.and(0x20) != 0x20) null else pressureTenthsBar / 10f
 
+    /** Machine physical flowmeter reading (0.1 mL/s); blank during explicit non-brewing pauses, 0 during sequence drawdown. */
+    internal val chartWaterFlowMlPerSecond: Float?
+        get() = if (brewing == false) null else (machineFlowTenthsMlPerSecond / 10f).coerceAtLeast(0f)
+
     /** Measured brew temperature adjusted by recorded compensation; legacy/unknown keeps raw. */
     internal val displayTemperatureHundredthsC: Int
         get() = io.openhoyi.session.BrewTemperaturePolicy.correctedTemperatureOrRaw(

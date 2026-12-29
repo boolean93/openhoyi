@@ -122,18 +122,21 @@ internal object ExtractionIslandQueue {
             items += Item.StartUnresponsive
         }
 
-        // P2: Unknown write / disconnect protection recovery (replaces full-width preheatRecoveryBanner)
+        // P2: Unknown write / disconnect protection recovery (replaces full-width preheatRecoveryBanner).
+        // Quiet non-safety writes (SETTING / SLEEP) never surface an orange capsule.
         if (!facts.observeOnly && facts.running && (facts.preheatRecoveryUnknown || facts.genericWriteUnknown)) {
             val resolvedKind = facts.unknownKind ?: if (facts.preheatRecoveryUnknown) {
                 UnknownWriteKind.PREHEAT
             } else {
                 UnknownWriteKind.GENERIC
             }
-            items += Item.UnknownWrite(
-                isPreheatRecovery = facts.preheatRecoveryUnknown || resolvedKind == UnknownWriteKind.PREHEAT,
-                detail = facts.unknownDetail.orEmpty(),
-                kind = resolvedKind,
-            )
+            if (resolvedKind != UnknownWriteKind.SETTING && resolvedKind != UnknownWriteKind.SLEEP) {
+                items += Item.UnknownWrite(
+                    isPreheatRecovery = facts.preheatRecoveryUnknown || resolvedKind == UnknownWriteKind.PREHEAT,
+                    detail = facts.unknownDetail.orEmpty(),
+                    kind = resolvedKind,
+                )
+            }
         }
 
         // P3: Unconfirmed prepared dose (auto-hidden when EXTRACTING)

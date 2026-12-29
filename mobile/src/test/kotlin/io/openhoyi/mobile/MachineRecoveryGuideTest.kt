@@ -1,9 +1,11 @@
 package io.openhoyi.mobile
 
 import io.openhoyi.protocol.MachineSettingChange
+import io.openhoyi.session.BrewPreparation
 import io.openhoyi.session.MachineWriteRecoveryState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -108,7 +110,82 @@ class MachineRecoveryGuideTest {
         assertTrue(guide.isUnrecognized)
         assertTrue(guide.steps.isEmpty())
         assertFalse(guide.canAcknowledge)
+        assertFalse(guide.canDismiss)
         assertFalse(guide.canConnect)
         assertFalse(guide.canRefreshReadback)
+    }
+
+    @Test fun quietNonSafetyWriteKindsSuppressRecoveryGuideWhileSafetyKindsRemainVisible() {
+        for (quietKind in listOf(
+            MachineWriteRecoveryState.Kind.SETTING,
+            MachineWriteRecoveryState.Kind.CUP_RESET,
+            MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE,
+            MachineWriteRecoveryState.Kind.SLEEP_NOW,
+        )) {
+            assertNull(MachineRecoveryGuide.visibleKindForWrite(quietKind))
+            assertNull(MachineRecoveryGuide.visibleKindForWrite(quietKind, BrewPreparation.State.UNKNOWN))
+        }
+        assertEquals(
+            MachineRecoveryGuide.Kind.BREW_WAIT,
+            MachineRecoveryGuide.visibleKindForWrite(MachineWriteRecoveryState.Kind.BREW_WAIT, BrewPreparation.State.IDLE),
+        )
+        assertEquals(
+            MachineRecoveryGuide.Kind.BREW_WAIT,
+            MachineRecoveryGuide.visibleKindForWrite(MachineWriteRecoveryState.Kind.BREW_WAIT, BrewPreparation.State.UNKNOWN),
+        )
+        assertNull(
+            MachineRecoveryGuide.visibleKindForWrite(
+                MachineWriteRecoveryState.Kind.BREW_WAIT,
+                BrewPreparation.State.IDLE,
+                consumedByActiveShot = true,
+            ),
+        )
+        assertEquals(
+            MachineRecoveryGuide.Kind.UNKNOWN,
+            MachineRecoveryGuide.visibleKindForWrite(MachineWriteRecoveryState.Kind.UNKNOWN),
+        )
+    }
+
+    @Test fun brewWaitRecoveryAllowsOfflineDismissWhileShotAndSplitNeverRelaxSafetyGate() {
+        val offlinePreheat = MachineRecoveryGuide.build(
+            kind = MachineRecoveryGuide.Kind.BREW_WAIT,
+            connectedOriginal = false,
+            awakeIdle = false,
+            freshEvidenceReady = false,
+            canAcknowledge = false,
+            canRefreshReadback = false,
+            refreshBusy = false,
+            canDismiss = true,
+        )
+        assertTrue("Expected offline dismiss enabled for BREW_WAIT", offlinePreheat.canDismiss)
+        assertFalse(offlinePreheat.canAcknowledge)
+        assertTrue("Dismissible preheat reminder must omit redundant step checklist", offlinePreheat.steps.isEmpty())
+
+        val shotOffline = MachineRecoveryGuide.build(
+            kind = MachineRecoveryGuide.Kind.SHOT,
+            connectedOriginal = false,
+            awakeIdle = false,
+            freshEvidenceReady = false,
+            canAcknowledge = false,
+            canRefreshReadback = false,
+            refreshBusy = false,
+            canDismiss = true,
+        )
+        assertFalse(shotOffline.canDismiss)
+        assertEquals(2, shotOffline.steps.size)
+
+        val splitOffline = MachineRecoveryGuide.build(
+            kind = MachineRecoveryGuide.Kind.SPLIT,
+            connectedOriginal = false,
+            awakeIdle = false,
+            freshEvidenceReady = false,
+            canAcknowledge = false,
+            canRefreshReadback = false,
+            refreshBusy = false,
+            isSplit = true,
+            canDismiss = true,
+        )
+        assertFalse(splitOffline.canDismiss)
+        assertEquals(3, splitOffline.steps.size)
     }
 }

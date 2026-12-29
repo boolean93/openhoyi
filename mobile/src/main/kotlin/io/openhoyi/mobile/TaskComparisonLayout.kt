@@ -12,6 +12,7 @@ import kotlin.math.ceil
 private val comparisonMetrics = listOf(
     ChartMetric.PRESSURE,
     ChartMetric.WATER,
+    ChartMetric.WATER_FLOW,
     ChartMetric.TEMPERATURE,
     ChartMetric.WEIGHT,
     ChartMetric.YIELD,
@@ -77,6 +78,7 @@ private class ComparisonChartSection(
     private val title = style.text(activity.getString(when (metric) {
         ChartMetric.PRESSURE -> R.string.task_comparison_pressure
         ChartMetric.WATER -> R.string.task_comparison_water
+        ChartMetric.WATER_FLOW -> R.string.task_comparison_water_flow
         ChartMetric.TEMPERATURE -> R.string.task_comparison_temperature
         ChartMetric.WEIGHT -> R.string.task_comparison_weight
         ChartMetric.YIELD -> R.string.task_comparison_yield

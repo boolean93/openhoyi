@@ -657,8 +657,44 @@ class ExtractionIslandStateTest {
                 assertFalse("EN $key still contains banned jargon '$jargon': $en", en.contains(jargon, ignoreCase = true))
             }
         }
-        assertEquals("清除提醒", zhIsland["island_unknown_pop_action"])
-        assertEquals("Clear", enIsland["island_unknown_pop_action"])
+        assertEquals("关闭提醒", zhIsland["island_unknown_pop_action"])
+        assertEquals("Dismiss", enIsland["island_unknown_pop_action"])
+        for (descKey in listOf(
+            "island_unknown_pop_desc",
+            "island_unknown_pop_desc_preheat",
+            "island_unknown_pop_desc_sleep",
+            "island_unknown_pop_desc_setting",
+        )) {
+            assertTrue(
+                "ZH $descKey must state it won't operate the machine",
+                zhIsland.getValue(descKey).contains("不会操作咖啡机"),
+            )
+            assertTrue(
+                "EN $descKey must state it won't send any command",
+                enIsland.getValue(descKey).replace("\\'", "'").contains("won't send any command"),
+            )
+        }
+
+        // Device hub recovery card copy must omit conflicting 'Cancel preheat' / '自动恢复' / '未确认' copy.
+        val zhRecovery = loadStrings("values", "machine_recovery_ux.xml")
+        val enRecovery = loadStrings("values-en", "machine_recovery_ux.xml")
+        assertEquals(zhRecovery.keys, enRecovery.keys)
+        for (bodyKey in listOf(
+            "recovery_guide_body_preheat",
+            "recovery_guide_body_sleep",
+            "recovery_guide_body_setting",
+            "recovery_guide_body_setting_item",
+            "recovery_guide_body_cups",
+            "recovery_guide_body_schedule",
+        )) {
+            val zhBody = zhRecovery.getValue(bodyKey)
+            val enBody = enRecovery.getValue(bodyKey)
+            assertFalse("ZH $bodyKey should not suggest cancelling preheat: $zhBody", zhBody.contains("取消预热"))
+            assertFalse("ZH $bodyKey should not say 自动恢复: $zhBody", zhBody.contains("自动恢复"))
+            assertFalse("ZH $bodyKey should not say 未确认: $zhBody", zhBody.contains("未确认"))
+            assertTrue("ZH $bodyKey should state no command sent: $zhBody", zhBody.contains("不会发送任何机器指令"))
+            assertTrue("EN $bodyKey should state no command sent: $enBody", enBody.contains("no command will be sent"))
+        }
 
         // Popover policy never hard-truncates explanation text at 2 lines and bounds scroll height safely.
         assertEquals(Int.MAX_VALUE, ExtractionIslandPopoverPolicy.DESC_MAX_LINES)
@@ -674,15 +710,44 @@ class ExtractionIslandStateTest {
         )
         assertTrue("Compact landscape popover scroll ceiling ($compactMaxH) must stay above bottom dock", compactMaxH in 224..560)
 
-        // UnknownWriteKind propagates cleanly through ExtractionIslandQueue.Facts -> Item.UnknownWrite.
-        val sleepItem = ExtractionIslandQueue.build(
+        // Non-safety UnknownWriteKind (SETTING / SLEEP) must NEVER produce Dynamic Island capsules,
+        // while PREHEAT (true disconnected BREW_WAIT) and GENERIC (SHOT/SPLIT/UNKNOWN) remain visible.
+        assertTrue(
+            ExtractionIslandQueue.build(
+                baseFacts(
+                    genericWriteUnknown = true,
+                    unknownKind = ExtractionIslandQueue.UnknownWriteKind.SLEEP,
+                    unknownDetail = zhIsland.getValue("island_unknown_pop_desc_sleep"),
+                ),
+            ).isEmpty(),
+        )
+        assertTrue(
+            ExtractionIslandQueue.build(
+                baseFacts(
+                    genericWriteUnknown = true,
+                    unknownKind = ExtractionIslandQueue.UnknownWriteKind.SETTING,
+                    unknownDetail = zhIsland.getValue("island_unknown_pop_desc_setting"),
+                ),
+            ).isEmpty(),
+        )
+        val preheatItem = ExtractionIslandQueue.build(
             baseFacts(
-                genericWriteUnknown = true,
-                unknownKind = ExtractionIslandQueue.UnknownWriteKind.SLEEP,
-                unknownDetail = zhIsland.getValue("island_unknown_pop_desc_sleep"),
+                preheatRecoveryUnknown = true,
+                unknownKind = ExtractionIslandQueue.UnknownWriteKind.PREHEAT,
+                unknownDetail = zhIsland.getValue("island_unknown_pop_desc_preheat"),
             ),
         ).single() as ExtractionIslandQueue.Item.UnknownWrite
-        assertEquals(ExtractionIslandQueue.UnknownWriteKind.SLEEP, sleepItem.kind)
-        assertFalse(sleepItem.isPreheatRecovery)
+        assertEquals(ExtractionIslandQueue.UnknownWriteKind.PREHEAT, preheatItem.kind)
+        assertTrue(preheatItem.isPreheatRecovery)
+
+        val genericItem = ExtractionIslandQueue.build(
+            baseFacts(
+                genericWriteUnknown = true,
+                unknownKind = ExtractionIslandQueue.UnknownWriteKind.GENERIC,
+                unknownDetail = zhIsland.getValue("island_unknown_pop_desc"),
+            ),
+        ).single() as ExtractionIslandQueue.Item.UnknownWrite
+        assertEquals(ExtractionIslandQueue.UnknownWriteKind.GENERIC, genericItem.kind)
+        assertFalse(genericItem.isPreheatRecovery)
     }
 }

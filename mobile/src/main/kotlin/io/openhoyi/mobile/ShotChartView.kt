@@ -31,6 +31,8 @@ class ShotChartView(context: Context) : FrameLayout(context) {
     internal val plotRendererMode get() = chart.plotRendererMode
     internal val visualEvidence get() = chart.visualEvidence
     internal val embeddedExplanationView get() = chart.embeddedExplanationView
+    internal fun createSeriesSelector(compactHeight: Boolean = false): ChartSeriesSelector =
+        ChartSeriesSelector(chart, compactHeight = compactHeight)
     private var revision = 0L
 
     var stageMarkersMs: List<Long>

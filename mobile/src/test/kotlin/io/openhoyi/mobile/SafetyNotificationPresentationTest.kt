@@ -28,7 +28,7 @@ class SafetyNotificationPresentationTest {
         }
     }
 
-    @Test fun routineMachineProgressKeepsItsSafetyNotificationQuietUntilActionIsNeeded() {
+    @Test fun nonSafetyWritesStayQuietWhileSplitAndSafetyAlertsRemainVisible() {
         val split=R.string.service_v2_split_pending
         fun warning(resource:Int,writeProgress:Boolean=false,splitRecovery:Boolean=false) =
             SafetyNotificationPresentation.machineAttention(resource,writeProgress,splitRecovery)
@@ -38,12 +38,15 @@ class SafetyNotificationPresentationTest {
         for (resource in listOf(R.string.machine_recovery_setting,R.string.machine_recovery_cup_reset,
             R.string.machine_recovery_sleep_schedule,R.string.machine_recovery_sleep_now)) {
             assertNull(warning(resource,writeProgress=true))
-            assertEquals(resource,warning(resource))
+            assertNull(warning(resource,writeProgress=false))
         }
+        assertNull(warning(R.string.machine_recovery_brew_wait,writeProgress=true))
+        assertEquals(R.string.machine_recovery_brew_wait,warning(R.string.machine_recovery_brew_wait,writeProgress=false))
         for (resource in listOf(R.string.service_v2_split_storage_failed,
             R.string.service_v2_split_recovery_blocked,R.string.service_v2_split_restart_required,
             R.string.machine_recovery_unknown)) {
             assertEquals(resource,warning(resource,writeProgress=true))
+            assertEquals(resource,warning(resource,writeProgress=false))
         }
     }
 

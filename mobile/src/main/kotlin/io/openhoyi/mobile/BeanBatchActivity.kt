@@ -182,6 +182,32 @@ class BeanBatchActivity : ThemedActivity() {
             onEditOpenedOn = { showBeanOpenedDatePicker(item.batch.id, effectiveOpenedOn) { render() } },
         )
 
+        val defaultBeanCard = style.column("product/batch/default-bean-card").apply {
+            BeanDetailBentoTokens.applyBentoCardSurface(
+                this,
+                style,
+                app.pageBackgrounds,
+                useParentPhotoProtection = false,
+            )
+            val horizontalPad = style.dp(BeanDetailBentoTokens.cardPaddingDp(this@BeanBatchActivity))
+            val verticalPad = style.dp(12)
+            setPadding(horizontalPad, verticalPad, horizontalPad, verticalPad)
+            DefaultBeanUi.addDefaultBeanRow(
+                activity = this@BeanBatchActivity,
+                app = app,
+                style = style,
+                parent = this,
+                beanId = item.batch.bean.id,
+                batchId = item.batch.id,
+                beanName = resolvedName,
+                tagPrefix = "product/batch",
+                onChanged = { render() },
+            )
+            if (childCount > 0) {
+                (getChildAt(0).layoutParams as? LinearLayout.LayoutParams)?.topMargin = 0
+            }
+        }
+
         // Scheme B Bento archive cards: 100% hidden (not rendered at all) when a module has zero populated fields.
         val bentoCards = BeanBentoCards.buildAll(
             context = this,
@@ -314,6 +340,7 @@ class BeanBatchActivity : ThemedActivity() {
                 }
                 addView(bentoGrid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(BeanDetailBentoTokens.CARD_GAP_DP) })
             }
+            addView(defaultBeanCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(BeanDetailBentoTokens.CARD_GAP_DP) })
             addView(eventsCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(BeanDetailBentoTokens.CARD_GAP_DP) })
         }
         val middle = ScrollView(this).apply {

@@ -18,6 +18,7 @@ internal class MachineRecoveryCard(
     private val onRefreshReadback: () -> Unit,
     private val onAcknowledge: () -> Unit,
     private val onOpenMaintenance: () -> Unit,
+    private val onDismiss: () -> Unit = {},
 ) : LinearLayout(context) {
     private val warning = ExtractionHistoryVisualStyle(context)
     private val titleView = style.text("", TaskProductVisualStyle.Type(16, 700, 22), "settings/machine/recovery/title").apply {
@@ -37,7 +38,10 @@ internal class MachineRecoveryCard(
     private val refreshButton = makeButton(R.string.recovery_guide_action_refresh, primary = false) { onRefreshReadback() }.apply {
         tag = "settings/machine/recovery/refresh"
     }
-    private val acknowledgeButton = makeButton(R.string.recovery_guide_action_acknowledge, primary = true) { onAcknowledge() }.apply {
+    private var dismissActionActive = false
+    private val acknowledgeButton = makeButton(R.string.recovery_guide_action_acknowledge, primary = true) {
+        if (dismissActionActive) onDismiss() else onAcknowledge()
+    }.apply {
         tag = "settings/machine/recovery/acknowledge"
     }
     private val maintenanceButton = makeButton(R.string.recovery_guide_action_maintenance, primary = false) { onOpenMaintenance() }.apply {
@@ -90,7 +94,7 @@ internal class MachineRecoveryCard(
                 append(context.getString(R.string.recovery_guide_unsent_summary, guide.unsentQueueCount))
             }
         }
-        val signature = "$title|$detail|${guide.steps}|${guide.canConnect}|${guide.needsReconnectForBaseline}|${guide.canRefreshReadback}|${guide.refreshBusy}|${guide.canAcknowledge}|${guide.isUnrecognized}"
+        val signature = "$title|$detail|${guide.steps}|${guide.canConnect}|${guide.needsReconnectForBaseline}|${guide.canRefreshReadback}|${guide.refreshBusy}|${guide.canAcknowledge}|${guide.canDismiss}|${guide.isUnrecognized}"
         if (signature == renderedSignature) return
         renderedSignature = signature
 
@@ -128,7 +132,12 @@ internal class MachineRecoveryCard(
             else R.string.recovery_guide_action_refresh
         )
         acknowledgeButton.visibility = if (guide.isUnrecognized) GONE else VISIBLE
-        acknowledgeButton.isEnabled = guide.canAcknowledge
+        dismissActionActive = guide.canDismiss
+        acknowledgeButton.isEnabled = guide.canAcknowledge || guide.canDismiss
+        acknowledgeButton.text = context.getString(
+            if (dismissActionActive) R.string.home_recovery_clear
+            else R.string.recovery_guide_action_acknowledge,
+        )
         maintenanceButton.visibility = if (guide.isUnrecognized) VISIBLE else GONE
     }
 }

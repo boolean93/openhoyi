@@ -1,6 +1,8 @@
 package io.openhoyi.mobile
 
 import io.openhoyi.protocol.MachineSettingChange
+import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.MachineRecoveryWarningPolicy
 import io.openhoyi.session.MachineWriteRecoveryState
 
 /**
@@ -19,6 +21,7 @@ internal data class MachineRecoveryGuide(
     val canRefreshReadback: Boolean,
     val refreshBusy: Boolean,
     val canAcknowledge: Boolean,
+    val canDismiss: Boolean = false,
     val isSplit: Boolean = false,
     val isUnrecognized: Boolean = false,
 ) {
@@ -37,6 +40,7 @@ internal data class MachineRecoveryGuide(
             pendingChange: MachineSettingChange? = null,
             unsentQueueCount: Int = 0,
             isSplit: Boolean = false,
+            canDismiss: Boolean = false,
         ): MachineRecoveryGuide {
             val isUnrecognized = kind == Kind.UNKNOWN
             val titleRes = when (kind) {
@@ -59,35 +63,40 @@ internal data class MachineRecoveryGuide(
                 Kind.SPLIT -> R.string.recovery_guide_body_setting
                 Kind.UNKNOWN -> R.string.recovery_guide_body_unknown
             }
-            val steps = when (kind) {
-                Kind.UNKNOWN -> emptyList()
-                Kind.SLEEP_NOW -> listOf(
-                    Step(R.string.recovery_guide_step_connect, connectedOriginal),
-                    Step(R.string.recovery_guide_step_sleep_state, freshEvidenceReady),
-                )
-                Kind.SHOT -> listOf(
-                    Step(R.string.recovery_guide_step_connect, connectedOriginal),
-                    Step(R.string.recovery_guide_step_awake, awakeIdle),
-                )
-                Kind.BREW_WAIT -> listOf(
-                    Step(R.string.recovery_guide_step_connect, connectedOriginal),
-                    Step(R.string.recovery_guide_step_awake, awakeIdle && freshEvidenceReady),
-                )
-                Kind.SLEEP_SCHEDULE -> listOf(
-                    Step(R.string.recovery_guide_step_connect, connectedOriginal),
-                    Step(R.string.recovery_guide_step_awake, awakeIdle),
-                    Step(R.string.recovery_guide_step_schedule, freshEvidenceReady),
-                )
-                Kind.CUP_RESET -> listOf(
-                    Step(R.string.recovery_guide_step_connect, connectedOriginal),
-                    Step(R.string.recovery_guide_step_awake, awakeIdle),
-                    Step(R.string.recovery_guide_step_cups, freshEvidenceReady),
-                )
-                Kind.SETTING, Kind.SPLIT -> listOf(
-                    Step(R.string.recovery_guide_step_connect, connectedOriginal),
-                    Step(R.string.recovery_guide_step_awake, awakeIdle),
-                    Step(R.string.recovery_guide_step_settings, freshEvidenceReady),
-                )
+            val allowDismiss = canDismiss && !isUnrecognized && !isSplit && kind != Kind.SHOT
+            val steps = if (allowDismiss) {
+                emptyList()
+            } else {
+                when (kind) {
+                    Kind.UNKNOWN -> emptyList()
+                    Kind.SLEEP_NOW -> listOf(
+                        Step(R.string.recovery_guide_step_connect, connectedOriginal),
+                        Step(R.string.recovery_guide_step_sleep_state, freshEvidenceReady),
+                    )
+                    Kind.SHOT -> listOf(
+                        Step(R.string.recovery_guide_step_connect, connectedOriginal),
+                        Step(R.string.recovery_guide_step_awake, awakeIdle),
+                    )
+                    Kind.BREW_WAIT -> listOf(
+                        Step(R.string.recovery_guide_step_connect, connectedOriginal),
+                        Step(R.string.recovery_guide_step_awake, awakeIdle && freshEvidenceReady),
+                    )
+                    Kind.SLEEP_SCHEDULE -> listOf(
+                        Step(R.string.recovery_guide_step_connect, connectedOriginal),
+                        Step(R.string.recovery_guide_step_awake, awakeIdle),
+                        Step(R.string.recovery_guide_step_schedule, freshEvidenceReady),
+                    )
+                    Kind.CUP_RESET -> listOf(
+                        Step(R.string.recovery_guide_step_connect, connectedOriginal),
+                        Step(R.string.recovery_guide_step_awake, awakeIdle),
+                        Step(R.string.recovery_guide_step_cups, freshEvidenceReady),
+                    )
+                    Kind.SETTING, Kind.SPLIT -> listOf(
+                        Step(R.string.recovery_guide_step_connect, connectedOriginal),
+                        Step(R.string.recovery_guide_step_awake, awakeIdle),
+                        Step(R.string.recovery_guide_step_settings, freshEvidenceReady),
+                    )
+                }
             }
             val needsReconnect = connectedOriginal && awakeIdle && !freshEvidenceReady && !canRefreshReadback &&
                 !refreshBusy && !isUnrecognized &&
@@ -104,6 +113,7 @@ internal data class MachineRecoveryGuide(
                 canRefreshReadback = connectedOriginal && !freshEvidenceReady && canRefreshReadback && !isUnrecognized,
                 refreshBusy = refreshBusy,
                 canAcknowledge = canAcknowledge && !isUnrecognized,
+                canDismiss = allowDismiss,
                 isSplit = isSplit,
                 isUnrecognized = isUnrecognized,
             )
@@ -117,5 +127,17 @@ internal data class MachineRecoveryGuide(
             MachineWriteRecoveryState.Kind.BREW_WAIT -> Kind.BREW_WAIT
             MachineWriteRecoveryState.Kind.UNKNOWN -> Kind.UNKNOWN
         }
+
+        /**
+         * Resolves the user-visible recovery guide kind for a durable [MachineWriteRecoveryState.Kind].
+         * Non-safety writes (`SETTING`, `CUP_RESET`, `SLEEP_SCHEDULE`, `SLEEP_NOW`) are reconciled
+         * silently in the background and return `null` so no recovery card is surfaced.
+         */
+        fun visibleKindForWrite(
+            kind: MachineWriteRecoveryState.Kind?,
+            preparation: BrewPreparation.State = BrewPreparation.State.IDLE,
+            consumedByActiveShot: Boolean = false,
+        ): Kind? = MachineRecoveryWarningPolicy.warningKind(kind, preparation, consumedByActiveShot)
+            ?.let(::fromWriteKind)
     }
 }

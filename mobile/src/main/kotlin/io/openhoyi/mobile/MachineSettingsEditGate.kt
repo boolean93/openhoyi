@@ -21,11 +21,10 @@ internal object MachineSettingsEditGate {
         return snapshot.coffeeState == DeviceState.READY && owner?.machineSettingsFresh == true && freshIdle &&
             owner.manualShotActive != true && owner.machineControlSafetyMessage == null &&
             !ShotGate.active(owner.shotState) && owner.brewPreparationState == BrewPreparation.State.IDLE &&
-            pending !in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK,
-                SettingsWriteTracker.State.UNKNOWN) &&
+            pending !in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK) &&
             owner.scheduleWriteState !in setOf(SleepScheduleWriteTracker.State.WRITING, SleepScheduleWriteTracker.State.WAITING_READBACK) &&
             owner.cupResetState !in setOf(CupResetTracker.State.WRITING, CupResetTracker.State.WAITING_ZERO) &&
-            owner.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN)
+            owner.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP)
     }
 
     /**
@@ -52,9 +51,10 @@ internal object MachineSettingsEditGate {
             SettingsWriteTracker.State.CONFIRMED,
             SettingsWriteTracker.State.FAILED,
             SettingsWriteTracker.State.RECONCILED,
+            SettingsWriteTracker.State.UNKNOWN,
             SettingsWriteTracker.State.WRITING,
             SettingsWriteTracker.State.WAITING_READBACK,
-        ) && status != SettingsWriteTracker.State.UNKNOWN
+        )
         return snapshot.coffeeState == DeviceState.READY &&
             owner.machineSettingsFresh &&
             freshIdle &&
@@ -65,6 +65,6 @@ internal object MachineSettingsEditGate {
             onlyOrdinarySyncBusy &&
             owner.scheduleWriteState !in setOf(SleepScheduleWriteTracker.State.WRITING, SleepScheduleWriteTracker.State.WAITING_READBACK) &&
             owner.cupResetState !in setOf(CupResetTracker.State.WRITING, CupResetTracker.State.WAITING_ZERO) &&
-            owner.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN)
+            owner.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP)
     }
 }

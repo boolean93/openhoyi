@@ -57,6 +57,7 @@ class MobileApplication : Application() {
                 .edit().putBoolean("enabled", enabled).commit()
         })
     }
+    internal val defaultBeanPreferences by lazy { DefaultBeanPreference.fromContext(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -280,12 +281,16 @@ class MobileApplication : Application() {
                             }
                         } else if (entry.status == ShotHistory.Status.NOT_STARTED || entry.status == ShotHistory.Status.UNKNOWN) {
                             preparation.releaseClaim(entry.id)
+                            DefaultBeanShotBinder.cleanupReleasedDefaultDose(preparation)
                         } else if (entry.status == ShotHistory.Status.ENDED && activeSeriesShotIdProvider() != entry.id) {
-                            settlePendingBeans(
+                            val report = settlePendingBeans(
                                 journal = journal,
                                 liveEntry = entry,
                                 livePoints = runCatching { samples.load(entry.id) }.getOrDefault(emptyList()),
                             )
+                            if (report.outcome == BeanPreparation.SettlementOutcome.RELEASED_NON_EXTRACTION) {
+                                DefaultBeanShotBinder.cleanupReleasedDefaultDose(preparation)
+                            }
                         }
                     }
                 }.onFailure { error ->
@@ -485,6 +490,100 @@ class MobileApplication : Application() {
     internal fun isBatchArchived(batchId: String?): Boolean =
         beanMetadataResult.getOrNull()?.isArchived(batchId) == true
 
+    internal fun effectiveBeanState(includeExplicitPending: Boolean = true): DefaultBeanResolver.EffectiveBeanState {
+        val explicit = if (includeExplicitPending) {
+            beanPreparationResult.getOrNull()?.current()?.takeIf { it.shotId == null }
+        } else {
+            null
+        }
+        val inventory = beanInventoryResult.getOrNull()
+        val metadata = beanMetadataResult.getOrNull()
+        val batches = if (inventory != null) DefaultBeanResolver.snapshotsFrom(inventory, metadata) else emptyList()
+        return DefaultBeanResolver.resolve(
+            defaultConfig = defaultBeanPreferences.current(),
+            skipNextShot = defaultBeanPreferences.skipNextShot,
+            explicitPendingDose = explicit,
+            batches = batches,
+            lastDoseMgForBean = ::lastDoseMgForBean,
+            beanDisplayNameFor = { id, fallback ->
+                val resolved = metadata?.displayNameOf(id)
+                if (!resolved.isNullOrBlank()) resolved else fallback
+            },
+        )
+    }
+
+    internal fun defaultBeanDoseMgFor(beanId: String): Long {
+        val cfg = defaultBeanPreferences.current()
+        val configured = cfg?.takeIf { it.beanId == beanId }?.doseMg
+        return DefaultBeanResolver.resolveDoseMg(configured, lastDoseMgForBean(beanId))
+    }
+
+    internal fun setDefaultExtractionBean(
+        beanId: String,
+        preferredBatchId: String? = null,
+        explicitDoseMg: Long? = null,
+        clearDeferredPreparation: Boolean = false,
+    ): Long {
+        val doseMg = DefaultBeanResolver.resolveDoseMg(explicitDoseMg, lastDoseMgForBean(beanId))
+        defaultBeanPreferences.set(beanId = beanId, preferredBatchId = preferredBatchId, doseMg = doseMg)
+        runCatching {
+            beanMetadataResult.getOrThrow().setDefaultDoseMg(beanId, doseMg, updatedAtMs = System.currentTimeMillis())
+        }
+        if (clearDeferredPreparation) {
+            cancelDeferredPreparation()
+        } else {
+            beanPreparationResult.getOrNull()?.let { prep ->
+                val cur = prep.current()
+                if (cur != null && cur.shotId == null && cur.deductOnBrew &&
+                    (cur.beanId == beanId || DefaultBeanResolver.isAutoDefaultEventId(cur.eventId))
+                ) {
+                    runCatching { prep.cancel() }
+                }
+            }
+        }
+        return doseMg
+    }
+
+    internal fun updateDefaultBeanDose(beanId: String, doseMg: Long) {
+        defaultBeanPreferences.updateDoseIfMatches(beanId, doseMg)
+        runCatching {
+            beanMetadataResult.getOrThrow().setDefaultDoseMg(beanId, doseMg, updatedAtMs = System.currentTimeMillis())
+        }
+    }
+
+    internal fun clearDefaultExtractionBean() {
+        defaultBeanPreferences.clear()
+        beanPreparationResult.getOrNull()?.let(DefaultBeanShotBinder::cleanupReleasedDefaultDose)
+    }
+
+    internal fun skipNextShotDefaultBean() {
+        val defaultId = defaultBeanPreferences.current()?.beanId
+        beanPreparationResult.getOrNull()?.let { prep ->
+            val cur = prep.current()
+            if (cur != null && cur.shotId == null && cur.deductOnBrew &&
+                (cur.beanId == defaultId || DefaultBeanResolver.isAutoDefaultEventId(cur.eventId))
+            ) {
+                runCatching { prep.cancel() }
+            }
+        }
+        defaultBeanPreferences.skipNextShot()
+    }
+
+    internal fun cancelDeferredPreparation(): Boolean {
+        val prep = beanPreparationResult.getOrNull() ?: return false
+        return runCatching {
+            synchronized(prep) {
+                val cur = prep.current() ?: return@synchronized false
+                if (cur.shotId == null && cur.deductOnBrew) {
+                    prep.cancel()
+                    true
+                } else {
+                    false
+                }
+            }
+        }.getOrDefault(false)
+    }
+
     internal fun beanShotsFor(
         beanId: String,
         journalEntries: List<BrewJournal.Entry>? = null,
@@ -640,7 +739,10 @@ class MobileApplication : Application() {
             val current = preparation.current() ?: return@runCatching
             if (current.shotId == null || current.associated) return@runCatching
             if (current.deductOnBrew && activeSeriesShotIdProvider() == current.shotId) return@runCatching
-            settlePendingBeans(journal, recentHistory = recentHistory)
+            val report = settlePendingBeans(journal, recentHistory = recentHistory)
+            if (report.outcome == BeanPreparation.SettlementOutcome.RELEASED_NON_EXTRACTION) {
+                DefaultBeanShotBinder.cleanupReleasedDefaultDose(preparation)
+            }
         }.onFailure { error ->
             runCatching { logs.record("bean.journal_association_pending", mapOf("type" to error.javaClass.simpleName)) }
         }

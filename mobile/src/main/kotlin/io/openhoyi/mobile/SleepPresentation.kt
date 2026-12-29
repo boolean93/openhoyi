@@ -20,7 +20,6 @@ internal object SleepPresentation {
 
     fun status(state:SleepNowTracker.State?,freshSleepRaw:Int?,lastSleepRaw:Int?=freshSleepRaw):Int = when(state){
         SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP -> R.string.sleep_entering
-        SleepNowTracker.State.UNKNOWN -> R.string.sleep_status_unknown
         else -> when(freshSleepRaw){
             1 -> R.string.task_shell_machine_asleep
             0 -> if(state==SleepNowTracker.State.FAILED)R.string.sleep_status_failed else R.string.task_shell_machine_awake
@@ -28,7 +27,6 @@ internal object SleepPresentation {
         }
     }
     fun hint(state:SleepNowTracker.State?,freshSleepRaw:Int?,lastSleepRaw:Int?=freshSleepRaw):Int? = when {
-        state==SleepNowTracker.State.UNKNOWN -> R.string.sleep_status_unknown_hint
         state==SleepNowTracker.State.CONFIRMED && freshSleepRaw==null && lastSleepRaw==1 -> R.string.sleep_status_last_confirmed_hint
         state !in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP) && freshSleepRaw==1 -> R.string.task_shell_sleep_wake_hint
         else -> null

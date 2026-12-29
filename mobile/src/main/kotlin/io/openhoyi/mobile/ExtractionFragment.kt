@@ -111,6 +111,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private val stageOverlayLabels by lazy { LiveChartStageOverlay.Labels.from(host) }
     private val stageRecipePreference by lazy { LiveStageRecipePreference(host) }
     private var stopStageRecipeObserver: (() -> Unit)? = null
+    private var stopDefaultBeanObserver: (() -> Unit)? = null
     private var statusMenuButton: Button? = null
     private lateinit var chartToolsButton: Button
     private var seriesSelector: ChartSeriesSelector? = null
@@ -798,8 +799,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 text = getString(R.string.lever_auto_mismatch_banner)
                 textSize = 13f
                 setTextColor(visual.warningInk)
-                maxLines = 2
-                ellipsize = android.text.TextUtils.TruncateAt.END
+                setSingleLine(false)
+                maxLines = Int.MAX_VALUE
+                ellipsize = null
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Button(host).apply {
                 text = getString(R.string.feedback_done)
@@ -1066,8 +1068,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     }
     override fun onResume() {
         super.onResume();feedbackUi.start();visible=true
+        seriesSelector?.refreshReadings()
         recipeDock.invalidate()
         stopStageRecipeObserver = stageRecipePreference.observe { render() }
+        stopDefaultBeanObserver?.invoke()
+        stopDefaultBeanObserver = (application as MobileApplication).defaultBeanPreferences.observe {
+            handler.post { if (isAdded) render() }
+        }
         taskHost.observeService(serviceObserver);handler.post(refresh)
         if (!BuildConfig.MOCK_MODE && taskHost.allowAutomaticPermissionPrompt && service?.manualShotActive != true)
             requestSafetyNotificationsOnce()
@@ -1090,6 +1097,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         statusDetailsDialog?.dismiss();statusDetailsDialog=null
         recipeSheetDialog?.dismiss();recipeSheetDialog=null;recipeSheetView=null
         stopStageRecipeObserver?.invoke(); stopStageRecipeObserver = null
+        stopDefaultBeanObserver?.invoke(); stopDefaultBeanObserver = null
         transientDialogs.forEach { it.dismiss() }; transientDialogs.clear()
         taskHost.removeServiceObserver(serviceObserver);service=null;super.onPause()
     }
@@ -1504,10 +1512,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val readinessBlock = if (owner == null) blocked
             else owner.extractionReadinessMessage(profile, item != null && profile == null)
         val settingBusy = owner?.blockingSettingWriteState in setOf(
-            SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK,
-            SettingsWriteTracker.State.UNKNOWN)
+            SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK)
         val sleepBusy = owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,
-            SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN)
+            SleepNowTracker.State.WAITING_ASLEEP)
         val slotLabel = if (presetSlot == 7) "" else getString(R.string.extraction_slot_suffix, presetSlot.toString())
         val hasCupTrace = rawPoints.isNotEmpty() || active ||
             cupState == ExtractionState.ENDED_OBSERVED || cupState == ExtractionState.OUTCOME_UNKNOWN
@@ -1546,6 +1553,16 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val preparedDose = if (!active) currentPreparation?.takeIf { it.shotId == null } else null
         val readyPreparedDose = preparedDose?.takeIf { it.isReadyForBrew }
         val unconfirmedPreparedDose = preparedDose?.takeIf { !it.isReadyForBrew }
+        val effectiveBeanState = if (!active) app.effectiveBeanState(includeExplicitPending = true)
+            else DefaultBeanResolver.EffectiveBeanState.None
+        val defaultReadyBean = effectiveBeanState as? DefaultBeanResolver.EffectiveBeanState.DefaultReady
+        val suppressIdleCupBean = !active && (
+            effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.SkippedForNextShot ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultDepleted ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultArchived ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultMissing
+            )
         if (unconfirmedPreparedDose != null) {
             val unconfirmedBeanName = app.beanDisplayNameFor(unconfirmedPreparedDose.beanId, unconfirmedPreparedDose.beanName)
             unconfirmedDoseBanner.text = getString(
@@ -1562,15 +1579,17 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             n.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(n.beanId, it) }
         } ?: claimedCupDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         val cupDoseMg = cupNotes?.doseMg ?: claimedCupDose?.amountMg
-        val shownBeanName = if (!active && readyPreparedDose != null) {
-            app.beanDisplayNameFor(readyPreparedDose.beanId, readyPreparedDose.beanName)
-        } else {
-            cupBeanName ?: readyPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        val shownBeanName = when {
+            suppressIdleCupBean -> null
+            !active && readyPreparedDose != null -> app.beanDisplayNameFor(readyPreparedDose.beanId, readyPreparedDose.beanName)
+            !active && defaultReadyBean != null -> defaultReadyBean.beanName
+            else -> cupBeanName ?: readyPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         }
-        val shownDoseMg = if (!active && readyPreparedDose != null) {
-            readyPreparedDose.amountMg
-        } else {
-            cupDoseMg ?: readyPreparedDose?.amountMg
+        val shownDoseMg = when {
+            suppressIdleCupBean -> null
+            !active && readyPreparedDose != null -> readyPreparedDose.amountMg
+            !active && defaultReadyBean != null -> defaultReadyBean.doseMg
+            else -> cupDoseMg ?: readyPreparedDose?.amountMg
         }
         val selectedSequence = (if (observedCup) displayCurve else item)?.sequenceDocument
         val seqLive = cupOwner?.activeSequenceStatus(now)
@@ -1715,6 +1734,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             cupBeanName = cupBeanName,
             cupDoseMg = cupDoseMg,
             preferredBatchId = claimedCupDose?.batchId,
+            effectiveBeanState = effectiveBeanState,
         )
         compactClock.show(shownShotLabel)
         compactClock.setTextColor(when {
@@ -1871,7 +1891,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             panel.present(elapsed, pTenths, scale, headerTemp.text, stagesCount, activeStage, scaleDisplay.number, stagePhase, stageProgress)
         }
         chart.unavailableLiveMetrics = buildSet {
-            if (frame == null) addAll(listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.TEMPERATURE))
+            if (frame == null) addAll(listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.WATER_FLOW, ChartMetric.TEMPERATURE))
             if (scale == null) addAll(listOf(ChartMetric.FLOW, ChartMetric.YIELD))
         }
         seriesSelector?.refreshReadings()
@@ -2096,8 +2116,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             else -> getString(stopAction.labelResource)
         })
         // Project waiting/unknown evidence without altering the STOP action or controller state.
-        val settingNeedsAttention = owner?.blockingSettingWriteState == SettingsWriteTracker.State.UNKNOWN
-        val sleepNeedsAttention = owner?.sleepNowState == SleepNowTracker.State.UNKNOWN
+        // Non-safety writes (SETTING/CUP_RESET/SLEEP_SCHEDULE/SLEEP_NOW) stay quiet in UI & Island.
         val noticeState = if (outcomeUnknown) ExtractionState.OUTCOME_UNKNOWN else displayState
         // Café mode is configuration, never a notice saying it is safe to start.
         val preparationNeedsNotice = !normalPreparation &&
@@ -2122,22 +2141,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         val genericWriteUnknown = !showPreheatRecovery && (
             preparation == BrewPreparation.State.UNKNOWN ||
-                settingNeedsAttention ||
-                sleepNeedsAttention ||
                 !owner?.manualSafetyMessage.isNullOrBlank() ||
-                !owner?.machineWriteSafetyMessage.isNullOrBlank()
+                !attention.isNullOrBlank()
             )
         val unknownKindForIsland = when {
-            showPreheatRecovery || preparation == BrewPreparation.State.UNKNOWN || hasUnconsumedBrewWaitRecovery ->
+            showPreheatRecovery || preparation == BrewPreparation.State.UNKNOWN ||
+                (hasUnconsumedBrewWaitRecovery && preparation != BrewPreparation.State.CANCELLING) ->
                 ExtractionIslandQueue.UnknownWriteKind.PREHEAT
-            owner?.machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.SLEEP_NOW || sleepNeedsAttention ->
-                ExtractionIslandQueue.UnknownWriteKind.SLEEP
-            owner?.machineWriteRecoveryKind in setOf(
-                MachineWriteRecoveryState.Kind.SETTING,
-                MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE,
-                MachineWriteRecoveryState.Kind.CUP_RESET,
-            ) || settingNeedsAttention ->
-                ExtractionIslandQueue.UnknownWriteKind.SETTING
             else -> ExtractionIslandQueue.UnknownWriteKind.GENERIC
         }
         val unknownDetailText = when {
@@ -2145,11 +2155,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             !owner?.manualSafetyMessage.isNullOrBlank() -> owner?.manualSafetyMessage.orEmpty()
             unknownKindForIsland == ExtractionIslandQueue.UnknownWriteKind.PREHEAT ->
                 getString(R.string.island_unknown_pop_desc_preheat)
-            unknownKindForIsland == ExtractionIslandQueue.UnknownWriteKind.SLEEP ->
-                getString(R.string.island_unknown_pop_desc_sleep)
-            unknownKindForIsland == ExtractionIslandQueue.UnknownWriteKind.SETTING ->
-                getString(R.string.island_unknown_pop_desc_setting)
-            !owner?.machineWriteSafetyMessage.isNullOrBlank() -> owner?.machineWriteSafetyMessage.orEmpty()
+            !attention.isNullOrBlank() -> attention.orEmpty()
             else -> ""
         }
         val unconfirmedBeanNameForIsland = unconfirmedPreparedDose?.let {
@@ -2229,7 +2235,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             !taskHost.observeOnly && (readinessBlock!=null || (studioReadinessBlock!=null && !duplicateStudioTempBlock)),
             owner?.manualShotActive==true,owner?.scalePreflight==true,preparation,preparationNeedsNotice,
             snapshot.alarmBits,snapshot.alarmAt,now,!attention.isNullOrBlank(),!owner?.manualSafetyMessage.isNullOrBlank(),
-            settingNeedsAttention || sleepNeedsAttention, settingNeedsAttention || sleepNeedsAttention,
+            false, false,
             notificationStatus.text.isNotBlank(),frame!=null,
             (profile?.targetHundredthsGram ?: 0)>0 || missingScaleWarning != null || rawPoints.any { it.weightHundredthsGram!=null } || snapshot.scaleState==DeviceState.READY,
             LiveTelemetry.scale(snapshot.scaleObservation,snapshot.scaleState,now)!=null,
@@ -2241,11 +2247,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 ExtractionStatusPresentation.Kind.ALARM -> alarmStatus.text.toString()
                 ExtractionStatusPresentation.Kind.MACHINE_SAFETY -> attention.orEmpty()
                 ExtractionStatusPresentation.Kind.MANUAL_SAFETY -> owner?.manualSafetyMessage.orEmpty()
-                ExtractionStatusPresentation.Kind.WRITE -> listOfNotNull(
-                    if (settingNeedsAttention) getString(R.string.machine_settings_setting_unknown) else null,
-                    if (sleepNeedsAttention) getString(R.string.home_sleep_button) +
-                        getString(R.string.home_sleep_unknown_suffix) else null,
-                ).joinToString("\n")
+                ExtractionStatusPresentation.Kind.WRITE -> ""
                 ExtractionStatusPresentation.Kind.NOTIFICATION -> notificationStatus.text.toString()
                 ExtractionStatusPresentation.Kind.MACHINE_DATA -> if (coffeeDisconnectedIdle) {
                     getString(R.string.extraction_notice_detail_machine_disconnected)

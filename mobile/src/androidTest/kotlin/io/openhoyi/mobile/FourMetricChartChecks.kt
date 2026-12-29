@@ -243,6 +243,7 @@ internal class FourMetricChartChecks(private val test: Instrumentation) {
                         ChartMetric.YIELD -> R.string.chart_series_yield
                         ChartMetric.WEIGHT -> R.string.task_extraction_scale
                         ChartMetric.FLOW -> R.string.task_chart_flow
+                        ChartMetric.WATER_FLOW -> R.string.task_chart_water_flow
                         ChartMetric.TEMPERATURE -> R.string.task_chart_temperature
                     }
                     val unit = if (metric == ChartMetric.WATER) "mL" else metric.unit
