@@ -181,7 +181,7 @@ internal class ServicePreheatCancellationChecks(private val test: Instrumentatio
                             check(instance.shortcutDeviceIdentity != null)
                             if (mode == 10) {
                                 var sourceValid = false
-                                fun prepare() = instance.useCurveForPreheat(selected.id, selected.scaleMode, 7) { sourceValid }
+                                fun prepare() = instance.useCurveForPreheat(selected.id, selected.scaleMode, 7, sourcePermit = { sourceValid })
                                 check(prepare() == instance.getString(R.string.shortcut_start_cancelled))
                                 check(preparation.state == BrewPreparation.State.IDLE && calls.isEmpty() && prefs.all.isEmpty())
                                 sourceValid = true
