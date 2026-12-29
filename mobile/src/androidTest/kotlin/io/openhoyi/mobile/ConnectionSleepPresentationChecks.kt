@@ -51,7 +51,8 @@ internal class ConnectionSleepPresentationChecks(private val test:Instrumentatio
                     }
                     body.addView(button)
                     check(button.isEnabled==(state==State.CONFIRMED && last==1))
-                    if(state in setOf(State.WRITING,State.WAITING_ASLEEP,State.UNKNOWN))check(id!=R.string.task_shell_machine_awake)
+                    if(state in setOf(State.WRITING,State.WAITING_ASLEEP))check(id!=R.string.task_shell_machine_awake)
+                    if(state==State.UNKNOWN && fresh==0)check(id==R.string.task_shell_machine_awake)
                     if(last==0 && fresh==null)check(id!=R.string.sleep_status_last_confirmed)
                 }
                 val width=(360*context.resources.displayMetrics.density).toInt()

@@ -52,4 +52,26 @@ class TemperatureWritePresentationTest {
             State.WAITING_READBACK,true,false,true))
     }
 
+    @Test fun inFlightOrdinarySettingStaysBlockingForTemperatureWriteEvenWhenQuietWarningIsNull() {
+        val blocking = setOf(State.WRITING, State.WAITING_READBACK)
+        for (machine in blocking) {
+            for (temperature in State.entries) {
+                assertTrue(
+                    "machine=$machine temperature=$temperature must block concurrent setting/temperature writes",
+                    TemperatureWritePresentation.controlState(machine, temperature) in blocking,
+                )
+            }
+        }
+        // Residual quiet UNKNOWN ordinary setting or non-writing temperature readback must not block.
+        for (machine in listOf(State.IDLE, State.CONFIRMED, State.FAILED, State.RECONCILED, State.UNKNOWN)) {
+            for (temperature in listOf(State.IDLE, State.WAITING_READBACK, State.CONFIRMED, State.FAILED, State.RECONCILED, State.UNKNOWN)) {
+                assertFalse(
+                    "machine=$machine temperature=$temperature must remain non-blocking",
+                    TemperatureWritePresentation.controlState(machine, temperature) in blocking,
+                )
+            }
+            assertEquals(State.WRITING, TemperatureWritePresentation.controlState(machine, State.WRITING))
+        }
+    }
+
 }
