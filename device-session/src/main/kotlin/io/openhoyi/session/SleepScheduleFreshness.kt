@@ -37,4 +37,12 @@ object SleepScheduleFreshness {
 
     fun isFresh(first: SleepPart?, firstAt: Long?, second: SleepPart?, secondAt: Long?, now: Long): Boolean =
         hasFreshPair(first, firstAt, second, secondAt, now) && WeeklySleepSchedule.fromReadback(first, second) != null
+
+    /**
+     * True when a fresh, ordered `0x83 0x40` + `0x83 0x80` pair represents valid live machine state,
+     * including a factory-blank `0xFF` unconfigured EEPROM (used for same-machine recovery auto-clear).
+     */
+    fun hasLiveReadbackPair(first: SleepPart?, firstAt: Long?, second: SleepPart?, secondAt: Long?, now: Long): Boolean =
+        hasFreshPair(first, firstAt, second, secondAt, now) &&
+            (WeeklySleepSchedule.fromReadback(first, second) != null || isUnconfigured(first, second))
 }
