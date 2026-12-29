@@ -922,7 +922,7 @@ internal class TaskShellStatusView(
         val active = owner?.manualShotActive == true || owner?.shotState in setOf(
             ExtractionState.STARTING, ExtractionState.RUNNING, ExtractionState.STOP_REQUESTED)
         val settingBusy = owner?.blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING,
-            SettingsWriteTracker.State.WAITING_READBACK, SettingsWriteTracker.State.UNKNOWN)
+            SettingsWriteTracker.State.WAITING_READBACK)
         val downlinkUnresponsive = owner?.running == true &&
             owner.coffeeDownlinkControlUnresponsive &&
             !TaskShellDeviceStatus.connecting(snapshot.coffeeState)
@@ -1013,7 +1013,7 @@ internal class TaskShellStatusView(
         coffeeRetry.isEnabled=TaskShellDeviceStatus.canReconnect(snapshot.coffeeState,active)
         coffeeRetry.describe(coffeeName.text.toString()+" · "+status+" · "+coffeeAction)
         val asleep = !downlinkUnresponsive && displayStatusId in setOf(R.string.task_shell_machine_asleep,R.string.sleep_status_last_confirmed)
-        sleep.visibility=if(downlinkUnresponsive || snapshot.coffeeState==DeviceState.READY || owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP,SleepNowTracker.State.UNKNOWN))View.VISIBLE else View.GONE
+        sleep.visibility=if(downlinkUnresponsive || snapshot.coffeeState==DeviceState.READY || owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP))View.VISIBLE else View.GONE
         retryAfterSleep = asleep
         val sleepAction = when {
             downlinkUnresponsive -> host.getString(R.string.task_shell_action_downlink_retry)
@@ -1039,8 +1039,7 @@ internal class TaskShellStatusView(
             else if (preheatSnap.isWarming) preheatSnap.canCancel
             else if (asleep) owner?.canReconnectAfterSleep == true else owner?.running == true && !active && !settingBusy &&
             (owner.brewPreparationState == BrewPreparation.State.IDLE || preheatSnap.holdingReady) && idle?.sleepStateRaw == 0 &&
-            owner.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP,
-                SleepNowTracker.State.UNKNOWN) && owner.machineControlSafetyMessage == null
+            owner.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP) && owner.machineControlSafetyMessage == null
 
         if (!downlinkUnresponsive) {
             dismissDownlinkUnresponsiveDialog()

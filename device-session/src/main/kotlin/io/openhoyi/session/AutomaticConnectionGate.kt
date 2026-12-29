@@ -14,7 +14,9 @@ object AutomaticConnectionGate {
     }
 
     /** Active Studio preheat only uses the coffee channel and must not block scale auto-reconnect.
-     * Unresolved/cancelling preheat or other machine write recoveries still gate both roles. */
+     * Residual quiet non-safety writes (`SETTING`, `CUP_RESET`, `SLEEP_SCHEDULE`, `SLEEP_NOW`) never
+     * silently deadlock auto-reconnect; active in-flight writes remain gated via `cupOrScheduleBusy`.
+     * Unresolved/cancelling preheat and corrupt `UNKNOWN` records still gate both roles. */
     fun allows(
         role: DeviceRole,
         enabled: Boolean,
@@ -33,11 +35,13 @@ object AutomaticConnectionGate {
             BrewPreparation.State.WAITING_TEMP,
             BrewPreparation.State.READY,
         )
+        val blockingKind = machineWriteRecoveryKind != null &&
+            !MachineRecoveryWarningPolicy.isQuietNonSafety(machineWriteRecoveryKind)
         val writeRecoveryPending = if (role == DeviceRole.BOOKOO) {
-            machineWriteRecoveryKind != null &&
+            blockingKind &&
                 !(machineWriteRecoveryKind == MachineWriteRecoveryState.Kind.BREW_WAIT && normalPreheat)
         } else {
-            machineWriteRecoveryKind != null
+            blockingKind
         }
         val ordinaryWorkBusy = if (role == DeviceRole.BOOKOO) {
             cupOrScheduleBusy || (brewPreparationState != BrewPreparation.State.IDLE && !normalPreheat)

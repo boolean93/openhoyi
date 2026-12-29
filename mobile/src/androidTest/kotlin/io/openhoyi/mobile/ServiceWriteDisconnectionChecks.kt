@@ -271,19 +271,20 @@ internal class ServiceWriteDisconnectionChecks(private val test: Instrumentation
                         check(queues[0].active == replaced && queues[0].inFlight == replaced)
                         if (replaced) check(queues[0].generation == oldGeneration + 1 && calls.last().third is GattOperation.Connect)
                         fakeDispatches += dispatches
-                        fun checkBlocked(service: MobileService) {
-                            val warning = requireNotNull(service.machineControlSafetyMessage)
-                            val resources = MachineRecoveryText.resource(kind, BrewPreparation.State.UNKNOWN)
-                            check(warning == service.getString(requireNotNull(resources)))
+                        fun checkQuietRetained(service: MobileService, detached: Boolean) {
+                            check(service.machineControlSafetyMessage == null && service.machineWriteSafetyMessage == null)
                             val entries = listOf(service.changeMachineSetting(change), service.resetCupCount(settings.cupCount),
                                 service.changeSleepSchedule(expected, target), service.enterSleepNow(),
                                 service.prepareBrew(selected.id, selected.scaleMode, 7), service.startShot(selected.id, selected.scaleMode, 7))
-                            check(entries.all { it == warning }) { "$kind entries=$entries warning=$warning" }
-                            blockedEntries += entries.size
+                            if (detached) {
+                                check(entries.all { it == service.getString(R.string.service_unavailable) }) { "$kind entries=$entries" }
+                            } else {
+                                check(entries.all { it != null }) { "$kind entries=$entries" }
+                            }
                             check(recovery(service).pending && recovery(service).kind == kind && recovery(service).address == address)
                             check(prefs.all == saved && calls.size == expectedCalls && scaleExecutions == 0)
                         }
-                        checkBlocked(instance)
+                        checkQuietRetained(instance, detached = false)
                         instance.acknowledgeManualSafety()
                         val waitingResource = when (kind) {
                             MachineWriteRecoveryState.Kind.SETTING -> R.string.recovery_event_settings_recovery_waiting
@@ -295,7 +296,7 @@ internal class ServiceWriteDisconnectionChecks(private val test: Instrumentation
                         check(instance.snapshot.messageForDisplay { resource, args -> instance.getString(resource, *args) } == instance.getString(waitingResource))
                         check(prefs.all == saved && recovery(instance).pending && calls.size == expectedCalls)
                         val reloaded = attach() // Real storage adapter reads the committed record anew.
-                        checkBlocked(reloaded)
+                        checkQuietRetained(reloaded, detached = true)
                         before.filterKeys { it != "machine_write_safety" && it != DeviceAutoConnectSessionStore.PREFERENCES }.forEach { (name, values) ->
                             check(app.getSharedPreferences(fixtures.getValue(name), Context.MODE_PRIVATE).all == values)
                         }
@@ -346,7 +347,7 @@ internal class ServiceWriteDisconnectionChecks(private val test: Instrumentation
                 original.forEach { (name, values) -> check(app.getSharedPreferences(name, Context.MODE_PRIVATE).all == values) }
             }
         }
-        check(checkedFixtures == 8 && blockedEntries == 96 && fakeDispatches == 9)
+        check(checkedFixtures == 8 && blockedEntries == 0 && fakeDispatches == 9)
         check(fakeConnects == if (replacementChecks) 4 else 0)
         check(wrongDeviceBlocks == if (replacementChecks) 8 else 0)
         check(busyReconnectBlocks == if (replacementChecks) 4 else 0)

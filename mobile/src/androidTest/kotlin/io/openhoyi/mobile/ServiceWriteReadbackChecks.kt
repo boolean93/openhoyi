@@ -292,18 +292,19 @@ internal class ServiceWriteReadbackChecks(private val test: Instrumentation) {
                         check(session.state == DeviceState.READY && session.address == address)
                         check(queues[0].active && !queues[0].inFlight && !queues[1].active && coffeeCloses == 0 && scaleExecutions == 0)
                         if (clearFailureThrows != null) {
-                            fun blocked(service: MobileService) {
-                                val warning = requireNotNull(service.machineControlSafetyMessage)
-                                val entries = listOf(service.changeMachineSetting(change), service.resetCupCount(settings.cupCount),
-                                    service.changeSleepSchedule(expected,target),service.enterSleepNow(),
-                                    service.prepareBrew(selected.id,selected.scaleMode,7),service.startShot(selected.id,selected.scaleMode,7))
-                                check(entries.all { it == warning })
-                                blockedEntries += entries.size
+                            fun retainedQuiet(service: MobileService, detached: Boolean) {
+                                check(service.machineControlSafetyMessage == null && service.machineWriteSafetyMessage == null)
+                                if (detached) {
+                                    val entries = listOf(service.changeMachineSetting(change), service.resetCupCount(settings.cupCount),
+                                        service.changeSleepSchedule(expected,target),service.enterSleepNow(),
+                                        service.prepareBrew(selected.id,selected.scaleMode,7),service.startShot(selected.id,selected.scaleMode,7))
+                                    check(entries.all { it == service.getString(R.string.service_unavailable) })
+                                }
                                 check(recovery(service).pending && recovery(service).kind == kind && recovery(service).address == address)
                                 check(prefs.all == saved && calls.size == dispatches)
                             }
-                            blocked(instance)
-                            blocked(attach()) // A separate real storage adapter reloads the retained record.
+                            retainedQuiet(instance, detached = false)
+                            retainedQuiet(attach(), detached = true) // A separate real storage adapter reloads the retained record.
                             check(clearAttempts == 1 && registrationAttempts == 1)
                             clearWritable = true
                             frames.forEach { notify(it) } // Only new readbacks retry the local clear, never a wire command.
@@ -362,6 +363,6 @@ internal class ServiceWriteReadbackChecks(private val test: Instrumentation) {
                 }
             }
         }
-        check(checkedFixtures == 4 && confirmations == 4 && fakeDispatches == 5 && blockedEntries == if (clearFailureThrows == null) 0 else 48)
+        check(checkedFixtures == 4 && confirmations == 4 && fakeDispatches == 5 && blockedEntries == 0)
     }
 }

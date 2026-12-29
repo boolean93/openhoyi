@@ -89,8 +89,14 @@ internal class ServiceRecoveryCacheFailureChecks(private val test:Instrumentatio
                         if(kind=="SHOT")check(!pref.getBoolean("unresolved_shot",true) && pref.getString("unresolved_shot_address",null)==null)
                         else check(pref.getString("pending_kind",null)==null && pref.getString("pending_address",null)==null)
                         val second=fresh()
-                        val warning=requireNotNull(second.machineControlSafetyMessage)
-                        check(entries(second).all { it==warning });blockedEntries+=6
+                        val isSafetyBlocking = kind == "SHOT" || kind == "BREW_WAIT"
+                        if (isSafetyBlocking) {
+                            val warning=requireNotNull(second.machineControlSafetyMessage)
+                            check(entries(second).all { it==warning });blockedEntries+=6
+                        } else {
+                            check(second.machineControlSafetyMessage==null)
+                            check(entries(second).all { it==second.getString(R.string.service_unavailable) })
+                        }
                         if(kind=="SHOT") {
                             check(shot(second).pending && shot(second).address==address && !shot(second).matchesDevice("AA:BB:CC:DD:EE:02"))
                         } else {
@@ -121,6 +127,6 @@ internal class ServiceRecoveryCacheFailureChecks(private val test:Instrumentatio
                 cleanup?.let { throw it }
             }
         }
-        check(checked==12 && blockedEntries==72)
+        check(checked==12 && blockedEntries==24)
     }
 }

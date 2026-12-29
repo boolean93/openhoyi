@@ -7,7 +7,7 @@
     <string name="extraction_tools_section_actions">Cup actions</string>
     <string name="extraction_tools_status_all_clear">Machine and connection normal</string>
     <string name="extraction_notice_title_machine_disconnected">Machine not connected</string>
-    <string name="extraction_notice_title_machine_data_lost">Machine telemetry lost</string>
+    <string name="extraction_notice_title_machine_data_lost">Machine live data paused</string>
     <string name="extraction_notice_title_scale_disconnected">Scale not connected</string>
     <string name="extraction_notice_title_scale_data_lost">Scale reading lost</string>
     <string name="extraction_notice_title_temp_not_ready">Water temperature off target</string>
@@ -21,7 +21,7 @@
     <string name="extraction_notice_title_alarm_stale">Alarm status stale</string>
     <string name="extraction_notice_title_machine_safety">Safety protection active</string>
     <string name="extraction_notice_title_manual_safety">Manual shot safety</string>
-    <string name="extraction_notice_title_write_unknown">Machine write unconfirmed</string>
+    <string name="extraction_notice_title_write_unknown">Machine status unconfirmed</string>
     <string name="extraction_notice_title_notifications_off">System notifications off</string>
     <string name="extraction_notice_title_outcome_unknown">Last shot outcome unknown</string>
     <string name="extraction_notice_title_right_lever_mismatch">Right-lever recipe mismatch</string>

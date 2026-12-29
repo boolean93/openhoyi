@@ -49,14 +49,39 @@ internal class DirectStartChecks(private val test: Instrumentation) {
         val trace = service.chartTraceIdentity
         val cases = mapOf(
             MachineWriteRecoveryState.Kind.BREW_WAIT to R.string.machine_recovery_brew_wait,
-            MachineWriteRecoveryState.Kind.SETTING to R.string.machine_recovery_setting,
+            MachineWriteRecoveryState.Kind.UNKNOWN to R.string.machine_recovery_unknown,
+        )
+        val quietCases = listOf(
+            MachineWriteRecoveryState.Kind.SETTING,
+            MachineWriteRecoveryState.Kind.CUP_RESET,
+            MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE,
+            MachineWriteRecoveryState.Kind.SLEEP_NOW,
         )
         try {
+            quietCases.forEach { kind ->
+                var writes = 0
+                val recovery = MachineWriteRecoveryState(object : MachineWriteRecoveryState.Storage {
+                    override fun read() = MachineWriteRecoveryState.Record(kind, "12:34:56:78:90:AB")
+                    override fun write(record: MachineWriteRecoveryState.Record): Boolean {
+                        writes++
+                        return false
+                    }
+                })
+                recoveryField.set(service, lazyOf(recovery))
+                check(service.machineControlAttentionMessage == null)
+                render.invoke(fragment)
+                val protectedStart = requireNotNull(
+                    fragment.requireView().findViewWithTag<Button>("product/extraction/start-protected"))
+                check(start.isShown && start.isEnabled && !protectedStart.isShown && writes == 0)
+            }
             cases.forEach { (kind, label) ->
                 // Seed only an in-memory readback fence; no application record is replaced or cleared.
                 var writes = 0
                 val recovery = MachineWriteRecoveryState(object : MachineWriteRecoveryState.Storage {
-                    override fun read() = MachineWriteRecoveryState.Record(kind, "12:34:56:78:90:AB")
+                    override fun read() = MachineWriteRecoveryState.Record(
+                        kind,
+                        if (kind == MachineWriteRecoveryState.Kind.UNKNOWN) null else "12:34:56:78:90:AB",
+                    )
                     override fun write(record: MachineWriteRecoveryState.Record): Boolean {
                         writes++
                         return false

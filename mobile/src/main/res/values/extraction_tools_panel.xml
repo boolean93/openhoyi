@@ -21,7 +21,7 @@
     <string name="extraction_notice_title_alarm_stale">告警状态未更新</string>
     <string name="extraction_notice_title_machine_safety">安全保护生效中</string>
     <string name="extraction_notice_title_manual_safety">手动萃取安全提醒</string>
-    <string name="extraction_notice_title_write_unknown">机器写入待确认</string>
+    <string name="extraction_notice_title_write_unknown">咖啡机状态待确认</string>
     <string name="extraction_notice_title_notifications_off">系统通知未开启</string>
     <string name="extraction_notice_title_outcome_unknown">上次萃取结果待确认</string>
     <string name="extraction_notice_title_right_lever_mismatch">右拨杆配方不一致</string>

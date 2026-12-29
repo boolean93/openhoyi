@@ -18,7 +18,9 @@ class TemperatureWritePresentationTest {
                 false,null,status,true,true,DeviceState.READY,0))
             assertEquals(R.string.task_shell_machine_extraction,TaskShellDeviceStatus.coffee(
                 true,null,status,false,true,DeviceState.READY,0))
-            assertEquals(R.string.sleep_status_unknown,TaskShellDeviceStatus.coffee(
+            assertEquals(R.string.sleep_entering,TaskShellDeviceStatus.coffee(
+                false,SleepNowTracker.State.WRITING,status,false,true,DeviceState.READY,0))
+            assertEquals(R.string.task_shell_machine_awake,TaskShellDeviceStatus.coffee(
                 false,SleepNowTracker.State.UNKNOWN,status,false,true,DeviceState.READY,0))
         }
     }

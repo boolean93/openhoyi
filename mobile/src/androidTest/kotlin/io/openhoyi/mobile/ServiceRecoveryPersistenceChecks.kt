@@ -116,7 +116,13 @@ internal class ServiceRecoveryPersistenceChecks(private val test: Instrumentatio
                         field(instance, "snapshot").set(instance, MobileSnapshot(coffeeState = DeviceState.READY,
                             coffee = idle, coffeeAt = now, settings = settings, settingsAt = now,
                             sleepFirst = first, sleepSecond = second, sleepFirstAt = now, sleepSecondAt = now))
-                        val warning = requireNotNull(instance.machineControlSafetyMessage)
+                        val isQuiet = MachineRecoveryWarningPolicy.isQuietNonSafety(kind)
+                        val warning = if (isQuiet) {
+                            check(instance.machineControlSafetyMessage == null && instance.machineWriteSafetyMessage == null)
+                            null
+                        } else {
+                            requireNotNull(instance.machineControlSafetyMessage)
+                        }
                         val waitingResource = when (kind) {
                             MachineWriteRecoveryState.Kind.CUP_RESET -> R.string.recovery_event_cups_recovery_waiting
                             MachineWriteRecoveryState.Kind.SETTING -> R.string.recovery_event_settings_recovery_waiting
@@ -220,8 +226,9 @@ internal class ServiceRecoveryPersistenceChecks(private val test: Instrumentatio
                                     // Starting a shot is part of preheat consumption, governed separately.
                                 }
                             } else {
-                                check(busyWarning != null && entries.all { it == busyWarning })
-                                check(instance.startShot(selected.id, selected.scaleMode, 7) == busyWarning)
+                                check(busyWarning == null)
+                                check(entries.all { it != null })
+                                check(instance.startShot(selected.id, selected.scaleMode, 7) != null)
                             }
                             check(drivers.all { it.executions == 0 } && curvePrefs.all == curveBefore)
                         }
@@ -266,7 +273,9 @@ internal class ServiceRecoveryPersistenceChecks(private val test: Instrumentatio
                             else -> error("invalid fixture")
                         }
                         check(instance.snapshot.messageForDisplay { resource, args -> instance.getString(resource, *args) } == instance.getString(errorResource))
-                        check(instance.changeMachineSetting(MachineSettingChange.BrewTemperature(93)) == warning)
+                        if (!isQuiet) {
+                            check(instance.changeMachineSetting(MachineSettingChange.BrewTemperature(93)) == warning)
+                        }
                         writable = true
                         instance.acknowledgeManualSafety()
                         check(attempts == 2 && !recovery.pending && instance.machineControlSafetyMessage == null)

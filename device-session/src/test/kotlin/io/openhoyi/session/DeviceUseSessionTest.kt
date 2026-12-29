@@ -86,7 +86,18 @@ class DeviceUseSessionTest {
             assertFalse("scale must stay gated during $state", allowed(DeviceRole.BOOKOO, MachineWriteRecoveryState.Kind.BREW_WAIT, state))
         }
         assertFalse(allowed(DeviceRole.BOOKOO, MachineWriteRecoveryState.Kind.BREW_WAIT, BrewPreparation.State.IDLE))
-        assertFalse(allowed(DeviceRole.BOOKOO, MachineWriteRecoveryState.Kind.SETTING, BrewPreparation.State.READY))
+        assertFalse(allowed(DeviceRole.BOOKOO, MachineWriteRecoveryState.Kind.UNKNOWN, BrewPreparation.State.IDLE))
+        for (quietKind in listOf(
+            MachineWriteRecoveryState.Kind.SETTING,
+            MachineWriteRecoveryState.Kind.CUP_RESET,
+            MachineWriteRecoveryState.Kind.SLEEP_SCHEDULE,
+            MachineWriteRecoveryState.Kind.SLEEP_NOW,
+        )) {
+            assertTrue("quiet residual $quietKind must not deadlock scale auto-reconnect",
+                allowed(DeviceRole.BOOKOO, quietKind, BrewPreparation.State.IDLE))
+            assertTrue("quiet residual $quietKind must not deadlock coffee auto-reconnect",
+                allowed(DeviceRole.COFFEE, quietKind, BrewPreparation.State.IDLE))
+        }
         assertFalse(allowed(DeviceRole.BOOKOO, MachineWriteRecoveryState.Kind.BREW_WAIT, BrewPreparation.State.READY, ExtractionState.RUNNING))
     }
     @Test fun scaleWaitsPastTenMinutesAndRequestsCoalesceWithoutBreakingScanThrottle() {

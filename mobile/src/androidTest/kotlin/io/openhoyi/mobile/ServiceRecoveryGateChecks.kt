@@ -88,7 +88,9 @@ internal class ServiceRecoveryGateChecks(private val test: Instrumentation) {
                         check(shotPreferenceReads == if (brewWait) 1 else 0)
                         val warning = instance.machineControlSafetyMessage
                         val writeWarning = instance.machineWriteSafetyMessage
-                        if (fixture.expectedKind == null) check(writeWarning == null)
+                        val isBlockingKind = fixture.expectedKind == MachineWriteRecoveryState.Kind.BREW_WAIT ||
+                            fixture.expectedKind == MachineWriteRecoveryState.Kind.UNKNOWN
+                        if (!isBlockingKind) check(writeWarning == null)
                         else check(writeWarning != null)
                         if (fixture.expectedKind == MachineWriteRecoveryState.Kind.UNKNOWN)
                             check(writeWarning == instance.getString(R.string.machine_recovery_unknown))
@@ -102,7 +104,7 @@ internal class ServiceRecoveryGateChecks(private val test: Instrumentation) {
                             instance.enterSleepNow(),
                             instance.prepareBrew("fixture", false, 7),
                             instance.startShot("fixture", false, 7))
-                        if (!fixture.expectedShotPending && fixture.expectedKind == null) {
+                        if (!fixture.expectedShotPending && !isBlockingKind) {
                             check(results.all { it == instance.getString(R.string.service_unavailable) })
                         } else {
                             // startShot may prioritize a machine-write warning over a concurrent shot warning.
