@@ -451,11 +451,18 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
                 check(gap >= style.dp(if (heading.orientation == LinearLayout.VERTICAL) 4 else 16)) {
                     "Inventory title and summary touch: actual gap=$gap px"
                 }
-                val batches = (host.application as MobileApplication).beanInventoryResult.getOrThrow().batches()
+                val app = host.application as MobileApplication
+                val batches = app.beanInventoryResult.getOrThrow().batches()
                 val remaining = host.getString(R.string.beans_balance, BeanQuantity.formatGrams(batches.sumOf { it.balanceMg }))
+                val totalCups = app.totalRemainingCupsFor(batches)
+                val expectedSummary = if (totalCups != null && batches.isNotEmpty()) {
+                    val res = if (totalCups == 1) R.string.inventory_visual_summary_with_one_cup else R.string.inventory_visual_summary_with_cups
+                    host.getString(res, batches.distinctBy { it.batch.bean.id }.size, remaining, totalCups)
+                } else {
+                    host.getString(R.string.inventory_visual_summary, batches.distinctBy { it.batch.bean.id }.size, remaining)
+                }
                 check(title.isShown && title.text == host.getString(R.string.beans_title))
-                check(summary.isShown && summary.text == host.getString(R.string.inventory_visual_summary,
-                    batches.distinctBy { it.batch.bean.id }.size, remaining))
+                check(summary.isShown && summary.text == expectedSummary)
                 check(add.isShown && add.isEnabled && add.isClickable && add.text == host.getString(R.string.beans_add))
                 InventoryForeground(beans.findViewWithTag("product/inventory/header"), add)
             },

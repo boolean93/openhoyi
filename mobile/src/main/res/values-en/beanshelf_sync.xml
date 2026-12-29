@@ -149,4 +149,20 @@
     <string name="beanshelf_sync_refresh_action">Refresh Broadcast &amp; Status</string>
     <string name="beanshelf_sync_notification_channel">BeanShelf LAN Sync</string>
     <string name="beanshelf_sync_notification_running">BeanShelf LAN sync running · Port %1$d</string>
+
+    <!-- Bean detail Bento stock & cup estimate -->
+    <string name="bean_detail_remaining_stock">Remaining</string>
+    <string name="bean_detail_estimated_cups">Est. cups</string>
+    <string name="bean_detail_cup_unit">cups</string>
+    <string name="bean_detail_cup_unit_singular">cup</string>
+    <string name="bean_detail_total_grams_suffix">/ %1$s g</string>
+    <string name="bean_detail_total_cups_suffix">/ %1$d</string>
+    <string name="bean_detail_total_cups_suffix_compact">/ %1$d</string>
+    <string name="bean_detail_stock_footer_left">%1$s left · %2$s g used</string>
+    <string name="bean_detail_stock_footer_basis">Est. at %1$s g/cup</string>
+    <string name="bean_detail_less_than_one_cup_cd">Estimated less than 1 cup</string>
+    <string name="bean_detail_cups_cd">Estimated %1$d of %2$d cups</string>
+    <string name="bean_entry_cups_preview">Est. ~%1$d cups (%2$s g/cup)</string>
+    <string name="bean_entry_cups_preview_one">Est. ~%1$d cup (%2$s g/cup)</string>
+    <string name="bean_entry_cups_preview_less_than_one">Est. &lt;1 cup (%1$s g/cup)</string>
 </resources>

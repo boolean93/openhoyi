@@ -443,6 +443,36 @@ class MobileApplication : Application() {
     ): BeanMetadataStore.BeanCostInfo? =
         beanMetadataResult.getOrNull()?.beanCost(batch, doseMg)
 
+    internal fun beanCupDoseLookup(
+        journalEntries: List<BrewJournal.Entry>? = null,
+        inventory: io.openhoyi.bean.BeanInventory? = null,
+    ): BeanCupEstimate.DoseLookup {
+        val inv = inventory ?: beanInventoryResult.getOrNull()
+        return BeanCupEstimate.DoseLookup(
+            journalEntries = journalEntries ?: journalResult.getOrNull()?.entries().orEmpty(),
+            inventoryBatches = inv?.batches().orEmpty(),
+            inventoryEvents = inv?.events().orEmpty(),
+        )
+    }
+
+    internal fun beanCupEstimateFor(
+        batch: io.openhoyi.bean.BatchBalance,
+        lookup: BeanCupEstimate.DoseLookup? = null,
+    ): BeanCupEstimate.Estimate? = BeanCupEstimate.estimateForBatch(
+        batch = batch,
+        beanMeta = beanMetadataFor(batch.batch.bean.id),
+        lookup = lookup ?: beanCupDoseLookup(),
+    )
+
+    internal fun totalRemainingCupsFor(
+        batches: List<io.openhoyi.bean.BatchBalance>,
+        lookup: BeanCupEstimate.DoseLookup? = null,
+    ): Int? = BeanCupEstimate.totalRemainingCups(
+        batches = batches,
+        metadataForBean = ::beanMetadataFor,
+        lookup = lookup ?: beanCupDoseLookup(),
+    )
+
     internal fun isBatchArchived(batchId: String?): Boolean =
         beanMetadataResult.getOrNull()?.isArchived(batchId) == true
 

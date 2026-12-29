@@ -149,4 +149,20 @@
     <string name="beanshelf_sync_refresh_action">刷新广播与状态</string>
     <string name="beanshelf_sync_notification_channel">豆仓局域网同步</string>
     <string name="beanshelf_sync_notification_running">豆仓局域网同步服务运行中 · 端口 %1$d</string>
+
+    <!-- Bean detail Bento stock & cup estimate -->
+    <string name="bean_detail_remaining_stock">剩余库存</string>
+    <string name="bean_detail_estimated_cups">预估可冲</string>
+    <string name="bean_detail_cup_unit">杯</string>
+    <string name="bean_detail_cup_unit_singular">杯</string>
+    <string name="bean_detail_total_grams_suffix">/ %1$s g</string>
+    <string name="bean_detail_total_cups_suffix">/ 共 %1$d 杯</string>
+    <string name="bean_detail_total_cups_suffix_compact">/ %1$d 杯</string>
+    <string name="bean_detail_stock_footer_left">余量 %1$s · 已消耗 %2$s g</string>
+    <string name="bean_detail_stock_footer_basis">按 %1$s g/杯估算</string>
+    <string name="bean_detail_less_than_one_cup_cd">预估可冲不足 1 杯</string>
+    <string name="bean_detail_cups_cd">预估可冲 %1$d 杯，共 %2$d 杯</string>
+    <string name="bean_entry_cups_preview">预计约 %1$d 杯（按 %2$s g/杯）</string>
+    <string name="bean_entry_cups_preview_one">预计约 %1$d 杯（按 %2$s g/杯）</string>
+    <string name="bean_entry_cups_preview_less_than_one">预计不足 1 杯（按 %1$s g/杯）</string>
 </resources>

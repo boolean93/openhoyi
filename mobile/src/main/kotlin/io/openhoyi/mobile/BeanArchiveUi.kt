@@ -729,11 +729,13 @@ internal object BeanBentoCards {
         meta: BeanMetadataStore.Metadata,
         batchMeta: BeanMetadataStore.BatchMetadata,
         cost: BeanMetadataStore.BeanCostInfo?,
+        pageBackgrounds: AppBackgroundStore? = null,
+        useParentPhotoProtection: Boolean = false,
         onFlavorClick: (() -> Unit)? = null,
     ): List<LinearLayout> = buildList {
-        buildRoastCard(context, style, meta, batchMeta, cost)?.let(::add)
-        buildOriginCard(context, style, meta, batchMeta)?.let(::add)
-        buildFlavorCard(context, style, meta, batchMeta, onFlavorClick)?.let(::add)
+        buildRoastCard(context, style, meta, batchMeta, cost, pageBackgrounds, useParentPhotoProtection)?.let(::add)
+        buildOriginCard(context, style, meta, batchMeta, pageBackgrounds, useParentPhotoProtection)?.let(::add)
+        buildFlavorCard(context, style, meta, batchMeta, pageBackgrounds, useParentPhotoProtection, onFlavorClick)?.let(::add)
     }
 
     private fun createBentoCard(
@@ -741,16 +743,10 @@ internal object BeanBentoCards {
         style: TaskProductVisualStyle,
         cardTag: String,
         titleRes: Int,
+        pageBackgrounds: AppBackgroundStore? = null,
+        useParentPhotoProtection: Boolean = false,
     ): LinearLayout = style.column(cardTag).apply {
-        if (style.studio) {
-            background = style.shape(style.surface, outline = true, radius = 16)
-            setPadding(style.dp(18), style.dp(14), style.dp(18), style.dp(14))
-            keepOwnBackdropTreatment()
-        } else {
-            background = style.shape(style.surface, outline = true, radius = 12)
-            setPadding(style.dp(14), style.dp(12), style.dp(14), style.dp(12))
-            protectPhotoSection(style)
-        }
+        BeanDetailBentoTokens.applyBentoCardSurface(this, style, pageBackgrounds, useParentPhotoProtection)
         style.add(
             this,
             style.text(
@@ -802,9 +798,11 @@ internal object BeanBentoCards {
         meta: BeanMetadataStore.Metadata,
         batchMeta: BeanMetadataStore.BatchMetadata,
         cost: BeanMetadataStore.BeanCostInfo?,
+        pageBackgrounds: AppBackgroundStore? = null,
+        useParentPhotoProtection: Boolean = false,
     ): LinearLayout? {
         if (!BeanArchiveVisibility.hasRoastCardData(meta, batchMeta, cost)) return null
-        val card = createBentoCard(context, style, "product/batch/bento/roast", R.string.bean_v3_card_roast)
+        val card = createBentoCard(context, style, "product/batch/bento/roast", R.string.bean_v3_card_roast, pageBackgrounds, useParentPhotoProtection)
         if (meta.roaster.isNotBlank()) {
             addKvRow(context, style, card, R.string.bean_v3_roaster, meta.roaster)
         }
@@ -837,9 +835,11 @@ internal object BeanBentoCards {
         style: TaskProductVisualStyle,
         meta: BeanMetadataStore.Metadata,
         batchMeta: BeanMetadataStore.BatchMetadata,
+        pageBackgrounds: AppBackgroundStore? = null,
+        useParentPhotoProtection: Boolean = false,
     ): LinearLayout? {
         if (!BeanArchiveVisibility.hasOriginCardData(meta, batchMeta)) return null
-        val card = createBentoCard(context, style, "product/batch/bento/origin", R.string.bean_v3_card_origin)
+        val card = createBentoCard(context, style, "product/batch/bento/origin", R.string.bean_v3_card_origin, pageBackgrounds, useParentPhotoProtection)
         if (meta.country.isNotBlank()) addKvRow(context, style, card, R.string.bean_v3_country, meta.country)
         if (meta.region.isNotBlank()) addKvRow(context, style, card, R.string.bean_v3_region, meta.region)
         if (meta.farm.isNotBlank()) addKvRow(context, style, card, R.string.bean_v3_farm, meta.farm)
@@ -855,10 +855,12 @@ internal object BeanBentoCards {
         style: TaskProductVisualStyle,
         meta: BeanMetadataStore.Metadata,
         batchMeta: BeanMetadataStore.BatchMetadata,
+        pageBackgrounds: AppBackgroundStore? = null,
+        useParentPhotoProtection: Boolean = false,
         onFlavorClick: (() -> Unit)? = null,
     ): LinearLayout? {
         if (!BeanArchiveVisibility.hasFlavorCardData(meta, batchMeta)) return null
-        val card = createBentoCard(context, style, "product/batch/bento/flavor", R.string.bean_v3_card_flavor)
+        val card = createBentoCard(context, style, "product/batch/bento/flavor", R.string.bean_v3_card_flavor, pageBackgrounds, useParentPhotoProtection)
         val pills = BeanArchivePresentation.splitFlavorPills(meta.flavorNotes)
         if (pills.isNotEmpty()) {
             val flow = ShareChipFlowLayout(context, style.dp(6), style.dp(6)).apply {
@@ -1032,9 +1034,11 @@ internal val beanInventoryV3Support: BeanInventoryV3Support = object : BeanInven
             meta = meta,
             batchMeta = batchMeta,
             cost = cost,
+            pageBackgrounds = app.pageBackgrounds,
+            useParentPhotoProtection = !style.studio,
             onFlavorClick = { host.showBeanFlavorEditorDialog(batch.bean.id, resolvedName) { onChanged() } },
         ).forEach { bentoCard ->
-            style.add(parent, bentoCard, 10)
+            style.add(parent, bentoCard, BeanDetailBentoTokens.CARD_GAP_DP)
         }
     }
 
