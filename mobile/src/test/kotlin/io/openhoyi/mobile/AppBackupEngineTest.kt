@@ -236,6 +236,13 @@ class AppBackupEngineTest {
         ledger.finish("shot-42", ShotReviewResult(ShotReviewStatus.READY, "甜感饱满，尾段干净。"))
         store.coreFiles[AppShotReview.ATTEMPTS_FILE] = requireNotNull(reviewBytes)
 
+        // 5. Persistent default extraction bean preference
+        store.prefs[DefaultBeanPreference.PREFS_NAME] = mutableMapOf(
+            DefaultBeanPreference.KEY_BEAN_ID to "bean-daily",
+            DefaultBeanPreference.KEY_PREFERRED_BATCH_ID to "batch-daily-1",
+            DefaultBeanPreference.KEY_DOSE_MG to 18_500L,
+        )
+
         // Seed sensitive credentials in prefs map too to verify backup engine never reads/exports them.
         store.prefs["ai_credentials_v1"] = mutableMapOf("sealed" to "DO-NOT-EXPORT")
         store.prefs["ai_automatic_shot_review_setting_v1"] = mutableMapOf("authorized_deepseek_epoch" to "DO-NOT-EXPORT")
@@ -257,6 +264,7 @@ class AppBackupEngineTest {
         assertTrue("prefs/${LabelPrinterPreferences.PREFS_NAME}.json" in entryPaths)
         assertTrue("prefs/${LiveStageRecipePreference.PREFERENCES}.json" in entryPaths)
         assertTrue("prefs/${AiReasoningPreference.FILE}.json" in entryPaths)
+        assertTrue("prefs/${DefaultBeanPreference.PREFS_NAME}.json" in entryPaths)
         assertFalse(entryPaths.any { it.contains("ai_credentials") })
         assertFalse(entryPaths.any { it.contains("ai_automatic_shot_review_setting") })
         assertFalse(entryPaths.any { it.contains("coffee_credentials") })
@@ -304,6 +312,11 @@ class AppBackupEngineTest {
         val restoredReview = restoredLedger.read("shot-42")
         assertEquals(ShotReviewStatus.READY, restoredReview?.status)
         assertEquals("甜感饱满，尾段干净。", restoredReview?.text)
+
+        // Verify 5: Persistent default extraction bean preference restored
+        assertEquals("bean-daily", targetStore.prefs[DefaultBeanPreference.PREFS_NAME]?.get(DefaultBeanPreference.KEY_BEAN_ID))
+        assertEquals("batch-daily-1", targetStore.prefs[DefaultBeanPreference.PREFS_NAME]?.get(DefaultBeanPreference.KEY_PREFERRED_BATCH_ID))
+        assertEquals(18_500L, targetStore.prefs[DefaultBeanPreference.PREFS_NAME]?.get(DefaultBeanPreference.KEY_DOSE_MG))
 
         // Verify sensitive stores on target device were never overwritten or exported
         assertNull(targetStore.prefs["ai_credentials_v1"])

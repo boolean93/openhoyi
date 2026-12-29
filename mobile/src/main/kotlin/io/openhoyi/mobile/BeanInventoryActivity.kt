@@ -283,7 +283,19 @@ class BeanInventoryActivity : ThemedActivity() {
                 } }
             })
             productStyle.add(metadata, dates)
-            productStyle.divider(metadata, 12, 8)
+            productStyle.divider(metadata, 8, 4)
+            DefaultBeanUi.addDefaultBeanRow(
+                activity = this,
+                app = app,
+                style = productStyle,
+                parent = metadata,
+                beanId = item.batch.bean.id,
+                batchId = item.batch.id,
+                beanName = app.beanDisplayNameFor(item.batch.bean.id, item.batch.bean.name),
+                tagPrefix = "product/inventory",
+                onChanged = { render() },
+            )
+            productStyle.divider(metadata, 8, 8)
             productStyle.add(metadata, productStyle.text(getString(R.string.batch_recent_events), TaskProductVisualStyle.section,
                 "product/inventory/events/title"))
             val ledgerHeadings = productStyle.row("product/inventory/events/header").apply {
@@ -364,10 +376,30 @@ class BeanInventoryActivity : ThemedActivity() {
             }
         }
         val app = application as MobileApplication
+        val defaultCfg = app.defaultBeanPreferences.current()
+        val metadataStore = app.beanMetadataResult.getOrNull()
+        val defaultBadgeTargetBatchId = DefaultBeanResolver.resolvedDefaultBadgeBatchId(
+            defaultConfig = defaultCfg,
+            batches = DefaultBeanResolver.snapshotsFrom(inventory, metadataStore),
+            lastDoseMgForBean = app::lastDoseMgForBean,
+        )
         batches.forEach { item ->
             val beanFlavor = app.beanFlavorFor(item.batch.bean.id)
+            val isArchived = app.isBatchArchived(item.batch.id)
+            val storageStatus = metadataStore?.effectiveStorageStatus(item.batch.id).orEmpty()
+            val isDisabled = isArchived ||
+                storageStatus.equals(BeanMetadataStore.STATUS_DONE, ignoreCase = true) ||
+                storageStatus.equals(BeanMetadataStore.STATUS_FROZEN, ignoreCase = true)
+            val showDefaultBadge = DefaultBeanResolver.shouldShowListDefaultBadge(
+                batchId = item.batch.id,
+                beanId = item.batch.bean.id,
+                isDisabled = isDisabled,
+                defaultBeanId = defaultCfg?.beanId,
+                resolvedTargetBatchId = defaultBadgeTargetBatchId,
+            )
             val description = listOfNotNull(
                 item.batch.bean.name,
+                if (showDefaultBadge) getString(R.string.default_bean_toggle_label) else null,
                 beanFlavor,
                 getString(R.string.beans_balance, BeanQuantity.formatGrams(item.balanceMg)) +
                     " · " + getString(R.string.beans_batch_id, beanBatchNumber(inventory, item.batch.id)),
@@ -388,7 +420,16 @@ class BeanInventoryActivity : ThemedActivity() {
                 LinearLayout.LayoutParams(productStyle.dp(24), productStyle.dp(24)).apply { marginEnd = productStyle.dp(12) })
             val identity = productStyle.column("$semantic/identity")
             val metaParts = beanInventoryV3Support.rowMetaParts(this, app, item.batch)
-            productStyle.add(identity, productStyle.text(app.beanDisplayNameFor(item.batch.bean.id, item.batch.bean.name), TaskProductVisualStyle.body, "$semantic/name"))
+            val resolvedRowName = app.beanDisplayNameFor(item.batch.bean.id, item.batch.bean.name)
+            val nameView = productStyle.text(resolvedRowName, TaskProductVisualStyle.body, "$semantic/name")
+            if (showDefaultBadge) {
+                productStyle.add(
+                    identity,
+                    DefaultBeanUi.createNameWithDefaultBadge(this, productStyle, nameView, "$semantic/default-badge"),
+                )
+            } else {
+                productStyle.add(identity, nameView)
+            }
             val batchPrefix = listOfNotNull(
                 getString(R.string.beans_batch_id, beanBatchNumber(inventory, item.batch.id)),
                 metaParts.identityMeta,

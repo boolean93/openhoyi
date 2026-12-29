@@ -155,6 +155,8 @@ class TabRenderFingerprintTest {
             base.copy(localeTag = "en-US"),
             base.copy(fontScale = 1.15f),
             base.copy(uiMode = 32),
+            base.copy(defaultBeanId = "bean-1"),
+            base.copy(defaultBeanDoseMg = 18_500L),
         )
         mutations.forEach { changed ->
             assertFalse("Must invalidate on change: $changed",

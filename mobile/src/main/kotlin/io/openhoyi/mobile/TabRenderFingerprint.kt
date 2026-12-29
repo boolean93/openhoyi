@@ -19,6 +19,8 @@ internal object TabRenderFingerprint {
         val localeTag: String,
         val fontScale: Float,
         val uiMode: Int,
+        val defaultBeanId: String? = null,
+        val defaultBeanDoseMg: Long? = null,
     )
 
     data class CurveTab(
@@ -36,6 +38,8 @@ internal object TabRenderFingerprint {
         val localeTag: String,
         val fontScale: Float,
         val uiMode: Int,
+        val defaultBeanId: String? = null,
+        val defaultBeanDoseMg: Long? = null,
     )
 
     data class HistoryTab(
@@ -54,6 +58,8 @@ internal object TabRenderFingerprint {
         val localeTag: String,
         val fontScale: Float,
         val uiMode: Int,
+        val defaultBeanId: String? = null,
+        val defaultBeanDoseMg: Long? = null,
     )
 
     fun <T : Any> shouldSkipResumeRender(
