@@ -25,6 +25,7 @@ internal enum class ChartMetric(
     YIELD("g", 10f, 0f, 10f, 0f, 40f, true),
     TEMPERATURE("°C", 5f, 90f, 95f, 88f, 98f, false),
     FLOW("g/s", 2f, 0f, 1f, 0f, 4f, true),
+    WATER_FLOW("mL/s", 2f, 0f, 1f, 0f, 4f, true),
 }
 
 /** Realtime Y axes expand only after observed data reaches 85% of the current range. */
@@ -38,7 +39,41 @@ internal const val LIVE_MAX_OBSERVED_FRACTION = 0.92f
 internal val historicalMetrics = listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.WEIGHT, ChartMetric.TEMPERATURE)
 internal val liveMetrics = listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.FLOW, ChartMetric.TEMPERATURE)
 
-internal val selectableLiveMetrics = liveMetrics + ChartMetric.YIELD
+internal val selectableLiveMetrics = listOf(
+    ChartMetric.PRESSURE,
+    ChartMetric.WATER,
+    ChartMetric.WATER_FLOW,
+    ChartMetric.FLOW,
+    ChartMetric.TEMPERATURE,
+    ChartMetric.YIELD,
+)
+
+/** Shared flow axis & readout slot state (machine water flow mL/s vs cup scale flow g/s). */
+internal object SharedFlowAxis {
+    enum class Mode { NONE, WATER_ONLY, CUP_ONLY, DUAL }
+
+    fun mode(
+        data: FourMetricChartData,
+        unavailableMetrics: Set<ChartMetric> = emptySet(),
+        historicalSnapshot: Boolean = false,
+    ): Mode {
+        val water = data.series.firstOrNull { it.metric == ChartMetric.WATER_FLOW }
+        val cup = data.series.firstOrNull { it.metric == ChartMetric.FLOW }
+        if (water == null && cup == null) return Mode.NONE
+        if (water == null) return Mode.CUP_ONLY
+        if (cup == null) return Mode.WATER_ONLY
+        val hasCupData = cup.current.isNotEmpty() || cup.reference.isNotEmpty()
+        val cupEffective = hasCupData || (!historicalSnapshot && ChartMetric.FLOW !in unavailableMetrics)
+        return if (cupEffective) Mode.DUAL else Mode.WATER_ONLY
+    }
+
+    /** Cycles focus on the dual-flow readout slot: WATER_FLOW -> FLOW -> null. */
+    fun nextDualFocus(currentSelected: ChartMetric?): ChartMetric? = when (currentSelected) {
+        ChartMetric.WATER_FLOW -> ChartMetric.FLOW
+        ChartMetric.FLOW -> null
+        else -> ChartMetric.WATER_FLOW
+    }
+}
 
 internal data class ChartValue(val elapsedMs: Long, val value: Float, val estimated: Boolean = false)
 internal data class ChartRange(val low: Float, val high: Float)
@@ -91,6 +126,8 @@ internal object FourMetricChartProjection {
         includeLiveWeight: Boolean = false,
         fixedLiveAxes: Boolean = false,
         fixedInitialTimeSeconds: Int = FixedChartAxes.DEFAULT_INITIAL_TIME_SECONDS,
+        includeWaterFlow: Boolean = false,
+        visibleLiveMetrics: Set<ChartMetric>? = null,
     ): FourMetricChartData {
         validate(points)
         validate(reference)
@@ -102,23 +139,73 @@ internal object FourMetricChartProjection {
         // A live cup with no observations yet previews the reference cup; once the current cup
         // has any point, its own progress alone drives both axes.
         val referenceDrivesLiveAxes = liveFlow && points.isEmpty()
-        val series = (if (liveFlow) { if (includeLiveWeight) selectableLiveMetrics else liveMetrics } else historicalMetrics + listOfNotNull(ChartMetric.YIELD.takeIf { points.any { it.beverageHundredthsGram != null } || reference.any { it.beverageHundredthsGram != null } })).mapNotNull { metric ->
+        val rawMetrics = if (liveFlow) {
+            if (includeLiveWeight) selectableLiveMetrics else liveMetrics
+        } else {
+            historicalMetrics + listOfNotNull(
+                ChartMetric.WATER_FLOW.takeIf { includeWaterFlow },
+                ChartMetric.YIELD.takeIf { points.any { it.beverageHundredthsGram != null } || reference.any { it.beverageHundredthsGram != null } },
+            )
+        }
+        val segmented = rawMetrics.mapNotNull { metric ->
             val current = segments(points, metric, livePauseBaseline)
             val historic = segments(reference, metric)
             if (metric in setOf(ChartMetric.WEIGHT, ChartMetric.YIELD) && current.isEmpty() && historic.isEmpty()) {
                 return@mapNotNull null
             }
+            Triple(metric, current, historic)
+        }
+        val shareFlowAxis = liveFlow && !fixedLiveAxes &&
+            visibleLiveMetrics != null &&
+            ChartMetric.WATER_FLOW in visibleLiveMetrics &&
+            ChartMetric.FLOW in visibleLiveMetrics
+        val sharedFlowAxis: ChartAxisScale.YAxis? = if (shareFlowAxis) {
+            val flowEntries = segmented.filter { (metric, _, _) ->
+                metric == ChartMetric.WATER_FLOW || metric == ChartMetric.FLOW
+            }
+            val combinedValues = flowEntries.flatMap { (_, current, historic) ->
+                (if (referenceDrivesLiveAxes) current + historic else current).flatten().map { it.value }
+            }
+            val oldRanges = listOfNotNull(previousRanges[ChartMetric.WATER_FLOW], previousRanges[ChartMetric.FLOW])
+            oldRanges.forEach { old ->
+                require(old.low.isFinite() && old.high.isFinite() && old.low < old.high)
+            }
+            val combinedOld = oldRanges.takeIf { it.isNotEmpty() }?.let { list ->
+                ChartRange(list.minOf { it.low }, list.maxOf { it.high })
+            }
+            val expectedList = listOfNotNull(expectedLiveRanges[ChartMetric.WATER_FLOW], expectedLiveRanges[ChartMetric.FLOW])
+            val combinedExpected = expectedList.takeIf { it.isNotEmpty() }?.let { list ->
+                ChartRange(list.minOf { it.low }, list.maxOf { it.high })
+            }
+            val prevStep = previousSteps[ChartMetric.WATER_FLOW] ?: previousSteps[ChartMetric.FLOW]
+            val anyCurrent = flowEntries.any { (_, current, _) -> current.isNotEmpty() }
+            axis(
+                ChartMetric.WATER_FLOW,
+                combinedValues,
+                combinedOld,
+                live = true,
+                allowLiveExpansion = allowLiveExpansion,
+                expected = combinedExpected,
+                previousStep = prevStep,
+                expandAll = expandAllLiveAxes && anyCurrent,
+            )
+        } else null
+        val series = segmented.map { (metric, current, historic) ->
             val axisValues = if (!liveFlow || referenceDrivesLiveAxes) current + historic else current
             val values = axisValues.flatten().map { it.value }
             val old = previousRanges[metric]
             if (old != null) {
                 require(old.low.isFinite() && old.high.isFinite() && old.low < old.high)
             }
-            val axis = if (liveFlow && fixedLiveAxes) FixedChartAxes.axis(metric) else axis(metric, values, old, live = liveFlow,
-                allowLiveExpansion = allowLiveExpansion,
-                expected = expectedLiveRanges[metric],
-                previousStep = previousSteps[metric],
-                expandAll = expandAllLiveAxes && current.isNotEmpty())
+            val axis = when {
+                liveFlow && fixedLiveAxes -> FixedChartAxes.axis(metric)
+                sharedFlowAxis != null && (metric == ChartMetric.WATER_FLOW || metric == ChartMetric.FLOW) -> sharedFlowAxis
+                else -> axis(metric, values, old, live = liveFlow,
+                    allowLiveExpansion = allowLiveExpansion,
+                    expected = expectedLiveRanges[metric],
+                    previousStep = previousSteps[metric],
+                    expandAll = expandAllLiveAxes && current.isNotEmpty())
+            }
             MetricChartSeries(metric, current, historic, axis.range, axis.step)
         }
         val referenceEnd = if (!liveFlow || referenceDrivesLiveAxes)
@@ -307,6 +394,7 @@ internal object FourMetricChartProjection {
         ChartMetric.WEIGHT -> point.weightHundredthsGram?.div(100f)
         ChartMetric.YIELD -> point.beverageHundredthsGram?.div(100f)
         ChartMetric.FLOW -> null // Derived from the complete sample timeline in segments().
+        ChartMetric.WATER_FLOW -> point.chartWaterFlowMlPerSecond
         ChartMetric.TEMPERATURE -> point.displayTemperatureC
     }
 

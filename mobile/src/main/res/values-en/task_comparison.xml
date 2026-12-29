@@ -4,6 +4,7 @@
     <string name="task_comparison_missing_selection">Selected record unavailable; choose again</string>
     <string name="task_comparison_pressure">Pressure · bar</string>
     <string name="task_comparison_water">Machine cumulative water · ml</string>
+    <string name="task_comparison_water_flow">Water flow · mL/s</string>
     <string name="task_comparison_weight">Raw scale reading · g</string>
     <string name="task_comparison_temperature">Raw machine temperature · °C</string>
     <string name="task_comparison_observed_origin">Aligned to first observed brewing sample, not a verified actual start</string>

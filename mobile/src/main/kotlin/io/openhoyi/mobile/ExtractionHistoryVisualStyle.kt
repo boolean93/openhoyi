@@ -121,12 +121,14 @@ internal data class ChartThemeTokens(
                     ChartMetric.WATER -> 0xFF9BA6BD
                     ChartMetric.WEIGHT, ChartMetric.YIELD -> 0xFFD98A56
                     ChartMetric.FLOW -> 0xFF8CC2A0
+                    ChartMetric.WATER_FLOW -> 0xFF4AC3D4
                     ChartMetric.TEMPERATURE -> 0xFFE5B97B
                 } else when (metric) {
                     ChartMetric.PRESSURE -> 0xFF2B62D6
                     ChartMetric.WATER -> 0xFF3C4A63
                     ChartMetric.WEIGHT, ChartMetric.YIELD -> 0xFFB8652F
                     ChartMetric.FLOW -> 0xFF2F8057
+                    ChartMetric.WATER_FLOW -> 0xFF00758F
                     ChartMetric.TEMPERATURE -> 0xFFA66E1B
                 }
             } else {
@@ -135,12 +137,14 @@ internal data class ChartThemeTokens(
                     ChartMetric.WATER -> 0xFFA89BFF
                     ChartMetric.WEIGHT, ChartMetric.YIELD -> 0xFFF485B1
                     ChartMetric.FLOW -> 0xFF4CD8A7
+                    ChartMetric.WATER_FLOW -> 0xFF33C9E8
                     ChartMetric.TEMPERATURE -> 0xFFF6B655
                 } else when (metric) {
                     ChartMetric.PRESSURE -> 0xFF1F6FD6
                     ChartMetric.WATER -> 0xFF6D5BD0
                     ChartMetric.WEIGHT, ChartMetric.YIELD -> 0xFFB83B6E
                     ChartMetric.FLOW -> 0xFF0D9468
+                    ChartMetric.WATER_FLOW -> 0xFF007796
                     ChartMetric.TEMPERATURE -> 0xFFD97706
                 }
             }
@@ -174,6 +178,7 @@ internal class ExtractionHistoryVisualStyle(val context: Context) {
         ChartMetric.PRESSURE -> palette.pressure
         ChartMetric.WATER -> water
         ChartMetric.WEIGHT, ChartMetric.FLOW -> weight
+        ChartMetric.WATER_FLOW -> liveMetric(ChartMetric.WATER_FLOW)
         ChartMetric.YIELD -> if (palette.studio) pick("#B8652F", "#D98A56") else pick("#C33F78", "#FF8DB9")
         ChartMetric.TEMPERATURE -> temperature
     }
@@ -304,6 +309,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         ChartMetric.YIELD -> R.string.chart_series_yield
         ChartMetric.WEIGHT -> R.string.task_extraction_scale
         ChartMetric.FLOW -> R.string.task_chart_flow
+        ChartMetric.WATER_FLOW -> R.string.task_chart_water_flow
         ChartMetric.TEMPERATURE -> R.string.task_chart_temperature
     })
     private fun displayUnit(metric: ChartMetric) = if (liveMode && metric == ChartMetric.WATER) "mL" else metric.unit
@@ -346,21 +352,56 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
     }
     private fun tickText(series: MetricChartSeries, value: Float): String =
         if (liveMode || embeddedHistory) axisNumber(value) else number(value)
+    private fun columnSeries(data: FourMetricChartData, unavailableMetrics: Set<ChartMetric> = emptySet()): List<MetricChartSeries> {
+        val mode = SharedFlowAxis.mode(data, unavailableMetrics, historicalSnapshot = standaloneAxes || compactLiveAxes && embeddedHistory)
+        return data.series.filter { s ->
+            when (mode) {
+                SharedFlowAxis.Mode.DUAL -> s.metric != ChartMetric.FLOW
+                SharedFlowAxis.Mode.WATER_ONLY -> s.metric != ChartMetric.FLOW
+                else -> true
+            }
+        }
+    }
     private fun compactAxes(width: Int, data: FourMetricChartData) = liveMode &&
-        (width <= dp(600f) || width - data.series.sumOf { column(it).toDouble() } - dp(24f) < dp(96f))
-    fun allAxes(width: Int, data: FourMetricChartData) = width - data.series.sumOf { column(it).toDouble() } - dp(16f) >= dp(96f)
+        (width <= dp(600f) || width - columnSeries(data).sumOf { column(it).toDouble() } - dp(24f) < dp(96f))
+    fun allAxes(width: Int, data: FourMetricChartData) = width - columnSeries(data).sumOf { column(it).toDouble() } - dp(16f) >= dp(96f)
     private fun showAllAxes(width: Int, data: FourMetricChartData): Boolean = when {
-        liveMode && data.series.size > 4 -> width - data.series.sumOf { column(it, true).toDouble() } - dp(16f) >= dp(120f)
+        liveMode && columnSeries(data).size > 4 -> width - columnSeries(data).sumOf { column(it, true).toDouble() } - dp(16f) >= dp(120f)
         else -> liveMode || allAxes(width, data)
     }
     private data class LiveAxis(val series: MetricChartSeries, val x: Float, val align: Paint.Align,
-        val captionCenter: Float, val captionBand: Int, val rightSide: Boolean)
+        val captionCenter: Float, val captionBand: Int, val rightSide: Boolean,
+        val sharedFlow: Boolean = false)
     private data class LiveAxes(val left: Float, val right: Float, val axes: List<LiveAxis>, val all: Boolean, val rightCount: Int)
-    private fun liveAxes(width: Int, data: FourMetricChartData, focused: ChartMetric): LiveAxes {
+    private fun dualFlowNameWidth(): Float {
+        val dotRadius = dp(2.2f)
+        val dotsWidth = dotRadius * 4f + dp(2.2f) + dp(3.5f)
+        return dotsWidth + extent(context.getString(R.string.task_chart_flow_shared))
+    }
+    private fun dualFlowUnitParts(narrow: Boolean): Triple<String, String, String> =
+        Triple(if (narrow) "mL" else "mL/s", "·", "g/s")
+    private fun dualFlowUnitWidth(narrow: Boolean): Float {
+        val (left, sep, right) = dualFlowUnitParts(narrow)
+        return labels.measureText(left) + labels.measureText(sep) + labels.measureText(right)
+    }
+    private fun liveAxes(width: Int, data: FourMetricChartData, focused: ChartMetric,
+        unavailableMetrics: Set<ChartMetric> = emptySet(), historicalSnapshot: Boolean = false): LiveAxes {
         val contentWidths = data.series.associate { it.metric to tickContentWidth(it) }
         fun axes(order: List<ChartMetric>) = order.mapNotNull { metric -> data.series.firstOrNull { it.metric == metric } }
+        val flowMode = SharedFlowAxis.mode(data, unavailableMetrics, historicalSnapshot)
+        val flowSeries: MetricChartSeries? = when (flowMode) {
+            SharedFlowAxis.Mode.WATER_ONLY -> data.series.firstOrNull { it.metric == ChartMetric.WATER_FLOW }
+            SharedFlowAxis.Mode.CUP_ONLY -> data.series.firstOrNull { it.metric == ChartMetric.FLOW }
+            SharedFlowAxis.Mode.DUAL -> if (focused == ChartMetric.FLOW)
+                data.series.firstOrNull { it.metric == ChartMetric.FLOW }
+                else data.series.firstOrNull { it.metric == ChartMetric.WATER_FLOW }
+            SharedFlowAxis.Mode.NONE -> null
+        }
         val allLeft = axes(listOf(ChartMetric.TEMPERATURE, ChartMetric.PRESSURE))
-        val allRight = axes(listOf(ChartMetric.FLOW, ChartMetric.YIELD, ChartMetric.WATER))
+        val allRight = buildList {
+            flowSeries?.let { add(it) }
+            addAll(axes(listOf(ChartMetric.YIELD, ChartMetric.WATER)))
+        }
         val narrow = compactLiveAxes || width < dp(480f)
         val outer = dp(if (narrow) 6f else 10f)
         val tickGap = dp(if (narrow) 5f else 8f)
@@ -390,13 +431,18 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             val lead = if (index == 0) tickGap else colGap
             val content = contentWidths.getValue(series.metric)
             val start = x + lead
-            planned += LiveAxis(series, start + content, Paint.Align.RIGHT, start + content / 2f, 0, rightSide = true)
+            val isSharedFlow = flowMode == SharedFlowAxis.Mode.DUAL && series === flowSeries
+            planned += LiveAxis(series, start + content, Paint.Align.RIGHT, start + content / 2f, 0, rightSide = true, sharedFlow = isSharedFlow)
             x = start + content
         }
         if (right - left < dp(96f)) return LiveAxes(left, right, emptyList(), all, rightAxes.size)
         val placements = LiveAxisHeaders.pack(planned.map { axis ->
-            LiveAxisHeaders.Caption(axis.captionCenter, maxOf(extent(metricName(axis.series.metric)),
-                extent(displayUnit(axis.series.metric))) + dp(2f))
+            val captionWidth = if (axis.sharedFlow) {
+                maxOf(dualFlowNameWidth(), dualFlowUnitWidth(narrow)) + dp(2f)
+            } else {
+                maxOf(extent(metricName(axis.series.metric)), extent(displayUnit(axis.series.metric))) + dp(2f)
+            }
+            LiveAxisHeaders.Caption(axis.captionCenter, captionWidth)
         }, liveOuter, width - liveOuter, dp(if (compactLiveAxes) 6f else 8f))
         return LiveAxes(left, right, planned.zip(placements) { axis, caption ->
             axis.copy(captionCenter = caption.center, captionBand = caption.band)
@@ -407,14 +453,36 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         if (axes.axes.isEmpty()) 0f else line + (axes.axes.maxOf { it.captionBand } * liveCaptionBandHeight)
     fun liveCaptionExtra(width: Int, data: FourMetricChartData, focused: ChartMetric): Float =
         if (stackedLiveAxes) liveCaptionExtra(liveAxes(width, data, focused)) else 0f
-    private data class AxisCaption(val metric: ChartMetric, val text: String, val x: Float, val row: Int)
-    private fun captions(width: Int, data: FourMetricChartData): List<AxisCaption> {
+    private data class AxisCaption(val metric: ChartMetric?, val text: String, val x: Float, val row: Int, val color: Int? = null)
+    private fun captions(width: Int, data: FourMetricChartData, unavailableMetrics: Set<ChartMetric> = emptySet(),
+        focused: ChartMetric = ChartMetric.PRESSURE): List<AxisCaption> {
         val half = (width / 2f - dp(16f)).coerceAtLeast(dp(1f))
         val result = mutableListOf<AxisCaption>()
-        listOf(listOf(ChartMetric.TEMPERATURE, ChartMetric.PRESSURE), listOf(ChartMetric.FLOW, ChartMetric.YIELD, ChartMetric.WATER)).forEachIndexed { side, metrics ->
+        val flowMode = SharedFlowAxis.mode(data, unavailableMetrics, historicalSnapshot = standaloneAxes)
+        val rightEntries = buildList<Triple<ChartMetric?, String, Int?>> {
+            when (flowMode) {
+                SharedFlowAxis.Mode.WATER_ONLY -> add(Triple(ChartMetric.WATER_FLOW, axisTitle(ChartMetric.WATER_FLOW), style.liveMetric(ChartMetric.WATER_FLOW)))
+                SharedFlowAxis.Mode.CUP_ONLY -> add(Triple(ChartMetric.FLOW, axisTitle(ChartMetric.FLOW), style.liveMetric(ChartMetric.FLOW)))
+                SharedFlowAxis.Mode.DUAL -> {
+                    val c = when (focused) {
+                        ChartMetric.WATER_FLOW -> style.liveMetric(ChartMetric.WATER_FLOW)
+                        ChartMetric.FLOW -> style.liveMetric(ChartMetric.FLOW)
+                        else -> style.palette.muted
+                    }
+                    add(Triple(ChartMetric.WATER_FLOW, "${context.getString(R.string.task_chart_flow_shared)} · mL/s·g/s", c))
+                }
+                SharedFlowAxis.Mode.NONE -> Unit
+            }
+            listOf(ChartMetric.YIELD, ChartMetric.WATER).filter { m -> data.series.any { it.metric == m } }.forEach { m ->
+                add(Triple(m, axisTitle(m), style.liveMetric(m)))
+            }
+        }
+        val leftEntries = listOf(ChartMetric.TEMPERATURE, ChartMetric.PRESSURE)
+            .filter { m -> data.series.any { it.metric == m } }
+            .map { m -> Triple<ChartMetric?, String, Int?>(m, axisTitle(m), style.liveMetric(m)) }
+        listOf(leftEntries, rightEntries).forEachIndexed { side, entries ->
             var x = 0f; var row = 0
-            for (metric in metrics.filter { m -> data.series.any { it.metric == m } }) {
-                val text = axisTitle(metric)
+            for ((metric, text, color) in entries) {
                 // Split only when even one complete caption exceeds its half-window budget.
                 var chunk = ""
                 val chunks = mutableListOf<String>()
@@ -426,7 +494,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 for (part in chunks) {
                     val size = extent(part)
                     if (x > 0 && x + size > half) { row++; x = 0f }
-                    result += AxisCaption(metric, part, dp(8f) + side * width / 2f + x, row)
+                    result += AxisCaption(metric, part, dp(8f) + side * width / 2f + x, row, color)
                     x += size + dp(12f)
                 }
             }
@@ -455,8 +523,11 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         if (!stackedLiveAxes) return null
         val planned = liveAxes(width, data, focused)
         if (!planned.all || planned.axes.isEmpty() || planned.axes.any { it.captionBand > 0 }) return null
-        fun halfWidth(axis: LiveAxis): Float =
+        fun halfWidth(axis: LiveAxis): Float = if (axis.sharedFlow) {
+            (maxOf(dualFlowNameWidth(), dualFlowUnitWidth(compactLiveAxes || width < dp(480f))) + dp(2f)) / 2f
+        } else {
             (maxOf(extent(metricName(axis.series.metric)), extent(displayUnit(axis.series.metric))) + dp(2f)) / 2f
+        }
         val leftRight = planned.axes.filterNot { it.rightSide }.maxOfOrNull { it.captionCenter + halfWidth(it) } ?: liveOuter
         val rightLeft = planned.axes.filter { it.rightSide }.minOfOrNull { it.captionCenter - halfWidth(it) } ?: (width - liveOuter)
         if (rightLeft <= leftRight) return null
@@ -491,7 +562,22 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         val selected = data.series.filter { comparison && it.metric == focused || !comparison }
         val all = !comparison && showAllAxes(width, data)
         val leftAxes = if (all) selected.filter { it.metric == ChartMetric.TEMPERATURE || it.metric == ChartMetric.PRESSURE } else selected.filter { it.metric == focused }
-        val rightAxes = if (all) selected.filter { it.metric == ChartMetric.WEIGHT || it.metric == ChartMetric.YIELD || it.metric == ChartMetric.FLOW || it.metric == ChartMetric.WATER } else emptyList()
+        val rightAxes = if (all) {
+            val flowMode = SharedFlowAxis.mode(data, emptySet(), historicalSnapshot = standaloneAxes)
+            val flowCol = when (flowMode) {
+                SharedFlowAxis.Mode.WATER_ONLY -> selected.firstOrNull { it.metric == ChartMetric.WATER_FLOW }
+                SharedFlowAxis.Mode.CUP_ONLY -> selected.firstOrNull { it.metric == ChartMetric.FLOW }
+                SharedFlowAxis.Mode.DUAL -> selected.firstOrNull { it.metric == ChartMetric.WATER_FLOW }
+                    ?: selected.firstOrNull { it.metric == ChartMetric.FLOW }
+                SharedFlowAxis.Mode.NONE -> null
+            }
+            buildList {
+                if (liveMode) flowCol?.let { add(it) }
+                else selected.firstOrNull { it.metric == ChartMetric.WEIGHT }?.let { add(it) }
+                selected.firstOrNull { it.metric == ChartMetric.YIELD }?.let { add(it) }
+                selected.firstOrNull { it.metric == ChartMetric.WATER }?.let { add(it) }
+            }
+        } else emptyList()
         val left = dp(8f) + leftAxes.sumOf { column(it, compactAxes).toDouble() }.toFloat()
         val tailWidth = 0f // Live endpoint names live in the persistent metric tiles.
         val right = width - dp(8f) - rightAxes.sumOf { column(it, compactAxes).toDouble() }.toFloat() - tailWidth
@@ -538,12 +624,13 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             data.copy(series = data.series.map { s ->
                 when (s.metric) {
                     ChartMetric.PRESSURE -> bpPressure?.let { s.copy(range = it.range, step = it.step) } ?: s
-                    ChartMetric.FLOW -> bpFlow?.let { s.copy(range = it.range, step = it.step) } ?: s
+                    ChartMetric.WATER_FLOW -> bpFlow?.let { s.copy(range = it.range, step = it.step) } ?: s
                     else -> s
                 }
             })
         } else data
-        val liveAxes = if (stackedLiveAxes && !comparison) liveAxes(width, axisData, focused) else null
+        val historicalSnapshot = standaloneAxes || (compactLiveAxes && liveMode && data.observedThroughMs != null && unavailableMetrics.isEmpty() && stageOverlay == null)
+        val liveAxes = if (stackedLiveAxes && !comparison) liveAxes(width, axisData, focused, unavailableMetrics, historicalSnapshot) else null
         val rawBox = if (liveAxes != null) liveBounds(liveAxes, height) else bounds(width, height, axisData, focused, comparison)
         if (rawBox.width() < dp(96f) || rawBox.height() < line + dp(8f)) return RectF()
         val showStageRail = activeStageOverlay != null && rawBox.height() >= dp(if (compactLiveAxes) 112f else 128f)
@@ -585,15 +672,27 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             return result
         }
         val rightAxisCount = liveAxes?.rightCount ?: 0
-        fun planAxis(item: MetricChartSeries, x: Float, align: Paint.Align = Paint.Align.LEFT, stacked: LiveAxis? = null) {
-            val metricInk = if (liveMode) style.liveMetric(item.metric) else style.metric(item.metric)
+        val narrowDualUnits = compactLiveAxes || width < dp(480f)
+        val dualFlowDots = mutableListOf<Triple<Float, Float, Int>>()
+        fun planAxis(item: MetricChartSeries, x: Float, align: Paint.Align = Paint.Align.LEFT, stacked: LiveAxis? = null, sharedFlowNonStacked: Boolean = false) {
+            val isShared = stacked?.sharedFlow == true || sharedFlowNonStacked
+            val flowFocusedMetric = if (isShared && (focused == ChartMetric.WATER_FLOW || focused == ChartMetric.FLOW)) focused else null
+            val metricInk = when {
+                isShared && flowFocusedMetric != null -> style.liveMetric(flowFocusedMetric)
+                isShared -> style.palette.muted
+                liveMode -> style.liveMetric(item.metric)
+                else -> style.metric(item.metric)
+            }
             val isPrimary = stacked == null || item.metric == focused ||
-                (stacked.rightSide && focused !in setOf(ChartMetric.FLOW, ChartMetric.YIELD, ChartMetric.WATER) && item.metric == ChartMetric.FLOW)
+                (isShared && flowFocusedMetric != null) ||
+                (stacked.rightSide && focused !in setOf(ChartMetric.FLOW, ChartMetric.WATER_FLOW, ChartMetric.YIELD, ChartMetric.WATER) &&
+                    (item.metric == ChartMetric.FLOW || item.metric == ChartMetric.WATER_FLOW))
             val captionAlpha = when {
                 stacked != null && !isPrimary -> style.chartTokens.secondaryCaptionAlpha
                 else -> 255
             }
             val tickAlpha = when {
+                isShared && flowFocusedMetric == null -> style.chartTokens.primaryTickAlpha
                 stacked != null && !isPrimary -> style.chartTokens.secondaryTickAlpha
                 stacked != null -> style.chartTokens.primaryTickAlpha
                 else -> 255
@@ -603,29 +702,74 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             if (stacked != null) {
                 val captionTop = dp(if (compactLiveAxes && liveMode) 2f else 5f)
                 val nameBaseline = captionTop - fm.ascent + stacked.captionBand * liveCaptionBandHeight
-                texts += Label(metricName(item.metric), stacked.captionCenter, nameBaseline, Paint.Align.CENTER,
-                    metricInk, "axis-name", sizeSp = axisLabelSp, metric = item.metric, alpha = captionAlpha)
-                texts += Label(displayUnit(item.metric), stacked.captionCenter, nameBaseline + line, Paint.Align.CENTER,
-                    metricInk, "axis-unit", sizeSp = axisLabelSp, metric = item.metric, alpha = captionAlpha)
+                if (stacked.sharedFlow) {
+                    val sharedName = context.getString(R.string.task_chart_flow_shared)
+                    val dotRadius = dp(2.2f)
+                    val dotDiameter = dotRadius * 2f
+                    val dotGap = dp(2.2f)
+                    val textGap = dp(3.5f)
+                    val dotsWidth = dotDiameter * 2f + dotGap + textGap
+                    val totalW = dotsWidth + extent(sharedName)
+                    val startX = stacked.captionCenter - totalW / 2f
+                    val dotY = nameBaseline + (fm.ascent + fm.descent) / 2f
+                    dualFlowDots += Triple(startX + dotRadius, dotY, style.liveMetric(ChartMetric.WATER_FLOW))
+                    dualFlowDots += Triple(startX + dotDiameter + dotGap + dotRadius, dotY, style.liveMetric(ChartMetric.FLOW))
+                    val nameInk = if (flowFocusedMetric != null) style.palette.ink else style.palette.muted
+                    texts += Label(sharedName, startX + dotsWidth, nameBaseline, Paint.Align.LEFT,
+                        nameInk, "axis-name", sizeSp = axisLabelSp, metric = flowFocusedMetric ?: item.metric, alpha = captionAlpha)
+                    val (leftUnit, sep, rightUnit) = dualFlowUnitParts(narrowDualUnits)
+                    val w1 = labels.measureText(leftUnit)
+                    val wSep = labels.measureText(sep)
+                    val w2 = labels.measureText(rightUnit)
+                    val uStart = stacked.captionCenter - (w1 + wSep + w2) / 2f
+                    val uBaseline = nameBaseline + line
+                    texts += Label(leftUnit, uStart, uBaseline, Paint.Align.LEFT,
+                        style.liveMetric(ChartMetric.WATER_FLOW), "axis-unit", sizeSp = axisLabelSp, metric = ChartMetric.WATER_FLOW, alpha = captionAlpha)
+                    texts += Label(sep, uStart + w1, uBaseline, Paint.Align.LEFT,
+                        style.palette.muted, "axis-unit", sizeSp = axisLabelSp, metric = null, alpha = captionAlpha)
+                    texts += Label(rightUnit, uStart + w1 + wSep, uBaseline, Paint.Align.LEFT,
+                        style.liveMetric(ChartMetric.FLOW), "axis-unit", sizeSp = axisLabelSp, metric = ChartMetric.FLOW, alpha = captionAlpha)
+                } else {
+                    texts += Label(metricName(item.metric), stacked.captionCenter, nameBaseline, Paint.Align.CENTER,
+                        metricInk, "axis-name", sizeSp = axisLabelSp, metric = item.metric, alpha = captionAlpha)
+                    texts += Label(displayUnit(item.metric), stacked.captionCenter, nameBaseline + line, Paint.Align.CENTER,
+                        metricInk, "axis-unit", sizeSp = axisLabelSp, metric = item.metric, alpha = captionAlpha)
+                }
             } else if (!standaloneAxes) texts += Label(if (compactAxes) displayUnit(item.metric) else axisTitle(item.metric), x, dp(4f) - fm.ascent, Paint.Align.LEFT, metricInk, "axis-unit", sizeSp = axisLabelSp, metric = item.metric)
             // The first and last labeled ticks always equal range.low and range.high.
             for (value in labeled(ChartAxisScale.majorTicks(item.range, item.step), sparse = sparseTicks)) {
                 val py = box.bottom - box.height() * (value - item.range.low) / (item.range.high - item.range.low)
-                texts += Label(tickText(item, value), x, py - (fm.ascent + fm.descent) / 2, align, metricInk, "axis-tick", sizeSp = axisLabelSp, metric = item.metric, alpha = tickAlpha)
+                texts += Label(tickText(item, value), x, py - (fm.ascent + fm.descent) / 2, align, metricInk, "axis-tick", sizeSp = axisLabelSp, metric = flowFocusedMetric ?: item.metric, alpha = tickAlpha)
             }
         }
-        if (standaloneAxes) captions(width, data).forEach { caption ->
+        if (standaloneAxes) captions(width, axisData, unavailableMetrics, focused).forEach { caption ->
             texts += Label(caption.text, caption.x, dp(4f) - fm.ascent + caption.row * line,
-                Paint.Align.LEFT, style.liveMetric(caption.metric), "axis-unit", metric = caption.metric)
+                Paint.Align.LEFT, caption.color ?: caption.metric?.let(style::liveMetric) ?: style.palette.muted, "axis-unit", metric = caption.metric)
         }
         if (liveAxes != null) liveAxes.axes.forEach { planAxis(it.series, it.x, it.align, it) }
         else {
             val leftAxes = if (all) listOf(ChartMetric.TEMPERATURE, ChartMetric.PRESSURE).mapNotNull { m -> series.firstOrNull { it.metric == m } } else series
-            val rightAxes = if (all) (if (liveMode) listOf(ChartMetric.FLOW, ChartMetric.YIELD, ChartMetric.WATER) else listOf(ChartMetric.WEIGHT, ChartMetric.YIELD, ChartMetric.WATER)).mapNotNull { m -> series.firstOrNull { it.metric == m } } else emptyList()
+            val flowModeNonStacked = SharedFlowAxis.mode(axisData, unavailableMetrics, historicalSnapshot = standaloneAxes)
+            val rightAxes = if (all) {
+                if (liveMode) buildList {
+                    val flowCol = when (flowModeNonStacked) {
+                        SharedFlowAxis.Mode.WATER_ONLY -> series.firstOrNull { it.metric == ChartMetric.WATER_FLOW }
+                        SharedFlowAxis.Mode.CUP_ONLY -> series.firstOrNull { it.metric == ChartMetric.FLOW }
+                        SharedFlowAxis.Mode.DUAL -> if (focused == ChartMetric.FLOW)
+                            series.firstOrNull { it.metric == ChartMetric.FLOW }
+                            else series.firstOrNull { it.metric == ChartMetric.WATER_FLOW }
+                        SharedFlowAxis.Mode.NONE -> null
+                    }
+                    flowCol?.let { add(it to (flowModeNonStacked == SharedFlowAxis.Mode.DUAL)) }
+                    listOf(ChartMetric.YIELD, ChartMetric.WATER).mapNotNull { m -> series.firstOrNull { it.metric == m } }
+                        .forEach { add(it to false) }
+                } else listOf(ChartMetric.WEIGHT, ChartMetric.YIELD, ChartMetric.WATER)
+                    .mapNotNull { m -> series.firstOrNull { it.metric == m }?.let { it to false } }
+            } else emptyList()
             var x = dp(8f)
             leftAxes.forEach { planAxis(it, x); x += column(it, compactAxes) }
             x = box.right + dp(8f)
-            rightAxes.forEach { planAxis(it, x); x += column(it, compactAxes) }
+            rightAxes.forEach { (s, shared) -> planAxis(s, x, sharedFlowNonStacked = shared); x += column(s, compactAxes) }
         }
         val timeBaseline = box.bottom + (if (embeddedHistory) line * .25f + dp(2f)
             else if (compactLiveAxes && liveMode) line * .25f + dp(4f)
@@ -906,9 +1050,14 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                         controls.put(JSONArray(listOf(x1,y1,x2,y2)))
                     }
                 }
-                val drawLiveArea = liveMode && !historic && segment.size > 1 &&
-                    item.metric in if (studioMode) setOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.FLOW, ChartMetric.WEIGHT, ChartMetric.YIELD)
-                    else setOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.FLOW)
+                val bothFlowVisible = liveMode &&
+                    data.series.any { it.metric == ChartMetric.WATER_FLOW && it.current.isNotEmpty() } &&
+                    data.series.any { it.metric == ChartMetric.FLOW && it.current.isNotEmpty() }
+                val isFlowMetric = item.metric == ChartMetric.WATER_FLOW || item.metric == ChartMetric.FLOW
+                val allowFlowArea = !bothFlowVisible || !isFlowMetric || emphasized
+                val drawLiveArea = liveMode && !historic && segment.size > 1 && allowFlowArea &&
+                    item.metric in if (studioMode) setOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.WATER_FLOW, ChartMetric.FLOW, ChartMetric.WEIGHT, ChartMetric.YIELD)
+                    else setOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.WATER_FLOW, ChartMetric.FLOW)
                 val drawIdleRefArea = liveMode && historic && data.observedThroughMs == null && segment.size > 1 &&
                     item.metric in setOf(ChartMetric.PRESSURE, ChartMetric.WATER)
                 val drawStudioHistoryArea = studioMode && !liveMode && !historic && !comparison && segment.size > 1 &&
@@ -1028,6 +1177,12 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 .put("matchesAssignedTaskTypeface",labels.typeface === TaskTypography.face(context,400))
                 .put("fontIdentityStatus","candidate_asset_association_not_platform_glyph_identity")
                 .put("fontMetrics",JSONObject().put("top",textFm.top).put("ascent",textFm.ascent).put("descent",textFm.descent).put("bottom",textFm.bottom).put("leading",textFm.leading)))
+        }
+        dualFlowDots.forEach { (dx, dy, dotColor) ->
+            accentPaint.style = Paint.Style.FILL
+            accentPaint.color = dotColor
+            accentPaint.alpha = 255
+            canvas.drawCircle(dx, dy, dp(2.2f), accentPaint)
         }
         labels.textSize = style.palette.sp(14)
         return box
@@ -1338,7 +1493,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         val shares = IdleBlueprintLayout.normalizedShares(stages)
         val pressureBlueprintRange = data.series.firstOrNull { it.metric == ChartMetric.PRESSURE }?.range
             ?: IdleBlueprintLayout.pressureAxis(stages)?.range ?: ChartRange(0f, 10f)
-        val flowBlueprintRange = data.series.firstOrNull { it.metric == ChartMetric.FLOW }?.range
+        val flowBlueprintRange = data.series.firstOrNull { it.metric == ChartMetric.WATER_FLOW }?.range
             ?: IdleBlueprintLayout.flowAxis(stages)?.range ?: ChartRange(0f, 5f)
         val baseSp = if (compactLiveAxes) 10f else 11f
         val compactSp = 9f
@@ -1416,7 +1571,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 }
             } else {
                 val metric = stage.targetMetric ?: ChartMetric.PRESSURE
-                val range = if (metric == ChartMetric.FLOW) flowBlueprintRange else pressureBlueprintRange
+                val range = if (metric == ChartMetric.WATER_FLOW) flowBlueprintRange else pressureBlueprintRange
                 val value = (stage.targetValue ?: 0f).coerceIn(range.low, range.high)
                 val y = py(value, range).coerceIn(box.top + dp(14f), box.bottom - dp(16f))
 

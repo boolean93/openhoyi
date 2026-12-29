@@ -182,18 +182,48 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     private var data = FourMetricChartProjection.build(emptyList(), emptyList())
     private var selected: ChartMetric? = null
     private val seriesPreferences = context.getSharedPreferences("chart_series", Context.MODE_PRIVATE)
+    private val seriesPreferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == "visible") refreshSeriesPreference()
+    }
     var visibleMetrics: Set<ChartMetric> = ChartSeriesSelection.decode(seriesPreferences.getStringSet("visible", null))
         private set
+    private fun refreshSeriesPreference() {
+        val next = ChartSeriesSelection.decode(seriesPreferences.getStringSet("visible", null))
+        if (next == visibleMetrics) return
+        val flowChanged = (ChartMetric.WATER_FLOW in visibleMetrics) != (ChartMetric.WATER_FLOW in next) ||
+            (ChartMetric.FLOW in visibleMetrics) != (ChartMetric.FLOW in next)
+        visibleMetrics = next
+        if (selected !in next) selected = null
+        if (flowChanged) {
+            previousRanges = previousRanges - setOf(ChartMetric.WATER_FLOW, ChartMetric.FLOW)
+            previousSteps = previousSteps - setOf(ChartMetric.WATER_FLOW, ChartMetric.FLOW)
+            snapAxisOnNextBuild = true
+            rebuildProjection()
+        } else {
+            updateSelection()
+            requestLayout()
+            plot.invalidate()
+            updateDescription()
+        }
+    }
     fun toggleMetric(metric: ChartMetric): Boolean {
         val next = ChartSeriesSelection.toggle(visibleMetrics, metric)
         if (next == visibleMetrics) return false
+        val flowChanged = metric == ChartMetric.WATER_FLOW || metric == ChartMetric.FLOW
         visibleMetrics = next
         seriesPreferences.edit().putStringSet("visible", next.map { it.name }.toSet()).apply()
         if (selected !in next) selected = null
-        updateSelection()
-        requestLayout() // The live name/unit pairs may occupy a different number of bands.
-        plot.invalidate()
-        updateDescription()
+        if (flowChanged) {
+            previousRanges = previousRanges - setOf(ChartMetric.WATER_FLOW, ChartMetric.FLOW)
+            previousSteps = previousSteps - setOf(ChartMetric.WATER_FLOW, ChartMetric.FLOW)
+            snapAxisOnNextBuild = true
+            rebuildProjection()
+        } else {
+            updateSelection()
+            requestLayout() // The live name/unit pairs may occupy a different number of bands.
+            plot.invalidate()
+            updateDescription()
+        }
         return true
     }
     fun metricReadout(metric: ChartMetric): String {
@@ -208,8 +238,20 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     private val buttons = linkedMapOf<ChartMetric, Button>()
     private val focusIndicators=linkedMapOf<ChartMetric,Drawable>()
     private val liveTiles = linkedMapOf<ChartMetric, android.widget.FrameLayout>()
+    private val liveTileNames = linkedMapOf<ChartMetric, TextView>()
     private val liveValues = linkedMapOf<ChartMetric, Pair<TextView, TextView>>()
     private val liveRanges = linkedMapOf<ChartMetric, TextView>()
+    private var dualFlowBody: LinearLayout? = null
+    private var dualWaterName: TextView? = null
+    private var dualWaterNumber: TextView? = null
+    private var dualCupName: TextView? = null
+    private var dualCupNumber: TextView? = null
+    private var singleFlowDisplayMetric: ChartMetric = ChartMetric.FLOW
+    private fun currentFlowMode(): SharedFlowAxis.Mode =
+        SharedFlowAxis.mode(displayedData(data), unavailableLiveMetrics, historicalSnapshot = standalonePlotMinimumDp != null)
+    private fun activeTileBody(tile: android.widget.FrameLayout): View =
+        if (tile === liveTiles[ChartMetric.FLOW] && dualFlowBody?.visibility == VISIBLE) requireNotNull(dualFlowBody)
+        else tile.getChildAt(0)
     private val liveChart get() = visual != null && !embeddedHistory
     private var renderTimeStart = 0L
     private var renderTimeEnd = 10_000L
@@ -545,7 +587,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         var wantedHeight = dp(48f).toInt()
         val wanted = (0 until legend.childCount).sumOf { index ->
-            val body=(legend.getChildAt(index) as android.widget.FrameLayout).getChildAt(0)
+            val body = activeTileBody(legend.getChildAt(index) as android.widget.FrameLayout)
             body.measure(natural,natural);wantedHeight=maxOf(wantedHeight,body.measuredHeight)
             maxOf(dp(48f).toInt(),body.measuredWidth + itemPaddingPx)
         }
@@ -622,9 +664,11 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             previousRanges, livePauseBaseline = liveChart, liveFlow = liveChart,
             allowLiveExpansion = allowYExpansion, expectedLiveRanges = expectedRanges,
             previousSteps = previousSteps, expandAllLiveAxes = expandAllLiveAxes, includeLiveWeight = liveChart,
-            fixedLiveAxes = liveChart && fixedAxes, fixedInitialTimeSeconds = fixedInitialTimeSeconds)
+            fixedLiveAxes = liveChart && fixedAxes, fixedInitialTimeSeconds = fixedInitialTimeSeconds,
+            visibleLiveMetrics = if (liveChart) visibleMetrics else null)
         var projected = project(false)
-        if (liveChart && !fixedAxes && !yExpansionStarted && points.isNotEmpty() && projected.series.filter { it.metric in liveMetrics }.any { series ->
+        val trackedLiveMetrics = if (liveChart) selectableLiveMetrics.filter { it in visibleMetrics } else liveMetrics
+        if (liveChart && !fixedAxes && !yExpansionStarted && points.isNotEmpty() && projected.series.filter { it.metric in trackedLiveMetrics }.any { series ->
                 val before = previousRanges[series.metric] ?: ChartAxisScale.yAxis(
                     series.metric.initialLow, series.metric.initialHigh, targetDivisions = 5).range
                 series.range != before
@@ -639,7 +683,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         // previousRanges tracks the committed target only; animation frames never feed back.
         // An expansion (optional or clipping) starts a new 3 s batch window so the next optional
         // expansion is evaluated for every live metric at once.
-        val expanded = liveChart && points.isNotEmpty() && target.series.filter { it.metric in liveMetrics }.any { series ->
+        val expanded = liveChart && points.isNotEmpty() && target.series.filter { it.metric in trackedLiveMetrics }.any { series ->
             val before = previousRanges[series.metric]
             before == null || before != series.range
         }
@@ -678,11 +722,38 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                     compoundDrawablePadding = dp(4f).toInt()
                     setCompoundDrawablesRelative(MetricSwatch(metric), null, null, null)
                     setOnClickListener {
+                        if (liveChart && metric == ChartMetric.FLOW) {
+                            when (currentFlowMode()) {
+                                SharedFlowAxis.Mode.DUAL -> {
+                                    selected = SharedFlowAxis.nextDualFocus(selected)
+                                    updateSelection()
+                                    updateDescription()
+                                    plot.invalidate()
+                                    if (standalonePlotMinimumDp != null) {
+                                        showStandaloneMetricInfo(selected ?: ChartMetric.WATER_FLOW)
+                                    }
+                                    return@setOnClickListener
+                                }
+                                SharedFlowAxis.Mode.WATER_ONLY -> {
+                                    if (data.series.none { it.metric == ChartMetric.WATER_FLOW }) {
+                                        if (standalonePlotMinimumDp != null) showStandaloneMetricInfo(ChartMetric.WATER_FLOW)
+                                        return@setOnClickListener
+                                    }
+                                    selected = if (selected == ChartMetric.WATER_FLOW) null else ChartMetric.WATER_FLOW
+                                    updateSelection()
+                                    updateDescription()
+                                    plot.invalidate()
+                                    if (standalonePlotMinimumDp != null) showStandaloneMetricInfo(ChartMetric.WATER_FLOW)
+                                    return@setOnClickListener
+                                }
+                                else -> Unit
+                            }
+                        }
                         if (data.series.none { it.metric == metric }) {
                             if (standalonePlotMinimumDp != null) showStandaloneMetricInfo(metric)
                             return@setOnClickListener
                         }
-                        selected = metric
+                        selected = if (selected == metric) null else metric
                         updateSelection()
                         updateDescription()
                         plot.invalidate()
@@ -777,12 +848,146 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         button.setCompoundDrawablesRelative(null, null, null, null)
         button.text = ""; button.setPadding(0, 0, 0, 0)
         tile.addView(body, android.widget.FrameLayout.LayoutParams(-1, -2, if (standalonePlotMinimumDp != null) android.view.Gravity.CENTER_VERTICAL else android.view.Gravity.TOP))
+        if (metric == ChartMetric.FLOW) {
+            val dual = LinearLayout(context).apply {
+                orientation = VERTICAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(6f).toInt(), dp(2f).toInt(), dp(6f).toInt(), dp(2f).toInt())
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                visibility = GONE
+            }
+            fun buildDualRow(rowMetric: ChartMetric, shortLabelRes: Int, unitText: String): Pair<TextView, TextView> {
+                val row = LinearLayout(context).apply {
+                    orientation = HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    isBaselineAligned = false
+                }
+                val label = palette.text(
+                    context.getString(shortLabelRes),
+                    TaskProductVisualStyle.Type(11, 400, 15),
+                    "product/extraction/metric/$rowMetric/dual-name",
+                ).apply {
+                    setSingleLine(true)
+                    setTextColor(palette.muted)
+                    setCompoundDrawablesRelative(MetricSwatch(rowMetric), null, null, null)
+                    compoundDrawablePadding = dp(4f).toInt()
+                }
+                val num = palette.text(
+                    "—",
+                    TaskProductVisualStyle.Type(13, 500, 17),
+                    "product/extraction/metric/$rowMetric/dual-number",
+                ).apply {
+                    setSingleLine(true)
+                    fontFeatureSettings = "tnum"
+                    gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                    setTextColor(palette.ink)
+                }
+                val unitView = palette.text(
+                    unitText,
+                    TaskProductVisualStyle.Type(11, 400, 15),
+                    "product/extraction/metric/$rowMetric/dual-unit",
+                ).apply {
+                    setSingleLine(true)
+                    setTextColor(palette.muted)
+                }
+                row.addView(label, LayoutParams(-2, -2))
+                row.addView(num, LayoutParams(0, -2, 1f).apply { marginStart = dp(4f).toInt() })
+                row.addView(unitView, LayoutParams(-2, -2).apply { marginStart = dp(2f).toInt() })
+                dual.addView(row, LayoutParams(-1, -2))
+                return label to num
+            }
+            val (wLabel, wNum) = buildDualRow(ChartMetric.WATER_FLOW, R.string.task_chart_water_flow_short, "mL/s")
+            val (cLabel, cNum) = buildDualRow(ChartMetric.FLOW, R.string.task_chart_cup_flow_short, "g/s")
+            dualFlowBody = dual
+            dualWaterName = wLabel
+            dualWaterNumber = wNum
+            dualCupName = cLabel
+            dualCupNumber = cNum
+            tile.addView(dual, android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.CENTER_VERTICAL))
+        }
         tile.addView(button, android.widget.FrameLayout.LayoutParams(-1, -1))
-        liveTiles[metric] = tile; liveValues[metric] = number to unit; liveRanges[metric] = range
+        liveTiles[metric] = tile; liveTileNames[metric] = name; liveValues[metric] = number to unit; liveRanges[metric] = range
         legend.addView(tile)
     }
 
     private fun updateLegendText(metric: ChartMetric, button: Button) {
+        if (liveChart && metric == ChartMetric.FLOW) {
+            val mode = currentFlowMode()
+            val tile = liveTiles[ChartMetric.FLOW]
+            val singleBody = tile?.getChildAt(0)
+            val waterSeries = data.series.firstOrNull { it.metric == ChartMetric.WATER_FLOW }
+            val cupSeries = data.series.firstOrNull { it.metric == ChartMetric.FLOW }
+            val waterLatest = waterSeries?.current?.lastOrNull()?.lastOrNull()?.takeIf {
+                it.elapsedMs == data.observedThroughMs && ChartMetric.WATER_FLOW !in unavailableLiveMetrics
+            }
+            val cupLatest = cupSeries?.current?.lastOrNull()?.lastOrNull()?.takeIf {
+                it.elapsedMs == data.observedThroughMs && ChartMetric.FLOW !in unavailableLiveMetrics
+            }
+            val waterValue = waterLatest?.let { format(it.value) } ?: "—"
+            val cupValue = cupLatest?.let { format(it.value) } ?: "—"
+            val palette = requireNotNull(visual).palette
+            if (mode == SharedFlowAxis.Mode.DUAL && dualFlowBody != null) {
+                val layoutChanged = dualFlowBody?.visibility != VISIBLE
+                singleBody?.visibility = GONE
+                dualFlowBody?.visibility = VISIBLE
+                dualWaterNumber?.let { view ->
+                    if (view.text.toString() != waterValue) view.text = waterValue
+                    view.setTextColor(if (waterValue == "—") palette.muted else palette.ink)
+                }
+                dualCupNumber?.let { view ->
+                    if (view.text.toString() != cupValue) view.text = cupValue
+                    view.setTextColor(if (cupValue == "—") palette.muted else palette.ink)
+                }
+                val sharedRange = (waterSeries ?: cupSeries)?.range?.let { "${format(it.low)}–${format(it.high)} mL/s · g/s" }.orEmpty()
+                liveRanges[ChartMetric.FLOW]?.let { if (it.text.toString() != sharedRange) it.text = sharedRange }
+                button.contentDescription =
+                    "${metricName(ChartMetric.WATER_FLOW)} $waterValue mL/s; ${metricName(ChartMetric.FLOW)} $cupValue g/s; $sharedRange; " +
+                    context.getString(R.string.task_chart_hint)
+                button.isEnabled = standalonePlotMinimumDp != null || waterSeries != null || cupSeries != null
+                if (layoutChanged) requestLayout()
+                return
+            }
+            val layoutChanged = dualFlowBody?.visibility == VISIBLE
+            dualFlowBody?.visibility = GONE
+            singleBody?.visibility = VISIBLE
+            val activeMetric = if (mode == SharedFlowAxis.Mode.WATER_ONLY) ChartMetric.WATER_FLOW else ChartMetric.FLOW
+            val activeSeries = if (activeMetric == ChartMetric.WATER_FLOW) waterSeries else cupSeries
+            val activeLatest = if (activeMetric == ChartMetric.WATER_FLOW) waterLatest else cupLatest
+            val activeValue = if (activeMetric == ChartMetric.WATER_FLOW) waterValue else cupValue
+            val nameView = liveTileNames[ChartMetric.FLOW]
+            if (singleFlowDisplayMetric != activeMetric && nameView != null) {
+                singleFlowDisplayMetric = activeMetric
+                nameView.text = metricName(activeMetric)
+                nameView.setCompoundDrawablesRelative(MetricSwatch(activeMetric), null, null, null)
+                if (!liveCompactChrome) {
+                    val color = metricColor(activeMetric)
+                    nameView.setTextColor(color)
+                    liveValues[ChartMetric.FLOW]?.let { (num, unitView) ->
+                        num.setTextColor(color); unitView.setTextColor(color)
+                    }
+                }
+            }
+            liveValues[ChartMetric.FLOW]?.let { (numberView, unitView) ->
+                val expectedUnit = displayUnit(activeMetric)
+                if (unitView.text.toString() != expectedUnit) unitView.text = expectedUnit
+                if (numberView.text.toString() != activeValue) numberView.text = activeValue
+                if (liveCompactChrome) {
+                    numberView.setTextColor(if (activeValue == "—") palette.muted else palette.ink)
+                }
+            }
+            val range = activeSeries?.range?.let { "${format(it.low)}–${format(it.high)} ${displayUnit(activeMetric)}" }
+                ?: context.getString(R.string.task_chart_missing_scale)
+            liveRanges[ChartMetric.FLOW]?.let { if (it.text.toString() != range) it.text = range }
+            val sourceNote = if (activeMetric == ChartMetric.WATER_FLOW)
+                context.getString(R.string.task_chart_water_flow_source)
+            else context.getString(R.string.task_chart_flow_source)
+            button.contentDescription = "${metricName(activeMetric)} $activeValue ${displayUnit(activeMetric)}; $range; $sourceNote; " +
+                (if (activeMetric == ChartMetric.FLOW && activeLatest == null) context.getString(R.string.task_chart_flow_unavailable) + "; " else "") +
+                context.getString(R.string.task_chart_hint)
+            button.isEnabled = standalonePlotMinimumDp != null || activeSeries != null && (activeMetric != ChartMetric.FLOW || activeLatest != null)
+            if (layoutChanged) requestLayout()
+            return
+        }
         val series = data.series.firstOrNull { it.metric == metric }
         if (liveChart) {
             val latest = series?.current?.lastOrNull()?.lastOrNull()?.takeIf {
@@ -844,17 +1049,47 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     }
 
     private fun updateSelection() {
+        val flowMode = if (liveChart) currentFlowMode() else SharedFlowAxis.Mode.CUP_ONLY
         buttons.forEach { (metric, button) ->
             // The initial pressure axis is focused without dimming other current curves.
-            val focused = focusMetric == metric
-            if(liveCompactChrome) liveTiles[metric]?.let { tile ->
-                val name=(tile.getChildAt(0) as LinearLayout).getChildAt(0) as TextView
-                val face=TaskTypography.face(context,if(focused) 500 else 400)
-                if(name.typeface!==face) name.typeface=face
-                val palette=requireNotNull(visual).palette
-                name.setTextColor(if(focused) palette.ink else palette.muted)
-                val marker=if(focused) focusIndicators.getOrPut(metric) {MetricFocusIndicator(metric)} else null
-                if(tile.foreground!==marker) tile.foreground=marker
+            val focused = if (liveChart && metric == ChartMetric.FLOW) {
+                when (flowMode) {
+                    SharedFlowAxis.Mode.DUAL -> focusMetric == ChartMetric.WATER_FLOW || focusMetric == ChartMetric.FLOW
+                    SharedFlowAxis.Mode.WATER_ONLY -> focusMetric == ChartMetric.WATER_FLOW
+                    else -> focusMetric == ChartMetric.FLOW
+                }
+            } else focusMetric == metric
+            val indicatorMetric = if (liveChart && metric == ChartMetric.FLOW) {
+                when {
+                    focusMetric == ChartMetric.WATER_FLOW -> ChartMetric.WATER_FLOW
+                    focusMetric == ChartMetric.FLOW -> ChartMetric.FLOW
+                    flowMode == SharedFlowAxis.Mode.WATER_ONLY -> ChartMetric.WATER_FLOW
+                    else -> ChartMetric.FLOW
+                }
+            } else metric
+            if (liveCompactChrome) liveTiles[metric]?.let { tile ->
+                val palette = requireNotNull(visual).palette
+                if (metric == ChartMetric.FLOW && flowMode == SharedFlowAxis.Mode.DUAL) {
+                    val waterFocused = focusMetric == ChartMetric.WATER_FLOW
+                    val cupFocused = focusMetric == ChartMetric.FLOW
+                    dualWaterName?.let { label ->
+                        val face = TaskTypography.face(context, if (waterFocused) 500 else 400)
+                        if (label.typeface !== face) label.typeface = face
+                        label.setTextColor(if (waterFocused) palette.ink else palette.muted)
+                    }
+                    dualCupName?.let { label ->
+                        val face = TaskTypography.face(context, if (cupFocused) 500 else 400)
+                        if (label.typeface !== face) label.typeface = face
+                        label.setTextColor(if (cupFocused) palette.ink else palette.muted)
+                    }
+                } else {
+                    val name = liveTileNames[metric] ?: (tile.getChildAt(0) as LinearLayout).getChildAt(0) as TextView
+                    val face = TaskTypography.face(context, if (focused) 500 else 400)
+                    if (name.typeface !== face) name.typeface = face
+                    name.setTextColor(if (focused) palette.ink else palette.muted)
+                }
+                val marker = if (focused) focusIndicators.getOrPut(indicatorMetric) { MetricFocusIndicator(indicatorMetric) } else null
+                if (tile.foreground !== marker) tile.foreground = marker
             }
             if (button.isSelected != focused) {
                 button.isSelected = focused
@@ -930,11 +1165,14 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         super.onAttachedToWindow()
         if (liveChart) {
             axisPreferences.registerOnSharedPreferenceChangeListener(axisPreferenceListener)
+            seriesPreferences.registerOnSharedPreferenceChangeListener(seriesPreferenceListener)
             refreshAxisPreference()
+            refreshSeriesPreference()
         }
     }
     override fun onDetachedFromWindow() {
         axisPreferences.unregisterOnSharedPreferenceChangeListener(axisPreferenceListener)
+        seriesPreferences.unregisterOnSharedPreferenceChangeListener(seriesPreferenceListener)
         dismissInspection()
         finishAxisAnimation()
         super.onDetachedFromWindow()
@@ -979,6 +1217,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     private fun metricName(metric: ChartMetric) = context.getString(when (metric) {
         ChartMetric.PRESSURE -> R.string.task_chart_pressure
         ChartMetric.WATER -> R.string.task_chart_water
+        ChartMetric.WATER_FLOW -> R.string.task_chart_water_flow
         ChartMetric.YIELD -> R.string.chart_series_yield
         ChartMetric.WEIGHT -> R.string.task_chart_weight
         ChartMetric.FLOW -> R.string.task_chart_flow
@@ -1000,6 +1239,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             ChartMetric.WATER -> if (dark) "#A89BFF" else "#6D5BD0"
             ChartMetric.WEIGHT, ChartMetric.YIELD -> if (dark) "#F485B1" else "#B83B6E"
             ChartMetric.FLOW -> if (dark) "#4CD8A7" else "#0D9468"
+            ChartMetric.WATER_FLOW -> if (dark) "#33C9E8" else "#007796"
             ChartMetric.TEMPERATURE -> if (dark) "#F6B655" else "#D97706"
         })
     }
@@ -1106,14 +1346,14 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                 val unspecified=MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED)
                 val itemPad = dp(if (compactPhoneStandalone) 8f else 16f).toInt()
                 val widths=(0 until childCount).map { i ->
-                    val body=(getChildAt(i) as android.widget.FrameLayout).getChildAt(0)
+                    val body=activeTileBody(getChildAt(i) as android.widget.FrameLayout)
                     body.measure(unspecified,unspecified)
                     maxOf(dp(48f).toInt(), body.measuredWidth + itemPad)
                 }
                 if(widths.sum()<=available) {
                     var wantedHeight=dp(48f).toInt()
                     widths.forEachIndexed { i,w ->
-                        val body=(getChildAt(i) as android.widget.FrameLayout).getChildAt(0)
+                        val body=activeTileBody(getChildAt(i) as android.widget.FrameLayout)
                         wantedHeight=maxOf(wantedHeight,body.measuredHeight)
                     }
                     widths.forEachIndexed { i,w -> getChildAt(i).measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(wantedHeight,MeasureSpec.EXACTLY)) }
@@ -1137,7 +1377,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                 if (liveChart) {
                     // Font scaling grows height normally. Only horizontal content fit decides wrapping.
                     // The body's natural width includes the name/swatch, atomic number+unit, range and padding.
-                    val body = (child as android.widget.FrameLayout).getChildAt(0)
+                    val body = activeTileBody(child as android.widget.FrameLayout)
                     val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
                     body.measure(natural, natural)
                     standaloneNaturalWidth = maxOf(standaloneNaturalWidth, body.measuredWidth)
@@ -1158,7 +1398,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                 if (liveChart) {
                     // FrameLayout's MATCH_PARENT second pass can narrow the body after its
                     // wrap-content height was chosen. Measure the final column first instead.
-                    val body = (child as android.widget.FrameLayout).getChildAt(0)
+                    val body = activeTileBody(child as android.widget.FrameLayout)
                     body.measure(MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
                     val tileHeight = maxOf(dp(48f).toInt(), body.measuredHeight)
@@ -1193,7 +1433,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                             visibleLeft = minOf(visibleLeft, rect.left); visibleRight = maxOf(visibleRight, rect.right)
                         } else if (view is ViewGroup) for (index in 0 until view.childCount) include(view.getChildAt(index))
                     }
-                    for (index in 0 until childCount) include((getChildAt(index) as android.widget.FrameLayout).getChildAt(0))
+                    for (index in 0 until childCount) include(activeTileBody(getChildAt(index) as android.widget.FrameLayout))
                     if (visibleLeft <= visibleRight) {
                         val target = if (standaloneLegendOverlapsAxes) standaloneLegendCenterPx else width / 2f
                         val delta = kotlin.math.round(target - (visibleLeft + visibleRight) / 2f).toInt()

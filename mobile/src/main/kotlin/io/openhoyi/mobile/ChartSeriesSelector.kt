@@ -119,6 +119,7 @@ internal class ChartSeriesSelector(
                 val name = context.getString(when (metric) {
                     ChartMetric.PRESSURE -> R.string.task_chart_pressure
                     ChartMetric.WATER -> R.string.task_chart_water
+                    ChartMetric.WATER_FLOW -> R.string.task_chart_water_flow
                     ChartMetric.FLOW -> R.string.task_chart_flow
                     ChartMetric.TEMPERATURE -> R.string.task_chart_temperature
                     ChartMetric.YIELD -> R.string.chart_series_yield

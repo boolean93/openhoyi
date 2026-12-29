@@ -1,5 +1,10 @@
 <resources>
-    <string name="task_chart_flow">Flow</string>
+    <string name="task_chart_flow">Cup flow</string>
+    <string name="task_chart_water_flow">Water flow</string>
+    <string name="task_chart_flow_shared">Flow</string>
+    <string name="task_chart_water_flow_short">Water</string>
+    <string name="task_chart_cup_flow_short">Cup</string>
+    <string name="task_chart_water_flow_source">Machine flowmeter water flow</string>
     <string name="task_chart_flow_unavailable">Cup flow estimated from scale weight; waiting for valid samples</string>
     <string name="task_chart_flow_source">Cup flow estimated from scale weight</string>
 </resources>

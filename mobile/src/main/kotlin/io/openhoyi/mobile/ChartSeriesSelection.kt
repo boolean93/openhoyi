@@ -7,8 +7,10 @@ internal object ChartSeriesSelection {
         selectableLiveMetrics.firstOrNull { it.name == name }
     }?.toSet()?.takeIf { it.isNotEmpty() } ?: defaults
     fun animationState(state: LiveAxisAnimation.AxisState, visible: Set<ChartMetric>): LiveAxisAnimation.AxisState =
-        if (ChartMetric.YIELD in visible) state else state.copy(
-            ranges = state.ranges - ChartMetric.YIELD, steps = state.steps - ChartMetric.YIELD)
+        state.copy(
+            ranges = state.ranges.filterKeys { it in visible },
+            steps = state.steps.filterKeys { it in visible },
+        )
     fun toggle(current: Set<ChartMetric>, metric: ChartMetric): Set<ChartMetric> =
         if (metric !in current) current + metric else (current - metric).takeIf { it.isNotEmpty() } ?: current
 }
