@@ -65,6 +65,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         val app = host.application as MobileApplication
         val cfg = resources.configuration
         val inventory = app.beanInventoryResult.getOrNull()
+        val defaultCfg = app.defaultBeanPreferences.current()
         return TabRenderFingerprint.BeanTab(
             inventoryAvailable = inventory != null,
             inventoryRevision = inventory?.revision ?: -1L,
@@ -78,6 +79,8 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             localeTag = cfg.locales[0].toLanguageTag(),
             fontScale = cfg.fontScale,
             uiMode = cfg.uiMode,
+            defaultBeanId = defaultCfg?.beanId,
+            defaultBeanDoseMg = defaultCfg?.doseMg,
         )
     }
     override fun onResume() {
@@ -554,6 +557,18 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             productStyle.add(metadata, brewLoopCard, 12)
             productStyle.add(brewLoopCard, productStyle.text(getString(R.string.beans_brew_loop_title), TaskProductVisualStyle.section,
                 "product/inventory/brew-loop/title"))
+            DefaultBeanUi.addDefaultBeanRow(
+                activity = host,
+                app = app,
+                style = productStyle,
+                parent = brewLoopCard,
+                beanId = item.batch.bean.id,
+                batchId = item.batch.id,
+                beanName = resolvedName,
+                tagPrefix = "product/inventory",
+                onChanged = { rerender.run() },
+            )
+            productStyle.divider(brewLoopCard, 4, 2)
             val curveRow = productStyle.row("product/inventory/default-curve").apply {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = productStyle.dp(48)
@@ -788,7 +803,16 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             }
             val identity = productStyle.column("$semantic/identity")
             val metaParts = beanInventoryV3Support.rowMetaParts(host, app, item.batch)
-            productStyle.add(identity, productStyle.text(resolvedName, TaskProductVisualStyle.body, "$semantic/name"))
+            val isDefaultBean = app.defaultBeanPreferences.isDefaultBean(item.batch.bean.id)
+            val nameView = productStyle.text(resolvedName, TaskProductVisualStyle.body, "$semantic/name")
+            if (isDefaultBean) {
+                productStyle.add(
+                    identity,
+                    DefaultBeanUi.createNameWithDefaultBadge(host, productStyle, nameView, "$semantic/default-badge"),
+                )
+            } else {
+                productStyle.add(identity, nameView)
+            }
             val batchPrefix = listOfNotNull(
                 getString(R.string.beans_batch_id, batchNo),
                 metaParts.identityMeta,

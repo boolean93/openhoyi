@@ -63,6 +63,7 @@ class ExtractionActivity : ThemedActivity() {
     private lateinit var reviewToolsButton: View
     private var automaticReviewId: String? = null
     private var unbindAutomaticReview: (() -> Unit)? = null
+    private var stopDefaultBeanObserver: (() -> Unit)? = null
     private var automaticReviewDialog: AlertDialog? = null
     private lateinit var chooseCurve: Button
     private lateinit var connectDevices: Button
@@ -491,6 +492,10 @@ class ExtractionActivity : ThemedActivity() {
         feedbackUi.start()
         super.onStart(); visible = true
         if (!bound) bound = bindService(Intent(this, MobileService::class.java), connection, 0)
+        stopDefaultBeanObserver?.invoke()
+        stopDefaultBeanObserver = (application as MobileApplication).defaultBeanPreferences.observe {
+            handler.post { if (visible && !isFinishing && !isDestroyed) render() }
+        }
         handler.post(refresh)
         if (!BuildConfig.MOCK_MODE) requestSafetyNotificationsOnce()
     }
@@ -502,6 +507,7 @@ class ExtractionActivity : ThemedActivity() {
         visible = false; handler.removeCallbacks(refresh)
         toolsDialog?.dismiss(); toolsDialog = null; toolsPanel = null
         unbindAutomaticReview?.invoke(); unbindAutomaticReview = null; automaticReviewId = null
+        stopDefaultBeanObserver?.invoke(); stopDefaultBeanObserver = null
         if (::automaticReview.isInitialized) automaticReview.clearMenu()
         if (::compactBeanBinder.isInitialized) compactBeanBinder.release()
         release(); super.onStop()
@@ -739,20 +745,32 @@ class ExtractionActivity : ThemedActivity() {
         } else null
         val preparedDose = if (!active) currentPreparation?.takeIf { it.shotId == null } else null
         val readyPreparedDose = preparedDose?.takeIf { it.isReadyForBrew }
+        val effectiveBeanState = if (!active) app.effectiveBeanState(includeExplicitPending = true)
+            else DefaultBeanResolver.EffectiveBeanState.None
+        val defaultReadyBean = effectiveBeanState as? DefaultBeanResolver.EffectiveBeanState.DefaultReady
+        val suppressIdleCupBean = !active && (
+            effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.SkippedForNextShot ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultDepleted ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultArchived ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultMissing
+            )
         val cupBeanId = cupNotes?.beanId?.takeIf { it.isNotBlank() } ?: claimedCupDose?.beanId
         val cupBeanName = cupNotes?.let { n ->
             n.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(n.beanId, it) }
         } ?: claimedCupDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         val cupDoseMg = cupNotes?.doseMg ?: claimedCupDose?.amountMg
-        val shownBeanName = if (!active && readyPreparedDose != null) {
-            app.beanDisplayNameFor(readyPreparedDose.beanId, readyPreparedDose.beanName)
-        } else {
-            cupBeanName ?: readyPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        val shownBeanName = when {
+            suppressIdleCupBean -> null
+            !active && readyPreparedDose != null -> app.beanDisplayNameFor(readyPreparedDose.beanId, readyPreparedDose.beanName)
+            !active && defaultReadyBean != null -> defaultReadyBean.beanName
+            else -> cupBeanName ?: readyPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         }
-        val shownDoseMg = if (!active && readyPreparedDose != null) {
-            readyPreparedDose.amountMg
-        } else {
-            cupDoseMg ?: readyPreparedDose?.amountMg
+        val shownDoseMg = when {
+            suppressIdleCupBean -> null
+            !active && readyPreparedDose != null -> readyPreparedDose.amountMg
+            !active && defaultReadyBean != null -> defaultReadyBean.doseMg
+            else -> cupDoseMg ?: readyPreparedDose?.amountMg
         }
         recipeSummary.present(linkedMapOf(
             R.string.task_recipe_temperature to recipe?.temperatureC?.let { "$it °C" },
@@ -822,6 +840,7 @@ class ExtractionActivity : ThemedActivity() {
             cupBeanName = cupBeanName,
             cupDoseMg = cupDoseMg,
             preferredBatchId = claimedCupDose?.batchId,
+            effectiveBeanState = effectiveBeanState,
         )
         compactClock.show((if (inlineGuidance) "" else shownShotLabel + " · ") + elapsedText +
             if (BuildConfig.MOCK_MODE) " · Mock" else "")

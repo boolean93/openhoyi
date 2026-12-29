@@ -109,4 +109,38 @@
     <string name="extraction_bean_info_last_grind">Last grind</string>
     <string name="extraction_bean_info_next_adjustment">Next cup</string>
     <string name="extraction_bean_info_change">Change bean / dose</string>
+
+    <!-- Persistent default extraction bean -->
+    <string name="default_bean_badge">Default</string>
+    <string name="default_bean_toggle_label">Default brew bean</string>
+    <string name="default_bean_dose_chip">Default dose %1$s g</string>
+    <string name="default_bean_dose_dialog_title">Set default dose</string>
+    <string name="default_bean_dose_dialog_hint">Used automatically when brewing with this bean</string>
+    <string name="default_bean_dose_save">Save</string>
+    <string name="default_bean_dose_invalid">Enter a weight between 0 and 1000 g</string>
+    <string name="dose_set_default_checkbox">Also set as default brew bean</string>
+    <string name="dose_set_default_already">Current default brew bean</string>
+    <string name="dose_set_default_replace_hint">Replaces “%1$s”</string>
+    <string name="extraction_bean_default_ready_desc">Default bean %1$s %2$s g ready, tap to view or adjust</string>
+    <string name="extraction_bean_skip_action">Skip this cup</string>
+    <string name="extraction_bean_restore_short">↺ %1$sg</string>
+    <string name="extraction_bean_restore_desc">Skipped default bean %1$s for this cup, tap to restore %2$s g</string>
+    <string name="extraction_bean_set_as_default">Set as default</string>
+    <string name="extraction_bean_clear_default">Remove default</string>
+    <string name="extraction_bean_cancel_override">Cancel override, use default</string>
+    <string name="extraction_bean_override_notice">This cup only; reverts to default “%1$s” after brewing</string>
+    <string name="extraction_bean_warn_insufficient_short">%1$sg left</string>
+    <string name="extraction_bean_warn_depleted_short">Empty</string>
+    <string name="extraction_bean_warn_disabled_short">Archived</string>
+    <string name="extraction_bean_fallback_insufficient_title">Default bean low on stock</string>
+    <string name="extraction_bean_fallback_insufficient_body">%1$s has %2$s g left, below your %3$s g default dose. You can still brew without tracking beans, or choose an option:</string>
+    <string name="extraction_bean_fallback_use_remaining">Use remaining %1$s g</string>
+    <string name="extraction_bean_fallback_depleted_title">Default bean is empty</string>
+    <string name="extraction_bean_fallback_depleted_body">%1$s has no stock left. You can still brew without tracking beans, or switch your default bean:</string>
+    <string name="extraction_bean_fallback_disabled_title">Default bean unavailable</string>
+    <string name="extraction_bean_fallback_disabled_body">%1$s is archived or unavailable. You can still brew without tracking beans, or switch your default bean:</string>
+    <string name="extraction_bean_fallback_change_default">Choose new default</string>
+    <string name="home_dose_default_ready">Default brew bean (auto-applied)</string>
+    <string name="home_dose_default_skipped">Default bean skipped for this cup</string>
+    <string name="home_dose_default_unavailable">Default bean low or unavailable</string>
 </resources>

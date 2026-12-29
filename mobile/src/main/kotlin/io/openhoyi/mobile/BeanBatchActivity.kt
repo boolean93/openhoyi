@@ -298,6 +298,18 @@ class BeanBatchActivity : ThemedActivity() {
             }
         }
         style.add(infoCard, style.text(getString(R.string.batch_information), TaskProductVisualStyle.section))
+        DefaultBeanUi.addDefaultBeanRow(
+            activity = this,
+            app = app,
+            style = style,
+            parent = infoCard,
+            beanId = item.batch.bean.id,
+            batchId = item.batch.id,
+            beanName = resolvedName,
+            tagPrefix = "product/batch",
+            onChanged = { render() },
+        )
+        style.divider(infoCard, 4, 2)
         val dates = style.column("product/batch/dates")
         listOf(
             R.string.beans_purchased to item.batch.purchasedOn,

@@ -365,6 +365,7 @@ internal class ExtractionBeanQuickActionView(
     }
 
     private var appliedTone = Tone.NONE
+    private var appliedLeadingIcon = true
 
     init {
         orientation = HORIZONTAL
@@ -380,29 +381,30 @@ internal class ExtractionBeanQuickActionView(
         visibility = View.GONE
     }
 
-    fun render(tone: Tone, text: String, description: String) {
-        if (appliedTone != tone) {
+    fun render(tone: Tone, text: String, description: String, showLeadingIcon: Boolean = true) {
+        if (appliedTone != tone || appliedLeadingIcon != showLeadingIcon) {
             appliedTone = tone
+            appliedLeadingIcon = showLeadingIcon
             when (tone) {
                 Tone.REFILL -> {
                     background = refillBg
                     label.setTextColor(refillInk)
-                    label.setCompoundDrawablesRelative(refillRingIcon, null, null, null)
-                    label.compoundDrawablePadding = dp(6)
+                    label.setCompoundDrawablesRelative(if (showLeadingIcon) refillRingIcon else null, null, null, null)
+                    label.compoundDrawablePadding = if (showLeadingIcon) dp(6) else 0
                     seamDivider.setBackgroundColor(if (brightPrimarySurface) 0x24000000 else 0x24FFFFFF)
                 }
                 Tone.READY -> {
                     background = readyBg
                     label.setTextColor(readyInk)
-                    label.setCompoundDrawablesRelative(readyBeanIcon, null, null, null)
-                    label.compoundDrawablePadding = dp(6)
+                    label.setCompoundDrawablesRelative(if (showLeadingIcon) readyBeanIcon else null, null, null, null)
+                    label.compoundDrawablePadding = if (showLeadingIcon) dp(6) else 0
                     seamDivider.setBackgroundColor(if (brightPrimarySurface) Color.TRANSPARENT else 0x24FFFFFF)
                 }
                 Tone.WARNING -> {
                     background = warnBg
                     label.setTextColor(warnInk)
-                    label.setCompoundDrawablesRelative(warnAlertIcon, null, null, null)
-                    label.compoundDrawablePadding = dp(6)
+                    label.setCompoundDrawablesRelative(if (showLeadingIcon) warnAlertIcon else null, null, null, null)
+                    label.compoundDrawablePadding = if (showLeadingIcon) dp(6) else 0
                     seamDivider.setBackgroundColor(if (brightPrimarySurface) Color.TRANSPARENT else 0x24FFFFFF)
                 }
                 Tone.NONE -> Unit
@@ -415,6 +417,7 @@ internal class ExtractionBeanQuickActionView(
 
     fun hide() {
         appliedTone = Tone.NONE
+        appliedLeadingIcon = true
         setOnClickListener(null)
         setOnLongClickListener(null)
         isLongClickable = false
@@ -458,6 +461,7 @@ internal class ExtractionHeaderBeanBinder(
         cupBeanName: String?,
         cupDoseMg: Long?,
         preferredBatchId: String?,
+        effectiveBeanState: DefaultBeanResolver.EffectiveBeanState = DefaultBeanResolver.EffectiveBeanState.None,
     ) {
         bindHeaderText(
             app = app,
@@ -469,6 +473,7 @@ internal class ExtractionHeaderBeanBinder(
             cupBeanName = cupBeanName,
             cupDoseMg = cupDoseMg,
             preferredBatchId = preferredBatchId,
+            effectiveBeanState = effectiveBeanState,
         )
         bindQuickAction(
             app = app,
@@ -480,6 +485,7 @@ internal class ExtractionHeaderBeanBinder(
             cupBeanName = cupBeanName,
             cupDoseMg = cupDoseMg,
             preferredBatchId = preferredBatchId,
+            effectiveBeanState = effectiveBeanState,
         )
     }
 
@@ -493,16 +499,51 @@ internal class ExtractionHeaderBeanBinder(
         cupBeanName: String?,
         cupDoseMg: Long?,
         preferredBatchId: String?,
+        effectiveBeanState: DefaultBeanResolver.EffectiveBeanState,
     ) {
-        val showPrepared = !active && nextPreparedDose != null
-        val preparedName = nextPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        // When idle and explicitly skipped or default bean has a stock/disabled fallback warning,
+        // hide the header bean text so stale bean names never mislead before starting the next shot.
+        if (!active && (
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.SkippedForNextShot ||
+                    effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient ||
+                    effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultDepleted ||
+                    effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultArchived ||
+                    effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultMissing
+                )
+        ) {
+            setTextIfChanged("")
+            beanView.contentDescription = ""
+            beanView.setOnClickListener(null)
+            beanView.isClickable = false
+            beanView.visibility = View.GONE
+            return
+        }
+
+        val defaultReady = if (!active) effectiveBeanState as? DefaultBeanResolver.EffectiveBeanState.DefaultReady else null
+        val explicitOverride = if (!active) effectiveBeanState as? DefaultBeanResolver.EffectiveBeanState.ExplicitOverride else null
+        val showPrepared = !active && (nextPreparedDose != null || defaultReady != null)
+        val preparedName = when {
+            nextPreparedDose != null -> app.beanDisplayNameFor(nextPreparedDose.beanId, nextPreparedDose.beanName)
+            defaultReady != null -> defaultReady.beanName
+            else -> null
+        }
+        val preparedDoseMg = when {
+            nextPreparedDose != null -> nextPreparedDose.amountMg
+            defaultReady != null -> defaultReady.doseMg
+            else -> null
+        }
+        val preparedConfirmed = when {
+            nextPreparedDose != null -> nextPreparedDose.isReadyForBrew
+            defaultReady != null -> true
+            else -> false
+        }
         val display = ExtractionHeaderBean.resolve(
             observedCup = !showPrepared && observedCup,
             cupBeanName = cupBeanName,
             cupDoseMg = cupDoseMg,
             preparedBeanName = if (showPrepared) preparedName else null,
-            preparedDoseMg = if (showPrepared) nextPreparedDose?.amountMg else null,
-            preparedConfirmed = nextPreparedDose?.isReadyForBrew == true,
+            preparedDoseMg = if (showPrepared) preparedDoseMg else null,
+            preparedConfirmed = preparedConfirmed,
         )
         if (display == null) {
             setTextIfChanged("")
@@ -512,10 +553,24 @@ internal class ExtractionHeaderBeanBinder(
             beanView.visibility = View.GONE
             return
         }
-        val activeBeanId = if (showPrepared) nextPreparedDose?.beanId else cupBeanId
-        val activeBeanName = if (showPrepared) preparedName else cupBeanName
-        val activeDoseMg = if (showPrepared) nextPreparedDose?.amountMg else cupDoseMg
-        val activeBatchId = if (showPrepared) nextPreparedDose?.batchId else preferredBatchId
+        val activeBeanId = when {
+            !active && nextPreparedDose != null -> nextPreparedDose.beanId
+            defaultReady != null -> defaultReady.beanId
+            else -> cupBeanId
+        }
+        val activeBeanName = when {
+            showPrepared -> preparedName
+            else -> cupBeanName
+        }
+        val activeDoseMg = when {
+            showPrepared -> preparedDoseMg
+            else -> cupDoseMg
+        }
+        val activeBatchId = when {
+            !active && nextPreparedDose != null -> nextPreparedDose.batchId
+            defaultReady != null -> defaultReady.batchId
+            else -> preferredBatchId
+        }
 
         setTextIfChanged(display.label)
         beanView.setTextColor(if (display.unconfirmed) visual.warningInk else style.muted)
@@ -535,44 +590,59 @@ internal class ExtractionHeaderBeanBinder(
             beanView.isFocusable = true
         }
         beanView.setOnClickListener {
-            showBeanInfoDialog(
-                app = app,
-                beanId = activeBeanId,
-                beanName = activeBeanName,
-                doseMg = activeDoseMg,
-                batchId = activeBatchId,
-                canChangeBean = canOpenBeanPrep,
-            )
+            when {
+                !active && canOpenBeanPrep && defaultReady != null -> showDefaultBeanInfoDialog(
+                    app = app,
+                    beanId = defaultReady.beanId,
+                    beanName = defaultReady.beanName,
+                    doseMg = defaultReady.doseMg,
+                    batchId = defaultReady.batchId,
+                )
+                !active && canOpenBeanPrep && explicitOverride != null && explicitOverride.overridesDifferentDefault -> showOverrideBeanInfoDialog(
+                    app = app,
+                    override = explicitOverride,
+                )
+                !active && canOpenBeanPrep && explicitOverride != null &&
+                    !explicitOverride.defaultBeanId.isNullOrBlank() &&
+                    explicitOverride.defaultBeanId == explicitOverride.dose.beanId -> showDefaultBeanInfoDialog(
+                    app = app,
+                    beanId = explicitOverride.dose.beanId,
+                    beanName = app.beanDisplayNameFor(explicitOverride.dose.beanId, explicitOverride.dose.beanName),
+                    doseMg = explicitOverride.dose.amountMg,
+                    batchId = explicitOverride.dose.batchId,
+                )
+                else -> showBeanInfoDialog(
+                    app = app,
+                    beanId = activeBeanId,
+                    beanName = activeBeanName,
+                    doseMg = activeDoseMg,
+                    batchId = activeBatchId,
+                    canChangeBean = canOpenBeanPrep,
+                )
+            }
         }
         beanView.visibility = View.VISIBLE
     }
 
-    private fun showBeanInfoDialog(
-        app: MobileApplication,
-        beanId: String?,
-        beanName: String?,
-        doseMg: Long?,
-        batchId: String?,
-        canChangeBean: Boolean,
-    ) {
-        if (activity.isFinishing || activity.isDestroyed) return
-        val dialIn = app.latestDialInNoteForBean(beanId)
-        val lastGrind = dialIn?.grind ?: beanId?.let { app.lastGrindForBean(it) }
-        val flavorNotes = beanId?.let { app.beanFlavorFor(it) }
-        val model = ExtractionHeaderBean.buildInfoDialogModel(
-            beanName = beanName,
-            doseMg = doseMg,
-            flavorNotes = flavorNotes,
-            lastGrind = lastGrind,
-            nextAdjustment = dialIn?.nextAdjustment,
-            labels = ExtractionHeaderBean.InfoDialogLabels.from(activity),
-        ) ?: return
-
-        beanInfoDialog?.dismiss()
+    private fun buildInfoRowsView(
+        model: ExtractionHeaderBean.InfoDialogModel,
+        topNotice: String? = null,
+    ): LinearLayout {
         val body = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             tag = "product/extraction/bean-info-dialog"
             setPadding(0, dp(4), 0, dp(4))
+        }
+        if (!topNotice.isNullOrBlank()) {
+            val notice = style.text(topNotice, TaskProductVisualStyle.auxiliary, "product/extraction/bean-info-notice", secondary = true).apply {
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = GradientDrawable().apply {
+                    setColor(style.page)
+                    setStroke(dp(1).coerceAtLeast(1), style.border)
+                    cornerRadius = dp(10).toFloat()
+                }
+            }
+            body.addView(notice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
         model.rows.forEachIndexed { idx, rowData ->
             val tile = LinearLayout(activity).apply {
@@ -598,6 +668,326 @@ internal class ExtractionHeaderBeanBinder(
                 },
             )
         }
+        return body
+    }
+
+    private fun showStyledBeanDialog(
+        title: String,
+        showDefaultBadge: Boolean,
+        body: View,
+        horizontalActions: Pair<AppDialog.Action, AppDialog.Action>? = null,
+        verticalActions: List<Pair<AppDialog.Action, Boolean>> = emptyList(),
+        footerLink: Pair<String, () -> Unit>? = null,
+        dialogTag: String = "product/extraction/default-bean-dialog",
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        beanInfoDialog?.dismiss()
+
+        val shell = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = dialogTag
+            background = GradientDrawable().apply {
+                setColor(style.surface)
+                cornerRadius = dp(if (style.studio) 20 else 16).toFloat()
+                if (style.studio) setStroke(dp(1).coerceAtLeast(1), style.border)
+            }
+        }
+        val titleView = style.text(title, TaskProductVisualStyle.section, "app-dialog-title").apply {
+            setSingleLine(false)
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
+        }
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            setPadding(dp(24), dp(20), dp(24), dp(12))
+        }
+        if (showDefaultBadge) {
+            val row = DefaultBeanUi.createNameWithDefaultBadge(
+                activity,
+                style,
+                titleView,
+                "product/extraction/bean-info/default-badge",
+            )
+            header.addView(row, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            header.addView(titleView, LinearLayout.LayoutParams(-1, -2))
+        }
+        shell.addView(header, LinearLayout.LayoutParams(-1, -2))
+
+        val scroller = android.widget.ScrollView(activity).apply {
+            tag = "app-dialog-body"
+            isFillViewport = false
+            addView(body, ViewGroup.LayoutParams(-1, -2))
+        }
+        shell.addView(
+            scroller,
+            LinearLayout.LayoutParams(-1, 0, 1f).apply {
+                marginStart = dp(24)
+                marginEnd = dp(24)
+            },
+        )
+
+        val dialog = android.app.AlertDialog.Builder(activity).setView(shell).create()
+        val actionsBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(if (footerLink != null) 6 else 16))
+        }
+        if (horizontalActions != null) {
+            val (leftAction, rightAction) = horizontalActions
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                tag = "app-dialog-actions"
+            }
+            val leftBtn = android.widget.Button(activity).apply {
+                text = leftAction.label
+                tag = "app-dialog-negative"
+                style.button(this, primary = false, outline = true)
+                setSingleLine(false); maxLines = Int.MAX_VALUE; ellipsize = null
+                setOnClickListener { dialog.dismiss(); leftAction.onClick() }
+            }
+            val rightBtn = android.widget.Button(activity).apply {
+                text = rightAction.label
+                tag = "app-dialog-positive"
+                style.button(this, primary = true, outline = false)
+                setSingleLine(false); maxLines = Int.MAX_VALUE; ellipsize = null
+                setOnClickListener { dialog.dismiss(); rightAction.onClick() }
+            }
+            row.addView(leftBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+            row.addView(rightBtn, LinearLayout.LayoutParams(0, -2, 1f))
+            actionsBox.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+        verticalActions.forEachIndexed { idx, (act, isPrimary) ->
+            val btn = android.widget.Button(activity).apply {
+                text = act.label
+                tag = if (isPrimary) "app-dialog-positive" else "app-dialog-secondary-$idx"
+                style.button(this, primary = isPrimary, outline = !isPrimary)
+                setSingleLine(false); maxLines = Int.MAX_VALUE; ellipsize = null
+                setOnClickListener { dialog.dismiss(); act.onClick() }
+            }
+            actionsBox.addView(
+                btn,
+                LinearLayout.LayoutParams(-1, -2).apply {
+                    if (idx > 0 || horizontalActions != null) topMargin = dp(8)
+                },
+            )
+        }
+        if (footerLink != null) {
+            val (linkText, linkClick) = footerLink
+            val linkView = style.text(linkText, TaskProductVisualStyle.auxiliary.copy(weight = 500), "product/extraction/bean-dialog-footer-link", secondary = true).apply {
+                gravity = Gravity.CENTER
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                isClickable = true
+                isFocusable = true
+                val mask = style.shape(Color.WHITE, radius = 12)
+                background = RippleDrawable(ColorStateList.valueOf(style.selected), null, mask)
+                setOnClickListener { dialog.dismiss(); linkClick() }
+            }
+            actionsBox.addView(linkView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+        }
+        shell.addView(actionsBox, LinearLayout.LayoutParams(-1, -2))
+
+        dialog.setOnShowListener { AppDialog.size(dialog, activity, style, maxWidthDp = 440) }
+        dialog.setOnDismissListener {
+            if (beanInfoDialog === dialog) beanInfoDialog = null
+        }
+        beanInfoDialog = dialog
+        dialog.show()
+    }
+
+    private fun showDefaultBeanInfoDialog(
+        app: MobileApplication,
+        beanId: String,
+        beanName: String,
+        doseMg: Long,
+        batchId: String?,
+    ) {
+        val dialIn = app.latestDialInNoteForBean(beanId)
+        val lastGrind = dialIn?.grind ?: app.lastGrindForBean(beanId)
+        val flavorNotes = app.beanFlavorFor(beanId)
+        val model = ExtractionHeaderBean.buildInfoDialogModel(
+            beanName = beanName,
+            doseMg = doseMg,
+            flavorNotes = flavorNotes,
+            lastGrind = lastGrind,
+            nextAdjustment = dialIn?.nextAdjustment,
+            labels = ExtractionHeaderBean.InfoDialogLabels.from(activity),
+        ) ?: return
+        showStyledBeanDialog(
+            title = model.title,
+            showDefaultBadge = true,
+            body = buildInfoRowsView(model),
+            horizontalActions = AppDialog.Action(activity.getString(R.string.extraction_bean_skip_action)) {
+                app.skipNextShotDefaultBean()
+                onRefresh()
+            } to AppDialog.Action(activity.getString(R.string.extraction_bean_info_change)) {
+                openBeanPrep(batchId)
+            },
+            footerLink = activity.getString(R.string.extraction_bean_clear_default) to {
+                app.clearDefaultExtractionBean()
+                onRefresh()
+            },
+        )
+    }
+
+    private fun showOverrideBeanInfoDialog(
+        app: MobileApplication,
+        override: DefaultBeanResolver.EffectiveBeanState.ExplicitOverride,
+    ) {
+        val dose = override.dose
+        val beanName = app.beanDisplayNameFor(dose.beanId, dose.beanName)
+        val dialIn = app.latestDialInNoteForBean(dose.beanId)
+        val lastGrind = dialIn?.grind ?: app.lastGrindForBean(dose.beanId)
+        val flavorNotes = app.beanFlavorFor(dose.beanId)
+        val model = ExtractionHeaderBean.buildInfoDialogModel(
+            beanName = beanName,
+            doseMg = dose.amountMg,
+            flavorNotes = flavorNotes,
+            lastGrind = lastGrind,
+            nextAdjustment = dialIn?.nextAdjustment,
+            labels = ExtractionHeaderBean.InfoDialogLabels.from(activity),
+        ) ?: return
+        val notice = override.defaultBeanName?.takeIf { it.isNotBlank() }?.let {
+            activity.getString(R.string.extraction_bean_override_notice, it)
+        }
+        val footerLink: Pair<String, () -> Unit>? = if (dose.deductOnBrew) {
+            activity.getString(R.string.extraction_bean_cancel_override) to {
+                app.cancelDeferredPreparation()
+                onRefresh()
+            }
+        } else {
+            null
+        }
+        showStyledBeanDialog(
+            title = model.title,
+            showDefaultBadge = false,
+            body = buildInfoRowsView(model, topNotice = notice),
+            horizontalActions = AppDialog.Action(activity.getString(R.string.extraction_bean_set_as_default)) {
+                app.setDefaultExtractionBean(
+                    beanId = dose.beanId,
+                    preferredBatchId = dose.batchId,
+                    explicitDoseMg = dose.amountMg,
+                    clearDeferredPreparation = true,
+                )
+                onRefresh()
+            } to AppDialog.Action(activity.getString(R.string.extraction_bean_info_change)) {
+                openBeanPrep(dose.batchId)
+            },
+            footerLink = footerLink,
+        )
+    }
+
+    private fun showDefaultFallbackDialog(
+        app: MobileApplication,
+        state: DefaultBeanResolver.EffectiveBeanState,
+    ) {
+        val (title, message, useRemaining) = when (state) {
+            is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient -> Triple(
+                activity.getString(R.string.extraction_bean_fallback_insufficient_title),
+                activity.getString(
+                    R.string.extraction_bean_fallback_insufficient_body,
+                    state.beanName,
+                    BeanQuantity.formatGrams(state.remainingMg),
+                    BeanQuantity.formatGrams(state.requestedDoseMg),
+                ),
+                state,
+            )
+            is DefaultBeanResolver.EffectiveBeanState.DefaultDepleted -> Triple(
+                activity.getString(R.string.extraction_bean_fallback_depleted_title),
+                activity.getString(R.string.extraction_bean_fallback_depleted_body, state.beanName),
+                null,
+            )
+            is DefaultBeanResolver.EffectiveBeanState.DefaultArchived -> Triple(
+                activity.getString(R.string.extraction_bean_fallback_disabled_title),
+                activity.getString(R.string.extraction_bean_fallback_disabled_body, state.beanName),
+                null,
+            )
+            is DefaultBeanResolver.EffectiveBeanState.DefaultMissing -> Triple(
+                activity.getString(R.string.extraction_bean_fallback_disabled_title),
+                activity.getString(
+                    R.string.extraction_bean_fallback_disabled_body,
+                    state.beanName ?: state.beanId,
+                ),
+                null,
+            )
+            else -> return
+        }
+        val body = style.text(message, TaskProductVisualStyle.body, "product/extraction/fallback-message").apply {
+            setSingleLine(false)
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val actions = mutableListOf<Pair<AppDialog.Action, Boolean>>()
+        if (useRemaining != null) {
+            val remText = BeanQuantity.formatGrams(useRemaining.remainingMg)
+            actions += AppDialog.Action(
+                activity.getString(R.string.extraction_bean_fallback_use_remaining, remText),
+            ) {
+                performQuickRefill(
+                    app,
+                    ExtractionHeaderBean.RefillOutcome.Ready(
+                        batchId = useRemaining.batchId,
+                        beanId = useRemaining.beanId,
+                        beanName = useRemaining.beanName,
+                        doseMg = useRemaining.remainingMg,
+                    ),
+                    updateDefaultDose = false,
+                )
+            } to true
+            actions += AppDialog.Action(
+                activity.getString(R.string.extraction_bean_fallback_change_default),
+            ) {
+                openBeanPrep(null, precheckSetDefault = true)
+            } to false
+        } else {
+            actions += AppDialog.Action(
+                activity.getString(R.string.extraction_bean_fallback_change_default),
+            ) {
+                openBeanPrep(null, precheckSetDefault = true)
+            } to true
+        }
+        showStyledBeanDialog(
+            title = title,
+            showDefaultBadge = false,
+            body = body,
+            verticalActions = actions,
+            footerLink = activity.getString(R.string.extraction_bean_clear_default) to {
+                app.clearDefaultExtractionBean()
+                onRefresh()
+            },
+            dialogTag = "product/extraction/default-bean-fallback-dialog",
+        )
+    }
+
+    private fun showBeanInfoDialog(
+        app: MobileApplication,
+        beanId: String?,
+        beanName: String?,
+        doseMg: Long?,
+        batchId: String?,
+        canChangeBean: Boolean,
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val dialIn = app.latestDialInNoteForBean(beanId)
+        val lastGrind = dialIn?.grind ?: beanId?.let { app.lastGrindForBean(it) }
+        val flavorNotes = beanId?.let { app.beanFlavorFor(it) }
+        val model = ExtractionHeaderBean.buildInfoDialogModel(
+            beanName = beanName,
+            doseMg = doseMg,
+            flavorNotes = flavorNotes,
+            lastGrind = lastGrind,
+            nextAdjustment = dialIn?.nextAdjustment,
+            labels = ExtractionHeaderBean.InfoDialogLabels.from(activity),
+        ) ?: return
+
+        beanInfoDialog?.dismiss()
+        val body = buildInfoRowsView(model)
 
         val primaryAction = if (canChangeBean && !isLocked()) {
             AppDialog.Action(activity.getString(R.string.extraction_bean_info_change)) {
@@ -628,16 +1018,17 @@ internal class ExtractionHeaderBeanBinder(
         cupBeanName: String?,
         cupDoseMg: Long?,
         preferredBatchId: String?,
+        effectiveBeanState: DefaultBeanResolver.EffectiveBeanState,
     ) {
         if (active || !canOpenBeanPrep) {
             quickActionView.hide()
             return
         }
 
-        // 1. Next-cup dose prepared:
+        // 1. Explicit next-cup dose prepared (highest priority):
         //    - Unconfirmed legacy pre-deducted dose -> restore amber warning split button ("! 确认 18.0g")
-        //      synchronized with Dynamic Island P3.
-        //    - Ready dose -> stay calmly visible on the split left edge until brewing begins.
+        //    - Ready dose -> green ready split segment; when a default bean is configured, tap opens
+        //      the structured info card (with one-tap promote/revert/skip), else opens BeanPreparationActivity.
         if (nextPreparedDose != null) {
             val grams = BeanQuantity.formatGrams(nextPreparedDose.amountMg)
             val resolvedName = app.beanDisplayNameFor(nextPreparedDose.beanId, nextPreparedDose.beanName)
@@ -658,13 +1049,119 @@ internal class ExtractionHeaderBeanBinder(
                 text = activity.getString(R.string.extraction_bean_quick_ready, grams),
                 description = activity.getString(R.string.extraction_bean_quick_ready_desc, resolvedName, grams),
             )
-            quickActionView.setOnClickListener { openBeanPrep(null) }
-            quickActionView.setOnLongClickListener(null)
-            quickActionView.isLongClickable = false
+            val explicitOverride = effectiveBeanState as? DefaultBeanResolver.EffectiveBeanState.ExplicitOverride
+            when {
+                explicitOverride != null && explicitOverride.overridesDifferentDefault -> {
+                    quickActionView.setOnClickListener { showOverrideBeanInfoDialog(app, explicitOverride) }
+                    quickActionView.setOnLongClickListener { openBeanPrep(nextPreparedDose.batchId); true }
+                }
+                explicitOverride != null && !explicitOverride.defaultBeanId.isNullOrBlank() &&
+                    explicitOverride.defaultBeanId == nextPreparedDose.beanId -> {
+                    quickActionView.setOnClickListener {
+                        showDefaultBeanInfoDialog(app, nextPreparedDose.beanId, resolvedName, nextPreparedDose.amountMg, nextPreparedDose.batchId)
+                    }
+                    quickActionView.setOnLongClickListener { openBeanPrep(nextPreparedDose.batchId); true }
+                }
+                else -> {
+                    quickActionView.setOnClickListener { openBeanPrep(null) }
+                    quickActionView.setOnLongClickListener(null)
+                    quickActionView.isLongClickable = false
+                }
+            }
             return
         }
 
-        // 2. Completed cup with bean on screen, idle, no next dose prepared -> offer one-tap refill or shortage cue.
+        // 2. Persistent default bean states (single-shot skip, ready, or stock/disabled fallback).
+        when (effectiveBeanState) {
+            is DefaultBeanResolver.EffectiveBeanState.DefaultReady -> {
+                val grams = BeanQuantity.formatGrams(effectiveBeanState.doseMg)
+                quickActionView.render(
+                    tone = ExtractionBeanQuickActionView.Tone.READY,
+                    text = activity.getString(R.string.extraction_bean_quick_ready, grams),
+                    description = activity.getString(R.string.extraction_bean_default_ready_desc, effectiveBeanState.beanName, grams),
+                )
+                quickActionView.setOnClickListener {
+                    showDefaultBeanInfoDialog(
+                        app = app,
+                        beanId = effectiveBeanState.beanId,
+                        beanName = effectiveBeanState.beanName,
+                        doseMg = effectiveBeanState.doseMg,
+                        batchId = effectiveBeanState.batchId,
+                    )
+                }
+                quickActionView.setOnLongClickListener { openBeanPrep(effectiveBeanState.batchId); true }
+                return
+            }
+            is DefaultBeanResolver.EffectiveBeanState.SkippedForNextShot -> {
+                val grams = BeanQuantity.formatGrams(effectiveBeanState.defaultDoseMg)
+                quickActionView.render(
+                    tone = ExtractionBeanQuickActionView.Tone.REFILL,
+                    text = activity.getString(R.string.extraction_bean_restore_short, grams),
+                    description = activity.getString(
+                        R.string.extraction_bean_restore_desc,
+                        effectiveBeanState.defaultBeanName,
+                        grams,
+                    ),
+                    showLeadingIcon = false,
+                )
+                quickActionView.setOnClickListener {
+                    app.defaultBeanPreferences.restoreAfterSkip()
+                    onRefresh()
+                }
+                quickActionView.setOnLongClickListener { openBeanPrep(effectiveBeanState.readyBatchId); true }
+                return
+            }
+            is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient -> {
+                val rem = BeanQuantity.formatGrams(effectiveBeanState.remainingMg)
+                val label = activity.getString(R.string.extraction_bean_warn_insufficient_short, rem)
+                quickActionView.render(
+                    tone = ExtractionBeanQuickActionView.Tone.WARNING,
+                    text = label,
+                    description = "${effectiveBeanState.beanName} · $label",
+                )
+                quickActionView.setOnClickListener { showDefaultFallbackDialog(app, effectiveBeanState) }
+                quickActionView.setOnLongClickListener { openBeanPrep(effectiveBeanState.batchId, precheckSetDefault = true); true }
+                return
+            }
+            is DefaultBeanResolver.EffectiveBeanState.DefaultDepleted -> {
+                val label = activity.getString(R.string.extraction_bean_warn_depleted_short)
+                quickActionView.render(
+                    tone = ExtractionBeanQuickActionView.Tone.WARNING,
+                    text = label,
+                    description = "${effectiveBeanState.beanName} · $label",
+                )
+                quickActionView.setOnClickListener { showDefaultFallbackDialog(app, effectiveBeanState) }
+                quickActionView.setOnLongClickListener { openBeanPrep(null, precheckSetDefault = true); true }
+                return
+            }
+            is DefaultBeanResolver.EffectiveBeanState.DefaultArchived -> {
+                val label = activity.getString(R.string.extraction_bean_warn_disabled_short)
+                quickActionView.render(
+                    tone = ExtractionBeanQuickActionView.Tone.WARNING,
+                    text = label,
+                    description = "${effectiveBeanState.beanName} · $label",
+                )
+                quickActionView.setOnClickListener { showDefaultFallbackDialog(app, effectiveBeanState) }
+                quickActionView.setOnLongClickListener { openBeanPrep(null, precheckSetDefault = true); true }
+                return
+            }
+            is DefaultBeanResolver.EffectiveBeanState.DefaultMissing -> {
+                val label = activity.getString(R.string.extraction_bean_warn_disabled_short)
+                quickActionView.render(
+                    tone = ExtractionBeanQuickActionView.Tone.WARNING,
+                    text = label,
+                    description = "${effectiveBeanState.beanName ?: effectiveBeanState.beanId} · $label",
+                )
+                quickActionView.setOnClickListener { showDefaultFallbackDialog(app, effectiveBeanState) }
+                quickActionView.setOnLongClickListener { openBeanPrep(null, precheckSetDefault = true); true }
+                return
+            }
+            is DefaultBeanResolver.EffectiveBeanState.ExplicitOverride,
+            DefaultBeanResolver.EffectiveBeanState.None,
+            -> Unit
+        }
+
+        // 3. No default bean configured: preserve original completed-cup one-tap refill or shortage cue.
         if (!observedCup) {
             quickActionView.hide()
             return
@@ -737,7 +1234,11 @@ internal class ExtractionHeaderBeanBinder(
         }
     }
 
-    private fun performQuickRefill(app: MobileApplication, target: ExtractionHeaderBean.RefillOutcome.Ready) {
+    private fun performQuickRefill(
+        app: MobileApplication,
+        target: ExtractionHeaderBean.RefillOutcome.Ready,
+        updateDefaultDose: Boolean = true,
+    ) {
         if (isLocked()) return
         quickActionView.isEnabled = false
         val eventId = UUID.randomUUID().toString()
@@ -760,8 +1261,10 @@ internal class ExtractionHeaderBeanBinder(
         quickActionView.isEnabled = true
         if (confirmed.isSuccess) {
             app.analytics.trackBeanAction(action = "quick_prep", source = "manual")
-            runCatching {
-                app.beanMetadataResult.getOrThrow().setDefaultDoseMg(target.beanId, target.doseMg, updatedAtMs = System.currentTimeMillis())
+            if (updateDefaultDose) {
+                runCatching {
+                    app.beanMetadataResult.getOrThrow().setDefaultDoseMg(target.beanId, target.doseMg, updatedAtMs = System.currentTimeMillis())
+                }
             }
             onRefresh()
         } else {
@@ -769,11 +1272,14 @@ internal class ExtractionHeaderBeanBinder(
         }
     }
 
-    private fun openBeanPrep(batchId: String?) {
+    private fun openBeanPrep(batchId: String?, precheckSetDefault: Boolean = false) {
         if (isLocked()) return
         val intent = Intent(activity, BeanPreparationActivity::class.java)
         if (!batchId.isNullOrBlank()) {
             intent.putExtra(BeanPreparationActivity.EXTRA_BATCH_ID, batchId)
+        }
+        if (precheckSetDefault) {
+            intent.putExtra(BeanPreparationActivity.EXTRA_PRECHECK_SET_DEFAULT, true)
         }
         activity.startActivity(intent)
     }

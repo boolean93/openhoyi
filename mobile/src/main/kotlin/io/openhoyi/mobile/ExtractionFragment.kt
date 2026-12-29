@@ -111,6 +111,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private val stageOverlayLabels by lazy { LiveChartStageOverlay.Labels.from(host) }
     private val stageRecipePreference by lazy { LiveStageRecipePreference(host) }
     private var stopStageRecipeObserver: (() -> Unit)? = null
+    private var stopDefaultBeanObserver: (() -> Unit)? = null
     private var statusMenuButton: Button? = null
     private lateinit var chartToolsButton: Button
     private var seriesSelector: ChartSeriesSelector? = null
@@ -1068,6 +1069,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         super.onResume();feedbackUi.start();visible=true
         recipeDock.invalidate()
         stopStageRecipeObserver = stageRecipePreference.observe { render() }
+        stopDefaultBeanObserver?.invoke()
+        stopDefaultBeanObserver = (application as MobileApplication).defaultBeanPreferences.observe {
+            handler.post { if (isAdded) render() }
+        }
         taskHost.observeService(serviceObserver);handler.post(refresh)
         if (!BuildConfig.MOCK_MODE && taskHost.allowAutomaticPermissionPrompt && service?.manualShotActive != true)
             requestSafetyNotificationsOnce()
@@ -1090,6 +1095,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         statusDetailsDialog?.dismiss();statusDetailsDialog=null
         recipeSheetDialog?.dismiss();recipeSheetDialog=null;recipeSheetView=null
         stopStageRecipeObserver?.invoke(); stopStageRecipeObserver = null
+        stopDefaultBeanObserver?.invoke(); stopDefaultBeanObserver = null
         transientDialogs.forEach { it.dismiss() }; transientDialogs.clear()
         taskHost.removeServiceObserver(serviceObserver);service=null;super.onPause()
     }
@@ -1546,6 +1552,16 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val preparedDose = if (!active) currentPreparation?.takeIf { it.shotId == null } else null
         val readyPreparedDose = preparedDose?.takeIf { it.isReadyForBrew }
         val unconfirmedPreparedDose = preparedDose?.takeIf { !it.isReadyForBrew }
+        val effectiveBeanState = if (!active) app.effectiveBeanState(includeExplicitPending = true)
+            else DefaultBeanResolver.EffectiveBeanState.None
+        val defaultReadyBean = effectiveBeanState as? DefaultBeanResolver.EffectiveBeanState.DefaultReady
+        val suppressIdleCupBean = !active && (
+            effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.SkippedForNextShot ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultDepleted ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultArchived ||
+                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultMissing
+            )
         if (unconfirmedPreparedDose != null) {
             val unconfirmedBeanName = app.beanDisplayNameFor(unconfirmedPreparedDose.beanId, unconfirmedPreparedDose.beanName)
             unconfirmedDoseBanner.text = getString(
@@ -1562,15 +1578,17 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             n.beanName?.takeIf { it.isNotBlank() }?.let { app.beanDisplayNameFor(n.beanId, it) }
         } ?: claimedCupDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         val cupDoseMg = cupNotes?.doseMg ?: claimedCupDose?.amountMg
-        val shownBeanName = if (!active && readyPreparedDose != null) {
-            app.beanDisplayNameFor(readyPreparedDose.beanId, readyPreparedDose.beanName)
-        } else {
-            cupBeanName ?: readyPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
+        val shownBeanName = when {
+            suppressIdleCupBean -> null
+            !active && readyPreparedDose != null -> app.beanDisplayNameFor(readyPreparedDose.beanId, readyPreparedDose.beanName)
+            !active && defaultReadyBean != null -> defaultReadyBean.beanName
+            else -> cupBeanName ?: readyPreparedDose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) }
         }
-        val shownDoseMg = if (!active && readyPreparedDose != null) {
-            readyPreparedDose.amountMg
-        } else {
-            cupDoseMg ?: readyPreparedDose?.amountMg
+        val shownDoseMg = when {
+            suppressIdleCupBean -> null
+            !active && readyPreparedDose != null -> readyPreparedDose.amountMg
+            !active && defaultReadyBean != null -> defaultReadyBean.doseMg
+            else -> cupDoseMg ?: readyPreparedDose?.amountMg
         }
         val selectedSequence = (if (observedCup) displayCurve else item)?.sequenceDocument
         val seqLive = cupOwner?.activeSequenceStatus(now)
@@ -1715,6 +1733,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             cupBeanName = cupBeanName,
             cupDoseMg = cupDoseMg,
             preferredBatchId = claimedCupDose?.batchId,
+            effectiveBeanState = effectiveBeanState,
         )
         compactClock.show(shownShotLabel)
         compactClock.setTextColor(when {

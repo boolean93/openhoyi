@@ -844,26 +844,75 @@ class HomeActivity : ThemedActivity() {
             owner?.currentCorrectedBrewTemperature()?.let(::number) ?: "—", profile?.temperatureC?.toString() ?: "—"))
         val doseResult = app.beanPreparationResult
         val dose = doseResult.getOrNull()?.current()
-        val matches = dose?.let { value -> app.beanInventoryResult.getOrNull()?.events()?.any {
-            it.eventId == value.eventId && it.batchId == value.batchId &&
-                it.kind == io.openhoyi.bean.InventoryEventKind.CONSUME && it.deltaMg == -value.amountMg
-        } }
-        val doseState = when {
-            doseResult.isFailure -> R.string.task_brew_dose_unavailable
-            dose == null -> R.string.task_brew_dose_missing
-            dose.shotId != null && !dose.associated -> R.string.task_brew_dose_association
-            dose.shotId != null -> R.string.task_brew_dose_previous
-            dose.deductOnBrew -> R.string.task_brew_dose_prepared
-            dose.attempted && !dose.confirmed -> R.string.task_brew_dose_pending
-            dose.confirmed && matches != true -> R.string.task_brew_dose_conflict
-            dose.confirmed -> R.string.task_brew_dose_confirmed
-            else -> R.string.task_brew_dose_selected
+        val effectiveBean = if (doseResult.isSuccess) app.effectiveBeanState(includeExplicitPending = true)
+            else DefaultBeanResolver.EffectiveBeanState.None
+        val useEffectiveDefault = doseResult.isSuccess && (dose == null || (dose.shotId != null && dose.associated)) &&
+            effectiveBean !is DefaultBeanResolver.EffectiveBeanState.None &&
+            effectiveBean !is DefaultBeanResolver.EffectiveBeanState.ExplicitOverride
+        if (useEffectiveDefault) {
+            when (effectiveBean) {
+                is DefaultBeanResolver.EffectiveBeanState.DefaultReady -> {
+                    beanSummary.show(effectiveBean.beanName)
+                    doseStateSummary.show(getString(R.string.home_dose_default_ready))
+                    doseQuantity.visibility = View.VISIBLE
+                    doseUnit.visibility = View.VISIBLE
+                    doseQuantity.show(BeanQuantity.formatGrams(effectiveBean.doseMg))
+                }
+                is DefaultBeanResolver.EffectiveBeanState.SkippedForNextShot -> {
+                    beanSummary.show(effectiveBean.defaultBeanName)
+                    doseStateSummary.show(getString(R.string.home_dose_default_skipped))
+                    doseQuantity.visibility = View.GONE
+                    doseUnit.visibility = View.GONE
+                }
+                is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient -> {
+                    beanSummary.show(effectiveBean.beanName)
+                    doseStateSummary.show(getString(R.string.home_dose_default_unavailable))
+                    doseQuantity.visibility = View.VISIBLE
+                    doseUnit.visibility = View.VISIBLE
+                    doseQuantity.show(BeanQuantity.formatGrams(effectiveBean.remainingMg))
+                }
+                is DefaultBeanResolver.EffectiveBeanState.DefaultDepleted -> {
+                    beanSummary.show(effectiveBean.beanName)
+                    doseStateSummary.show(getString(R.string.home_dose_default_unavailable))
+                    doseQuantity.visibility = View.GONE
+                    doseUnit.visibility = View.GONE
+                }
+                is DefaultBeanResolver.EffectiveBeanState.DefaultArchived -> {
+                    beanSummary.show(effectiveBean.beanName)
+                    doseStateSummary.show(getString(R.string.home_dose_default_unavailable))
+                    doseQuantity.visibility = View.GONE
+                    doseUnit.visibility = View.GONE
+                }
+                is DefaultBeanResolver.EffectiveBeanState.DefaultMissing -> {
+                    beanSummary.show(effectiveBean.beanName ?: getString(R.string.task_brew_dose_entry))
+                    doseStateSummary.show(getString(R.string.home_dose_default_unavailable))
+                    doseQuantity.visibility = View.GONE
+                    doseUnit.visibility = View.GONE
+                }
+                else -> Unit
+            }
+        } else {
+            val matches = dose?.let { value -> app.beanInventoryResult.getOrNull()?.events()?.any {
+                it.eventId == value.eventId && it.batchId == value.batchId &&
+                    it.kind == io.openhoyi.bean.InventoryEventKind.CONSUME && it.deltaMg == -value.amountMg
+            } }
+            val doseState = when {
+                doseResult.isFailure -> R.string.task_brew_dose_unavailable
+                dose == null -> R.string.task_brew_dose_missing
+                dose.shotId != null && !dose.associated -> R.string.task_brew_dose_association
+                dose.shotId != null -> R.string.task_brew_dose_previous
+                dose.deductOnBrew -> R.string.task_brew_dose_prepared
+                dose.attempted && !dose.confirmed -> R.string.task_brew_dose_pending
+                dose.confirmed && matches != true -> R.string.task_brew_dose_conflict
+                dose.confirmed -> R.string.task_brew_dose_confirmed
+                else -> R.string.task_brew_dose_selected
+            }
+            beanSummary.show(dose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) } ?: getString(R.string.task_brew_dose_entry))
+            doseStateSummary.show(getString(doseState))
+            doseQuantity.visibility = if (dose == null) View.GONE else View.VISIBLE
+            doseUnit.visibility = doseQuantity.visibility
+            if (dose != null) doseQuantity.show(BeanQuantity.formatGrams(dose.amountMg))
         }
-        beanSummary.show(dose?.let { app.beanDisplayNameFor(it.beanId, it.beanName) } ?: getString(R.string.task_brew_dose_entry))
-        doseStateSummary.show(getString(doseState))
-        doseQuantity.visibility = if (dose == null) View.GONE else View.VISIBLE
-        doseUnit.visibility = doseQuantity.visibility
-        if (dose != null) doseQuantity.show(BeanQuantity.formatGrams(dose.amountMg))
         val stats = displayed?.let { app.curveUsageResult.getOrNull()?.stats(it.id) }
         usageSummary.show(when {
             app.curveUsageResult.isFailure -> getString(R.string.task_brew_usage_unavailable)

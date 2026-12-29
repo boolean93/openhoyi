@@ -23,6 +23,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         const val EXTRA_BATCH_ID = "prepareBeanBatchId"
         const val EXTRA_LAUNCH_EXTRACTION = "launchExtraction"
         const val EXTRA_CURVE_ID = "prepareCurveId"
+        const val EXTRA_PRECHECK_SET_DEFAULT = "precheckSetDefault"
         const val RESULT_START_CURVE_ID = "resultStartCurveId"
     }
     private var nextEventId = UUID.randomUUID().toString()
@@ -30,6 +31,9 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
     private var draftAmount = ""
     private var draftCurveId: String? = null
     private var launchExtraction = false
+    private var precheckSetDefault = false
+    private var setAsDefaultChecked = false
+    private var setAsDefaultTouched = false
     private var showHiddenBatches = false
     private var editingDeferred = false
     private var amountAutoFilledForBatch: String? = null
@@ -50,6 +54,10 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         draftAmount = savedInstanceState?.getString("draftAmount").orEmpty()
         launchExtraction = savedInstanceState?.getBoolean("launchExtraction")
             ?: intent.getBooleanExtra(EXTRA_LAUNCH_EXTRACTION, false)
+        precheckSetDefault = savedInstanceState?.getBoolean("precheckSetDefault")
+            ?: intent.getBooleanExtra(EXTRA_PRECHECK_SET_DEFAULT, false)
+        setAsDefaultChecked = savedInstanceState?.getBoolean("setAsDefaultChecked") ?: precheckSetDefault
+        setAsDefaultTouched = savedInstanceState?.getBoolean("setAsDefaultTouched") ?: false
         draftCurveId = savedInstanceState?.getString("draftCurveId") ?: intent.getStringExtra(EXTRA_CURVE_ID)
         showHiddenBatches = savedInstanceState?.getBoolean("showHiddenBatches") ?: false
         editingDeferred = savedInstanceState?.getBoolean("editingDeferred") ?: false
@@ -146,8 +154,11 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         workspace.secondaryBody.addView(ScrollView(this).apply {
             tag = "product/preparation/support-scroll"; addView(support)
         }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val defaultOptionHost = style.column("product/preparation/default-option-host").apply {
+            visibility = View.GONE
+        }.also { workspace.defaultOptionBar = it }
         val actions = style.column("product/preparation/actions").also { workspace.actions = it }
-        workspace.secondaryBody.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+        workspace.secondaryBody.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
         fun action(value: String, primary: Boolean = false, onClick: () -> Unit): Button =
             HoyiUi.button(this, actions, value, primary = primary, action = onClick).apply {
                 style.button(this, primary, outline = !primary)
@@ -383,7 +394,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         }
         val differentBeanRequested = current != null && requestedBatch != null && requestedBatch.batch.bean.id != current.beanId
         val editDeferredInPlace = current != null && current.shotId == null && current.deductOnBrew &&
-            (editingDeferred || (differentBeanRequested && launchExtraction))
+            (editingDeferred || precheckSetDefault || (differentBeanRequested && launchExtraction))
         if (current != null && current.shotId == null && !editDeferredInPlace) {
             showCurrentContext()
             if (current.deductOnBrew) {
@@ -528,8 +539,19 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         val explicitHidden = draftBatchId != null && hiddenBatches.any { it.batch.id == draftBatchId }
         val batches = if (showHiddenBatches || activeBatches.isEmpty() || explicitHidden) allBatches else activeBatches
         heading()
-        if (batches.none { it.batch.id == draftBatchId }) draftBatchId = batches.first().batch.id
+        val currentDefaultCfg = app.defaultBeanPreferences.current()
+        if (batches.none { it.batch.id == draftBatchId }) {
+            draftBatchId = if (precheckSetDefault && currentDefaultCfg != null) {
+                batches.firstOrNull { it.batch.bean.id != currentDefaultCfg.beanId }?.batch?.id
+                    ?: batches.first().batch.id
+            } else {
+                batches.first().batch.id
+            }
+        }
         val initialSelected = batches.first { it.batch.id == draftBatchId }
+        if (!setAsDefaultTouched) {
+            setAsDefaultChecked = precheckSetDefault || currentDefaultCfg?.beanId == initialSelected.batch.bean.id
+        }
         if (draftAmount.isBlank() && amountAutoFilledForBatch != initialSelected.batch.id) {
             app.lastDoseMgForBean(initialSelected.batch.bean.id)?.let { lastMg ->
                 draftAmount = BeanQuantity.formatGrams(lastMg)
@@ -552,6 +574,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         }
         var curveValueView: TextView? = null
         var primaryActionBtn: Button? = null
+        var updateDefaultOptionBar: (String) -> Unit = {}
         fun refreshCurveUi() {
             val curveItem = draftCurveId?.let { runCatching { app.curves.find(it) }.getOrNull() }
             curveValueView?.text = curveItem?.name ?: getString(R.string.dose_curve_unselected)
@@ -609,6 +632,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             choices.forEach { (id, row) -> decorateChoice(row, id == draftBatchId) }
             bindDialInNote(selected.batch.bean.id)
             rebuildQuickDoses(selected.batch.bean.id)
+            updateDefaultOptionBar(selected.batch.bean.id)
             refreshCurveUi()
             updatePreview()
         }
@@ -624,6 +648,10 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                     getString(R.string.beans_batch_id, beanBatchNumber(inventory, batch.batch.id))), true).apply {
                 setOnClickListener {
                     draftBatchId = batch.batch.id
+                    if (!setAsDefaultTouched) {
+                        setAsDefaultChecked = precheckSetDefault ||
+                            app.defaultBeanPreferences.isDefaultBean(batch.batch.bean.id)
+                    }
                     app.lastDoseMgForBean(batch.batch.bean.id)?.let { lastMg ->
                         val formatted = BeanQuantity.formatGrams(lastMg)
                         draftAmount = formatted
@@ -743,6 +771,142 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             bottomMargin = style.dp(8)
         })
         style.add(support, style.text(getString(R.string.dose_confirm_deducts_hint), TaskProductVisualStyle.auxiliary, "product/preparation/deduct-hint", true), 8)
+        defaultOptionHost.visibility = View.VISIBLE
+        defaultOptionHost.removeAllViews()
+        support.addView(defaultOptionHost, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = style.dp(10)
+        })
+        val defaultCheckBoxView = View(this).apply {
+            tag = "product/preparation/set-default-checkbox"
+        }
+        val defaultPrimaryLabel = style.text(
+            getString(R.string.dose_set_default_checkbox),
+            TaskProductVisualStyle.Type(13, 500, 18),
+            "product/preparation/set-default-label",
+        ).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val defaultReplaceHint = style.text(
+            "",
+            TaskProductVisualStyle.Type(11, 400, 16),
+            "product/preparation/set-default-replace-hint",
+            secondary = true,
+        ).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = View.GONE
+        }
+        val defaultOptionRow = style.row("product/preparation/set-default-row").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(48)
+            setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+            isClickable = true
+            isFocusable = true
+            val shape = style.shape(style.page, outline = true, radius = 12)
+            val mask = style.shape(android.graphics.Color.WHITE, radius = 12)
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(style.selected),
+                shape,
+                mask,
+            )
+            keepOwnBackdropTreatment()
+        }
+        defaultOptionRow.addView(
+            defaultCheckBoxView,
+            LinearLayout.LayoutParams(style.dp(18), style.dp(18)).apply { marginEnd = style.dp(10) },
+        )
+        defaultOptionRow.addView(
+            defaultPrimaryLabel,
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) },
+        )
+        defaultOptionRow.addView(
+            defaultReplaceHint,
+            LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_VERTICAL },
+        )
+        defaultOptionHost.addView(defaultOptionRow, LinearLayout.LayoutParams(-1, -2))
+
+        fun renderDefaultCheckBoxIcon(checked: Boolean) {
+            val dark = DefaultBeanUi.isDarkTheme(this)
+            val density = resources.displayMetrics.density
+            val fill = when {
+                !checked -> android.graphics.Color.TRANSPARENT
+                style.studio && dark -> android.graphics.Color.WHITE
+                style.studio -> android.graphics.Color.parseColor("#111113")
+                else -> style.accent
+            }
+            val checkInk = if (style.studio && dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            val strokeColor = if (checked) fill else style.muted
+            defaultCheckBoxView.background = object : android.graphics.drawable.Drawable() {
+                private val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                private val checkPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = checkInk
+                    this.style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 1.9f * density
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    strokeJoin = android.graphics.Paint.Join.ROUND
+                }
+                private val rect = android.graphics.RectF()
+                private val path = android.graphics.Path()
+                override fun draw(canvas: android.graphics.Canvas) {
+                    val inset = 0.9f * density
+                    rect.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
+                    val r = 5f * density
+                    if (checked) {
+                        bgPaint.style = android.graphics.Paint.Style.FILL
+                        bgPaint.color = fill
+                        canvas.drawRoundRect(rect, r, r, bgPaint)
+                        val w = bounds.width().toFloat()
+                        val h = bounds.height().toFloat()
+                        path.reset()
+                        path.moveTo(bounds.left + w * 0.26f, bounds.top + h * 0.52f)
+                        path.lineTo(bounds.left + w * 0.44f, bounds.top + h * 0.70f)
+                        path.lineTo(bounds.left + w * 0.76f, bounds.top + h * 0.32f)
+                        canvas.drawPath(path, checkPaint)
+                    } else {
+                        bgPaint.style = android.graphics.Paint.Style.STROKE
+                        bgPaint.strokeWidth = 1.5f * density
+                        bgPaint.color = strokeColor
+                        canvas.drawRoundRect(rect, r, r, bgPaint)
+                    }
+                }
+                override fun setAlpha(alpha: Int) { bgPaint.alpha = alpha; checkPaint.alpha = alpha }
+                override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+                    bgPaint.colorFilter = colorFilter
+                    checkPaint.colorFilter = colorFilter
+                }
+                @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+            }
+        }
+
+        updateDefaultOptionBar = { selectedBeanId ->
+            val existingDefault = app.defaultBeanPreferences.current()
+            val alreadyDefault = existingDefault?.beanId == selectedBeanId
+            renderDefaultCheckBoxIcon(setAsDefaultChecked)
+            defaultPrimaryLabel.text = getString(
+                if (alreadyDefault && setAsDefaultChecked) R.string.dose_set_default_already
+                else R.string.dose_set_default_checkbox,
+            )
+            if (setAsDefaultChecked && existingDefault != null && !alreadyDefault) {
+                val oldFallback = allBatches.firstOrNull { it.batch.bean.id == existingDefault.beanId }?.batch?.bean?.name
+                val oldName = app.beanDisplayNameFor(existingDefault.beanId, oldFallback ?: existingDefault.beanId)
+                defaultReplaceHint.text = getString(R.string.dose_set_default_replace_hint, oldName)
+                defaultReplaceHint.visibility = View.VISIBLE
+            } else {
+                defaultReplaceHint.text = ""
+                defaultReplaceHint.visibility = View.GONE
+            }
+            defaultOptionRow.contentDescription = listOfNotNull(
+                defaultPrimaryLabel.text.toString(),
+                defaultReplaceHint.text.toString().takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+        }
+        defaultOptionRow.setOnClickListener {
+            setAsDefaultTouched = true
+            setAsDefaultChecked = !setAsDefaultChecked
+            val currentBeanId = batches.firstOrNull { it.batch.id == draftBatchId }?.batch?.bean?.id
+            if (currentBeanId != null) updateDefaultOptionBar(currentBeanId)
+        }
         val select = action(getString(if (launchExtraction) R.string.dose_confirm_and_brew else R.string.dose_confirm_one_step), primary = true) {}
         primaryActionBtn = select
         updateChoice()
@@ -761,11 +925,25 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
             val resolvedName = app.beanDisplayNameFor(batch.bean.id, batch.bean.name)
             rememberDraft()
             select.isEnabled = false
-            val result = runCatching { synchronized(preparation) {
-                val active = preparation.current()
-                check(active == null || active.shotId != null || active.deductOnBrew)
-                preparation.prepare(nextEventId, batch.id, batch.bean.id, resolvedName, mg, inventory)
-            } }
+            val result = if (setAsDefaultChecked) {
+                runCatching {
+                    app.setDefaultExtractionBean(
+                        beanId = batch.bean.id,
+                        preferredBatchId = batch.id,
+                        explicitDoseMg = mg,
+                        clearDeferredPreparation = true,
+                    )
+                }
+            } else {
+                if (setAsDefaultTouched && app.defaultBeanPreferences.isDefaultBean(batch.bean.id)) {
+                    app.clearDefaultExtractionBean()
+                }
+                runCatching { synchronized(preparation) {
+                    val active = preparation.current()
+                    check(active == null || active.shotId != null || active.deductOnBrew)
+                    preparation.prepare(nextEventId, batch.id, batch.bean.id, resolvedName, mg, inventory)
+                } }
+            }
             if (result.isSuccess) {
                 app.analytics.trackBeanAction(action = "quick_prep", source = "manual")
                 editingDeferred = false
@@ -1017,6 +1195,9 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         outState.putInt("errorResource", errorResource ?: 0)
         outState.putString("nextEventId", nextEventId); outState.putString("draftBatchId", draftBatchId); outState.putString("draftAmount", draftAmount)
         outState.putBoolean("launchExtraction", launchExtraction)
+        outState.putBoolean("precheckSetDefault", precheckSetDefault)
+        outState.putBoolean("setAsDefaultChecked", setAsDefaultChecked)
+        outState.putBoolean("setAsDefaultTouched", setAsDefaultTouched)
         outState.putString("draftCurveId", draftCurveId)
         outState.putBoolean("showHiddenBatches", showHiddenBatches)
         outState.putBoolean("editingDeferred", editingDeferred)
@@ -1030,6 +1211,7 @@ private class PreparationWorkspace(context: android.content.Context, private val
     val primaryBody = style.column()
     val secondaryBody = style.column()
     var editor: EditText? = null
+    var defaultOptionBar: View? = null
     var actions: View? = null
     var actionRowButtons: Pair<Button, Button>? = null
     private var originalActionGravity: Int? = null
@@ -1059,9 +1241,13 @@ private class PreparationWorkspace(context: android.content.Context, private val
                     }
                 }
             }
+            defaultOptionBar?.takeIf { it.parent is android.view.ViewGroup && it.parent !== this }?.let { bar ->
+                (bar.parent as android.view.ViewGroup).removeView(bar)
+                addView(bar, LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+            }
             actions?.takeIf { it.parent === secondaryBody }?.let { dock ->
                 secondaryBody.removeView(dock)
-                addView(dock, LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+                addView(dock, LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
             }
             evidence.put("portraitContinuousScroll", true)
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
