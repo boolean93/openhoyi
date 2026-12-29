@@ -1369,7 +1369,6 @@ internal class CoffeeDetailPane(
         val strictEditable = editable && service?.machineSettingQueueActive != true
         cupResetBtn.isEnabled = !simulatedMock && strictEditable &&
             reported?.cupCount?.let { it > 0 && it == idle?.cupCount } == true &&
-            service?.cupResetState != CupResetTracker.State.UNKNOWN &&
             service?.sleepNowState !in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP)
 
         val recoveryGuide = if (simulatedMock) null else service?.machineRecoveryGuide()

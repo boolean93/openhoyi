@@ -63,7 +63,7 @@ internal class ServiceShutdownChecks(private val test: Instrumentation) {
                 check(app.getSharedPreferences(fixtures.getValue("shot_safety"), Context.MODE_PRIVATE).edit()
                     .putBoolean("unresolved_shot", shotPending).putString("unresolved_shot_address", if (shotPending) "AA:BB:CC:DD:EE:01" else null).commit())
                 check(app.getSharedPreferences(fixtures.getValue("machine_write_safety"), Context.MODE_PRIVATE).edit()
-                    .putString("pending_kind", if (writePending) "SETTING" else null).putString("pending_address", if (writePending) "AA:BB:CC:DD:EE:01" else null).commit())
+                    .putString("pending_kind", if (writePending) "BREW_WAIT" else null).putString("pending_address", if (writePending) "AA:BB:CC:DD:EE:01" else null).commit())
                 val before = fixtures.values.associateWith { app.getSharedPreferences(it, Context.MODE_PRIVATE).all.toMap() }
                 var failure: Throwable? = null
                 test.runOnMainSync {

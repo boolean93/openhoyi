@@ -5,6 +5,34 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.MachineRecoveryWarningPolicy
+import io.openhoyi.session.MachineWriteRecoveryState
+
+/**
+ * Pure visibility policy for the Home recovery banner and its acknowledge button.
+ * Keeps `SETTING`, `CUP_RESET`, `SLEEP_SCHEDULE`, and `SLEEP_NOW` completely quiet while
+ * preserving `SHOT`, `SPLIT`, unconsumed `BREW_WAIT`, and corrupt `UNKNOWN` alerts.
+ */
+internal object HomeRecoveryNoticePolicy {
+    fun shouldShowAcknowledgeButton(
+        splitRecovery: Boolean,
+        hasManualSafetyMessage: Boolean,
+        machineWriteRecoveryKind: MachineWriteRecoveryState.Kind?,
+        brewPreparationState: BrewPreparation.State,
+        brewWaitConsumedByActiveShot: Boolean,
+        machineWriteAcknowledgementAvailable: Boolean,
+        localWriteProgress: Boolean,
+    ): Boolean {
+        if (splitRecovery || hasManualSafetyMessage) return true
+        if (localWriteProgress || !machineWriteAcknowledgementAvailable) return false
+        return MachineRecoveryWarningPolicy.warningKind(
+            machineWriteRecoveryKind,
+            brewPreparationState,
+            brewWaitConsumedByActiveShot,
+        ) != null
+    }
+}
 
 /** Only the recovery message and its existing acknowledgment share this surface. */
 internal class HomeRecoveryNotice(private val style: TaskProductVisualStyle) : LinearLayout(style.context) {

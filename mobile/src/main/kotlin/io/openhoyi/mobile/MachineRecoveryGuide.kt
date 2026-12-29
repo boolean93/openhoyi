@@ -1,6 +1,8 @@
 package io.openhoyi.mobile
 
 import io.openhoyi.protocol.MachineSettingChange
+import io.openhoyi.session.BrewPreparation
+import io.openhoyi.session.MachineRecoveryWarningPolicy
 import io.openhoyi.session.MachineWriteRecoveryState
 
 /**
@@ -117,5 +119,17 @@ internal data class MachineRecoveryGuide(
             MachineWriteRecoveryState.Kind.BREW_WAIT -> Kind.BREW_WAIT
             MachineWriteRecoveryState.Kind.UNKNOWN -> Kind.UNKNOWN
         }
+
+        /**
+         * Resolves the user-visible recovery guide kind for a durable [MachineWriteRecoveryState.Kind].
+         * Non-safety writes (`SETTING`, `CUP_RESET`, `SLEEP_SCHEDULE`, `SLEEP_NOW`) are reconciled
+         * silently in the background and return `null` so no recovery card is surfaced.
+         */
+        fun visibleKindForWrite(
+            kind: MachineWriteRecoveryState.Kind?,
+            preparation: BrewPreparation.State = BrewPreparation.State.IDLE,
+            consumedByActiveShot: Boolean = false,
+        ): Kind? = MachineRecoveryWarningPolicy.warningKind(kind, preparation, consumedByActiveShot)
+            ?.let(::fromWriteKind)
     }
 }

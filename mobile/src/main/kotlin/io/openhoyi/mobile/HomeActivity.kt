@@ -688,8 +688,16 @@ class HomeActivity : ThemedActivity() {
             ?: owner?.manualSafetyMessage ?: owner?.machineAttentionMessage
         safetyWarning.visibility = if (warning == null) View.GONE else View.VISIBLE
         safetyWarning.show(warning.orEmpty())
-        acknowledgeManual.visibility = if (owner?.manualSafetyMessage == null &&
-            (owner?.machineWriteAcknowledgementAvailable != true || owner?.machineModeWritePending==true)) View.GONE else View.VISIBLE
+        val showAcknowledge = HomeRecoveryNoticePolicy.shouldShowAcknowledgeButton(
+            splitRecovery = false,
+            hasManualSafetyMessage = owner?.manualSafetyMessage != null,
+            machineWriteRecoveryKind = owner?.machineWriteRecoveryKind,
+            brewPreparationState = owner?.brewPreparationState ?: BrewPreparation.State.IDLE,
+            brewWaitConsumedByActiveShot = owner?.brewWaitConsumedByActiveShot == true,
+            machineWriteAcknowledgementAvailable = owner?.machineWriteAcknowledgementAvailable == true,
+            localWriteProgress = owner?.machineModeWritePending == true,
+        )
+        acknowledgeManual.visibility = if (showAcknowledge) View.VISIBLE else View.GONE
         acknowledgeManual.isEnabled = if (owner?.manualSafetyMessage != null)
             owner.shotRecoveryClearBlock == null else owner?.machineWriteAcknowledgementAvailable == true
         recoveryNotice.updateVisibility()
@@ -712,14 +720,13 @@ class HomeActivity : ThemedActivity() {
         emergencyStop.isEnabled = stopAction.enabled
         emergencyStop.show(if (owner?.scalePreflight == true) getString(R.string.home_start_cancel) else getString(stopAction.labelResource))
         val settingBusy = owner?.blockingSettingWriteState in setOf(
-            SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK,
-            SettingsWriteTracker.State.UNKNOWN)
+            SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK)
         val preparationIdle = owner?.brewPreparationState == BrewPreparation.State.IDLE
         val freshAwakeIdle = s.coffee is IdleTelemetry && s.coffee.sleepStateRaw == 0 &&
             s.coffeeAt?.let { now >= it && now - it <= 1500 } == true
         leverButton.isEnabled = running && !shotActive && owner?.manualShotActive != true &&
             owner?.machineControlSafetyMessage == null && !settingBusy &&
-            owner?.sleepNowState != SleepNowTracker.State.UNKNOWN && preparationIdle &&
+            preparationIdle &&
             s.coffeeState == DeviceState.READY && owner?.machineSettingsFresh == true && freshAwakeIdle
         dialogMachineModes?.render(owner)
         val leverFeedback = owner?.takeIf { it.pendingSetting is MachineSettingChange.LeverMode }
@@ -748,7 +755,7 @@ class HomeActivity : ThemedActivity() {
         val idle = liveMachine as? IdleTelemetry
         val displayIdle = displayMachine as? IdleTelemetry
         val sleepBusy = owner?.sleepNowState in setOf(SleepNowTracker.State.WRITING,
-            SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN)
+            SleepNowTracker.State.WAITING_ASLEEP)
         sleepButton.isEnabled = running && !shotActive && owner?.manualShotActive != true &&
             owner?.machineControlSafetyMessage == null && !settingBusy && !sleepBusy && preparationIdle && coffeeFresh &&
             idle?.sleepStateRaw == 0

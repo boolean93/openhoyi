@@ -27,9 +27,10 @@ class PreheatStatusPresentationTest {
         assertEquals(R.string.home_boiler_preheat_occupied,status(State.READY,false))
         assertEquals(R.string.device_state_disconnected,status(State.READY,true,DeviceState.DISCONNECTED))
     }
-    @Test fun higherPriorityUnknownAlarmAndAbnormalPreparationRemainVisible() {
-        assertEquals(R.string.task_shell_machine_unknown,status(State.READY,true,setting=SettingsWriteTracker.State.UNKNOWN))
-        assertEquals(R.string.sleep_status_unknown,status(State.READY,true,sleep=SleepNowTracker.State.UNKNOWN))
+    @Test fun higherPriorityAlarmAndAbnormalPreparationRemainVisibleWhileQuietNonSafetyDoesNotOverridePreheat() {
+        assertEquals(R.string.task_shell_machine_preheat_ready,status(State.READY,true,setting=SettingsWriteTracker.State.UNKNOWN))
+        assertEquals(R.string.task_shell_machine_preheat_ready,status(State.READY,true,sleep=SleepNowTracker.State.UNKNOWN))
+        assertEquals(R.string.sleep_entering,status(State.READY,true,sleep=SleepNowTracker.State.WRITING))
         assertEquals(R.string.task_shell_machine_unavailable,status(State.READY,true,unavailable=true))
         for(state in listOf(State.UNKNOWN,State.FAILED,State.CANCELLING,State.CANCEL_WRITTEN))
             assertEquals(R.string.task_shell_machine_unavailable,status(state,true))

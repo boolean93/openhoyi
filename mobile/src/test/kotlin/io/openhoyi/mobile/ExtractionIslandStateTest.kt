@@ -674,15 +674,44 @@ class ExtractionIslandStateTest {
         )
         assertTrue("Compact landscape popover scroll ceiling ($compactMaxH) must stay above bottom dock", compactMaxH in 224..560)
 
-        // UnknownWriteKind propagates cleanly through ExtractionIslandQueue.Facts -> Item.UnknownWrite.
-        val sleepItem = ExtractionIslandQueue.build(
+        // Non-safety UnknownWriteKind (SETTING / SLEEP) must NEVER produce Dynamic Island capsules,
+        // while PREHEAT (true disconnected BREW_WAIT) and GENERIC (SHOT/SPLIT/UNKNOWN) remain visible.
+        assertTrue(
+            ExtractionIslandQueue.build(
+                baseFacts(
+                    genericWriteUnknown = true,
+                    unknownKind = ExtractionIslandQueue.UnknownWriteKind.SLEEP,
+                    unknownDetail = zhIsland.getValue("island_unknown_pop_desc_sleep"),
+                ),
+            ).isEmpty(),
+        )
+        assertTrue(
+            ExtractionIslandQueue.build(
+                baseFacts(
+                    genericWriteUnknown = true,
+                    unknownKind = ExtractionIslandQueue.UnknownWriteKind.SETTING,
+                    unknownDetail = zhIsland.getValue("island_unknown_pop_desc_setting"),
+                ),
+            ).isEmpty(),
+        )
+        val preheatItem = ExtractionIslandQueue.build(
             baseFacts(
-                genericWriteUnknown = true,
-                unknownKind = ExtractionIslandQueue.UnknownWriteKind.SLEEP,
-                unknownDetail = zhIsland.getValue("island_unknown_pop_desc_sleep"),
+                preheatRecoveryUnknown = true,
+                unknownKind = ExtractionIslandQueue.UnknownWriteKind.PREHEAT,
+                unknownDetail = zhIsland.getValue("island_unknown_pop_desc_preheat"),
             ),
         ).single() as ExtractionIslandQueue.Item.UnknownWrite
-        assertEquals(ExtractionIslandQueue.UnknownWriteKind.SLEEP, sleepItem.kind)
-        assertFalse(sleepItem.isPreheatRecovery)
+        assertEquals(ExtractionIslandQueue.UnknownWriteKind.PREHEAT, preheatItem.kind)
+        assertTrue(preheatItem.isPreheatRecovery)
+
+        val genericItem = ExtractionIslandQueue.build(
+            baseFacts(
+                genericWriteUnknown = true,
+                unknownKind = ExtractionIslandQueue.UnknownWriteKind.GENERIC,
+                unknownDetail = zhIsland.getValue("island_unknown_pop_desc"),
+            ),
+        ).single() as ExtractionIslandQueue.Item.UnknownWrite
+        assertEquals(ExtractionIslandQueue.UnknownWriteKind.GENERIC, genericItem.kind)
+        assertFalse(genericItem.isPreheatRecovery)
     }
 }

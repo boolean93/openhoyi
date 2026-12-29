@@ -5,10 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SleepRecoveryPresentationTest {
-    @Test fun requestStateWinsOverOldAwakeTelemetry(){
+    @Test fun requestStateWinsOverOldAwakeTelemetryWhileQuietUnknownUsesLiveTelemetry(){
         assertEquals(R.string.sleep_entering,SleepPresentation.status(State.WRITING,0))
         assertEquals(R.string.sleep_entering,SleepPresentation.status(State.WAITING_ASLEEP,0))
-        for(raw in listOf(0,1,null))assertEquals(R.string.sleep_status_unknown,SleepPresentation.status(State.UNKNOWN,raw))
+        assertEquals(R.string.task_shell_machine_awake,SleepPresentation.status(State.UNKNOWN,0))
+        assertEquals(R.string.task_shell_machine_asleep,SleepPresentation.status(State.UNKNOWN,1))
+        assertEquals(R.string.task_shell_machine_unconfirmed,SleepPresentation.status(State.UNKNOWN,null))
+        assertNull(SleepPresentation.hint(State.UNKNOWN,0))
     }
     @Test fun sleepNeedsFreshEvidenceOrExplicitlyQualifiedSameSessionHistory(){
         assertEquals(R.string.task_shell_machine_asleep,SleepPresentation.status(State.CONFIRMED,1))

@@ -11,5 +11,5 @@ internal fun releaseUpdateInterruptionBlocked(
 ): Boolean = ShotGate.active(shot) || manualShot || preparingScale || preparingBrew ||
     tare in setOf(StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO, StandaloneTare.State.UNKNOWN) ||
     shotRecovery || machineRecovery || cupsBusy || scheduleBusy || leverInFlight || leverBlocked ||
-    setting in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK, SettingsWriteTracker.State.UNKNOWN) ||
-    sleep in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP, SleepNowTracker.State.UNKNOWN)
+    setting in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK) ||
+    sleep in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP)

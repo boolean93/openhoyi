@@ -51,12 +51,10 @@ internal object CoffeeDownlinkProbeGuard {
             context.sleepNowState !in setOf(
                 SleepNowTracker.State.WRITING,
                 SleepNowTracker.State.WAITING_ASLEEP,
-                SleepNowTracker.State.UNKNOWN,
             ) &&
             context.blockingSettingWriteState !in setOf(
                 SettingsWriteTracker.State.WRITING,
                 SettingsWriteTracker.State.WAITING_READBACK,
-                SettingsWriteTracker.State.UNKNOWN,
             )
 }
 

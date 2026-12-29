@@ -172,23 +172,34 @@ internal class ServiceTransportUnknownChecks(private val test: Instrumentation) 
                         check(instance.snapshot.messageForDisplay { resource, args -> instance.getString(resource, *args) } == instance.getString(unknownResource))
                         check(session.state == DeviceState.FAILED && session.address == null)
                         check(queues.none { it.active || it.inFlight } && coffeeCloses == 1 && scaleExecutions == 0)
-                        fun checkBlocked(service: MobileService) {
-                            val warning = requireNotNull(service.machineControlSafetyMessage)
-                            val resources = MachineRecoveryText.resource(kind, BrewPreparation.State.UNKNOWN)
-                            check(warning == service.getString(requireNotNull(resources)))
-                            val entries = listOf(service.changeMachineSetting(change), service.resetCupCount(settings.cupCount),
-                                service.changeSleepSchedule(expected, target), service.enterSleepNow(),
-                                service.prepareBrew(selected.id, selected.scaleMode, 7), service.startShot(selected.id, selected.scaleMode, 7))
-                            check(entries.all { it == warning }) { "$kind entries=$entries warning=$warning" }
-                            blockedEntries += entries.size
+                        val isSafetyBlocking = !MachineRecoveryWarningPolicy.isQuietNonSafety(kind)
+                        fun checkOutcome(service: MobileService, detached: Boolean) {
+                            if (isSafetyBlocking) {
+                                val warning = requireNotNull(service.machineControlSafetyMessage)
+                                val resources = MachineRecoveryText.resource(kind, BrewPreparation.State.UNKNOWN)
+                                check(warning == service.getString(requireNotNull(resources)))
+                                val entries = listOf(service.changeMachineSetting(change), service.resetCupCount(settings.cupCount),
+                                    service.changeSleepSchedule(expected, target), service.enterSleepNow(),
+                                    service.prepareBrew(selected.id, selected.scaleMode, 7), service.startShot(selected.id, selected.scaleMode, 7))
+                                check(entries.all { it == warning }) { "$kind entries=$entries warning=$warning" }
+                                blockedEntries += entries.size
+                            } else {
+                                check(service.machineControlSafetyMessage == null && service.machineWriteSafetyMessage == null)
+                                if (detached) {
+                                    val entries = listOf(service.changeMachineSetting(change), service.resetCupCount(settings.cupCount),
+                                        service.changeSleepSchedule(expected, target), service.enterSleepNow(),
+                                        service.prepareBrew(selected.id, selected.scaleMode, 7), service.startShot(selected.id, selected.scaleMode, 7))
+                                    check(entries.all { it == service.getString(R.string.service_unavailable) }) { "$kind entries=$entries" }
+                                }
+                            }
                             check(recovery(service).pending && recovery(service).kind == kind && recovery(service).address == address)
                             check(prefs.all == saved && calls.size == 1 && scaleExecutions == 0)
                         }
-                        checkBlocked(instance)
+                        checkOutcome(instance, detached = false)
                         instance.acknowledgeManualSafety()
                         check(prefs.all == saved && recovery(instance).pending && calls.size == 1)
                         val reloaded = attach() // Real storage adapter reads the committed record anew.
-                        checkBlocked(reloaded)
+                        checkOutcome(reloaded, detached = true)
                         before.filterKeys { it != "machine_write_safety" }.forEach { (name, values) ->
                             check(app.getSharedPreferences(fixtures.getValue(name), Context.MODE_PRIVATE).all == values)
                         }
@@ -214,6 +225,6 @@ internal class ServiceTransportUnknownChecks(private val test: Instrumentation) 
                 original.forEach { (name, values) -> check(app.getSharedPreferences(name, Context.MODE_PRIVATE).all == values) }
             }
         }
-        check(checkedFixtures == 5 && blockedEntries == 60)
+        check(checkedFixtures == 5 && blockedEntries == 12)
     }
 }
