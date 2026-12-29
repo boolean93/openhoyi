@@ -156,6 +156,11 @@ internal object BeanCupEstimate {
         dose = lookup.resolveDose(batch.batch.bean.id, beanMeta),
     )
 
+    data class InventoryCupSummary(
+        val totalRemainingCups: Int,
+        val isLessThanOneCup: Boolean,
+    )
+
     fun estimateForEntry(
         initialMg: Long?,
         defaultDoseMg: Long?,
@@ -169,6 +174,30 @@ internal object BeanCupEstimate {
             brewStyle = brewStyle,
         )
         return estimate(initialMg = total, balanceMg = total, dose = dose)
+    }
+
+    /**
+     * Edit-mode preview for an existing batch: keeps live [balanceMg] and reuses the full 4-level
+     * reference dose fallback (input defaultDoseMg > BrewJournal > Inventory CONSUME > brewStyle)
+     * so the edit screen stays consistent with the detail screen.
+     */
+    fun estimateForEditBatch(
+        initialMg: Long?,
+        balanceMg: Long,
+        defaultDoseMg: Long?,
+        brewStyle: String?,
+        beanId: String,
+        lookup: DoseLookup,
+    ): Estimate? {
+        val baseInitial = initialMg?.takeIf { it > 0L } ?: return null
+        val dose = lookup.resolveDose(
+            beanId = beanId,
+            beanMeta = BeanMetadataStore.Metadata(
+                defaultDoseMg = defaultDoseMg?.takeIf { it > 0L },
+                brewStyle = brewStyle.orEmpty(),
+            ),
+        )
+        return estimate(initialMg = baseInitial, balanceMg = balanceMg, dose = dose)
     }
 
     /**
@@ -189,5 +218,26 @@ internal object BeanCupEstimate {
             total += est.remainingCups
         }
         return if (hasValid) total else null
+    }
+
+    /**
+     * Inventory header summary:
+     * - Returns null when total remaining weight <= 0 (omit cup suffix cleanly).
+     * - Returns `isLessThanOneCup = true` when total remaining weight > 0 but every batch is < 1 cup
+     *   (total whole cups == 0), avoiding awkward "10 g left · ~0 cups".
+     * - Otherwise returns the summed whole cups across active batches.
+     */
+    fun summarizeInventoryCups(
+        batches: List<BatchBalance>,
+        metadataForBean: (String) -> BeanMetadataStore.Metadata?,
+        lookup: DoseLookup,
+    ): InventoryCupSummary? {
+        val totalBalanceMg = batches.sumOf { it.balanceMg.coerceAtLeast(0L) }
+        if (totalBalanceMg <= 0L) return null
+        val totalCups = totalRemainingCups(batches, metadataForBean, lookup) ?: return null
+        return InventoryCupSummary(
+            totalRemainingCups = totalCups,
+            isLessThanOneCup = totalCups == 0,
+        )
     }
 }

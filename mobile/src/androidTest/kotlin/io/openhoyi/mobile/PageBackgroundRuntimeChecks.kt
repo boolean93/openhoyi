@@ -454,12 +454,17 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
                 val app = host.application as MobileApplication
                 val batches = app.beanInventoryResult.getOrThrow().batches()
                 val remaining = host.getString(R.string.beans_balance, BeanQuantity.formatGrams(batches.sumOf { it.balanceMg }))
-                val totalCups = app.totalRemainingCupsFor(batches)
-                val expectedSummary = if (totalCups != null && batches.isNotEmpty()) {
-                    val res = if (totalCups == 1) R.string.inventory_visual_summary_with_one_cup else R.string.inventory_visual_summary_with_cups
-                    host.getString(res, batches.distinctBy { it.batch.bean.id }.size, remaining, totalCups)
-                } else {
-                    host.getString(R.string.inventory_visual_summary, batches.distinctBy { it.batch.bean.id }.size, remaining)
+                val cupSummary = app.inventoryCupSummaryFor(batches)
+                val count = batches.distinctBy { it.batch.bean.id }.size
+                val expectedSummary = when {
+                    cupSummary == null || batches.isEmpty() ->
+                        host.getString(R.string.inventory_visual_summary, count, remaining)
+                    cupSummary.isLessThanOneCup ->
+                        host.getString(R.string.inventory_visual_summary_less_than_one_cup, count, remaining)
+                    cupSummary.totalRemainingCups == 1 ->
+                        host.getString(R.string.inventory_visual_summary_with_one_cup, count, remaining, 1)
+                    else ->
+                        host.getString(R.string.inventory_visual_summary_with_cups, count, remaining, cupSummary.totalRemainingCups)
                 }
                 check(title.isShown && title.text == host.getString(R.string.beans_title))
                 check(summary.isShown && summary.text == expectedSummary)
@@ -475,12 +480,20 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
             await("Selected bean title and stock have one translucent backing, without opaque label strips") {
                 val paper = beans.background as PageBackdrop
                 val dates = beans.findViewWithTag<View>("product/inventory/dates")
+                val datesCard = beans.findViewWithTag<View>("product/inventory/freshness-dates") ?: dates
                 val eventTitle = beans.findViewWithTag<View>("product/inventory/events/title")
                 val eventTable = beans.findViewWithTag<View>("product/inventory/events/header")
-                val pane = ((dates.parent as View).parent as View).parent as View
-                val panes = pane.parent as TaskCollectionLayout
-                if (dates.height == 0 || eventTitle.height == 0 || eventTable.height == 0) return@await false
-                check(eventTitle.top - dates.bottom >= style.dp(12) && eventTable.top - eventTitle.bottom == style.dp(4))
+                var paneCandidate: View = dates
+                while (paneCandidate.parent is View && paneCandidate.parent !is TaskCollectionLayout) {
+                    paneCandidate = paneCandidate.parent as View
+                }
+                val panes = paneCandidate.parent as? TaskCollectionLayout ?: return@await false
+                val pane = paneCandidate
+                if (dates.height == 0 || datesCard.height == 0 || eventTitle.height == 0 || eventTable.height == 0) return@await false
+                val datesCardRect = localRect(beans, datesCard) ?: return@await false
+                val eventTitleRect = localRect(beans, eventTitle) ?: return@await false
+                val eventTableRect = localRect(beans, eventTable) ?: return@await false
+                check(eventTitleRect.top - datesCardRect.bottom >= style.dp(12) && eventTableRect.top - eventTitleRect.bottom == style.dp(4))
                 check(eventTable.paddingStart == style.dp(8))
                 if (panes.orientation == LinearLayout.HORIZONTAL) check(pane.paddingStart == style.dp(12))
                 val regions = listOf("product/inventory/name", "product/inventory/balance-summary").map { tag ->

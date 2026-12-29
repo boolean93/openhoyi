@@ -193,6 +193,85 @@ class BeanCupEstimateTest {
     }
 
     @Test
+    fun editBatchPreviewUsesLiveBalanceAndFullFourLevelDoseFallback() {
+        val b = batch(batchId = "batch-1", beanId = "bean-1", initialMg = 250_000L, balanceMg = 52_000L)
+        val journal = listOf(journalEntry("shot-1", "bean-1", 2000L, 20_000L))
+        val events = listOf(
+            InventoryEvent("e1", "batch-1", 250_000L, 250_000L, InventoryEventKind.ADD),
+            InventoryEvent("e2", "batch-1", -16_000L, 234_000L, InventoryEventKind.CONSUME),
+        )
+        val journalLookup = BeanCupEstimate.DoseLookup(journal, listOf(b), events)
+        val ledgerLookup = BeanCupEstimate.DoseLookup(emptyList(), listOf(b), events)
+        val emptyLookup = BeanCupEstimate.DoseLookup(emptyList(), listOf(b), emptyList())
+
+        // Blank defaultDoseMg falls back to latest BrewJournal dose (20g): 52g / 20g = 2, 250g / 20g = 12
+        val fromJournal = BeanCupEstimate.estimateForEditBatch(250_000L, 52_000L, null, "HAND", "bean-1", journalLookup)!!
+        assertEquals(20_000L, fromJournal.doseMg)
+        assertEquals(BeanCupEstimate.DoseSource.JOURNAL_LAST, fromJournal.doseSource)
+        assertEquals(2, fromJournal.remainingCups)
+        assertEquals(12, fromJournal.totalCups)
+        assertTrue(fromJournal.balanceMg < fromJournal.effectiveTotalMg)
+
+        // Explicit defaultDoseMg typed in editor immediately overrides history
+        val fromInput = BeanCupEstimate.estimateForEditBatch(250_000L, 52_000L, 18_000L, "HAND", "bean-1", journalLookup)!!
+        assertEquals(18_000L, fromInput.doseMg)
+        assertEquals(BeanCupEstimate.DoseSource.DEFAULT_DOSE, fromInput.doseSource)
+        assertEquals(2, fromInput.remainingCups)
+        assertEquals(13, fromInput.totalCups)
+
+        // Without journal, falls back to ledger CONSUME (16g)
+        val fromLedger = BeanCupEstimate.estimateForEditBatch(250_000L, 52_000L, null, "HAND", "bean-1", ledgerLookup)!!
+        assertEquals(16_000L, fromLedger.doseMg)
+        assertEquals(BeanCupEstimate.DoseSource.LEDGER_LAST, fromLedger.doseSource)
+
+        // Without history, falls back to brewStyle (HAND = 15g)
+        val fromStyle = BeanCupEstimate.estimateForEditBatch(250_000L, 10_000L, null, "HAND", "bean-1", emptyLookup)!!
+        assertEquals(15_000L, fromStyle.doseMg)
+        assertEquals(BeanCupEstimate.DoseSource.BREW_STYLE_FALLBACK, fromStyle.doseSource)
+        assertTrue(fromStyle.isLessThanOneCup)
+        assertEquals("<1", fromStyle.remainingCupsDisplay)
+        assertEquals(16, fromStyle.totalCups)
+
+        // Depleted batch (balance == 0): remaining 0 / total 13
+        val depleted = BeanCupEstimate.estimateForEditBatch(250_000L, 0L, 18_000L, "ESP", "bean-1", emptyLookup)!!
+        assertEquals(0, depleted.remainingCups)
+        assertEquals("0", depleted.remainingCupsDisplay)
+        assertFalse(depleted.isLessThanOneCup)
+        assertEquals(13, depleted.totalCups)
+    }
+
+    @Test
+    fun inventoryCupSummaryAvoidsZeroCupsWhenStockRemainsPositive() {
+        val low1 = batch(batchId = "b1", beanId = "esp1", initialMg = 250_000L, balanceMg = 10_000L)
+        val low2 = batch(batchId = "b2", beanId = "esp2", initialMg = 250_000L, balanceMg = 12_000L)
+        val empty = batch(batchId = "b3", beanId = "esp3", initialMg = 250_000L, balanceMg = 0L)
+        val normal = batch(batchId = "b4", beanId = "esp4", initialMg = 250_000L, balanceMg = 54_000L) // 3 cups
+
+        // Single bag with 10g (< 18g) -> isLessThanOneCup = true (renders "<1 cup", not "~0 cups")
+        val singleLowLookup = BeanCupEstimate.DoseLookup(emptyList(), listOf(low1), emptyList())
+        val singleLowSummary = BeanCupEstimate.summarizeInventoryCups(listOf(low1), { null }, singleLowLookup)!!
+        assertEquals(0, singleLowSummary.totalRemainingCups)
+        assertTrue(singleLowSummary.isLessThanOneCup)
+
+        // Multiple bags each < 1 cup (totalBalanceMg = 22g > 0, summed whole cups = 0) -> isLessThanOneCup = true
+        val multiLowLookup = BeanCupEstimate.DoseLookup(emptyList(), listOf(low1, low2), emptyList())
+        val multiLowSummary = BeanCupEstimate.summarizeInventoryCups(listOf(low1, low2), { null }, multiLowLookup)!!
+        assertEquals(0, multiLowSummary.totalRemainingCups)
+        assertTrue(multiLowSummary.isLessThanOneCup)
+
+        // Zero total remaining weight -> null (omit cup suffix)
+        val emptyLookup = BeanCupEstimate.DoseLookup(emptyList(), listOf(empty), emptyList())
+        assertNull(BeanCupEstimate.summarizeInventoryCups(listOf(empty), { null }, emptyLookup))
+        assertNull(BeanCupEstimate.summarizeInventoryCups(emptyList(), { null }, emptyLookup))
+
+        // Positive whole cups -> isLessThanOneCup = false
+        val normalLookup = BeanCupEstimate.DoseLookup(emptyList(), listOf(low1, normal), emptyList())
+        val normalSummary = BeanCupEstimate.summarizeInventoryCups(listOf(low1, normal), { null }, normalLookup)!!
+        assertEquals(3, normalSummary.totalRemainingCups)
+        assertFalse(normalSummary.isLessThanOneCup)
+    }
+
+    @Test
     fun dotMatrixSupportsLessThanGlyphAndPreservesWarmGoldColors() {
         val glyph = StudioDotMatrixView.glyphOrNull('<')
         assertNotNull(glyph)
@@ -214,8 +293,9 @@ class BeanCupEstimateTest {
     }
 
     @Test
-    fun freshnessDatesCardNeverRepeatsPhaseBadgeInsideDatesGrid() {
+    fun freshnessDatesCardNeverRepeatsPhaseBadgeAndProvidesRoastDayFallbackWhenWindowUnset() {
         val roast = LocalDate.of(2026, 10, 1)
+        val today = LocalDate.of(2026, 10, 11)
         val metaWithWindow = BeanMetadataStore.Metadata(restDays = 7, peakDays = 45)
         val phaseDecline = BeanMetadataStore.BeanPhaseInfo(
             phase = BeanMetadataStore.BeanPhase.DECLINE,
@@ -231,23 +311,60 @@ class BeanCupEstimateTest {
             effectiveOpenedOn = LocalDate.of(2026, 10, 10),
             beanMeta = metaWithWindow,
             phaseInfo = phaseDecline,
+            today = today,
         )
         assertTrue(withTimeline.showTimeline)
+        assertNull(withTimeline.daysSinceRoastFallback)
         assertFalse(withTimeline.showPhaseBadgeInDatesGrid)
         assertEquals(3, withTimeline.dates.size)
         assertFalse(withTimeline.dates[0].editable)
         assertTrue(withTimeline.dates[1].editable)
         assertTrue(withTimeline.dates[2].editable)
 
+        // Plain bean with roast date but no restDays/peakDays: hides empty timeline, shows "Day 10 post-roast" fallback
         val withoutTimeline = BeanFreshnessDatesModel.build(
             purchasedOn = LocalDate.of(2026, 10, 2),
             effectiveRoastedOn = roast,
             effectiveOpenedOn = null,
             beanMeta = BeanMetadataStore.Metadata(),
             phaseInfo = BeanMetadataStore.BeanPhaseInfo(BeanMetadataStore.BeanPhase.UNKNOWN, daysSinceRoast = 10),
+            today = today,
         )
         assertFalse(withoutTimeline.showTimeline)
+        assertEquals(10, withoutTimeline.daysSinceRoastFallback)
         assertFalse(withoutTimeline.showPhaseBadgeInDatesGrid)
-        assertEquals(3, withoutTimeline.dates.size)
+
+        // Roasted today -> fallback 0
+        val roastedToday = BeanFreshnessDatesModel.build(
+            purchasedOn = null,
+            effectiveRoastedOn = today,
+            effectiveOpenedOn = null,
+            beanMeta = BeanMetadataStore.Metadata(),
+            phaseInfo = BeanMetadataStore.BeanPhaseInfo(BeanMetadataStore.BeanPhase.UNKNOWN, daysSinceRoast = 0),
+            today = today,
+        )
+        assertFalse(roastedToday.showTimeline)
+        assertEquals(0, roastedToday.daysSinceRoastFallback)
+
+        // No roast date or future roast date -> no fallback
+        val noRoast = BeanFreshnessDatesModel.build(
+            purchasedOn = null,
+            effectiveRoastedOn = null,
+            effectiveOpenedOn = null,
+            beanMeta = BeanMetadataStore.Metadata(),
+            phaseInfo = BeanMetadataStore.BeanPhaseInfo(BeanMetadataStore.BeanPhase.UNKNOWN),
+            today = today,
+        )
+        assertNull(noRoast.daysSinceRoastFallback)
+
+        val futureRoast = BeanFreshnessDatesModel.build(
+            purchasedOn = null,
+            effectiveRoastedOn = today.plusDays(2),
+            effectiveOpenedOn = null,
+            beanMeta = BeanMetadataStore.Metadata(),
+            phaseInfo = BeanMetadataStore.BeanPhaseInfo(BeanMetadataStore.BeanPhase.UNKNOWN),
+            today = today,
+        )
+        assertNull(futureRoast.daysSinceRoastFallback)
     }
 }

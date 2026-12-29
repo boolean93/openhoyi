@@ -21,6 +21,7 @@ import android.widget.TextView
 import io.openhoyi.bean.BatchBalance
 import java.text.NumberFormat
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
 /**
@@ -134,6 +135,7 @@ internal object BeanFreshnessDatesModel {
 
     data class Spec(
         val showTimeline: Boolean,
+        val daysSinceRoastFallback: Int?,
         val dates: List<DateCell>,
     ) {
         /** Date cells never repeat phase/resting badges (those live solely in the timeline above). */
@@ -146,12 +148,20 @@ internal object BeanFreshnessDatesModel {
         effectiveOpenedOn: LocalDate?,
         beanMeta: BeanMetadataStore.Metadata,
         phaseInfo: BeanMetadataStore.BeanPhaseInfo?,
+        today: LocalDate = LocalDate.now(),
     ): Spec {
         val showTimeline = effectiveRoastedOn != null &&
             phaseInfo != null &&
             BeanArchiveVisibility.shouldShowTimeline(effectiveRoastedOn, beanMeta)
+        val daysFallback = if (!showTimeline && effectiveRoastedOn != null) {
+            val diff = ChronoUnit.DAYS.between(effectiveRoastedOn, today)
+            if (diff >= 0L) diff.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else null
+        } else {
+            null
+        }
         return Spec(
             showTimeline = showTimeline,
+            daysSinceRoastFallback = daysFallback,
             dates = listOf(
                 DateCell(0, R.string.beans_purchased, purchasedOn, editable = false),
                 DateCell(1, R.string.beans_roasted, effectiveRoastedOn, editable = true),
@@ -600,6 +610,26 @@ internal object BeanDetailBentoViews {
                     bottomMargin = style.dp(14)
                 },
             )
+        } else if (spec.daysSinceRoastFallback != null) {
+            val days = spec.daysSinceRoastFallback
+            val roastDayLabel = if (days == 0) {
+                context.getString(R.string.bean_detail_roast_day_today)
+            } else {
+                context.getString(R.string.bean_detail_roast_day_n, days)
+            }
+            card.addView(
+                TextView(context).apply {
+                    tag = "$cardTag/roast-days"
+                    text = roastDayLabel
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = TaskTypography.face(context, 500)
+                    setTextColor(style.muted)
+                    includeFontPadding = false
+                    fontFeatureSettings = "tnum"
+                    maxLines = 1
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(8) },
+            )
         }
 
         val cells = spec.dates.map { cell ->
@@ -784,8 +814,8 @@ private class DualMetricValueRow(
 
     init {
         orientation = HORIZONTAL
-        gravity = Gravity.BOTTOM
-        isBaselineAligned = false
+        gravity = if (style.studio) Gravity.BOTTOM else Gravity.NO_GRAVITY
+        isBaselineAligned = !style.studio
         addView(mainGroup, LayoutParams(-2, -2))
         addView(totalSuffix, LayoutParams(-2, -2))
     }
@@ -804,7 +834,12 @@ private class DualMetricValueRow(
         totalSuffix.measure(free, free)
         val inline = !bounded || mainGroup.measuredWidth + inlineGapPx + totalSuffix.measuredWidth <= avail
         orientation = if (inline) HORIZONTAL else VERTICAL
-        gravity = if (inline) Gravity.BOTTOM else Gravity.START
+        isBaselineAligned = inline && !style.studio
+        gravity = when {
+            !inline -> Gravity.START
+            style.studio -> Gravity.BOTTOM
+            else -> Gravity.NO_GRAVITY
+        }
         (totalSuffix.layoutParams as LayoutParams).apply {
             marginStart = if (inline) inlineGapPx else 0
             topMargin = if (inline) 0 else style.dp(4)

@@ -165,4 +165,8 @@
     <string name="bean_entry_cups_preview">预计约 %1$d 杯（按 %2$s g/杯）</string>
     <string name="bean_entry_cups_preview_one">预计约 %1$d 杯（按 %2$s g/杯）</string>
     <string name="bean_entry_cups_preview_less_than_one">预计不足 1 杯（按 %1$s g/杯）</string>
+    <string name="bean_entry_cups_preview_remaining">约剩 %1$s / 共 %2$d 杯（按 %3$s g/杯）</string>
+    <string name="bean_entry_cups_preview_remaining_one">约剩 %1$s / 共 %2$d 杯（按 %3$s g/杯）</string>
+    <string name="bean_detail_roast_day_today">今日烘焙</string>
+    <string name="bean_detail_roast_day_n">烘焙第 %1$d 天</string>
 </resources>

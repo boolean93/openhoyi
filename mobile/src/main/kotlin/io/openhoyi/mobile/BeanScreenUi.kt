@@ -19,7 +19,7 @@ internal data class BeanPageRegions(val actions: LinearLayout, val header: Linea
 internal fun LinearLayout.installInventorySummary(
     style: TaskProductVisualStyle,
     batches: List<BatchBalance>,
-    totalRemainingCups: Int? = null,
+    cupSummary: BeanCupEstimate.InventoryCupSummary? = null,
 ) {
     val words = (0 until childCount).asSequence().map { getChildAt(it) }.filterIsInstance<LinearLayout>()
         .first { it.getChildAt(0) is TextView }
@@ -32,15 +32,15 @@ internal fun LinearLayout.installInventorySummary(
     val total = BeanQuantity.formatGrams(batches.sumOf { it.balanceMg })
     val count = batches.distinctBy { it.batch.bean.id }.size
     val remainingText = context.getString(R.string.beans_balance, total)
-    val summaryText = if (totalRemainingCups != null && batches.isNotEmpty()) {
-        val summaryRes = if (totalRemainingCups == 1) {
-            R.string.inventory_visual_summary_with_one_cup
-        } else {
-            R.string.inventory_visual_summary_with_cups
-        }
-        context.getString(summaryRes, count, remainingText, totalRemainingCups)
-    } else {
-        context.getString(R.string.inventory_visual_summary, count, remainingText)
+    val summaryText = when {
+        cupSummary == null || batches.isEmpty() ->
+            context.getString(R.string.inventory_visual_summary, count, remainingText)
+        cupSummary.isLessThanOneCup ->
+            context.getString(R.string.inventory_visual_summary_less_than_one_cup, count, remainingText)
+        cupSummary.totalRemainingCups == 1 ->
+            context.getString(R.string.inventory_visual_summary_with_one_cup, count, remainingText, 1)
+        else ->
+            context.getString(R.string.inventory_visual_summary_with_cups, count, remainingText, cupSummary.totalRemainingCups)
     }
     val summary = style.text(summaryText, TaskProductVisualStyle.auxiliary,
         "product/inventory/header-summary", true)
@@ -83,9 +83,9 @@ internal fun LinearLayout.installInventoryHeader(
     style: TaskProductVisualStyle,
     batches: List<BatchBalance>,
     tools: View?,
-    totalRemainingCups: Int? = null,
+    cupSummary: BeanCupEstimate.InventoryCupSummary? = null,
 ): LinearLayout {
-    installInventorySummary(style, batches, totalRemainingCups)
+    installInventorySummary(style, batches, cupSummary)
     if (tools == null) return this
     val hostParent = parent as? ViewGroup ?: return this
     val index = hostParent.indexOfChild(this)

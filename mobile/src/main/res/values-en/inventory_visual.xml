@@ -4,5 +4,6 @@
     <string name="inventory_visual_summary">Varieties: %1$d · %2$s</string>
     <string name="inventory_visual_summary_with_cups">Varieties: %1$d · %2$s · ~%3$d cups</string>
     <string name="inventory_visual_summary_with_one_cup">Varieties: %1$d · %2$s · ~%3$d cup</string>
+    <string name="inventory_visual_summary_less_than_one_cup">Varieties: %1$d · %2$s · &lt;1 cup</string>
     <string name="inventory_visual_consumption_hint">Preparing beans does not deduct stock upfront; inventory is deducted automatically after a real extraction.</string>
 </resources>

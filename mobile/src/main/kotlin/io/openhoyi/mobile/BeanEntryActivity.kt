@@ -634,19 +634,44 @@ class BeanEntryActivity : ThemedActivity() {
             }
         }
 
+        val editDoseLookup = if (isEditMode && editingBatch != null) {
+            app.beanCupDoseLookup(inventory = inventory)
+        } else {
+            null
+        }
         updateCupsPreview = {
             val weightMg = runCatching { BeanQuantity.parseGrams(quantity.text.toString()) }.getOrNull()?.takeIf { it > 0L }
             val doseMg = runCatching {
                 defaultDoseField.text.toString().trim().takeIf { it.isNotEmpty() }?.let(BeanQuantity::parseGrams)
             }.getOrNull()?.takeIf { it > 0L }
-            val est = BeanCupEstimate.estimateForEntry(
-                initialMg = weightMg,
-                defaultDoseMg = doseMg,
-                brewStyle = selectedBrewStyle,
-            )
+            val est = if (isEditMode && editingBatch != null && editDoseLookup != null) {
+                BeanCupEstimate.estimateForEditBatch(
+                    initialMg = weightMg,
+                    balanceMg = editingBatch.balanceMg,
+                    defaultDoseMg = doseMg,
+                    brewStyle = selectedBrewStyle,
+                    beanId = editingBatch.batch.bean.id,
+                    lookup = editDoseLookup,
+                )
+            } else {
+                BeanCupEstimate.estimateForEntry(
+                    initialMg = weightMg,
+                    defaultDoseMg = doseMg,
+                    brewStyle = selectedBrewStyle,
+                )
+            }
             if (est != null) {
                 val doseStr = BeanQuantity.formatGrams(est.doseMg)
+                val showRemaining = isEditMode && editingBatch != null && est.balanceMg < est.effectiveTotalMg
                 cupsPreview.text = when {
+                    showRemaining -> {
+                        val res = if (est.totalCups == 1) {
+                            R.string.bean_entry_cups_preview_remaining_one
+                        } else {
+                            R.string.bean_entry_cups_preview_remaining
+                        }
+                        getString(res, est.remainingCupsDisplay, est.totalCups, doseStr)
+                    }
                     est.isLessThanOneCup -> getString(R.string.bean_entry_cups_preview_less_than_one, doseStr)
                     est.totalCups == 1 -> getString(R.string.bean_entry_cups_preview_one, est.totalCups, doseStr)
                     else -> getString(R.string.bean_entry_cups_preview, est.totalCups, doseStr)

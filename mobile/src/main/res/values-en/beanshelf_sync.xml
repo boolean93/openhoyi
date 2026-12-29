@@ -165,4 +165,8 @@
     <string name="bean_entry_cups_preview">Est. ~%1$d cups (%2$s g/cup)</string>
     <string name="bean_entry_cups_preview_one">Est. ~%1$d cup (%2$s g/cup)</string>
     <string name="bean_entry_cups_preview_less_than_one">Est. &lt;1 cup (%1$s g/cup)</string>
+    <string name="bean_entry_cups_preview_remaining">Est. %1$s / %2$d cups (%3$s g/cup)</string>
+    <string name="bean_entry_cups_preview_remaining_one">Est. %1$s / %2$d cup (%3$s g/cup)</string>
+    <string name="bean_detail_roast_day_today">Roasted today</string>
+    <string name="bean_detail_roast_day_n">Day %1$d post-roast</string>
 </resources>

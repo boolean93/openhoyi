@@ -473,6 +473,15 @@ class MobileApplication : Application() {
         lookup = lookup ?: beanCupDoseLookup(),
     )
 
+    internal fun inventoryCupSummaryFor(
+        batches: List<io.openhoyi.bean.BatchBalance>,
+        lookup: BeanCupEstimate.DoseLookup? = null,
+    ): BeanCupEstimate.InventoryCupSummary? = BeanCupEstimate.summarizeInventoryCups(
+        batches = batches,
+        metadataForBean = ::beanMetadataFor,
+        lookup = lookup ?: beanCupDoseLookup(),
+    )
+
     internal fun isBatchArchived(batchId: String?): Boolean =
         beanMetadataResult.getOrNull()?.isArchived(batchId) == true
 

@@ -81,7 +81,7 @@ class BeanInventoryActivity : ThemedActivity() {
         val app = application as MobileApplication
         val batches = inventory.batches()
         val doseLookup = app.beanCupDoseLookup(inventory = inventory)
-        val totalRemainingCups = app.totalRemainingCupsFor(batches, doseLookup)
+        val cupSummary = app.inventoryCupSummaryFor(batches, doseLookup)
         val regions = body.tag as BeanPageRegions
         val tools = if (batches.isEmpty()) null else LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -112,7 +112,7 @@ class BeanInventoryActivity : ThemedActivity() {
                 }
             }
         }
-        val header = regions.header.installInventoryHeader(productStyle, batches, tools, totalRemainingCups).apply {
+        val header = regions.header.installInventoryHeader(productStyle, batches, tools, cupSummary).apply {
             tag = "product/inventory/header"; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
             foreground = inventoryRules(bottom = true)
         }
@@ -207,15 +207,15 @@ class BeanInventoryActivity : ThemedActivity() {
                 }
             }
             productStyle.add(metadata, name)
-            val flavorText = app.beanFlavorFor(item.batch.bean.id)
-            if (!flavorText.isNullOrBlank()) {
+            val flavorText = app.beanFlavorFor(item.batch.bean.id)?.takeIf { it.isNotBlank() }
+            if (flavorText != null) {
                 val flavorRow = productStyle.row("product/inventory/flavor").apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    minimumHeight = productStyle.dp(32)
+                    gravity = Gravity.TOP
+                    minimumHeight = productStyle.dp(48)
                     isClickable = true
                     isFocusable = true
                     productStyle.clickable(this)
-                    setPadding(0, productStyle.dp(4), 0, productStyle.dp(4))
+                    setPadding(0, productStyle.dp(2), 0, productStyle.dp(10))
                     contentDescription = "$flavorText · ${getString(R.string.beans_flavor_edit)}"
                     setOnClickListener {
                         showBeanFlavorEditorDialog(item.batch.bean.id, item.batch.bean.name) { render() }
@@ -228,7 +228,7 @@ class BeanInventoryActivity : ThemedActivity() {
                     },
                     LinearLayout.LayoutParams(-1, -2),
                 )
-                productStyle.add(metadata, flavorRow, 2)
+                productStyle.add(metadata, flavorRow, 0)
             }
             val effectiveRoastedOn = app.beanEffectiveRoastedOn(item.batch)
             val effectiveOpenedOn = app.beanEffectiveOpenedOn(item.batch)
@@ -247,7 +247,7 @@ class BeanInventoryActivity : ThemedActivity() {
                     cardTag = "product/inventory/balance-summary",
                     useParentPhotoProtection = !productStyle.studio,
                 ),
-                BeanDetailBentoTokens.CARD_GAP_DP,
+                if (flavorText != null) 0 else BeanDetailBentoTokens.CARD_GAP_DP,
             )
             productStyle.add(
                 metadata,

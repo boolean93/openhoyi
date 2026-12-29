@@ -160,6 +160,17 @@ internal object BeanArchivePresentation {
         }
     }
 
+    /**
+     * Left pill label for [BeanPhaseTimelineView]: shows "In Transit" for TRANSIT beans so the left
+     * pill never duplicates the right-hand "Day N" roast-age caption.
+     */
+    fun timelineBadgeText(context: Context, phase: BeanMetadataStore.BeanPhaseInfo, days: Int): String =
+        when (phase.phase) {
+            BeanMetadataStore.BeanPhase.TRANSIT -> context.getString(R.string.bean_v3_status_transit)
+            else -> phaseBadgeText(context, phase, compact = false)
+                ?: context.getString(R.string.bean_v3_timeline_today, days)
+        }
+
     /** Prefix metadata (roaster · roastLevel [· brewStyle]) without phase badge, for ellipsizable row subtitles. */
     fun compactIdentityMeta(
         context: Context,
@@ -447,8 +458,7 @@ internal class BeanPhaseTimelineView(
         val cursorFrac = (days / totalSpan).coerceIn(0f, 1f)
 
         val header = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
-        val badgeText = BeanArchivePresentation.phaseBadgeText(context, phase, compact = false)
-            ?: context.getString(R.string.bean_v3_timeline_today, days)
+        val badgeText = BeanArchivePresentation.timelineBadgeText(context, phase, days)
         val badge = style.text(badgeText, TaskProductVisualStyle.auxiliary, "product/batch/phase-badge").apply {
             typeface = TaskTypography.face(context, 500)
             val accentBg = when (phase.phase) {

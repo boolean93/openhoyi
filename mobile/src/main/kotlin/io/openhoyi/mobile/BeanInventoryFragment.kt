@@ -136,11 +136,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         val journalEntries = app.journalResult.getOrNull()?.entries().orEmpty()
         val doseLookup = app.beanCupDoseLookup(journalEntries, inventory)
         val summaryBatches = activeBatches.ifEmpty { allBatches }
-        val totalRemainingCups = if (activeBatches.isNotEmpty()) {
-            app.totalRemainingCupsFor(activeBatches, doseLookup)
-        } else {
-            app.totalRemainingCupsFor(allBatches, doseLookup)
-        }
+        val cupSummary = app.inventoryCupSummaryFor(summaryBatches, doseLookup)
         val radius = productStyle.dp(12)
         val photoFill = wallpaperTint(productStyle.surface)
         val regions = body.tag as BeanPageRegions
@@ -248,7 +244,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 }
             }
         }
-        val header = regions.header.installInventoryHeader(productStyle, summaryBatches, tools, totalRemainingCups).apply {
+        val header = regions.header.installInventoryHeader(productStyle, summaryBatches, tools, cupSummary).apply {
             protectRoundedBackdropContent(productStyle.surface, radius, clipContent = true, photoFill = photoFill)
             tag = "product/inventory/header"; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
             foreground = if (productStyle.studio) null else inventoryRules(bottom = true)
@@ -424,15 +420,15 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 addView(headerActions, LinearLayout.LayoutParams(-2, -2))
             }
             productStyle.add(metadata, name)
-            val flavorText = app.beanFlavorFor(item.batch.bean.id)
-            if (!flavorText.isNullOrBlank()) {
+            val flavorText = app.beanFlavorFor(item.batch.bean.id)?.takeIf { it.isNotBlank() }
+            if (flavorText != null) {
                 val flavorRow = productStyle.row("product/inventory/flavor").apply {
-                    gravity = Gravity.CENTER_VERTICAL
+                    gravity = Gravity.TOP
                     isClickable = true
                     isFocusable = true
                     productStyle.clickable(this)
-                    minimumHeight = productStyle.dp(32)
-                    setPadding(0, productStyle.dp(4), 0, productStyle.dp(4))
+                    minimumHeight = productStyle.dp(48)
+                    setPadding(0, productStyle.dp(2), 0, productStyle.dp(10))
                     contentDescription = "$flavorText · ${getString(R.string.beans_flavor_edit)}"
                     setOnClickListener {
                         host.showBeanFlavorEditorDialog(item.batch.bean.id, resolvedName) { rerender.run() }
@@ -450,7 +446,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     },
                     LinearLayout.LayoutParams(-1, -2),
                 )
-                productStyle.add(metadata, flavorRow, 2)
+                productStyle.add(metadata, flavorRow, 0)
             }
             val stockCard = BeanDetailBentoViews.buildStockCupsCard(
                 context = host,
@@ -462,7 +458,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 cardTag = "product/inventory/balance-summary",
                 useParentPhotoProtection = !productStyle.studio,
             )
-            productStyle.add(metadata, stockCard, BeanDetailBentoTokens.CARD_GAP_DP)
+            productStyle.add(metadata, stockCard, if (flavorText != null) 0 else BeanDetailBentoTokens.CARD_GAP_DP)
             val freshnessDatesCard = BeanDetailBentoViews.buildFreshnessDatesCard(
                 context = host,
                 style = productStyle,
