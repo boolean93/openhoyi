@@ -364,6 +364,7 @@ internal class BeanPreparation(
         inventory: BeanInventory,
         journal: BrewJournal,
         reason: String,
+        restorePending: Boolean = true,
     ): RevertOutcome {
         if (shotId.isBlank()) return RevertOutcome.NOT_ELIGIBLE
         if (isShotReverted(shotId, inventory)) {
@@ -376,20 +377,30 @@ internal class BeanPreparation(
         if (consumeEvent == null) {
             if (current != null && current.shotId == shotId && current.associated && current.deductOnBrew) {
                 clearJournalBeanFields(journal, shotId)
+                val shouldRestore = restorePending && !DefaultBeanResolver.isAutoDefaultEventId(current.eventId)
                 commit(
-                    state.copy(
-                        dose = current.copy(
-                            attempted = false,
-                            confirmed = false,
-                            shotId = null,
-                            associated = false,
-                            deductOnBrew = true,
-                            stockDeducted = false,
-                        ),
-                        confirmedAtMs = null,
-                        preparedAtMs = clock(),
-                        passiveClaimed = false,
-                    ),
+                    if (shouldRestore) {
+                        state.copy(
+                            dose = current.copy(
+                                attempted = false,
+                                confirmed = false,
+                                shotId = null,
+                                associated = false,
+                                deductOnBrew = true,
+                                stockDeducted = false,
+                            ),
+                            confirmedAtMs = null,
+                            preparedAtMs = clock(),
+                            passiveClaimed = false,
+                        )
+                    } else {
+                        state.copy(
+                            dose = null,
+                            confirmedAtMs = null,
+                            preparedAtMs = null,
+                            passiveClaimed = false,
+                        )
+                    },
                 )
                 return RevertOutcome.REVERTED
             }
@@ -415,9 +426,23 @@ internal class BeanPreparation(
 
         val hasNewerPending = current != null && current.shotId == null
         val hasOtherInFlight = current != null && current.shotId != null && current.shotId != shotId && !current.associated
+        val matchingCurrent = current?.takeIf { it.shotId == shotId }
+        val shouldRestore = restorePending && !DefaultBeanResolver.isAutoDefaultEventId(matchingCurrent?.eventId)
+        if (!shouldRestore) {
+            if (matchingCurrent != null) {
+                commit(
+                    state.copy(
+                        dose = null,
+                        confirmedAtMs = null,
+                        preparedAtMs = null,
+                        passiveClaimed = false,
+                    ),
+                )
+            }
+            return RevertOutcome.REVERTED
+        }
         if (!hasNewerPending && !hasOtherInFlight) {
             val restoredBatch = inventory.batches().firstOrNull { it.batch.id == consumeEvent.batchId }
-            val matchingCurrent = current?.takeIf { it.shotId == shotId }
             val beanId = matchingCurrent?.beanId ?: restoredBatch?.batch?.bean?.id ?: journalBeanId
             val beanName = matchingCurrent?.beanName ?: restoredBatch?.batch?.bean?.name ?: journalBeanName
             if (beanId != null && beanName != null && (restoredBatch == null || restoredBatch.balanceMg >= refundMg)) {

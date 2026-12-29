@@ -2152,11 +2152,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val fixture = fixtureShotEffects
             val app = if (fixture == null) application as? MobileApplication else null
             val preparation = fixture?.beans ?: app?.beanPreparationResult?.getOrNull() ?: return@runCatching
-            val inventory = fixture?.inventory ?: app?.beanInventoryResult?.getOrNull() ?: return@runCatching
-            val pending = preparation.current() ?: return@runCatching
-            if (!pending.isReadyForBrew || pending.shotId != null) return@runCatching
-            if (pending.isLegacyPreDeducted) preparation.verifyConfirmed(inventory)
-            val claimed = preparation.claimPassive(shotId)
+            val inventory = fixture?.inventory ?: app?.beanInventoryResult?.getOrNull()
+            val metadata = if (fixture == null) app?.beanMetadataResult?.getOrNull() else null
+            val preference = if (fixture == null) app?.defaultBeanPreferences else null
+            val claimed = DefaultBeanShotBinder.claimForPassiveShot(
+                shotId = shotId,
+                preparation = preparation,
+                inventory = inventory,
+                metadata = metadata,
+                preference = preference,
+                lastDoseMgForBean = { beanId -> app?.lastDoseMgForBean(beanId) },
+            )
             if (claimed != null && fixture == null) {
                 logs.record("bean.passive_shot_claimed", mapOf("shotId" to shotId, "beanId" to claimed.beanId))
             }
@@ -2168,8 +2174,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val fixture = fixtureShotEffects
             val app = if (fixture == null) application as? MobileApplication else null
             val preparation = fixture?.beans ?: app?.beanPreparationResult?.getOrNull() ?: return@runCatching
-            if (preparation.releasePassiveClaim(shotId) && fixture == null) {
-                logs.record("bean.passive_shot_released", mapOf("shotId" to shotId))
+            if (preparation.releasePassiveClaim(shotId)) {
+                DefaultBeanShotBinder.cleanupReleasedDefaultDose(preparation)
+                if (fixture == null) {
+                    logs.record("bean.passive_shot_released", mapOf("shotId" to shotId))
+                }
             }
         }
     }
@@ -3812,7 +3821,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val overlap = SettingsReadbackPolicy.isBoiler(change) && allowsSplitBoiler()
         if(!overlap) machineControlSafetyMessage?.let { return it }
         val current = hub ?: return getString(R.string.service_unavailable)
-        if (temperatureWrite.busy) return getString(R.string.service_write_setting_pending)
+        if (temperatureWrite.busy || blockingSettingWriteState in setOf(
+                SettingsWriteTracker.State.WRITING,
+                SettingsWriteTracker.State.WAITING_READBACK,
+            )) return getString(R.string.service_write_setting_pending)
         if (cupResetBusy) return getString(R.string.service_write_cups_waiting)
         if (scheduleBusy && !overlap) return getString(R.string.service_write_schedule_waiting)
         if(overlap && (leverWriteBlock!=null || shotRecovery.pending)) return getString(R.string.service_v2_split_pending)
@@ -4808,6 +4820,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val current = hub ?: return getString(R.string.service_unavailable)
         if (cupResetBusy) return getString(R.string.service_write_cups_waiting)
         if (scheduleBusy) return getString(R.string.service_write_schedule_waiting)
+        if (sleepNow.state in setOf(SleepNowTracker.State.WRITING, SleepNowTracker.State.WAITING_ASLEEP))
+            return getString(R.string.service_write_sleep_pending)
         if (ShotGate.active(shotState)) return getString(R.string.service_write_sleep_shot_block)
         if (blockingSettingWriteState in setOf(SettingsWriteTracker.State.WRITING, SettingsWriteTracker.State.WAITING_READBACK))
             return getString(R.string.service_write_setting_waiting)
@@ -5820,8 +5834,21 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             .onFailure { event(ResourceMessage(R.string.service_shot_history_failed), "shot.history_error") }
             .getOrNull() ?: return null
         lastHistoryState = ExtractionState.STARTING
+        val fixture = fixtureShotEffects
+        val app = if (fixture == null) application as? MobileApplication else null
         return runCatching {
-            preparation.claim(id)
+            if (fixture != null) {
+                preparation.claim(id)
+            } else {
+                DefaultBeanShotBinder.claimForAppShot(
+                    shotId = id,
+                    preparation = preparation,
+                    inventory = app?.beanInventoryResult?.getOrNull(),
+                    metadata = app?.beanMetadataResult?.getOrNull(),
+                    preference = app?.defaultBeanPreferences,
+                    lastDoseMgForBean = { beanId -> app?.lastDoseMgForBean(beanId) },
+                )
+            }
             id
         }.onFailure {
             runCatching { history?.transition(ExtractionState.IDLE, null, null) }
@@ -5832,7 +5859,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         // Persist the definitive outcome so a failed dose release can be recovered on restart.
         runCatching { history?.transition(ExtractionState.IDLE, null, null) }
             .onFailure { event(ResourceMessage(R.string.service_shot_history_failed), "shot.history_error") }
-        runCatching { preparation.releaseUnsentClaim(shotId) }
+        runCatching {
+            preparation.releaseUnsentClaim(shotId)
+            DefaultBeanShotBinder.cleanupReleasedDefaultDose(preparation)
+        }
             .onFailure { event(ResourceMessage(R.string.dose_start_unavailable), "bean.shot_release_failed") }
     }
 
@@ -6369,6 +6399,21 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val settlement = if (app != null && finished != null) {
             settleFinishedShotBeans(app, finished.first, completedCup, entry, finished.second, completionWeight)
         } else null
+        if (app != null && finished != null) {
+            runCatching {
+                val evidence = entry?.let { app.buildShotEvidence(it, finished.second, completionWeight) }
+                DefaultBeanShotBinder.onShotFinished(
+                    completedCup = completedCup,
+                    evidence = evidence,
+                    passiveConfirmed = passiveConfirmed,
+                    settlement = settlement,
+                    preparation = app.beanPreparationResult.getOrNull(),
+                    inventory = app.beanInventoryResult.getOrNull(),
+                    metadata = app.beanMetadataResult.getOrNull(),
+                    preference = app.defaultBeanPreferences,
+                )
+            }
+        }
         if (settlement != null) lastBeanSettlementReport = settlement
         finishBrewFeedback(
             observedEnd = completedCup,
@@ -7180,7 +7225,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (machineOperations?.splitOwned == true || opaqueV2RecoveryFence) return
         val kind = machineWriteRecovery.kind
         if (kind != null && !MachineRecoveryWarningPolicy.isQuietNonSafety(kind)) return
-        if (ongoingMachineWrite) return
+        if (ongoingMachineWrite ||
+            MachineRecoveryActivity.isBusy(settingsWrite.state) ||
+            cupResetBusy ||
+            scheduleBusy ||
+            MachineRecoveryActivity.isBusy(sleepNow.state)
+        ) return
         var clearedSomething = false
         var prefix = "machine_write"
         if (kind != null && MachineRecoveryWarningPolicy.isQuietNonSafety(kind)) {

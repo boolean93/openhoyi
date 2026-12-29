@@ -12,16 +12,20 @@ internal object ChartAxisSeed {
         profile ?: return emptyMap()
         val parameters = profile.parameters
         // Pressure targets in tens of a bar; flow-first curves have no meaningful pressure peak.
+        val stageTargets = listOf(parameters.target1, parameters.target2, parameters.target3, parameters.target4)
+            .take(parameters.segmentCount.coerceIn(1, 4))
         val peakTenths = if (parameters.variableFlowLogic || parameters.firstSegmentFlowMode) null else
-            listOf(parameters.target1, parameters.target2, parameters.target3, parameters.target4)
-                .take(parameters.segmentCount.coerceIn(1, 4))
-                .maxOrNull()
-                ?.takeIf { it in 1..120 }
+            stageTargets.maxOrNull()?.takeIf { it in 1..120 }
+        val peakFlowTenths = stageTargets.mapIndexedNotNull { idx, target ->
+            val isFlow = parameters.variableFlowLogic && (idx > 0 || parameters.firstSegmentFlowMode)
+            target.takeIf { isFlow && it in 1..255 }
+        }.maxOrNull()
         return ranges(
             peakPressureTenthsBar = peakTenths,
             targetWeightHundredthsGram = profile.targetHundredthsGram.takeIf { it > 0 },
             temperatureC = profile.temperatureC,
             maximumWaterMl = profile.maximumWaterMl.takeIf { it > 0 },
+            flowTargetTenthsMlPerSecond = peakFlowTenths,
         )
     }
 
@@ -78,10 +82,14 @@ internal object ChartAxisSeed {
             targets[ChartMetric.TEMPERATURE] = ChartRange((temperature - 2).toFloat(),
                 (temperature + 2).toFloat())
         }
-        // Flow curves are usually well under 2 g/s; a broader target flattens the curve.
-        val flowTarget = flowTargetTenthsMlPerSecond?.let { it / 10f * 1.5f } ?: 0f
-        ChartAxisScale.niceBoundary(maxOf(flowTarget, 2f))?.let { boundary ->
+        // Cup flow (g/s) is usually well under 2 g/s; a broader target flattens the curve.
+        ChartAxisScale.niceBoundary(2f)?.let { boundary ->
             targets[ChartMetric.FLOW] = ChartRange(0f, boundary.high)
+        }
+        // Machine water flow (mL/s) adopts flow-stage targets with 50% headroom above the 2 mL/s floor.
+        val waterFlowTarget = flowTargetTenthsMlPerSecond?.takeIf { it > 0 }?.let { it / 10f * 1.5f } ?: 0f
+        ChartAxisScale.niceBoundary(maxOf(waterFlowTarget, 2f))?.let { boundary ->
+            targets[ChartMetric.WATER_FLOW] = ChartRange(0f, boundary.high)
         }
         return targets
     }

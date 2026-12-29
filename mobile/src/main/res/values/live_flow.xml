@@ -1,5 +1,10 @@
 <resources>
-    <string name="task_chart_flow">流速</string>
+    <string name="task_chart_flow">出液流速</string>
+    <string name="task_chart_water_flow">注水流速</string>
+    <string name="task_chart_flow_shared">流速</string>
+    <string name="task_chart_water_flow_short">注水</string>
+    <string name="task_chart_cup_flow_short">出液</string>
+    <string name="task_chart_water_flow_source">机器流量计实测注水流速</string>
     <string name="task_chart_flow_unavailable">秤重估算杯流速，等待有效样本</string>
     <string name="task_chart_flow_source">秤重估算杯流速</string>
 </resources>

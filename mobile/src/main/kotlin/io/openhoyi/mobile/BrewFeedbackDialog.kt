@@ -120,10 +120,12 @@ internal class BrewFeedbackDialog(private val activity: Activity, saved: Bundle?
                     val preparation = app.beanPreparationResult.getOrThrow()
                     val journal = app.journalResult.getOrThrow()
                     val inventory = app.beanInventoryResult.getOrThrow()
-                    val outcome = preparation.revertSettledShot(
+                    val outcome = DefaultBeanShotBinder.revertSettledShot(
                         shotId = historyId,
+                        preparation = preparation,
                         inventory = inventory,
                         journal = journal,
+                        preference = app.defaultBeanPreferences,
                         reason = activity.getString(R.string.dose_revert_ledger_reason),
                     )
                     outcome == BeanPreparation.RevertOutcome.REVERTED ||

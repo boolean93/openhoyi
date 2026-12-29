@@ -4,6 +4,7 @@
     <string name="task_comparison_missing_selection">所选记录不可用，请重新选择</string>
     <string name="task_comparison_pressure">压力 · bar</string>
     <string name="task_comparison_water">机器累计注水 · ml</string>
+    <string name="task_comparison_water_flow">注水流速 · mL/s</string>
     <string name="task_comparison_weight">原始秤读数 · g</string>
     <string name="task_comparison_temperature">原始机器温度 · °C</string>
     <string name="task_comparison_observed_origin">对齐：首次观测到萃取的采样；不是已验证的真实启动时刻</string>
