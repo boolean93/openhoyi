@@ -247,12 +247,16 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                     tag = "product/preparation/choice/$id/default-badge",
                 )
             }
+            val batchLabelRaw = getString(R.string.beans_batch_id, batchNo)
             val batchView = style.text(
-                getString(R.string.beans_batch_id, batchNo),
+                if (style.studio && interactive) batchLabelRaw.replace(' ', '\u00A0') else batchLabelRaw,
                 TaskProductVisualStyle.auxiliary,
                 "product/preparation/choice/$id/batch",
                 true,
             ).apply {
+                setSingleLine(true)
+                maxLines = 1
+                ellipsize = null
                 if (style.studio) {
                     background = style.shape(style.surface, outline = true, radius = 999)
                     setPadding(style.dp(8), style.dp(1), style.dp(8), style.dp(1))
@@ -619,7 +623,12 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         val (dialInNoteCard, bindDialInNote) = buildDialInNoteCard(style, app)
         form.addView(dialInNoteCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.dp(10) })
         val preview = DoseBalanceView(this, style = style)
-        val quickDoseRow = ShareChipFlowLayout(this, style.dp(8), style.dp(6)).apply {
+        val quickDoseRow = ShareChipFlowLayout(
+            context = this,
+            hGap = style.dp(8),
+            vGap = style.dp(6),
+            centerHorizontal = style.studio,
+        ).apply {
             tag = "product/preparation/quick-doses"
         }
         var curveValueView: TextView? = null
@@ -829,29 +838,25 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 amount?.setText(formatted)
                 amount?.setSelection(formatted.length)
             }
-            fun createStepButton(symbol: String, descRes: Int, tagName: String, deltaMg: Long): Button = Button(this).apply {
-                text = symbol
-                tag = tagName
-                contentDescription = getString(descRes)
-                isAllCaps = false
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f)
-                typeface = TaskTypography.face(this@BeanPreparationActivity, 500)
-                setTextColor(style.ink)
-                gravity = Gravity.CENTER
-                elevation = 0f
-                stateListAnimator = null
-                backgroundTintList = null
-                minWidth = style.dp(44)
-                minimumWidth = style.dp(44)
-                minHeight = style.dp(44)
-                minimumHeight = style.dp(44)
-                setPadding(0, 0, 0, 0)
-                background = android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(style.selected),
-                    style.shape(style.surface, outline = true, radius = 999),
-                    style.shape(android.graphics.Color.WHITE, radius = 999),
+            fun createStepButton(isPlus: Boolean, descRes: Int, tagName: String, deltaMg: Long): View =
+                StudioStepperIconButton(
+                    context = this,
+                    style = style,
+                    isPlus = isPlus,
+                    contentDesc = getString(descRes),
+                ).apply {
+                    tag = tagName
+                    setOnClickListener { stepDose(deltaMg) }
+                }
+
+            fun capsuleBackground(focused: Boolean) = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = style.dp(16).toFloat()
+                setColor(style.surface)
+                setStroke(
+                    if (focused) style.dp(2).coerceAtLeast(2) else style.dp(1).coerceAtLeast(1),
+                    if (focused) style.primary else style.border,
                 )
-                setOnClickListener { stepDose(deltaMg) }
             }
 
             val edit = EditText(this).apply {
@@ -860,40 +865,77 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
                 setText(draftAmount)
                 hint = "18"
                 setHintTextColor(style.muted)
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 28f)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 26f)
                 typeface = TaskTypography.face(this@BeanPreparationActivity, 700)
+                includeFontPadding = false
                 fontFeatureSettings = "tnum"
                 setTextColor(style.ink)
                 gravity = Gravity.CENTER
                 setSingleLine(true)
                 minHeight = style.dp(52)
                 minimumHeight = style.dp(52)
-                minWidth = style.dp(72)
-                setPadding(style.dp(10), style.dp(6), style.dp(10), style.dp(6))
-                background = style.shape(style.surface, outline = true, radius = 12)
+                minWidth = style.dp(36)
+                maxWidth = style.dp(92)
+                setPadding(0, 0, 0, 0)
+                background = null
                 contentDescription = getString(R.string.dose_studio_card_title)
             }
             amount = edit
             workspace.editor = edit
 
-            val stepperRow = style.row("product/preparation/studio-stepper").apply {
-                gravity = Gravity.CENTER_VERTICAL
+            val compactNarrow = resources.configuration.screenWidthDp <= 380
+            val stepperGap = style.dp(if (compactNarrow) 12 else 16)
+            val capsuleWidth = style.dp(if (compactNarrow) 120 else 132)
+            val capsuleHeight = style.dp(56)
+            val stepBtnSize = style.dp(48)
+
+            val doseCapsule = LinearLayout(this).apply {
+                tag = "product/preparation/studio-dose-capsule"
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                isBaselineAligned = false
+                background = capsuleBackground(focused = false)
+                setPadding(style.dp(12), 0, style.dp(12), 0)
+                isClickable = true
+                isFocusable = false
+                keepOwnBackdropTreatment()
+                addView(edit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, style.dp(52)))
+                addView(
+                    TextView(this@BeanPreparationActivity).apply {
+                        text = "g"
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+                        typeface = TaskTypography.face(this@BeanPreparationActivity, 500)
+                        includeFontPadding = false
+                        setTextColor(style.muted)
+                        gravity = Gravity.CENTER_VERTICAL
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    },
+                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(4) },
+                )
+                setOnClickListener {
+                    edit.requestFocus()
+                    edit.setSelection(edit.text?.length ?: 0)
+                    val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                    imm?.showSoftInput(edit, 0)
+                }
             }
-            val minusBtn = createStepButton("−", R.string.dose_studio_step_minus_desc, "product/preparation/step-minus", -500L)
-            val plusBtn = createStepButton("+", R.string.dose_studio_step_plus_desc, "product/preparation/step-plus", 500L)
-            val centerGroup = style.row().apply { gravity = Gravity.CENTER }
-            centerGroup.addView(edit, LinearLayout.LayoutParams(style.dp(104), -2))
-            centerGroup.addView(
-                style.text("g", TaskProductVisualStyle.Type(16, 500, 22), secondary = true),
-                LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(6) },
-            )
-            stepperRow.addView(minusBtn, LinearLayout.LayoutParams(style.dp(44), style.dp(44)))
-            stepperRow.addView(centerGroup, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                marginStart = style.dp(8); marginEnd = style.dp(8)
+            edit.setOnFocusChangeListener { _, hasFocus ->
+                doseCapsule.background = capsuleBackground(focused = hasFocus)
+            }
+
+            val stepperRow = style.row("product/preparation/studio-stepper").apply {
+                gravity = Gravity.CENTER
+            }
+            val minusBtn = createStepButton(false, R.string.dose_studio_step_minus_desc, "product/preparation/step-minus", -500L)
+            val plusBtn = createStepButton(true, R.string.dose_studio_step_plus_desc, "product/preparation/step-plus", 500L)
+            stepperRow.addView(minusBtn, LinearLayout.LayoutParams(stepBtnSize, stepBtnSize))
+            stepperRow.addView(doseCapsule, LinearLayout.LayoutParams(capsuleWidth, capsuleHeight).apply {
+                marginStart = stepperGap
+                marginEnd = stepperGap
             })
-            stepperRow.addView(plusBtn, LinearLayout.LayoutParams(style.dp(44), style.dp(44)))
-            doseCard.addView(stepperRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
-            doseCard.addView(quickDoseRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+            stepperRow.addView(plusBtn, LinearLayout.LayoutParams(stepBtnSize, stepBtnSize))
+            doseCard.addView(stepperRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(14) })
+            doseCard.addView(quickDoseRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(14) })
 
             val previewLine = style.text("", TaskProductVisualStyle.Type(12, 400, 18), "product/preparation/studio-preview-line", secondary = true).apply {
                 fontFeatureSettings = "tnum"
@@ -1760,6 +1802,55 @@ private class PreparationWorkspace(context: android.content.Context, private val
             val location=IntArray(2); dock.getLocationOnScreen(location)
             evidence.put("actionsFinalRectPx",org.json.JSONArray(listOf(location[0],location[1],
                 location[0]+dock.width,location[1]+dock.height))).put("actionsFinalHeightPx",dock.height)
+        }
+    }
+}
+
+/**
+ * Vector-drawn circular stepper button (`−` or `+`) with exact mathematical centering on
+ * `(width / 2f, height / 2f)`, eliminating font ascent/descent vertical drift.
+ */
+private class StudioStepperIconButton(
+    context: android.content.Context,
+    private val style: TaskProductVisualStyle,
+    private val isPlus: Boolean,
+    contentDesc: String,
+) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val iconPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        this.style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 2.0f * density
+        strokeCap = android.graphics.Paint.Cap.ROUND
+    }
+
+    init {
+        isClickable = true
+        isFocusable = true
+        contentDescription = contentDesc
+        minimumWidth = style.dp(48)
+        minimumHeight = style.dp(48)
+        background = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(style.selected),
+            style.shape(style.surface, outline = true, radius = 999),
+            style.shape(android.graphics.Color.WHITE, radius = 999),
+        )
+        keepOwnBackdropTreatment()
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = Button::class.java.name
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val halfArm = 7.5f * density // 15dp crisp centered stroke length
+        iconPaint.color = if (isEnabled) style.ink else style.onDisabled
+        canvas.drawLine(cx - halfArm, cy, cx + halfArm, cy, iconPaint)
+        if (isPlus) {
+            canvas.drawLine(cx, cy - halfArm, cx, cy + halfArm, iconPaint)
         }
     }
 }
