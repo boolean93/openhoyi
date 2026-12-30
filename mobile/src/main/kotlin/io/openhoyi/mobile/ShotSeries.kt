@@ -5,6 +5,7 @@ import io.openhoyi.protocol.HoyiMessage
 import io.openhoyi.protocol.IdleTelemetry
 import io.openhoyi.session.DeviceState
 import io.openhoyi.session.ExtractionState
+import io.openhoyi.session.ManualLeverOpening
 import io.openhoyi.session.PassiveShotDetector.Companion.MIN_MANUAL_CUP_SECONDS
 
 /** In-memory projection of observed notifications; timestamps are monotonic milliseconds. */
@@ -26,6 +27,8 @@ data class ShotPoint(
     val beverageSegmentId: Int? = null,
     /** Proven 0x83 brew temperature compensation (tenths of °C) for this shot; null for legacy or unknown 0x83. */
     val brewCompensationTenthsC: Int? = null,
+    /** Left-lever manual opening percentage (0..100); strictly null for auto and right-lever auto shots. */
+    val leverOpeningPercent: Int? = null,
 ) {
     /** The 0x80 brew-wait bit marks a pump pause; the pressure field still reports a measurement. */
     internal val chartPressureBar: Float?
@@ -34,6 +37,10 @@ data class ShotPoint(
     /** Machine physical flowmeter reading (0.1 mL/s); blank during explicit non-brewing pauses, 0 during sequence drawdown. */
     internal val chartWaterFlowMlPerSecond: Float?
         get() = if (brewing == false) null else (machineFlowTenthsMlPerSecond / 10f).coerceAtLeast(0f)
+
+    /** Left-lever manual opening (0..100%); blank during explicit non-brewing phases or outside manual lever mode. */
+    internal val chartLeverOpeningPercent: Float?
+        get() = if (brewing == false) null else leverOpeningPercent?.takeIf { it in 0..100 }?.toFloat()
 
     /** Measured brew temperature adjusted by recorded compensation; legacy/unknown keeps raw. */
     internal val displayTemperatureHundredthsC: Int
@@ -172,10 +179,11 @@ class ShotSeries {
             weightAtElapsedMs != null && weightAtElapsedMs <= atElapsedMs && atElapsedMs - weightAtElapsedMs <= 1500
         }
         val beverage = beverageEpoch?.let { beverageEstimator.observe(elapsed, freshWeight, it, beverageHundredthsGram) }
+        val leverOpening = if (elapsedPassive) ManualLeverOpening.extractPercent(frame) else null
         val point = ShotPoint(elapsed, frame.pressureTenthsBar, frame.flowTenthsMlPerSecond,
             frame.totalWaterTenthsMl, frame.brewTemperatureHundredthsC, freshWeight,
             scaleFlowHundredths.takeIf { freshWeight != null }, frame.valveOpen && !frame.brewWait, frame.statusBits,
-            beverage?.hundredthsGram, beverage?.source, beverage?.segmentId, brewCompensationTenthsC)
+            beverage?.hundredthsGram, beverage?.source, beverage?.segmentId, brewCompensationTenthsC, leverOpening)
         if (last != null && elapsed - last.elapsedMs < minimumGapMs) {
             recorded[recorded.lastIndex] = point
             return

@@ -16,6 +16,7 @@ private val comparisonMetrics = listOf(
     ChartMetric.TEMPERATURE,
     ChartMetric.WEIGHT,
     ChartMetric.YIELD,
+    ChartMetric.LEVER_OPENING,
 )
 
 /** One scroll surface for the cup controls, individual metrics and record details. */
@@ -75,15 +76,16 @@ private class ComparisonChartSection(
     private val style = visual.palette
     private val firstInk = visual.metric(metric)
     private val secondInk = visual.comparisonReferenceInk
-    private val title = style.text(activity.getString(when (metric) {
-        ChartMetric.PRESSURE -> R.string.task_comparison_pressure
-        ChartMetric.WATER -> R.string.task_comparison_water
-        ChartMetric.WATER_FLOW -> R.string.task_comparison_water_flow
-        ChartMetric.TEMPERATURE -> R.string.task_comparison_temperature
-        ChartMetric.WEIGHT -> R.string.task_comparison_weight
-        ChartMetric.YIELD -> R.string.task_comparison_yield
+    private val title = style.text(when (metric) {
+        ChartMetric.PRESSURE -> activity.getString(R.string.task_comparison_pressure)
+        ChartMetric.WATER -> activity.getString(R.string.task_comparison_water)
+        ChartMetric.WATER_FLOW -> activity.getString(R.string.task_comparison_water_flow)
+        ChartMetric.TEMPERATURE -> activity.getString(R.string.task_comparison_temperature)
+        ChartMetric.WEIGHT -> activity.getString(R.string.task_comparison_weight)
+        ChartMetric.YIELD -> activity.getString(R.string.task_comparison_yield)
+        ChartMetric.LEVER_OPENING -> activity.getString(R.string.task_comparison_lever_opening, "%")
         ChartMetric.FLOW -> error("Flow is not a saved comparison metric")
-    }), TaskProductVisualStyle.section)
+    }, TaskProductVisualStyle.section)
     private val legend = style.text("", TaskProductVisualStyle.auxiliary, "comparison-source-legend-${metric.name}")
     private val chart = TwoCupChartView(activity, visual).apply {
         this.metric = this@ComparisonChartSection.metric
@@ -124,6 +126,11 @@ private class ComparisonChartSection(
         val series = chart.focusedSeries
         val hasFirst = series?.current?.isNotEmpty() == true
         val hasSecond = series?.reference?.isNotEmpty() == true
+        if (metric == ChartMetric.LEVER_OPENING && !hasFirst && !hasSecond) {
+            visibility = GONE
+            return
+        }
+        visibility = VISIBLE
         chart.visibility = if (hasFirst || hasSecond) VISIBLE else GONE
         legend.visibility = chart.visibility
         legend.text = SpannableStringBuilder().apply {
@@ -141,6 +148,8 @@ private class ComparisonChartSection(
                 R.string.task_comparison_no_weight, R.string.task_comparison_no_weight_both)
             ChartMetric.YIELD -> availability(data, hasFirst, hasSecond,
                 R.string.task_comparison_no_yield, R.string.task_comparison_no_yield_both)
+            ChartMetric.LEVER_OPENING -> availability(data, hasFirst, hasSecond,
+                R.string.task_comparison_no_lever_opening, R.string.task_comparison_no_lever_opening_both)
             else -> null
         }
         val estimates = if (metric == ChartMetric.YIELD && series != null) estimatedYield(series) else null

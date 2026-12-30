@@ -70,9 +70,17 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
     private var sequenceCompletedWaterTenths = 0
     private var sequenceLastSampleMs = 0L
     private var sequenceDrippedHundredths = 0
+    var manualLeverActive = false
+        private set
+    private var manualLeverStartedAtMs = 0L
+    private var manualLeverLastSampleMs = 0L
+    private var manualLeverWaterTenths = 0.0
+    private var manualLeverWeightHundredths = 0.0
+    private var manualLeverPressureTenths = 0.0
 
     fun start(now: Long, slot: Int = 1, parameters: io.openhoyi.protocol.StartParameters? = null) {
         require(slot in 1..8)
+        manualLeverActive = false
         sequencePourParameters = null
         sequenceModeActive = false
         singleCurveParameters = parameters
@@ -95,6 +103,7 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
     }
 
     fun startSequencePour(now: Long, parameters: io.openhoyi.protocol.StartParameters, firstPour: Boolean) {
+        manualLeverActive = false
         activeSlot = 8
         sequencePourParameters = parameters
         sequenceModeActive = true
@@ -137,8 +146,29 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
         shotState = ExtractionState.ENDED_OBSERVED
     }
 
+    fun startManualLever(now: Long): String? {
+        editable()?.let { return it }
+        sequencePourParameters = null
+        sequenceModeActive = false
+        singleCurveParameters = null
+        manualLeverActive = true
+        manualLeverStartedAtMs = now
+        manualLeverLastSampleMs = now
+        manualLeverWaterTenths = 0.0
+        manualLeverWeightHundredths = 0.0
+        manualLeverPressureTenths = 4.0
+        idleWeightHundredths = 0
+        return null
+    }
+
+    fun stopManualLever() {
+        if (!manualLeverActive) return
+        idleWeightHundredths = manualLeverWeightHundredths.toInt()
+        manualLeverActive = false
+    }
+
     private fun editable(): String? = when {
-        shotState == ExtractionState.RUNNING -> text(R.string.service_shot_mock_running)
+        shotState == ExtractionState.RUNNING || manualLeverActive -> text(R.string.service_shot_mock_running)
         sleeping -> text(R.string.service_shot_mock_sleeping)
         preheatActive -> text(R.string.mock_runtime_preheating)
         else -> null
@@ -233,6 +263,9 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
 
     fun sample(now: Long): MobileSnapshot {
         advanceTemperature(now)
+        if (manualLeverActive) {
+            return sampleManualLever(now)
+        }
         if (sequenceModeActive) {
             val dtMs = if (sequenceLastSampleMs > 0L) (now - sequenceLastSampleMs).coerceIn(0L, 2_000L) else 250L
             sequenceLastSampleMs = now
@@ -493,5 +526,117 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
             message = SnapshotMessage.resource(ResourceMessage(R.string.mock_runtime_sample_notice)) { id, _ -> text(id) },
             coffeeFailure = coffeeFailure,
         )
+    }
+
+    private fun sampleManualLever(now: Long): MobileSnapshot {
+        val elapsedMs = (now - manualLeverStartedAtMs).coerceAtLeast(0L)
+        if (elapsedMs >= MANUAL_LEVER_DURATION_MS) {
+            stopManualLever()
+        }
+        val dtMs = (now - manualLeverLastSampleMs).coerceIn(0L, 1_500L)
+        manualLeverLastSampleMs = now
+        val extracting = manualLeverActive
+        var opening = 0
+        var flowTenths = 0
+        var instantScaleFlowHg = 0
+        if (extracting) {
+            opening = manualLeverOpeningAt(elapsedMs)
+            val targetPressureTenths = (opening * 1.05).coerceIn(2.0, 92.0)
+            if (dtMs > 0L) {
+                manualLeverPressureTenths += (targetPressureTenths - manualLeverPressureTenths) *
+                    (dtMs / 650.0).coerceAtMost(1.0)
+            }
+            flowTenths = (6.0 + opening * 0.24).toInt().coerceIn(6, 28)
+            manualLeverWaterTenths += flowTenths * (dtMs / 1000.0)
+            val equilibriumHg = (manualLeverWaterTenths - 90.0).coerceAtLeast(0.0) * 10.0 * 0.74
+            val deltaHg = (equilibriumHg - manualLeverWeightHundredths).coerceAtLeast(0.0)
+            if (dtMs > 0L) {
+                manualLeverWeightHundredths += deltaHg * (dtMs / 900.0).coerceAtMost(1.0)
+                idleWeightHundredths = manualLeverWeightHundredths.toInt()
+                instantScaleFlowHg = if (manualLeverWaterTenths > 90.0) {
+                    (deltaHg * 1000.0 / 900.0).toInt().coerceIn(0, 350)
+                } else 0
+            }
+        }
+        val tempHundredths = brewTemperatureHundredths +
+            if (extracting) (kotlin.math.sin(elapsedMs / 4500.0) * 18.0).toInt() else 0
+        val coffee = if (extracting) ExtractionTelemetry(
+            slotOrPhase = MANUAL_LEVER_SLOT,
+            elapsedSeconds = (elapsedMs / 1000L).toInt(),
+            pressureTenthsBar = manualLeverPressureTenths.toInt().coerceIn(0, 120),
+            totalWaterTenthsMl = manualLeverWaterTenths.toInt().coerceIn(0, 65535),
+            brewTemperatureHundredthsC = tempHundredths,
+            flowTenthsMlPerSecond = flowTenths,
+            statusBits = 0x40,
+            manualStageRaw = opening,
+            raw = emptyFrame,
+        ) else IdleTelemetry(
+            brewTemperatureHundredthsC = brewTemperatureHundredths,
+            steamTemperatureHundredthsC = 12000,
+            brewPressureTenthsBar = 0,
+            steamPressureTenthsBar = 8,
+            sleepStateRaw = if (sleeping) 1 else 0,
+            alarmBits = 0,
+            cupCount = settings.cupCount,
+            extraSensorRaw = 0,
+            raw = emptyFrame,
+        )
+        val coffeeReady = coffeeState == DeviceState.READY
+        val scaleCaps = if (scaleConnected) mockScaleCapabilities() else null
+        return MobileSnapshot(
+            coffeeState = coffeeState,
+            scaleState = if (scaleConnected) DeviceState.READY else DeviceState.DISCONNECTED,
+            scaleCapabilities = scaleCaps,
+            coffee = if (coffeeReady) coffee else null,
+            coffeeAt = if (coffeeReady) now else null,
+            alarmBits = if (coffeeReady) 0 else null,
+            alarmAt = if (coffeeReady) now else null,
+            settings = if (coffeeReady) settings else null,
+            settingsAt = if (coffeeReady) now else null,
+            sleepFirstAt = if (coffeeReady) now else null,
+            sleepSecondAt = if (coffeeReady) now else null,
+            sleepFirst = if (coffeeReady) SleepPart(0, schedule.days.foldIndexed(0) { index, bits, day ->
+                bits or if (day.enabled) (0x80 shr index) else 0
+            }, schedule.days.take(4).map(WeeklySleepDay::time), emptyFrame) else null,
+            sleepSecond = if (coffeeReady) SleepPart(4, null, schedule.days.drop(4).map(WeeklySleepDay::time), emptyFrame) else null,
+            scaleObservation = if (scaleConnected) ScaleObservation(
+                if (extracting) manualLeverWeightHundredths.toInt() else idleWeightHundredths,
+                now, requireNotNull(scaleCaps),
+                ScaleEvidence.OFFLINE_CANDIDATE, instantScaleFlowHg,
+                batteryPercent = scaleBatteryPercent, raw = emptyFrame,
+            ) else null,
+            message = SnapshotMessage.resource(ResourceMessage(R.string.mock_runtime_sample_notice)) { id, _ -> text(id) },
+            coffeeFailure = coffeeFailure,
+        )
+    }
+
+    companion object {
+        const val MANUAL_LEVER_SLOT = 7
+        const val MANUAL_LEVER_DURATION_MS = 30_000L
+
+        /**
+         * Representative ~30s barista manual lever profile:
+         * 0-5s pre-infusion ramp (3% -> 35% plateau) -> 5-12s full pressure (85%) ->
+         * 12-20s stepped taper (68%) -> 20-25s tail (42%) -> 25-30s smooth close (12%).
+         */
+        fun manualLeverOpeningAt(elapsedMs: Long): Int {
+            val t = elapsedMs.coerceIn(0L, MANUAL_LEVER_DURATION_MS)
+            fun lerp(t0: Long, t1: Long, v0: Int, v1: Int): Int {
+                val frac = (t - t0).toDouble() / (t1 - t0).toDouble()
+                return kotlin.math.round(v0 + (v1 - v0) * frac).toInt()
+            }
+            val value = when {
+                t < 2_000L -> lerp(0L, 2_000L, 3, 35)
+                t < 5_000L -> 35
+                t < 7_500L -> lerp(5_000L, 7_500L, 35, 85)
+                t < 12_000L -> 85
+                t < 14_500L -> lerp(12_000L, 14_500L, 85, 68)
+                t < 20_000L -> 68
+                t < 22_500L -> lerp(20_000L, 22_500L, 68, 42)
+                t < 25_000L -> 42
+                else -> lerp(25_000L, MANUAL_LEVER_DURATION_MS, 42, 12)
+            }
+            return value.coerceIn(0, 100)
+        }
     }
 }

@@ -1,5 +1,6 @@
 <resources>
     <string name="chart_series_count">曲线 %1$d/6</string>
+    <string name="chart_series_count_dynamic">曲线 %1$d/%2$d</string>
     <string name="chart_series_title">显示曲线</string>
     <string name="chart_series_close">关闭</string>
     <string name="chart_series_keep_one">至少保留一条曲线</string>
@@ -7,4 +8,6 @@
     <string name="chart_series_yield">出液重</string>
     <string name="chart_series_yield_unavailable">出液重暂无数据</string>
     <string name="chart_series_hint_compact">即时生效 · ≈ 估算</string>
+    <string name="chart_series_lever_opening">拨杆开度</string>
+    <string name="chart_series_lever_short">拨杆</string>
 </resources>

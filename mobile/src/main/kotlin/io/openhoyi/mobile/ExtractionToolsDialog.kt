@@ -651,6 +651,12 @@ private class ToolActionIconDrawable(
                 path.close()
                 canvas.drawPath(path, stroke)
             }
+            "mock-manual-lever" -> {
+                // Minimalist manual lever arm + pivot
+                canvas.drawCircle(cx - 4.2f * d, cy + 3.8f * d, 2.0f * d, stroke)
+                canvas.drawLine(cx - 2.6f * d, cy + 2.4f * d, cx + 4.4f * d, cy - 4.4f * d, stroke)
+                canvas.drawCircle(cx + 5.0f * d, cy - 5.0f * d, 1.4f * d, stroke)
+            }
             else -> { // overview & fallback
                 rect.set(cx - 5.2f * d, cy - 5.6f * d, cx + 5.2f * d, cy + 5.6f * d)
                 canvas.drawRoundRect(rect, 2f * d, 2f * d, stroke)

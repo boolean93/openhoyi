@@ -5,6 +5,12 @@
     <string name="studio_stage_idle">Stages · %1$d total</string>
     <string name="studio_stage_running">Stage %1$d/%2$d · Active</string>
     <string name="studio_stage_completed">Done · %1$d/%1$d</string>
+    <string name="studio_manual_lever_mode_label">Brew mode</string>
+    <string name="studio_manual_lever_mode_value">Manual lever</string>
+    <string name="studio_manual_lever_phone_title">Manual lever brew</string>
+    <string name="studio_manual_lever_phone_hint">Left lever controls brew</string>
+    <string name="mock_manual_lever_start">Simulate left-lever manual brew</string>
+    <string name="mock_manual_lever_stop">Stop simulated left lever</string>
     <string name="studio_expand_plan">Expand</string>
     <string name="studio_collapse_plan">Collapse</string>
     <string name="settings_nav_visibility_title">Navigation bar</string>

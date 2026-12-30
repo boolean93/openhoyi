@@ -22,5 +22,6 @@ internal object ChartInspection {
         if ((liveFlow && includeLiveWeight) || (!liveFlow && point.beverageHundredthsGram != null)) {
             put(ChartMetric.YIELD, point.beverageHundredthsGram?.div(100f))
         }
+        point.chartLeverOpeningPercent?.let { put(ChartMetric.LEVER_OPENING, it) }
     }
 }

@@ -26,6 +26,8 @@ internal enum class ChartMetric(
     TEMPERATURE("°C", 5f, 90f, 95f, 88f, 98f, false),
     FLOW("g/s", 2f, 0f, 1f, 0f, 4f, true),
     WATER_FLOW("mL/s", 2f, 0f, 1f, 0f, 4f, true),
+    /** Left-lever manual opening (0..100%): full-height normalized overlay, never owns a Y axis. */
+    LEVER_OPENING("%", 100f, 0f, 100f, 0f, 100f, true),
 }
 
 /** Realtime Y axes expand only after observed data reaches 85% of the current range. */
@@ -199,6 +201,7 @@ internal object FourMetricChartProjection {
         fixedInitialTimeSeconds: Int = FixedChartAxes.DEFAULT_INITIAL_TIME_SECONDS,
         includeWaterFlow: Boolean = false,
         visibleLiveMetrics: Set<ChartMetric>? = null,
+        includeLeverOpening: Boolean = false,
     ): FourMetricChartData {
         validate(points)
         validate(reference)
@@ -210,18 +213,22 @@ internal object FourMetricChartProjection {
         // A live cup with no observations yet previews the reference cup; once the current cup
         // has any point, its own progress alone drives both axes.
         val referenceDrivesLiveAxes = liveFlow && points.isEmpty()
+        val hasLeverOpeningData = points.any { it.chartLeverOpeningPercent != null } ||
+            reference.any { it.chartLeverOpeningPercent != null }
         val rawMetrics = if (liveFlow) {
-            if (includeLiveWeight) selectableLiveMetrics else liveMetrics
+            (if (includeLiveWeight) selectableLiveMetrics else liveMetrics) +
+                listOfNotNull(ChartMetric.LEVER_OPENING.takeIf { includeLeverOpening })
         } else {
             historicalMetrics + listOfNotNull(
                 ChartMetric.WATER_FLOW.takeIf { includeWaterFlow },
                 ChartMetric.YIELD.takeIf { points.any { it.beverageHundredthsGram != null } || reference.any { it.beverageHundredthsGram != null } },
+                ChartMetric.LEVER_OPENING.takeIf { hasLeverOpeningData },
             )
         }
         val segmented = rawMetrics.mapNotNull { metric ->
             val current = segments(points, metric, livePauseBaseline)
             val historic = segments(reference, metric)
-            if (metric in setOf(ChartMetric.WEIGHT, ChartMetric.YIELD) && current.isEmpty() && historic.isEmpty()) {
+            if (metric in setOf(ChartMetric.WEIGHT, ChartMetric.YIELD, ChartMetric.LEVER_OPENING) && current.isEmpty() && historic.isEmpty()) {
                 return@mapNotNull null
             }
             Triple(metric, current, historic)
@@ -269,6 +276,7 @@ internal object FourMetricChartProjection {
                 require(old.low.isFinite() && old.high.isFinite() && old.low < old.high)
             }
             val axis = when {
+                metric == ChartMetric.LEVER_OPENING -> ChartAxisScale.YAxis(ChartRange(0f, 100f), 20f)
                 liveFlow && fixedLiveAxes -> FixedChartAxes.axis(metric)
                 sharedFlowAxis != null && (metric == ChartMetric.WATER_FLOW || metric == ChartMetric.FLOW) -> sharedFlowAxis
                 else -> axis(metric, values, old, live = liveFlow,
@@ -467,6 +475,7 @@ internal object FourMetricChartProjection {
         ChartMetric.FLOW -> null // Derived from the complete sample timeline in segments().
         ChartMetric.WATER_FLOW -> point.chartWaterFlowMlPerSecond
         ChartMetric.TEMPERATURE -> point.displayTemperatureC
+        ChartMetric.LEVER_OPENING -> point.chartLeverOpeningPercent
     }
 
     /** A zero here is a confirmed closed-valve phase baseline, not a measured pressure. */
