@@ -168,6 +168,9 @@ internal data class FourMetricChartData(
     val pauseBaselineMs: Set<Long> = emptySet(),
     /** Left edge of the displayed time window; whole-cup projections start at zero. */
     val timeStartMs: Long = 0L,
+    /** Observed non-brewing / pause timestamps (`brewing == false`) so display gap-bridging never crosses a real pause. */
+    val nonBrewingBreakMs: List<Long> = emptyList(),
+    val referenceNonBrewingBreakMs: List<Long> = emptyList(),
 )
 
 /** Display-only projection: no interpolation, sampling changes, or inferred cup tare. */
@@ -226,8 +229,8 @@ internal object FourMetricChartProjection {
             )
         }
         val segmented = rawMetrics.mapNotNull { metric ->
-            val current = segments(points, metric, livePauseBaseline)
-            val historic = segments(reference, metric)
+            val current = segments(points, metric, livePauseBaseline, liveFlow)
+            val historic = segments(reference, metric, livePauseBaseline = false, liveFlow = false)
             if (metric in setOf(ChartMetric.WEIGHT, ChartMetric.YIELD, ChartMetric.LEVER_OPENING) && current.isEmpty() && historic.isEmpty()) {
                 return@mapNotNull null
             }
@@ -299,12 +302,14 @@ internal object FourMetricChartProjection {
             else -> ChartAxisScale.timeAxis(maxOf(1000L, observedThrough ?: 0L, referenceEnd), roundUp = true).endMs
         }
         return FourMetricChartData(
-            series,
-            observedThrough,
-            timeEnd,
-            resets(points),
-            resets(reference),
-            if (livePauseBaseline) pauseBaselines(points) else emptySet(),
+            series = series,
+            observedThroughMs = observedThrough,
+            timeEndMs = timeEnd,
+            waterResetsMs = resets(points),
+            referenceWaterResetsMs = resets(reference),
+            pauseBaselineMs = if (livePauseBaseline) pauseBaselines(points) else emptySet(),
+            nonBrewingBreakMs = nonBrewingBreaks(points),
+            referenceNonBrewingBreakMs = nonBrewingBreaks(reference),
         )
     }
 
@@ -467,6 +472,9 @@ internal object FourMetricChartProjection {
             b.elapsedMs.takeIf { b.waterTenthsMl < a.waterTenthsMl }
         }
 
+    private fun nonBrewingBreaks(samples: List<ShotPoint>): List<Long> =
+        samples.mapNotNull { pt -> pt.elapsedMs.takeIf { pt.brewing == false } }
+
     private fun value(point: ShotPoint, metric: ChartMetric): Float? = when (metric) {
         ChartMetric.PRESSURE -> point.chartPressureBar
         ChartMetric.WATER -> point.waterTenthsMl / 10f
@@ -496,15 +504,25 @@ internal object FourMetricChartProjection {
         return result
     }
 
-    private fun segments(samples: List<ShotPoint>, metric: ChartMetric, livePauseBaseline: Boolean = false): List<List<ChartValue>> {
+    private fun segments(
+        samples: List<ShotPoint>,
+        metric: ChartMetric,
+        livePauseBaseline: Boolean = false,
+        liveFlow: Boolean = false,
+    ): List<List<ChartValue>> {
         val result = mutableListOf<MutableList<ChartValue>>()
-        val flow = if (metric == ChartMetric.FLOW) CupFlowProjection.values(samples) else emptyList()
+        val flow = if (metric == ChartMetric.FLOW) CurveDisplaySmoother.liveCupFlow(samples) else emptyList()
+        val waterFlow = if (metric == ChartMetric.WATER_FLOW && liveFlow) CurveDisplaySmoother.liveWaterFlow(samples) else emptyList()
         var previous: ShotPoint? = null
         var active: MutableList<ChartValue>? = null
         val pauses = if (livePauseBaseline && metric == ChartMetric.PRESSURE) pauseBaselines(samples) else emptySet()
         for ((index, point) in samples.withIndex()) {
-            val actual = if (metric == ChartMetric.FLOW) flow[index]
-                else if (point.elapsedMs in pauses) 0f else value(point, metric)
+            val actual = when {
+                metric == ChartMetric.FLOW -> flow[index]
+                metric == ChartMetric.WATER_FLOW && liveFlow -> waterFlow[index]
+                point.elapsedMs in pauses -> 0f
+                else -> value(point, metric)
+            }
             if (actual == null) {
                 active = null
                 previous = point

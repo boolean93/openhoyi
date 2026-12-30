@@ -915,7 +915,7 @@ class ExtractionActivity : ThemedActivity() {
         waterValue.show(getString(R.string.task_extraction_water) + " " + waterText)
         (waterValue.parent.parent as View).visibility = if (scaleQuantity) View.VISIBLE else View.GONE
         val cupFlow = if (scale != null && frame is ExtractionTelemetry && !frame.brewWait)
-            CupFlowProjection.values(owner?.chartPoints.orEmpty()).lastOrNull() else null
+            CurveDisplaySmoother.liveCupFlow(owner?.chartPoints.orEmpty()).lastOrNull() else null
         flowValue.show(getString(R.string.task_extraction_flow,
             cupFlow?.let { String.format(Locale.ROOT, "%.1f", it) } ?: "—"))
         val displayTemperature = BrewTemperatureDisplay.correctedOrNull(frame, owner?.displayBrewCompensationTenthsC)?.let(::number) ?: "—"
