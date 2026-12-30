@@ -80,6 +80,9 @@ internal object CurveDisplaySmoother {
     internal const val LIVE_THIN_FLOW_BEND_EPSILON = 0.05f
     internal const val LIVE_THIN_PRESSURE_BEND_EPSILON = 0.10f
 
+    // --- Display-only short transient gap bridging ---
+    internal const val DISPLAY_GAP_BRIDGE_MAX_MS = 1_500L
+
     // --- Static zero-phase smoothing & extrema-preserving decimation ---
     internal const val STATIC_SIGMA_FLOW_MS = 260.0
     internal const val STATIC_SIGMA_PRESSURE_MS = 180.0
@@ -610,6 +613,80 @@ internal object CurveDisplaySmoother {
             }
         }
         return bestIdx
+    }
+
+    /**
+     * Display-only bridging for brief transient dropouts (e.g. 1–few missing BLE scale frames)
+     * inside a continuous brewing phase.
+     *
+     * Merges adjacent segments when:
+     * 1) `next.first().elapsedMs - prev.last().elapsedMs <= maxGapMs` (default 1500 ms), AND
+     * 2) No observed non-brewing / pause sample (`brewing == false`) falls in `[prevEnd, nextStart]`.
+     *
+     * Genuine large sampling gaps (> 1500 ms), prolonged scale disconnects, and bloom/pause
+     * boundaries (`brewing == false`) remain strictly disconnected.
+     */
+    fun bridgeShortDisplayGaps(
+        segments: List<List<ChartValue>>,
+        nonBrewingBreakMs: List<Long> = emptyList(),
+        maxGapMs: Long = DISPLAY_GAP_BRIDGE_MAX_MS,
+    ): List<List<ChartValue>> {
+        if (segments.size <= 1) return segments
+        val sortedBreaks = if (nonBrewingBreakMs.size <= 1) nonBrewingBreakMs else nonBrewingBreakMs.sorted()
+        val merged = mutableListOf<MutableList<ChartValue>>()
+        for (segment in segments) {
+            if (segment.isEmpty()) continue
+            val current = merged.lastOrNull()
+            if (current != null) {
+                val prevEnd = current.last().elapsedMs
+                val nextStart = segment.first().elapsedMs
+                val gap = nextStart - prevEnd
+                if (gap in 1..maxGapMs && !hasBreakInRange(sortedBreaks, prevEnd, nextStart)) {
+                    current.addAll(segment)
+                    continue
+                }
+            }
+            merged.add(segment.toMutableList())
+        }
+        return merged.map { it.toList() }
+    }
+
+    /** Display-only short-gap bridging adapted for [ReceiptTracePoint] segments (receipt & share card). */
+    fun bridgeShortReceiptGaps(
+        segments: List<List<ReceiptTracePoint>>,
+        nonBrewingBreakSec: List<Float> = emptyList(),
+        maxGapSec: Float = DISPLAY_GAP_BRIDGE_MAX_MS / 1000f,
+    ): List<List<ReceiptTracePoint>> {
+        if (segments.size <= 1) return segments
+        val breakMs = nonBrewingBreakSec.map { (it * 1000.0).roundToLong() }.sorted()
+        val maxGapMs = (maxGapSec * 1000.0).roundToLong()
+        val merged = mutableListOf<MutableList<ReceiptTracePoint>>()
+        for (segment in segments) {
+            if (segment.isEmpty()) continue
+            val current = merged.lastOrNull()
+            if (current != null) {
+                val prevEndMs = (current.last().seconds * 1000.0).roundToLong()
+                val nextStartMs = (segment.first().seconds * 1000.0).roundToLong()
+                val gapMs = nextStartMs - prevEndMs
+                if (gapMs in 1..maxGapMs && !hasBreakInRange(breakMs, prevEndMs, nextStartMs)) {
+                    current.addAll(segment)
+                    continue
+                }
+            }
+            merged.add(segment.toMutableList())
+        }
+        return merged.map { it.toList() }
+    }
+
+    private fun hasBreakInRange(sortedBreaks: List<Long>, startMs: Long, endMs: Long): Boolean {
+        if (sortedBreaks.isEmpty()) return false
+        var lo = 0
+        var hi = sortedBreaks.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (sortedBreaks[mid] < startMs) lo = mid + 1 else hi = mid
+        }
+        return lo < sortedBreaks.size && sortedBreaks[lo] <= endMs
     }
 
     /**

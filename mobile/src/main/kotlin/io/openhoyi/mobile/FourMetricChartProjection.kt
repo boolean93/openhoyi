@@ -166,6 +166,9 @@ internal data class FourMetricChartData(
     val pauseBaselineMs: Set<Long> = emptySet(),
     /** Left edge of the displayed time window; whole-cup projections start at zero. */
     val timeStartMs: Long = 0L,
+    /** Observed non-brewing / pause timestamps (`brewing == false`) so display gap-bridging never crosses a real pause. */
+    val nonBrewingBreakMs: List<Long> = emptyList(),
+    val referenceNonBrewingBreakMs: List<Long> = emptyList(),
 )
 
 /** Display-only projection: no interpolation, sampling changes, or inferred cup tare. */
@@ -291,12 +294,14 @@ internal object FourMetricChartProjection {
             else -> ChartAxisScale.timeAxis(maxOf(1000L, observedThrough ?: 0L, referenceEnd), roundUp = true).endMs
         }
         return FourMetricChartData(
-            series,
-            observedThrough,
-            timeEnd,
-            resets(points),
-            resets(reference),
-            if (livePauseBaseline) pauseBaselines(points) else emptySet(),
+            series = series,
+            observedThroughMs = observedThrough,
+            timeEndMs = timeEnd,
+            waterResetsMs = resets(points),
+            referenceWaterResetsMs = resets(reference),
+            pauseBaselineMs = if (livePauseBaseline) pauseBaselines(points) else emptySet(),
+            nonBrewingBreakMs = nonBrewingBreaks(points),
+            referenceNonBrewingBreakMs = nonBrewingBreaks(reference),
         )
     }
 
@@ -458,6 +463,9 @@ internal object FourMetricChartProjection {
         samples.zipWithNext().mapNotNull { (a, b) ->
             b.elapsedMs.takeIf { b.waterTenthsMl < a.waterTenthsMl }
         }
+
+    private fun nonBrewingBreaks(samples: List<ShotPoint>): List<Long> =
+        samples.mapNotNull { pt -> pt.elapsedMs.takeIf { pt.brewing == false } }
 
     private fun value(point: ShotPoint, metric: ChartMetric): Float? = when (metric) {
         ChartMetric.PRESSURE -> point.chartPressureBar

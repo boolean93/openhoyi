@@ -388,7 +388,13 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
             fun drawSegments(segments: List<List<ChartValue>>, second: Boolean) {
                 stroke.color = context.getColor(R.color.chart_pressure)
                 stroke.pathEffect = if (second) dash else null
-                for (rawSegment in segments) {
+                val breaks = if (second) projection.referenceNonBrewingBreakMs else projection.nonBrewingBreakMs
+                val displaySegments = if (metric == ChartMetric.FLOW || metric == ChartMetric.WATER_FLOW) {
+                    CurveDisplaySmoother.bridgeShortDisplayGaps(segments, breaks)
+                } else {
+                    segments
+                }
+                for (rawSegment in displaySegments) {
                     val segment = if (rawSegment.size > 2) CurveDisplaySmoother.smoothStaticSegment(rawSegment, metric) else rawSegment
                     path.reset()
                     if (segment.isNotEmpty()) {

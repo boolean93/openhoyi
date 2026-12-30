@@ -1816,7 +1816,13 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             canvas.save()
             canvas.clipRect(left, top, right, bottom)
             fun drawSeries(series: MetricChartSeries, historic: Boolean) {
-                val segments = if (historic) series.reference else series.current
+                val rawSegments = if (historic) series.reference else series.current
+                val breaks = if (historic) data.referenceNonBrewingBreakMs else data.nonBrewingBreakMs
+                val segments = if (series.metric == ChartMetric.FLOW || series.metric == ChartMetric.WATER_FLOW) {
+                    CurveDisplaySmoother.bridgeShortDisplayGaps(rawSegments, breaks)
+                } else {
+                    rawSegments
+                }
                 stroke.color = metricColor(series.metric)
                 stroke.alpha = if (historic) 135 else if (selected == null || selected == series.metric) 255 else 190
                 stroke.strokeWidth = dp(if (historic) 1.5f else 2f)

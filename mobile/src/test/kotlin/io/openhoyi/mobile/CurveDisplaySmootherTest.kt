@@ -316,6 +316,86 @@ class CurveDisplaySmootherTest {
         assertEquals("0.20,9.10,6.20,0.40,,93.0", csvLines[2])
     }
 
+    @Test
+    fun bridgeShortDisplayGapsMergesBriefDropoutsUpTo1500MsWithinContinuousBrewing() {
+        // Reproduces real-device 5 Hz continuous brewing shot with occasional missing scale frames
+        // at ~13.4s, ~46.0s, and two nearby dropouts around ~58.8s/59.8s that used to create tiny dashes.
+        val missingIndices = setOf(67, 230, 231, 294, 299)
+        val points = (0..320).map { i ->
+            val ms = i * 200L
+            val weight = if (i in missingIndices) null else (2.0 * (ms / 1000.0) * 100.0).roundToInt()
+            point(ms, weightHundredths = weight, brewing = true)
+        }
+        val projection = FourMetricChartProjection.build(points, emptyList(), liveFlow = true, includeLiveWeight = true)
+        assertTrue("Continuous brewing shot has no non-brewing breaks", projection.nonBrewingBreakMs.isEmpty())
+        val rawFlowSegments = projection.series.single { it.metric == ChartMetric.FLOW }.current
+        assertTrue("Raw projection keeps dropout segment splits: ${rawFlowSegments.size}", rawFlowSegments.size >= 4)
+
+        val bridged = CurveDisplaySmoother.bridgeShortDisplayGaps(rawFlowSegments, projection.nonBrewingBreakMs)
+        assertEquals("All <= 1500ms transient dropouts inside continuous brewing must merge into 1 segment", 1, bridged.size)
+        val merged = bridged.single()
+        assertTrue(merged.zipWithNext().all { (a, b) -> b.elapsedMs > a.elapsedMs })
+        val smoothed = CurveDisplaySmoother.smoothStaticSegment(merged, ChartMetric.FLOW)
+        val cubics = LiveChartGeometry.cubics(smoothed)
+        assertEquals(smoothed.size - 1, cubics.size)
+
+        // Exact boundary check: 1500 ms bridges; 1501 ms stays strictly disconnected.
+        val exact1500 = listOf(listOf(ChartValue(1000L, 2.0f)), listOf(ChartValue(2500L, 2.1f)))
+        assertEquals(1, CurveDisplaySmoother.bridgeShortDisplayGaps(exact1500).size)
+        val over1500 = listOf(listOf(ChartValue(1000L, 2.0f)), listOf(ChartValue(2501L, 2.1f)))
+        assertEquals(2, CurveDisplaySmoother.bridgeShortDisplayGaps(over1500).size)
+    }
+
+    @Test
+    fun bridgeShortDisplayGapsStrictlyBreaksOnLargeGapsProlongedScaleLossAndBrewingPause() {
+        // 1) Bloom/pause (brewing == false) breaks even when adjacent valid flow points are <= 1500 ms apart.
+        val withShortPause = listOf(
+            point(0, weightHundredths = 0, brewing = true),
+            point(200, weightHundredths = 40, brewing = true),
+            point(400, weightHundredths = 80, brewing = true),
+            point(600, weightHundredths = 120, brewing = true),   // valid flow at 600ms
+            point(800, weightHundredths = 120, brewing = false),  // short bloom pause!
+            point(1000, weightHundredths = 120, brewing = true),
+            point(1200, weightHundredths = 160, brewing = true),
+            point(1400, weightHundredths = 200, brewing = true),  // valid flow resumes at 1400ms (gap = 800ms <= 1500ms)
+            point(1600, weightHundredths = 240, brewing = true),
+        )
+        val pauseProj = FourMetricChartProjection.build(withShortPause, emptyList(), liveFlow = true, includeLiveWeight = true)
+        assertEquals(listOf(800L), pauseProj.nonBrewingBreakMs)
+        val flowSegs = pauseProj.series.single { it.metric == ChartMetric.FLOW }.current
+        assertEquals(2, flowSegs.size)
+        val bridgedAcrossPause = CurveDisplaySmoother.bridgeShortDisplayGaps(flowSegs, pauseProj.nonBrewingBreakMs)
+        assertEquals("Must NEVER bridge across a brewing=false pause boundary", 2, bridgedAcrossPause.size)
+
+        // 2) Prolonged scale disconnect (> 1500 ms without scale weight) remains strictly disconnected.
+        val prolongedDisconnect = (0..30).map { i ->
+            val ms = i * 200L
+            // Scale lost from 2.0s through 4.2s (> 2.2s gap)
+            val weight = if (i in 10..21) null else (2.0 * (ms / 1000.0) * 100.0).roundToInt()
+            point(ms, weightHundredths = weight, brewing = true)
+        }
+        val disconnectProj = FourMetricChartProjection.build(prolongedDisconnect, emptyList(), liveFlow = true, includeLiveWeight = true)
+        val discFlowSegs = disconnectProj.series.single { it.metric == ChartMetric.FLOW }.current
+        assertEquals(2, discFlowSegs.size)
+        val bridgedDisconnect = CurveDisplaySmoother.bridgeShortDisplayGaps(discFlowSegs, disconnectProj.nonBrewingBreakMs)
+        assertEquals("Prolonged > 1500ms scale loss must remain disconnected", 2, bridgedDisconnect.size)
+    }
+
+    @Test
+    fun bridgeShortReceiptGapsBridgesBriefDropoutsAndPreservesPauseAndLargeGaps() {
+        val segs = listOf(
+            listOf(ReceiptTracePoint(1.0f, 1.8f), ReceiptTracePoint(1.2f, 2.0f)),
+            listOf(ReceiptTracePoint(2.0f, 2.1f), ReceiptTracePoint(2.2f, 2.1f)), // +0.8s continuous -> bridge
+            listOf(ReceiptTracePoint(3.0f, 2.0f), ReceiptTracePoint(3.2f, 1.9f)), // +0.8s with pause at 2.6s -> keep broken
+            listOf(ReceiptTracePoint(5.2f, 1.8f), ReceiptTracePoint(5.4f, 1.7f)), // +2.0s large gap -> keep broken
+        )
+        val bridged = CurveDisplaySmoother.bridgeShortReceiptGaps(segs, nonBrewingBreakSec = listOf(2.6f))
+        assertEquals(3, bridged.size)
+        assertEquals(4, bridged[0].size)
+        assertEquals(2, bridged[1].size)
+        assertEquals(2, bridged[2].size)
+    }
+
     private fun diffStd(values: List<Double>): Double {
         val diffs = values.zipWithNext { a, b -> b - a }
         val mean = diffs.average()

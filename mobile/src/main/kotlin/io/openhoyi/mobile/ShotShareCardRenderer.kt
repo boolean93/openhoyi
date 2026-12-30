@@ -599,7 +599,12 @@ internal object ShotShareCardRenderer {
                 strokeJoin = Paint.Join.ROUND
                 if (dashed) pathEffect = DashPathEffect(floatArrayOf(12f, 9f), 0f)
             }
-            segments.forEach { rawSeg ->
+            val displaySegments = if (metric == ChartMetric.FLOW || metric == ChartMetric.WATER_FLOW) {
+                CurveDisplaySmoother.bridgeShortReceiptGaps(segments, model.nonBrewingBreakSec)
+            } else {
+                segments
+            }
+            displaySegments.forEach { rawSeg ->
                 val seg = if (rawSeg.size > 2) CurveDisplaySmoother.smoothStaticReceiptSegment(rawSeg, metric) else rawSeg
                 if (seg.size == 1) {
                     val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; this.color = color }

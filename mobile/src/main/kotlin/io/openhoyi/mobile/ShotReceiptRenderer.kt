@@ -280,13 +280,13 @@ internal object ShotReceiptRenderer {
         if (model.hasChartSamples) {
             canvas.save()
             canvas.clipRect(plotRect)
-            drawSegments(canvas, model.pressureSegments, ChartMetric.PRESSURE, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), pressurePaint)
-            drawSegments(canvas, model.waterFlowSegments, ChartMetric.WATER_FLOW, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), waterFlowPaint)
+            drawSegments(canvas, model.pressureSegments, ChartMetric.PRESSURE, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), pressurePaint, model.nonBrewingBreakSec)
+            drawSegments(canvas, model.waterFlowSegments, ChartMetric.WATER_FLOW, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), waterFlowPaint, model.nonBrewingBreakSec)
             if (model.scaleKind != SecondaryScaleKind.NONE) {
                 val scaleMetric = if (model.scaleKind == SecondaryScaleKind.SCALE_FLOW_GPS) ChartMetric.FLOW else ChartMetric.WEIGHT
-                drawSegments(canvas, model.scaleSegments, scaleMetric, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), scalePaint)
+                drawSegments(canvas, model.scaleSegments, scaleMetric, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), scalePaint, model.nonBrewingBreakSec)
             }
-            drawSegments(canvas, model.temperatureSegments, ChartMetric.TEMPERATURE, plotRect, model.timeAxisMaxSeconds.toFloat(), model.tempAxisLow.toFloat(), model.tempAxisHigh.toFloat(), tempPaint)
+            drawSegments(canvas, model.temperatureSegments, ChartMetric.TEMPERATURE, plotRect, model.timeAxisMaxSeconds.toFloat(), model.tempAxisLow.toFloat(), model.tempAxisHigh.toFloat(), tempPaint, model.nonBrewingBreakSec)
             canvas.restore()
         } else {
             val emptyW = axisLabelText.measureText(labels.noSamples)
@@ -668,12 +668,18 @@ internal object ShotReceiptRenderer {
         minVal: Float,
         maxVal: Float,
         paint: Paint,
+        nonBrewingBreakSec: List<Float> = emptyList(),
     ) {
         val spanVal = (maxVal - minVal).coerceAtLeast(0.001f)
         val spanTime = maxTimeSec.coerceAtLeast(1f)
         fun xFor(sec: Float) = plot.left + (sec / spanTime).coerceIn(0f, 1f) * plot.width()
         fun yFor(value: Float) = plot.bottom - ((value - minVal) / spanVal).coerceIn(0f, 1f) * plot.height()
-        for (rawSegment in segments) {
+        val displaySegments = if (metric == ChartMetric.FLOW || metric == ChartMetric.WATER_FLOW) {
+            CurveDisplaySmoother.bridgeShortReceiptGaps(segments, nonBrewingBreakSec)
+        } else {
+            segments
+        }
+        for (rawSegment in displaySegments) {
             if (rawSegment.isEmpty()) continue
             val segment = if (rawSegment.size > 2) CurveDisplaySmoother.smoothStaticReceiptSegment(rawSegment, metric) else rawSegment
             if (segment.size == 1) {

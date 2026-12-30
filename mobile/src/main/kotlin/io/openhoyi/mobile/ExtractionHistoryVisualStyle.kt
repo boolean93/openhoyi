@@ -989,7 +989,15 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             labels.textAlign = savedLabelAlign; labels.alpha = savedLabelAlpha
         }
         fun segments(item: MetricChartSeries, historic: Boolean) {
-            val rawValues = if (historic) item.reference else item.current
+            val sourceValues = if (historic) item.reference else item.current
+            val nonBrewingBreaks = if (historic) data.referenceNonBrewingBreakMs else data.nonBrewingBreakMs
+            // Display-only bridging for brief <= 1500 ms transient scale/flow dropouts within a
+            // continuous brewing phase; real pauses (brewing == false) and > 1500 ms gaps stay broken.
+            val rawValues = if (item.metric == ChartMetric.FLOW || item.metric == ChartMetric.WATER_FLOW) {
+                CurveDisplaySmoother.bridgeShortDisplayGaps(sourceValues, nonBrewingBreaks)
+            } else {
+                sourceValues
+            }
             // Suppress isolated 1-3 sample sub-0.35 g/s zero-chatter specks on live flow when
             // meaningful flow exists elsewhere in the cup; preserves real flow and never blanks data.
             val values = if (liveMode && !historic && item.metric == ChartMetric.FLOW &&
