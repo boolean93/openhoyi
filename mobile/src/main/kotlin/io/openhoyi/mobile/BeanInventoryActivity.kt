@@ -78,7 +78,10 @@ class BeanInventoryActivity : ThemedActivity() {
         updateBack(false)
         val body = productStyle.page(this, getString(R.string.beans_title), getString(R.string.beans_subtitle), navigation = BeanInventoryActivity::class.java)
         val inventory = beanInventory(body) ?: return
+        val app = application as MobileApplication
         val batches = inventory.batches()
+        val doseLookup = app.beanCupDoseLookup(inventory = inventory)
+        val cupSummary = app.inventoryCupSummaryFor(batches, doseLookup)
         val regions = body.tag as BeanPageRegions
         val tools = if (batches.isEmpty()) null else LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -109,7 +112,7 @@ class BeanInventoryActivity : ThemedActivity() {
                 }
             }
         }
-        val header = regions.header.installInventoryHeader(productStyle, batches, tools).apply {
+        val header = regions.header.installInventoryHeader(productStyle, batches, tools, cupSummary).apply {
             tag = "product/inventory/header"; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
             foreground = inventoryRules(bottom = true)
         }
@@ -204,85 +207,66 @@ class BeanInventoryActivity : ThemedActivity() {
                 }
             }
             productStyle.add(metadata, name)
-            val app = application as MobileApplication
-            val flavorText = app.beanFlavorFor(item.batch.bean.id)
-            val flavorRow = productStyle.row("product/inventory/flavor").apply {
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = productStyle.dp(48)
-                isClickable = true
-                isFocusable = true
-                productStyle.clickable(this)
-                setPadding(productStyle.dp(2), productStyle.dp(4), productStyle.dp(2), productStyle.dp(4))
-                contentDescription = getString(R.string.beans_flavor) + "：" + (flavorText ?: getString(R.string.beans_flavor_empty))
-                setOnClickListener {
-                    showBeanFlavorEditorDialog(item.batch.bean.id, item.batch.bean.name) { render() }
+            val flavorText = app.beanFlavorFor(item.batch.bean.id)?.takeIf { it.isNotBlank() }
+            if (flavorText != null) {
+                val flavorRow = productStyle.row("product/inventory/flavor").apply {
+                    gravity = Gravity.TOP
+                    minimumHeight = productStyle.dp(48)
+                    isClickable = true
+                    isFocusable = true
+                    productStyle.clickable(this)
+                    setPadding(0, productStyle.dp(2), 0, productStyle.dp(10))
+                    contentDescription = "$flavorText · ${getString(R.string.beans_flavor_edit)}"
+                    setOnClickListener {
+                        showBeanFlavorEditorDialog(item.batch.bean.id, item.batch.bean.name) { render() }
+                    }
                 }
+                flavorRow.addView(
+                    productStyle.text(flavorText, TaskProductVisualStyle.auxiliary, "product/inventory/flavor/value", secondary = true).apply {
+                        maxLines = 3
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    },
+                    LinearLayout.LayoutParams(-1, -2),
+                )
+                productStyle.add(metadata, flavorRow, 0)
             }
-            val flavorTextCol = productStyle.column("product/inventory/flavor-text")
-            productStyle.add(flavorTextCol, productStyle.text(getString(R.string.beans_flavor),
-                TaskProductVisualStyle.auxiliary, "product/inventory/flavor/label", true))
-            productStyle.add(flavorTextCol, productStyle.text(
-                flavorText ?: getString(R.string.beans_flavor_empty),
-                TaskProductVisualStyle.body,
-                "product/inventory/flavor/value",
-                secondary = flavorText == null,
-            ).apply {
-                maxLines = 3
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            }, 2)
-            flavorRow.addView(flavorTextCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = productStyle.dp(8) })
-            flavorRow.addView(HomeVisualIcon(this, "edit", productStyle.muted).apply {
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(productStyle.dp(18), productStyle.dp(18)))
-            productStyle.add(metadata, flavorRow, 4)
-            val balance = productStyle.row("product/inventory/balance-summary").apply { gravity = Gravity.CENTER_VERTICAL }
-            val quantity = productStyle.quantity(BeanQuantity.formatGrams(item.balanceMg), "g", TaskProductVisualStyle.largeValue,
-                "product/inventory/balance").apply {
-                contentDescription = getString(R.string.beans_balance, BeanQuantity.formatGrams(item.balanceMg))
-            }
-            balance.addView(quantity, LinearLayout.LayoutParams(0, -2, 1f))
-            val initial = productStyle.column("product/inventory/initial")
-            productStyle.add(initial, productStyle.text(getString(R.string.beans_balance_label), TaskProductVisualStyle.auxiliary, secondary = true))
-            productStyle.add(initial, productStyle.text(getString(R.string.beans_initial, BeanQuantity.formatGrams(item.batch.initialMg)), TaskProductVisualStyle.body))
-            balance.addView(initial, LinearLayout.LayoutParams(-2, -2).apply { marginStart = productStyle.dp(16) })
-            productStyle.add(metadata, balance, 8)
-            val ratio = if (item.batch.initialMg > 0) item.balanceMg.toDouble() / item.batch.initialMg else null
-            val progress = productStyle.row("product/inventory/ratio").apply { gravity = Gravity.CENTER_VERTICAL }
-            if (ratio != null) progress.addView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 1000; this.progress = (ratio.coerceIn(0.0, 1.0) * max).toInt()
-                fun track(color: Int) = productStyle.shape(color, radius = 12)
-                progressDrawable = android.graphics.drawable.LayerDrawable(arrayOf(track(productStyle.disabled),
-                    android.graphics.drawable.ScaleDrawable(track(productStyle.primary), Gravity.START, 1f, -1f))).apply {
-                    setId(0, android.R.id.background); setId(1, android.R.id.progress)
-                }
-                setPadding(0, 0, 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(0, productStyle.dp(8), 1f).apply { marginEnd = productStyle.dp(16) })
-            progress.addView(productStyle.text(ratio?.let { java.text.NumberFormat.getPercentInstance(resources.configuration.locales[0]).format(it) }
-                ?: "—", TaskProductVisualStyle.auxiliary, "product/inventory/ratio-value", true).apply {
-                contentDescription = getString(R.string.batch_remaining_ratio) + " " + text
-            })
-            productStyle.add(metadata, progress)
-            productStyle.divider(metadata, 8, 8)
-            val dates = productStyle.row("product/inventory/dates")
             val effectiveRoastedOn = app.beanEffectiveRoastedOn(item.batch)
             val effectiveOpenedOn = app.beanEffectiveOpenedOn(item.batch)
-            listOf(R.string.beans_purchased to item.batch.purchasedOn, R.string.beans_roasted to effectiveRoastedOn,
-                R.string.beans_opened to effectiveOpenedOn).forEachIndexed { index, (label, date) ->
-                val cell = productStyle.column("product/inventory/dates/$index").apply {
-                    setPaddingRelative(if (index == 0) 0 else productStyle.dp(16), 0, productStyle.dp(16), 0)
-                }
-                productStyle.add(cell, productStyle.text(getString(label), TaskProductVisualStyle.auxiliary,
-                    "product/inventory/dates/$index/label", true))
-                productStyle.add(cell, productStyle.text(date?.toString() ?: getString(R.string.beans_not_set), TaskProductVisualStyle.body,
-                    "product/inventory/dates/$index/value"), 8)
-                dates.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
-            }
-            dates.foreground = inventoryRules(vertical = {
-                (1 until dates.childCount).map { index -> dates.getChildAt(index).let {
-                    if (dates.layoutDirection == View.LAYOUT_DIRECTION_RTL) it.right.toFloat() else it.left.toFloat()
-                } }
-            })
-            productStyle.add(metadata, dates)
+            val beanMeta = app.beanMetadataFor(item.batch.bean.id)
+            val phaseInfo = app.beanPhaseFor(item.batch)
+            val cupEstimate = app.beanCupEstimateFor(item, doseLookup)
+            productStyle.add(
+                metadata,
+                BeanDetailBentoViews.buildStockCupsCard(
+                    context = this,
+                    style = productStyle,
+                    pageBackgrounds = app.pageBackgrounds,
+                    batch = item,
+                    estimate = cupEstimate,
+                    tagPrefix = "product/inventory",
+                    cardTag = "product/inventory/balance-summary",
+                    useParentPhotoProtection = !productStyle.studio,
+                ),
+                if (flavorText != null) 0 else BeanDetailBentoTokens.CARD_GAP_DP,
+            )
+            productStyle.add(
+                metadata,
+                BeanDetailBentoViews.buildFreshnessDatesCard(
+                    context = this,
+                    style = productStyle,
+                    pageBackgrounds = app.pageBackgrounds,
+                    purchasedOn = item.batch.purchasedOn,
+                    effectiveRoastedOn = effectiveRoastedOn,
+                    effectiveOpenedOn = effectiveOpenedOn,
+                    beanMeta = beanMeta,
+                    phaseInfo = phaseInfo,
+                    cardTag = "product/inventory/freshness-dates",
+                    datesTag = "product/inventory/dates",
+                    dateItemTagPrefix = "product/inventory/dates",
+                    useParentPhotoProtection = !productStyle.studio,
+                ),
+                BeanDetailBentoTokens.CARD_GAP_DP,
+            )
             productStyle.divider(metadata, 8, 4)
             DefaultBeanUi.addDefaultBeanRow(
                 activity = this,
@@ -375,7 +359,6 @@ class BeanInventoryActivity : ThemedActivity() {
                     productStyle.shape(if (id == selectedBatchId) productStyle.selected else android.graphics.Color.TRANSPARENT), null)
             }
         }
-        val app = application as MobileApplication
         val defaultCfg = app.defaultBeanPreferences.current()
         val metadataStore = app.beanMetadataResult.getOrNull()
         val defaultBadgeTargetBatchId = DefaultBeanResolver.resolvedDefaultBadgeBatchId(

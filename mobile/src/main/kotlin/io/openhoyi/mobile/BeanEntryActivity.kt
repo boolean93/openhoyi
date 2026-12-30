@@ -279,6 +279,12 @@ class BeanEntryActivity : ThemedActivity() {
                 }
         }
         style.unit(quantity, "g", "bean-entry", "quantity")
+        val cupsPreview = style.visual.text("", TaskProductVisualStyle.auxiliary, "product/form/bean-entry/cups-preview", secondary = true).apply {
+            fontFeatureSettings = "tnum"
+            visibility = View.GONE
+            setPadding(style.dp(2), style.dp(6), style.dp(2), 0)
+        }
+        sections.panels[1].addView(cupsPreview, LinearLayout.LayoutParams(-1, -2))
 
         val roastedInitial = editingBatch?.let { app.beanEffectiveRoastedOn(it.batch)?.toString() }.orEmpty()
         val purchasedInitial = editingBatch?.batch?.purchasedOn?.toString().orEmpty()
@@ -464,6 +470,7 @@ class BeanEntryActivity : ThemedActivity() {
         }
 
         var refreshAccordionSummaries: () -> Unit = {}
+        var updateCupsPreview: () -> Unit = {}
         val syncRoastChips = createSelectableChipGroup(
             parent = accRoast,
             labelRes = R.string.bean_v3_roast_level,
@@ -486,7 +493,7 @@ class BeanEntryActivity : ThemedActivity() {
             keys = BeanArchivePresentation.BREW_STYLE_KEYS,
             labelForKey = { BeanArchivePresentation.brewStyleLabel(this, it) ?: it },
             currentKey = { selectedBrewStyle },
-            onPicked = { selectedBrewStyle = it; refreshAccordionSummaries() },
+            onPicked = { selectedBrewStyle = it; updateCupsPreview(); refreshAccordionSummaries() },
             tagPrefix = "product/form/bean-entry/style-chip",
         )
         val defaultDoseField = input(
@@ -627,6 +634,55 @@ class BeanEntryActivity : ThemedActivity() {
             }
         }
 
+        val editDoseLookup = if (isEditMode && editingBatch != null) {
+            app.beanCupDoseLookup(inventory = inventory)
+        } else {
+            null
+        }
+        updateCupsPreview = {
+            val weightMg = runCatching { BeanQuantity.parseGrams(quantity.text.toString()) }.getOrNull()?.takeIf { it > 0L }
+            val doseMg = runCatching {
+                defaultDoseField.text.toString().trim().takeIf { it.isNotEmpty() }?.let(BeanQuantity::parseGrams)
+            }.getOrNull()?.takeIf { it > 0L }
+            val est = if (isEditMode && editingBatch != null && editDoseLookup != null) {
+                BeanCupEstimate.estimateForEditBatch(
+                    initialMg = weightMg,
+                    balanceMg = editingBatch.balanceMg,
+                    defaultDoseMg = doseMg,
+                    brewStyle = selectedBrewStyle,
+                    beanId = editingBatch.batch.bean.id,
+                    lookup = editDoseLookup,
+                )
+            } else {
+                BeanCupEstimate.estimateForEntry(
+                    initialMg = weightMg,
+                    defaultDoseMg = doseMg,
+                    brewStyle = selectedBrewStyle,
+                )
+            }
+            if (est != null) {
+                val doseStr = BeanQuantity.formatGrams(est.doseMg)
+                val showRemaining = isEditMode && editingBatch != null && est.balanceMg < est.effectiveTotalMg
+                cupsPreview.text = when {
+                    showRemaining -> {
+                        val res = if (est.totalCups == 1) {
+                            R.string.bean_entry_cups_preview_remaining_one
+                        } else {
+                            R.string.bean_entry_cups_preview_remaining
+                        }
+                        getString(res, est.remainingCupsDisplay, est.totalCups, doseStr)
+                    }
+                    est.isLessThanOneCup -> getString(R.string.bean_entry_cups_preview_less_than_one, doseStr)
+                    est.totalCups == 1 -> getString(R.string.bean_entry_cups_preview_one, est.totalCups, doseStr)
+                    else -> getString(R.string.bean_entry_cups_preview, est.totalCups, doseStr)
+                }
+                cupsPreview.visibility = View.VISIBLE
+            } else {
+                cupsPreview.text = ""
+                cupsPreview.visibility = View.GONE
+            }
+        }
+
         val syncStorageStatusChips = createSelectableChipGroup(
             parent = accTasting,
             labelRes = R.string.bean_v3_storage_status,
@@ -716,6 +772,7 @@ class BeanEntryActivity : ThemedActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 updateCostPreview()
+                updateCupsPreview()
                 refreshAccordionSummaries()
             }
             override fun afterTextChanged(s: Editable?) = Unit
@@ -726,6 +783,7 @@ class BeanEntryActivity : ThemedActivity() {
             restDaysField, peakDaysField, brewNotesField, remarkField,
         ).forEach { it.addTextChangedListener(liveWatcher) }
         updateCostPreview()
+        updateCupsPreview()
         refreshAccordionSummaries()
 
         val modeButtons = linkedMapOf<Boolean, Button>()
@@ -845,6 +903,7 @@ class BeanEntryActivity : ThemedActivity() {
         syncBrewStyleChips()
         syncStorageStatusChips()
         updateCostPreview()
+        updateCupsPreview()
         refreshAccordionSummaries()
         sections.restore(savedInstanceState, fields)
 

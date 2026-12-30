@@ -153,242 +153,60 @@ class BeanBatchActivity : ThemedActivity() {
             HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true) }
         val wide = resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_PORTRAIT &&
             resources.configuration.screenWidthDp >= 720
-        val summaryCard = style.column("product/batch/summary").apply {
-            if (style.studio) {
-                background = style.shape(style.surface, outline = true, radius = 16)
-                setPadding(style.dp(20), style.dp(16), style.dp(20), style.dp(16))
-                keepOwnBackdropTreatment()
-            } else {
-                protectPhotoSection(style)
-            }
-        }
-        val summary = style.row("product/batch/summary-metrics").apply {
-            orientation = if (phone) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            gravity = if (phone) android.view.Gravity.NO_GRAVITY else android.view.Gravity.CENTER_VERTICAL
-            if (!phone) foreground = rules(true)
-        }
-        fun metricBlock(
-            label: String,
-            amountMg: Long,
-            tagPrefix: String,
-            textStyle: TaskProductVisualStyle.Type,
-            dotPitchSp: Float,
-            index: Int,
-        ): LinearLayout {
-            val cell = style.column().apply {
-                setPaddingRelative(if (index == 0) 0 else style.dp(18), 0, style.dp(18), 0)
-            }
-            style.add(cell, style.text(label, TaskProductVisualStyle.auxiliary, secondary = true))
-            val quantity = style.quantity(BeanQuantity.formatGrams(amountMg), "g", textStyle, tagPrefix)
-            if (style.studio) {
-                quantity.visibility = View.GONE
-                cell.addView(quantity, LinearLayout.LayoutParams(0, 0))
-                val dotRow = style.row().apply { gravity = android.view.Gravity.BOTTOM }
-                dotRow.addView(
-                    StudioDotMatrixView(this, dotPitchSp = dotPitchSp, dotColor = style.ink, alignStart = true).apply {
-                        value = BeanQuantity.formatGrams(amountMg)
-                        contentDescription = "$label ${BeanQuantity.formatGrams(amountMg)} g"
-                    },
-                    LinearLayout.LayoutParams(-2, -2),
-                )
-                dotRow.addView(
-                    style.text("g", TaskProductVisualStyle.section, secondary = true),
-                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(6) },
-                )
-                cell.addView(dotRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
-            } else {
-                cell.addView(quantity, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
-            }
-            return cell
-        }
-        val balanceMetric = metricBlock(
-            getString(R.string.beans_balance_label),
-            item.balanceMg,
-            "product/batch/balance",
-            TaskProductVisualStyle.largeValue,
-            dotPitchSp = 5.0f,
-            index = 0,
-        )
-        val initialMetric = metricBlock(
-            getString(R.string.batch_initial_weight),
-            item.batch.initialMg,
-            "product/batch/initial",
-            TaskProductVisualStyle.title.copy(weight = 400),
-            dotPitchSp = 4.2f,
-            index = 1,
-        )
-        val ratio = if (item.batch.initialMg > 0) item.balanceMg.toDouble() / item.batch.initialMg else null
-        val ratioCell = style.column("product/batch/ratio").apply {
-            setPaddingRelative(if (phone) 0 else style.dp(20), 0, 0, 0)
-        }
-        val ratioHeader = style.row().apply { gravity = android.view.Gravity.BOTTOM }
-        ratioHeader.addView(
-            style.text(getString(R.string.batch_remaining_ratio), TaskProductVisualStyle.auxiliary, secondary = true),
-            LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) },
-        )
-        ratioHeader.addView(
-            style.text(
-                ratio?.let { java.text.NumberFormat.getPercentInstance(resources.configuration.locales[0]).format(it) } ?: "—",
-                TaskProductVisualStyle.title,
-                "product/batch/ratio/value",
-            ).apply { fontFeatureSettings = "tnum" },
-            LinearLayout.LayoutParams(-2, -2),
-        )
-        ratioCell.addView(ratioHeader, LinearLayout.LayoutParams(-1, -2))
-        if (ratio != null) {
-            ratioCell.addView(
-                android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                    max = 1000
-                    progress = (ratio.coerceIn(0.0, 1.0) * max).toInt()
-                    fun track(color: Int) = style.shape(color, radius = 12)
-                    progressDrawable = android.graphics.drawable.LayerDrawable(
-                        arrayOf(
-                            track(style.disabled),
-                            android.graphics.drawable.ScaleDrawable(track(style.primary), android.view.Gravity.START, 1f, -1f),
-                        ),
-                    ).apply {
-                        setId(0, android.R.id.background)
-                        setId(1, android.R.id.progress)
-                    }
-                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    setPadding(0, 0, 0, 0)
-                },
-                LinearLayout.LayoutParams(-1, style.dp(8)).apply { topMargin = style.dp(10) },
-            )
-        }
-        val consumedMg = (item.batch.initialMg - item.balanceMg).takeIf { it >= 0L }
-        if (consumedMg != null) {
-            ratioCell.addView(
-                style.text(
-                    getString(R.string.batch_consumed_weight, BeanQuantity.formatGrams(consumedMg)),
-                    TaskProductVisualStyle.auxiliary,
-                    "product/batch/consumed",
-                    secondary = true,
-                ).apply { fontFeatureSettings = "tnum" },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) },
-            )
-        }
-        if (phone) {
-            val weights = style.row().apply { foreground = rules(true) }
-            weights.addView(balanceMetric, LinearLayout.LayoutParams(0, -2, 1f))
-            weights.addView(initialMetric, LinearLayout.LayoutParams(0, -2, 1f))
-            summary.addView(weights, LinearLayout.LayoutParams(-1, -2))
-            summary.addView(ratioCell, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(14) })
-        } else {
-            summary.addView(balanceMetric, LinearLayout.LayoutParams(0, -2, 1f))
-            summary.addView(initialMetric, LinearLayout.LayoutParams(0, -2, 1f))
-            summary.addView(ratioCell, LinearLayout.LayoutParams(0, -2, 1.85f))
-        }
-        summaryCard.addView(summary, LinearLayout.LayoutParams(-1, -2))
-        if (effectiveRoastedOn != null && phaseInfo != null && BeanArchiveVisibility.shouldShowTimeline(effectiveRoastedOn, beanMeta)) {
-            style.divider(summaryCard, 12, 10)
-            summaryCard.addView(
-                BeanPhaseTimelineView(this, style, effectiveRoastedOn, phaseInfo),
-                LinearLayout.LayoutParams(-1, -2),
-            )
-        }
-
-        val infoCard = style.column("product/batch/date-layout").apply {
-            if (style.studio) {
-                background = style.shape(style.surface, outline = true, radius = 16)
-                setPadding(style.dp(18), style.dp(16), style.dp(18), style.dp(16))
-                keepOwnBackdropTreatment()
-            } else {
-                protectPhotoSection(style)
-            }
-        }
-        style.add(infoCard, style.text(getString(R.string.batch_information), TaskProductVisualStyle.section))
-        DefaultBeanUi.addDefaultBeanRow(
-            activity = this,
-            app = app,
+        val cupEstimate = app.beanCupEstimateFor(item)
+        val summaryCard = BeanDetailBentoViews.buildStockCupsCard(
+            context = this,
             style = style,
-            parent = infoCard,
-            beanId = item.batch.bean.id,
-            batchId = item.batch.id,
-            beanName = resolvedName,
+            pageBackgrounds = app.pageBackgrounds,
+            batch = item,
+            estimate = cupEstimate,
             tagPrefix = "product/batch",
-            onChanged = { render() },
+            cardTag = "product/batch/summary",
+            useParentPhotoProtection = false,
         )
-        style.divider(infoCard, 4, 2)
-        val dates = style.column("product/batch/dates")
-        listOf(
-            R.string.beans_purchased to item.batch.purchasedOn,
-            R.string.beans_roasted to effectiveRoastedOn,
-            R.string.beans_opened to effectiveOpenedOn,
-        ).forEachIndexed { index, (label, date) ->
-            val dateRow = style.column().apply {
-                if (index == 1) {
-                    isClickable = true
-                    isFocusable = true
-                    style.clickable(this)
-                    minimumHeight = style.dp(48)
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                    setOnClickListener { showBeanRoastedDatePicker(item.batch.id, effectiveRoastedOn) { render() } }
-                } else if (index == 2) {
-                    isClickable = true
-                    isFocusable = true
-                    style.clickable(this)
-                    minimumHeight = style.dp(48)
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                    setOnClickListener { showBeanOpenedDatePicker(item.batch.id, effectiveOpenedOn) { render() } }
-                } else {
-                    setPadding(0, style.dp(6), 0, style.dp(6))
-                }
-            }
-            val topLine = style.row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
-            topLine.addView(
-                style.text(getString(label), TaskProductVisualStyle.auxiliary, "product/batch/date/$index/label", true),
-                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(12) },
+
+        val infoCard = BeanDetailBentoViews.buildFreshnessDatesCard(
+            context = this,
+            style = style,
+            pageBackgrounds = app.pageBackgrounds,
+            purchasedOn = item.batch.purchasedOn,
+            effectiveRoastedOn = effectiveRoastedOn,
+            effectiveOpenedOn = effectiveOpenedOn,
+            beanMeta = beanMeta,
+            phaseInfo = phaseInfo,
+            cardTag = "product/batch/date-layout",
+            datesTag = "product/batch/dates",
+            dateItemTagPrefix = "product/batch/date",
+            useParentPhotoProtection = false,
+            onEditRoastedOn = { showBeanRoastedDatePicker(item.batch.id, effectiveRoastedOn) { render() } },
+            onEditOpenedOn = { showBeanOpenedDatePicker(item.batch.id, effectiveOpenedOn) { render() } },
+        )
+
+        val defaultBeanCard = style.column("product/batch/default-bean-card").apply {
+            BeanDetailBentoTokens.applyBentoCardSurface(
+                this,
+                style,
+                app.pageBackgrounds,
+                useParentPhotoProtection = false,
             )
-            val valueWrap = style.row().apply {
-                gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
-            }
-            val dateText = date?.toString() ?: getString(R.string.beans_not_set)
-            valueWrap.addView(
-                style.text(dateText, TaskProductVisualStyle.body, "product/batch/date/$index/value").apply {
-                    fontFeatureSettings = "tnum"
-                    gravity = android.view.Gravity.END
-                },
-                LinearLayout.LayoutParams(-2, -2),
+            val horizontalPad = style.dp(BeanDetailBentoTokens.cardPaddingDp(this@BeanBatchActivity))
+            val verticalPad = style.dp(12)
+            setPadding(horizontalPad, verticalPad, horizontalPad, verticalPad)
+            DefaultBeanUi.addDefaultBeanRow(
+                activity = this@BeanBatchActivity,
+                app = app,
+                style = style,
+                parent = this,
+                beanId = item.batch.bean.id,
+                batchId = item.batch.id,
+                beanName = resolvedName,
+                tagPrefix = "product/batch",
+                onChanged = { render() },
             )
-            if (index == 1 || index == 2) {
-                valueWrap.addView(
-                    HomeVisualIcon(this, "edit", style.muted).apply {
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    },
-                    LinearLayout.LayoutParams(style.dp(16), style.dp(16)).apply { marginStart = style.dp(6) },
-                )
+            if (childCount > 0) {
+                (getChildAt(0).layoutParams as? LinearLayout.LayoutParams)?.topMargin = 0
             }
-            topLine.addView(valueWrap, LinearLayout.LayoutParams(0, -2, 1f))
-            dateRow.addView(topLine, LinearLayout.LayoutParams(-1, -2))
-            if (index == 1) {
-                val badgeText = BeanArchivePresentation.phaseBadgeText(this, phaseInfo, compact = false)
-                    ?: beanRestingDaysText(this, date)
-                badgeText?.let { resting ->
-                    val badgeRow = style.row().apply { gravity = android.view.Gravity.END }
-                    badgeRow.addView(
-                        style.text(resting, TaskProductVisualStyle.auxiliary, "product/batch/date/resting").apply {
-                            setTextColor(style.ink)
-                            background = style.shape(style.selected, outline = true, radius = 999)
-                            setPadding(style.dp(10), style.dp(2), style.dp(10), style.dp(2))
-                        },
-                        LinearLayout.LayoutParams(-2, -2),
-                    )
-                    dateRow.addView(badgeRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
-                }
-            } else if (index == 2 && date == null) {
-                val hintRow = style.row().apply { gravity = android.view.Gravity.END }
-                hintRow.addView(
-                    style.text(getString(R.string.beans_opened_today), TaskProductVisualStyle.auxiliary, "product/batch/date/open-now").apply {
-                        setTextColor(style.accent)
-                    },
-                    LinearLayout.LayoutParams(-2, -2),
-                )
-                dateRow.addView(hintRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
-            }
-            dates.addView(dateRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (index == 0) style.dp(10) else style.dp(4) })
         }
-        infoCard.addView(dates, LinearLayout.LayoutParams(-1, -2))
 
         // Scheme B Bento archive cards: 100% hidden (not rendered at all) when a module has zero populated fields.
         val bentoCards = BeanBentoCards.buildAll(
@@ -397,6 +215,7 @@ class BeanBatchActivity : ThemedActivity() {
             meta = beanMeta,
             batchMeta = batchMeta,
             cost = costInfo,
+            pageBackgrounds = app.pageBackgrounds,
             onFlavorClick = {
                 draftFlavor = null
                 openFlavorEditor(item.batch.bean.id, resolvedName)
@@ -404,13 +223,12 @@ class BeanBatchActivity : ThemedActivity() {
         )
 
         val eventsCard = style.column("product/batch/events-card").apply {
-            if (style.studio) {
-                background = style.shape(style.surface, outline = true, radius = 16)
-                setPadding(style.dp(16), style.dp(16), style.dp(16), style.dp(10))
-                keepOwnBackdropTreatment()
-            } else {
-                protectPhotoSection(style)
-            }
+            BeanDetailBentoTokens.applyBentoCardSurface(
+                this,
+                style,
+                app.pageBackgrounds,
+                useParentPhotoProtection = false,
+            )
         }
         val ledgerButton = style.button(android.widget.Button(this)).apply {
             text = getString(R.string.beans_ledger); tag = "product/batch/ledger"
@@ -502,39 +320,28 @@ class BeanBatchActivity : ThemedActivity() {
         }
         eventsCard.addView(recentScroll, LinearLayout.LayoutParams(-1, -2))
 
-        val lower = LinearLayout(this).apply {
-            tag = "product/batch/lower"
-            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            isBaselineAligned = false
-        }
-        if (wide) {
-            lower.addView(infoCard, LinearLayout.LayoutParams(0, -1, 0.92f).apply { marginEnd = style.dp(14) })
-            lower.addView(eventsCard, LinearLayout.LayoutParams(0, -1, 1.28f))
-        } else {
-            lower.addView(infoCard, LinearLayout.LayoutParams(-1, -2))
-            lower.addView(eventsCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
-        }
-
         val content = style.column("product/batch/content").apply {
             addView(summaryCard, LinearLayout.LayoutParams(-1, -2))
+            addView(infoCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(BeanDetailBentoTokens.CARD_GAP_DP) })
             if (bentoCards.isNotEmpty()) {
                 val bentoGrid = style.column("product/batch/bento-grid")
                 if (wide && bentoCards.size >= 2) {
                     val topPair = style.row().apply { isBaselineAligned = false }
-                    topPair.addView(bentoCards[0], LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
+                    topPair.addView(bentoCards[0], LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(BeanDetailBentoTokens.CARD_GAP_DP) })
                     topPair.addView(bentoCards[1], LinearLayout.LayoutParams(0, -2, 1f))
                     bentoGrid.addView(topPair, LinearLayout.LayoutParams(-1, -2))
                     for (i in 2 until bentoCards.size) {
-                        bentoGrid.addView(bentoCards[i], LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+                        bentoGrid.addView(bentoCards[i], LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(BeanDetailBentoTokens.CARD_GAP_DP) })
                     }
                 } else {
                     bentoCards.forEachIndexed { idx, bento ->
-                        bentoGrid.addView(bento, LinearLayout.LayoutParams(-1, -2).apply { if (idx > 0) topMargin = style.dp(12) })
+                        bentoGrid.addView(bento, LinearLayout.LayoutParams(-1, -2).apply { if (idx > 0) topMargin = style.dp(BeanDetailBentoTokens.CARD_GAP_DP) })
                     }
                 }
-                addView(bentoGrid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(14) })
+                addView(bentoGrid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(BeanDetailBentoTokens.CARD_GAP_DP) })
             }
-            addView(lower, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(14) })
+            addView(defaultBeanCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(BeanDetailBentoTokens.CARD_GAP_DP) })
+            addView(eventsCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(BeanDetailBentoTokens.CARD_GAP_DP) })
         }
         val middle = ScrollView(this).apply {
             tag = "product/batch/content-scroll"
