@@ -6,6 +6,7 @@ internal object ConnectionDiagnosticDisplay {
         "scale decode: Unknown",
         "coffee decode: Unknown",
         "scale frame boundary resynchronized",
+        "coffee frame boundary resynchronized",
         "coffee.initial_sync.settings=received",
         "coffee.initial_sync.refresh=dispatched",
         "coffee.downlink_unresponsive.uplink_preserved",

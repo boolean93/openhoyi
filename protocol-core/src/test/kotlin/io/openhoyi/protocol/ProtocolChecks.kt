@@ -157,6 +157,18 @@ fun main() {
     negative[7] = 1; verify(BookooCodec.decode(negative) is DecodeResult.Invalid)
     verify(BookooCodec.decode(hex("FFFF")) is DecodeResult.Unknown)
     verify(HoyiCodec.decode(hex("AABBCC")) is DecodeResult.Unknown)
+    // Tail resynchronization recovers concatenated truncated prefix + complete valid trailing frame.
+    val resyncExtraction = HoyiCodec.decodeLiveResynchronized(hex("005c800808001f3d0382242915415c"))
+    verify(resyncExtraction.resynchronized && (resyncExtraction.result as? DecodeResult.Valid)?.value is ExtractionTelemetry)
+    val resyncExtVal = (resyncExtraction.result as DecodeResult.Valid).value as ExtractionTelemetry
+    verify(resyncExtVal.elapsedSeconds == 31 && resyncExtVal.pressureTenthsBar == 61)
+    verify(HoyiCodec.decodeLive(hex("005c800808001f3d0382242915415c")) is DecodeResult.Unknown)
+    val resyncSettings = HoyiCodec.decodeLiveResynchronized(hex("005c8301133d5d0a7d000001db005c"))
+    verify(resyncSettings.resynchronized && (resyncSettings.result as? DecodeResult.Valid)?.value is Settings)
+    listOf("415c", "0b4004", "0000000024F20399BF", "005c8301133d5d0a7d000001db005d").forEach { bad ->
+        val outcome = HoyiCodec.decodeLiveResynchronized(hex(bad))
+        verify(!outcome.resynchronized && outcome.result is DecodeResult.Unknown)
+    }
     val validFrames = listOf("830113FD5C007D0F350019006E", "400024BF2F1C770B00000000000000190321AF", "80080700000000052421325103", "8340FE0A00071E0A00071E0A00071E0A00071E3D", "83800A00071E0A00071E0A00071E10")
     validFrames.forEach { h -> val b=hex(h); for(n in 0 until b.size) verify(HoyiCodec.decode(b.copyOf(n)) is DecodeResult.Invalid) }
     for(n in 0 until 20) verify(BookooCodec.decode(hex("030B000000012D007A3A2D03424600C803010084").copyOf(n)) is DecodeResult.Invalid)

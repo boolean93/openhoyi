@@ -72,11 +72,43 @@ class WeeklySleepSchedule(days: List<WeeklySleepDay>) {
         }
     }
 }
+data class LiveDecodeOutcome<out T>(val result: DecodeResult<T>, val resynchronized: Boolean = false)
+
 object HoyiCodec {
+    private const val EXTRACTION_FRAME_SIZE = 13
+    private const val EXTRACTION_PROTOCOL_HEADER = 0x08
+
     fun decode(bytes: ByteArray): DecodeResult<HoyiMessage> = decode(bytes, verifyChecksum = false)
 
     /** The checksum applies to Settings, both weekly parts, and Idle, but not Extraction. */
     fun decodeLive(bytes: ByteArray): DecodeResult<HoyiMessage> = decode(bytes, verifyChecksum = true)
+
+    /**
+     * Decodes a live coffee notification, with bounded tail resynchronization when a truncated
+     * previous frame is concatenated before a complete valid trailing frame.
+     */
+    fun decodeLiveResynchronized(bytes: ByteArray): LiveDecodeOutcome<HoyiMessage> {
+        val first = decodeLive(bytes)
+        if (first !is DecodeResult.Unknown || bytes.size <= EXTRACTION_FRAME_SIZE) {
+            return LiveDecodeOutcome(first)
+        }
+        val maxOffset = bytes.size - EXTRACTION_FRAME_SIZE
+        for (offset in 1..maxOffset) {
+            val lead = bytes[offset].toInt() and 0xFF
+            if (lead != 0x83 && lead != 0x40 && lead != 0x80) continue
+            val slice = bytes.copyOfRange(offset, bytes.size)
+            if (lead == 0x80) {
+                if (slice.size != EXTRACTION_FRAME_SIZE || (slice[1].toInt() and 0xFF) != EXTRACTION_PROTOCOL_HEADER) {
+                    continue
+                }
+            }
+            val candidate = decodeLive(slice)
+            if (candidate is DecodeResult.Valid) {
+                return LiveDecodeOutcome(candidate, resynchronized = true)
+            }
+        }
+        return LiveDecodeOutcome(first)
+    }
 
     private fun decode(bytes: ByteArray, verifyChecksum: Boolean): DecodeResult<HoyiMessage> {
         val raw=ByteFrame(bytes); val b=raw.toByteArray()

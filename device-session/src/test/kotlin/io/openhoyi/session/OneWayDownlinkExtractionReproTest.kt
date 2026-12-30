@@ -542,4 +542,102 @@ class OneWayDownlinkExtractionReproTest {
             assertEquals(0, h.startWriteCount())
         }
     }
+
+    @Test
+    fun midExtractionReconnectMissing0x83ResyncsAndPreservesUplinkAfterGraceWithout10sTimeout() {
+        // Exact replay of 2026-12-30 dev.338 g=28: truncated 005c prefix + valid 0x80 frame, zero 0x83.
+        val h = Harness()
+        val diagnostics = mutableListOf<String>()
+        val received = mutableListOf<ExtractionTelemetry>()
+        val session = DeviceSession(
+            role = DeviceRole.COFFEE,
+            driver = h.driver,
+            clock = { h.now[0] },
+            coffeeFrame = { frame, _ -> if (frame is ExtractionTelemetry) received += frame },
+            diagnostic = { diagnostics += it },
+            trackCoffeeDelivery = true,
+        )
+        val auth = CoffeeAuthentication(LocalDateTime.of(2026, 12, 30, 14, 48), "123456")
+        h.now[0] = 10_000L
+        session.connect("AA:BB:CC:DD:EE:01", auth, preserveUplinkOnSyncTimeout = false)
+        h.calls.last().let { (g, t, _) -> session.onComplete(g, t, OperationResult.Success()) }
+        h.calls.last().let { (g, t, _) ->
+            session.onComplete(g, t, OperationResult.Success(listOf(
+                CharacteristicInfo(KnownGatt.coffeeWrite, write = true, writeWithoutResponse = true, notify = false, indicate = false),
+                CharacteristicInfo(KnownGatt.coffeeNotify, write = false, writeWithoutResponse = false, notify = true, indicate = false),
+            )))
+        }
+        h.calls.last().let { (g, t, _) -> session.onComplete(g, t, OperationResult.Success()) } // subscribe
+        h.calls.last().let { (g, t, _) -> session.onComplete(g, t, OperationResult.Success()) } // auth 0x01
+        assertEquals(DeviceState.SYNCHRONIZING, session.state)
+
+        // First packet has truncated 005c prefix before a valid 13-byte 0x80 (sec=31).
+        h.now[0] = 10_200L
+        session.onNotification(session.generation, KnownGatt.coffeeNotify, hex("005c800808001f3d0382242915415c"), h.now[0])
+        assertTrue(diagnostics.contains("coffee frame boundary resynchronized"))
+        assertEquals(DeviceState.SYNCHRONIZING, session.state)
+
+        // Second 0x80 arrives 200ms later; still within grace so no premature degraded state.
+        h.now[0] = 10_400L
+        session.onNotification(session.generation, KnownGatt.coffeeNotify, hex("80080800203d0387242815415c"), h.now[0])
+        session.tick()
+        assertEquals(DeviceState.SYNCHRONIZING, session.state)
+
+        // Past 1.5s extraction sync grace (well before 10s protocol initialization timeout):
+        // promotes to uplink-only READY with control writes blocked.
+        h.now[0] = 11_750L
+        session.onNotification(session.generation, KnownGatt.coffeeNotify, hex("80080800213a039c242415415c"), h.now[0])
+        session.tick()
+        assertEquals(DeviceState.READY, session.state)
+        assertTrue(session.downlinkUnresponsive)
+        assertTrue(diagnostics.contains("coffee.downlink_unresponsive.uplink_preserved"))
+        assertEquals(33, received.last().elapsedSeconds)
+
+        // Subsequent 0x80 frames keep flowing into the live curve.
+        h.now[0] = 11_950L
+        session.onNotification(session.generation, KnownGatt.coffeeNotify, hex("80080800223a03a0242415415c"), h.now[0])
+        assertEquals(34, received.last().elapsedSeconds)
+
+        // A late valid 0x83 restores normal control readiness automatically.
+        h.now[0] = 12_500L
+        session.onNotification(session.generation, KnownGatt.coffeeNotify, hex("8301133d5d0a7d000001db005c"), h.now[0])
+        assertEquals(DeviceState.READY, session.state)
+        assertFalse(session.downlinkUnresponsive)
+    }
+
+    @Test
+    fun reconnectWithZeroNotificationsStillTimesOutAt10s() {
+        // Exact replay of g=19: auth write succeeds, zero notifications arrive -> must still fail at 10s.
+        val h = Harness()
+        val diagnostics = mutableListOf<String>()
+        val session = DeviceSession(
+            role = DeviceRole.COFFEE,
+            driver = h.driver,
+            clock = { h.now[0] },
+            diagnostic = { diagnostics += it },
+            trackCoffeeDelivery = true,
+        )
+        val auth = CoffeeAuthentication(LocalDateTime.of(2026, 12, 30, 14, 46), "123456")
+        h.now[0] = 10_000L
+        session.connect("AA:BB:CC:DD:EE:01", auth, preserveUplinkOnSyncTimeout = false)
+        h.calls.last().let { (g, t, _) -> session.onComplete(g, t, OperationResult.Success()) }
+        h.calls.last().let { (g, t, _) ->
+            session.onComplete(g, t, OperationResult.Success(listOf(
+                CharacteristicInfo(KnownGatt.coffeeWrite, write = true, writeWithoutResponse = true, notify = false, indicate = false),
+                CharacteristicInfo(KnownGatt.coffeeNotify, write = false, writeWithoutResponse = false, notify = true, indicate = false),
+            )))
+        }
+        h.calls.last().let { (g, t, _) -> session.onComplete(g, t, OperationResult.Success()) }
+        h.calls.last().let { (g, t, _) -> session.onComplete(g, t, OperationResult.Success()) }
+        assertEquals(DeviceState.SYNCHRONIZING, session.state)
+
+        h.now[0] = 19_999L
+        session.tick()
+        assertEquals(DeviceState.SYNCHRONIZING, session.state)
+
+        h.now[0] = 20_000L
+        session.tick()
+        assertEquals(DeviceState.FAILED, session.state)
+        assertTrue(diagnostics.contains("protocol initialization timeout"))
+    }
 }
