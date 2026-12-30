@@ -16,7 +16,11 @@ import io.openhoyi.bean.BatchBalance
 internal data class BeanPageRegions(val actions: LinearLayout, val header: LinearLayout)
 
 /** Retain the page heading and let the inventory summary wrap below it when space runs out. */
-internal fun LinearLayout.installInventorySummary(style: TaskProductVisualStyle, batches: List<BatchBalance>) {
+internal fun LinearLayout.installInventorySummary(
+    style: TaskProductVisualStyle,
+    batches: List<BatchBalance>,
+    cupSummary: BeanCupEstimate.InventoryCupSummary? = null,
+) {
     val words = (0 until childCount).asSequence().map { getChildAt(it) }.filterIsInstance<LinearLayout>()
         .first { it.getChildAt(0) is TextView }
     val title = words.getChildAt(0) as TextView
@@ -27,8 +31,18 @@ internal fun LinearLayout.installInventorySummary(style: TaskProductVisualStyle,
     title.tag = "product/inventory/header-title"
     val total = BeanQuantity.formatGrams(batches.sumOf { it.balanceMg })
     val count = batches.distinctBy { it.batch.bean.id }.size
-    val summary = style.text(context.getString(R.string.inventory_visual_summary, count,
-        context.getString(R.string.beans_balance, total)), TaskProductVisualStyle.auxiliary,
+    val remainingText = context.getString(R.string.beans_balance, total)
+    val summaryText = when {
+        cupSummary == null || batches.isEmpty() ->
+            context.getString(R.string.inventory_visual_summary, count, remainingText)
+        cupSummary.isLessThanOneCup ->
+            context.getString(R.string.inventory_visual_summary_less_than_one_cup, count, remainingText)
+        cupSummary.totalRemainingCups == 1 ->
+            context.getString(R.string.inventory_visual_summary_with_one_cup, count, remainingText, 1)
+        else ->
+            context.getString(R.string.inventory_visual_summary_with_cups, count, remainingText, cupSummary.totalRemainingCups)
+    }
+    val summary = style.text(summaryText, TaskProductVisualStyle.auxiliary,
         "product/inventory/header-summary", true)
     val gap = style.dp(16)
     val headerWords = object : LinearLayout(context) {
@@ -69,8 +83,9 @@ internal fun LinearLayout.installInventoryHeader(
     style: TaskProductVisualStyle,
     batches: List<BatchBalance>,
     tools: View?,
+    cupSummary: BeanCupEstimate.InventoryCupSummary? = null,
 ): LinearLayout {
-    installInventorySummary(style, batches)
+    installInventorySummary(style, batches, cupSummary)
     if (tools == null) return this
     val hostParent = parent as? ViewGroup ?: return this
     val index = hostParent.indexOfChild(this)

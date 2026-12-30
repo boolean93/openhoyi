@@ -319,7 +319,7 @@ internal class StudioDotMatrixView(
 ) : View(context) {
     private val isLightInk: Boolean get() = Color.luminance(dotColor) < 0.5f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (isLightInk) Color.BLACK else dotColor
+        color = resolvedLitColor(dotColor)
     }
     private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(dimAlpha ?: if (isLightInk) 30 else 24,
@@ -338,10 +338,17 @@ internal class StudioDotMatrixView(
     fun setDotColor(color: Int) {
         if (dotColor == color) return
         dotColor = color
-        paint.color = if (isLightInk) Color.BLACK else color
+        paint.color = resolvedLitColor(color)
         dimPaint.color = Color.argb(dimAlpha ?: if (isLightInk) 30 else 24,
             Color.red(color), Color.green(color), Color.blue(color))
         invalidate()
+    }
+
+    fun currentDotPitchSp(): Float = dotPitchSp
+
+    fun naturalWidthPx(pitchSp: Float = dotPitchSp): Float {
+        val pitch = AppTextUnits.pixels(resources, pitchSp)
+        return measureDotsWidth(value, pitch) + paddingLeft + paddingRight + pitch * 0.4f
     }
 
     fun setDotPitchSp(sp: Float) {
@@ -423,6 +430,7 @@ internal class StudioDotMatrixView(
             '9' to arrayOf("01110", "10001", "10001", "01111", "00001", "10001", "01110"),
             'D' to arrayOf("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
             '+' to arrayOf("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
+            '<' to arrayOf("0001", "0010", "0100", "1000", "0100", "0010", "0001"),
             '.' to arrayOf("00", "00", "00", "00", "00", "11", "11"),
             ':' to arrayOf("00", "11", "11", "00", "11", "11", "00"),
             '-' to arrayOf("0000", "0000", "0000", "1111", "0000", "0000", "0000"),
@@ -430,6 +438,18 @@ internal class StudioDotMatrixView(
             ' ' to arrayOf("00", "00", "00", "00", "00", "00", "00"),
         )
         internal fun glyphOrNull(ch: Char): Array<String>? = GLYPHS[ch]
+        /**
+         * Neutral dark porcelain inks (e.g. #0D0D0F) render as pure black for maximum dot crispness,
+         * while chromatic accent inks (e.g. warm gold #C97A10) and bright OLED inks render verbatim.
+         */
+        internal fun resolvedLitColor(color: Int): Int {
+            val r = (color shr 16) and 0xFF
+            val g = (color shr 8) and 0xFF
+            val b = color and 0xFF
+            val chroma = maxOf(r, g, b) - minOf(r, g, b)
+            val isNeutralDark = chroma <= 12 && ((r * 299 + g * 587 + b * 114) / 1000) < 128
+            return if (isNeutralDark) Color.BLACK else color
+        }
         private fun glyph(ch: Char): Array<String> = GLYPHS[ch] ?: GLYPHS['—']!!
     }
 }
