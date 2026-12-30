@@ -793,6 +793,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         snapshot.coffee?.let { onCoffeeFrame(it, now) }
     }
 
+    internal fun refreshMockSnapshot(now: Long = elapsedNow()) {
+        if (!BuildConfig.MOCK_MODE) return
+        val runtime = mock ?: return
+        refreshMock(runtime, now)
+    }
+
     private fun refreshMock(
         runtime: MockDeviceRuntime,
         now: Long = elapsedNow(),

@@ -53,8 +53,6 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
         val runtimeField = MobileService::class.java.getDeclaredField("mock").apply { isAccessible = true }
         val settingsField = MockDeviceRuntime::class.java.getDeclaredField("settings").apply { isAccessible = true }
         val tempField = MockDeviceRuntime::class.java.getDeclaredField("brewTemperatureHundredths").apply { isAccessible = true }
-        val refreshMock = MobileService::class.java.getDeclaredMethod("refreshMock", MockDeviceRuntime::class.java,
-            java.lang.Long.TYPE).apply { isAccessible = true }
         val prepDialogs = ExtractionFragment::class.java.getDeclaredField("transientDialogs").apply { isAccessible = true }
         fun await(label: String, condition: () -> Boolean) {
             val deadline = SystemClock.elapsedRealtime() + 12000
@@ -121,7 +119,7 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                 originalTemperature = tempField.getInt(runtime)
                 settingsField.set(runtime, settings.copy(flags = settings.flags and 0x04.inv()))
                 tempField.setInt(runtime, 7500)
-                refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
+                owner.refreshMockSnapshot(MobileMonotonicClock.elapsedRealtime())
             }
             if (roomForDock) {
                 await("Extraction Dock visible while idle") {
@@ -184,7 +182,7 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                     val settings = checkNotNull(originalSettings)
                     settingsField.set(runtime, settings.copy(flags = settings.flags or 0x04))
                     tempField.setInt(runtime, 7500)
-                    refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
+                    owner.refreshMockSnapshot(MobileMonotonicClock.elapsedRealtime())
                     direct(false)
                     check(dockSlot(1)?.performClick() == true)
                     ownsPreparation = owner.brewPreparationState != BrewPreparation.State.IDLE
@@ -248,7 +246,7 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                     val settings = checkNotNull(originalSettings)
                     settingsField.set(runtime, settings.copy(flags = settings.flags or 0x04))
                     tempField.setInt(runtime, 7500)
-                    refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
+                    owner.refreshMockSnapshot(MobileMonotonicClock.elapsedRealtime())
                     direct(true)
                     check(dockSlot(4)?.performClick() == true)
                     ownsPreparation = owner.brewPreparationState != BrewPreparation.State.IDLE
@@ -279,7 +277,7 @@ internal class LiveShortcutWindowChecks(private val test: Instrumentation) {
                     val settings = checkNotNull(originalSettings)
                     settingsField.set(runtime, settings.copy(flags = settings.flags and 0x04.inv()))
                     tempField.setInt(runtime, 9450) // Above 93C + 1C overshoot, matching real Cafe PID drift.
-                    refreshMock.invoke(owner, runtime, MobileMonotonicClock.elapsedRealtime())
+                    owner.refreshMockSnapshot(MobileMonotonicClock.elapsedRealtime())
                     direct(true)
                     check(dockSlot(4)?.performClick() == true)
                     val started = owner.chartTraceIdentity
