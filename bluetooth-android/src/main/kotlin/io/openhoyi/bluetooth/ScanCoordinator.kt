@@ -3,6 +3,7 @@ package io.openhoyi.bluetooth
 import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanRecord
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -11,10 +12,14 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import io.openhoyi.protocol.LumicurveCodec
 import io.openhoyi.session.DeviceRole
+import io.openhoyi.session.LumicurveScaleProtocolAdapter
+import java.util.Locale
 
 data class DiscoveredDevice(val address:String,val advertisedName:String,val rssi:Int,val candidateRole:DeviceRole,
-    val scaleProtocolId:String?=null)
+    val scaleProtocolId:String?=null,val scaleModeReady:Boolean=true)
 /** A single application/service-owned coordinator scans both device roles. Names are candidates, never protocol proof. */
 class ScanCoordinator(context:Context,private val disabled:Boolean=false,private val diagnostic:(String)->Unit={}):AutoCloseable {
     private val context=context.applicationContext
@@ -99,7 +104,19 @@ class ScanCoordinator(context:Context,private val disabled:Boolean=false,private
                         }
                     }
                     val role=when{known!=null->DeviceRole.BOOKOO;name.contains("HOYI",true)->DeviceRole.COFFEE;protocolId!=null->DeviceRole.BOOKOO;else->return@post }
-                    onDevice(DiscoveredDevice(address,name,result.rssi,role,if(role==DeviceRole.BOOKOO)protocolId else null))
+                    var modeReady=true
+                    if(role==DeviceRole.BOOKOO &&
+                        (protocolId==LumicurveScaleProtocolAdapter.id || LumicurveCodec.isCandidateName(name))) {
+                        val adv=LumicurveCodec.parseAdvertisement(name,address,result.scanRecord?.bytes,manufacturerEntries(result.scanRecord))
+                        val basic=adv?.isBasicMode==true
+                        lumicurveBasicByAddress[address.uppercase(Locale.ROOT)]=SystemClock.elapsedRealtime() to basic
+                        if(protocolId==LumicurveScaleProtocolAdapter.id) {
+                            modeReady=basic
+                            // Never auto-connect into pour-over/other modes where FFF3 does not carry plain weight.
+                            if(requestedOwner==Owner.AUTOMATIC && !basic)return@post
+                        }
+                    }
+                    onDevice(DiscoveredDevice(address,name,result.rssi,role,if(role==DeviceRole.BOOKOO)protocolId else null,modeReady))
                 }catch(_:SecurityException){finish("scan permission revoked")}
             }}
             override fun onBatchScanResults(results:MutableList<ScanResult>){
@@ -112,6 +129,24 @@ class ScanCoordinator(context:Context,private val disabled:Boolean=false,private
         try {scanner.startScan(null,ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),callback);handler.postDelayed(timeout,durationMs)}
         catch(_:SecurityException){finish("scan permission revoked")}
         catch(_:IllegalStateException){finish("Bluetooth became unavailable")}
+    }
+    private val lumicurveBasicByAddress=HashMap<String,Pair<Long,Boolean>>()
+    /** Fresh cached Lumicurve advertisement Basic-mode verdict; unknown/stale returns true so GATT gates decide. */
+    fun scaleModeReady(address:String,protocolId:String):Boolean {
+        if(protocolId!=LumicurveScaleProtocolAdapter.id)return true
+        val entry=lumicurveBasicByAddress[address.uppercase(Locale.ROOT)] ?: return true
+        val age=SystemClock.elapsedRealtime()-entry.first
+        if(age<0 || age>15_000L)return true
+        return entry.second
+    }
+    private fun manufacturerEntries(record:ScanRecord?):List<Pair<Int,ByteArray>> {
+        val sparse=record?.manufacturerSpecificData ?: return emptyList()
+        val result=ArrayList<Pair<Int,ByteArray>>(sparse.size())
+        for(i in 0 until sparse.size()) {
+            val value=sparse.valueAt(i) ?: continue
+            result.add(sparse.keyAt(i) to value)
+        }
+        return result
     }
     fun environmentReady():Boolean=!disabled && runCatching {
         missingPermissions().isEmpty() &&

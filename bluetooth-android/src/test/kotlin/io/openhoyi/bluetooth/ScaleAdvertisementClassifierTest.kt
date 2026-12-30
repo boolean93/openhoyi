@@ -106,4 +106,16 @@ class ScaleAdvertisementClassifierTest {
         assertEquals(BookooScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("bookoo"))
         for(name in listOf("HOYI","","unknown"))assertNull(ScaleAdvertisementClassifier.protocolId(name))
     }
+
+    @Test fun lumicurveCandidateNamesClassifyWithoutStealingTimemoreOrMavoAppliances() {
+        for(name in listOf("LC-3456","lc-ab12","MAVO LUMICURVE","Lumicurve CK850","CK850"))
+            assertEquals(name,LumicurveScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId(name))
+        assertNull(ScaleAdvertisementClassifier.protocolId("MAVO"))
+        assertNull(ScaleAdvertisementClassifier.protocolId("MAVO Grinder"))
+        assertEquals(TimemoreDotScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("TIMEMORE DOT"))
+        assertEquals(BookooScaleProtocolAdapter.id,ScaleAdvertisementClassifier.protocolId("BOOKOO"))
+        assertEquals("LC-3456",ScaleAdvertisementClassifier.discoveryName("C0:FF:EE:12:34:56","LC-3456"))
+        assertNull(ScaleAdvertisementClassifier.timemoreScanDiagnostic("LC-3456","LC-3456",
+            listOf(ScaleAdvertisementClassifier.TIMEMORE_SERVICE_UUID),null,LumicurveScaleProtocolAdapter.id))
+    }
 }

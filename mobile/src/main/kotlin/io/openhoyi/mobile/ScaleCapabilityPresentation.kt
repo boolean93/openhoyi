@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import io.openhoyi.protocol.ScaleCapabilities
 import io.openhoyi.protocol.ScaleEvidence
+import io.openhoyi.session.LumicurveScaleProtocolAdapter
 import io.openhoyi.session.ScaleSelectionPolicy
 import io.openhoyi.session.observationEvidence
 
@@ -60,7 +61,11 @@ internal object ScaleCapabilityPresentation {
 
     fun tagsForProtocol(protocolId: String?): List<ScaleCapabilityTag> {
         val adapter = protocolId?.let(ScaleSelectionPolicy::adapter) ?: return emptyList()
-        return tagsFor(adapter.capabilities, adapter.observationEvidence)
+        val tags = tagsFor(adapter.capabilities, adapter.observationEvidence).toMutableList()
+        if (protocolId == LumicurveScaleProtocolAdapter.id) {
+            tags += ScaleCapabilityTag(R.string.scale_tag_basic_mode, supported = false, caution = true)
+        }
+        return tags
     }
 
     fun summaryLine(context: Context, tags: List<ScaleCapabilityTag>): String =

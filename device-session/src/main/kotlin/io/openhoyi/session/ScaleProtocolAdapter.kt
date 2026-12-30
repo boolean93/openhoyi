@@ -10,6 +10,8 @@ sealed interface ScaleProtocolEvent {
     data object UnitConfirmed:ScaleProtocolEvent
     data class NonGramUnit(val unitLabel:String):ScaleProtocolEvent
     data class TareAcknowledgement(val success:Boolean):ScaleProtocolEvent
+    /** Protocol evidence requires immediate release instead of waiting out SYNCHRONIZING. */
+    data class SessionRejected(val reason:String):ScaleProtocolEvent
 }
 
 /** Expected evidence is derived at the call site, not delegated with another adapter's properties. */
@@ -53,6 +55,12 @@ interface ScaleProtocolAdapter {
     val requiresTareAcknowledgement:Boolean get()=false
     /** Explicit documented subscription-only transport; never permits a characteristic write. */
     val readOnlyTransport:Boolean get()=false
+    /** GATT characteristics that must be read and approved by verifyIdentity after discovery and before subscription. */
+    val preSubscribeReadEndpoints:List<Endpoint> get()=emptyList()
+    /** Optional one-shot battery endpoint read after identity approval; read failure never blocks subscription. */
+    val batteryReadEndpoint:Endpoint? get()=null
+    /** Return null to permit notification subscription, or a bounded diagnostic reason to reject the link. */
+    fun verifyIdentity(values:Map<Endpoint,ByteArray>,characteristics:List<CharacteristicInfo>):String?=null
     fun decode(bytes:ByteArray,receivedAtMs:Long):DecodeResult<ScaleObservation>
     fun permitsWrite(operation:GattOperation.Write):Boolean
 }
@@ -84,7 +92,7 @@ object ScaleProtocolRegistry {
     val connectable:List<ScaleProtocolAdapter> = listOf(BookooScaleProtocolAdapter,BookooUltraLegacyScaleProtocolAdapter,
         FelicitaScaleProtocolAdapter,TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter,
         TimemoreEspScaleProtocolAdapter,AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter,
-        DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter)
+        DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter,LumicurveScaleProtocolAdapter)
     val offlineCandidates:List<ScaleProtocolAdapter> = LegacyScaleFamily.entries.map(::OfflineScaleProtocolAdapter)
     val readOnlyCandidates:List<ScaleProtocolAdapter> = listOf(FelicitaReadOnlyScaleProtocolAdapter,TimemoreLegacyReadOnlyScaleProtocolAdapter)
 }

@@ -33,8 +33,8 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
         gatt?.services?.singleOrNull { it.uuid == UUID.fromString(ep.service) }
             ?.characteristics?.singleOrNull { it.uuid == UUID.fromString(ep.characteristic) }
     private fun record(kind:String,gen:Long,token:Long?=null,op:GattOperation?=null,detail:String?=null) {
-        val ep=when(op){is GattOperation.Write->op.endpoint;is GattOperation.Subscribe->op.endpoint;else->null}
-        val operation=when(op){is GattOperation.Connect->"connect";GattOperation.Discover->"discover";is GattOperation.RequestMtu->"mtu";is GattOperation.Subscribe->"subscribe";is GattOperation.Write->"write";null->null}
+        val ep=when(op){is GattOperation.Write->op.endpoint;is GattOperation.Subscribe->op.endpoint;is GattOperation.Read->op.endpoint;else->null}
+        val operation=when(op){is GattOperation.Connect->"connect";GattOperation.Discover->"discover";is GattOperation.RequestMtu->"mtu";is GattOperation.Subscribe->"subscribe";is GattOperation.Read->"read";is GattOperation.Write->"write";null->null}
         val description=listOfNotNull(operation,detail).joinToString(" ").ifEmpty { null }
         emitWireTrace(trace,wireTrace(kind,gen,token,ep,(op as? GattOperation.Write)?.bytes,description))
     }
@@ -64,6 +64,10 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
                     }
                 }
                 GattOperation.Discover -> gatt!!.discoverServices()
+                is GattOperation.Read -> {
+                    val ch=characteristic(operation.endpoint)
+                    ch!=null && gatt!!.readCharacteristic(ch)
+                }
                 is GattOperation.RequestMtu -> {
                     val ok=gatt!!.requestMtu(operation.mtu)
                     if(ok) {
@@ -134,7 +138,7 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
             if(pending?.op!=GattOperation.Discover)return@dispatch
             val info=if(status==0)g.services.flatMap { s->s.characteristics.map { c->
                 val p=c.properties
-                CharacteristicInfo(endpoint(c),p and BluetoothGattCharacteristic.PROPERTY_WRITE!=0,p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0,p and BluetoothGattCharacteristic.PROPERTY_NOTIFY!=0,p and BluetoothGattCharacteristic.PROPERTY_INDICATE!=0)
+                CharacteristicInfo(endpoint(c),p and BluetoothGattCharacteristic.PROPERTY_WRITE!=0,p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0,p and BluetoothGattCharacteristic.PROPERTY_NOTIFY!=0,p and BluetoothGattCharacteristic.PROPERTY_INDICATE!=0,p and BluetoothGattCharacteristic.PROPERTY_READ!=0)
             }}else emptyList()
             if(status==0) {
                 val summary=g.services.flatMap { s ->
@@ -158,6 +162,25 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
         override fun onCharacteristicWrite(g:BluetoothGatt,ch:BluetoothGattCharacteristic,status:Int)=dispatch(g){
             val op=pending?.op as? GattOperation.Write?:return@dispatch
             if(endpoint(ch)==op.endpoint)finish(status)
+        }
+        private fun completeRead(ch:BluetoothGattCharacteristic,status:Int,bytes:ByteArray?) {
+            val p=pending?:return
+            val op=p.op as? GattOperation.Read?:return
+            if(endpoint(ch)!=op.endpoint)return
+            pending=null
+            record("completed",gen,p.token,p.op,"status=$status elapsedMs=${(SystemClock.elapsedRealtime()-p.startedAtMs).coerceAtLeast(0)}")
+            val result=if(status==BluetoothGatt.GATT_SUCCESS&&bytes!=null)OperationResult.Success(readBytes=bytes)
+                else OperationResult.Failed("GATT read status $status")
+            events.complete(gen,p.token,result)
+        }
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicRead(g:BluetoothGatt,ch:BluetoothGattCharacteristic,status:Int) {
+            if(Build.VERSION.SDK_INT>=33)return
+            val bytes=ch.value?.copyOf()
+            dispatch(g){completeRead(ch,status,bytes)}
+        }
+        override fun onCharacteristicRead(g:BluetoothGatt,ch:BluetoothGattCharacteristic,value:ByteArray,status:Int)=dispatch(g){
+            completeRead(ch,status,value.copyOf())
         }
         @Suppress("DEPRECATION")
         override fun onCharacteristicChanged(g:BluetoothGatt,ch:BluetoothGattCharacteristic){

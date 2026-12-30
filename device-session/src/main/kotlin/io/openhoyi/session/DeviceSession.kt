@@ -412,6 +412,9 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     private var statusQuerySent=false
     private var lastScaleObservationAt:Long?=null
     private var scaleDecoder=scaleAdapter.newDecoder() ?: scaleAdapter::decode
+    private var scaleBatteryPercent:Int?=null
+    /** Bounded, non-MAC scale transport failure reason for targeted host guidance. */
+    var scaleFailureReason:String?=null;private set
     private class ScaleTare(val callback:(OperationResult)->Unit) {
         var dispatched=false
         var written:OperationResult?=null
@@ -454,6 +457,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                 if(it.acknowledgement!=false)it.acknowledgement=event.success
                 completeScaleTare(it)
             }
+            is ScaleProtocolEvent.SessionRejected->fail(event.reason)
         }
     }
     private class SleepWrite(val frames: List<EncodedCommand>, val generation: Long,
@@ -509,6 +513,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             boilerRebind=rebind
         }
         scaleDecoder=scaleAdapter.newDecoder {event->scaleEvent(expected,event)} ?: scaleAdapter::decode
+        scaleBatteryPercent=null
         if(!initializationState(expected,DeviceState.CONNECTING,22_000))return
         step(expected,GattOperation.Connect(address),22_000) {
             if(!initializationState(expected,DeviceState.DISCOVERING))return@step
@@ -562,14 +567,48 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                         }else{initNext=0;initBusy=false;initDue=clock()+boundScaleAdapter.initializationCommands.first().delayMs}
                     }
                 }
+                fun beginIdentityThenSubscribe() {
+                    val identityEndpoints=if(role==DeviceRole.BOOKOO) boundScaleAdapter.preSubscribeReadEndpoints else emptyList()
+                    if(identityEndpoints.isEmpty()){beginSubscribe();return}
+                    if(identityEndpoints.any { ep->result.characteristics.count { it.endpoint==ep }!=1 }) {
+                        fail("scale identity characteristic missing or ambiguous");return
+                    }
+                    val values=LinkedHashMap<Endpoint,ByteArray>()
+                    val remaining=identityEndpoints.toMutableList()
+                    fun readNext() {
+                        if(!ownsInitialization(expected)||state==DeviceState.DISCONNECTED||state==DeviceState.FAILED)return
+                        val next=remaining.removeFirstOrNull()
+                        if(next!=null) {
+                            step(expected,GattOperation.Read(next),5000) { r ->
+                                values[next]=r.readBytes ?: byteArrayOf()
+                                readNext()
+                            }
+                            return
+                        }
+                        val rejection=boundScaleAdapter.verifyIdentity(values,result.characteristics)
+                        if(rejection!=null){fail(rejection);return}
+                        val batteryEp=boundScaleAdapter.batteryReadEndpoint
+                        if(batteryEp==null || result.characteristics.count { it.endpoint==batteryEp }!=1) {
+                            beginSubscribe();return
+                        }
+                        // Optional one-shot battery read is best-effort: failure never blocks connection.
+                        queue.enqueue(GattOperation.Read(batteryEp),2500) { r ->
+                            if(!ownsInitialization(expected)||state==DeviceState.DISCONNECTED||state==DeviceState.FAILED)return@enqueue
+                            val raw=(r as? OperationResult.Success)?.readBytes
+                            scaleBatteryPercent=raw?.takeIf { it.size==1 }?.get(0)?.toInt()?.and(0xFF)?.takeIf { it in 0..100 }
+                            beginSubscribe()
+                        }
+                    }
+                    readNext()
+                }
                 val mtu=if(role!=DeviceRole.COFFEE) boundScaleAdapter.preferredMtu else null
                 if(mtu!=null) {
                     queue.enqueue(GattOperation.RequestMtu(mtu),2500) {
                         if(!ownsInitialization(expected)||state==DeviceState.DISCONNECTED||state==DeviceState.FAILED)return@enqueue
-                        beginSubscribe()
+                        beginIdentityThenSubscribe()
                     }
                 } else {
-                    beginSubscribe()
+                    beginIdentityThenSubscribe()
                 }
             }
         }
@@ -716,7 +755,9 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                     lastScaleObservationAt=now
                     if(state==DeviceState.SYNCHRONIZING)setState(DeviceState.READY)
                     if(!ownsInitialization(generation) || lastScalePacketCapturedAt!=capturedAtMs)return
-                    if(state==DeviceState.READY)scaleObservation(decoded.value)
+                    val sample=if(boundScaleAdapter.batteryReadEndpoint!=null)
+                        decoded.value.copy(batteryPercent=scaleBatteryPercent) else decoded.value
+                    if(state==DeviceState.READY)scaleObservation(sample)
                 }
                 is DecodeResult.Unknown -> diagnostic("scale decode: Unknown")
                 is DecodeResult.Invalid -> diagnostic("scale decode: Invalid (${decoded.reason})")
@@ -1735,6 +1776,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         if(terminal!=DeviceState.FAILED) {
             lastFailure=null
             scaleNonGramUnit=null
+            scaleFailureReason=null
         }
         // Detach old session work before invoking any observer that may reconnect.
         boundScaleAdapter=scaleAdapter
@@ -1783,6 +1825,7 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
     private fun fail(reason:String){
         connectionRequest++
         lastFailure=classifyFailure(reason)
+        if(role==DeviceRole.BOOKOO)scaleFailureReason=reason
         endConnection(DeviceState.FAILED,reason)
         diagnostic(reason)
     }

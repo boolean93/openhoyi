@@ -1,5 +1,6 @@
 package io.openhoyi.bluetooth
 
+import io.openhoyi.protocol.LumicurveCodec
 import io.openhoyi.session.*
 import java.util.Locale
 
@@ -42,6 +43,7 @@ object ScaleAdvertisementClassifier {
             listOf("PROCHBT","ACAIA").any {name.contains(it,ignoreCase=true)}->AcaiaLegacyScaleProtocolAdapter.id
             name.contains("Mb Ti",ignoreCase=true)->DiFluidTiScaleProtocolAdapter.id
             name.contains("Microbalance",ignoreCase=true) || name.contains("difluid",ignoreCase=true)->DiFluidScaleProtocolAdapter.id
+            LumicurveCodec.isCandidateName(name)->LumicurveScaleProtocolAdapter.id
             else -> timemoreManufacturerProtocolId(serviceUuids,timemoreManufacturerData) ?: when {
                 // Names are hints only; exact endpoints and gram readback remain mandatory.
                 Regex("(?:timemore )?(?:dot|tes017)(?: [a-z0-9]+)?").matches(normalized)->TimemoreDotScaleProtocolAdapter.id
@@ -62,6 +64,7 @@ object ScaleAdvertisementClassifier {
         timemoreManufacturerData:ByteArray?,
         matchedProtocolId:String?,
     ):String? {
+        if(matchedProtocolId==LumicurveScaleProtocolAdapter.id)return null
         val hasFff0=serviceUuids.any { it.equals(TIMEMORE_SERVICE_UUID,ignoreCase=true) }
         val timemoreHint=hasFff0 || matchedProtocolId?.startsWith("timemore-")==true ||
             listOfNotNull(deviceName,localName).any { n ->

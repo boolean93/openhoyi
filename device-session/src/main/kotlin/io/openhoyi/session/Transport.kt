@@ -1,12 +1,13 @@
 package io.openhoyi.session
 
 data class Endpoint(val service: String, val characteristic: String)
-data class CharacteristicInfo(val endpoint: Endpoint, val write: Boolean, val writeWithoutResponse: Boolean, val notify: Boolean, val indicate: Boolean)
+data class CharacteristicInfo(val endpoint: Endpoint, val write: Boolean, val writeWithoutResponse: Boolean, val notify: Boolean, val indicate: Boolean, val read: Boolean = false)
 sealed interface GattOperation {
     data class Connect(val address: String) : GattOperation
     data object Discover : GattOperation
     data class RequestMtu(val mtu: Int) : GattOperation
     data class Subscribe(val endpoint: Endpoint, val indication: Boolean = false) : GattOperation
+    data class Read(val endpoint: Endpoint) : GattOperation
     class Write(val endpoint: Endpoint, bytes: ByteArray, val withResponse: Boolean = true) : GattOperation {
         private val payload=bytes.copyOf()
         val bytes: ByteArray get()=payload.copyOf()
@@ -14,7 +15,7 @@ sealed interface GattOperation {
     }
 }
 sealed interface OperationResult {
-    data class Success(val characteristics: List<CharacteristicInfo> = emptyList()) : OperationResult
+    data class Success(val characteristics: List<CharacteristicInfo> = emptyList(), val readBytes: ByteArray? = null) : OperationResult
     data class Failed(val reason: String) : OperationResult
     data class Unknown(val reason: String) : OperationResult
     data class Cancelled(val reason: String) : OperationResult

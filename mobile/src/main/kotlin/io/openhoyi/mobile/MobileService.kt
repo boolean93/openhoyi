@@ -1,5 +1,6 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.session.LumicurveScaleProtocolAdapter
 import io.openhoyi.session.ShotDispatchPermit
 import io.openhoyi.session.ShotRecoveryState
 import io.openhoyi.session.MachineRecoveryActivity
@@ -1603,6 +1604,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             scaleCapabilities = hub?.scaleCapabilities ?: snapshot.scaleCapabilities,
             scaleNonGramUnit = null,
         )
+        if (role == DeviceRole.BOOKOO && state == DeviceState.FAILED && prevScaleState != DeviceState.FAILED &&
+            hub?.scaleProtocolId == LumicurveScaleProtocolAdapter.id) {
+            val reason = hub?.scaleFailureReason.orEmpty()
+            when {
+                reason.startsWith("lumicurve unsupported") || reason.startsWith("lumicurve incomplete identity") ||
+                    reason.startsWith("lumicurve identity") || reason.startsWith("scale identity characteristic") ->
+                    event(ResourceMessage(R.string.scale_lumicurve_firmware_unsupported))
+                reason.startsWith("lumicurve") ->
+                    event(ResourceMessage(R.string.scale_lumicurve_basic_mode_required))
+                else -> Unit
+            }
+        }
         if (role == DeviceRole.BOOKOO && state == DeviceState.READY) {
             val scaleTicket = hub?.scaleConnectionTicket
             if (prevScaleState != DeviceState.READY &&
@@ -2900,6 +2913,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         manualDeviceUse()
         if (ShotGate.active(shotState)) { event(ResourceMessage(R.string.service_scale_shot_block)); return }
         val current = hub ?: return
+        if (protocolId == LumicurveScaleProtocolAdapter.id && !current.scaleModeReady(address)) {
+            event(ResourceMessage(R.string.scale_lumicurve_basic_mode_required)); return
+        }
         if (current.scaleConnectionBlocked) {
             event(ResourceMessage(R.string.scale_connection_close_uncertain), "scale.close_uncertain"); return
         }

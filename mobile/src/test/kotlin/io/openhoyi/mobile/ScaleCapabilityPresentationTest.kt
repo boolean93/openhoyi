@@ -104,4 +104,13 @@ class ScaleCapabilityPresentationTest {
         assertTrue(ScaleCapabilityPresentation.tagsForProtocol(null).isEmpty())
         assertTrue(ScaleCapabilityPresentation.tagsForProtocol("unknown-scale").isEmpty())
     }
+
+    @Test fun lumicurveShowsStopByWeightCommunityAndBasicModeCautionTags() {
+        val tags = ScaleCapabilityPresentation.tagsForProtocol(io.openhoyi.session.LumicurveScaleProtocolAdapter.id)
+        val target = tags.single { it.labelRes == R.string.scale_tag_target_stop }
+        assertTrue(target.supported && !target.caution)
+        val basic = tags.single { it.labelRes == R.string.scale_tag_basic_mode }
+        assertTrue(!basic.supported && basic.caution)
+        assertTrue(tags.none { it.labelRes == R.string.scale_tag_no_target_stop })
+    }
 }

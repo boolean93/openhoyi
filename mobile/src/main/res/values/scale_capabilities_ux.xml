@@ -11,6 +11,9 @@
     <string name="scale_tag_battery">电量</string>
     <string name="scale_tag_confirm_grams">需确认克单位</string>
     <string name="scale_tag_community_protocol">社区协议</string>
+    <string name="scale_tag_basic_mode">基础称重模式</string>
+    <string name="scale_lumicurve_basic_mode_required">光曲秤需先切到基础称重模式（Basic）再连接，请在秤上切换模式后重试</string>
+    <string name="scale_lumicurve_firmware_unsupported">光曲秤型号或固件不支持实时称重（需 CK850 ≥053.24、EN ≥011.09、JP ≥012.10），请先用 MAVO App 升级固件</string>
     <string name="scale_capability_target_stop">按重自动停机</string>
     <string name="scale_capability_auto_tare">萃取自动去皮</string>
     <string name="scale_capability_manual_only">仅手动</string>
