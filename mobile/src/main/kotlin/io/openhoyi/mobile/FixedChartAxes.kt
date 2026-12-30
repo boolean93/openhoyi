@@ -22,6 +22,7 @@ internal object FixedChartAxes {
         ChartMetric.FLOW, ChartMetric.WATER_FLOW -> ChartAxisScale.YAxis(ChartRange(0f, 5f), 1f)
         ChartMetric.TEMPERATURE -> ChartAxisScale.YAxis(ChartRange(80f, 100f), 5f)
         ChartMetric.YIELD, ChartMetric.WEIGHT -> ChartAxisScale.YAxis(ChartRange(0f, 60f), 10f)
+        ChartMetric.LEVER_OPENING -> ChartAxisScale.YAxis(ChartRange(0f, 100f), 20f)
     }
 
     data class Overflow(val time: Boolean, val metrics: Set<ChartMetric>) {

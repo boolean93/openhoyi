@@ -14,7 +14,11 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
     fun save(id: String, points: List<ShotPoint>) {
         val target = file(id)
         require(points.size <= ShotSeries.MAX_POINTS)
-        require(points.all { it.elapsedMs >= 0 && (it.statusBits == null || it.statusBits in 0..255) })
+        require(points.all {
+            it.elapsedMs >= 0 &&
+                (it.statusBits == null || it.statusBits in 0..255) &&
+                (it.leverOpeningPercent == null || it.leverOpeningPercent in 0..100)
+        })
         require(points.all {
             (it.beverageHundredthsGram == null) == (it.beverageSource == null) &&
                 (it.beverageHundredthsGram == null) == (it.beverageSegmentId == null) &&
@@ -32,14 +36,21 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
         val temporary = File.createTempFile("samples-", ".tmp", directory)
         try {
             temporary.bufferedWriter(Charsets.UTF_8).use { writer ->
-                val withStatus = points.any { it.statusBits != null }
-                writer.appendLine(if (withStatus) HEADER_V4 else HEADER_V3)
+                val withLever = points.any { it.leverOpeningPercent != null }
+                val withStatus = withLever || points.any { it.statusBits != null }
+                writer.appendLine(when {
+                    withLever -> HEADER_V5
+                    withStatus -> HEADER_V4
+                    else -> HEADER_V3
+                })
                 points.forEach { point ->
-                    val fields = listOf(point.elapsedMs, point.pressureTenthsBar,
+                    val fields = mutableListOf<Any>(point.elapsedMs, point.pressureTenthsBar,
                         point.machineFlowTenthsMlPerSecond, point.waterTenthsMl,
                         point.temperatureHundredthsC, point.weightHundredthsGram ?: "",
                         point.scaleFlowHundredths ?: "", point.brewing?.toString() ?: "")
-                    writer.appendLine((if (withStatus) fields + (point.statusBits ?: "") else fields).joinToString("\t"))
+                    if (withStatus) fields += (point.statusBits ?: "")
+                    if (withLever) fields += (point.leverOpeningPercent ?: "")
+                    writer.appendLine(fields.joinToString("\t"))
                 }
             }
             val digest = sha256(temporary.readBytes())
@@ -74,6 +85,7 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
             HEADER_V2 -> 7
             HEADER_V3 -> 8
             HEADER_V4 -> 9
+            HEADER_V5 -> 10
             else -> throw IOException("Invalid shot samples header")
         }
         if (lines.size > ShotSeries.MAX_POINTS + 1)
@@ -97,9 +109,14 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
                 it.toIntOrNull()?.takeIf { value -> value in 0..255 }
                     ?: throw IOException("Invalid shot sample status bits")
             }
+            val leverOpening = fields.getOrNull(9)?.takeIf(String::isNotEmpty)?.let {
+                it.toIntOrNull()?.takeIf { value -> value in 0..100 }
+                    ?: throw IOException("Invalid shot sample lever opening")
+            }
             try {
                 ShotPoint(numbers[0], Math.toIntExact(numbers[1]), Math.toIntExact(numbers[2]),
-                    Math.toIntExact(numbers[3]), Math.toIntExact(numbers[4]), weight, scaleFlow, brewing, status)
+                    Math.toIntExact(numbers[3]), Math.toIntExact(numbers[4]), weight, scaleFlow, brewing, status,
+                    leverOpeningPercent = leverOpening)
             } catch (_: ArithmeticException) { throw IOException("Shot sample value outside integer range") }
         }
         if (points.any { it.elapsedMs < 0 } ||
@@ -298,6 +315,7 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
         private const val HEADER_V2 = "# openhoyi-shot-points-v2"
         private const val HEADER_V3 = "# openhoyi-shot-points-v3"
         private const val HEADER_V4 = "# openhoyi-shot-points-v4"
+        private const val HEADER_V5 = "# openhoyi-shot-points-v5"
         private val ID_PATTERN = Regex("[A-Za-z0-9-]{1,64}")
         private val FILE_PATTERN = Regex("samples-[A-Za-z0-9-]{1,64}\\.tsv")
     }

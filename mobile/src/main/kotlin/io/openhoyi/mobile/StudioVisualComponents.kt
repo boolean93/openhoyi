@@ -1061,6 +1061,32 @@ internal class StudioStageStepperView(
     }
 }
 
+/** Monochrome top-bar header copy when pure left-lever manual extraction replaces the 1/1 stage stepper. */
+internal object StudioManualHeaderPresentation {
+    data class Spec(
+        val showStepper: Boolean,
+        val primaryTextRes: Int?,
+        val secondaryTextRes: Int?,
+    )
+
+    fun resolve(compactPhonePortrait: Boolean, pureManualLeverActive: Boolean): Spec {
+        if (!pureManualLeverActive) return Spec(showStepper = true, primaryTextRes = null, secondaryTextRes = null)
+        return if (compactPhonePortrait) {
+            Spec(
+                showStepper = false,
+                primaryTextRes = R.string.studio_manual_lever_phone_title,
+                secondaryTextRes = R.string.studio_manual_lever_phone_hint,
+            )
+        } else {
+            Spec(
+                showStepper = false,
+                primaryTextRes = R.string.studio_manual_lever_mode_value,
+                secondaryTextRes = R.string.studio_manual_lever_mode_label,
+            )
+        }
+    }
+}
+
 /** Studio live telemetry top bar: 4 LED dot-matrix metrics + monochrome animated 3-state stage stepper. */
 internal class StudioLiveTelemetryPanel(
     context: Context,
@@ -1074,7 +1100,9 @@ internal class StudioLiveTelemetryPanel(
     private val tempDots: StudioDotMatrixView
     private val stageCaption: TextView
     private val stageStepper: StudioStageStepperView
+    private val manualModeDetail: TextView
     private var renderedStages: Triple<Int, Int, StudioStagePhase>? = null
+    private var renderedManualLeverMode: Boolean? = null
 
     init {
         orientation = if (compact) VERTICAL else HORIZONTAL
@@ -1108,11 +1136,25 @@ internal class StudioLiveTelemetryPanel(
         tempDots = metricCell("${context.getString(R.string.task_chart_temperature)} °C", "—")
 
         stageCaption = style.text("", TaskProductVisualStyle.Type(11, 500, 16), secondary = true).apply {
+            tag = "product/extraction/studio-stage-caption"
             setSingleLine(true)
             ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.START
         }
-        stageStepper = StudioStageStepperView(context, style, maxWidthFraction = if (compact) 0.56f else 0.34f)
+        stageStepper = StudioStageStepperView(context, style, maxWidthFraction = if (compact) 0.56f else 0.34f).apply {
+            tag = "product/extraction/studio-stage-stepper"
+        }
+        manualModeDetail = style.text(
+            "",
+            if (compact) TaskProductVisualStyle.Type(11, 400, 16) else TaskProductVisualStyle.Type(15, 550, 20),
+            "product/extraction/studio-manual-detail",
+            secondary = compact,
+        ).apply {
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = if (compact) Gravity.END else Gravity.START
+            visibility = View.GONE
+        }
 
         if (compact) {
             addView(metricsRow, LayoutParams(-1, -2))
@@ -1126,6 +1168,7 @@ internal class StudioLiveTelemetryPanel(
             }
             stageRow.addView(stageCaption, LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
             stageRow.addView(stageStepper, LayoutParams(-2, -2))
+            stageRow.addView(manualModeDetail, LayoutParams(-2, -2))
             addView(stageRow, LayoutParams(-1, -2))
         } else {
             addView(metricsRow, LayoutParams(0, -2, 1f))
@@ -1134,12 +1177,49 @@ internal class StudioLiveTelemetryPanel(
             }
             stageCol.addView(stageCaption, LayoutParams(-2, -2))
             stageCol.addView(stageStepper, LayoutParams(-2, -2).apply { topMargin = style.dp(4) })
+            stageCol.addView(manualModeDetail, LayoutParams(-2, -2).apply { topMargin = style.dp(3) })
             addView(stageCol, LayoutParams(-2, -2).apply { marginStart = style.dp(12) })
         }
-        renderStages(3, -1, StudioStagePhase.IDLE, 0f)
+        renderStages(3, -1, StudioStagePhase.IDLE, 0f, pureManualLeverActive = false)
     }
 
-    private fun renderStages(total: Int, activeIndex: Int, phase: StudioStagePhase, stageProgress: Float) {
+    private fun renderStages(
+        total: Int,
+        activeIndex: Int,
+        phase: StudioStagePhase,
+        stageProgress: Float,
+        pureManualLeverActive: Boolean,
+    ) {
+        val spec = StudioManualHeaderPresentation.resolve(compact, pureManualLeverActive)
+        if (!spec.showStepper) {
+            if (renderedManualLeverMode != true) {
+                renderedManualLeverMode = true
+                renderedStages = null
+                stageStepper.visibility = View.GONE
+                manualModeDetail.visibility = View.VISIBLE
+                if (compact) {
+                    style.apply(stageCaption, TaskProductVisualStyle.Type(12, 550, 16))
+                    stageCaption.text = context.getString(requireNotNull(spec.primaryTextRes))
+                    stageCaption.setTextColor(style.ink)
+                    manualModeDetail.text = context.getString(requireNotNull(spec.secondaryTextRes))
+                    manualModeDetail.setTextColor(style.muted)
+                } else {
+                    style.apply(stageCaption, TaskProductVisualStyle.Type(11, 400, 16), secondary = true)
+                    stageCaption.text = context.getString(requireNotNull(spec.secondaryTextRes))
+                    stageCaption.setTextColor(style.muted)
+                    manualModeDetail.text = context.getString(requireNotNull(spec.primaryTextRes))
+                    manualModeDetail.setTextColor(style.ink)
+                }
+            }
+            return
+        }
+        if (renderedManualLeverMode != false) {
+            renderedManualLeverMode = false
+            renderedStages = null
+            stageStepper.visibility = View.VISIBLE
+            manualModeDetail.visibility = View.GONE
+            style.apply(stageCaption, TaskProductVisualStyle.Type(11, 500, 16), secondary = true)
+        }
         val clamped = total.coerceIn(1, 20)
         stageStepper.present(clamped, activeIndex, phase, stageProgress)
         val key = Triple(clamped, activeIndex, phase)
@@ -1172,6 +1252,7 @@ internal class StudioLiveTelemetryPanel(
         weightTextOverride: String? = null,
         stagePhase: StudioStagePhase = StudioStagePhase.IDLE,
         stageProgress: Float = 0f,
+        pureManualLeverActive: Boolean = false,
     ) {
         val timeText = elapsedSeconds?.let { sec ->
             String.format(Locale.ROOT, "%02d:%02d", (sec / 60).coerceAtMost(99), sec % 60)
@@ -1187,7 +1268,7 @@ internal class StudioLiveTelemetryPanel(
         pressureDots.value = pressureText
         weightDots.value = weightText
         tempDots.value = cleanTemp
-        renderStages(stageCount, activeStageIndex, stagePhase, stageProgress)
+        renderStages(stageCount, activeStageIndex, stagePhase, stageProgress, pureManualLeverActive)
     }
 }
 

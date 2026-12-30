@@ -5,6 +5,12 @@
     <string name="studio_stage_idle">萃取阶段 · 共 %1$d 段</string>
     <string name="studio_stage_running">第 %1$d/%2$d 段 · 进行中</string>
     <string name="studio_stage_completed">已完成 · %1$d/%1$d 段</string>
+    <string name="studio_manual_lever_mode_label">萃取模式</string>
+    <string name="studio_manual_lever_mode_value">手动拨杆</string>
+    <string name="studio_manual_lever_phone_title">手动拨杆萃取</string>
+    <string name="studio_manual_lever_phone_hint">物理左拨杆控制启停</string>
+    <string name="mock_manual_lever_start">模拟左拨杆手动萃取</string>
+    <string name="mock_manual_lever_stop">结束模拟左拨杆</string>
     <string name="studio_expand_plan">展开详情</string>
     <string name="studio_collapse_plan">收起详情</string>
     <string name="settings_nav_visibility_title">导航栏显示</string>

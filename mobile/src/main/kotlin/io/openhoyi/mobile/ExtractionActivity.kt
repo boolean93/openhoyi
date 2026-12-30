@@ -944,6 +944,10 @@ class ExtractionActivity : ThemedActivity() {
             emptyMap() else ChartAxisSeed.from(profile)
         val rawPoints=owner?.chartPoints ?: emptyList()
         val points = ExtractionReference.align(rawPoints).points
+        val pureManualLeverActive = owner?.manualShotActive == true && owner.rightLeverAutoActive != true
+        val retainedManualLeverTrace = !active && owner?.rightLeverAutoActive != true &&
+            owner?.chartCurveId == ShotHistory.MANUAL_CURVE_ID && points.any { it.chartLeverOpeningPercent != null }
+        chart.leverOpeningEnabled = pureManualLeverActive || retainedManualLeverTrace
         if (chart.points != points) chart.points = points
         val plottedItem=if(rawPoints.isNotEmpty() || active || state == ExtractionState.OUTCOME_UNKNOWN) owner?.chartCurveId?.let(library::find) else item
         traceCurve.show(if(rawPoints.isNotEmpty()) getString(R.string.reference_trace_curve,

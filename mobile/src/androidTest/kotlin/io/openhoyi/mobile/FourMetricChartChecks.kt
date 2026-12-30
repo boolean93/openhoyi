@@ -245,6 +245,7 @@ internal class FourMetricChartChecks(private val test: Instrumentation) {
                         ChartMetric.FLOW -> R.string.task_chart_flow
                         ChartMetric.WATER_FLOW -> R.string.task_chart_water_flow
                         ChartMetric.TEMPERATURE -> R.string.task_chart_temperature
+                        ChartMetric.LEVER_OPENING -> R.string.chart_series_lever_short
                     }
                     val unit = if (metric == ChartMetric.WATER) "mL" else metric.unit
                     val missingLatest = activity.getString(R.string.task_chart_latest, activity.getString(nameId), "—", unit)

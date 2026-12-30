@@ -142,6 +142,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var cancelPrepare: Button
     private lateinit var pageHeader: LinearLayout
     private lateinit var actionButtonsContainer: LinearLayout
+    private lateinit var actionDockContainer: LinearLayout
+    private var mockManualLeverButton: Button? = null
+    private var portraitLiveLayout: Boolean = false
+    private var phoneDeviceLayout: Boolean = false
     private var compactLandscapeLayout: Boolean = false
     private lateinit var pageBody: LinearLayout
     private lateinit var compactClock: TextView
@@ -179,6 +183,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
 
         }
         val portraitLive = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        portraitLiveLayout = portraitLive
+        phoneDeviceLayout = TaskLayoutPolicy.isPhone(resources.configuration.smallestScreenWidthDp)
         val compactLandscape = TaskLayoutPolicy.compactLandscapeExtraction(resources.configuration.screenHeightDp, portraitLive)
         val phoneLandscape = TaskLayoutPolicy.isPhoneLandscape(
             portrait = portraitLive,
@@ -700,8 +706,13 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         workspace.onPrimarySpaceAvailable = { width, height ->
             if(resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT) {
                 val minimum = chart.minimumLiveHeight(width)
-                chart.liveHeightForPlotAspect(width,if(width<dp(480)) 1.4f else 1.6f)
-                    .coerceIn(minimum, height.coerceAtLeast(minimum))
+                val collapsedFooter = ::actionDockContainer.isInitialized && actionDockContainer.visibility == View.GONE
+                if (collapsedFooter) {
+                    height.coerceAtLeast(minimum)
+                } else {
+                    chart.liveHeightForPlotAspect(width,if(width<dp(480)) 1.4f else 1.6f)
+                        .coerceIn(minimum, height.coerceAtLeast(minimum))
+                }
             } else maxOf((dp(260) * resources.configuration.fontScale).toInt(), (height * .70f).toInt())
         }
         val toolbar = LinearLayout(host).apply {
@@ -729,6 +740,17 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             val locked = service?.let { ExtractionNavigationLock.isLocked(it.shotState, it.manualShotActive, it.scalePreflight) } == true
             if (!taskHost.observeOnly && !locked) startActivity(Intent(host, BeanPreparationActivity::class.java))
         }
+        mockManualLeverButton = if (BuildConfig.MOCK_MODE) {
+            compact(toolbar, getString(R.string.mock_manual_lever_start)) {
+                val owner = service ?: return@compact
+                if (owner.mockManualLeverActive) {
+                    owner.stopMockManualLever()
+                } else {
+                    owner.startMockManualLever()?.let(::toast)
+                }
+                render()
+            }.apply { visibility = View.GONE }
+        } else null
         val toolsShield = Any()
         val referenceTools = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -922,7 +944,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }
             clipToOutline = true
             keepOwnBackdropTreatment()
-        }
+        }.also { actionDockContainer = it }
         // The low-frequency panel and endpoint labels already expose these same readings.
         // Do not let the duplicate two-row strip consume short portrait or phone landscape plots.
         if (!compactPortrait && !compactLandscape) chart.attachLiveReadouts(if(portraitLive) plotColumn else actionDock)
@@ -1214,6 +1236,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val sources = linkedMapOf("choose-curve" to chooseCurve, "connect-devices" to connectDevices,
             "choose-beans" to chooseBeans, "reference-choice" to referenceChoice, "overview" to detailsButton,
             "prepare" to prepare, "cancel-prepare" to cancelPrepare)
+        if (BuildConfig.MOCK_MODE) {
+            mockManualLeverButton?.let { sources["mock-manual-lever"] = it }
+        }
         toolsMenuButtons.clear()
         lateinit var panel: ExtractionToolsDialog
         panel = ExtractionToolsDialog(
@@ -1846,6 +1871,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         } else if (stageOverlay != null) {
             recipeSheetView?.present(stageOverlay)
         }
+        val pureManualLeverActive = owner?.manualShotActive == true && owner.rightLeverAutoActive != true
+        val retainedManualLeverTrace = !active && owner?.rightLeverAutoActive != true &&
+            cupOwner?.chartCurveId == ShotHistory.MANUAL_CURVE_ID && points.any { it.chartLeverOpeningPercent != null }
         studioTelemetry?.let { panel ->
             val pTenths = when (frame) {
                 is ExtractionTelemetry -> frame.pressureTenthsBar
@@ -1873,13 +1901,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 StudioStagePhase.COMPLETED -> 1f
                 StudioStagePhase.RUNNING -> 0.1f
             }
-            panel.present(elapsed, pTenths, scale, headerTemp.text, stagesCount, activeStage, scaleDisplay.number, stagePhase, stageProgress)
+            panel.present(elapsed, pTenths, scale, headerTemp.text, stagesCount, activeStage, scaleDisplay.number, stagePhase, stageProgress, pureManualLeverActive = pureManualLeverActive)
         }
         chart.unavailableLiveMetrics = buildSet {
-            if (frame == null) addAll(listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.WATER_FLOW, ChartMetric.TEMPERATURE))
+            if (frame == null) addAll(listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.WATER_FLOW, ChartMetric.TEMPERATURE, ChartMetric.LEVER_OPENING))
             if (scale == null) addAll(listOf(ChartMetric.FLOW, ChartMetric.YIELD))
         }
-        seriesSelector?.refreshReadings()
         // Connected but stale scales stay explicitly unknown; no cup/tare evidence is inferred.
         val scaleQuantity = scale != null || snapshot.scaleState == DeviceState.READY
         quantityLabel.show(getString(if (scaleQuantity) R.string.task_extraction_scale else R.string.task_extraction_water))
@@ -1941,7 +1968,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         if (chart.stageMarkersMs != alignedStageMarkers) chart.stageMarkersMs = alignedStageMarkers
         if (chart.stageOverlay != visibleChartStageOverlay) chart.stageOverlay = visibleChartStageOverlay
         if ((chart.onRecipeOverlayClick != null) != (recipeClickHandler != null)) chart.onRecipeOverlayClick = recipeClickHandler
+        chart.leverOpeningEnabled = pureManualLeverActive || retainedManualLeverTrace
         if (chart.points != points) chart.points = points
+        seriesSelector?.refreshReadings()
         traceCurve.show(if(rawPoints.isNotEmpty()) getString(R.string.reference_trace_curve,
             plottedItem?.name ?: getString(if(cupOwner?.chartCurveId=="manual") R.string.extraction_manual_label
                 else R.string.profiles_missing)) else "")
@@ -2095,6 +2124,29 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             protectedStart.visibility == View.VISIBLE ||
             stop.visibility == View.VISIBLE ||
             pendingRecipeLabel.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        val collapseActionDock = ExtractionActionDockPolicy.shouldCollapseFooter(
+            isPhone = phoneDeviceLayout,
+            portrait = portraitLiveLayout,
+            pureManualLeverActive = pureManualLeverActive,
+            scaleReadoutVisible = scaleReadout.visibility == View.VISIBLE,
+            actionButtonsVisible = actionButtonsContainer.visibility == View.VISIBLE,
+        )
+        val desiredDockVisibility = if (collapseActionDock) View.GONE else View.VISIBLE
+        if (actionDockContainer.visibility != desiredDockVisibility) {
+            actionDockContainer.visibility = desiredDockVisibility
+            extractionWorkspace.requestLayout()
+        }
+        mockManualLeverButton?.let { button ->
+            val mockLeverRunning = owner?.mockManualLeverActive == true
+            val canShowMockLever = BuildConfig.MOCK_MODE &&
+                owner?.running == true &&
+                owner.isFirmwareVmActive != true &&
+                !taskHost.observeOnly &&
+                (mockLeverRunning || (!active && owner.manualShotActive != true))
+            button.visibility = if (canShowMockLever) View.VISIBLE else View.GONE
+            button.isEnabled = canShowMockLever
+            button.show(getString(if (mockLeverRunning) R.string.mock_manual_lever_stop else R.string.mock_manual_lever_start))
+        }
         stop.show(when {
             rightLeverStopVisible -> getString(if (owner?.rightLeverAutoStopBusy == true) R.string.stop_processing else R.string.home_stop)
             owner?.scalePreflight == true -> getString(R.string.home_start_cancel)

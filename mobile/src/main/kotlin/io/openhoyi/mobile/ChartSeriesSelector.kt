@@ -40,7 +40,7 @@ internal class ChartSeriesSelector(
     private val preferenceSync = ChartSeriesPreferenceSync(
         readVisible = {
             chart.refreshSeriesPreference()
-            chart.visibleMetrics
+            chart.effectiveVisibleMetrics
         },
         registerListener = { onKey ->
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> onKey(key) }
@@ -104,14 +104,23 @@ internal class ChartSeriesSelector(
         refresh()
     }
 
+    private var lastAvailableCount = selectableLiveMetrics.size
     private fun refresh() {
-        val label = context.getString(R.string.chart_series_count, chart.visibleMetrics.size)
+        val available = chart.availableSelectableMetrics
+        lastAvailableCount = available.size
+        val visibleCount = chart.effectiveVisibleMetrics.count { it in available }
+        val label = if (available.size == selectableLiveMetrics.size) {
+            context.getString(R.string.chart_series_count, visibleCount)
+        } else {
+            context.getString(R.string.chart_series_count_dynamic, visibleCount, available.size)
+        }
         button.text = if (compactButton) "" else label
         button.contentDescription = label
-        updateButtonSurface(chart.visibleMetrics.size < selectableLiveMetrics.size)
+        updateButtonSurface(visibleCount < available.size)
     }
     fun refreshReadings() {
-        preferenceSync.sync()
+        val availableChanged = chart.availableSelectableMetrics.size != lastAvailableCount
+        preferenceSync.sync(forceNotify = availableChanged)
         readings.forEach { (metric, view) ->
             val value = chart.metricReadout(metric)
             view.text = value
@@ -145,7 +154,7 @@ internal class ChartSeriesSelector(
             setOnClickListener { close() }
         }, LinearLayout.LayoutParams(dp(48), dp(48)))
         panel.addView(heading, LinearLayout.LayoutParams(-1, if (landscape && !secure) dp(36) else -2))
-        selectableLiveMetrics.forEach { metric ->
+        chart.availableSelectableMetrics.forEach { metric ->
             val check = CheckBox(context).apply {
                 tag = "product/extraction/series-${metric.name.lowercase()}"
                 val name = context.getString(when (metric) {
@@ -156,6 +165,7 @@ internal class ChartSeriesSelector(
                     ChartMetric.TEMPERATURE -> R.string.task_chart_temperature
                     ChartMetric.YIELD -> R.string.chart_series_yield
                     ChartMetric.WEIGHT -> R.string.task_chart_weight
+                    ChartMetric.LEVER_OPENING -> R.string.chart_series_lever_opening
                 })
                 text = name
                 setTextColor(style.ink); textSize = 15f
@@ -164,10 +174,10 @@ internal class ChartSeriesSelector(
                 typeface = TaskTypography.face(context, 400)
                 buttonTintList = ColorStateList.valueOf(style.accent)
                 minHeight = dp(48)
-                isChecked = metric in chart.visibleMetrics
+                isChecked = metric in chart.effectiveVisibleMetrics
                 setOnClickListener {
                     if (!chart.toggleMetric(metric)) announceForAccessibility(context.getString(R.string.chart_series_keep_one))
-                    isChecked = metric in chart.visibleMetrics
+                    isChecked = metric in chart.effectiveVisibleMetrics
                     preferenceSync.sync(forceNotify = true)
                 }
             }
