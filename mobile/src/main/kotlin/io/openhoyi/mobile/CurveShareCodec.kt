@@ -218,36 +218,63 @@ internal object CurveShareCodec {
         }
     }
 
+    private val INVISIBLE_FORMAT_CHARS_REGEX = Regex("[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD]")
+
     private val EMBEDDED_LINK_REGEX = Regex(
-        """(?:https://boolean93\.github\.io/openhoyi/curve(?:/index\.html|/)?(?:\?[^\s#]*)?#[A-Za-z0-9_=+-]+|openhoyi://curve(?:/|\?[^\s#]*)?#[A-Za-z0-9_=+-]+|openhoyi://curve\?(?:d|c)=[A-Za-z0-9_-]+)""",
+        """(?:https://boolean93\.github\.io/openhoyi/curve(?:/index\.html|/)?(?:\?[^\s#"')\]}>，。！？、；：）】」》]*)?#(?:(?:c|d)=)?[A-Za-z0-9_-]+|https://boolean93\.github\.io/openhoyi/curve(?:/index\.html|/)?\?(?:[^\s#"')\]}>，。！？、；：）】」》]*&)?(?:d|c)=[A-Za-z0-9_-]+|openhoyi://curve(?:/|\?[^\s#"')\]}>，。！？、；：）】」》]*)?#(?:(?:c|d)=)?[A-Za-z0-9_-]+|openhoyi://curve/?\?(?:[^\s#"')\]}>，。！？、；：）】」》]*&)?(?:d|c)=[A-Za-z0-9_-]+)""",
         RegexOption.IGNORE_CASE,
     )
 
+    private val MARKDOWN_CODE_FENCE_REGEX = Regex(
+        """```(?:json)?\s*(\{[\s\S]*?\})\s*```""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val TRAILING_LINK_PUNCTUATION = charArrayOf(
+        '.', ',', ';', ':', '!', '?', ')', ']', '}', '>', '\'', '"',
+        '。', '，', '；', '：', '！', '？', '）', '】', '」', '》', '、',
+    )
+
+    internal fun stripInvisibleFormatChars(raw: String): String =
+        INVISIBLE_FORMAT_CHARS_REGEX.replace(raw, "")
+
     /**
      * Extract payload from a supported OpenHOYI curve share URL, deep link, or a human-readable
-     * share message containing one. Returns null if no supported link is found.
+     * share message containing one (with or without whitespace around the URL).
+     * Returns null if no supported link is found.
      * Supports:
      * - https://boolean93.github.io/openhoyi/curve/#<payload>
      * - https://boolean93.github.io/openhoyi/curve#<payload>
+     * - https://boolean93.github.io/openhoyi/curve/?d=<payload> (or ?c=<payload>)
      * - openhoyi://curve#<payload>
-     * - openhoyi://curve?d=<payload>
-     * - multi-line share messages containing any of the above links
+     * - openhoyi://curve?d=<payload> (or ?c=<payload>)
+     * - chat messages / Markdown links wrapping any of the above links
      */
     fun extractPayloadFromLink(raw: String): String? {
-        val text = raw.trim()
-        if (text.isEmpty() || text.length > MAX_PAYLOAD_CHARS + 1024) return null
+        val text = stripInvisibleFormatChars(raw).trim()
+        if (text.isEmpty() || text.length > CurveSequenceDocument.MAX_BYTES) return null
         extractPayloadFromExactUri(text)?.let { return it }
-        // Support pasting a full chat message that wraps the share link with readable recipe summary.
-        if (text.any(Char::isWhitespace)) {
-            val match = EMBEDDED_LINK_REGEX.find(text)?.value ?: return null
-            return extractPayloadFromExactUri(match)
-        }
-        return null
+        val candidates = EMBEDDED_LINK_REGEX.findAll(text)
+            .mapNotNull { extractPayloadFromExactUri(it.value) }
+            .toList()
+        if (candidates.isEmpty()) return null
+        if (candidates.size == 1) return candidates[0]
+        return candidates.firstOrNull { candidate ->
+            try {
+                decodeSharePayload(candidate)
+                true
+            } catch (_: UnsupportedCurveShareVersionException) {
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        } ?: candidates[0]
     }
 
     private fun extractPayloadFromExactUri(text: String): String? {
-        if (text.length > MAX_PAYLOAD_CHARS + 128) return null
-        val uri = runCatching { URI(text) }.getOrNull() ?: return null
+        val cleaned = text.trim().trimEnd(*TRAILING_LINK_PUNCTUATION)
+        if (cleaned.length > MAX_PAYLOAD_CHARS + 256) return null
+        val uri = runCatching { URI(cleaned) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase() ?: return null
         val host = uri.host?.lowercase()
         val path = uri.path.orEmpty()
@@ -259,17 +286,35 @@ internal object CurveShareCodec {
         }
         if (!matchesTarget) return null
         val fragment = uri.rawFragment?.takeIf { it.isNotBlank() }
-        if (fragment != null) return fragment.removePrefix("c=").removePrefix("d=").trim()
+        if (fragment != null) {
+            return normalizeExtractedPayload(stripPayloadPrefix(fragment))
+        }
         val query = uri.rawQuery ?: return null
-        return query.split('&')
+        val rawParam = query.split('&')
             .mapNotNull { part ->
                 val idx = part.indexOf('=')
                 if (idx <= 0) null else part.substring(0, idx) to part.substring(idx + 1)
             }
-            .firstOrNull { (key, _) -> key == "d" || key == "c" }
+            .firstOrNull { (key, _) -> key.equals("d", ignoreCase = true) || key.equals("c", ignoreCase = true) }
             ?.second
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        return normalizeExtractedPayload(rawParam)
+    }
+
+    private fun stripPayloadPrefix(raw: String): String {
+        val trimmed = raw.trim().removePrefix("#")
+        return when {
+            trimmed.startsWith("c=", ignoreCase = true) -> trimmed.substring(2)
+            trimmed.startsWith("d=", ignoreCase = true) -> trimmed.substring(2)
+            else -> trimmed
+        }
+    }
+
+    private fun normalizeExtractedPayload(raw: String): String? {
+        val cleaned = raw.trim().trimEnd(*TRAILING_LINK_PUNCTUATION)
+        if (cleaned.isEmpty() || cleaned.length > MAX_PAYLOAD_CHARS) return null
+        if (!cleaned.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }) return null
+        return cleaned
     }
 
     /** Formats a human-readable recipe summary + share URL that round-trips through [decodeAnyImportInput]. */
@@ -297,15 +342,56 @@ internal object CurveShareCodec {
         is DecodedCurveShare.Sequence -> throw IllegalArgumentException("Expected single curve input, got sequence")
     }
 
-    /** Unified import decoder: accepts v1/v2 share links, deep links, single-curve JSON, or sequence JSON. */
+    /**
+     * Unified import decoder: accepts v1/v2 share links, deep links, chat messages wrapping links,
+     * single-curve JSON, sequence JSON, Markdown-fenced JSON, or bare share payload codes.
+     */
     fun decodeAnyImportInput(raw: String): DecodedCurveShare {
-        val trimmed = raw.trim()
+        val trimmed = stripInvisibleFormatChars(raw).trim()
         require(trimmed.isNotEmpty()) { "Empty curve input" }
         val linkPayload = extractPayloadFromLink(trimmed)
         if (linkPayload != null) return decodeSharePayload(linkPayload)
-        val single = runCatching { CustomCurveDocument.decode(trimmed) }.getOrNull()
-        if (single != null) return DecodedCurveShare.SingleCurve(single)
+        decodeJsonCandidate(trimmed)?.let { return it }
+        // Support Markdown code fences (e.g. ```json { ... } ```) or AI/chat messages wrapping a JSON object.
+        for (fence in MARKDOWN_CODE_FENCE_REGEX.findAll(trimmed)) {
+            decodeJsonCandidate(fence.groupValues[1])?.let { return it }
+        }
+        if (trimmed.contains("openhoyi.", ignoreCase = true) && trimmed.contains('{') && trimmed.contains('}')) {
+            extractEmbeddedJsonObject(trimmed)?.let { candidate ->
+                decodeJsonCandidate(candidate)?.let { return it }
+            }
+        }
+        // Support bare OpenHOYI share payload codes (e.g. copied fragment after `#`).
+        val bareCandidate = normalizeExtractedPayload(stripPayloadPrefix(trimmed))
+        if (bareCandidate != null && bareCandidate.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }) {
+            try {
+                return decodeSharePayload(bareCandidate)
+            } catch (e: UnsupportedCurveShareVersionException) {
+                throw e
+            } catch (_: Throwable) {
+                // Fall through to standard JSON error below.
+            }
+        }
         return DecodedCurveShare.Sequence(CurveSequenceDocument.decode(trimmed))
+    }
+
+    private fun decodeJsonCandidate(candidate: String): DecodedCurveShare? {
+        val clean = candidate.trim()
+        if (!clean.startsWith('{') || !clean.endsWith('}')) return null
+        runCatching { CustomCurveDocument.decode(clean) }.getOrNull()?.let {
+            return DecodedCurveShare.SingleCurve(it)
+        }
+        runCatching { CurveSequenceDocument.decode(clean) }.getOrNull()?.let {
+            return DecodedCurveShare.Sequence(it)
+        }
+        return null
+    }
+
+    private fun extractEmbeddedJsonObject(text: String): String? {
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return text.substring(start, end + 1)
     }
 
     private fun encodeV1Body(document: CustomCurveDocument, includeUuid: Boolean): ByteArray {
@@ -611,5 +697,33 @@ internal object CurveShareCodec {
             }
         }
         return crc
+    }
+}
+
+/**
+ * Deduplicates consecutive `recipe_imported` failure analytics events when a user repeatedly taps
+ * "Import preview" on the same unchanged invalid input, and ignores empty/whitespace-only inputs.
+ */
+internal class CurveImportFailureTracker {
+    private var lastFailedKey: Pair<String, String>? = null
+
+    fun shouldTrackFailure(source: String, rawInput: String): Boolean {
+        val normalized = CurveShareCodec.stripInvisibleFormatChars(rawInput).trim()
+        if (normalized.isEmpty()) return false
+        val key = source to normalized
+        if (lastFailedKey == key) return false
+        lastFailedKey = key
+        return true
+    }
+
+    fun onInputChanged(currentInput: String) {
+        val normalized = CurveShareCodec.stripInvisibleFormatChars(currentInput).trim()
+        if (lastFailedKey?.second != normalized) {
+            lastFailedKey = null
+        }
+    }
+
+    fun onSuccess() {
+        lastFailedKey = null
     }
 }

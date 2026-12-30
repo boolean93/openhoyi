@@ -84,40 +84,49 @@ internal data class XBloomImportedRecipe(
 }
 
 internal object XBloomLinkParser {
-    private const val MAX_INPUT_CHARS = 4096
+    private const val MAX_INPUT_CHARS = CurveSequenceDocument.MAX_BYTES
     private const val MAX_SHARE_ID_LENGTH = 256
     private val URL_CANDIDATE_REGEX = Regex("""https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+""", RegexOption.IGNORE_CASE)
-    private val COLLECTIVE_PATH_REGEX = Regex("""^/recipe/(\d+)/?$""")
+    private val COLLECTIVE_PATH_REGEX = Regex("""^(?:/[a-z]{2}(?:-[a-z]{2})?)?/recipes?/(\d+)/?$""", RegexOption.IGNORE_CASE)
     private val XBLOOM_HOST_REGEX = Regex("""(^|\.)xbloom(coffee)?\.(com|cn)$""", RegexOption.IGNORE_CASE)
+    private val TRAILING_URL_PUNCTUATION = charArrayOf('.', ',', ';', '!', '?', ')', ']', '}', '>', '\'', '"')
 
     fun parse(raw: String): XBloomLinkTarget? {
-        val text = raw.trim()
+        val text = CurveShareCodec.stripInvisibleFormatChars(raw).trim()
         if (text.isEmpty() || text.length > MAX_INPUT_CHARS) return null
         parseSingleUrl(text)?.let { return it }
         for (match in URL_CANDIDATE_REGEX.findAll(text)) {
-            val cleaned = match.value.trimEnd('.', ',', ';', ')', ']', '}')
+            val cleaned = match.value.trimEnd(*TRAILING_URL_PUNCTUATION)
             parseSingleUrl(cleaned)?.let { return it }
         }
         return null
     }
 
     private fun parseSingleUrl(candidate: String): XBloomLinkTarget? {
-        val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
+        val cleaned = candidate.trim().trimEnd(*TRAILING_URL_PUNCTUATION)
+        val uri = runCatching { URI(cleaned) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
         if (scheme != "https" && scheme != "http") return null
         val host = uri.host?.lowercase(Locale.ROOT) ?: return null
         if (!XBLOOM_HOST_REGEX.containsMatchIn(host)) return null
 
-        val rawQuery = uri.rawQuery
-        if (!rawQuery.isNullOrBlank()) {
+        val querySources = buildList {
+            uri.rawQuery?.takeIf { it.isNotBlank() }?.let(::add)
+            uri.rawFragment?.substringAfter('?', "")?.takeIf { it.isNotBlank() }?.let(::add)
+        }
+        for (rawQuery in querySources) {
             val idParam = rawQuery.split('&')
                 .mapNotNull { part ->
                     val eq = part.indexOf('=')
                     if (eq <= 0) null else part.substring(0, eq) to part.substring(eq + 1)
                 }
-                .firstOrNull { (k, _) -> k == "id" }
+                .firstOrNull { (k, _) -> k.equals("id", ignoreCase = true) }
                 ?.second
-                ?.let { encoded -> runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrNull() }
+                ?.trimEnd(*TRAILING_URL_PUNCTUATION)
+                ?.let { encoded ->
+                    // Preserve literal '+' inside Base64 RSA IDs (URLDecoder treats '+' as space).
+                    runCatching { URLDecoder.decode(encoded.replace("+", "%2B"), "UTF-8") }.getOrNull()
+                }
                 ?.trim()
             if (!idParam.isNullOrEmpty() && idParam.length <= MAX_SHARE_ID_LENGTH) {
                 val region = if (host.endsWith(".cn")) XBloomRegion.CHINA else XBloomRegion.GLOBAL
@@ -126,7 +135,7 @@ internal object XBloomLinkParser {
         }
 
         val path = uri.path.orEmpty()
-        if (host == "collective.xbloom.com") {
+        if (host == "collective.xbloom.com" || host == "www.collective.xbloom.com" || host == "collective.xbloomcoffee.cn") {
             val idStr = COLLECTIVE_PATH_REGEX.matchEntire(path)?.groupValues?.getOrNull(1)
             val numericId = idStr?.toLongOrNull()
             if (numericId != null && numericId > 0L) {
