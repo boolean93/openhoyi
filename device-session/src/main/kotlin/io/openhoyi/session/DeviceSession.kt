@@ -4,6 +4,8 @@ import io.openhoyi.protocol.*
 import java.time.LocalDateTime
 
 private const val PROTOCOL_TIMEOUT_REASON = "protocol initialization timeout"
+private const val EXTRACTION_SYNC_UPLINK_GRACE_MS = 1_500L
+private const val EXTRACTION_SYNC_MIN_FRAMES = 2
 enum class DeviceRole { COFFEE, BOOKOO }
 enum class DeviceState { DISCONNECTED, CONNECTING, DISCOVERING, SUBSCRIBING, INITIALIZING, SYNCHRONIZING, READY, UNSUPPORTED, FAILED }
 class CoffeeAuthentication(val time:LocalDateTime,private val password:String) {
@@ -395,6 +397,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         var settings:Pair<Settings,Long>?=null
         var observedUplinkTelemetry=false
         var lastTelemetry:Pair<HoyiMessage,Long>?=null
+        var extractionObservedAt:Long?=null
+        var extractionFrames=0
     }
     private var initialSynchronization:InitialSynchronization?=null
     private var pendingPreserveUplinkOnSyncTimeout=false
@@ -719,7 +723,10 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             }
             return
         }
-        when(val decoded=if(trackCoffeeDelivery)HoyiCodec.decodeLive(bytes) else HoyiCodec.decode(bytes)) {
+        val decodedOutcome = if(trackCoffeeDelivery) HoyiCodec.decodeLiveResynchronized(bytes)
+            else LiveDecodeOutcome(HoyiCodec.decode(bytes))
+        if (decodedOutcome.resynchronized) diagnostic("coffee frame boundary resynchronized")
+        when(val decoded=decodedOutcome.result) {
             is DecodeResult.Valid -> {
                 val frame=decoded.value
                 val handoff=coffeeAuthenticationHandoffAt ?: return
@@ -785,6 +792,8 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                 is ExtractionTelemetry -> {
                     sync.observedUplinkTelemetry=true
                     sync.lastTelemetry=frame to now
+                    if(sync.extractionObservedAt==null) sync.extractionObservedAt=now
+                    sync.extractionFrames++
                     sync.cancelled=true;sync.idleAt=null
                 }
                 is Settings -> {initialSynchronization=null;diagnostic("coffee.initial_sync.settings=received")}
@@ -859,6 +868,25 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
         downlinkUnresponsive=false
         setState(if(permitted)DeviceState.READY else DeviceState.UNSUPPORTED)
     }
+    private fun preserveUplinkReady(sync:InitialSynchronization) {
+        initialSynchronization=null
+        pendingPreserveUplinkOnSyncTimeout=false
+        downlinkUnresponsive=true
+        diagnostic("coffee.downlink_unresponsive.uplink_preserved")
+        setState(DeviceState.READY)
+        if(ownsInitialization(sync.generation) && state==DeviceState.READY) {
+            sync.lastTelemetry?.let { (telemetry, at) ->
+                if(TelemetryFreshness.isFresh(at,clock())) {
+                    when(telemetry) {
+                        is IdleTelemetry -> { lastIdle=telemetry; lastIdleAtMs=at; idleSerial++ }
+                        is ExtractionTelemetry -> { lastIdle=null; lastIdleAtMs=null }
+                        else -> Unit
+                    }
+                    coffeeFrame(telemetry,at)
+                }
+            }
+        }
+    }
     fun tick() {
         queue.tick()
         settleDownlinkProbe()
@@ -887,27 +915,22 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
                 }
             }
         }
+        if(role==DeviceRole.COFFEE && state==DeviceState.SYNCHRONIZING) {
+            val sync=initialSynchronization
+            val now=clock()
+            val extractionGraceExpired = sync?.extractionObservedAt?.let { firstAt ->
+                sync.extractionFrames>=EXTRACTION_SYNC_MIN_FRAMES && now>=firstAt+EXTRACTION_SYNC_UPLINK_GRACE_MS
+            } == true
+            if(sync!=null && extractionGraceExpired) {
+                preserveUplinkReady(sync)
+                return
+            }
+        }
         if(state in listOf(DeviceState.INITIALIZING,DeviceState.SYNCHRONIZING)&&clock()>=stageDeadline){
             val sync=initialSynchronization
             if(role==DeviceRole.COFFEE && state==DeviceState.SYNCHRONIZING &&
                 sync!=null && sync.preserveUplinkOnTimeout && sync.observedUplinkTelemetry) {
-                initialSynchronization=null
-                pendingPreserveUplinkOnSyncTimeout=false
-                downlinkUnresponsive=true
-                diagnostic("coffee.downlink_unresponsive.uplink_preserved")
-                setState(DeviceState.READY)
-                if(ownsInitialization(sync.generation) && state==DeviceState.READY) {
-                    sync.lastTelemetry?.let { (telemetry, at) ->
-                        if(TelemetryFreshness.isFresh(at,clock())) {
-                            when(telemetry) {
-                                is IdleTelemetry -> { lastIdle=telemetry; lastIdleAtMs=at; idleSerial++ }
-                                is ExtractionTelemetry -> { lastIdle=null; lastIdleAtMs=null }
-                                else -> Unit
-                            }
-                            coffeeFrame(telemetry,at)
-                        }
-                    }
-                }
+                preserveUplinkReady(sync)
                 return
             }
             fail(PROTOCOL_TIMEOUT_REASON);return

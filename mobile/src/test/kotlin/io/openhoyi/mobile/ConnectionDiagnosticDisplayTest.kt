@@ -6,6 +6,7 @@ import org.junit.Test
 class ConnectionDiagnosticDisplayTest {
     @Test fun normalStatusNotificationsRemainDiagnosticOnly() {
         listOf("scale decode: Unknown", "coffee decode: Unknown", "scale frame boundary resynchronized",
+            "coffee frame boundary resynchronized",
             "coffee.initial_sync.settings=received", "coffee.initial_sync.refresh=dispatched").forEach {
             assertTrue(it, ConnectionDiagnosticDisplay.isInformational(it))
         }
