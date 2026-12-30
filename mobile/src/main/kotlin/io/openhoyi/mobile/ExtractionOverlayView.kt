@@ -153,7 +153,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         if (!liveChart) return emptyList()
         if (cachedFlowPoints !== points) {
             cachedFlowPoints = points
-            cachedFlowValues = CupFlowProjection.values(points)
+            cachedFlowValues = CurveDisplaySmoother.liveCupFlow(points)
         }
         return cachedFlowValues
     }

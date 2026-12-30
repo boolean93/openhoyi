@@ -388,11 +388,24 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
             fun drawSegments(segments: List<List<ChartValue>>, second: Boolean) {
                 stroke.color = context.getColor(R.color.chart_pressure)
                 stroke.pathEffect = if (second) dash else null
-                for (segment in segments) {
+                for (rawSegment in segments) {
+                    val segment = if (rawSegment.size > 2) CurveDisplaySmoother.smoothStaticSegment(rawSegment, metric) else rawSegment
                     path.reset()
-                    segment.forEachIndexed { index, value ->
-                        if (index == 0) path.moveTo(x(value.elapsedMs), y(value.value))
-                        else path.lineTo(x(value.elapsedMs), y(value.value))
+                    if (segment.isNotEmpty()) {
+                        val first = segment.first()
+                        path.moveTo(x(first.elapsedMs), y(first.value))
+                        if (segment.size == 2) {
+                            val end = segment[1]
+                            path.lineTo(x(end.elapsedMs), y(end.value))
+                        } else if (segment.size > 2) {
+                            LiveChartGeometry.cubics(segment).forEach { cubic ->
+                                path.cubicTo(
+                                    x(cubic.control1.elapsedMs), y(cubic.control1.value),
+                                    x(cubic.control2.elapsedMs), y(cubic.control2.value),
+                                    x(cubic.end.elapsedMs), y(cubic.end.value),
+                                )
+                            }
+                        }
                     }
                     canvas.drawPath(path, stroke)
                     if (segment.size == 1) {

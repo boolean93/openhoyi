@@ -280,12 +280,13 @@ internal object ShotReceiptRenderer {
         if (model.hasChartSamples) {
             canvas.save()
             canvas.clipRect(plotRect)
-            drawSegments(canvas, model.pressureSegments, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), pressurePaint)
-            drawSegments(canvas, model.waterFlowSegments, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), waterFlowPaint)
+            drawSegments(canvas, model.pressureSegments, ChartMetric.PRESSURE, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), pressurePaint)
+            drawSegments(canvas, model.waterFlowSegments, ChartMetric.WATER_FLOW, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), waterFlowPaint)
             if (model.scaleKind != SecondaryScaleKind.NONE) {
-                drawSegments(canvas, model.scaleSegments, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), scalePaint)
+                val scaleMetric = if (model.scaleKind == SecondaryScaleKind.SCALE_FLOW_GPS) ChartMetric.FLOW else ChartMetric.WEIGHT
+                drawSegments(canvas, model.scaleSegments, scaleMetric, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), scalePaint)
             }
-            drawSegments(canvas, model.temperatureSegments, plotRect, model.timeAxisMaxSeconds.toFloat(), model.tempAxisLow.toFloat(), model.tempAxisHigh.toFloat(), tempPaint)
+            drawSegments(canvas, model.temperatureSegments, ChartMetric.TEMPERATURE, plotRect, model.timeAxisMaxSeconds.toFloat(), model.tempAxisLow.toFloat(), model.tempAxisHigh.toFloat(), tempPaint)
             canvas.restore()
         } else {
             val emptyW = axisLabelText.measureText(labels.noSamples)
@@ -661,6 +662,7 @@ internal object ShotReceiptRenderer {
     private fun drawSegments(
         canvas: Canvas,
         segments: List<List<ReceiptTracePoint>>,
+        metric: ChartMetric,
         plot: RectF,
         maxTimeSec: Float,
         minVal: Float,
@@ -669,22 +671,36 @@ internal object ShotReceiptRenderer {
     ) {
         val spanVal = (maxVal - minVal).coerceAtLeast(0.001f)
         val spanTime = maxTimeSec.coerceAtLeast(1f)
-        for (segment in segments) {
-            if (segment.isEmpty()) continue
-            val path = Path()
-            segment.forEachIndexed { index, pt ->
-                val x = plot.left + (pt.seconds / spanTime).coerceIn(0f, 1f) * plot.width()
-                val y = plot.bottom - ((pt.value - minVal) / spanVal).coerceIn(0f, 1f) * plot.height()
-                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
+        fun xFor(sec: Float) = plot.left + (sec / spanTime).coerceIn(0f, 1f) * plot.width()
+        fun yFor(value: Float) = plot.bottom - ((value - minVal) / spanVal).coerceIn(0f, 1f) * plot.height()
+        for (rawSegment in segments) {
+            if (rawSegment.isEmpty()) continue
+            val segment = if (rawSegment.size > 2) CurveDisplaySmoother.smoothStaticReceiptSegment(rawSegment, metric) else rawSegment
             if (segment.size == 1) {
                 val pt = segment[0]
-                val x = plot.left + (pt.seconds / spanTime).coerceIn(0f, 1f) * plot.width()
-                val y = plot.bottom - ((pt.value - minVal) / spanVal).coerceIn(0f, 1f) * plot.height()
-                canvas.drawPoint(x, y, paint)
-            } else {
-                canvas.drawPath(path, paint)
+                canvas.drawPoint(xFor(pt.seconds), yFor(pt.value), paint)
+                continue
             }
+            val path = Path()
+            val cubics = CurveDisplaySmoother.receiptCubics(segment)
+            if (cubics.isNotEmpty()) {
+                val first = cubics.first().start
+                path.moveTo(xFor(first.elapsedMs / 1000f), yFor(first.value))
+                for (cubic in cubics) {
+                    path.cubicTo(
+                        xFor(cubic.control1.elapsedMs / 1000f), yFor(cubic.control1.value),
+                        xFor(cubic.control2.elapsedMs / 1000f), yFor(cubic.control2.value),
+                        xFor(cubic.end.elapsedMs / 1000f), yFor(cubic.end.value),
+                    )
+                }
+            } else {
+                segment.forEachIndexed { index, pt ->
+                    val x = xFor(pt.seconds)
+                    val y = yFor(pt.value)
+                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+            }
+            canvas.drawPath(path, paint)
         }
     }
 }

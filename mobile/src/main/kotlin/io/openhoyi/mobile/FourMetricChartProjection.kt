@@ -219,8 +219,8 @@ internal object FourMetricChartProjection {
             )
         }
         val segmented = rawMetrics.mapNotNull { metric ->
-            val current = segments(points, metric, livePauseBaseline)
-            val historic = segments(reference, metric)
+            val current = segments(points, metric, livePauseBaseline, liveFlow)
+            val historic = segments(reference, metric, livePauseBaseline = false, liveFlow = false)
             if (metric in setOf(ChartMetric.WEIGHT, ChartMetric.YIELD) && current.isEmpty() && historic.isEmpty()) {
                 return@mapNotNull null
             }
@@ -487,15 +487,25 @@ internal object FourMetricChartProjection {
         return result
     }
 
-    private fun segments(samples: List<ShotPoint>, metric: ChartMetric, livePauseBaseline: Boolean = false): List<List<ChartValue>> {
+    private fun segments(
+        samples: List<ShotPoint>,
+        metric: ChartMetric,
+        livePauseBaseline: Boolean = false,
+        liveFlow: Boolean = false,
+    ): List<List<ChartValue>> {
         val result = mutableListOf<MutableList<ChartValue>>()
-        val flow = if (metric == ChartMetric.FLOW) CupFlowProjection.values(samples) else emptyList()
+        val flow = if (metric == ChartMetric.FLOW) CurveDisplaySmoother.liveCupFlow(samples) else emptyList()
+        val waterFlow = if (metric == ChartMetric.WATER_FLOW && liveFlow) CurveDisplaySmoother.liveWaterFlow(samples) else emptyList()
         var previous: ShotPoint? = null
         var active: MutableList<ChartValue>? = null
         val pauses = if (livePauseBaseline && metric == ChartMetric.PRESSURE) pauseBaselines(samples) else emptySet()
         for ((index, point) in samples.withIndex()) {
-            val actual = if (metric == ChartMetric.FLOW) flow[index]
-                else if (point.elapsedMs in pauses) 0f else value(point, metric)
+            val actual = when {
+                metric == ChartMetric.FLOW -> flow[index]
+                metric == ChartMetric.WATER_FLOW && liveFlow -> waterFlow[index]
+                point.elapsedMs in pauses -> 0f
+                else -> value(point, metric)
+            }
             if (actual == null) {
                 active = null
                 previous = point

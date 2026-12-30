@@ -1035,32 +1035,38 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 else -> null
             }
             stroke.pathEffect = dash?.let { DashPathEffect(it, 0f) }
-            values.forEachIndexed { segIndex, segment ->
+            val useStaticSmooth = !liveMode || historicalSnapshot || comparison || historic
+            values.forEachIndexed { segIndex, rawSegment ->
+                val segment = when {
+                    rawSegment.size <= 2 -> rawSegment
+                    useStaticSmooth -> CurveDisplaySmoother.smoothStaticSegment(rawSegment, item.metric)
+                    else -> CurveDisplaySmoother.prepareLiveRenderSegment(rawSegment, item.metric, data.pauseBaselineMs)
+                }
                 val path = Path(); val vertices = JSONArray()
                 segment.forEachIndexed { index, value ->
                     val xx = px(value.elapsedMs); val yy = py(value.value, item.range)
                     vertices.put(JSONArray(listOf(xx, yy)))
                     if (index == 0) path.moveTo(xx, yy)
-                    else if (!liveMode || segment.size == 2) {
-                        val prior = segment[index-1]
+                    else if (segment.size == 2) {
+                        val prior = segment[index - 1]
                         if (liveMode && !historic && item.metric == ChartMetric.PRESSURE &&
                             ((prior.elapsedMs in data.pauseBaselineMs) != (value.elapsedMs in data.pauseBaselineMs)))
-                            path.lineTo(xx,py(prior.value,item.range))
-                        path.lineTo(xx,yy)
+                            path.lineTo(xx, py(prior.value, item.range))
+                        path.lineTo(xx, yy)
                     }
                 }
                 val controls = JSONArray()
-                if (liveMode && segment.size > 2) LiveChartGeometry.cubics(segment).forEach { cubic ->
+                if (segment.size > 2) LiveChartGeometry.cubics(segment).forEach { cubic ->
                     val x1 = px(cubic.control1.elapsedMs); val y1 = py(cubic.control1.value, item.range)
                     val x2 = px(cubic.control2.elapsedMs); val y2 = py(cubic.control2.value, item.range)
-                    val phaseEdge = !historic && item.metric == ChartMetric.PRESSURE &&
+                    val phaseEdge = liveMode && !historic && item.metric == ChartMetric.PRESSURE &&
                         ((cubic.start.elapsedMs in data.pauseBaselineMs) != (cubic.end.elapsedMs in data.pauseBaselineMs))
                     if (phaseEdge) {
-                        path.lineTo(px(cubic.end.elapsedMs),py(cubic.start.value,item.range))
-                        path.lineTo(px(cubic.end.elapsedMs),py(cubic.end.value,item.range))
+                        path.lineTo(px(cubic.end.elapsedMs), py(cubic.start.value, item.range))
+                        path.lineTo(px(cubic.end.elapsedMs), py(cubic.end.value, item.range))
                     } else {
-                        path.cubicTo(x1,y1,x2,y2,px(cubic.end.elapsedMs),py(cubic.end.value,item.range))
-                        controls.put(JSONArray(listOf(x1,y1,x2,y2)))
+                        path.cubicTo(x1, y1, x2, y2, px(cubic.end.elapsedMs), py(cubic.end.value, item.range))
+                        controls.put(JSONArray(listOf(x1, y1, x2, y2)))
                     }
                 }
                 val bothFlowVisible = liveMode &&
@@ -1101,7 +1107,15 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 }
                 canvas.drawPath(path, stroke)
                 if (studioMode && liveMode && !historic && segIndex == values.lastIndex && segment.size > 1 && data.observedThroughMs != null) {
-                    val tip = if (revealThroughMs != null) segment.lastOrNull { it.elapsedMs <= revealThroughMs } else segment.last()
+                    val tip = if (revealThroughMs != null) {
+                        LiveChartGeometry.visiblePoint(
+                            segment,
+                            revealThroughMs,
+                            if (item.metric == ChartMetric.PRESSURE) data.pauseBaselineMs else emptySet(),
+                        )
+                    } else {
+                        segment.last()
+                    }
                     if (tip != null) {
                         val ex = px(tip.elapsedMs)
                         val ey = py(tip.value, item.range)
@@ -1120,7 +1134,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 }
                 evidence.put(JSONObject().put("operation", "path").put("role", "data").put("metric", item.metric.name).put("reference", historic)
                     .put("verticesPx", vertices).put("cubicControlsPx", controls)
-                    .put("interpolation", if (liveMode && segment.size > 2) "monotone-hermite" else "linear").put("colorArgb", color(stroke.color)).put("alpha", stroke.alpha)
+                    .put("interpolation", if (segment.size > 2) "monotone-hermite" else "linear").put("colorArgb", color(stroke.color)).put("alpha", stroke.alpha)
                     .put("strokeWidthPx", stroke.strokeWidth).put("dashIntervalsPx", dash?.let { JSONArray(it.toList()) } ?: JSONObject.NULL))
                 if (liveMode && segment.size == 1) {
                     val value = segment.first()
