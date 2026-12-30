@@ -10,12 +10,15 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -63,7 +66,7 @@ internal object ExtractionHeaderBean {
     }
 
     /**
-     * Builds the compact info rows shown when tapping the bean name in the extraction header.
+     * Builds the compact info rows shown when tapping the bean pill in the extraction header.
      * Omits every blank field so no empty rows or placeholders are rendered.
      */
     fun buildInfoDialogModel(
@@ -188,7 +191,7 @@ internal object ExtractionHeaderBean {
     }
 
     /**
-     * Shares available horizontal title space between the curve name and inline bean label without
+     * Shares available horizontal title space between the curve name and inline bean pill without
      * letting either starve the other when both are long.
      */
     fun allocateWidths(
@@ -221,8 +224,254 @@ internal object ExtractionHeaderBean {
 }
 
 /**
+ * Studio v2.1 header bean capsule (34dp visible pill inside 48dp touch height, 999dp radius).
+ * Truncates only the bean name on narrow widths while strictly preserving the default micro-badge,
+ * dose/status tail, and dropdown caret.
+ */
+internal class ExtractionHeaderBeanPillView(
+    context: Context,
+    private val style: TaskProductVisualStyle,
+    private val visual: ExtractionHistoryVisualStyle,
+    compact: Boolean = false,
+) : FrameLayout(context) {
+    enum class Kind { HIDDEN, DEFAULT_READY, OVERRIDE_OR_PLAIN, SKIPPED, WARNING, EMPTY_SELECT }
+
+    private fun dp(value: Int) = style.dp(value)
+
+    private val dark = DefaultBeanUi.isDarkTheme(context)
+    private val pillHeightPx = dp(if (compact) 30 else 34)
+    private val touchHeightPx = dp(48)
+    private val insetV = ((touchHeightPx - pillHeightPx) / 2).coerceAtLeast(0)
+
+    private val badgeView = DefaultBeanUi.createDefaultBadge(
+        context = context,
+        style = style,
+        tag = "product/extraction/bean/default-badge",
+    ).apply {
+        visibility = View.GONE
+    }
+    private val warnPrefixView = TextView(context).apply {
+        text = "!"
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
+        typeface = TaskTypography.face(context, 700)
+        includeFontPadding = false
+        setTextColor(visual.warningInk)
+        visibility = View.GONE
+    }
+    private val nameView = TextView(context).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 13f)
+        typeface = TaskTypography.face(context, 500)
+        includeFontPadding = false
+        setSingleLine(true)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private val dividerView = View(context).apply {
+        visibility = View.GONE
+    }
+    private val tailView = TextView(context).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 13f)
+        typeface = TaskTypography.face(context, 500)
+        includeFontPadding = false
+        setSingleLine(true)
+        maxLines = 1
+        ellipsize = null
+        fontFeatureSettings = "tnum"
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }
+    private val caretView = TextView(context).apply {
+        text = "▾"
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
+        typeface = TaskTypography.face(context, 500)
+        includeFontPadding = false
+        gravity = Gravity.CENTER_VERTICAL
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        visibility = View.GONE
+    }
+
+    private val gapSmall = dp(5)
+    private val gapDivider = dp(6)
+    private val innerRow = object : LinearLayout(context) {
+        init {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            setPadding(dp(if (compact) 8 else 10), 0, dp(if (compact) 8 else 10), 0)
+            addView(badgeView, LayoutParams(-2, -2))
+            addView(warnPrefixView, LayoutParams(-2, -2))
+            addView(nameView, LayoutParams(-2, -2))
+            addView(dividerView, LayoutParams(dp(1).coerceAtLeast(1), dp(12)))
+            addView(tailView, LayoutParams(-2, -2))
+            addView(caretView, LayoutParams(-2, -2))
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val mode = MeasureSpec.getMode(widthMeasureSpec)
+            val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            val fixedViews = listOf(badgeView, warnPrefixView, dividerView, tailView, caretView)
+            var fixedWidth = 0
+            fixedViews.forEach { v ->
+                if (v.visibility != View.GONE) {
+                    v.measure(free, free)
+                    val lp = v.layoutParams as LayoutParams
+                    fixedWidth += v.measuredWidth + lp.marginStart + lp.marginEnd
+                }
+            }
+            if (nameView.visibility != View.GONE) {
+                val nameLp = nameView.layoutParams as LayoutParams
+                if (mode == MeasureSpec.UNSPECIFIED) {
+                    nameLp.width = LayoutParams.WRAP_CONTENT
+                } else {
+                    val avail = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight - fixedWidth - nameLp.marginStart - nameLp.marginEnd).coerceAtLeast(0)
+                    nameView.measure(free, free)
+                    nameLp.width = if (nameView.measuredWidth <= avail) LayoutParams.WRAP_CONTENT else avail
+                }
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+
+    private var appliedStyleKey: Triple<Kind, Boolean, Boolean>? = null
+
+    init {
+        tag = "product/extraction/bean"
+        minimumHeight = touchHeightPx
+        minimumWidth = dp(48)
+        setPadding(0, insetV, 0, insetV)
+        addView(innerRow, LayoutParams(LayoutParams.WRAP_CONTENT, pillHeightPx, Gravity.CENTER_VERTICAL))
+        keepOwnBackdropTreatment()
+        visibility = View.GONE
+    }
+
+    private fun solidPillDrawable(fill: Int, strokeColor: Int): Drawable {
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(fill)
+            setStroke(dp(1).coerceAtLeast(1), strokeColor)
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(Color.WHITE)
+        }
+        return RippleDrawable(ColorStateList.valueOf(style.selected), bg, mask)
+    }
+
+    private fun dashedPillDrawable(fill: Int, strokeColor: Int): Drawable {
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(fill)
+            setStroke(dp(1).coerceAtLeast(1), strokeColor, dp(4).toFloat(), dp(3).toFloat())
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(Color.WHITE)
+        }
+        return RippleDrawable(ColorStateList.valueOf(style.selected), bg, mask)
+    }
+
+    fun render(
+        kind: Kind,
+        primaryText: String,
+        tailText: String? = null,
+        showDefaultBadge: Boolean = false,
+        showCaret: Boolean = false,
+        clickable: Boolean = true,
+        description: String = "",
+    ) {
+        if (kind == Kind.HIDDEN) {
+            hide()
+            return
+        }
+        val styleKey = Triple(kind, showDefaultBadge, clickable)
+        if (appliedStyleKey != styleKey) {
+            appliedStyleKey = styleKey
+            val surfaceFill = if (style.studio) {
+                if (dark) Color.parseColor("#1E1E21") else Color.parseColor("#FFFFFF")
+            } else {
+                style.surface
+            }
+            val borderStroke = if (style.studio) {
+                if (dark) Color.parseColor("#2E2E34") else Color.parseColor("#E4E4E0")
+            } else {
+                style.border
+            }
+            when (kind) {
+                Kind.DEFAULT_READY, Kind.OVERRIDE_OR_PLAIN -> {
+                    innerRow.background = solidPillDrawable(surfaceFill, borderStroke)
+                    nameView.setTextColor(style.ink)
+                    tailView.setTextColor(style.muted)
+                    caretView.setTextColor(style.muted)
+                    dividerView.setBackgroundColor(borderStroke)
+                }
+                Kind.SKIPPED, Kind.EMPTY_SELECT -> {
+                    val subtleFill = if (dark) Color.parseColor("#141416") else Color.parseColor("#FAFAF8")
+                    innerRow.background = dashedPillDrawable(subtleFill, borderStroke)
+                    nameView.setTextColor(style.muted)
+                    tailView.setTextColor(style.muted)
+                    caretView.setTextColor(style.muted)
+                    dividerView.setBackgroundColor(borderStroke)
+                }
+                Kind.WARNING -> {
+                    innerRow.background = solidPillDrawable(visual.warningSurface, visual.warningBorder)
+                    nameView.setTextColor(visual.warningInk)
+                    tailView.setTextColor(visual.warningInk)
+                    caretView.setTextColor(visual.warningInk)
+                    dividerView.setBackgroundColor(visual.warningBorder)
+                }
+                Kind.HIDDEN -> Unit
+            }
+            isClickable = clickable
+            isFocusable = clickable
+        }
+
+        badgeView.visibility = if (showDefaultBadge) View.VISIBLE else View.GONE
+        warnPrefixView.visibility = if (kind == Kind.WARNING) View.VISIBLE else View.GONE
+        (nameView.layoutParams as LinearLayout.LayoutParams).marginStart =
+            if (showDefaultBadge || kind == Kind.WARNING) gapSmall else 0
+
+        if (nameView.text.toString() != primaryText) nameView.text = primaryText
+        nameView.visibility = if (primaryText.isNotBlank()) View.VISIBLE else View.GONE
+
+        val hasTail = !tailText.isNullOrBlank()
+        dividerView.visibility = if (hasTail && primaryText.isNotBlank()) View.VISIBLE else View.GONE
+        (dividerView.layoutParams as LinearLayout.LayoutParams).apply {
+            marginStart = if (dividerView.visibility == View.VISIBLE) gapDivider else 0
+            marginEnd = if (dividerView.visibility == View.VISIBLE) gapDivider else 0
+        }
+        if (hasTail) {
+            if (tailView.text.toString() != tailText) tailView.text = tailText
+            tailView.visibility = View.VISIBLE
+        } else {
+            tailView.visibility = View.GONE
+        }
+
+        caretView.visibility = if (showCaret) View.VISIBLE else View.GONE
+        (caretView.layoutParams as LinearLayout.LayoutParams).marginStart =
+            if (showCaret) gapSmall else 0
+
+        if (contentDescription?.toString() != description) contentDescription = description
+        if (visibility != View.VISIBLE) visibility = View.VISIBLE
+    }
+
+    fun hide() {
+        appliedStyleKey = null
+        setOnClickListener(null)
+        isClickable = false
+        isFocusable = false
+        contentDescription = ""
+        if (visibility != View.GONE) visibility = View.GONE
+    }
+}
+
+/**
  * Single-line left segment fused onto the Start Extraction button (split primary button).
- * Surfaces one-tap same-bean refill, settled ready state, or explicit low-stock / missing cues.
+ * Pure monochrome Studio v2.1 styling (zero green!) with amber reserved strictly for warnings.
  */
 internal class ExtractionBeanQuickActionView(
     context: Context,
@@ -252,10 +501,15 @@ internal class ExtractionBeanQuickActionView(
     private val refillIconInk: Int
         get() = if (brightPrimarySurface) Color.parseColor("#52525A") else Color.parseColor("#B8B8C0")
 
+    // Pure Studio v2.1 high-contrast monochrome (no green!)
     private val readyFill: Int
-        get() = if (brightPrimarySurface) Color.parseColor("#1F6B46") else Color.parseColor("#1C2B22")
+        get() = when {
+            brightPrimarySurface -> Color.parseColor("#E6E6E2")
+            style.studio -> Color.parseColor("#242428")
+            else -> ColorUtils.blendARGB(visual.liveStart, Color.BLACK, 0.14f)
+        }
     private val readyInk: Int
-        get() = if (brightPrimarySurface) Color.WHITE else Color.parseColor("#9CE0B8")
+        get() = if (brightPrimarySurface) Color.parseColor("#111113") else Color.WHITE
 
     private val warnFill: Int
         get() = if (brightPrimarySurface) Color.parseColor("#7D4E16") else Color.parseColor("#302518")
@@ -265,7 +519,9 @@ internal class ExtractionBeanQuickActionView(
     private val refillBg: Drawable by lazy {
         segmentDrawable(refillFill, if (brightPrimarySurface) 0x1F000000 else 0x33FFFFFF)
     }
-    private val readyBg: Drawable by lazy { segmentDrawable(readyFill, 0x33FFFFFF) }
+    private val readyBg: Drawable by lazy {
+        segmentDrawable(readyFill, if (brightPrimarySurface) 0x1F000000 else 0x33FFFFFF)
+    }
     private val warnBg: Drawable by lazy { segmentDrawable(warnFill, 0x33FFFFFF) }
 
     private val refillRingIcon: Drawable by lazy {
@@ -358,6 +614,7 @@ internal class ExtractionBeanQuickActionView(
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         gravity = Gravity.CENTER
+        fontFeatureSettings = "tnum"
         setPadding(dp(if (compact) 11 else 14), 0, dp(if (compact) 11 else 14), 0)
     }
     private val seamDivider = View(context).apply {
@@ -398,7 +655,7 @@ internal class ExtractionBeanQuickActionView(
                     label.setTextColor(readyInk)
                     label.setCompoundDrawablesRelative(if (showLeadingIcon) readyBeanIcon else null, null, null, null)
                     label.compoundDrawablePadding = if (showLeadingIcon) dp(6) else 0
-                    seamDivider.setBackgroundColor(if (brightPrimarySurface) Color.TRANSPARENT else 0x24FFFFFF)
+                    seamDivider.setBackgroundColor(if (brightPrimarySurface) 0x22000000 else 0x28FFFFFF)
                 }
                 Tone.WARNING -> {
                     background = warnBg
@@ -425,11 +682,10 @@ internal class ExtractionBeanQuickActionView(
     }
 }
 
-/** Shared extraction bean presentation (plain header text) + bottom-dock one-tap refill binder. */
+/** Shared extraction bean presentation (Studio v2.1 header pill + info/fallback dialogs + bottom dock split action). */
 internal class ExtractionHeaderBeanBinder(
     private val activity: ThemedActivity,
-    private val beanView: TextView,
-    private val plainRipple: Drawable,
+    private val beanPillView: ExtractionHeaderBeanPillView,
     private val quickActionView: ExtractionBeanQuickActionView,
     private val style: TaskProductVisualStyle,
     private val visual: ExtractionHistoryVisualStyle,
@@ -437,14 +693,9 @@ internal class ExtractionHeaderBeanBinder(
     private val onRefresh: () -> Unit,
     private val onConfirmUnconfirmedDose: (() -> Unit)? = null,
 ) {
-    private var headerClickable: Boolean? = null
     private var beanInfoDialog: android.app.AlertDialog? = null
 
     private fun dp(value: Int) = style.dp(value)
-
-    private fun setTextIfChanged(value: String) {
-        if (beanView.text.toString() != value) beanView.text = value
-    }
 
     fun release() {
         beanInfoDialog?.dismiss()
@@ -463,7 +714,7 @@ internal class ExtractionHeaderBeanBinder(
         preferredBatchId: String?,
         effectiveBeanState: DefaultBeanResolver.EffectiveBeanState = DefaultBeanResolver.EffectiveBeanState.None,
     ) {
-        bindHeaderText(
+        bindHeaderPill(
             app = app,
             active = active,
             observedCup = observedCup,
@@ -489,7 +740,7 @@ internal class ExtractionHeaderBeanBinder(
         )
     }
 
-    private fun bindHeaderText(
+    private fun bindHeaderPill(
         app: MobileApplication,
         active: Boolean,
         observedCup: Boolean,
@@ -501,24 +752,95 @@ internal class ExtractionHeaderBeanBinder(
         preferredBatchId: String?,
         effectiveBeanState: DefaultBeanResolver.EffectiveBeanState,
     ) {
-        // When idle and explicitly skipped or default bean has a stock/disabled fallback warning,
-        // hide the header bean text so stale bean names never mislead before starting the next shot.
-        if (!active && (
-                effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.SkippedForNextShot ||
-                    effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient ||
-                    effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultDepleted ||
-                    effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultArchived ||
-                    effectiveBeanState is DefaultBeanResolver.EffectiveBeanState.DefaultMissing
-                )
-        ) {
-            setTextIfChanged("")
-            beanView.contentDescription = ""
-            beanView.setOnClickListener(null)
-            beanView.isClickable = false
-            beanView.visibility = View.GONE
-            return
+        // 1. Idle special default-bean states: Skipped or Stock/Disabled Warning.
+        if (!active) {
+            when (effectiveBeanState) {
+                is DefaultBeanResolver.EffectiveBeanState.SkippedForNextShot -> {
+                    val text = activity.getString(R.string.extraction_bean_pill_skipped)
+                    beanPillView.render(
+                        kind = ExtractionHeaderBeanPillView.Kind.SKIPPED,
+                        primaryText = text,
+                        clickable = canOpenBeanPrep,
+                        description = activity.getString(
+                            R.string.extraction_bean_restore_desc,
+                            effectiveBeanState.defaultBeanName,
+                            BeanQuantity.formatGrams(effectiveBeanState.defaultDoseMg),
+                        ),
+                    )
+                    beanPillView.setOnClickListener {
+                        if (!canOpenBeanPrep || isLocked()) return@setOnClickListener
+                        app.defaultBeanPreferences.restoreAfterSkip()
+                        onRefresh()
+                    }
+                    return
+                }
+                is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient -> {
+                    val rem = BeanQuantity.formatGrams(effectiveBeanState.remainingMg)
+                    val warnTail = activity.getString(R.string.extraction_bean_warn_insufficient_short, rem)
+                    beanPillView.render(
+                        kind = ExtractionHeaderBeanPillView.Kind.WARNING,
+                        primaryText = effectiveBeanState.beanName,
+                        tailText = warnTail,
+                        showCaret = canOpenBeanPrep,
+                        clickable = canOpenBeanPrep,
+                        description = "${effectiveBeanState.beanName} · $warnTail",
+                    )
+                    beanPillView.setOnClickListener {
+                        if (canOpenBeanPrep) showDefaultFallbackDialog(app, effectiveBeanState)
+                    }
+                    return
+                }
+                is DefaultBeanResolver.EffectiveBeanState.DefaultDepleted -> {
+                    val warnTail = activity.getString(R.string.extraction_bean_warn_depleted_short)
+                    beanPillView.render(
+                        kind = ExtractionHeaderBeanPillView.Kind.WARNING,
+                        primaryText = effectiveBeanState.beanName,
+                        tailText = warnTail,
+                        showCaret = canOpenBeanPrep,
+                        clickable = canOpenBeanPrep,
+                        description = "${effectiveBeanState.beanName} · $warnTail",
+                    )
+                    beanPillView.setOnClickListener {
+                        if (canOpenBeanPrep) showDefaultFallbackDialog(app, effectiveBeanState)
+                    }
+                    return
+                }
+                is DefaultBeanResolver.EffectiveBeanState.DefaultArchived -> {
+                    val warnTail = activity.getString(R.string.extraction_bean_warn_disabled_short)
+                    beanPillView.render(
+                        kind = ExtractionHeaderBeanPillView.Kind.WARNING,
+                        primaryText = effectiveBeanState.beanName,
+                        tailText = warnTail,
+                        showCaret = canOpenBeanPrep,
+                        clickable = canOpenBeanPrep,
+                        description = "${effectiveBeanState.beanName} · $warnTail",
+                    )
+                    beanPillView.setOnClickListener {
+                        if (canOpenBeanPrep) showDefaultFallbackDialog(app, effectiveBeanState)
+                    }
+                    return
+                }
+                is DefaultBeanResolver.EffectiveBeanState.DefaultMissing -> {
+                    val name = effectiveBeanState.beanName ?: effectiveBeanState.beanId
+                    val warnTail = activity.getString(R.string.extraction_bean_warn_disabled_short)
+                    beanPillView.render(
+                        kind = ExtractionHeaderBeanPillView.Kind.WARNING,
+                        primaryText = name,
+                        tailText = warnTail,
+                        showCaret = canOpenBeanPrep,
+                        clickable = canOpenBeanPrep,
+                        description = "$name · $warnTail",
+                    )
+                    beanPillView.setOnClickListener {
+                        if (canOpenBeanPrep) showDefaultFallbackDialog(app, effectiveBeanState)
+                    }
+                    return
+                }
+                else -> Unit
+            }
         }
 
+        // 2. Idle default ready or explicit prepared override or active/observed cup bean.
         val defaultReady = if (!active) effectiveBeanState as? DefaultBeanResolver.EffectiveBeanState.DefaultReady else null
         val explicitOverride = if (!active) effectiveBeanState as? DefaultBeanResolver.EffectiveBeanState.ExplicitOverride else null
         val showPrepared = !active && (nextPreparedDose != null || defaultReady != null)
@@ -546,50 +868,66 @@ internal class ExtractionHeaderBeanBinder(
             preparedConfirmed = preparedConfirmed,
         )
         if (display == null) {
-            setTextIfChanged("")
-            beanView.contentDescription = ""
-            beanView.setOnClickListener(null)
-            beanView.isClickable = false
-            beanView.visibility = View.GONE
+            if (!active && canOpenBeanPrep) {
+                beanPillView.render(
+                    kind = ExtractionHeaderBeanPillView.Kind.EMPTY_SELECT,
+                    primaryText = activity.getString(R.string.extraction_bean_pill_select),
+                    clickable = true,
+                    description = activity.getString(R.string.extraction_bean_pill_select_desc),
+                )
+                beanPillView.setOnClickListener { openBeanPrep(null) }
+            } else {
+                beanPillView.hide()
+            }
             return
         }
+
         val activeBeanId = when {
             !active && nextPreparedDose != null -> nextPreparedDose.beanId
             defaultReady != null -> defaultReady.beanId
             else -> cupBeanId
         }
-        val activeBeanName = when {
-            showPrepared -> preparedName
-            else -> cupBeanName
-        }
-        val activeDoseMg = when {
-            showPrepared -> preparedDoseMg
-            else -> cupDoseMg
-        }
+        val activeBeanName = (if (showPrepared) preparedName else cupBeanName)?.trim().orEmpty()
+        val activeDoseMg = (if (showPrepared) preparedDoseMg else cupDoseMg)?.takeIf { it > 0L }
         val activeBatchId = when {
             !active && nextPreparedDose != null -> nextPreparedDose.batchId
             defaultReady != null -> defaultReady.batchId
             else -> preferredBatchId
         }
 
-        setTextIfChanged(display.label)
-        beanView.setTextColor(if (display.unconfirmed) visual.warningInk else style.muted)
-        beanView.contentDescription = if (canOpenBeanPrep) {
+        val isDefaultMatched = !active && (
+            defaultReady != null ||
+                (explicitOverride != null && !explicitOverride.defaultBeanId.isNullOrBlank() &&
+                    explicitOverride.defaultBeanId == explicitOverride.dose.beanId)
+            )
+        val isTempOverride = !active && explicitOverride != null && explicitOverride.overridesDifferentDefault
+        val compactDose = activeDoseMg?.let { "${BeanQuantity.formatGrams(it)}g" }
+        val tail = when {
+            isTempOverride && compactDose != null ->
+                "$compactDose · ${activity.getString(R.string.extraction_bean_pill_this_cup_only)}"
+            isTempOverride -> activity.getString(R.string.extraction_bean_pill_this_cup_only)
+            else -> compactDose
+        }
+        val pillKind = when {
+            display.unconfirmed -> ExtractionHeaderBeanPillView.Kind.WARNING
+            isDefaultMatched -> ExtractionHeaderBeanPillView.Kind.DEFAULT_READY
+            else -> ExtractionHeaderBeanPillView.Kind.OVERRIDE_OR_PLAIN
+        }
+        val desc = if (canOpenBeanPrep) {
             "${activity.getString(R.string.journal_bean)} ${display.summary} · ${activity.getString(R.string.dose_title)}"
         } else {
             "${activity.getString(R.string.journal_bean)} ${display.summary}"
         }
-        if (headerClickable != true) {
-            headerClickable = true
-            beanView.minWidth = dp(48)
-            beanView.minimumWidth = dp(48)
-            beanView.minHeight = dp(48)
-            beanView.minimumHeight = dp(48)
-            beanView.background = plainRipple
-            beanView.setPadding(dp(2), 0, dp(4), 0)
-            beanView.isFocusable = true
-        }
-        beanView.setOnClickListener {
+        beanPillView.render(
+            kind = pillKind,
+            primaryText = activeBeanName,
+            tailText = tail,
+            showDefaultBadge = isDefaultMatched && !display.unconfirmed,
+            showCaret = canOpenBeanPrep,
+            clickable = true,
+            description = desc,
+        )
+        beanPillView.setOnClickListener {
             when {
                 !active && canOpenBeanPrep && defaultReady != null -> showDefaultBeanInfoDialog(
                     app = app,
@@ -598,7 +936,7 @@ internal class ExtractionHeaderBeanBinder(
                     doseMg = defaultReady.doseMg,
                     batchId = defaultReady.batchId,
                 )
-                !active && canOpenBeanPrep && explicitOverride != null && explicitOverride.overridesDifferentDefault -> showOverrideBeanInfoDialog(
+                !active && canOpenBeanPrep && isTempOverride && explicitOverride != null -> showOverrideBeanInfoDialog(
                     app = app,
                     override = explicitOverride,
                 )
@@ -621,67 +959,198 @@ internal class ExtractionHeaderBeanBinder(
                 )
             }
         }
-        beanView.visibility = View.VISIBLE
     }
 
-    private fun buildInfoRowsView(
-        model: ExtractionHeaderBean.InfoDialogModel,
-        topNotice: String? = null,
+    private fun resolveBatchBadgeNumber(app: MobileApplication, batchId: String?): String {
+        val inventory = app.beanInventoryResult.getOrNull() ?: return "1"
+        if (batchId.isNullOrBlank()) return "1"
+        return activity.beanBatchNumber(inventory, batchId)
+    }
+
+    private enum class HeaderBadgeKind { NONE, DEFAULT, THIS_CUP, WARNING }
+
+    private fun buildStudioInfoBody(
+        doseMg: Long?,
+        lastGrind: String?,
+        flavorNotes: String?,
+        nextAdjustment: String?,
+        labels: ExtractionHeaderBean.InfoDialogLabels,
+        captionNotice: String? = null,
     ): LinearLayout {
         val body = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             tag = "product/extraction/bean-info-dialog"
-            setPadding(0, dp(4), 0, dp(4))
+            setPadding(0, dp(2), 0, dp(4))
         }
-        if (!topNotice.isNullOrBlank()) {
-            val notice = style.text(topNotice, TaskProductVisualStyle.auxiliary, "product/extraction/bean-info-notice", secondary = true).apply {
-                setPadding(dp(12), dp(8), dp(12), dp(8))
-                background = GradientDrawable().apply {
-                    setColor(style.page)
-                    setStroke(dp(1).coerceAtLeast(1), style.border)
-                    cornerRadius = dp(10).toFloat()
-                }
-            }
-            body.addView(notice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val metricRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false
         }
-        model.rows.forEachIndexed { idx, rowData ->
-            val tile = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), dp(8), dp(12), dp(8))
-                background = GradientDrawable().apply {
-                    setColor(style.page)
-                    setStroke(dp(1).coerceAtLeast(1), style.border)
-                    cornerRadius = dp(10).toFloat()
-                }
-            }
-            tile.addView(style.text(rowData.label, TaskProductVisualStyle.Type(11, 400, 15), secondary = true))
-            tile.addView(
-                style.text(rowData.value, TaskProductVisualStyle.Type(14, 500, 20)).apply {
+        fun metricCell(label: String, value: String): LinearLayout = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = DefaultBeanUi.warmSlotDrawable(activity, style, radiusDp = 12)
+            keepOwnBackdropTreatment()
+            addView(style.text(label, TaskProductVisualStyle.Type(11, 400, 15), secondary = true))
+            addView(
+                style.text(value, TaskProductVisualStyle.Type(17, 700, 22)).apply {
                     fontFeatureSettings = "tnum"
-                    setPadding(0, dp(2), 0, 0)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                 },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) },
             )
+        }
+        val doseText = doseMg?.takeIf { it > 0L }?.let { "${BeanQuantity.formatGrams(it)} g" } ?: "—"
+        val grindText = lastGrind?.trim()?.takeIf { it.isNotEmpty() } ?: "—"
+        metricRow.addView(metricCell(labels.doseLabel, doseText), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+        metricRow.addView(metricCell(labels.lastGrindLabel, grindText), LinearLayout.LayoutParams(0, -2, 1f))
+        body.addView(metricRow, LinearLayout.LayoutParams(-1, -2))
+
+        val cleanFlavor = flavorNotes?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanNext = nextAdjustment?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanFlavor != null || cleanNext != null) {
+            val notesCard = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = DefaultBeanUi.warmSlotDrawable(activity, style, radiusDp = 12)
+                keepOwnBackdropTreatment()
+            }
+            if (cleanFlavor != null) {
+                notesCard.addView(style.text(labels.flavorLabel, TaskProductVisualStyle.Type(11, 400, 15), secondary = true))
+                notesCard.addView(
+                    style.text(cleanFlavor, TaskProductVisualStyle.Type(13, 500, 19)).apply {
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                    },
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) },
+                )
+            }
+            if (cleanNext != null) {
+                if (cleanFlavor != null) {
+                    notesCard.addView(
+                        View(activity).apply { setBackgroundColor(style.border) },
+                        LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply {
+                            topMargin = dp(8); bottomMargin = dp(8)
+                        },
+                    )
+                }
+                notesCard.addView(style.text(labels.nextAdjustmentLabel, TaskProductVisualStyle.Type(11, 400, 15), secondary = true))
+                notesCard.addView(
+                    style.text(cleanNext, TaskProductVisualStyle.Type(13, 400, 19)).apply {
+                        maxLines = 3
+                        ellipsize = TextUtils.TruncateAt.END
+                    },
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) },
+                )
+            }
+            body.addView(notesCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
+
+        if (!captionNotice.isNullOrBlank()) {
             body.addView(
-                tile,
-                LinearLayout.LayoutParams(-1, -2).apply {
-                    if (idx > 0) topMargin = dp(8)
-                },
+                style.text(captionNotice, TaskProductVisualStyle.Type(12, 400, 17), "product/extraction/bean-info-notice", secondary = true),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) },
             )
         }
         return body
     }
 
+    private fun buildInsufficientStockBody(
+        remainingMg: Long,
+        requestedDoseMg: Long,
+        conciseBody: String,
+    ): LinearLayout {
+        val body = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "product/extraction/fallback-message"
+            setPadding(0, dp(2), 0, dp(4))
+        }
+        val barBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(12))
+            background = GradientDrawable().apply {
+                setColor(visual.warningSurface)
+                setStroke(dp(1).coerceAtLeast(1), visual.warningBorder)
+                cornerRadius = dp(12).toFloat()
+            }
+            keepOwnBackdropTreatment()
+        }
+        val labelRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+        }
+        val leftText = activity.getString(R.string.extraction_bean_fallback_stock_left, BeanQuantity.formatGrams(remainingMg))
+        val rightText = activity.getString(R.string.extraction_bean_fallback_stock_needed, BeanQuantity.formatGrams(requestedDoseMg))
+        labelRow.addView(
+            style.text(leftText, TaskProductVisualStyle.Type(13, 700, 18)).apply {
+                setTextColor(visual.warningInk)
+                fontFeatureSettings = "tnum"
+            },
+            LinearLayout.LayoutParams(0, -2, 1f),
+        )
+        labelRow.addView(
+            style.text(rightText, TaskProductVisualStyle.Type(12, 500, 18), secondary = true).apply {
+                fontFeatureSettings = "tnum"
+            },
+            LinearLayout.LayoutParams(-2, -2),
+        )
+        barBox.addView(labelRow, LinearLayout.LayoutParams(-1, -2))
+
+        val fraction = if (requestedDoseMg > 0L) {
+            (remainingMg.toFloat() / requestedDoseMg.toFloat()).coerceIn(0.06f, 1f)
+        } else 0f
+        val barTrack = FrameLayout(activity).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(ColorUtils.setAlphaComponent(visual.warningBorder, 120))
+            }
+        }
+        val barFill = View(activity).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(visual.warningInk)
+            }
+        }
+        barTrack.addView(barFill, FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT))
+        barTrack.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val targetW = (v.width * fraction).toInt().coerceAtLeast(dp(6))
+            if (barFill.layoutParams.width != targetW) {
+                barFill.layoutParams.width = targetW
+                barFill.requestLayout()
+            }
+        }
+        barBox.addView(barTrack, LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(8) })
+        body.addView(barBox, LinearLayout.LayoutParams(-1, -2))
+
+        body.addView(
+            style.text(conciseBody, TaskProductVisualStyle.Type(13, 400, 19), secondary = true).apply {
+                setSingleLine(false)
+                maxLines = Int.MAX_VALUE
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) },
+        )
+        return body
+    }
+
     private fun showStyledBeanDialog(
+        app: MobileApplication,
         title: String,
-        showDefaultBadge: Boolean,
+        seedId: String,
+        batchId: String?,
+        badgeKind: HeaderBadgeKind,
+        badgeWarningLabel: String? = null,
         body: View,
         horizontalActions: Pair<AppDialog.Action, AppDialog.Action>? = null,
         verticalActions: List<Pair<AppDialog.Action, Boolean>> = emptyList(),
-        footerLink: Pair<String, () -> Unit>? = null,
+        leftFooterLink: Pair<String, () -> Unit>? = null,
+        showRightCloseLink: Boolean = true,
         dialogTag: String = "product/extraction/default-bean-dialog",
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
         beanInfoDialog?.dismiss()
+        val dark = DefaultBeanUi.isDarkTheme(activity)
 
         val shell = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -692,28 +1161,85 @@ internal class ExtractionHeaderBeanBinder(
                 if (style.studio) setStroke(dp(1).coerceAtLeast(1), style.border)
             }
         }
-        val titleView = style.text(title, TaskProductVisualStyle.section, "app-dialog-title").apply {
-            setSingleLine(false)
-            maxLines = Int.MAX_VALUE
-            ellipsize = null
-        }
+
+        // Studio v2.1 archive header: Morandi bean cover + Bean name + status badge
         val header = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
-            setPadding(dp(24), dp(20), dp(24), dp(12))
+            setPadding(dp(20), dp(18), dp(20), dp(12))
         }
-        if (showDefaultBadge) {
-            val row = DefaultBeanUi.createNameWithDefaultBadge(
+        val cover = MorandiCoverBadgeView(activity).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            bindTextAdaptive(
+                tag = "BEAN",
+                count = resolveBatchBadgeNumber(app, batchId),
+                seed = batchId ?: seedId,
+                dark = dark,
+                cornerRadiusDp = 10f,
+            )
+        }
+        header.addView(cover, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
+
+        val titleView = style.text(title, TaskProductVisualStyle.Type(17, 550, 23), "app-dialog-title").apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val headerCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val statusBadge: View? = when (badgeKind) {
+            HeaderBadgeKind.DEFAULT -> DefaultBeanUi.createDefaultBadge(
                 activity,
                 style,
-                titleView,
                 "product/extraction/bean-info/default-badge",
             )
-            header.addView(row, LinearLayout.LayoutParams(-1, -2))
-        } else {
-            header.addView(titleView, LinearLayout.LayoutParams(-1, -2))
+            HeaderBadgeKind.THIS_CUP -> TextView(activity).apply {
+                text = activity.getString(R.string.extraction_bean_dialog_this_cup_badge)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = TaskTypography.face(activity, 500)
+                includeFontPadding = false
+                maxLines = 1
+                gravity = Gravity.CENTER
+                minHeight = dp(18)
+                setPadding(dp(6), dp(1), dp(6), dp(1))
+                setTextColor(style.ink)
+                background = style.shape(style.surface, outline = true, radius = 999)
+            }
+            HeaderBadgeKind.WARNING -> badgeWarningLabel?.let { warnText ->
+                TextView(activity).apply {
+                    text = warnText
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    typeface = TaskTypography.face(activity, 500)
+                    includeFontPadding = false
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    minHeight = dp(18)
+                    setPadding(dp(7), dp(1), dp(7), dp(1))
+                    setTextColor(visual.warningInk)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(999).toFloat()
+                        setColor(visual.warningSurface)
+                        setStroke(dp(1).coerceAtLeast(1), visual.warningBorder)
+                    }
+                }
+            }
+            HeaderBadgeKind.NONE -> null
         }
+        if (statusBadge != null) {
+            val titleRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+            }
+            titleRow.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+            titleRow.addView(statusBadge, LinearLayout.LayoutParams(-2, -2))
+            headerCol.addView(titleRow, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            headerCol.addView(titleView, LinearLayout.LayoutParams(-1, -2))
+        }
+        header.addView(headerCol, LinearLayout.LayoutParams(0, -2, 1f))
         shell.addView(header, LinearLayout.LayoutParams(-1, -2))
 
         val scroller = android.widget.ScrollView(activity).apply {
@@ -724,21 +1250,22 @@ internal class ExtractionHeaderBeanBinder(
         shell.addView(
             scroller,
             LinearLayout.LayoutParams(-1, 0, 1f).apply {
-                marginStart = dp(24)
-                marginEnd = dp(24)
+                marginStart = dp(20)
+                marginEnd = dp(20)
             },
         )
 
         val dialog = android.app.AlertDialog.Builder(activity).setView(shell).create()
+        val hasFooterRow = leftFooterLink != null || showRightCloseLink
         val actionsBox = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(if (footerLink != null) 6 else 16))
+            setPadding(dp(16), dp(14), dp(16), dp(if (hasFooterRow) 6 else 16))
         }
         if (horizontalActions != null) {
             val (leftAction, rightAction) = horizontalActions
-            val equalMinHeight = dp(56)
+            val equalMinHeight = dp(52)
             val buttonGap = dp(8)
-            val leftBtn = android.widget.Button(activity).apply {
+            val leftBtn = Button(activity).apply {
                 text = leftAction.label
                 tag = "app-dialog-negative"
                 style.button(this, primary = false, outline = true)
@@ -747,7 +1274,7 @@ internal class ExtractionHeaderBeanBinder(
                 setSingleLine(false); maxLines = Int.MAX_VALUE; ellipsize = null
                 setOnClickListener { dialog.dismiss(); leftAction.onClick() }
             }
-            val rightBtn = android.widget.Button(activity).apply {
+            val rightBtn = Button(activity).apply {
                 text = rightAction.label
                 tag = "app-dialog-positive"
                 style.button(this, primary = true, outline = false)
@@ -791,10 +1318,12 @@ internal class ExtractionHeaderBeanBinder(
             actionsBox.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
         verticalActions.forEachIndexed { idx, (act, isPrimary) ->
-            val btn = android.widget.Button(activity).apply {
+            val btn = Button(activity).apply {
                 text = act.label
                 tag = if (isPrimary) "app-dialog-positive" else "app-dialog-secondary-$idx"
                 style.button(this, primary = isPrimary, outline = !isPrimary)
+                minHeight = dp(52)
+                minimumHeight = dp(52)
                 setSingleLine(false); maxLines = Int.MAX_VALUE; ellipsize = null
                 setOnClickListener { dialog.dismiss(); act.onClick() }
             }
@@ -805,20 +1334,41 @@ internal class ExtractionHeaderBeanBinder(
                 },
             )
         }
-        if (footerLink != null) {
-            val (linkText, linkClick) = footerLink
-            val linkView = style.text(linkText, TaskProductVisualStyle.auxiliary.copy(weight = 500), "product/extraction/bean-dialog-footer-link", secondary = true).apply {
-                gravity = Gravity.CENTER
-                minHeight = dp(48)
-                minimumHeight = dp(48)
-                setPadding(dp(12), dp(8), dp(12), dp(8))
-                isClickable = true
-                isFocusable = true
-                val mask = style.shape(Color.WHITE, radius = 12)
-                background = RippleDrawable(ColorStateList.valueOf(style.selected), null, mask)
-                setOnClickListener { dialog.dismiss(); linkClick() }
+        if (hasFooterRow) {
+            val footerRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
             }
-            actionsBox.addView(linkView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+            fun lowWeightLink(text: String, tag: String, onClick: () -> Unit): TextView =
+                style.text(text, TaskProductVisualStyle.Type(13, 500, 18), tag, secondary = true).apply {
+                    gravity = Gravity.CENTER
+                    minHeight = dp(48)
+                    minimumHeight = dp(48)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    isClickable = true
+                    isFocusable = true
+                    background = RippleDrawable(
+                        ColorStateList.valueOf(style.selected),
+                        null,
+                        style.shape(Color.WHITE, radius = 10),
+                    )
+                    setOnClickListener { dialog.dismiss(); onClick() }
+                }
+            if (leftFooterLink != null) {
+                footerRow.addView(
+                    lowWeightLink(leftFooterLink.first, "product/extraction/bean-dialog-footer-link", leftFooterLink.second),
+                    LinearLayout.LayoutParams(-2, -2),
+                )
+            }
+            footerRow.addView(View(activity), LinearLayout.LayoutParams(0, 0, 1f))
+            if (showRightCloseLink) {
+                footerRow.addView(
+                    lowWeightLink(activity.getString(R.string.extraction_bean_dialog_close), "product/extraction/bean-dialog-close") {},
+                    LinearLayout.LayoutParams(-2, -2),
+                )
+            }
+            actionsBox.addView(footerRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
         }
         shell.addView(actionsBox, LinearLayout.LayoutParams(-1, -2))
 
@@ -841,18 +1391,21 @@ internal class ExtractionHeaderBeanBinder(
         val dialIn = app.latestDialInNoteForBean(beanId)
         val lastGrind = dialIn?.grind ?: app.lastGrindForBean(beanId)
         val flavorNotes = app.beanFlavorFor(beanId)
-        val model = ExtractionHeaderBean.buildInfoDialogModel(
-            beanName = beanName,
+        val labels = ExtractionHeaderBean.InfoDialogLabels.from(activity)
+        val body = buildStudioInfoBody(
             doseMg = doseMg,
-            flavorNotes = flavorNotes,
             lastGrind = lastGrind,
+            flavorNotes = flavorNotes,
             nextAdjustment = dialIn?.nextAdjustment,
-            labels = ExtractionHeaderBean.InfoDialogLabels.from(activity),
-        ) ?: return
+            labels = labels,
+        )
         showStyledBeanDialog(
-            title = model.title,
-            showDefaultBadge = true,
-            body = buildInfoRowsView(model),
+            app = app,
+            title = beanName,
+            seedId = beanId,
+            batchId = batchId,
+            badgeKind = HeaderBadgeKind.DEFAULT,
+            body = body,
             horizontalActions = AppDialog.Action(activity.getString(R.string.extraction_bean_skip_action)) {
                 if (isLocked()) return@Action
                 app.skipNextShotDefaultBean()
@@ -861,7 +1414,7 @@ internal class ExtractionHeaderBeanBinder(
                 if (isLocked()) return@Action
                 openBeanPrep(batchId)
             },
-            footerLink = activity.getString(R.string.extraction_bean_clear_default) to {
+            leftFooterLink = activity.getString(R.string.extraction_bean_clear_default) to {
                 if (isLocked()) return@to
                 app.clearDefaultExtractionBean()
                 onRefresh()
@@ -879,14 +1432,7 @@ internal class ExtractionHeaderBeanBinder(
         val dialIn = app.latestDialInNoteForBean(dose.beanId)
         val lastGrind = dialIn?.grind ?: app.lastGrindForBean(dose.beanId)
         val flavorNotes = app.beanFlavorFor(dose.beanId)
-        val model = ExtractionHeaderBean.buildInfoDialogModel(
-            beanName = beanName,
-            doseMg = dose.amountMg,
-            flavorNotes = flavorNotes,
-            lastGrind = lastGrind,
-            nextAdjustment = dialIn?.nextAdjustment,
-            labels = ExtractionHeaderBean.InfoDialogLabels.from(activity),
-        ) ?: return
+        val labels = ExtractionHeaderBean.InfoDialogLabels.from(activity)
         val notice = override.defaultBeanName?.takeIf { it.isNotBlank() }?.let {
             activity.getString(R.string.extraction_bean_override_notice, it)
         }
@@ -900,9 +1446,19 @@ internal class ExtractionHeaderBeanBinder(
             null
         }
         showStyledBeanDialog(
-            title = model.title,
-            showDefaultBadge = false,
-            body = buildInfoRowsView(model, topNotice = notice),
+            app = app,
+            title = beanName,
+            seedId = dose.beanId,
+            batchId = dose.batchId,
+            badgeKind = HeaderBadgeKind.THIS_CUP,
+            body = buildStudioInfoBody(
+                doseMg = dose.amountMg,
+                lastGrind = lastGrind,
+                flavorNotes = flavorNotes,
+                nextAdjustment = dialIn?.nextAdjustment,
+                labels = labels,
+                captionNotice = notice,
+            ),
             horizontalActions = AppDialog.Action(activity.getString(R.string.extraction_bean_set_as_default)) {
                 if (isLocked()) return@Action
                 app.setDefaultExtractionBean(
@@ -916,7 +1472,7 @@ internal class ExtractionHeaderBeanBinder(
                 if (isLocked()) return@Action
                 openBeanPrep(dose.batchId)
             },
-            footerLink = footerLink,
+            leftFooterLink = footerLink,
         )
     }
 
@@ -925,87 +1481,127 @@ internal class ExtractionHeaderBeanBinder(
         state: DefaultBeanResolver.EffectiveBeanState,
     ) {
         if (isLocked()) return
-        val (title, message, useRemaining) = when (state) {
-            is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient -> Triple(
-                activity.getString(R.string.extraction_bean_fallback_insufficient_title),
-                activity.getString(
-                    R.string.extraction_bean_fallback_insufficient_body,
-                    state.beanName,
-                    BeanQuantity.formatGrams(state.remainingMg),
-                    BeanQuantity.formatGrams(state.requestedDoseMg),
-                ),
-                state,
-            )
-            is DefaultBeanResolver.EffectiveBeanState.DefaultDepleted -> Triple(
-                activity.getString(R.string.extraction_bean_fallback_depleted_title),
-                activity.getString(R.string.extraction_bean_fallback_depleted_body, state.beanName),
-                null,
-            )
-            is DefaultBeanResolver.EffectiveBeanState.DefaultArchived -> Triple(
-                activity.getString(R.string.extraction_bean_fallback_disabled_title),
-                activity.getString(R.string.extraction_bean_fallback_disabled_body, state.beanName),
-                null,
-            )
-            is DefaultBeanResolver.EffectiveBeanState.DefaultMissing -> Triple(
-                activity.getString(R.string.extraction_bean_fallback_disabled_title),
-                activity.getString(
-                    R.string.extraction_bean_fallback_disabled_body,
-                    state.beanName ?: state.beanId,
-                ),
-                null,
-            )
-            else -> return
-        }
-        val body = style.text(message, TaskProductVisualStyle.body, "product/extraction/fallback-message").apply {
-            setSingleLine(false)
-            maxLines = Int.MAX_VALUE
-            ellipsize = null
-            setPadding(0, dp(4), 0, dp(4))
-        }
-        val actions = mutableListOf<Pair<AppDialog.Action, Boolean>>()
-        if (useRemaining != null) {
-            val remText = BeanQuantity.formatGrams(useRemaining.remainingMg)
-            actions += AppDialog.Action(
-                activity.getString(R.string.extraction_bean_fallback_use_remaining, remText),
-            ) {
-                if (isLocked()) return@Action
-                performQuickRefill(
-                    app,
-                    ExtractionHeaderBean.RefillOutcome.Ready(
-                        batchId = useRemaining.batchId,
-                        beanId = useRemaining.beanId,
-                        beanName = useRemaining.beanName,
-                        doseMg = useRemaining.remainingMg,
+        when (state) {
+            is DefaultBeanResolver.EffectiveBeanState.DefaultInsufficient -> {
+                val remText = BeanQuantity.formatGrams(state.remainingMg)
+                val body = buildInsufficientStockBody(
+                    remainingMg = state.remainingMg,
+                    requestedDoseMg = state.requestedDoseMg,
+                    conciseBody = activity.getString(
+                        R.string.extraction_bean_fallback_insufficient_body,
+                        state.beanName,
+                        remText,
+                        BeanQuantity.formatGrams(state.requestedDoseMg),
                     ),
-                    updateDefaultDose = false,
                 )
-            } to true
-            actions += AppDialog.Action(
-                activity.getString(R.string.extraction_bean_fallback_change_default),
-            ) {
-                if (isLocked()) return@Action
-                openBeanPrep(null, precheckSetDefault = true)
-            } to false
-        } else {
-            actions += AppDialog.Action(
-                activity.getString(R.string.extraction_bean_fallback_change_default),
-            ) {
-                if (isLocked()) return@Action
-                openBeanPrep(null, precheckSetDefault = true)
-            } to true
+                showStyledBeanDialog(
+                    app = app,
+                    title = state.beanName,
+                    seedId = state.beanId,
+                    batchId = state.batchId,
+                    badgeKind = HeaderBadgeKind.WARNING,
+                    badgeWarningLabel = activity.getString(R.string.extraction_bean_warn_insufficient_short, remText),
+                    body = body,
+                    horizontalActions = AppDialog.Action(
+                        activity.getString(R.string.extraction_bean_fallback_change_default),
+                    ) {
+                        if (isLocked()) return@Action
+                        openBeanPrep(null, precheckSetDefault = true)
+                    } to AppDialog.Action(
+                        activity.getString(R.string.extraction_bean_fallback_use_remaining, remText),
+                    ) {
+                        if (isLocked()) return@Action
+                        performQuickRefill(
+                            app,
+                            ExtractionHeaderBean.RefillOutcome.Ready(
+                                batchId = state.batchId,
+                                beanId = state.beanId,
+                                beanName = state.beanName,
+                                doseMg = state.remainingMg,
+                            ),
+                            updateDefaultDose = false,
+                        )
+                    },
+                    leftFooterLink = activity.getString(R.string.extraction_bean_clear_default) to {
+                        if (isLocked()) return@to
+                        app.clearDefaultExtractionBean()
+                        onRefresh()
+                    },
+                    dialogTag = "product/extraction/default-bean-fallback-dialog",
+                )
+            }
+            is DefaultBeanResolver.EffectiveBeanState.DefaultDepleted -> {
+                val body = style.text(
+                    activity.getString(R.string.extraction_bean_fallback_depleted_body, state.beanName),
+                    TaskProductVisualStyle.Type(13, 400, 19),
+                    "product/extraction/fallback-message",
+                    secondary = true,
+                ).apply { setPadding(0, dp(2), 0, dp(4)) }
+                showStyledBeanDialog(
+                    app = app,
+                    title = state.beanName,
+                    seedId = state.beanId,
+                    batchId = null,
+                    badgeKind = HeaderBadgeKind.WARNING,
+                    badgeWarningLabel = activity.getString(R.string.extraction_bean_warn_depleted_short),
+                    body = body,
+                    verticalActions = listOf(
+                        AppDialog.Action(activity.getString(R.string.extraction_bean_fallback_change_default)) {
+                            if (isLocked()) return@Action
+                            openBeanPrep(null, precheckSetDefault = true)
+                        } to true,
+                    ),
+                    leftFooterLink = activity.getString(R.string.extraction_bean_clear_default) to {
+                        if (isLocked()) return@to
+                        app.clearDefaultExtractionBean()
+                        onRefresh()
+                    },
+                    dialogTag = "product/extraction/default-bean-fallback-dialog",
+                )
+            }
+            is DefaultBeanResolver.EffectiveBeanState.DefaultArchived,
+            is DefaultBeanResolver.EffectiveBeanState.DefaultMissing,
+            -> {
+                val beanId = when (state) {
+                    is DefaultBeanResolver.EffectiveBeanState.DefaultArchived -> state.beanId
+                    is DefaultBeanResolver.EffectiveBeanState.DefaultMissing -> state.beanId
+                    else -> ""
+                }
+                val beanName = when (state) {
+                    is DefaultBeanResolver.EffectiveBeanState.DefaultArchived -> state.beanName
+                    is DefaultBeanResolver.EffectiveBeanState.DefaultMissing -> state.beanName ?: state.beanId
+                    else -> ""
+                }
+                val body = style.text(
+                    activity.getString(R.string.extraction_bean_fallback_disabled_body, beanName),
+                    TaskProductVisualStyle.Type(13, 400, 19),
+                    "product/extraction/fallback-message",
+                    secondary = true,
+                ).apply { setPadding(0, dp(2), 0, dp(4)) }
+                showStyledBeanDialog(
+                    app = app,
+                    title = beanName,
+                    seedId = beanId,
+                    batchId = null,
+                    badgeKind = HeaderBadgeKind.WARNING,
+                    badgeWarningLabel = activity.getString(R.string.extraction_bean_warn_disabled_short),
+                    body = body,
+                    verticalActions = listOf(
+                        AppDialog.Action(activity.getString(R.string.extraction_bean_fallback_change_default)) {
+                            if (isLocked()) return@Action
+                            openBeanPrep(null, precheckSetDefault = true)
+                        } to true,
+                    ),
+                    leftFooterLink = activity.getString(R.string.extraction_bean_clear_default) to {
+                        if (isLocked()) return@to
+                        app.clearDefaultExtractionBean()
+                        onRefresh()
+                    },
+                    dialogTag = "product/extraction/default-bean-fallback-dialog",
+                )
+            }
+            else -> Unit
         }
-        showStyledBeanDialog(
-            title = title,
-            showDefaultBadge = false,
-            body = body,
-            verticalActions = actions,
-            footerLink = activity.getString(R.string.extraction_bean_clear_default) to {
-                if (isLocked()) return@to
-                app.clearDefaultExtractionBean()
-                onRefresh()
-            },
-            dialogTag = "product/extraction/default-bean-fallback-dialog",
-        )
     }
 
     private fun showBeanInfoDialog(
@@ -1017,38 +1613,38 @@ internal class ExtractionHeaderBeanBinder(
         canChangeBean: Boolean,
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
+        val cleanName = beanName?.trim()?.takeIf { it.isNotEmpty() } ?: return
         val dialIn = app.latestDialInNoteForBean(beanId)
         val lastGrind = dialIn?.grind ?: beanId?.let { app.lastGrindForBean(it) }
         val flavorNotes = beanId?.let { app.beanFlavorFor(it) }
-        val model = ExtractionHeaderBean.buildInfoDialogModel(
-            beanName = beanName,
+        val labels = ExtractionHeaderBean.InfoDialogLabels.from(activity)
+        val body = buildStudioInfoBody(
             doseMg = doseMg,
-            flavorNotes = flavorNotes,
             lastGrind = lastGrind,
+            flavorNotes = flavorNotes,
             nextAdjustment = dialIn?.nextAdjustment,
-            labels = ExtractionHeaderBean.InfoDialogLabels.from(activity),
-        ) ?: return
-
-        beanInfoDialog?.dismiss()
-        val body = buildInfoRowsView(model)
-
-        val primaryAction = if (canChangeBean && !isLocked()) {
-            AppDialog.Action(activity.getString(R.string.extraction_bean_info_change)) {
-                openBeanPrep(batchId)
-            }
+            labels = labels,
+        )
+        val actions = if (canChangeBean && !isLocked()) {
+            listOf(
+                AppDialog.Action(activity.getString(R.string.extraction_bean_info_change)) {
+                    openBeanPrep(batchId)
+                } to true,
+            )
         } else {
-            AppDialog.Action(activity.getString(R.string.live_recipe_sheet_close)) {}
+            emptyList()
         }
-        val secondaryAction = if (canChangeBean && !isLocked()) {
-            AppDialog.Action(activity.getString(R.string.live_recipe_sheet_close)) {}
-        } else {
-            null
-        }
-        val shown = AppDialog.show(activity, model.title, body, primaryAction, secondaryAction)
-        beanInfoDialog = shown
-        shown.setOnDismissListener {
-            if (beanInfoDialog === shown) beanInfoDialog = null
-        }
+        showStyledBeanDialog(
+            app = app,
+            title = cleanName,
+            seedId = beanId ?: cleanName,
+            batchId = batchId,
+            badgeKind = HeaderBadgeKind.NONE,
+            body = body,
+            verticalActions = actions,
+            showRightCloseLink = true,
+            dialogTag = "product/extraction/bean-info-dialog-shell",
+        )
     }
 
     private fun bindQuickAction(
@@ -1069,9 +1665,6 @@ internal class ExtractionHeaderBeanBinder(
         }
 
         // 1. Explicit next-cup dose prepared (highest priority):
-        //    - Unconfirmed legacy pre-deducted dose -> restore amber warning split button ("! 确认 18.0g")
-        //    - Ready dose -> green ready split segment; when a default bean is configured, tap opens
-        //      the structured info card (with one-tap promote/revert/skip), else opens BeanPreparationActivity.
         if (nextPreparedDose != null) {
             val grams = BeanQuantity.formatGrams(nextPreparedDose.amountMg)
             val resolvedName = app.beanDisplayNameFor(nextPreparedDose.beanId, nextPreparedDose.beanName)
@@ -1329,11 +1922,11 @@ internal class ExtractionHeaderBeanBinder(
     }
 }
 
-/** Keeps the curve title and optional compact bean cue on one row with bounded truncation. */
+/** Keeps the curve title and optional compact bean pill on one row with bounded truncation. */
 internal class ExtractionIdentityRow(
     context: Context,
     private val identity: TextView,
-    private val bean: TextView,
+    private val bean: View,
     private val gapPx: Int,
 ) : ViewGroup(context) {
     init {

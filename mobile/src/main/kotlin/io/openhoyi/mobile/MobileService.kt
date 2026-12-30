@@ -6373,6 +6373,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val preparation = app.beanPreparationResult.getOrNull() ?: return@runCatching null
         val current = preparation.current() ?: return@runCatching null
         if (current.shotId != shotId || current.associated) return@runCatching null
+        val wasPassiveClaimed = preparation.isPassiveClaimed(shotId)
+        val wasAutoDefault = DefaultBeanResolver.isAutoDefaultEventId(current.eventId)
         if (!completedCup && current.deductOnBrew) {
             preparation.releaseClaim(shotId)
             return@runCatching BeanPreparation.SettlementReport(
@@ -6411,7 +6413,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     "bean.shot_not_deducted",
                     mapOf("shotId" to shotId, "reason" to (report.classifierReason?.name ?: "UNKNOWN")),
                 )
-                if (completedCup && report.classifierReason in setOf(
+                val silentFlush = wasAutoDefault || wasPassiveClaimed
+                if (!silentFlush && completedCup && report.classifierReason in setOf(
                         RealExtractionClassifier.Reason.TOO_SHORT,
                         RealExtractionClassifier.Reason.LOW_BEVERAGE_WEIGHT,
                         RealExtractionClassifier.Reason.LOW_PRESSURE_RINSE,

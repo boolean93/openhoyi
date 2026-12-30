@@ -22,6 +22,21 @@ internal object DefaultBeanUi {
     fun isDarkTheme(context: Context): Boolean =
         context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
+    /** Warm-gray Studio Bento recessed slot fill (light #F6F6F3, OLED dark #222226). */
+    fun warmSlotColor(context: Context, style: TaskProductVisualStyle): Int = when {
+        !style.studio -> style.page
+        isDarkTheme(context) -> Color.parseColor("#222226")
+        else -> Color.parseColor("#F6F6F3")
+    }
+
+    fun warmSlotDrawable(context: Context, style: TaskProductVisualStyle, radiusDp: Int = 12): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = style.dp(radiusDp).toFloat()
+            setColor(warmSlotColor(context, style))
+            setStroke(style.dp(1).coerceAtLeast(1), style.border)
+        }
+
     /**
      * Compact 18dp solid high-contrast "默认" / "Default" pill badge.
      * - Studio Light: #111113 fill, #FFFFFF text
@@ -32,12 +47,13 @@ internal object DefaultBeanUi {
         context: Context,
         style: TaskProductVisualStyle,
         tag: String = "product/default-bean/badge",
+        labelText: String = context.getString(R.string.default_bean_badge),
     ): TextView {
         val fillColor = style.accent
         val textColor = style.onAccent
         return TextView(context).apply {
             this.tag = tag
-            text = context.getString(R.string.default_bean_badge)
+            text = labelText
             contentDescription = context.getString(R.string.default_bean_toggle_label)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = TaskTypography.face(context, 500)
@@ -48,6 +64,7 @@ internal object DefaultBeanUi {
             minimumHeight = style.dp(18)
             setPadding(style.dp(6), style.dp(1), style.dp(6), style.dp(1))
             setTextColor(textColor)
+            fontFeatureSettings = "tnum"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = style.dp(999).toFloat()
@@ -56,6 +73,18 @@ internal object DefaultBeanUi {
             keepOwnBackdropTreatment()
         }
     }
+
+    fun createDefaultBadgeWithDose(
+        context: Context,
+        style: TaskProductVisualStyle,
+        doseMg: Long,
+        tag: String = "product/default-bean/badge",
+    ): TextView = createDefaultBadge(
+        context = context,
+        style = style,
+        tag = tag,
+        labelText = context.getString(R.string.default_bean_badge_with_dose, BeanQuantity.formatGrams(doseMg)),
+    )
 
     /**
      * Wraps a single-line bean name alongside the solid "默认" badge so long bean names ellipsize
@@ -209,6 +238,187 @@ internal object DefaultBeanUi {
         }
 
         style.add(parent, container, 4)
+    }
+
+    /**
+     * Studio v2.1 dual warm-gray Bento slots for the Bean Detail "常用方案与冲煮记录" card:
+     * - Upper slot: Default extraction bean flat toggle + crisp surface-white default-dose pill when ON.
+     * - Lower slot: Default curve name & parameter summary + explicit surface-white action pill ("更换曲线 ›" / "选择曲线 ›").
+     */
+    fun addStudioBrewLoopSlots(
+        activity: ThemedActivity,
+        app: MobileApplication,
+        style: TaskProductVisualStyle,
+        parent: LinearLayout,
+        beanId: String,
+        batchId: String,
+        beanName: String,
+        boundCurveItem: CurveLibraryItem?,
+        onPickCurve: () -> Unit,
+        onChanged: () -> Unit,
+    ) {
+        val isDefault = app.defaultBeanPreferences.isDefaultBean(beanId)
+        val upperSlot = style.column("product/inventory/default-bean-section").apply {
+            background = warmSlotDrawable(activity, style, radiusDp = 12)
+            setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
+            keepOwnBackdropTreatment()
+        }
+        val toggleRow = style.row("product/inventory/default-bean-row").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(48)
+            isClickable = true
+            isFocusable = true
+            style.clickable(this)
+            contentDescription = "${activity.getString(R.string.default_bean_toggle_label)} · $beanName"
+        }
+        val toggleLabel = style.text(
+            activity.getString(R.string.default_bean_toggle_label),
+            TaskProductVisualStyle.Type(14, 500, 20),
+            "product/inventory/default-bean-label",
+        )
+        val toggle = HoyiSwitch(activity).apply {
+            tag = "product/inventory/default-bean-switch"
+            contentDescription = "${activity.getString(R.string.default_bean_toggle_label)} · $beanName"
+            isChecked = isDefault
+            jumpDrawablesToCurrentState()
+        }
+        var handling = false
+        fun applyChecked(checked: Boolean) {
+            if (handling) return
+            handling = true
+            if (checked) {
+                app.setDefaultExtractionBean(beanId = beanId, preferredBatchId = batchId)
+            } else if (app.defaultBeanPreferences.isDefaultBean(beanId)) {
+                app.clearDefaultExtractionBean()
+            }
+            handling = false
+            onChanged()
+        }
+        toggle.setOnCheckedChangeListener { _, checked -> applyChecked(checked) }
+        toggleRow.setOnClickListener { toggle.isChecked = !toggle.isChecked }
+        toggleRow.addView(toggleLabel, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(12) })
+        toggleRow.addView(toggle, LinearLayout.LayoutParams(-2, -2))
+        upperSlot.addView(toggleRow, LinearLayout.LayoutParams(-1, -2))
+
+        if (isDefault) {
+            val doseMg = app.defaultBeanDoseMgFor(beanId)
+            val doseLabel = activity.getString(R.string.default_bean_dose_chip, BeanQuantity.formatGrams(doseMg))
+            val chipHost = style.row("product/inventory/default-bean-dose").apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = style.dp(48)
+                isClickable = true
+                isFocusable = true
+                setPadding(0, style.dp(2), 0, style.dp(4))
+                contentDescription = "$doseLabel · ${activity.getString(R.string.default_bean_dose_dialog_title)}"
+                setOnClickListener {
+                    showDefaultDoseDialog(
+                        activity = activity,
+                        style = style,
+                        beanName = beanName,
+                        currentDoseMg = doseMg,
+                    ) { newMg ->
+                        app.updateDefaultBeanDose(beanId, newMg)
+                        onChanged()
+                    }
+                }
+            }
+            val pill = style.row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(style.dp(12), style.dp(6), style.dp(10), style.dp(6))
+                val fill = style.shape(style.surface, outline = true, radius = 999)
+                val mask = style.shape(Color.WHITE, radius = 999)
+                background = RippleDrawable(ColorStateList.valueOf(style.selected), fill, mask)
+                keepOwnBackdropTreatment()
+            }
+            pill.addView(
+                style.text(
+                    doseLabel,
+                    TaskProductVisualStyle.Type(13, 500, 18),
+                    "product/inventory/default-bean-dose/value",
+                ).apply {
+                    fontFeatureSettings = "tnum"
+                },
+                LinearLayout.LayoutParams(-2, -2),
+            )
+            pill.addView(
+                style.text("▾", TaskProductVisualStyle.Type(12, 500, 16), secondary = true).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(6) },
+            )
+            chipHost.addView(pill, LinearLayout.LayoutParams(-2, -2))
+            upperSlot.addView(chipHost, LinearLayout.LayoutParams(-1, -2))
+        }
+        style.add(parent, upperSlot, 8)
+
+        val lowerSlot = style.row("product/inventory/default-curve").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(56)
+            setPadding(style.dp(12), style.dp(10), style.dp(10), style.dp(10))
+            background = RippleDrawable(
+                ColorStateList.valueOf(style.selected),
+                warmSlotDrawable(activity, style, radiusDp = 12),
+                style.shape(Color.WHITE, radius = 12),
+            )
+            isClickable = true
+            isFocusable = true
+            keepOwnBackdropTreatment()
+            setOnClickListener { onPickCurve() }
+        }
+        val curveCol = style.column()
+        curveCol.addView(
+            style.text(
+                activity.getString(R.string.beans_default_curve_label),
+                TaskProductVisualStyle.Type(12, 400, 16),
+                secondary = true,
+            ),
+            LinearLayout.LayoutParams(-1, -2),
+        )
+        curveCol.addView(
+            style.text(
+                boundCurveItem?.name ?: activity.getString(R.string.beans_default_curve_unset),
+                TaskProductVisualStyle.Type(14, 500, 20),
+                "product/inventory/default-curve/value",
+                secondary = boundCurveItem == null,
+            ).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) },
+        )
+        val curveSub = boundCurveItem?.let { CurveListRowSummary.format(activity, it, null).subtitle }
+        if (!curveSub.isNullOrBlank()) {
+            curveCol.addView(
+                style.text(curveSub, TaskProductVisualStyle.Type(12, 400, 16), secondary = true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) },
+            )
+        }
+        val pillActionText = activity.getString(
+            if (boundCurveItem != null) R.string.beans_default_curve_change_btn
+            else R.string.beans_default_curve_choose_btn,
+        )
+        val actionPill = style.row("product/inventory/default-curve/action").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(34)
+            setPadding(style.dp(10), style.dp(6), style.dp(8), style.dp(6))
+            background = style.shape(style.surface, outline = true, radius = 999)
+            keepOwnBackdropTreatment()
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        actionPill.addView(
+            style.text(pillActionText, TaskProductVisualStyle.Type(12, 500, 16)),
+            LinearLayout.LayoutParams(-2, -2),
+        )
+        actionPill.addView(
+            HomeVisualIcon(activity, "chevron", style.muted),
+            LinearLayout.LayoutParams(style.dp(14), style.dp(14)).apply { marginStart = style.dp(2) },
+        )
+        lowerSlot.addView(curveCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(10) })
+        lowerSlot.addView(actionPill, LinearLayout.LayoutParams(-2, -2))
+        style.add(parent, lowerSlot, 8)
     }
 
     /**

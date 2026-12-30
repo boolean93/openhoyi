@@ -143,4 +143,28 @@
     <string name="home_dose_default_ready">Default brew bean (auto-applied)</string>
     <string name="home_dose_default_skipped">Default bean skipped for this cup</string>
     <string name="home_dose_default_unavailable">Default bean low or unavailable</string>
+
+    <!-- v2 Ledger consume source & Studio v2.1 bean UI -->
+    <string name="beans_ledger_source_lever">Physical lever</string>
+    <string name="beans_ledger_source_lever_suffix">· Lever</string>
+    <string name="beans_ledger_source_generic_consume">Brewed</string>
+    <string name="extraction_bean_pill_this_cup_only">This cup</string>
+    <string name="extraction_bean_pill_skipped">Skipped · Tap to restore</string>
+    <string name="extraction_bean_pill_select">+ Select bean</string>
+    <string name="extraction_bean_pill_select_desc">Select coffee bean</string>
+    <string name="dose_studio_card_title">Dose</string>
+    <string name="dose_studio_scale_pill">Read scale</string>
+    <string name="dose_studio_scale_pill_value">Scale %1$s g</string>
+    <string name="dose_studio_step_minus_desc">Decrease 0.5 g</string>
+    <string name="dose_studio_step_plus_desc">Increase 0.5 g</string>
+    <string name="dose_studio_preview_line">%1$s g left after dose (now %2$s g)</string>
+    <string name="default_bean_badge_with_dose">Default · %1$sg</string>
+    <string name="beans_default_curve_change_btn">Change</string>
+    <string name="beans_default_curve_choose_btn">Choose</string>
+    <string name="beans_default_curve_unbind">Unbind</string>
+    <string name="beans_default_curve_confirm">Confirm</string>
+    <string name="extraction_bean_dialog_close">Close</string>
+    <string name="extraction_bean_dialog_this_cup_badge">This cup</string>
+    <string name="extraction_bean_fallback_stock_left">%1$s g left</string>
+    <string name="extraction_bean_fallback_stock_needed">Needs %1$s g</string>
 </resources>

@@ -107,8 +107,7 @@ class ExtractionActivity : ThemedActivity() {
     private lateinit var compactClock: TextView
     private lateinit var compactGuidance: TextView
     private lateinit var compactIdentity: TextView
-    private lateinit var compactBean: TextView
-    private lateinit var compactBeanRipple: android.graphics.drawable.Drawable
+    private lateinit var compactBean: ExtractionHeaderBeanPillView
     private lateinit var beanQuickAction: ExtractionBeanQuickActionView
     private lateinit var compactBeanBinder: ExtractionHeaderBeanBinder
     private var appliedStartSurface: Pair<Boolean, Boolean>? = null
@@ -165,25 +164,13 @@ class ExtractionActivity : ThemedActivity() {
         compactIdentity = style.text("", TaskProductVisualStyle.Type(14, 500, 20), "product/extraction/identity").apply {
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        compactBeanRipple = android.graphics.drawable.InsetDrawable(
-            android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(style.selected),
-                null,
-                android.graphics.drawable.GradientDrawable().apply {
-                    setColor(android.graphics.Color.WHITE)
-                    cornerRadius = dp(8).toFloat()
-                },
-            ),
-            0, dp(6), 0, dp(6),
+        compactBean = ExtractionHeaderBeanPillView(
+            context = this,
+            style = style,
+            visual = visual,
+            compact = true,
         )
-        compactBean = style.text("", TaskProductVisualStyle.Type(12, 400, 18), "product/extraction/bean", secondary = true).apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, dp(4), 0)
-            visibility = View.GONE
-        }
-        identityRow = ExtractionIdentityRow(this, compactIdentity, compactBean, dp(6))
+        identityRow = ExtractionIdentityRow(this, compactIdentity, compactBean, dp(8))
         compactClock = style.text("", TaskProductVisualStyle.auxiliary, "product/extraction/clock")
         compactGuidance = style.text("", TaskProductVisualStyle.auxiliary, "product/extraction/inline-guidance", true)
         headerWords = object : LinearLayout(this) {
@@ -443,8 +430,7 @@ class ExtractionActivity : ThemedActivity() {
         )
         compactBeanBinder = ExtractionHeaderBeanBinder(
             activity = this,
-            beanView = compactBean,
-            plainRipple = compactBeanRipple,
+            beanPillView = compactBean,
             quickActionView = beanQuickAction,
             style = style,
             visual = visual,
