@@ -98,8 +98,7 @@ internal class ShortcutDirectStartWindowChecks(private val test: Instrumentation
                 service.leaveAutoPreheat()
                 val runtime = checkNotNull(mockRuntime)
                 runtime.javaClass.getDeclaredField("brewTemperatureHundredths").apply { isAccessible=true }.setInt(runtime,7500)
-                MobileService::class.java.getDeclaredMethod("refreshMock",MockDeviceRuntime::class.java,java.lang.Long.TYPE)
-                    .apply { isAccessible=true }.invoke(service,runtime,MobileMonotonicClock.elapsedRealtime())
+                service.refreshMockSnapshot(MobileMonotonicClock.elapsedRealtime())
                 noShot()
             }
             fun clickSlot() = main {

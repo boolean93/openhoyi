@@ -97,8 +97,6 @@ internal class MachineLeverRecipeWindowChecks(private val test: Instrumentation)
         val runtimeField = MobileService::class.java.getDeclaredField("mock").apply { isAccessible = true }
         val settingsField = MockDeviceRuntime::class.java.getDeclaredField("settings").apply { isAccessible = true }
         val tempField = MockDeviceRuntime::class.java.getDeclaredField("brewTemperatureHundredths").apply { isAccessible = true }
-        val refreshMock = MobileService::class.java.getDeclaredMethod("refreshMock", MockDeviceRuntime::class.java,
-            java.lang.Long.TYPE).apply { isAccessible = true }
         val directory = File(context.getExternalFilesDir(null), "machine-lever-recipe-checks").apply { mkdirs() }
         fun capture(name: String) {
             SystemClock.sleep(450)
@@ -312,7 +310,7 @@ internal class MachineLeverRecipeWindowChecks(private val test: Instrumentation)
                 // Cafe mode starts directly without studio preheat wait.
                 settingsField.set(runtime, settings.copy(flags = settings.flags and 0x04.inv()))
                 tempField.setInt(runtime, 9300)
-                refreshMock.invoke(service, runtime, MobileMonotonicClock.elapsedRealtime())
+                service.refreshMockSnapshot(MobileMonotonicClock.elapsedRealtime())
                 directStart(true)
                 check(tile().performClick())
             }
