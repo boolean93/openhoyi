@@ -388,11 +388,33 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
             fun drawSegments(segments: List<List<ChartValue>>, second: Boolean) {
                 stroke.color = context.getColor(R.color.chart_pressure)
                 stroke.pathEffect = if (second) dash else null
-                for (segment in segments) {
+                val breaks = if (second) projection.referenceNonBrewingBreakMs else projection.nonBrewingBreakMs
+                val displaySegments = if (metric == ChartMetric.FLOW || metric == ChartMetric.WATER_FLOW) {
+                    CurveDisplaySmoother.bridgeShortDisplayGaps(segments, breaks)
+                } else {
+                    segments
+                }
+                val isLever = metric == ChartMetric.LEVER_OPENING
+                for (rawSegment in displaySegments) {
+                    val segment = if (!isLever && rawSegment.size > 2) CurveDisplaySmoother.smoothStaticSegment(rawSegment, metric) else rawSegment
                     path.reset()
-                    segment.forEachIndexed { index, value ->
-                        if (index == 0) path.moveTo(x(value.elapsedMs), y(value.value))
-                        else path.lineTo(x(value.elapsedMs), y(value.value))
+                    if (segment.isNotEmpty()) {
+                        val first = segment.first()
+                        path.moveTo(x(first.elapsedMs), y(first.value))
+                        if (isLever || segment.size == 2) {
+                            for (index in 1 until segment.size) {
+                                val pt = segment[index]
+                                path.lineTo(x(pt.elapsedMs), y(pt.value))
+                            }
+                        } else if (segment.size > 2) {
+                            LiveChartGeometry.cubics(segment).forEach { cubic ->
+                                path.cubicTo(
+                                    x(cubic.control1.elapsedMs), y(cubic.control1.value),
+                                    x(cubic.control2.elapsedMs), y(cubic.control2.value),
+                                    x(cubic.end.elapsedMs), y(cubic.end.value),
+                                )
+                            }
+                        }
                     }
                     canvas.drawPath(path, stroke)
                     if (segment.size == 1) {

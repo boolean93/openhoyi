@@ -538,6 +538,28 @@ internal object ShotShareCardRenderer {
             t += stepSec
         }
 
+        fun buildCubicPath(seg: List<ReceiptTracePoint>, yMapper: (Float) -> Float): Path {
+            val path = Path()
+            val cubics = CurveDisplaySmoother.receiptCubics(seg)
+            if (cubics.isNotEmpty()) {
+                val start = cubics.first().start
+                path.moveTo(xFor(start.elapsedMs / 1000f), yMapper(start.value))
+                for (cubic in cubics) {
+                    path.cubicTo(
+                        xFor(cubic.control1.elapsedMs / 1000f), yMapper(cubic.control1.value),
+                        xFor(cubic.control2.elapsedMs / 1000f), yMapper(cubic.control2.value),
+                        xFor(cubic.end.elapsedMs / 1000f), yMapper(cubic.end.value),
+                    )
+                }
+            } else if (seg.isNotEmpty()) {
+                path.moveTo(xFor(seg[0].seconds), yMapper(seg[0].value))
+                for (i in 1 until seg.size) {
+                    path.lineTo(xFor(seg[i].seconds), yMapper(seg[i].value))
+                }
+            }
+            return path
+        }
+
         // Pressure soft area gradient fill
         if (options.showPressure && model.pressureSegments.isNotEmpty()) {
             val areaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -549,12 +571,12 @@ internal object ShotShareCardRenderer {
                     Shader.TileMode.CLAMP,
                 )
             }
-            model.pressureSegments.forEach { seg ->
+            model.pressureSegments.forEach { rawSeg ->
+                val seg = if (rawSeg.size > 2) CurveDisplaySmoother.smoothStaticReceiptSegment(rawSeg, ChartMetric.PRESSURE) else rawSeg
                 if (seg.size >= 2) {
-                    val path = Path()
-                    path.moveTo(xFor(seg.first().seconds), plotBottom)
-                    seg.forEach { pt -> path.lineTo(xFor(pt.seconds), yLeft(pt.value)) }
+                    val path = buildCubicPath(seg, ::yLeft)
                     path.lineTo(xFor(seg.last().seconds), plotBottom)
+                    path.lineTo(xFor(seg.first().seconds), plotBottom)
                     path.close()
                     canvas.drawPath(path, areaPaint)
                 }
@@ -563,6 +585,7 @@ internal object ShotShareCardRenderer {
 
         fun drawSeries(
             segments: List<List<ReceiptTracePoint>>,
+            metric: ChartMetric,
             color: Int,
             strokeW: Float,
             dashed: Boolean,
@@ -576,24 +599,25 @@ internal object ShotShareCardRenderer {
                 strokeJoin = Paint.Join.ROUND
                 if (dashed) pathEffect = DashPathEffect(floatArrayOf(12f, 9f), 0f)
             }
-            segments.forEach { seg ->
+            val displaySegments = if (metric == ChartMetric.FLOW || metric == ChartMetric.WATER_FLOW) {
+                CurveDisplaySmoother.bridgeShortReceiptGaps(segments, model.nonBrewingBreakSec)
+            } else {
+                segments
+            }
+            displaySegments.forEach { rawSeg ->
+                val seg = if (rawSeg.size > 2) CurveDisplaySmoother.smoothStaticReceiptSegment(rawSeg, metric) else rawSeg
                 if (seg.size == 1) {
                     val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; this.color = color }
                     canvas.drawCircle(xFor(seg[0].seconds), yMapper(seg[0].value), strokeW, dot)
                 } else if (seg.size >= 2) {
-                    val path = Path()
-                    path.moveTo(xFor(seg[0].seconds), yMapper(seg[0].value))
-                    for (i in 1 until seg.size) {
-                        path.lineTo(xFor(seg[i].seconds), yMapper(seg[i].value))
-                    }
-                    canvas.drawPath(path, p)
+                    canvas.drawPath(buildCubicPath(seg, yMapper), p)
                 }
             }
         }
 
         // Draw curves back-to-front
         if (options.showTemperature && model.temperatureSegments.isNotEmpty()) {
-            drawSeries(model.temperatureSegments, palette.temperature, 4.2f, dashed = true, yMapper = ::yTemp)
+            drawSeries(model.temperatureSegments, ChartMetric.TEMPERATURE, palette.temperature, 4.2f, dashed = true, yMapper = ::yTemp)
             val lastTemp = model.temperatureSegments.lastOrNull()?.lastOrNull()
             if (lastTemp != null) {
                 val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -606,13 +630,14 @@ internal object ShotShareCardRenderer {
             }
         }
         if (options.showWaterFlow && model.waterFlowSegments.isNotEmpty()) {
-            drawSeries(model.waterFlowSegments, palette.waterFlow, 4.5f, dashed = false, yMapper = ::yLeft)
+            drawSeries(model.waterFlowSegments, ChartMetric.WATER_FLOW, palette.waterFlow, 4.5f, dashed = false, yMapper = ::yLeft)
         }
         if (options.showScaleFlow && model.scaleSegments.isNotEmpty()) {
-            drawSeries(model.scaleSegments, palette.coffeeFlow, 5f, dashed = false, yMapper = ::yLeft)
+            val scaleMetric = if (model.scaleKind == SecondaryScaleKind.SCALE_FLOW_GPS) ChartMetric.FLOW else ChartMetric.WEIGHT
+            drawSeries(model.scaleSegments, scaleMetric, palette.coffeeFlow, 5f, dashed = false, yMapper = ::yLeft)
         }
         if (options.showPressure && model.pressureSegments.isNotEmpty()) {
-            drawSeries(model.pressureSegments, palette.pressure, 6.2f, dashed = false, yMapper = ::yLeft)
+            drawSeries(model.pressureSegments, ChartMetric.PRESSURE, palette.pressure, 6.2f, dashed = false, yMapper = ::yLeft)
             // Peak pressure badge
             val peak = model.pressureSegments.flatten().maxByOrNull { it.value }
             if (peak != null && peak.value >= 0.5f) {

@@ -128,6 +128,7 @@ internal data class ShotPrintModel(
     val tempAxisLow: Int,
     val tempAxisHigh: Int,
     val tempTickStep: Int,
+    val nonBrewingBreakSec: List<Float> = emptyList(),
 ) {
     val hasChartSamples: Boolean
         get() = pressureSegments.isNotEmpty() || waterFlowSegments.isNotEmpty() ||
@@ -275,6 +276,7 @@ internal object ShotPrintReceiptBuilder {
             tempAxisLow = tempLow,
             tempAxisHigh = tempHigh,
             tempTickStep = tempStep,
+            nonBrewingBreakSec = validPoints.mapNotNull { pt -> (pt.elapsedMs / 1000f).takeIf { pt.brewing == false } },
         )
     }
 
