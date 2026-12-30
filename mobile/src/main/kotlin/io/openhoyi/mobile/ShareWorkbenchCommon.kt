@@ -757,6 +757,7 @@ internal class ShareChipFlowLayout(
     private val hGap: Int,
     private val vGap: Int,
     private val maxRows: Int = Int.MAX_VALUE,
+    private val centerHorizontal: Boolean = false,
 ) : ViewGroup(context) {
     override fun generateDefaultLayoutParams() = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
 
@@ -802,10 +803,40 @@ internal class ShareChipFlowLayout(
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val available = width
-        var x = 0
-        var y = 0
-        var rowH = 0
-        var rowCount = 1
+        if (!centerHorizontal) {
+            var x = 0
+            var y = 0
+            var rowH = 0
+            var rowCount = 1
+            var overflow = false
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                if (child.visibility == GONE) continue
+                if (overflow) {
+                    child.layout(0, 0, 0, 0)
+                    continue
+                }
+                if (x > 0 && x + child.measuredWidth > available) {
+                    if (rowCount >= maxRows) {
+                        overflow = true
+                        child.layout(0, 0, 0, 0)
+                        continue
+                    }
+                    rowCount++
+                    y += rowH + vGap
+                    x = 0
+                    rowH = 0
+                }
+                val left = if (layoutDirection == LAYOUT_DIRECTION_RTL) available - x - child.measuredWidth else x
+                child.layout(left, y, left + child.measuredWidth, y + child.measuredHeight)
+                x += child.measuredWidth + hGap
+                rowH = max(rowH, child.measuredHeight)
+            }
+            return
+        }
+        val rows = mutableListOf<MutableList<View>>()
+        var currentRow = mutableListOf<View>()
+        var currentRowW = 0
         var overflow = false
         for (i in 0 until childCount) {
             val child = getChildAt(i)
@@ -814,21 +845,35 @@ internal class ShareChipFlowLayout(
                 child.layout(0, 0, 0, 0)
                 continue
             }
-            if (x > 0 && x + child.measuredWidth > available) {
-                if (rowCount >= maxRows) {
+            val needed = if (currentRow.isEmpty()) child.measuredWidth else hGap + child.measuredWidth
+            if (currentRow.isNotEmpty() && currentRowW + needed > available) {
+                if (rows.size + 1 >= maxRows) {
                     overflow = true
                     child.layout(0, 0, 0, 0)
                     continue
                 }
-                rowCount++
-                y += rowH + vGap
-                x = 0
-                rowH = 0
+                rows += currentRow
+                currentRow = mutableListOf(child)
+                currentRowW = child.measuredWidth
+            } else {
+                currentRow += child
+                currentRowW += needed
             }
-            val left = if (layoutDirection == LAYOUT_DIRECTION_RTL) available - x - child.measuredWidth else x
-            child.layout(left, y, left + child.measuredWidth, y + child.measuredHeight)
-            x += child.measuredWidth + hGap
-            rowH = max(rowH, child.measuredHeight)
+        }
+        if (currentRow.isNotEmpty()) rows += currentRow
+        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        var y = 0
+        rows.forEach { row ->
+            val rowH = row.maxOf { it.measuredHeight }
+            val rowW = row.sumOf { it.measuredWidth } + hGap * (row.size - 1).coerceAtLeast(0)
+            var x = ((available - rowW) / 2).coerceAtLeast(0)
+            row.forEach { child ->
+                val top = y + (rowH - child.measuredHeight) / 2
+                val left = if (rtl) available - x - child.measuredWidth else x
+                child.layout(left, top, left + child.measuredWidth, top + child.measuredHeight)
+                x += child.measuredWidth + hGap
+            }
+            y += rowH + vGap
         }
     }
 }

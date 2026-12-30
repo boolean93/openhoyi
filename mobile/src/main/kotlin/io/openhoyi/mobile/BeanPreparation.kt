@@ -63,6 +63,7 @@ internal class BeanPreparation(
         val machineTimingInterrupted: Boolean? = null,
         val stopReason: String? = null,
         val endedAtMs: Long? = null,
+        val isLowPressureProfile: Boolean = CurveSequenceDocument.isSequenceId(curveId),
         val points: List<ShotPoint> = emptyList(),
         val completionWeight: ExtractionScaleReadout.CompletionWeight? = null,
     )
@@ -582,7 +583,11 @@ internal class BeanPreparation(
             }
 
             val curveId = evidence?.curveId ?: entry.observation.curveId
-            val source = RealExtractionClassifier.inferSource(curveId, evidence?.slot, state.passiveClaimed)
+            val source = RealExtractionClassifier.inferSource(
+                curveId = curveId,
+                slot = evidence?.slot ?: entry.observation.slot,
+                passiveClaimed = state.passiveClaimed,
+            )
             val withinWindow = if (source == RealExtractionClassifier.Source.APP_CURVE) {
                 true
             } else {
@@ -602,6 +607,8 @@ internal class BeanPreparation(
                     machineTimingInterrupted = evidence?.machineTimingInterrupted
                         ?: entry.observation.machineTimingInterrupted,
                     stopReason = evidence?.stopReason ?: entry.observation.reason,
+                    isLowPressureProfile = evidence?.isLowPressureProfile
+                        ?: CurveSequenceDocument.isSequenceId(curveId),
                     withinPassiveWindow = withinWindow,
                     points = evidence?.points.orEmpty(),
                     completionWeight = evidence?.completionWeight,

@@ -90,7 +90,7 @@ class RealExtractionClassifierTest {
 
     @Test
     fun turboShotAndRistrettoShortExtractionsAreNotFalseRejected() {
-        // Turbo shot: 12s, 6 bar, 45g yield
+        // Turbo shot: 12s App curve, 6 bar, 45g yield
         val turbo = RealExtractionClassifier.classify(
             RealExtractionClassifier.Input(
                 status = ShotHistory.Status.ENDED,
@@ -103,6 +103,20 @@ class RealExtractionClassifierTest {
             ),
         )
         assertTrue(turbo.isRealExtraction)
+
+        // 15s Turbo shot on right lever auto
+        val rightLeverTurbo = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.RIGHT_LEVER_AUTO,
+                curveId = "factory-v3-002",
+                observedRunning = true,
+                observedMachineElapsedSeconds = 15,
+                points = brewingPoints(15, pressureTenths = 60, flowTenths = 38, waterPerSecTenths = 55, beverageEndHundredths = 4500),
+                completionWeight = ExtractionScaleReadout.CompletionWeight(4500, ExtractionScaleReadout.Source.BEVERAGE),
+            ),
+        )
+        assertTrue(rightLeverTurbo.isRealExtraction)
 
         // Ristretto without scale: 15s, 9 bar, 22g yield (~55 mL total machine water)
         val ristrettoNoScale = RealExtractionClassifier.classify(
@@ -275,10 +289,29 @@ class RealExtractionClassifierTest {
         )
         assertFalse(rightLeverNoScale.isRealExtraction)
         assertEquals(RealExtractionClassifier.Reason.SUSPECTED_BACKFLUSH, rightLeverNoScale.reason)
+
+        // Blind-basket backflush with ESTIMATED scale bump (no confirmed tare) is still rejected
+        val backflushWithEstimatedBump = blindBasketBackflushPoints(16, withScaleZero = false).mapIndexed { idx, p ->
+            p.copy(
+                beverageHundredthsGram = if (idx >= 12) 800 else 0,
+                beverageSource = BeverageWeightSource.ESTIMATED,
+            )
+        }
+        val manualBackflushBump = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.LEFT_LEVER_MANUAL,
+                curveId = ShotHistory.MANUAL_CURVE_ID,
+                observedMachineElapsedSeconds = 16,
+                points = backflushWithEstimatedBump,
+            ),
+        )
+        assertFalse(manualBackflushBump.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.SUSPECTED_BACKFLUSH, manualBackflushBump.reason)
     }
 
     @Test
-    fun leftLeverManualShortRinseAndZeroPressureLongFlushAreRejected() {
+    fun leftLeverManualShortRinseAndFourteenSecondFlushAreRejected() {
         // Short rinse (< 12s)
         val shortRinse = RealExtractionClassifier.classify(
             RealExtractionClassifier.Input(
@@ -293,7 +326,22 @@ class RealExtractionClassifierTest {
         assertFalse(shortRinse.isRealExtraction)
         assertEquals(RealExtractionClassifier.Reason.SHORT_MANUAL_RINSE, shortRinse.reason)
 
-        // Long zero-pressure flush (>= 12s, e.g. 18s at 0 bar, no scale)
+        // 14s flush (below new 15s passive floor, even with pressure or scale)
+        val fourteenSecFlush = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.LEFT_LEVER_MANUAL,
+                curveId = ShotHistory.MANUAL_CURVE_ID,
+                observedMachineElapsedSeconds = 14,
+                machineTimingInterrupted = false,
+                points = brewingPoints(14, pressureTenths = 80, flowTenths = 20, beverageEndHundredths = 3000),
+                completionWeight = ExtractionScaleReadout.CompletionWeight(3000, ExtractionScaleReadout.Source.BEVERAGE),
+            ),
+        )
+        assertFalse(fourteenSecFlush.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.TOO_SHORT, fourteenSecFlush.reason)
+
+        // Long zero-pressure flush (>= 15s, no scale)
         val longZeroPressureFlush = RealExtractionClassifier.classify(
             RealExtractionClassifier.Input(
                 status = ShotHistory.Status.ENDED,
@@ -307,7 +355,7 @@ class RealExtractionClassifierTest {
         assertFalse(longZeroPressureFlush.isRealExtraction)
         assertEquals(RealExtractionClassifier.Reason.LOW_PRESSURE_RINSE, longZeroPressureFlush.reason)
 
-        // Long manual flush with scale reading 0g (even if pressure wasn't zero)
+        // Long manual flush with scale reading 0g
         val flushWithScaleZero = RealExtractionClassifier.classify(
             RealExtractionClassifier.Input(
                 status = ShotHistory.Status.ENDED,
@@ -323,20 +371,154 @@ class RealExtractionClassifierTest {
     }
 
     @Test
-    fun leftLeverManualRealExtractionQualifiesInsideWindowAndRejectsOutsideWindow() {
+    fun hotWaterCupWarmingOnScaleAndWaterHammerSpikeAreRejectedOnPhysicalLevers() {
+        // 18s 0-bar hot-water flush into a cup sitting on the scale (50g water collected!)
+        val leftHotWaterOnScale = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.LEFT_LEVER_MANUAL,
+                curveId = ShotHistory.MANUAL_CURVE_ID,
+                observedMachineElapsedSeconds = 18,
+                points = brewingPoints(18, pressureTenths = 2, flowTenths = 60, waterPerSecTenths = 60, beverageEndHundredths = 5000),
+                completionWeight = ExtractionScaleReadout.CompletionWeight(5000, ExtractionScaleReadout.Source.BEVERAGE),
+            ),
+        )
+        assertFalse(leftHotWaterOnScale.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.LOW_PRESSURE_RINSE, leftHotWaterOnScale.reason)
+
+        val rightHotWaterOnScale = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.RIGHT_LEVER_AUTO,
+                curveId = ShotHistory.LEVER_AUTO_CURVE_ID,
+                observedMachineElapsedSeconds = 16,
+                points = brewingPoints(16, pressureTenths = 3, flowTenths = 55, waterPerSecTenths = 55, beverageEndHundredths = 5000),
+                completionWeight = ExtractionScaleReadout.CompletionWeight(5000, ExtractionScaleReadout.Source.BEVERAGE),
+            ),
+        )
+        assertFalse(rightHotWaterOnScale.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.LOW_PRESSURE_RINSE, rightHotWaterOnScale.reason)
+
+        // 15s open-group flush with single-frame 2.5 bar water-hammer spike (no sustained >= 2.0 bar)
+        val spikePoints = brewingPoints(15, pressureTenths = 2, flowTenths = 65, waterPerSecTenths = 65).mapIndexed { idx, p ->
+            if (idx == 2) p.copy(pressureTenthsBar = 26) else p
+        }
+        val waterHammer = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.LEFT_LEVER_MANUAL,
+                curveId = ShotHistory.MANUAL_CURVE_ID,
+                observedMachineElapsedSeconds = 15,
+                points = spikePoints,
+            ),
+        )
+        assertFalse(waterHammer.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.LOW_PRESSURE_RINSE, waterHammer.reason)
+
+        // High-flow low-resistance flush: 4 frames briefly hit 2.6 bar, but median pressure < 1.5 bar & >= 45mL water
+        val highFlowLowRes = brewingPoints(16, pressureTenths = 8, flowTenths = 55, waterPerSecTenths = 55).mapIndexed { idx, p ->
+            if (idx in 1..4) p.copy(pressureTenthsBar = 26) else p
+        }
+        val highFlowResult = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.RIGHT_LEVER_AUTO,
+                curveId = ShotHistory.LEVER_AUTO_CURVE_ID,
+                observedMachineElapsedSeconds = 16,
+                points = highFlowLowRes,
+            ),
+        )
+        assertFalse(highFlowResult.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.LOW_PRESSURE_RINSE, highFlowResult.reason)
+    }
+
+    @Test
+    fun missingSamplesAndTransientEstimatedCupBumpDoNotAutoDeductOnPhysicalLevers() {
+        // Missing sample points on passive lever with no confirmed scale beverage -> conservative reject
+        val missingSamples = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.LEFT_LEVER_MANUAL,
+                curveId = ShotHistory.MANUAL_CURVE_ID,
+                observedRunning = true,
+                observedMachineElapsedSeconds = 20,
+                points = emptyList(),
+            ),
+        )
+        assertFalse(missingSamples.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.LOW_PRESSURE_RINSE, missingSamples.reason)
+
+        // Transient ESTIMATED scale spike (bump to 40g at 8s, settles back to 0g at tail) -> rejected
+        val bumpedPoints = (0..18).map { sec ->
+            ShotPoint(
+                elapsedMs = sec * 1000L,
+                pressureTenthsBar = 85,
+                machineFlowTenthsMlPerSecond = 20,
+                waterTenthsMl = sec * 25,
+                temperatureHundredthsC = 9300,
+                weightHundredthsGram = if (sec == 8) 4000 else 0,
+                brewing = true,
+                statusBits = 0x40,
+                beverageHundredthsGram = if (sec == 8) 4000 else 0,
+                beverageSource = BeverageWeightSource.ESTIMATED,
+            )
+        }
+        val estimatedBump = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.LEFT_LEVER_MANUAL,
+                curveId = ShotHistory.MANUAL_CURVE_ID,
+                observedMachineElapsedSeconds = 18,
+                points = bumpedPoints,
+            ),
+        )
+        assertFalse(estimatedBump.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.LOW_BEVERAGE_WEIGHT, estimatedBump.reason)
+    }
+
+    @Test
+    fun leftLeverManualRealExtractionAndWhitelistedSlowPourOverQualify() {
         val qualifiedNoScale = RealExtractionClassifier.classify(
             RealExtractionClassifier.Input(
                 status = ShotHistory.Status.ENDED,
                 source = RealExtractionClassifier.Source.LEFT_LEVER_MANUAL,
                 curveId = ShotHistory.MANUAL_CURVE_ID,
-                observedMachineElapsedSeconds = 13,
+                observedMachineElapsedSeconds = 16,
                 machineTimingInterrupted = false,
                 withinPassiveWindow = true,
-                points = brewingPoints(13, pressureTenths = 85, flowTenths = 18, waterPerSecTenths = 35),
+                points = brewingPoints(16, pressureTenths = 85, flowTenths = 18, waterPerSecTenths = 35),
             ),
         )
         assertTrue(qualifiedNoScale.isRealExtraction)
         assertEquals(RealExtractionClassifier.Reason.QUALIFIED, qualifiedNoScale.reason)
+
+        // Manual slow pour-over: >= 25s, CONFIRMED >= 15g, avg flow <= 4.5 mL/s -> QUALIFIED
+        val slowPourOver = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.LEFT_LEVER_MANUAL,
+                curveId = ShotHistory.MANUAL_CURVE_ID,
+                observedMachineElapsedSeconds = 28,
+                points = brewingPoints(28, pressureTenths = 3, flowTenths = 32, waterPerSecTenths = 32, beverageEndHundredths = 2500, beverageSource = BeverageWeightSource.CONFIRMED),
+                completionWeight = ExtractionScaleReadout.CompletionWeight(2500, ExtractionScaleReadout.Source.BEVERAGE),
+            ),
+        )
+        assertTrue(slowPourOver.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.QUALIFIED, slowPourOver.reason)
+
+        // 28s fast hot-water flush on scale (avg flow 6.0 mL/s) -> still REJECTED
+        val fastHotWaterLong = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.LEFT_LEVER_MANUAL,
+                curveId = ShotHistory.MANUAL_CURVE_ID,
+                observedMachineElapsedSeconds = 28,
+                points = brewingPoints(28, pressureTenths = 2, flowTenths = 60, waterPerSecTenths = 60, beverageEndHundredths = 6000, beverageSource = BeverageWeightSource.CONFIRMED),
+                completionWeight = ExtractionScaleReadout.CompletionWeight(6000, ExtractionScaleReadout.Source.BEVERAGE),
+            ),
+        )
+        assertFalse(fastHotWaterLong.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.LOW_PRESSURE_RINSE, fastHotWaterLong.reason)
 
         val outsideWindow = RealExtractionClassifier.classify(
             RealExtractionClassifier.Input(
@@ -355,7 +537,7 @@ class RealExtractionClassifierTest {
     }
 
     @Test
-    fun rightLeverAutoTargetWeightStopQualifiesBeforeTwelveSecondsAtEightGrams() {
+    fun rightLeverAutoTargetWeightStopRequiresRealPressureAndWhitelistsLowPressureRecipe() {
         val targetWeightFastShot = RealExtractionClassifier.classify(
             RealExtractionClassifier.Input(
                 status = ShotHistory.Status.ENDED,
@@ -371,7 +553,23 @@ class RealExtractionClassifierTest {
         assertTrue(targetWeightFastShot.isRealExtraction)
         assertEquals(RealExtractionClassifier.Reason.QUALIFIED, targetWeightFastShot.reason)
 
-        // Localized Chinese terminal reason from MobileService also recognized
+        // 0-bar water catch triggering TARGET_WEIGHT stop before 15s -> REJECTED!
+        val zeroBarTargetStop = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.RIGHT_LEVER_AUTO,
+                curveId = ShotHistory.LEVER_AUTO_CURVE_ID,
+                observedMachineElapsedSeconds = 9,
+                stopReason = StopReason.TARGET_WEIGHT.name,
+                withinPassiveWindow = true,
+                points = brewingPoints(9, pressureTenths = 0, flowTenths = 60, beverageEndHundredths = 3000),
+                completionWeight = ExtractionScaleReadout.CompletionWeight(3000, ExtractionScaleReadout.Source.BEVERAGE),
+            ),
+        )
+        assertFalse(zeroBarTargetStop.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.LOW_PRESSURE_RINSE, zeroBarTargetStop.reason)
+
+        // Localized Chinese terminal reason from MobileService with real pressure
         val chineseReasonStop = RealExtractionClassifier.classify(
             RealExtractionClassifier.Input(
                 status = ShotHistory.Status.ENDED,
@@ -386,7 +584,7 @@ class RealExtractionClassifierTest {
         )
         assertTrue(chineseReasonStop.isRealExtraction)
 
-        // Below 8.0 g target stop before 12s is still rejected as too short
+        // Below 8.0 g target stop before 15s is still rejected as too short
         val tooLightTargetStop = RealExtractionClassifier.classify(
             RealExtractionClassifier.Input(
                 status = ShotHistory.Status.ENDED,
@@ -402,15 +600,30 @@ class RealExtractionClassifierTest {
         assertFalse(tooLightTargetStop.isRealExtraction)
         assertEquals(RealExtractionClassifier.Reason.TOO_SHORT, tooLightTargetStop.reason)
 
+        // Right-lever whitelisted low-pressure recipe (>= 20s and >= 40 mL water, no scale) -> QUALIFIED
+        val lowPressureRecipeNoScale = RealExtractionClassifier.classify(
+            RealExtractionClassifier.Input(
+                status = ShotHistory.Status.ENDED,
+                source = RealExtractionClassifier.Source.RIGHT_LEVER_AUTO,
+                curveId = "draft-pourover-1",
+                observedMachineElapsedSeconds = 22,
+                isLowPressureProfile = true,
+                withinPassiveWindow = true,
+                points = brewingPoints(22, pressureTenths = 5, flowTenths = 30, waterPerSecTenths = 30),
+            ),
+        )
+        assertTrue(lowPressureRecipeNoScale.isRealExtraction)
+        assertEquals(RealExtractionClassifier.Reason.QUALIFIED, lowPressureRecipeNoScale.reason)
+
         // Right lever auto without scale at 0 bar is rejected as low-pressure rinse
         val rightLeverEmptyFlush = RealExtractionClassifier.classify(
             RealExtractionClassifier.Input(
                 status = ShotHistory.Status.ENDED,
                 source = RealExtractionClassifier.Source.RIGHT_LEVER_AUTO,
                 curveId = ShotHistory.LEVER_AUTO_CURVE_ID,
-                observedMachineElapsedSeconds = 15,
+                observedMachineElapsedSeconds = 16,
                 withinPassiveWindow = true,
-                points = brewingPoints(15, pressureTenths = 0, flowTenths = 45),
+                points = brewingPoints(16, pressureTenths = 0, flowTenths = 45),
             ),
         )
         assertFalse(rightLeverEmptyFlush.isRealExtraction)

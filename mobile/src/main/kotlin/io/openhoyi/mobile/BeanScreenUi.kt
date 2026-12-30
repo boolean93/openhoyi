@@ -683,30 +683,12 @@ internal fun ThemedActivity.showBeanCurvePickerDialog(
     currentCurveId: String?,
     allowClear: Boolean = true,
     onSelected: (String?) -> Unit,
-): android.app.AlertDialog {
-    val app = application as MobileApplication
-    val startable = app.curves.items.filter { app.curves.canStart(it) }
-    val items = app.curveUsageResult.getOrNull()?.let { ledger ->
-        CurveOrdering.sort(startable, CurveSortMode.RECENT, ledger)
-    } ?: startable
-    val labels = mutableListOf<String>()
-    val ids = mutableListOf<String?>()
-    if (allowClear) {
-        labels += getString(R.string.beans_default_curve_clear)
-        ids += null
-    }
-    items.forEach { item ->
-        val summary = CurveListRowSummary.format(this, item, null).subtitle
-        val mark = if (item.id == currentCurveId) "✓ " else ""
-        labels += if (summary.isNotBlank()) "$mark${item.name}\n$summary" else "$mark${item.name}"
-        ids += item.id
-    }
-    val dialog = AppDialog.choices(this, getString(R.string.beans_default_curve_picker_title), labels) { index ->
-        onSelected(ids[index])
-    }
-    if (this is MainActivity) trackDialog(dialog)
-    return dialog
-}
+): android.app.AlertDialog = BeanCurvePickerDialog.show(
+    activity = this,
+    currentCurveId = currentCurveId,
+    allowClear = allowClear,
+    onSelected = onSelected,
+)
 
 internal object BeanEventTimeFormat {
     fun formatTableCell(
