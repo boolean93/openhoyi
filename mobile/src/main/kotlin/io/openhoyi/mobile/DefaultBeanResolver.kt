@@ -511,6 +511,7 @@ internal object DefaultBeanShotBinder {
                     observedSampleCoverageMs = evidence.observedSampleCoverageMs,
                     machineTimingInterrupted = evidence.machineTimingInterrupted,
                     stopReason = evidence.stopReason,
+                    isLowPressureProfile = evidence.isLowPressureProfile,
                     withinPassiveWindow = true,
                     points = evidence.points,
                     completionWeight = evidence.completionWeight,

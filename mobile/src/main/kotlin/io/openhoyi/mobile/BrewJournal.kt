@@ -25,6 +25,7 @@ internal class BrewJournal(private val storage: Storage,
         val timingEvidenceVersion: Int = 0,
         val observedSampleCoverageMs: Long? = null,
         val machineTimingInterrupted: Boolean? = null,
+        val slot: Int? = null,
     )
     data class Notes(
         val beanId: String? = null,
@@ -167,12 +168,15 @@ internal class BrewJournal(private val storage: Storage,
                 val prior = previous.observation
                 sameIdentity(prior, value)
                 val base = when {
-                    prior.status !in setOf("ENDED", "NOT_STARTED") && value.status in setOf("ENDED", "NOT_STARTED") -> value
+                    prior.status !in setOf("ENDED", "NOT_STARTED") && value.status in setOf("ENDED", "NOT_STARTED") ->
+                        value.copy(slot = value.slot ?: prior.slot)
                     prior.status == value.status -> prior.copy(
                         observedMachineElapsedSeconds = prior.observedMachineElapsedSeconds ?: value.observedMachineElapsedSeconds,
                         timingEvidenceVersion = maxOf(prior.timingEvidenceVersion, value.timingEvidenceVersion),
-                        observedSampleCoverageMs = prior.observedSampleCoverageMs ?: value.observedSampleCoverageMs)
-                    else -> prior
+                        observedSampleCoverageMs = prior.observedSampleCoverageMs ?: value.observedSampleCoverageMs,
+                        slot = prior.slot ?: value.slot,
+                    )
+                    else -> prior.copy(slot = prior.slot ?: value.slot)
                 }
                 previous.copy(observation = mergeInterruption(base, prior, value))
             }
@@ -284,6 +288,7 @@ internal class BrewJournal(private val storage: Storage,
         require(value.elapsedMs == null || value.elapsedMs >= 0)
         require(value.status in setOf("STARTING", "RUNNING", "STOP_REQUESTED", "ENDED", "UNKNOWN", "NOT_STARTED"))
         require(value.reason == null || value.reason.length <= 16000)
+        require(value.slot == null || value.slot in 1..9)
     }
     private fun validate(notes: Notes) {
         require((notes.beanId == null) == (notes.beanName == null))
@@ -298,7 +303,9 @@ internal class BrewJournal(private val storage: Storage,
         val array = JSONArray()
         val withInterruption = includeInterruption && values.values.any { it.observation.machineTimingInterrupted != null }
         val withV5Notes = values.values.any { it.notes.rating != null || it.notes.notesUpdatedAtMs != null }
+        val withV6Slot = values.values.any { it.observation.slot != null }
         val schema = when {
+            withV6Slot -> 6
             withV5Notes -> 5
             withInterruption -> 4
             else -> 3
@@ -318,6 +325,9 @@ internal class BrewJournal(private val storage: Storage,
                 .apply {
                     if (schema >= 4) {
                         put("machineTimingInterrupted", if (withInterruption) (shot.machineTimingInterrupted ?: JSONObject.NULL) else JSONObject.NULL)
+                    }
+                    if (schema >= 6) {
+                        put("slot", shot.slot ?: JSONObject.NULL)
                     }
                 })
                 .put("notes", JSONObject().put("beanId", notes.beanId ?: JSONObject.NULL).put("beanName", notes.beanName ?: JSONObject.NULL)
@@ -339,7 +349,7 @@ internal class BrewJournal(private val storage: Storage,
             require(root is JSONObject && tokenizer.nextClean() == '\u0000') { "Trailing or invalid journal input" }
             keys(root, setOf("schema", "entries", "checksum"))
             val schema = number(root, "schema")
-            require(schema in 1L..5L) { "Unknown journal schema" }
+            require(schema in 1L..6L) { "Unknown journal schema" }
             val array = root.getJSONArray("entries")
             require(root.get("checksum") is String && root.getString("checksum") == checksum(array)) { "Journal checksum mismatch" }
             val result = linkedMapOf<String, Entry>()
@@ -348,7 +358,8 @@ internal class BrewJournal(private val storage: Storage,
                 keys(item, setOf("shot", "notes"))
                 val shot = item.getJSONObject("shot")
                 val timingKeys = if (schema >= 2L) setOf("observedMachineElapsedSeconds", "timingEvidenceVersion") else emptySet()
-                keys(shot, (if (schema >= 4L) setOf("machineTimingInterrupted") else emptySet()) +
+                keys(shot, (if (schema >= 6L) setOf("slot") else emptySet()) +
+                    (if (schema >= 4L) setOf("machineTimingInterrupted") else emptySet()) +
                     (if (schema >= 3L) setOf("observedSampleCoverageMs") else emptySet()) + timingKeys + setOf("id", "curveId", "startedAtMs", "endedAtMs", "elapsedMs", "status", "reason", "weightHundredthsGram"))
                 val weight = nullableNumber(shot, "weightHundredthsGram")
                 require(weight == null || weight in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong())
@@ -358,7 +369,8 @@ internal class BrewJournal(private val storage: Storage,
                     if (timingKeys.isEmpty()) 0 else number(shot, "timingEvidenceVersion").also { require(it in 0..1) }.toInt(),
                     if (schema >= 3L) nullableNumber(shot, "observedSampleCoverageMs") else null,
                     if (schema >= 4L && !shot.isNull("machineTimingInterrupted"))
-                        (shot.get("machineTimingInterrupted") as? Boolean ?: error("Invalid timing interruption")) else null)
+                        (shot.get("machineTimingInterrupted") as? Boolean ?: error("Invalid timing interruption")) else null,
+                    if (schema >= 6L) nullableNumber(shot, "slot")?.also { require(it in 1L..9L) }?.toInt() else null)
                 val note = item.getJSONObject("notes")
                 val noteKeys = setOf("beanId", "beanName", "doseMg", "grind", "curveExpectation", "taste", "nextAdjustment") +
                     (if (schema >= 5L) setOf("rating", "notesUpdatedAtMs") else emptySet())

@@ -195,4 +195,35 @@ class BrewJournalTest {
         rejects { reopened.edit("shot", loadedNotes.copy(rating = 0)) }
         rejects { reopened.edit("shot", loadedNotes.copy(rating = 6)) }
     }
+
+    @Test fun schemaSixSlotRoundTripsAndReadsLegacySchemaFiveCleanly() {
+        val store = Store()
+        val journal = BrewJournal(store)
+        val legacyObs = shot("legacy-shot").copy(status = "ENDED", endedAtMs = 200, elapsedMs = 100)
+        journal.observe(legacyObs)
+        assertEquals(3, org.json.JSONObject(store.document!!).getInt("schema"))
+        assertNull(BrewJournal(store).find("legacy-shot")?.observation?.slot)
+
+        // Adding an entry with slot = 9 upgrades to schema 6 and preserves slot across reload & historySummary()
+        val leverObs = shot("right-lever-shot").copy(
+            curveId = "factory-v3-001",
+            status = "ENDED",
+            endedAtMs = 30_000,
+            elapsedMs = 29_900,
+            reason = "目标液重停机",
+            slot = ShotHistory.RIGHT_LEVER_SLOT,
+        )
+        journal.observe(leverObs)
+        assertEquals(6, org.json.JSONObject(store.document!!).getInt("schema"))
+
+        val reopened = BrewJournal(store)
+        val loaded = reopened.find("right-lever-shot")!!.observation
+        assertEquals(ShotHistory.RIGHT_LEVER_SLOT, loaded.slot)
+        assertEquals(ShotHistory.RIGHT_LEVER_SLOT, loaded.historySummary().slot)
+        assertNull(reopened.find("legacy-shot")!!.observation.slot)
+
+        // Invalid slot values outside 1..9 are rejected
+        rejects { reopened.observe(shot("bad-slot").copy(slot = 0)) }
+        rejects { reopened.observe(shot("bad-slot-2").copy(slot = 10)) }
+    }
 }

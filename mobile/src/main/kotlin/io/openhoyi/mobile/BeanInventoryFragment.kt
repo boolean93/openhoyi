@@ -502,43 +502,63 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             productStyle.add(metadata, brewLoopCard, BeanDetailBentoTokens.CARD_GAP_DP)
             productStyle.add(brewLoopCard, productStyle.text(getString(R.string.beans_brew_loop_title), TaskProductVisualStyle.section,
                 "product/inventory/brew-loop/title"))
-            DefaultBeanUi.addDefaultBeanRow(
-                activity = host,
-                app = app,
-                style = productStyle,
-                parent = brewLoopCard,
-                beanId = item.batch.bean.id,
-                batchId = item.batch.id,
-                beanName = resolvedName,
-                tagPrefix = "product/inventory",
-                onChanged = { rerender.run() },
-            )
-            productStyle.divider(brewLoopCard, 4, 2)
-            val curveRow = productStyle.row("product/inventory/default-curve").apply {
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = productStyle.dp(48)
-                isClickable = true
-                isFocusable = true
-                productStyle.clickable(this)
-                setPadding(productStyle.dp(4), productStyle.dp(6), productStyle.dp(4), productStyle.dp(6))
-                setOnClickListener {
-                    host.showBeanCurvePickerDialog(boundCurveId, allowClear = true) { pickedId ->
-                        runCatching { app.beanMetadataResult.getOrThrow().setDefaultCurveId(item.batch.bean.id, pickedId) }
-                        rerender.run()
+            if (productStyle.studio) {
+                DefaultBeanUi.addStudioBrewLoopSlots(
+                    activity = host,
+                    app = app,
+                    style = productStyle,
+                    parent = brewLoopCard,
+                    beanId = item.batch.bean.id,
+                    batchId = item.batch.id,
+                    beanName = resolvedName,
+                    boundCurveItem = boundCurveItem,
+                    onPickCurve = {
+                        host.showBeanCurvePickerDialog(boundCurveId, allowClear = true) { pickedId ->
+                            runCatching { app.beanMetadataResult.getOrThrow().setDefaultCurveId(item.batch.bean.id, pickedId) }
+                            rerender.run()
+                        }
+                    },
+                    onChanged = { rerender.run() },
+                )
+            } else {
+                DefaultBeanUi.addDefaultBeanRow(
+                    activity = host,
+                    app = app,
+                    style = productStyle,
+                    parent = brewLoopCard,
+                    beanId = item.batch.bean.id,
+                    batchId = item.batch.id,
+                    beanName = resolvedName,
+                    tagPrefix = "product/inventory",
+                    onChanged = { rerender.run() },
+                )
+                productStyle.divider(brewLoopCard, 4, 2)
+                val curveRow = productStyle.row("product/inventory/default-curve").apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = productStyle.dp(48)
+                    isClickable = true
+                    isFocusable = true
+                    productStyle.clickable(this)
+                    setPadding(productStyle.dp(4), productStyle.dp(6), productStyle.dp(4), productStyle.dp(6))
+                    setOnClickListener {
+                        host.showBeanCurvePickerDialog(boundCurveId, allowClear = true) { pickedId ->
+                            runCatching { app.beanMetadataResult.getOrThrow().setDefaultCurveId(item.batch.bean.id, pickedId) }
+                            rerender.run()
+                        }
                     }
                 }
+                val curveCol = productStyle.column()
+                productStyle.add(curveCol, productStyle.text(getString(R.string.beans_default_curve_label), TaskProductVisualStyle.auxiliary, secondary = true))
+                productStyle.add(curveCol, productStyle.text(
+                    boundCurveItem?.name ?: getString(R.string.beans_default_curve_unset),
+                    TaskProductVisualStyle.body,
+                    "product/inventory/default-curve/value",
+                    secondary = boundCurveItem == null,
+                ), 2)
+                curveRow.addView(curveCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = productStyle.dp(8) })
+                curveRow.addView(HomeVisualIcon(host, "chevron", productStyle.muted), LinearLayout.LayoutParams(productStyle.dp(18), productStyle.dp(18)))
+                productStyle.add(brewLoopCard, curveRow, 6)
             }
-            val curveCol = productStyle.column()
-            productStyle.add(curveCol, productStyle.text(getString(R.string.beans_default_curve_label), TaskProductVisualStyle.auxiliary, secondary = true))
-            productStyle.add(curveCol, productStyle.text(
-                boundCurveItem?.name ?: getString(R.string.beans_default_curve_unset),
-                TaskProductVisualStyle.body,
-                "product/inventory/default-curve/value",
-                secondary = boundCurveItem == null,
-            ), 2)
-            curveRow.addView(curveCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = productStyle.dp(8) })
-            curveRow.addView(HomeVisualIcon(host, "chevron", productStyle.muted), LinearLayout.LayoutParams(productStyle.dp(18), productStyle.dp(18)))
-            productStyle.add(brewLoopCard, curveRow, 6)
             val lastParams = listOfNotNull(
                 lastDoseMg?.let { getString(R.string.beans_last_dose_value, BeanQuantity.formatGrams(it)) },
                 lastGrind?.let { getString(R.string.beans_last_grind_value, it) },
@@ -630,6 +650,8 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     })
             }
             val events = inventory.events().asReversed().filter { it.batchId == item.batch.id }.take(3)
+            val shotLookup = BeanLedgerReasonFormatter.buildLookup(app)
+            val reasonLabels = BeanLedgerReasonFormatter.Labels.from(host)
             if (events.isEmpty()) HoyiUi.label(host, eventsHost, getString(R.string.beans_ledger_empty), TaskVisualTokens.BODY_SP, muted = true)
             events.forEach { event ->
                 val kind = getString(when (event.kind) {
@@ -638,7 +660,8 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                     io.openhoyi.bean.InventoryEventKind.ADJUST -> R.string.beans_event_adjust
                 })
                 val delta = (if (event.deltaMg > 0) "+" else "") + BeanQuantity.formatGrams(event.deltaMg) + " g"
-                val reason = event.reason ?: "—"
+                val formattedReason = BeanLedgerReasonFormatter.formatForApp(host, app, event, shotLookup, reasonLabels)
+                val reason = formattedReason.fullText
                 val timeCell = BeanEventTimeFormat.formatTableCell(event.occurredAtEpochMs)
                 val timeDetail = BeanEventTimeFormat.detailLabel(host, event.occurredAtEpochMs)
                 val line = LinearLayout(host).apply {
@@ -658,15 +681,25 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 eventsHost.addView(line, LinearLayout.LayoutParams(-1, -2))
                 val cellKeys = listOf("type", "change", "time", "reason")
                 listOf(kind, delta, timeCell, reason).forEachIndexed { index, value ->
-                    productStyle.text(value, TaskProductVisualStyle.body,
-                        "product/inventory/events/${event.eventId}/${cellKeys[index]}",
-                        secondary = index == 2 && event.occurredAtEpochMs == null).apply {
-                        line.addView(this)
-                        layoutParams = LinearLayout.LayoutParams(0, -2, eventWeights[index]).apply {
-                            if (index < eventWeights.lastIndex) marginEnd = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
+                    if (index == 3) {
+                        val reasonCell = BeanLedgerReasonFormatter.createCellView(
+                            context = host,
+                            style = productStyle,
+                            formatted = formattedReason,
+                            textTag = "product/inventory/events/${event.eventId}/${cellKeys[index]}",
+                        )
+                        line.addView(reasonCell, LinearLayout.LayoutParams(0, -2, eventWeights[index]))
+                    } else {
+                        productStyle.text(value, TaskProductVisualStyle.body,
+                            "product/inventory/events/${event.eventId}/${cellKeys[index]}",
+                            secondary = index == 2 && event.occurredAtEpochMs == null).apply {
+                            line.addView(this)
+                            layoutParams = LinearLayout.LayoutParams(0, -2, eventWeights[index]).apply {
+                                if (index < eventWeights.lastIndex) marginEnd = HoyiUi.dp(host, TaskVisualTokens.RELATED_GAP_DP)
+                            }
+                            if (index == 2) fontFeatureSettings = "tnum"
+                            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                         }
-                        if (index == 2) fontFeatureSettings = "tnum"
-                        maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                     }
                 }
             }
