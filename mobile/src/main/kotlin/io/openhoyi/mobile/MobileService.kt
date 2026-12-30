@@ -764,7 +764,40 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 scaleCapabilities = input.observation?.capabilities)
         }
     }
-    private fun refreshMock(runtime: MockDeviceRuntime, now: Long = elapsedNow()) {
+    val mockManualLeverActive: Boolean
+        get() = BuildConfig.MOCK_MODE && (mock?.manualLeverActive == true)
+
+    fun startMockManualLever(): String? {
+        if (!BuildConfig.MOCK_MODE) return null
+        val runtime = mock ?: return getString(R.string.service_unavailable)
+        if (ShotGate.active(shotState) || runtime.shotState == ExtractionState.RUNNING || passiveShot.active) {
+            return getString(R.string.service_shot_mock_running)
+        }
+        val now = elapsedNow()
+        val blocked = runtime.startManualLever(now)
+        if (blocked != null) return blocked
+        refreshMock(runtime, now, deferPassiveToCoffeeFrame = true)
+        snapshot.coffee?.let { onCoffeeFrame(it, now) }
+        handler.removeCallbacks(mockTick)
+        handler.postDelayed(mockTick, 200L)
+        return null
+    }
+
+    fun stopMockManualLever() {
+        if (!BuildConfig.MOCK_MODE) return
+        val runtime = mock ?: return
+        if (!runtime.manualLeverActive) return
+        runtime.stopManualLever()
+        val now = elapsedNow()
+        refreshMock(runtime, now, deferPassiveToCoffeeFrame = true)
+        snapshot.coffee?.let { onCoffeeFrame(it, now) }
+    }
+
+    private fun refreshMock(
+        runtime: MockDeviceRuntime,
+        now: Long = elapsedNow(),
+        deferPassiveToCoffeeFrame: Boolean = false,
+    ) {
         val previous = snapshot
         snapshot = runtime.sample(now).copy(candidates = previous.candidates,
             scanning = previous.scanning, nearbyScanPhase = previous.nearbyScanPhase,
@@ -776,10 +809,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             snapshot.scaleObservation?.let(::onScaleObservation)
                 ?: scaleTrend.observe(null, snapshot.scaleState, now)
         }
-        snapshot.coffee?.let {
-            if (mockExtractionOwner == null) {
-                observeExtractionScaleEndpoint(it, now, now, currentShot = true)
-                observeAppFeedbackEndCupCount(it, now, now)
+        if (!deferPassiveToCoffeeFrame) {
+            snapshot.coffee?.let {
+                if (mockExtractionOwner == null) {
+                    observeExtractionScaleEndpoint(it, now, now, currentShot = true)
+                    observeAppFeedbackEndCupCount(it, now, now)
+                }
             }
         }
     }
@@ -795,7 +830,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 return
             }
             val now = elapsedNow()
-            refreshMock(runtime, now)
+            val passiveMockFlow = runtime.manualLeverActive || passiveShot.active
+            refreshMock(runtime, now, deferPassiveToCoffeeFrame = passiveMockFlow)
+            if (passiveMockFlow) {
+                snapshot.coffee?.let { frame -> onCoffeeFrame(frame, now) }
+                handler.postDelayed(this, 200L)
+                return
+            }
             (snapshot.coffee as? IdleTelemetry)?.let { idle ->
                 val currentSettings = snapshot.settings
                 if (currentSettings != null && brewPreparation.observe(++idleSampleSerial,
@@ -7319,6 +7360,10 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (mock != null) {
             manualPresentation.disconnected(requireIdle = false, points = terminalManualPoints())
             finishBrewFeedback(false)
+            if (mock.manualLeverActive) {
+                mock.stopManualLever()
+                passiveShot.disconnected()
+            }
             if (ShotGate.active(shotState)) {
                 series.interruptElapsed()
                 mock.stop()

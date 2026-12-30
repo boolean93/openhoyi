@@ -123,6 +123,7 @@ internal data class ChartThemeTokens(
                     ChartMetric.FLOW -> 0xFF8CC2A0
                     ChartMetric.WATER_FLOW -> 0xFF4AC3D4
                     ChartMetric.TEMPERATURE -> 0xFFE5B97B
+                    ChartMetric.LEVER_OPENING -> 0xFFEEEEF4
                 } else when (metric) {
                     ChartMetric.PRESSURE -> 0xFF2B62D6
                     ChartMetric.WATER -> 0xFF3C4A63
@@ -130,6 +131,7 @@ internal data class ChartThemeTokens(
                     ChartMetric.FLOW -> 0xFF2F8057
                     ChartMetric.WATER_FLOW -> 0xFF00758F
                     ChartMetric.TEMPERATURE -> 0xFFA66E1B
+                    ChartMetric.LEVER_OPENING -> 0xFF1C1C21
                 }
             } else {
                 if (dark) when (metric) {
@@ -139,6 +141,7 @@ internal data class ChartThemeTokens(
                     ChartMetric.FLOW -> 0xFF4CD8A7
                     ChartMetric.WATER_FLOW -> 0xFF33C9E8
                     ChartMetric.TEMPERATURE -> 0xFFF6B655
+                    ChartMetric.LEVER_OPENING -> 0xFFEEEEF4
                 } else when (metric) {
                     ChartMetric.PRESSURE -> 0xFF1F6FD6
                     ChartMetric.WATER -> 0xFF6D5BD0
@@ -146,6 +149,7 @@ internal data class ChartThemeTokens(
                     ChartMetric.FLOW -> 0xFF0D9468
                     ChartMetric.WATER_FLOW -> 0xFF007796
                     ChartMetric.TEMPERATURE -> 0xFFD97706
+                    ChartMetric.LEVER_OPENING -> 0xFF1C1C21
                 }
             }
         )
@@ -181,6 +185,7 @@ internal class ExtractionHistoryVisualStyle(val context: Context) {
         ChartMetric.WATER_FLOW -> liveMetric(ChartMetric.WATER_FLOW)
         ChartMetric.YIELD -> if (palette.studio) pick("#B8652F", "#D98A56") else pick("#C33F78", "#FF8DB9")
         ChartMetric.TEMPERATURE -> temperature
+        ChartMetric.LEVER_OPENING -> liveMetric(ChartMetric.LEVER_OPENING)
     }
     /** Harmonious, hue-distinct live five-line palette; History keeps its established metric colors. */
     fun liveMetric(metric: ChartMetric) = ChartThemeTokens.liveMetricColor(metric, palette.studio, dark)
@@ -311,6 +316,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         ChartMetric.FLOW -> R.string.task_chart_flow
         ChartMetric.WATER_FLOW -> R.string.task_chart_water_flow
         ChartMetric.TEMPERATURE -> R.string.task_chart_temperature
+        ChartMetric.LEVER_OPENING -> R.string.chart_series_lever_opening
     })
     private fun displayUnit(metric: ChartMetric) = if (liveMode && metric == ChartMetric.WATER) "mL" else metric.unit
     private fun axisTitle(metric: ChartMetric) = if (!liveMode) metric.unit else metricName(metric) + " · " + displayUnit(metric)
@@ -355,6 +361,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
     private fun columnSeries(data: FourMetricChartData, unavailableMetrics: Set<ChartMetric> = emptySet()): List<MetricChartSeries> {
         val mode = SharedFlowAxis.mode(data, unavailableMetrics, historicalSnapshot = standaloneAxes || compactLiveAxes && embeddedHistory)
         return data.series.filter { s ->
+            if (s.metric == ChartMetric.LEVER_OPENING) return@filter false
             when (mode) {
                 SharedFlowAxis.Mode.DUAL -> s.metric != ChartMetric.FLOW
                 SharedFlowAxis.Mode.WATER_ONLY -> s.metric != ChartMetric.FLOW
@@ -1015,8 +1022,12 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 else -> style.metric(item.metric)
             }
             val studioMode = style.palette.studio
+            val isLever = item.metric == ChartMetric.LEVER_OPENING
             val emphasized = liveMode && !historic && (selected == item.metric || (selected == null && item.metric == focused))
             stroke.alpha = when {
+                isLever && comparison && historic -> 255
+                isLever && historic -> 135
+                isLever -> 224 // ~88% monochrome opacity per visual spec
                 liveMode && historic -> 135
                 liveMode && selected != null && selected != item.metric -> 175
                 liveMode && !emphasized -> 230
@@ -1024,6 +1035,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 else -> 255
             }
             stroke.strokeWidth = dp(when {
+                isLever -> 2f
                 liveMode && historic -> if (studioMode) 1.4f else 1.5f
                 liveMode && emphasized -> if (studioMode) 2.8f else 2.25f
                 liveMode -> if (studioMode) 2.15f else 1.75f
@@ -1032,11 +1044,12 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 studioMode -> 2.4f
                 else -> 2f
             })
-            stroke.strokeCap = if (liveMode || studioMode || item.metric == ChartMetric.TEMPERATURE && !comparison) Paint.Cap.ROUND else Paint.Cap.BUTT
-            if (studioMode) stroke.strokeJoin = Paint.Join.ROUND
+            stroke.strokeCap = if (isLever || liveMode || studioMode || item.metric == ChartMetric.TEMPERATURE && !comparison) Paint.Cap.ROUND else Paint.Cap.BUTT
+            if (isLever || studioMode) stroke.strokeJoin = Paint.Join.ROUND
             val dash = when {
                 liveMode -> null
                 comparison && historic -> floatArrayOf(dp(8f), dp(5f))
+                isLever -> null
                 historic -> null
                 item.metric == ChartMetric.WATER && !comparison -> floatArrayOf(dp(9f), dp(5f))
                 item.metric == ChartMetric.TEMPERATURE && !comparison -> floatArrayOf(dp(1f), dp(4f))
@@ -1046,16 +1059,18 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             val useStaticSmooth = !liveMode || historicalSnapshot || comparison || historic
             values.forEachIndexed { segIndex, rawSegment ->
                 val segment = when {
-                    rawSegment.size <= 2 -> rawSegment
+                    isLever || rawSegment.size <= 2 -> rawSegment
                     useStaticSmooth -> CurveDisplaySmoother.smoothStaticSegment(rawSegment, item.metric)
                     else -> CurveDisplaySmoother.prepareLiveRenderSegment(rawSegment, item.metric, data.pauseBaselineMs)
                 }
+                val useCubics = segment.size > 2 && (!isLever || liveMode)
                 val path = Path(); val vertices = JSONArray()
                 segment.forEachIndexed { index, value ->
-                    val xx = px(value.elapsedMs); val yy = py(value.value, item.range)
+                    val clampedVal = if (isLever) value.value.coerceIn(0f, 100f) else value.value
+                    val xx = px(value.elapsedMs); val yy = py(clampedVal, item.range)
                     vertices.put(JSONArray(listOf(xx, yy)))
                     if (index == 0) path.moveTo(xx, yy)
-                    else if (segment.size == 2) {
+                    else if (!useCubics) {
                         val prior = segment[index - 1]
                         if (liveMode && !historic && item.metric == ChartMetric.PRESSURE &&
                             ((prior.elapsedMs in data.pauseBaselineMs) != (value.elapsedMs in data.pauseBaselineMs)))
@@ -1064,16 +1079,19 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                     }
                 }
                 val controls = JSONArray()
-                if (segment.size > 2) LiveChartGeometry.cubics(segment).forEach { cubic ->
-                    val x1 = px(cubic.control1.elapsedMs); val y1 = py(cubic.control1.value, item.range)
-                    val x2 = px(cubic.control2.elapsedMs); val y2 = py(cubic.control2.value, item.range)
+                if (useCubics) LiveChartGeometry.cubics(segment).forEach { cubic ->
+                    val c1Val = if (isLever) cubic.control1.value.coerceIn(0f, 100f) else cubic.control1.value
+                    val c2Val = if (isLever) cubic.control2.value.coerceIn(0f, 100f) else cubic.control2.value
+                    val endVal = if (isLever) cubic.end.value.coerceIn(0f, 100f) else cubic.end.value
+                    val x1 = px(cubic.control1.elapsedMs); val y1 = py(c1Val, item.range)
+                    val x2 = px(cubic.control2.elapsedMs); val y2 = py(c2Val, item.range)
                     val phaseEdge = liveMode && !historic && item.metric == ChartMetric.PRESSURE &&
                         ((cubic.start.elapsedMs in data.pauseBaselineMs) != (cubic.end.elapsedMs in data.pauseBaselineMs))
                     if (phaseEdge) {
                         path.lineTo(px(cubic.end.elapsedMs), py(cubic.start.value, item.range))
-                        path.lineTo(px(cubic.end.elapsedMs), py(cubic.end.value, item.range))
+                        path.lineTo(px(cubic.end.elapsedMs), py(endVal, item.range))
                     } else {
-                        path.cubicTo(x1, y1, x2, y2, px(cubic.end.elapsedMs), py(cubic.end.value, item.range))
+                        path.cubicTo(x1, y1, x2, y2, px(cubic.end.elapsedMs), py(endVal, item.range))
                         controls.put(JSONArray(listOf(x1, y1, x2, y2)))
                     }
                 }
@@ -1082,12 +1100,12 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                     data.series.any { it.metric == ChartMetric.FLOW && it.current.isNotEmpty() }
                 val isFlowMetric = item.metric == ChartMetric.WATER_FLOW || item.metric == ChartMetric.FLOW
                 val allowFlowArea = !bothFlowVisible || !isFlowMetric || emphasized
-                val drawLiveArea = liveMode && !historic && segment.size > 1 && allowFlowArea &&
+                val drawLiveArea = !isLever && liveMode && !historic && segment.size > 1 && allowFlowArea &&
                     item.metric in if (studioMode) setOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.WATER_FLOW, ChartMetric.FLOW, ChartMetric.WEIGHT, ChartMetric.YIELD)
                     else setOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.WATER_FLOW, ChartMetric.FLOW)
-                val drawIdleRefArea = liveMode && historic && data.observedThroughMs == null && segment.size > 1 &&
+                val drawIdleRefArea = !isLever && liveMode && historic && data.observedThroughMs == null && segment.size > 1 &&
                     item.metric in setOf(ChartMetric.PRESSURE, ChartMetric.WATER)
-                val drawStudioHistoryArea = studioMode && !liveMode && !historic && !comparison && segment.size > 1 &&
+                val drawStudioHistoryArea = !isLever && studioMode && !liveMode && !historic && !comparison && segment.size > 1 &&
                     item.metric == (selected ?: focused)
                 if (drawLiveArea || drawIdleRefArea || drawStudioHistoryArea) {
                     val area = Path(path).apply {
@@ -1114,35 +1132,47 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                         .put("topAlpha", topAlpha).put("bottomAlpha", 2))
                 }
                 canvas.drawPath(path, stroke)
-                if (studioMode && liveMode && !historic && segIndex == values.lastIndex && segment.size > 1 && data.observedThroughMs != null) {
+                if ((studioMode || isLever) && liveMode && !historic && segIndex == values.lastIndex && segment.size > 1 && data.observedThroughMs != null) {
                     val tip = if (revealThroughMs != null) {
-                        LiveChartGeometry.visiblePoint(
-                            segment,
-                            revealThroughMs,
-                            if (item.metric == ChartMetric.PRESSURE) data.pauseBaselineMs else emptySet(),
-                        )
+                        if (isLever) {
+                            segment.lastOrNull { it.elapsedMs <= revealThroughMs }
+                        } else {
+                            LiveChartGeometry.visiblePoint(
+                                segment,
+                                revealThroughMs,
+                                if (item.metric == ChartMetric.PRESSURE) data.pauseBaselineMs else emptySet(),
+                            )
+                        }
                     } else {
                         segment.last()
                     }
                     if (tip != null) {
                         val ex = px(tip.elapsedMs)
-                        val ey = py(tip.value, item.range)
+                        val ey = py(if (isLever) tip.value.coerceIn(0f, 100f) else tip.value, item.range)
                         accentPaint.style = Paint.Style.FILL
                         accentPaint.color = stroke.color
-                        accentPaint.alpha = if (emphasized) 72 else 36
-                        canvas.drawCircle(ex, ey, dp(if (emphasized) 7.5f else 5.5f), accentPaint)
-                        accentPaint.alpha = if (emphasized) 255 else 210
-                        canvas.drawCircle(ex, ey, dp(if (emphasized) 3.8f else 2.8f), accentPaint)
-                        if (emphasized) {
-                            accentPaint.color = if (style.palette.page == android.graphics.Color.BLACK) android.graphics.Color.WHITE else style.palette.page
-                            accentPaint.alpha = 235
-                            canvas.drawCircle(ex, ey, dp(1.4f), accentPaint)
+                        if (isLever) {
+                            // Right-edge endpoint: solid monochrome dot + 18% light / 22% dark glow
+                            accentPaint.alpha = if (style.isDark) 56 else 46
+                            canvas.drawCircle(ex, ey, dp(5.5f), accentPaint)
+                            accentPaint.alpha = 255
+                            canvas.drawCircle(ex, ey, dp(2.8f), accentPaint)
+                        } else {
+                            accentPaint.alpha = if (emphasized) 72 else 36
+                            canvas.drawCircle(ex, ey, dp(if (emphasized) 7.5f else 5.5f), accentPaint)
+                            accentPaint.alpha = if (emphasized) 255 else 210
+                            canvas.drawCircle(ex, ey, dp(if (emphasized) 3.8f else 2.8f), accentPaint)
+                            if (emphasized) {
+                                accentPaint.color = if (style.palette.page == android.graphics.Color.BLACK) android.graphics.Color.WHITE else style.palette.page
+                                accentPaint.alpha = 235
+                                canvas.drawCircle(ex, ey, dp(1.4f), accentPaint)
+                            }
                         }
                     }
                 }
                 evidence.put(JSONObject().put("operation", "path").put("role", "data").put("metric", item.metric.name).put("reference", historic)
                     .put("verticesPx", vertices).put("cubicControlsPx", controls)
-                    .put("interpolation", if (segment.size > 2) "monotone-hermite" else "linear").put("colorArgb", color(stroke.color)).put("alpha", stroke.alpha)
+                    .put("interpolation", if (useCubics) "monotone-hermite" else "linear").put("colorArgb", color(stroke.color)).put("alpha", stroke.alpha)
                     .put("strokeWidthPx", stroke.strokeWidth).put("dashIntervalsPx", dash?.let { JSONArray(it.toList()) } ?: JSONObject.NULL))
                 if (liveMode && segment.size == 1) {
                     val value = segment.first()

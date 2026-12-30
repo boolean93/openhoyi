@@ -394,15 +394,18 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
                 } else {
                     segments
                 }
+                val isLever = metric == ChartMetric.LEVER_OPENING
                 for (rawSegment in displaySegments) {
-                    val segment = if (rawSegment.size > 2) CurveDisplaySmoother.smoothStaticSegment(rawSegment, metric) else rawSegment
+                    val segment = if (!isLever && rawSegment.size > 2) CurveDisplaySmoother.smoothStaticSegment(rawSegment, metric) else rawSegment
                     path.reset()
                     if (segment.isNotEmpty()) {
                         val first = segment.first()
                         path.moveTo(x(first.elapsedMs), y(first.value))
-                        if (segment.size == 2) {
-                            val end = segment[1]
-                            path.lineTo(x(end.elapsedMs), y(end.value))
+                        if (isLever || segment.size == 2) {
+                            for (index in 1 until segment.size) {
+                                val pt = segment[index]
+                                path.lineTo(x(pt.elapsedMs), y(pt.value))
+                            }
                         } else if (segment.size > 2) {
                             LiveChartGeometry.cubics(segment).forEach { cubic ->
                                 path.cubicTo(

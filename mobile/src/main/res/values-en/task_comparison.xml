@@ -15,6 +15,9 @@
     <string name="task_comparison_yield">Beverage weight · g</string>
     <string name="task_comparison_no_yield">%1$s: no alignable beverage weight samples</string>
     <string name="task_comparison_no_yield_both">No beverage weight samples available for comparison</string>
+    <string name="task_comparison_lever_opening">Lever opening · %1$s</string>
+    <string name="task_comparison_no_lever_opening">%1$s: no alignable lever opening samples</string>
+    <string name="task_comparison_no_lever_opening_both">No lever opening samples available for comparison</string>
     <string name="task_comparison_estimated_yield">%1$s: includes estimated beverage weight</string>
     <string name="task_comparison_cup_sample_status">%1$s: %2$s</string>
     <string name="task_comparison_short_chart">Not enough chart space. Enlarge the window; record details remain scrollable below</string>

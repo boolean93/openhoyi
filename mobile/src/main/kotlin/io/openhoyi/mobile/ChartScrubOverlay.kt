@@ -156,12 +156,19 @@ internal object ChartScrubMath {
 
     fun formatMetricValue(metric: ChartMetric, value: Float?, estimated: Boolean = false, unit: String = metric.unit): String {
         if (value == null) return "—"
+        if (metric == ChartMetric.LEVER_OPENING) {
+            return "${kotlin.math.round(value).toInt().coerceIn(0, 100)}%"
+        }
         val prefix = if (estimated) "≈ " else ""
         val digits = if (metric == ChartMetric.WEIGHT || metric == ChartMetric.FLOW || metric == ChartMetric.TEMPERATURE) "%.2f" else "%.1f"
         return "$prefix${String.format(Locale.ROOT, digits, value)} $unit"
     }
 
     fun formatDelta(metric: ChartMetric, delta: Float): String {
+        if (metric == ChartMetric.LEVER_OPENING) {
+            val rounded = kotlin.math.round(delta).toInt()
+            return if (rounded == 0) "0%" else String.format(Locale.ROOT, "%+d%%", rounded)
+        }
         val twoDecimals = metric == ChartMetric.WEIGHT || metric == ChartMetric.FLOW || metric == ChartMetric.TEMPERATURE
         val halfStep = if (twoDecimals) 0.005f else 0.05f
         if (abs(delta) < halfStep) {

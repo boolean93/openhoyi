@@ -5,6 +5,18 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 
+/** Policy for collapsing the phone-portrait extraction action dock when pure manual lever leaves it empty. */
+internal object ExtractionActionDockPolicy {
+    fun shouldCollapseFooter(
+        isPhone: Boolean,
+        portrait: Boolean,
+        pureManualLeverActive: Boolean,
+        scaleReadoutVisible: Boolean,
+        actionButtonsVisible: Boolean,
+    ): Boolean =
+        isPhone && portrait && pureManualLeverActive && !scaleReadoutVisible && !actionButtonsVisible
+}
+
 /** The fixed shot action belongs to the supporting column, not the chart's height budget. */
 internal class TaskExtractionWorkspace(context: Context, private val visual: ExtractionHistoryVisualStyle? = null) : LinearLayout(context) {
     private val portraitChart=visual!=null && resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT
@@ -90,10 +102,13 @@ internal class TaskExtractionWorkspace(context: Context, private val visual: Ext
         val wide = visual == null && TaskLayoutPolicy.decide(resources.configuration.screenWidthDp.coerceAtLeast(1),
             (height / density).toInt()).twoPaneAllowed && width >= dp(624)
         val supportWidth = if (wide) (width * .30f).toInt().coerceIn(dp(280), dp(320)) else width
-        footer?.measure(MeasureSpec.makeMeasureSpec(supportWidth, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        val footerMargins = (footer?.layoutParams as? MarginLayoutParams)?.let { it.topMargin + it.bottomMargin } ?: 0
-        val footerHeight = (footer?.measuredHeight ?: 0) + footerMargins
+        val footerVisible = footer != null && footer?.visibility != View.GONE
+        val footerHeight = if (footerVisible) {
+            footer!!.measure(MeasureSpec.makeMeasureSpec(supportWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            val footerMargins = (footer?.layoutParams as? MarginLayoutParams)?.let { it.topMargin + it.bottomMargin } ?: 0
+            footer!!.measuredHeight + footerMargins
+        } else 0
         val primaryWidth = if (wide) (width - supportWidth - dp(24)).coerceAtLeast(0) else width
         val freeHeight = (height - if (wide) 0 else footerHeight).coerceAtLeast(0)
         if(portraitChart) {
@@ -118,12 +133,14 @@ internal class TaskExtractionWorkspace(context: Context, private val visual: Ext
                 if(params.height!=chartHeight || params.weight!=0f) chart.layoutParams=LayoutParams(-1,chartHeight)
             }
             // Scroll viewport excludes the CTA and parent bottom navigation; neither overlays content.
+            supporting.visibility = if (footerVisible) View.VISIBLE else View.GONE
             supporting.gravity=android.view.Gravity.BOTTOM
             if(supporting.layoutParams.width!=-1 || supporting.layoutParams.height!=footerHeight || (supporting.layoutParams as LayoutParams).weight!=0f)
                 supporting.layoutParams=LayoutParams(-1,footerHeight)
             super.onMeasure(widthMeasureSpec,heightMeasureSpec)
             return
         }
+        supporting.visibility = View.VISIBLE
         val toolsMinimum = if (visual != null || wide) 0 else minOf(dp(48), freeHeight)
         val dockHeight = measurePresetDock(primaryWidth, freeHeight - toolsMinimum)
         val primaryRequired = onPrimarySpaceAvailable?.invoke(primaryWidth, freeHeight - toolsMinimum - dockHeight) ?: 0

@@ -4,14 +4,16 @@ package io.openhoyi.mobile
 internal object ChartSeriesSelection {
     const val PREFERENCES = "chart_series"
     const val VISIBLE_KEY = "visible"
+    const val LEVER_VISIBLE_KEY = "lever_opening_visible"
+    const val LEVER_DEFAULT_VISIBLE = true
     val defaults: Set<ChartMetric> = liveMetrics.toSet()
     fun decode(names: Set<String>?): Set<ChartMetric> = names?.mapNotNull { name ->
         selectableLiveMetrics.firstOrNull { it.name == name }
     }?.toSet()?.takeIf { it.isNotEmpty() } ?: defaults
     fun animationState(state: LiveAxisAnimation.AxisState, visible: Set<ChartMetric>): LiveAxisAnimation.AxisState =
         state.copy(
-            ranges = state.ranges.filterKeys { it in visible },
-            steps = state.steps.filterKeys { it in visible },
+            ranges = state.ranges.filterKeys { it in visible && it != ChartMetric.LEVER_OPENING },
+            steps = state.steps.filterKeys { it in visible && it != ChartMetric.LEVER_OPENING },
         )
     fun toggle(current: Set<ChartMetric>, metric: ChartMetric): Set<ChartMetric> =
         if (metric !in current) current + metric else (current - metric).takeIf { it.isNotEmpty() } ?: current
@@ -33,7 +35,7 @@ internal class ChartSeriesPreferenceSync(
     fun attach() {
         if (unregister == null) {
             unregister = registerListener { key ->
-                if (key == null || key == ChartSeriesSelection.VISIBLE_KEY) sync()
+                if (key == null || key == ChartSeriesSelection.VISIBLE_KEY || key == ChartSeriesSelection.LEVER_VISIBLE_KEY) sync()
             }
         }
         sync()

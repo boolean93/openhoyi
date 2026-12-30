@@ -700,7 +700,7 @@ internal object CurveDisplaySmoother {
         metric: ChartMetric,
         decimate: Boolean = true,
     ): List<ChartValue> {
-        if (segment.size <= 2) return segment
+        if (segment.size <= 2 || metric == ChartMetric.LEVER_OPENING) return segment
         val isCumulative = metric == ChartMetric.WATER || metric == ChartMetric.WEIGHT || metric == ChartMetric.YIELD
         if (isCumulative && segment.size < 5) return segment
 
@@ -763,6 +763,7 @@ internal object CurveDisplaySmoother {
         ChartMetric.PRESSURE -> 0.45f
         ChartMetric.TEMPERATURE -> 0.35f
         ChartMetric.WATER, ChartMetric.WEIGHT, ChartMetric.YIELD -> 0.60f
+        ChartMetric.LEVER_OPENING -> Float.POSITIVE_INFINITY
     }
 
     private fun staticSigmaMs(metric: ChartMetric): Double = when (metric) {
@@ -770,6 +771,7 @@ internal object CurveDisplaySmoother {
         ChartMetric.PRESSURE -> STATIC_SIGMA_PRESSURE_MS
         ChartMetric.TEMPERATURE -> STATIC_SIGMA_TEMP_MS
         ChartMetric.WATER, ChartMetric.WEIGHT, ChartMetric.YIELD -> STATIC_SIGMA_CUMULATIVE_MS
+        ChartMetric.LEVER_OPENING -> 0.0
     }
 
     private fun decimationEpsilon(segment: List<ChartValue>, metric: ChartMetric): Float {
@@ -781,6 +783,7 @@ internal object CurveDisplaySmoother {
             ChartMetric.PRESSURE -> 0.04f
             ChartMetric.TEMPERATURE -> 0.04f
             ChartMetric.WATER, ChartMetric.WEIGHT, ChartMetric.YIELD -> 0.06f
+            ChartMetric.LEVER_OPENING -> 0.0f
         }
         return max(floor, span * 0.008f)
     }

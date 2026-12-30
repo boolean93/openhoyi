@@ -396,6 +396,15 @@ class CurveDisplaySmootherTest {
         assertEquals(2, bridged[2].size)
     }
 
+    @Test
+    fun leverOpeningRemainsRawLinearWithoutSmoothingOrDecimation() {
+        val leverSeg = (0..30).map { i ->
+            ChartValue(i * 200L, if (i % 5 == 0) 100f else (i * 3f).coerceAtMost(95f))
+        }
+        assertEquals(leverSeg, CurveDisplaySmoother.smoothStaticSegment(leverSeg, ChartMetric.LEVER_OPENING))
+        assertEquals(leverSeg, CurveDisplaySmoother.prepareLiveRenderSegment(leverSeg, ChartMetric.LEVER_OPENING))
+    }
+
     private fun diffStd(values: List<Double>): Double {
         val diffs = values.zipWithNext { a, b -> b - a }
         val mean = diffs.average()

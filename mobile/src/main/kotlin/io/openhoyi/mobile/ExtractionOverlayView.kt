@@ -184,16 +184,42 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     private var selected: ChartMetric? = null
     private val seriesPreferences = context.getSharedPreferences(ChartSeriesSelection.PREFERENCES, Context.MODE_PRIVATE)
     private val seriesPreferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == ChartSeriesSelection.VISIBLE_KEY) refreshSeriesPreference()
+        if (key == null || key == ChartSeriesSelection.VISIBLE_KEY || key == ChartSeriesSelection.LEVER_VISIBLE_KEY) refreshSeriesPreference()
     }
     var visibleMetrics: Set<ChartMetric> = ChartSeriesSelection.decode(seriesPreferences.getStringSet(ChartSeriesSelection.VISIBLE_KEY, null))
         private set
+    var leverOpeningVisible: Boolean = seriesPreferences.getBoolean(ChartSeriesSelection.LEVER_VISIBLE_KEY, ChartSeriesSelection.LEVER_DEFAULT_VISIBLE)
+        private set
+    /**
+     * Enables the monochrome left-lever opening curve on the live extraction page ONLY during pure
+     * left-lever manual extraction (or when inspecting its retained trace). Always false for auto
+     * curves and right-lever auto extraction.
+     */
+    var leverOpeningEnabled: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            rebuildProjection()
+            requestLayout()
+        }
+    val leverOpeningAvailable: Boolean
+        get() = if (standalonePlotMinimumDp != null || embeddedHistory) {
+            points.any { it.chartLeverOpeningPercent != null } || reference.any { it.chartLeverOpeningPercent != null }
+        } else {
+            leverOpeningEnabled
+        }
+    val availableSelectableMetrics: List<ChartMetric>
+        get() = if (leverOpeningAvailable) selectableLiveMetrics + ChartMetric.LEVER_OPENING else selectableLiveMetrics
+    val effectiveVisibleMetrics: Set<ChartMetric>
+        get() = if (leverOpeningAvailable && leverOpeningVisible) visibleMetrics + ChartMetric.LEVER_OPENING else visibleMetrics
     internal fun refreshSeriesPreference() {
         val next = ChartSeriesSelection.decode(seriesPreferences.getStringSet(ChartSeriesSelection.VISIBLE_KEY, null))
-        if (next == visibleMetrics) return
+        val nextLever = seriesPreferences.getBoolean(ChartSeriesSelection.LEVER_VISIBLE_KEY, ChartSeriesSelection.LEVER_DEFAULT_VISIBLE)
+        if (next == visibleMetrics && nextLever == leverOpeningVisible) return
         val flowChanged = (ChartMetric.WATER_FLOW in visibleMetrics) != (ChartMetric.WATER_FLOW in next) ||
             (ChartMetric.FLOW in visibleMetrics) != (ChartMetric.FLOW in next)
         visibleMetrics = next
+        leverOpeningVisible = nextLever
         if (selected !in next) selected = null
         if (flowChanged) {
             previousRanges = previousRanges - setOf(ChartMetric.WATER_FLOW, ChartMetric.FLOW)
@@ -209,6 +235,13 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         }
     }
     fun toggleMetric(metric: ChartMetric): Boolean {
+        if (metric == ChartMetric.LEVER_OPENING) {
+            leverOpeningVisible = !leverOpeningVisible
+            seriesPreferences.edit().putBoolean(ChartSeriesSelection.LEVER_VISIBLE_KEY, leverOpeningVisible).apply()
+            plot.invalidate()
+            updateDescription()
+            return true
+        }
         val next = ChartSeriesSelection.toggle(visibleMetrics, metric)
         if (next == visibleMetrics) return false
         val flowChanged = metric == ChartMetric.WATER_FLOW || metric == ChartMetric.FLOW
@@ -233,10 +266,13 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         val latest = data.series.firstOrNull { it.metric == metric }?.current?.lastOrNull()?.lastOrNull()
             ?.takeIf { it.elapsedMs == data.observedThroughMs && metric !in unavailableLiveMetrics &&
                 !(metric == ChartMetric.PRESSURE && it.elapsedMs in data.pauseBaselineMs) }
+        if (metric == ChartMetric.LEVER_OPENING) {
+            return latest?.let { "${kotlin.math.round(it.value).toInt().coerceIn(0, 100)}%" } ?: "— %"
+        }
         return "${latest?.let { (if (it.estimated) "≈ " else "") + format(it.value) } ?: "—"} ${displayUnit(metric)}"
     }
     private fun displayedData(source: FourMetricChartData): FourMetricChartData =
-        SharedFlowAxis.filterVisible(source, visibleMetrics, liveChart)
+        SharedFlowAxis.filterVisible(source, effectiveVisibleMetrics, liveChart)
     private val focusMetric get() = selected?.takeIf { !liveChart || it in visibleMetrics } ?: (if (liveChart) selectableLiveMetrics.firstOrNull { it in visibleMetrics } else null) ?: ChartMetric.PRESSURE
     private val buttons = linkedMapOf<ChartMetric, Button>()
     private val focusIndicators=linkedMapOf<ChartMetric,Drawable>()
@@ -672,7 +708,8 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             allowLiveExpansion = allowYExpansion, expectedLiveRanges = expectedRanges,
             previousSteps = previousSteps, expandAllLiveAxes = expandAllLiveAxes, includeLiveWeight = liveChart,
             fixedLiveAxes = liveChart && fixedAxes, fixedInitialTimeSeconds = fixedInitialTimeSeconds,
-            visibleLiveMetrics = if (liveChart) visibleMetrics else null)
+            visibleLiveMetrics = if (liveChart) visibleMetrics else null,
+            includeLeverOpening = leverOpeningAvailable)
         var projected = project(false)
         val trackedLiveMetrics = if (liveChart) selectableLiveMetrics.filter { it in visibleMetrics } else liveMetrics
         if (liveChart && !fixedAxes && !yExpansionStarted && points.isNotEmpty() && projected.series.filter { it.metric in trackedLiveMetrics }.any { series ->
@@ -1247,7 +1284,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             points = points,
             targetMs = targetMs,
             liveChart = liveChart,
-            visibleMetrics = visibleMetrics,
+            visibleMetrics = effectiveVisibleMetrics,
             pauseBaselineMs = data.pauseBaselineMs,
             flowValues = liveFlowValues(),
         )
@@ -1269,12 +1306,14 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         ChartMetric.WEIGHT -> R.string.task_chart_weight
         ChartMetric.FLOW -> R.string.task_chart_flow
         ChartMetric.TEMPERATURE -> R.string.task_chart_temperature
+        ChartMetric.LEVER_OPENING -> R.string.chart_series_lever_short
     })
     private fun embeddedLegendName(metric: ChartMetric) = when (metric) {
         ChartMetric.WATER -> context.getString(R.string.history_preview_legend_water)
         ChartMetric.WEIGHT -> context.getString(R.string.history_preview_legend_scale)
         ChartMetric.TEMPERATURE -> context.getString(R.string.history_preview_legend_temperature)
         ChartMetric.YIELD -> context.getString(R.string.history_preview_legend_yield)
+        ChartMetric.LEVER_OPENING -> context.getString(R.string.chart_series_lever_short)
         else -> metricName(metric)
     }
     private fun metricColor(metric: ChartMetric): Int {
@@ -1288,6 +1327,7 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             ChartMetric.FLOW -> if (dark) "#4CD8A7" else "#0D9468"
             ChartMetric.WATER_FLOW -> if (dark) "#33C9E8" else "#007796"
             ChartMetric.TEMPERATURE -> if (dark) "#F6B655" else "#D97706"
+            ChartMetric.LEVER_OPENING -> if (dark) "#EEEEF4" else "#1C1C21"
         })
     }
 
