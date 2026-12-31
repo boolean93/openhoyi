@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Manual bean batch lifecycle & undo -->
+    <string name="beans_mark_done">Mark finished</string>
+    <string name="beans_mark_done_reason">Marked finished manually</string>
+    <string name="beans_delete_batch">Delete batch</string>
+    <string name="beans_delete_confirm_title">Delete bean batch</string>
+    <string name="beans_delete_confirm_message">Remove \"%1$s\" (%2$s g remaining) from bean inventory. Extraction history records will be preserved.</string>
+    <string name="beans_delete_in_use">This batch is currently in use by an active extraction. Finish brewing before deleting.</string>
+    <string name="beans_delete_failed">Failed to delete batch.</string>
+    <string name="beans_deleted_undo_message">Bean batch deleted</string>
+    <string name="beans_marked_done_undo_message">Marked finished and archived</string>
+    <string name="beans_undo_action">Undo</string>
+    <string name="beans_undo_failed">Undo failed because inventory changed.</string>
+    <string name="beans_undo_reason">Undo action</string>
+    <string name="beans_all_archived_empty">No active beans in stock</string>
+    <string name="beans_all_archived_hint">Add a new bean or expand archived batches below.</string>
+
+    <!-- AI action card badges -->
+    <string name="ai_card_badge_stock_adjust">Stock adjust</string>
+    <string name="ai_card_badge_mark_done">Mark finished</string>
+    <string name="ai_card_badge_restore">Restore batch</string>
+    <string name="ai_card_badge_bean_delete">Delete beans</string>
+    <string name="ai_card_badge_default_bean">Default bean</string>
+    <string name="ai_card_badge_preparation">Next-cup prep</string>
+    <string name="ai_card_badge_shot_cleanup">Shot cleanup</string>
+    <string name="ai_card_badge_curve_meta">Curve name/category</string>
+    <string name="ai_card_badge_curve_delete">Delete curve/sequence</string>
+    <string name="ai_card_badge_preset_slot">Home preset slot</string>
+
+    <!-- AI card actions & status -->
+    <string name="ai_card_action_apply">Apply</string>
+    <string name="ai_card_action_apply_stock">Apply stock adjust</string>
+    <string name="ai_card_action_apply_done">Mark finished</string>
+    <string name="ai_card_action_apply_restore">Restore to stock</string>
+    <string name="ai_card_action_apply_default">Set default bean</string>
+    <string name="ai_card_action_clear_default">Clear default bean</string>
+    <string name="ai_card_action_apply_prep">Prepare dose</string>
+    <string name="ai_card_action_clear_prep">Clear preparation</string>
+    <string name="ai_card_action_apply_meta">Apply changes</string>
+    <string name="ai_card_action_apply_slot">Update shortcut slot</string>
+    <string name="ai_card_action_delete_one">Delete</string>
+    <string name="ai_card_action_delete_many">Delete (%1$d)</string>
+    <string name="ai_card_action_cleanup_shots">Clean up (%1$d)</string>
+    <string name="ai_card_action_applied">Applied</string>
+    <string name="ai_card_action_undone">Undone</string>
+    <string name="ai_card_action_undo">Undo</string>
+    <string name="ai_card_hint_direct_apply">Review the changes below. Tap to apply immediately with Undo available.</string>
+    <string name="ai_card_hint_danger_confirm">Destructive action: review items carefully. A confirmation dialog will follow, with Undo available.</string>
+    <string name="ai_card_hint_applied_undo">Applied. Tap Undo below to roll back.</string>
+    <string name="ai_card_hint_undone">Action undone.</string>
+    <string name="ai_card_select_at_least_one">Select at least one item.</string>
+    <string name="ai_card_undo_failed">Undo failed: data has changed since this action.</string>
+    <string name="ai_card_curve_in_use">This curve or sequence is currently in use and cannot be changed or deleted.</string>
+
+    <!-- AI danger confirmation dialogs -->
+    <string name="ai_confirm_delete_beans_title">Confirm delete beans</string>
+    <string name="ai_confirm_delete_beans_message">Remove %1$d batch(es) (%2$s g total remaining) from inventory:\n%3$s\n\nExtraction history is preserved and you can Undo on the card.</string>
+    <string name="ai_confirm_cleanup_shots_title">Confirm shot cleanup</string>
+    <string name="ai_confirm_cleanup_shots_message">Delete %1$d shot record(s)%2$s:\n%3$s\n\nYou can Undo on the card afterward.</string>
+    <string name="ai_confirm_cleanup_shots_refund_suffix">(refunding %1$s g of beans)</string>
+    <string name="ai_confirm_delete_curve_title">Confirm delete curve/sequence</string>
+    <string name="ai_confirm_delete_curve_message">Delete \"%1$s\"%2$s. You can Undo on the card afterward.</string>
+    <string name="ai_confirm_delete_curve_slots_suffix">(linked Home shortcut slots will be cleared)</string>
+    <string name="ai_card_revert_reason_shot_cleanup">Refund from shot cleanup</string>
+    <string name="ai_card_undo_reason_shot_cleanup">Undo shot cleanup</string>
+    <string name="ai_card_undo_reason_stock">Undo AI stock adjustment</string>
+    <string name="ai_card_undo_reason_lifecycle">Undo AI bean action</string>
+    <string name="ai_card_done_zero_reason">Zeroed on mark finished</string>
+</resources>

@@ -260,7 +260,9 @@ internal object DefaultBeanResolver {
     fun snapshotsFrom(
         inventory: BeanInventory,
         metadata: BeanMetadataStore?,
-    ): List<BatchSnapshot> = inventory.batches().map { item ->
+    ): List<BatchSnapshot> = inventory.batches()
+        .filterNot { metadata?.isDeleted(it.batch.id) == true }
+        .map { item ->
         val beanId = item.batch.bean.id
         BatchSnapshot(
             batchId = item.batch.id,

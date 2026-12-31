@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Manual bean batch lifecycle & undo -->
+    <string name="beans_mark_done">标记喝完</string>
+    <string name="beans_mark_done_reason">手动标记已喝完</string>
+    <string name="beans_delete_batch">删除批次</string>
+    <string name="beans_delete_confirm_title">删除咖啡豆批次</string>
+    <string name="beans_delete_confirm_message">将从豆仓移除「%1$s」（当前剩余 %2$s g）。历史萃取记录会完整保留。</string>
+    <string name="beans_delete_in_use">当前批次正在萃取中，请等萃取结束后再删除。</string>
+    <string name="beans_delete_failed">删除批次失败。</string>
+    <string name="beans_deleted_undo_message">已删除咖啡豆批次</string>
+    <string name="beans_marked_done_undo_message">已标记为已喝完并归档</string>
+    <string name="beans_undo_action">撤销</string>
+    <string name="beans_undo_failed">撤销失败，当前库存已变化。</string>
+    <string name="beans_undo_reason">撤销操作</string>
+    <string name="beans_all_archived_empty">当前无在库咖啡豆</string>
+    <string name="beans_all_archived_hint">你可以添加新豆，或展开下方已归档批次。</string>
+
+    <!-- AI action card badges -->
+    <string name="ai_card_badge_stock_adjust">库存校准</string>
+    <string name="ai_card_badge_mark_done">标记喝完</string>
+    <string name="ai_card_badge_restore">恢复在库</string>
+    <string name="ai_card_badge_bean_delete">删除咖啡豆</string>
+    <string name="ai_card_badge_default_bean">默认萃取豆</string>
+    <string name="ai_card_badge_preparation">下杯备豆</string>
+    <string name="ai_card_badge_shot_cleanup">废杯清理</string>
+    <string name="ai_card_badge_curve_meta">曲线名称/分类</string>
+    <string name="ai_card_badge_curve_delete">删除曲线/编排</string>
+    <string name="ai_card_badge_preset_slot">首页快捷槽</string>
+
+    <!-- AI card actions & status -->
+    <string name="ai_card_action_apply">确认生效</string>
+    <string name="ai_card_action_apply_stock">确认调整</string>
+    <string name="ai_card_action_apply_done">确认标为已喝完</string>
+    <string name="ai_card_action_apply_restore">确认恢复在库</string>
+    <string name="ai_card_action_apply_default">确认设为默认豆</string>
+    <string name="ai_card_action_clear_default">确认取消默认豆</string>
+    <string name="ai_card_action_apply_prep">确认备豆</string>
+    <string name="ai_card_action_clear_prep">确认取消备豆</string>
+    <string name="ai_card_action_apply_meta">确认修改</string>
+    <string name="ai_card_action_apply_slot">确认更新快捷槽</string>
+    <string name="ai_card_action_delete_one">确认删除</string>
+    <string name="ai_card_action_delete_many">确认删除（%1$d）</string>
+    <string name="ai_card_action_cleanup_shots">确认清理（%1$d）</string>
+    <string name="ai_card_action_applied">已生效</string>
+    <string name="ai_card_action_undone">已撤销</string>
+    <string name="ai_card_action_undo">撤销</string>
+    <string name="ai_card_hint_direct_apply">核对以下变更，点击即可直接生效并支持撤销。</string>
+    <string name="ai_card_hint_danger_confirm">危险操作：请仔细核对清单，点击后需再次确认，执行后可撤销。</string>
+    <string name="ai_card_hint_applied_undo">已生效。如需回滚，请点击下方撤销。</string>
+    <string name="ai_card_hint_undone">已撤销本次操作。</string>
+    <string name="ai_card_select_at_least_one">请至少保留一个勾选项。</string>
+    <string name="ai_card_undo_failed">撤销失败：数据已被后续操作修改。</string>
+    <string name="ai_card_curve_in_use">当前曲线或编排正在萃取中使用，暂无法修改或删除。</string>
+
+    <!-- AI danger confirmation dialogs -->
+    <string name="ai_confirm_delete_beans_title">确认删除咖啡豆</string>
+    <string name="ai_confirm_delete_beans_message">将从豆仓移除 %1$d 个批次（合计剩余 %2$s g）：\n%3$s\n\n历史萃取记录不受影响，执行后可在卡片中撤销。</string>
+    <string name="ai_confirm_cleanup_shots_title">确认清理废杯记录</string>
+    <string name="ai_confirm_cleanup_shots_message">将删除 %1$d 条历史记录%2$s：\n%3$s\n\n执行后可在卡片中撤销。</string>
+    <string name="ai_confirm_cleanup_shots_refund_suffix">（同时退回 %1$s g 豆子）</string>
+    <string name="ai_confirm_delete_curve_title">确认删除自定义曲线/编排</string>
+    <string name="ai_confirm_delete_curve_message">将删除「%1$s」%2$s。执行后可在卡片中撤销。</string>
+    <string name="ai_confirm_delete_curve_slots_suffix">（关联的首页快捷槽将清空）</string>
+    <string name="ai_card_revert_reason_shot_cleanup">废杯清理退豆</string>
+    <string name="ai_card_undo_reason_shot_cleanup">撤销废杯清理</string>
+    <string name="ai_card_undo_reason_stock">撤销 AI 库存校准</string>
+    <string name="ai_card_undo_reason_lifecycle">撤销 AI 豆仓操作</string>
+    <string name="ai_card_done_zero_reason">标记喝完归零</string>
+</resources>

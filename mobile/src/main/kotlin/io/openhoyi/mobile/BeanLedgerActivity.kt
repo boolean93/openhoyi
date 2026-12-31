@@ -87,7 +87,9 @@ class BeanLedgerActivity : ThemedActivity() {
         list.tag = "product/ledger/list"
         listScroll?.post { listScroll?.scrollTo(0, savedScrollY) }
         val app = application as MobileApplication
-        val events = inventory.events().filter { batchId == null || it.batchId == batchId }.asReversed()
+        val events = inventory.events().filter { ev ->
+            if (batchId != null) ev.batchId == batchId else !app.isBatchDeleted(ev.batchId)
+        }.asReversed()
         val shotLookup = BeanLedgerReasonFormatter.buildLookup(app)
         val reasonLabels = BeanLedgerReasonFormatter.Labels.from(this)
         if (events.isEmpty()) style.add(list, style.text(getString(R.string.beans_ledger_empty), TaskProductVisualStyle.body, secondary = true), 16)

@@ -4,19 +4,23 @@ import android.content.Context
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import java.text.DateFormat
 import java.util.Date
 
-/** Display-only native proposal card for beans, sequences and brew review drafts. */
+/** Display-only native proposal card for beans, sequences, curves, slots and brew review drafts. */
 internal class AiActionCardView(
     context: Context,
     card: AiActionCard,
     style: TaskProductVisualStyle,
     english: Boolean,
     resolveCurveName: (String) -> String = { it },
-    onReview: (() -> Unit)? = null,
+    onReview: ((Set<String>?) -> Unit)? = null,
+    onUndo: (() -> Unit)? = null,
     committed: Boolean = false,
+    undone: Boolean = false,
+    canUndo: Boolean = false,
 ) : LinearLayout(context) {
     init {
         orientation = VERTICAL
@@ -26,31 +30,76 @@ internal class AiActionCardView(
         keepOwnBackdropTreatment()
 
         fun words(en: String, zh: String) = if (english) en else zh
-        fun addRow(text: String, type: TaskProductVisualStyle.Type = TaskProductVisualStyle.body, secondary: Boolean = false, topDp: Int = 4) {
-            addView(style.text(text, type, secondary = secondary), LayoutParams(-1, -2).apply { topMargin = style.dp(topDp) })
+        fun addRow(text: String, type: TaskProductVisualStyle.Type = TaskProductVisualStyle.body, secondary: Boolean = false, topDp: Int = 4, danger: Boolean = false) {
+            addView(style.text(text, type, secondary = secondary).apply {
+                if (danger) setTextColor(context.getColor(R.color.mobile_danger))
+            }, LayoutParams(-1, -2).apply { topMargin = style.dp(topDp) })
         }
 
+        val isDanger = card.isDangerConfirm
         val badgeText = when (card.kind) {
             AiActionCard.Kind.BEAN_CREATE -> words("New bean draft", "新豆入库草稿")
             AiActionCard.Kind.BEAN_ADD_BATCH -> words("New batch draft", "新增批次草稿")
             AiActionCard.Kind.BEAN_FLAVOR -> words("Flavor note draft", "风味备注草稿")
             AiActionCard.Kind.BEAN_EDIT -> words("Edit bean draft", "编辑豆档案草稿")
+            AiActionCard.Kind.BEAN_STOCK_ADJUST -> context.getString(R.string.ai_card_badge_stock_adjust)
+            AiActionCard.Kind.BEAN_MARK_DONE -> context.getString(R.string.ai_card_badge_mark_done)
+            AiActionCard.Kind.BEAN_RESTORE -> context.getString(R.string.ai_card_badge_restore)
+            AiActionCard.Kind.BEAN_DELETE -> context.getString(R.string.ai_card_badge_bean_delete)
+            AiActionCard.Kind.BEAN_DEFAULT -> context.getString(R.string.ai_card_badge_default_bean)
+            AiActionCard.Kind.BEAN_PREPARATION -> context.getString(R.string.ai_card_badge_preparation)
             AiActionCard.Kind.SEQUENCE_CREATE -> words("New sequence draft", "新建编排草稿")
             AiActionCard.Kind.SEQUENCE_REPLACE -> words("Edit sequence draft", "修改编排草稿")
             AiActionCard.Kind.SEQUENCE_COPY_PRESET -> words("Save-as sequence draft", "另存编排草稿")
             AiActionCard.Kind.BREW_REVIEW -> words("Brew review draft", "复盘笔记草稿")
+            AiActionCard.Kind.SHOT_CLEANUP -> context.getString(R.string.ai_card_badge_shot_cleanup)
+            AiActionCard.Kind.CURVE_META -> context.getString(R.string.ai_card_badge_curve_meta)
+            AiActionCard.Kind.CURVE_DELETE -> context.getString(R.string.ai_card_badge_curve_delete)
+            AiActionCard.Kind.PRESET_SLOT -> context.getString(R.string.ai_card_badge_preset_slot)
         }
-        val titleText = when (card.domain) {
-            AiActionCard.Domain.BEAN -> card.beanProposal()?.beanName.orEmpty()
-            AiActionCard.Domain.SEQUENCE -> card.sequenceProposal()?.after?.name.orEmpty()
-            AiActionCard.Domain.BREW_REVIEW -> card.reviewProposal()?.let { p ->
+        val titleText = when (card.kind) {
+            AiActionCard.Kind.BEAN_CREATE,
+            AiActionCard.Kind.BEAN_ADD_BATCH,
+            AiActionCard.Kind.BEAN_FLAVOR,
+            AiActionCard.Kind.BEAN_EDIT -> card.beanProposal()?.beanName.orEmpty()
+            AiActionCard.Kind.BEAN_STOCK_ADJUST -> card.stockAdjustProposal()?.let { p ->
+                if (p.items.size == 1) p.items.first().beanName
+                else words("${p.items.size} bean batches", "${p.items.size} 个咖啡豆批次")
+            }.orEmpty()
+            AiActionCard.Kind.BEAN_MARK_DONE,
+            AiActionCard.Kind.BEAN_RESTORE,
+            AiActionCard.Kind.BEAN_DELETE -> card.beanLifecycleProposal()?.let { p ->
+                if (p.items.size == 1) p.items.first().beanName
+                else words("${p.items.size} bean batches", "${p.items.size} 个咖啡豆批次")
+            }.orEmpty()
+            AiActionCard.Kind.BEAN_DEFAULT -> card.defaultBeanProposal()?.let { p ->
+                if (p.clear) words("Clear default bean", "取消默认萃取豆")
+                else p.beanName.orEmpty()
+            }.orEmpty()
+            AiActionCard.Kind.BEAN_PREPARATION -> card.beanPreparationProposal()?.let { p ->
+                if (p.clear) words("Clear next-cup dose", "取消下杯备豆")
+                else "${p.beanName.orEmpty()} · ${p.doseMg?.let(BeanQuantity::formatGrams).orEmpty()} g"
+            }.orEmpty()
+            AiActionCard.Kind.SEQUENCE_CREATE,
+            AiActionCard.Kind.SEQUENCE_REPLACE,
+            AiActionCard.Kind.SEQUENCE_COPY_PRESET -> card.sequenceProposal()?.after?.name.orEmpty()
+            AiActionCard.Kind.BREW_REVIEW -> card.reviewProposal()?.let { p ->
                 val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(p.startedAtMs))
                 "${resolveCurveName(p.curveId)} · $date"
+            }.orEmpty()
+            AiActionCard.Kind.SHOT_CLEANUP -> card.shotCleanupProposal()?.let { p ->
+                if (p.items.size == 1) p.items.first().curveName
+                else words("${p.items.size} shot records", "${p.items.size} 条历史记录")
+            }.orEmpty()
+            AiActionCard.Kind.CURVE_META -> card.curveMetaProposal()?.afterName.orEmpty()
+            AiActionCard.Kind.CURVE_DELETE -> card.curveDeleteProposal()?.name.orEmpty()
+            AiActionCard.Kind.PRESET_SLOT -> card.presetSlotProposal()?.let { p ->
+                words("Home slot ${PresetSlots.label(p.slot)}", "首页快捷槽 ${PresetSlots.label(p.slot)}")
             }.orEmpty()
         }
 
         val badge = style.text(badgeText, TaskProductVisualStyle.auxiliary).apply {
-            setTextColor(style.accent)
+            setTextColor(if (isDanger) context.getColor(R.color.mobile_danger) else style.accent)
             background = style.shape(style.selected, radius = 20)
             setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
         }
@@ -75,8 +124,15 @@ internal class AiActionCardView(
         }
         addView(header, LayoutParams(-1, -2))
 
-        when (card.domain) {
-            AiActionCard.Domain.BEAN -> card.beanProposal()?.let { p ->
+        // Track selectable IDs for batch bean deletion checkboxes.
+        var selectedDeleteIds: MutableSet<String>? = null
+        var actionButtonRef: Button? = null
+
+        when (card.kind) {
+            AiActionCard.Kind.BEAN_CREATE,
+            AiActionCard.Kind.BEAN_ADD_BATCH,
+            AiActionCard.Kind.BEAN_FLAVOR,
+            AiActionCard.Kind.BEAN_EDIT -> card.beanProposal()?.let { p ->
                 fun statusWord(code: String?): String = when (code?.uppercase()) {
                     BeanMetadataStore.STATUS_STOCK -> words("In Stock", "在库")
                     BeanMetadataStore.STATUS_CHILLED -> words("Chilled", "冷藏")
@@ -114,6 +170,7 @@ internal class AiActionCardView(
                     diffRow("Default dose", "默认粉重",
                         b.defaultDoseMg?.let { "${BeanQuantity.formatGrams(it)} g" }.orEmpty(),
                         p.defaultDoseMg?.let { "${BeanQuantity.formatGrams(it)} g" }.orEmpty())
+                    diffRow("Grind", "研磨度", b.lastGrind, p.lastGrind.orEmpty())
                     diffRow("Country", "产国", b.country, p.country.orEmpty())
                     diffRow("Region", "产区", b.region, p.region.orEmpty())
                     diffRow("Farm", "庄园", b.farm, p.farm.orEmpty())
@@ -141,6 +198,7 @@ internal class AiActionCardView(
                         p.agtron?.let { "Agtron #$it" },
                         p.brewStyle?.let(::styleWord)?.takeIf(String::isNotBlank),
                         p.defaultDoseMg?.let { words("Dose ", "默认粉重 ") + "${BeanQuantity.formatGrams(it)} g" },
+                        p.lastGrind?.takeIf(String::isNotBlank)?.let { words("Grind ", "研磨 ") + it },
                     )
                     if (roastLine.isNotEmpty()) {
                         addRow(roastLine.joinToString(" · "), TaskProductVisualStyle.auxiliary, secondary = false)
@@ -187,7 +245,159 @@ internal class AiActionCardView(
                     }
                 }
             }
-            AiActionCard.Domain.SEQUENCE -> card.sequenceProposal()?.let { p ->
+            AiActionCard.Kind.BEAN_STOCK_ADJUST -> card.stockAdjustProposal()?.let { p ->
+                p.items.forEach { item ->
+                    val deltaSign = if (item.deltaMg > 0L) "+" else ""
+                    val deltaPart = if (item.deltaMg != 0L) " ($deltaSign${BeanQuantity.formatGrams(item.deltaMg)} g)" else ""
+                    val donePart = if (item.markDone) words(" · Mark finished", " · 标记已喝完") else ""
+                    val prefix = if (p.items.size > 1) "${item.beanName}: " else ""
+                    addRow(
+                        "$prefix${BeanQuantity.formatGrams(item.currentMg)} g → ${BeanQuantity.formatGrams(item.targetMg)} g$deltaPart$donePart",
+                        TaskProductVisualStyle.body,
+                        topDp = 6,
+                    )
+                    addRow(words("Reason: ", "原因：") + item.reason, TaskProductVisualStyle.auxiliary, secondary = true, topDp = 2)
+                }
+            }
+            AiActionCard.Kind.BEAN_MARK_DONE -> card.beanLifecycleProposal()?.let { p ->
+                p.items.forEach { item ->
+                    val suffix = if (p.zeroRemaining && item.balanceMg > 0L) {
+                        words(
+                            " · ${BeanQuantity.formatGrams(item.balanceMg)} g → 0 g",
+                            " · ${BeanQuantity.formatGrams(item.balanceMg)} g → 0 g 归零归档",
+                        )
+                    } else {
+                        words(" · Archive as finished", " · 标记已喝完并归档")
+                    }
+                    val defaultTag = if (item.isDefaultBean) words(" (default)", "（默认豆）") else ""
+                    addRow("${item.beanName}$defaultTag$suffix", TaskProductVisualStyle.auxiliary, topDp = 5)
+                }
+                p.reason?.takeIf(String::isNotBlank)?.let { r ->
+                    addRow(words("Reason: ", "原因：") + r, TaskProductVisualStyle.auxiliary, secondary = true, topDp = 4)
+                }
+            }
+            AiActionCard.Kind.BEAN_RESTORE -> card.beanLifecycleProposal()?.let { p ->
+                p.items.forEach { item ->
+                    addRow(
+                        "${item.beanName} · ${BeanQuantity.formatGrams(item.balanceMg)} g → ${words("In Stock", "恢复在库")}",
+                        TaskProductVisualStyle.auxiliary,
+                        topDp = 5,
+                    )
+                }
+            }
+            AiActionCard.Kind.BEAN_DELETE -> card.beanLifecycleProposal()?.let { p ->
+                val multi = p.items.size >= 2
+                val selected = if (multi) p.items.mapTo(linkedSetOf()) { it.batchId } else null
+                selectedDeleteIds = selected
+                val totalMg = p.items.sumOf { it.balanceMg }
+                addRow(
+                    words(
+                        "Total remaining: ${BeanQuantity.formatGrams(totalMg)} g · Extraction history preserved.",
+                        "合计剩余：${BeanQuantity.formatGrams(totalMg)} g · 历史萃取记录会完整保留。",
+                    ),
+                    TaskProductVisualStyle.auxiliary,
+                    secondary = true,
+                    topDp = 6,
+                )
+                p.items.forEach { item ->
+                    val details = buildList {
+                        add("${BeanQuantity.formatGrams(item.balanceMg)} g")
+                        if (item.isDefaultBean) add(words("Default", "默认豆"))
+                        if (item.shotCount > 0) add(words("${item.shotCount} shots", "${item.shotCount} 次萃取"))
+                    }.joinToString(" · ")
+                    val label = "${item.beanName} ($details)"
+                    if (multi && selected != null) {
+                        val cb = CheckBox(context).apply {
+                            text = label
+                            tag = "ai/action-card/delete-check/${item.batchId}"
+                            isChecked = true
+                            isEnabled = !committed && !undone && onReview != null
+                            minimumHeight = style.dp(48)
+                            setTextColor(style.ink)
+                            setOnCheckedChangeListener { _, checked ->
+                                if (checked) selected.add(item.batchId) else selected.remove(item.batchId)
+                                actionButtonRef?.let { btn ->
+                                    btn.text = context.getString(R.string.ai_card_action_delete_many, selected.size)
+                                    btn.isEnabled = !committed && !undone && onReview != null && selected.isNotEmpty()
+                                }
+                            }
+                        }
+                        addView(cb, LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
+                    } else {
+                        addRow(label, TaskProductVisualStyle.body, topDp = 6)
+                    }
+                }
+            }
+            AiActionCard.Kind.BEAN_DEFAULT -> card.defaultBeanProposal()?.let { p ->
+                val beforeDesc = p.previousBeanName?.let { name ->
+                    val dose = p.previousDoseMg?.let { " · ${BeanQuantity.formatGrams(it)} g" }.orEmpty()
+                    "$name$dose"
+                } ?: words("(none)", "（未设置）")
+                val afterDesc = if (p.clear) {
+                    words("(clear)", "（取消默认豆）")
+                } else {
+                    val dose = p.doseMg?.let { " · ${BeanQuantity.formatGrams(it)} g" }.orEmpty()
+                    "${p.beanName.orEmpty()}$dose"
+                }
+                addRow("$beforeDesc → $afterDesc", TaskProductVisualStyle.body, topDp = 6)
+            }
+            AiActionCard.Kind.BEAN_PREPARATION -> card.beanPreparationProposal()?.let { p ->
+                val beforeDesc = p.previousBeanName?.let { name ->
+                    val dose = p.previousDoseMg?.let { " · ${BeanQuantity.formatGrams(it)} g" }.orEmpty()
+                    "$name$dose"
+                } ?: words("(none)", "（无备豆）")
+                val afterDesc = if (p.clear) {
+                    words("(clear)", "（取消备豆）")
+                } else {
+                    "${p.beanName.orEmpty()} · ${p.doseMg?.let(BeanQuantity::formatGrams).orEmpty()} g"
+                }
+                addRow("$beforeDesc → $afterDesc", TaskProductVisualStyle.body, topDp = 6)
+            }
+            AiActionCard.Kind.SHOT_CLEANUP -> card.shotCleanupProposal()?.let { p ->
+                val fmt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                p.items.forEach { item ->
+                    val time = fmt.format(Date(item.startedAtMs))
+                    val beanPart = item.beanName?.let { " · $it" }.orEmpty()
+                    val refundPart = if (item.revertBeans && item.refundableMg > 0L) {
+                        words(
+                            " · Refund ${BeanQuantity.formatGrams(item.refundableMg)} g",
+                            " · 退回 ${BeanQuantity.formatGrams(item.refundableMg)} g 豆子",
+                        )
+                    } else ""
+                    addRow("${item.curveName} · $time$beanPart$refundPart", TaskProductVisualStyle.auxiliary, topDp = 5)
+                }
+            }
+            AiActionCard.Kind.CURVE_META -> card.curveMetaProposal()?.let { p ->
+                if (p.beforeName != p.afterName) {
+                    addRow(words("Name: ", "名称：") + "${p.beforeName} → ${p.afterName}", TaskProductVisualStyle.body, topDp = 6)
+                }
+                if (p.beforeCategory != p.afterCategory) {
+                    val oldCat = p.beforeCategory ?: words("(none)", "（未分类）")
+                    val newCat = p.afterCategory ?: words("(clear)", "（清空）")
+                    addRow(words("Category: ", "分类：") + "$oldCat → $newCat", TaskProductVisualStyle.auxiliary, topDp = 4)
+                }
+            }
+            AiActionCard.Kind.CURVE_DELETE -> card.curveDeleteProposal()?.let { p ->
+                val typeLabel = if (p.isSequence) words("User sequence", "自定义编排") else words("Custom curve", "自定义曲线")
+                addRow("$typeLabel · ${p.name}", TaskProductVisualStyle.body, topDp = 6)
+                if (p.affectedSlots.isNotEmpty()) {
+                    val slotsText = p.affectedSlots.joinToString(", ") { PresetSlots.label(it) }
+                    addRow(
+                        words("Linked Home slots to clear: $slotsText", "关联的首页快捷槽将清空：$slotsText"),
+                        TaskProductVisualStyle.auxiliary,
+                        topDp = 4,
+                        danger = true,
+                    )
+                }
+            }
+            AiActionCard.Kind.PRESET_SLOT -> card.presetSlotProposal()?.let { p ->
+                val beforeLabel = p.beforeCurveName ?: words("(empty)", "（未绑定）")
+                val afterLabel = p.afterCurveName ?: words("(clear)", "（清空槽位）")
+                addRow("$beforeLabel → $afterLabel", TaskProductVisualStyle.body, topDp = 6)
+            }
+            AiActionCard.Kind.SEQUENCE_CREATE,
+            AiActionCard.Kind.SEQUENCE_REPLACE,
+            AiActionCard.Kind.SEQUENCE_COPY_PRESET -> card.sequenceProposal()?.let { p ->
                 val doc = p.after
                 val modeLabel = when (doc.mode) {
                     CurveSequenceDocument.Mode.AUTO_POUR -> words("Auto pour-over", "自动手冲")
@@ -216,14 +426,18 @@ internal class AiActionCardView(
                     addRow(words("Note: ", "备注：") + note, TaskProductVisualStyle.auxiliary, secondary = true, topDp = 6)
                 }
                 if (doc.hasHighPressureChannelingRisk) {
-                    addView(style.text(
-                        words("High-pressure (>2.0 bar) step detected: 3-way decompression between runs may fracture an espresso puck.",
-                            "含 >2.0 bar 压力段：子曲线间三通泄压可能冲裂粉饼造成通道风险。"),
+                    addRow(
+                        words(
+                            "High-pressure (>2.0 bar) step detected: 3-way decompression between runs may fracture an espresso puck.",
+                            "含 >2.0 bar 压力段：子曲线间三通泄压可能冲裂粉饼造成通道风险。",
+                        ),
                         TaskProductVisualStyle.auxiliary,
-                    ).apply { setTextColor(context.getColor(R.color.mobile_danger)) }, LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+                        topDp = 6,
+                        danger = true,
+                    )
                 }
             }
-            AiActionCard.Domain.BREW_REVIEW -> card.reviewProposal()?.let { p ->
+            AiActionCard.Kind.BREW_REVIEW -> card.reviewProposal()?.let { p ->
                 val b = p.before
                 val a = p.after
                 fun ratingWord(r: Int?): String = when (r) {
@@ -250,32 +464,90 @@ internal class AiActionCardView(
             }
         }
 
-        addRow(if (committed) {
-            words("Saved in native form. Ask AI again if you want another draft.",
-                "已在原生表单保存。如需再次添加或修改，请重新让 AI 生成草稿。")
-        } else {
-            words("Draft preview only. Tap below to review and Save in the native form.",
-                "仅草稿预览，点击后请在原生页面核对并保存。")
-        }, TaskProductVisualStyle.auxiliary, secondary = true, topDp = 8)
-
-        val actionLabel = if (committed) {
-            words("Saved", "已保存")
-        } else when (card.kind) {
-            AiActionCard.Kind.BEAN_CREATE -> words("Review in Bean Entry", "打开入库表单确认")
-            AiActionCard.Kind.BEAN_ADD_BATCH -> words("Review New Batch", "打开新增批次确认")
-            AiActionCard.Kind.BEAN_FLAVOR -> words("Review Flavor Notes", "打开风味编辑确认")
-            AiActionCard.Kind.BEAN_EDIT -> words("Review Bean Profile", "打开编辑表单确认")
-            AiActionCard.Kind.SEQUENCE_CREATE,
-            AiActionCard.Kind.SEQUENCE_REPLACE,
-            AiActionCard.Kind.SEQUENCE_COPY_PRESET -> words("Review in Sequence Editor", "打开编排编辑器确认")
-            AiActionCard.Kind.BREW_REVIEW -> words("Review in Brew Notes", "打开复盘页确认")
+        val hintText = when {
+            undone -> context.getString(R.string.ai_card_hint_undone)
+            committed && card.supportsInlineUndo -> context.getString(R.string.ai_card_hint_applied_undo)
+            committed -> words(
+                "Saved in native form. Ask AI again if you want another draft.",
+                "已在原生表单保存。如需再次添加或修改，请重新让 AI 生成草稿。",
+            )
+            card.isDangerConfirm -> context.getString(R.string.ai_card_hint_danger_confirm)
+            card.isLightweightDirectApply -> context.getString(R.string.ai_card_hint_direct_apply)
+            else -> words(
+                "Draft preview only. Tap below to review and Save in the native form.",
+                "仅草稿预览，点击后请在原生页面核对并保存。",
+            )
         }
-        val actionButton = style.button(Button(context), primary = !committed).apply {
+        addRow(hintText, TaskProductVisualStyle.auxiliary, secondary = true, topDp = 8)
+
+        val actionLabel = when {
+            undone -> context.getString(R.string.ai_card_action_undone)
+            committed && card.supportsInlineUndo -> context.getString(R.string.ai_card_action_applied)
+            committed -> words("Saved", "已保存")
+            else -> when (card.kind) {
+                AiActionCard.Kind.BEAN_CREATE -> words("Review in Bean Entry", "打开入库表单确认")
+                AiActionCard.Kind.BEAN_ADD_BATCH -> words("Review New Batch", "打开新增批次确认")
+                AiActionCard.Kind.BEAN_FLAVOR -> words("Review Flavor Notes", "打开风味编辑确认")
+                AiActionCard.Kind.BEAN_EDIT -> words("Review Bean Profile", "打开编辑表单确认")
+                AiActionCard.Kind.BEAN_STOCK_ADJUST -> context.getString(R.string.ai_card_action_apply_stock)
+                AiActionCard.Kind.BEAN_MARK_DONE -> context.getString(R.string.ai_card_action_apply_done)
+                AiActionCard.Kind.BEAN_RESTORE -> context.getString(R.string.ai_card_action_apply_restore)
+                AiActionCard.Kind.BEAN_DELETE -> {
+                    val count = selectedDeleteIds?.size ?: 1
+                    if (count >= 2) context.getString(R.string.ai_card_action_delete_many, count)
+                    else context.getString(R.string.ai_card_action_delete_one)
+                }
+                AiActionCard.Kind.BEAN_DEFAULT -> {
+                    if (card.defaultBeanProposal()?.clear == true) context.getString(R.string.ai_card_action_clear_default)
+                    else context.getString(R.string.ai_card_action_apply_default)
+                }
+                AiActionCard.Kind.BEAN_PREPARATION -> {
+                    if (card.beanPreparationProposal()?.clear == true) context.getString(R.string.ai_card_action_clear_prep)
+                    else context.getString(R.string.ai_card_action_apply_prep)
+                }
+                AiActionCard.Kind.SHOT_CLEANUP -> {
+                    val count = card.shotCleanupProposal()?.items?.size ?: 1
+                    context.getString(R.string.ai_card_action_cleanup_shots, count)
+                }
+                AiActionCard.Kind.CURVE_META -> context.getString(R.string.ai_card_action_apply_meta)
+                AiActionCard.Kind.CURVE_DELETE -> context.getString(R.string.ai_card_action_delete_one)
+                AiActionCard.Kind.PRESET_SLOT -> context.getString(R.string.ai_card_action_apply_slot)
+                AiActionCard.Kind.SEQUENCE_CREATE,
+                AiActionCard.Kind.SEQUENCE_REPLACE,
+                AiActionCard.Kind.SEQUENCE_COPY_PRESET -> words("Review in Sequence Editor", "打开编排编辑器确认")
+                AiActionCard.Kind.BREW_REVIEW -> words("Review in Brew Notes", "打开复盘页确认")
+            }
+        }
+
+        val buttonRow = style.row("ai/action-card/buttons").apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val active = !committed && !undone && onReview != null
+        val actionButton = style.button(Button(context), primary = active && !isDanger, outline = isDanger && active).apply {
             tag = "ai/action-card/review"
             text = actionLabel
-            isEnabled = !committed && onReview != null
-            setOnClickListener { if (!committed) onReview?.invoke() }
+            if (isDanger && active) setTextColor(context.getColor(R.color.mobile_danger))
+            isEnabled = active
+            setOnClickListener {
+                if (!committed && !undone) {
+                    val picked = selectedDeleteIds?.toSet()
+                    if (selectedDeleteIds != null && picked.isNullOrEmpty()) return@setOnClickListener
+                    onReview?.invoke(picked)
+                }
+            }
         }
-        addView(actionButton, LayoutParams(-2, -2).apply { topMargin = style.dp(8) })
+        actionButtonRef = actionButton
+        buttonRow.addView(actionButton, LayoutParams(-2, -2))
+
+        if (committed && !undone && canUndo && onUndo != null) {
+            val undoButton = style.button(Button(context), outline = true).apply {
+                tag = "ai/action-card/undo"
+                text = context.getString(R.string.ai_card_action_undo)
+                setOnClickListener { onUndo.invoke() }
+            }
+            buttonRow.addView(undoButton, LayoutParams(-2, -2).apply { marginStart = style.dp(8) })
+        }
+
+        addView(buttonRow, LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
     }
 }

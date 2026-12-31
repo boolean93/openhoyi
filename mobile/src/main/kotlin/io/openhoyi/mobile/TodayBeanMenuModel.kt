@@ -770,6 +770,7 @@ internal object TodayBeanMenuLogic {
         balanceMg: Long,
         batchMeta: BeanMetadataStore.BatchMetadata,
     ): Boolean {
+        if (batchMeta.deleted) return false
         if (balanceMg <= 0L) return false
         val status = BeanMetadataStore.effectiveStorageStatus(batchMeta)
         return isHoldStatus(status)
@@ -779,6 +780,7 @@ internal object TodayBeanMenuLogic {
         balanceMg: Long,
         batchMeta: BeanMetadataStore.BatchMetadata,
     ): Boolean {
+        if (batchMeta.deleted) return false
         if (batchMeta.archived) return false
         if (balanceMg <= 0L) return false
         val status = BeanMetadataStore.effectiveStorageStatus(batchMeta)

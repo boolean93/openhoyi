@@ -321,7 +321,9 @@ class BrewReviewActivity : ThemedActivity() {
         }, "review-chart-reader").start()
         val card = sections.panels[0]
         val previousBean = entry.notes.beanId?.let { Bean(it, requireNotNull(entry.notes.beanName)) }
-        val beans = (listOfNotNull(previousBean) + app.beanInventoryResult.getOrNull()?.batches().orEmpty().map { it.batch.bean }).distinctBy { it.id }
+        val beans = (listOfNotNull(previousBean) + app.beanInventoryResult.getOrNull()?.batches().orEmpty()
+            .filterNot { app.isBatchDeleted(it.batch.id) }
+            .map { it.batch.bean }).distinctBy { it.id }
         selectedBeanId = if (savedInstanceState == null) seedNotes.beanId else savedInstanceState.getString("selectedBeanId")
         val beanLabel = style.label(HoyiUi.label(this, card, getString(R.string.journal_bean), 14), belowGap = true)
         val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES

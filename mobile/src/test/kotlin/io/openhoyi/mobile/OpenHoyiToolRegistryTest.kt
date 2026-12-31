@@ -68,7 +68,7 @@ class OpenHoyiToolRegistryTest {
             override fun currentStatus() = """{"status":"available","machine":{"connectionState":"READY"}}"""
             override fun curves(query: String, offset: Int, limit: Int) = """{"status":"available","items":[]}"""
             override fun history(curveId: String?, offset: Int, limit: Int) =
-                historyFiltered(curveId, null, null, offset, limit, null, null)
+                historyFiltered(curveId, null, null, offset, limit, null, null, null)
             override fun historyFiltered(
                 curveId: String?,
                 beanId: String?,
@@ -77,6 +77,7 @@ class OpenHoyiToolRegistryTest {
                 limit: Int,
                 sinceMs: Long?,
                 updatedSinceMs: Long?,
+                untilMs: Long?,
             ): String = AiReadOnlyQuery.historyEntries(
                 rows = journal.entries(),
                 curveId = curveId,
@@ -85,6 +86,7 @@ class OpenHoyiToolRegistryTest {
                 offset = offset,
                 limit = limit,
                 sinceMs = sinceMs,
+                untilMs = untilMs,
                 updatedSinceMs = updatedSinceMs,
             ).toString()
             override fun samples(shotId: String, offset: Int, limit: Int) = """{"status":"available","shotId":"$shotId"}"""
@@ -363,7 +365,7 @@ class OpenHoyiToolRegistryTest {
             "purchasedOn", "roastedOn", "openedOn",
             "roaster", "country", "region", "farm", "process", "variety", "altitude",
             "roastLevel", "agtron", "restDays", "peakDays", "brewStyle", "defaultCurveId",
-            "defaultDoseGrams", "rating", "brewNotes", "lotCode", "priceYuan", "priceCents",
+            "defaultDoseGrams", "lastGrind", "rating", "brewNotes", "lotCode", "priceYuan", "priceCents",
             "currency", "storageStatus", "remark",
         )
 

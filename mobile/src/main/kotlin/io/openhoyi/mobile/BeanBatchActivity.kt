@@ -21,6 +21,7 @@ class BeanBatchActivity : ThemedActivity() {
     private var flavorDialogOpen = false
     private var draftFlavor: String? = null
     private var flavorField: EditText? = null
+    private var markDoneUndo: BeanLifecycleOps.LifecycleUndo? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         adjustmentOpen = savedInstanceState?.getBoolean("adjustmentOpen") ?: false
@@ -60,7 +61,8 @@ class BeanBatchActivity : ThemedActivity() {
         val body = style.page(this, getString(R.string.beans_batch_title))
         val inventory = beanInventory(body) ?: return
         val id = intent.getStringExtra(BATCH_ID)
-        val item = inventory.batches().find { it.batch.id == id }
+        val app = application as MobileApplication
+        val item = inventory.batches().find { it.batch.id == id }?.takeUnless { app.isBatchDeleted(it.batch.id) }
         if (item == null) { style.add(body, style.text(getString(R.string.beans_missing))); return }
         val free = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
         fun pair(first: android.view.View, second: android.view.View, key: String, expandFirst: Boolean) = object : LinearLayout(this) {
@@ -112,7 +114,6 @@ class BeanBatchActivity : ThemedActivity() {
         val words = (0 until header.childCount).map(header::getChildAt).filterIsInstance<LinearLayout>().first()
         val pageTitle = words.getChildAt(0) as android.widget.TextView
         words.removeView(pageTitle)
-        val app = application as MobileApplication
         val resolvedName = app.beanDisplayNameFor(item.batch.bean.id, item.batch.bean.name)
         val beanMeta = app.beanMetadataFor(item.batch.bean.id)
         val batchMeta = app.beanBatchMetadataFor(item.batch.id)
@@ -377,10 +378,11 @@ class BeanBatchActivity : ThemedActivity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(actionsFlow, LinearLayout.LayoutParams(-2, -2))
         }
-        fun addFooterAction(label: String, actionTag: String, primary: Boolean = false, outline: Boolean = false, icon: String? = null, onClick: () -> Unit) {
+        fun addFooterAction(label: String, actionTag: String, primary: Boolean = false, outline: Boolean = false, danger: Boolean = false, icon: String? = null, onClick: () -> Unit) {
             val btn = style.button(android.widget.Button(this), primary = primary, outline = outline).apply {
                 text = label
                 tag = actionTag
+                if (danger) setTextColor(getColor(R.color.mobile_danger))
                 setOnClickListener { onClick() }
                 icon?.let { HomeVisualIcon.buttonIcon(this, it) }
             }
@@ -389,27 +391,144 @@ class BeanBatchActivity : ThemedActivity() {
         addFooterAction(getString(R.string.bean_v3_edit_profile), "product/batch/edit-profile", outline = true, icon = "edit") {
             startActivity(BeanEntryActivity.intentForEdit(this, item.batch.id))
         }
-        if (item.balanceMg == 0L || isArchived) {
+        if (isArchived) {
             addFooterAction(
-                getString(if (isArchived) R.string.beans_unarchive_batch else R.string.beans_archive_batch),
+                getString(R.string.beans_unarchive_batch),
                 "product/batch/archive",
                 outline = true,
             ) {
                 val saved = runCatching {
-                    app.beanMetadataResult.getOrThrow().setArchived(item.batch.id, !isArchived, updatedAtMs = System.currentTimeMillis())
+                    BeanLifecycleOps.restoreBatches(
+                        batchIds = listOf(item.batch.id),
+                        inventory = inventory,
+                        metadata = app.beanMetadataResult.getOrThrow(),
+                    )
                 }
                 if (saved.isSuccess) {
-                    if (!isArchived) app.analytics.trackBeanAction(action = "archive_empty", source = "manual")
+                    markDoneUndo = null
                     render()
+                } else {
+                    android.widget.Toast.makeText(this, R.string.beans_archive_save_failed, android.widget.Toast.LENGTH_SHORT).show()
                 }
-                else android.widget.Toast.makeText(this, R.string.beans_archive_save_failed, android.widget.Toast.LENGTH_SHORT).show()
             }
+        } else {
+            addFooterAction(
+                getString(if (item.balanceMg == 0L) R.string.beans_archive_batch else R.string.beans_mark_done),
+                "product/batch/archive",
+                outline = true,
+            ) {
+                val prep = app.beanPreparationResult.getOrNull()
+                if (BeanLifecycleOps.isBatchInActiveExtraction(item.batch.id, prep)) {
+                    android.widget.Toast.makeText(this, R.string.beans_delete_in_use, android.widget.Toast.LENGTH_SHORT).show()
+                    return@addFooterAction
+                }
+                val saved = runCatching {
+                    BeanLifecycleOps.markDoneBatches(
+                        batchIds = listOf(item.batch.id),
+                        zeroRemaining = true,
+                        zeroReason = getString(R.string.beans_mark_done_reason),
+                        inventory = inventory,
+                        metadata = app.beanMetadataResult.getOrThrow(),
+                        preparation = prep,
+                        defaultBean = app.defaultBeanPreferences,
+                    )
+                }
+                if (saved.isSuccess) {
+                    markDoneUndo = saved.getOrNull()
+                    app.analytics.trackBeanAction(action = "archive_empty", source = "manual")
+                    render()
+                } else {
+                    android.widget.Toast.makeText(this, R.string.beans_archive_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        addFooterAction(getString(R.string.beans_delete_batch), "product/batch/delete", outline = true, danger = true) {
+            val prep = app.beanPreparationResult.getOrNull()
+            if (BeanLifecycleOps.isBatchInActiveExtraction(item.batch.id, prep)) {
+                android.widget.Toast.makeText(this, R.string.beans_delete_in_use, android.widget.Toast.LENGTH_SHORT).show()
+                return@addFooterAction
+            }
+            val message = getString(
+                R.string.beans_delete_confirm_message,
+                resolvedName,
+                BeanQuantity.formatGrams(item.balanceMg),
+            )
+            val confirm = AppDialog.confirm(
+                this,
+                getString(R.string.beans_delete_confirm_title),
+                message,
+                AppDialog.Action(getString(R.string.beans_delete_batch), danger = true) {
+                    if (BeanLifecycleOps.isBatchInActiveExtraction(item.batch.id, prep)) {
+                        android.widget.Toast.makeText(this, R.string.beans_delete_in_use, android.widget.Toast.LENGTH_SHORT).show()
+                        return@Action
+                    }
+                    val deleted = runCatching {
+                        BeanLifecycleOps.softDeleteBatches(
+                            batchIds = listOf(item.batch.id),
+                            inventory = inventory,
+                            metadata = app.beanMetadataResult.getOrThrow(),
+                            preparation = prep,
+                            defaultBean = app.defaultBeanPreferences,
+                        )
+                    }
+                    if (deleted.isSuccess) {
+                        app.recordPendingBeanDeletion(deleted.getOrThrow())
+                        finish()
+                    } else {
+                        android.widget.Toast.makeText(this, R.string.beans_delete_failed, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+            dialogs += confirm
+            confirm.setOnDismissListener { dialogs.remove(confirm) }
         }
         addFooterAction(getString(R.string.label_print_bean_entry), "product/batch/print-label", outline = true, icon = "print") {
             startActivity(LabelPrintActivity.intentForBean(this, item.batch.id))
         }
         addFooterAction(getString(R.string.beans_adjust), "product/batch/adjust", primary = true, icon = "edit") {
             draftTarget = null; draftReason = ""; adjustment(inventory, item.batch.id)
+        }
+        markDoneUndo?.let { undo ->
+            val undoBar = style.row("product/batch/mark-done-undo").apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                background = style.shape(style.surface, outline = true, radius = 12)
+                keepOwnBackdropTreatment()
+                setPaddingRelative(style.dp(12), style.dp(4), style.dp(4), style.dp(4))
+            }
+            undoBar.addView(
+                style.text(getString(R.string.beans_marked_done_undo_message), TaskProductVisualStyle.auxiliary).apply {
+                    maxLines = 2
+                    setPaddingRelative(0, style.dp(8), style.dp(8), style.dp(8))
+                },
+                LinearLayout.LayoutParams(0, -2, 1f),
+            )
+            undoBar.addView(
+                android.widget.Button(this).apply {
+                    text = getString(R.string.beans_undo_action)
+                    tag = "product/batch/mark-done-undo-action"
+                    style.button(this)
+                    setOnClickListener {
+                        val ok = runCatching {
+                            BeanLifecycleOps.undoLifecycle(
+                                undo = undo,
+                                undoReason = getString(R.string.beans_undo_reason),
+                                inventory = inventory,
+                                metadata = app.beanMetadataResult.getOrThrow(),
+                                preparation = app.beanPreparationResult.getOrNull(),
+                                defaultBean = app.defaultBeanPreferences,
+                            )
+                        }.getOrDefault(false)
+                        markDoneUndo = null
+                        if (!ok) {
+                            android.widget.Toast.makeText(this@BeanBatchActivity, R.string.beans_undo_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        render()
+                    }
+                },
+                LinearLayout.LayoutParams(-2, -2),
+            )
+            body.addView(undoBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
         }
         val notice = style.text(getString(R.string.batch_ledger_retained), TaskProductVisualStyle.auxiliary, "product/batch/notice", true).apply {
             setCompoundDrawablesRelativeWithIntrinsicBounds(HomeVisualIcon.drawable(this@BeanBatchActivity, "info", style.muted), null, null, null)
