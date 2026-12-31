@@ -38,7 +38,7 @@ internal data class LiveChartStageOverlay(
     val nextCutYieldTargetGrams: Float? = null,
 ) {
     enum class Mode { IDLE_BLUEPRINT, LIVE_ACTIVE, MANUAL, NONE }
-    enum class ActivePhase { IDLE, RUNNING, BLOOM, RESTING, COMPLETED }
+    enum class ActivePhase { IDLE, RUNNING, BLOOM, RESTING, COMPLETED, ABORTED }
     enum class SegmentKind { STAGE, BLOOM, REST }
     enum class RowState { DONE, ACTIVE, BLOOM_ACTIVE, FUTURE }
 
@@ -168,6 +168,7 @@ internal object LiveCurveStageProjection {
         beanSummary: String?,
         labels: LiveChartStageOverlay.Labels,
         hotSwitchStatus: HotSwitchExecutionController.LiveStatus? = null,
+        abortedEarly: Boolean = false,
     ): LiveChartStageOverlay? {
         if (isManual) {
             val active = extractionState == ExtractionState.RUNNING || extractionState == ExtractionState.STOP_REQUESTED
@@ -227,6 +228,7 @@ internal object LiveCurveStageProjection {
                 targetWeightHundredthsGram = targetWeightHundredthsGram ?: advancedDoc.advancedProfile.finalTargetWeightHundredthsGram,
                 beanSummary = beanSummary,
                 labels = labels,
+                abortedEarly = abortedEarly,
             )
         }
         return buildSingleCurve(
@@ -391,6 +393,7 @@ internal object LiveCurveStageProjection {
         targetWeightHundredthsGram: Int?,
         beanSummary: String?,
         labels: LiveChartStageOverlay.Labels,
+        abortedEarly: Boolean = false,
     ): LiveChartStageOverlay {
         val stages = advanced.stages
         val total = stages.size
@@ -564,10 +567,17 @@ internal object LiveCurveStageProjection {
             }
         } else emptyList()
 
+        val stoppedAborted = isCompleted && !isRunning && (
+            hotSwitchStatus?.stoppedEarly == true ||
+                hotSwitchStatus?.abortedByScaleDisconnect == true ||
+                (abortedEarly && hotSwitchStatus?.completedNormally != true)
+            )
         val curStage = stages[currentIdx]
         val rows = stages.mapIndexed { idx, st ->
             val rowState = when {
-                isCompleted && !isRunning -> LiveChartStageOverlay.RowState.DONE
+                isCompleted && !isRunning && !stoppedAborted -> LiveChartStageOverlay.RowState.DONE
+                stoppedAborted && idx < currentIdx -> LiveChartStageOverlay.RowState.DONE
+                stoppedAborted -> LiveChartStageOverlay.RowState.FUTURE
                 idx < currentIdx -> LiveChartStageOverlay.RowState.DONE
                 idx == currentIdx && st.action.isBloom -> LiveChartStageOverlay.RowState.BLOOM_ACTIVE
                 idx == currentIdx -> LiveChartStageOverlay.RowState.ACTIVE
@@ -612,15 +622,24 @@ internal object LiveCurveStageProjection {
             observedSegments = observedSegments,
             upcomingStages = upcoming,
             detailRows = rows,
-            activeStageIndex = if (isCompleted && !isRunning) total else currentIdx,
+            activeStageIndex = when {
+                stoppedAborted -> currentIdx
+                isCompleted && !isRunning -> total
+                else -> currentIdx
+            },
             totalStageCount = total,
             activePhase = when {
+                stoppedAborted -> LiveChartStageOverlay.ActivePhase.ABORTED
                 isCompleted && !isRunning -> LiveChartStageOverlay.ActivePhase.COMPLETED
                 curStage.action.isBloom -> LiveChartStageOverlay.ActivePhase.BLOOM
                 isRunning -> LiveChartStageOverlay.ActivePhase.RUNNING
                 else -> LiveChartStageOverlay.ActivePhase.COMPLETED
             },
-            activeStageProgress = if (isCompleted && !isRunning) 1f else (hotSwitchStatus?.stageProgress ?: 0.2f),
+            activeStageProgress = when {
+                stoppedAborted -> (hotSwitchStatus?.stageProgress ?: 0.45f).coerceIn(0.15f, 0.9f)
+                isCompleted && !isRunning -> 1f
+                else -> hotSwitchStatus?.stageProgress ?: 0.2f
+            },
             honestyNote = labels.honestySequence,
             stageCaptionOverride = captionOverride,
             nextCutYieldTargetGrams = nextYieldTargetGrams,

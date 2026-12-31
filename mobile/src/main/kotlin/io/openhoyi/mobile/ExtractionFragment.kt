@@ -536,17 +536,30 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 topMargin = dp(if (compactLandscape) 40 else if (portraitLive) 76 else 52)
             },
         )
-        pageHeader.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val previous = chart.liveHeaderHeightPx
-            chart.liveHeaderHeightPx = pageHeader.height
+        fun syncLiveChartTopBudget() {
+            val headerH = pageHeader.height.takeIf { it > 0 } ?: dp(46)
             val islandLp = dynamicIsland.layoutParams as FrameLayout.LayoutParams
-            val targetTop = (pageHeader.height.takeIf { it > 0 } ?: dp(46)) + dp(islandTopGapDp)
+            val targetTop = headerH + dp(islandTopGapDp)
             if (islandLp.topMargin != targetTop) {
                 islandLp.topMargin = targetTop
                 dynamicIsland.layoutParams = islandLp
             }
-            if (chart.liveHeaderHeightPx != previous) workspace.requestLayout()
+            // On phone portrait, give visible Dynamic Island micro-capsules their own dedicated centered row
+            // strictly above the chart's Y-axis legend row so they never overlap "注水流速 mL/s".
+            val islandRowReserve = if (portraitLive && dynamicIsland.visibility == View.VISIBLE && currentIslandItems.isNotEmpty()) {
+                val islandH = dynamicIsland.height.takeIf { it > 0 }
+                    ?: dynamicIsland.measuredHeight.takeIf { it > 0 }
+                    ?: dp(34)
+                dp(islandTopGapDp) + islandH + dp(6)
+            } else 0
+            val desiredTop = headerH + islandRowReserve
+            if (chart.liveHeaderHeightPx != desiredTop) {
+                chart.liveHeaderHeightPx = desiredTop
+                workspace.requestLayout()
+            }
         }
+        pageHeader.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncLiveChartTopBudget() }
+        dynamicIsland.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncLiveChartTopBudget() }
         val compactHeaderPills = compactLandscape || portraitLive
         seriesSelector = ChartSeriesSelector(chart, compactHeight = compactHeaderPills)
         val chartControlsRow = portraitIdentityRow ?: pageHeader
@@ -1821,7 +1834,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         compactTemperature.contentDescription = "${getString(R.string.task_chart_temperature)} ${headerTemp.text}"
         val modeBadgeText = buildList {
             if (BuildConfig.MOCK_MODE) add("Mock")
-            if (selectedAdvanced != null) add(getString(R.string.advanced_app_only_badge))
+            if (selectedAdvanced != null && !compactLandscapeLayout) add(getString(R.string.advanced_app_only_badge))
         }.joinToString(" · ")
         compactMode.show(modeBadgeText)
         compactMode.visibility = if (modeBadgeText.isNotEmpty()) View.VISIBLE else View.GONE
@@ -1829,7 +1842,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             if (BuildConfig.MOCK_MODE) add(getString(R.string.extraction_mock_subtitle))
             if (selectedAdvanced != null) add(getString(R.string.advanced_app_only_desc))
         }.joinToString(" · ")
-        val showAdvancedTargetPill = !active && !observedCup && !taskHost.observeOnly &&
+        val showAdvancedTargetPill = !active && !observedCup && !taskHost.observeOnly && !compactLandscapeLayout &&
             selectedAdvanced != null && selectedAdvanced.finalTargetWeightHundredthsGram > 0 && effectiveAdvancedTargetHg != null && effectiveAdvancedTargetHg > 0
         advancedTargetPill.visibility = if (showAdvancedTargetPill) View.VISIBLE else View.GONE
         if (showAdvancedTargetPill && effectiveAdvancedTargetHg != null) {
@@ -1918,8 +1931,14 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             shownDoseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
         ).joinToString(" · ").takeIf { it.isNotBlank() }
         val targetForOverlay = if (observedCup) cupOwner?.activeShotTargetHundredthsGram
-            else profile?.targetHundredthsGram
+            else (effectiveAdvancedTargetHg ?: profile?.targetHundredthsGram)
         val isManualOverlay = owner?.manualShotActive == true || cupOwner?.chartCurveId == "manual"
+        val abortedEarlyForOverlay = (cupOwner?.stopReason in setOf(
+            StopReason.MANUAL.name,
+            StopReason.SCALE_UNAVAILABLE.name,
+            StopReason.TARE_UNCONFIRMED.name,
+            StopReason.START_CONDITIONS_CHANGED.name,
+        ) || hotSwitchLive?.stoppedEarly == true) && hotSwitchLive?.completedNormally != true
         val stageOverlay = LiveCurveStageProjection.build(
             item = plottedItem,
             profile = if (hasCupTrace) plottedItem?.let { library.resolve(it.id, (targetForOverlay ?: 0) > 0) } ?: profile else profile,
@@ -1932,6 +1951,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             targetWeightHundredthsGram = targetForOverlay ?: effectiveAdvancedTargetHg,
             beanSummary = beanSummary,
             labels = stageOverlayLabels,
+            abortedEarly = abortedEarlyForOverlay,
         )
         latestStageOverlay = stageOverlay
         if (!stageRecipeOverlayEnabled) {
@@ -1956,17 +1976,20 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 LiveChartStageOverlay.ActivePhase.RUNNING,
                 LiveChartStageOverlay.ActivePhase.BLOOM,
                 LiveChartStageOverlay.ActivePhase.RESTING -> StudioStagePhase.RUNNING
+                LiveChartStageOverlay.ActivePhase.ABORTED -> StudioStagePhase.ABORTED
                 LiveChartStageOverlay.ActivePhase.COMPLETED -> StudioStagePhase.COMPLETED
                 else -> StudioStagePhase.IDLE
             }
             val activeStage = stageOverlay?.activeStageIndex ?: when (stagePhase) {
                 StudioStagePhase.IDLE -> -1
                 StudioStagePhase.COMPLETED -> stagesCount
+                StudioStagePhase.ABORTED -> 0
                 StudioStagePhase.RUNNING -> 0
             }
             val stageProgress = stageOverlay?.activeStageProgress ?: when (stagePhase) {
                 StudioStagePhase.IDLE -> 0f
                 StudioStagePhase.COMPLETED -> 1f
+                StudioStagePhase.ABORTED -> 0.5f
                 StudioStagePhase.RUNNING -> 0.1f
             }
             panel.present(
@@ -2062,6 +2085,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         if (chart.stageOverlay != visibleChartStageOverlay) chart.stageOverlay = visibleChartStageOverlay
         if ((chart.onRecipeOverlayClick != null) != (recipeClickHandler != null)) chart.onRecipeOverlayClick = recipeClickHandler
         chart.leverOpeningEnabled = pureManualLeverActive || retainedManualLeverTrace
+        chart.forceDefaultYieldForAdvanced = selectedAdvanced?.requiresScale == true
         if (chart.points != points) chart.points = points
         seriesSelector?.refreshReadings()
         traceCurve.show(if(rawPoints.isNotEmpty()) getString(R.string.reference_trace_curve,
@@ -2320,6 +2344,21 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         )
         currentIslandItems = ExtractionIslandQueue.build(islandFacts)
         dynamicIsland.present(islandFacts)
+        if (portraitLiveLayout) {
+            val headerH = pageHeader.height.takeIf { it > 0 } ?: dp(46)
+            val islandGap = dp(if (compactLandscapeLayout) 4 else if (!style.studio) 8 else 6)
+            val islandReserve = if (currentIslandItems.isNotEmpty()) {
+                val islandH = dynamicIsland.height.takeIf { it > 0 }
+                    ?: dynamicIsland.measuredHeight.takeIf { it > 0 }
+                    ?: dp(34)
+                islandGap + islandH + dp(6)
+            } else 0
+            val desiredTop = headerH + islandReserve
+            if (chart.liveHeaderHeightPx != desiredTop) {
+                chart.liveHeaderHeightPx = desiredTop
+                extractionWorkspace.requestLayout()
+            }
+        }
         if (currentIslandItems.isNotEmpty()) {
             PreheatToast.dismiss(host)
         }

@@ -971,8 +971,15 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                     val tag = "#${index + 1}"
                     val tagWidth = labels.measureText(tag)
                     val chipWidth = tagWidth + padH * 2
-                    val chipLeft = (mx + dp(4f)).coerceAtLeast(box.left + dp(6f))
-                    if (chipLeft >= lastLabelRight + dp(4f) && chipLeft + chipWidth <= box.right - dp(4f)) {
+                    val rightGuard = if (liveMode && simpleLivePresentation) dp(84f) else dp(4f)
+                    val rightCandidate = (mx + dp(4f)).coerceAtLeast(box.left + dp(6f))
+                    val leftCandidate = mx - dp(4f) - chipWidth
+                    val chipLeft = when {
+                        rightCandidate >= lastLabelRight + dp(4f) && rightCandidate + chipWidth <= box.right - rightGuard -> rightCandidate
+                        leftCandidate >= maxOf(box.left + dp(6f), lastLabelRight + dp(4f)) && leftCandidate + chipWidth <= box.right - rightGuard -> leftCandidate
+                        else -> Float.NaN
+                    }
+                    if (!chipLeft.isNaN()) {
                         chipRect.set(chipLeft, chipTop, chipLeft + chipWidth, chipTop + chipHeight)
                         accentPaint.style = Paint.Style.FILL
                         accentPaint.color = style.liveStageChipFill
@@ -1812,25 +1819,27 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             }
         }
 
-        // Quiet horizontal dashed next-cut yield target marker for weight-driven advanced stages
+        // Quiet 1dp horizontal dashed next-cut yield target marker for weight-driven advanced stages
         val nextYieldG = overlay.nextCutYieldTargetGrams
         if (nextYieldG != null && nextYieldG > 0f) {
             val yieldSeries = data.series.firstOrNull { it.metric == ChartMetric.YIELD }
+                ?: data.series.firstOrNull { it.metric == ChartMetric.WEIGHT }
             if (yieldSeries != null) {
                 val ty = py(nextYieldG, yieldSeries.range)
                 if (ty in box.top..box.bottom) {
                     val yieldColor = style.liveMetric(ChartMetric.YIELD)
-                    val lastObsX = overlay.observedSegments.lastOrNull()?.let {
-                        px(it.endMs.coerceIn(timeStart, timeEnd)).coerceIn(box.left, box.right)
+                    val activeSeg = overlay.observedSegments.lastOrNull()
+                    val lineStartX = activeSeg?.let {
+                        px(it.startMs.coerceIn(timeStart, timeEnd)).coerceIn(box.left, box.right)
                     } ?: box.left
-                    if (box.right - lastObsX > dp(16f)) {
-                        stroke.reset(); stroke.isAntiAlias = true; stroke.style = Paint.Style.STROKE
-                        stroke.color = yieldColor
-                        stroke.alpha = 155
-                        stroke.strokeWidth = dp(1.1f)
-                        stroke.pathEffect = DashPathEffect(floatArrayOf(dp(3f), dp(4f)), 0f)
-                        canvas.drawLine(lastObsX, ty, box.right, ty, stroke)
-                    }
+                    val drawLeft = if (box.right - lineStartX > dp(48f)) lineStartX else box.left
+                    stroke.reset(); stroke.isAntiAlias = true; stroke.style = Paint.Style.STROKE
+                    stroke.color = yieldColor
+                    stroke.alpha = 155
+                    stroke.strokeWidth = dp(1f)
+                    stroke.pathEffect = DashPathEffect(floatArrayOf(dp(4f), dp(4f)), 0f)
+                    canvas.drawLine(drawLeft, ty, box.right, ty, stroke)
+
                     val targetTxt = context.getString(
                         R.string.live_stage_next_yield_cut,
                         if (nextYieldG % 1f == 0f) "${nextYieldG.toInt()}g"
@@ -1838,10 +1847,18 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                     )
                     labels.typeface = TaskTypography.face(context, 500)
                     labels.color = yieldColor
-                    labels.alpha = 215
-                    labels.textAlign = Paint.Align.RIGHT
+                    labels.alpha = 225
+                    // Keep minimal label clear of right-edge live endpoint readout bubbles
+                    val endpointGuardPx = dp(88f)
+                    val labelW = labels.measureText(targetTxt)
                     val labelBaseline = (ty - dp(3f) - tagFm.descent).coerceAtLeast(box.top + dp(12f))
-                    canvas.drawText(targetTxt, box.right - dp(6f), labelBaseline, labels)
+                    if (box.right - endpointGuardPx - labelW >= drawLeft + dp(4f)) {
+                        labels.textAlign = Paint.Align.RIGHT
+                        canvas.drawText(targetTxt, box.right - endpointGuardPx, labelBaseline, labels)
+                    } else if (drawLeft + dp(6f) + labelW <= box.right - dp(4f)) {
+                        labels.textAlign = Paint.Align.LEFT
+                        canvas.drawText(targetTxt, drawLeft + dp(6f), labelBaseline, labels)
+                    }
                 }
             }
         }

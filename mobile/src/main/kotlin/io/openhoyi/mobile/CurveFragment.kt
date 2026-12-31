@@ -460,6 +460,8 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                     }
                     val subtitle = HoyiUi.label(host, words, "", 14, muted = true).apply {
                         productStyle.apply(this, TaskProductVisualStyle.auxiliary, true)
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
                         setPadding(0, dp(4), 0, 0)
                     }
                     addView(HomeVisualIcon(host, "chevron", productStyle.muted),
@@ -999,7 +1001,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         detailCategory.text = when {
             sequence != null -> "${CurveSequencePresentation.modeLabel(host, sequence)} · " +
                 getString(if (sequence.isPreset) R.string.sequence_source_builtin else R.string.sequence_source_local)
-            draft?.isAdvancedMode == true -> "${getString(R.string.advanced_mode_label)} · ${getString(R.string.advanced_app_only_badge)}"
+            draft?.isAdvancedMode == true -> getString(R.string.advanced_mode_label)
             draft != null -> getString(R.string.profiles_category)
             else -> CurveCategoryFilter.display(host, item.category)
         }

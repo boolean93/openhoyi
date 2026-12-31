@@ -592,7 +592,10 @@ internal class ExtractionDynamicIslandView(
         ExtractionIslandQueue.Item.AdvancedScaleDisconnected ->
             context.getString(R.string.island_advanced_scale_disconnected_pill)
         ExtractionIslandQueue.Item.ScaleRequiredForAdvanced ->
-            context.getString(R.string.island_advanced_scale_required_pill)
+            context.getString(
+                if (portraitViewport) R.string.island_advanced_scale_required_pill_short
+                else R.string.island_advanced_scale_required_pill,
+            )
     }
 
     private fun miniCopy(item: ExtractionIslandQueue.Item): String = when (item) {
@@ -610,7 +613,10 @@ internal class ExtractionDynamicIslandView(
         )
         ExtractionIslandQueue.Item.ReconnectedNotice -> context.getString(R.string.island_downlink_reconnected_pill)
         ExtractionIslandQueue.Item.AdvancedScaleDisconnected -> context.getString(R.string.island_advanced_scale_disconnected_pill)
-        ExtractionIslandQueue.Item.ScaleRequiredForAdvanced -> context.getString(R.string.island_advanced_scale_required_pill)
+        ExtractionIslandQueue.Item.ScaleRequiredForAdvanced -> context.getString(
+            if (portraitViewport) R.string.island_advanced_scale_required_pill_short
+            else R.string.island_advanced_scale_required_pill,
+        )
     }
 
     private fun showPopover() {

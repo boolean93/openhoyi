@@ -120,7 +120,10 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
         singleStageElapsedMs = 0L
         singleWaterTenths = 0.0
         singleV1ActualTenths = 0.0
-        singleFwState = if (!parameters.variableFlowLogic && parameters.preinfusionSeconds > 0 && parameters.firstDurationSeconds == 0) 2 else 1
+        val isBloomHotSwitch = parameters.preinfusionSeconds > 0 &&
+            parameters.firstDurationSeconds == 0 &&
+            parameters.firstFlowTenths == 0
+        singleFwState = if (isBloomHotSwitch) 2 else 1
     }
 
     fun startSequencePour(now: Long, parameters: io.openhoyi.protocol.StartParameters, firstPour: Boolean) {

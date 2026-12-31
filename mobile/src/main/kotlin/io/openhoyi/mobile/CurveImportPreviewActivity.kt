@@ -233,10 +233,22 @@ class CurveImportPreviewActivity : ThemedActivity() {
         )
         metricCards.forEachIndexed { index, card -> metrics.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = style.dp(16) }) }
         style.add(preview, metrics, 8)
-        var stageChart: CurveStageView? = null
+        var stageChart: android.view.View? = null
         var pressureCaption: android.widget.TextView? = null
-        if (controlPreview.renderable) {
-            style.add(preview, style.text(getString(R.string.curve_visual_preview_parameters, doc.stages.size), TaskProductVisualStyle.section,
+        val trueStageCount = doc.advancedProfile?.stages?.size ?: doc.stages.size
+        if (doc.advancedProfile != null) {
+            style.add(preview, style.text(getString(R.string.curve_visual_preview_parameters, trueStageCount), TaskProductVisualStyle.section,
+                "product/import-preview/stage-heading"), 8)
+            stageChart = AdvancedCurveCanvasView(this, style).apply {
+                profile = doc.advancedProfile
+                readOnlyPreview = true
+                tag = "product/import-preview/chart"
+            }
+            preview.addView(stageChart, LinearLayout.LayoutParams(-1, style.dp(168)))
+            pressureCaption = style.text(profileStageCaption(doc), TaskProductVisualStyle.auxiliary,
+                "product/import-preview/stage-caption", true)
+        } else if (controlPreview.renderable) {
+            style.add(preview, style.text(getString(R.string.curve_visual_preview_parameters, trueStageCount), TaskProductVisualStyle.section,
                 "product/import-preview/stage-heading"), 8)
             stageChart = CurveStageView(this).apply {
                 this.preview = controlPreview
@@ -248,7 +260,7 @@ class CurveImportPreviewActivity : ThemedActivity() {
             pressureCaption = style.text(profileStageCaption(doc), TaskProductVisualStyle.auxiliary,
                 "product/import-preview/stage-caption", true)
         } else {
-            style.add(preview, style.text(getString(R.string.profiles_stage_summary, doc.stages.size), TaskProductVisualStyle.auxiliary,
+            style.add(preview, style.text(getString(R.string.profiles_stage_summary, trueStageCount), TaskProductVisualStyle.auxiliary,
                 "product/import-preview/stage-count"), 8)
             style.add(preview, style.text(getString(R.string.flow_curve_missing_modes), TaskProductVisualStyle.body, secondary = true), 8)
         }

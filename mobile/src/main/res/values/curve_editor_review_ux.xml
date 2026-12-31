@@ -15,7 +15,7 @@
     <string name="curve_editor_drag_hint_flow">↕ 拖横杠调流速 · ↔ 拖分隔线调水量</string>
     <string name="curve_editor_stage_select">阶段选择</string>
     <string name="curve_editor_delete_stage">删除本段</string>
-    <string name="curve_editor_advanced_btn">高级参数</string>
+    <string name="curve_editor_advanced_btn">更多参数</string>
     <string name="curve_editor_advanced_default">默认</string>
     <string name="curve_editor_advanced_custom">已调整</string>
     <string name="curve_editor_summary_stages">共 %1$d 段</string>

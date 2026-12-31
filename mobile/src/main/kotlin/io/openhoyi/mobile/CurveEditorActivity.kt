@@ -141,6 +141,7 @@ class CurveEditorActivity : ThemedActivity() {
             setPaddingRelative(0, style.dp(6), style.dp(8), style.dp(6))
             minimumHeight = style.dp(48); minHeight = style.dp(48)
             setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setHorizontallyScrolling(true)
             hint = getString(R.string.profiles_name)
             contentDescription = getString(R.string.profiles_name)
@@ -1178,6 +1179,30 @@ class CurveEditorActivity : ThemedActivity() {
             sections.setAdvancedMode(advancedMode)
             advTrigger.visibility = if (advancedMode) View.GONE else View.VISIBLE
             editorModeSwitch.select(advancedMode)
+            // On portrait/narrow viewports, host the category chip and info button cleanly inside the
+            // advanced second-row scrollable meta strip so top header stays [Back] [Title] [Traditional|Advanced].
+            if (!sections.wideLandscape) {
+                val infoBtn = sections.headerInfoButton
+                (categoryChip.parent as? ViewGroup)?.removeView(categoryChip)
+                (infoBtn?.parent as? ViewGroup)?.removeView(infoBtn)
+                if (advancedMode) {
+                    advancedPane.categorySlot.visibility = View.VISIBLE
+                    advancedPane.categorySlot.addView(categoryChip, LinearLayout.LayoutParams(-2, -2))
+                    if (infoBtn != null) {
+                        advancedPane.categorySlot.addView(infoBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply {
+                            marginStart = style.dp(4)
+                        })
+                    }
+                } else {
+                    advancedPane.categorySlot.visibility = View.GONE
+                    sections.headerCategoryHost.addView(categoryChip, LinearLayout.LayoutParams(-2, -2))
+                    if (infoBtn != null) {
+                        sections.headerCategoryHost.addView(infoBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply {
+                            marginStart = style.dp(4)
+                        })
+                    }
+                }
+            }
             if (advancedMode) {
                 advancedPane.bind(advancedProfile, advancedTempC, advancedStageIndex)
             }
@@ -1370,7 +1395,9 @@ class CurveEditorActivity : ThemedActivity() {
             if (available == null) { error.setText(R.string.profiles_unavailable); setSaveEnabled(false); return }
             setSaveEnabled(false)
             if (asCopy) {
-                val copyDoc = doc.copy(id = CustomCurveDocument.newId())
+                val suffix = " " + getString(R.string.curve_editor_copy_suffix)
+                val copyName = if (doc.name.endsWith(suffix)) doc.name else (doc.name + suffix).take(40)
+                val copyDoc = doc.copy(id = CustomCurveDocument.newId(), name = copyName)
                 val saved = runCatching { available.saveCopy(copyDoc) }.getOrNull()
                 (application as MobileApplication).analytics.trackRecipeImported("clone_template", "espresso", success = saved != null)
                 if (saved != null) finishSaved(saved.id, useAfterSave)
@@ -1409,43 +1436,89 @@ class CurveEditorActivity : ThemedActivity() {
             if (saved != null) finishSaved(saved.id, useAfterSave)
             else { error.setText(if (aiRequested) R.string.ai_curve_editor_expired else R.string.profiles_save_failed); setSaveEnabled(!aiRequested) }
         }
-        if (localSource && !aiRequested) {
-            val saveCopyBtn = style.visual.action(LinearLayout(this), getString(R.string.curve_editor_save_as_copy),
-                "product/form/curve-editor/save-copy", primary = false, top = 0) { performSave(asCopy = true, useAfterSave = false) }.apply {
-                (parent as ViewGroup).removeView(this)
-                protectPhotoSection(style.visual)
-            }
-            actionButtons += saveCopyBtn
-            rightActions.addView(saveCopyBtn)
-        }
         val save = style.visual.action(LinearLayout(this), getString(saveLabel),
             "product/form/curve-editor/save", primary = false, top = 0) { performSave(asCopy = false, useAfterSave = false) }.apply {
             (parent as ViewGroup).removeView(this)
             protectPhotoSection(style.visual)
         }
         actionButtons += save
-        rightActions.addView(save)
         val saveAndUse = style.visual.action(LinearLayout(this), getString(R.string.curve_editor_save_and_use),
             "product/form/curve-editor/save-and-use", primary = true, top = 0) { performSave(asCopy = false, useAfterSave = true) }.apply {
             (parent as ViewGroup).removeView(this)
             keepOwnBackdropTreatment()
         }
         actionButtons += saveAndUse
-        rightActions.addView(saveAndUse)
-        if (aiRequested) setSaveEnabled(aiDraft?.available() == true)
 
-        val footerRow = LinearLayout(this).apply {
-            orientation = if (sections.wideLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            isBaselineAligned = false
-            if (sections.wideLandscape) {
+        val footerRow = if (sections.wideLandscape) {
+            if (localSource && !aiRequested) {
+                val saveCopyBtn = style.visual.action(LinearLayout(this), getString(R.string.curve_editor_save_as_copy),
+                    "product/form/curve-editor/save-copy", primary = false, top = 0) { performSave(asCopy = true, useAfterSave = false) }.apply {
+                    (parent as ViewGroup).removeView(this)
+                    protectPhotoSection(style.visual)
+                }
+                actionButtons += saveCopyBtn
+                rightActions.addView(saveCopyBtn)
+            }
+            rightActions.addView(save)
+            rightActions.addView(saveAndUse)
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
                 addView(advTrigger, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(12) })
                 addView(rightActions, LinearLayout.LayoutParams(0, -2, 1f))
-            } else {
-                addView(advTrigger, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = style.dp(8) })
-                addView(rightActions, LinearLayout.LayoutParams(-1, -2))
+            }
+        } else {
+            // Designer + PM spec: clean single-row footer on phone portrait/narrow.
+            // Top-left back arrow handles cancel; "Save as Copy" folds into a compact "···" menu button.
+            cancelBtn.visibility = View.GONE
+            val singleActionRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+            }
+            if (localSource && !aiRequested) {
+                val moreBtn = Button(this).apply {
+                    tag = "product/form/curve-editor/more-actions"
+                    text = "···"
+                    contentDescription = getString(R.string.curve_editor_more_actions)
+                    isAllCaps = false
+                    stateListAnimator = null
+                    elevation = 0f
+                    includeFontPadding = false
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                    typeface = TaskTypography.face(this@CurveEditorActivity, 700)
+                    setTextColor(style.visual.ink)
+                    minWidth = style.dp(48); minimumWidth = style.dp(48)
+                    minHeight = style.dp(48); minimumHeight = style.dp(48)
+                    setPadding(0, 0, 0, 0)
+                    background = style.visual.shape(style.visual.surface, true, 12)
+                    keepOwnBackdropTreatment()
+                    setOnClickListener {
+                        AppDialog.choices(
+                            this@CurveEditorActivity,
+                            getString(R.string.curve_editor_more_actions),
+                            listOf(getString(R.string.curve_editor_save_as_copy)),
+                        ) { idx ->
+                            if (idx == 0) performSave(asCopy = true, useAfterSave = false)
+                        }
+                    }
+                }
+                actionButtons += moreBtn
+                singleActionRow.addView(moreBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply { marginEnd = style.dp(8) })
+            }
+            save.setSingleLine(true)
+            saveAndUse.setSingleLine(true)
+            singleActionRow.addView(save, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+            singleActionRow.addView(saveAndUse, LinearLayout.LayoutParams(0, -2, 1.15f))
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(advTrigger, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = style.dp(6) })
+                addView(singleActionRow, LinearLayout.LayoutParams(-1, -2))
             }
         }
+        if (aiRequested) setSaveEnabled(aiDraft?.available() == true)
         sections.actions.addView(footerRow, LinearLayout.LayoutParams(-1, -2))
         if (savedInstanceState?.getBoolean("confirmDiscard") == true) requestExit()
     }

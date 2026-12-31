@@ -10,8 +10,8 @@
     <string name="advanced_app_only_explain_body">Advanced mode monitors Bluetooth scale yield in real time to hot-switch up to 20 mixed pressure/flow stages, beyond the machine\'s 4-stage offline lever protocol.\n\nSwitch back to Classic mode in the editor header if you need to write a profile to the physical lever.</string>
     <string name="advanced_lever_blocked_title">Advanced Mode Is App Only</string>
     <string name="advanced_lever_blocked_message">Advanced profiles use more than 4 stages, mixed pressure/flow control, or weight-based stage cuts, so they cannot be written to the physical lever.\n\nStart directly from the Extraction tab, or switch back to Classic mode in the editor first.</string>
-    <string name="advanced_execution_summary_scale">Advanced · Scale required · App only</string>
-    <string name="advanced_execution_summary_app_only">Advanced · App only</string>
+    <string name="advanced_execution_summary_scale">Scale required · App only</string>
+    <string name="advanced_execution_summary_app_only">App only</string>
 
     <string name="advanced_preset_classic_9to6_name">Classic 9 bar Taper to 6</string>
     <string name="advanced_preset_classic_9to6_short">9→6 Taper</string>
@@ -23,6 +23,13 @@
     <string name="advanced_preset_turbo_short">Turbo Shot</string>
 
     <string name="advanced_templates_label">Presets</string>
+    <string name="advanced_templates_pill">Templates ▾</string>
+    <string name="advanced_templates_dialog_title">Apply Built-In Preset</string>
+    <string name="advanced_templates_replace_title">Apply Preset?</string>
+    <string name="advanced_templates_replace_message">Applying %1$s will replace all current stages. Continue?</string>
+    <string name="advanced_templates_replace_confirm">Replace</string>
+    <string name="curve_editor_copy_suffix">Copy</string>
+    <string name="curve_editor_more_actions">More Actions</string>
     <string name="advanced_global_temp_pill">Temp %1$d°C ▾</string>
     <string name="advanced_global_temp_title">Global Cup Temperature</string>
     <string name="advanced_global_temp_note">Hardware uses one brew temperature for the entire shot; mid-shot temp changes are unsupported</string>
@@ -43,6 +50,7 @@
 
     <string name="advanced_exit_column">Exit Condition</string>
     <string name="advanced_exit_condition_label">Advance to next stage when</string>
+    <string name="advanced_exit_condition_final_label">End extraction when</string>
     <string name="advanced_exit_weight">Yield g</string>
     <string name="advanced_exit_time">Time s</string>
     <string name="advanced_exit_water">Water mL</string>
@@ -83,7 +91,8 @@
     <string name="advanced_downgrade_confirm">Switch &amp; Simplify</string>
 
     <string name="advanced_scale_required_block">Connect a Bluetooth scale to run this weight-driven advanced curve</string>
-    <string name="advanced_start_connect_scale">Connect Scale to Start</string>
+    <string name="advanced_start_connect_scale">Connect Scale</string>
+    <string name="studio_stage_aborted">Stopped · %1$d/%2$d</string>
     <string name="advanced_live_target_pill">Target %1$s ▾</string>
     <string name="advanced_live_target_pill_desc">Override target yield for this shot, currently %1$s</string>
     <string name="advanced_live_target_dialog_title">Per-Shot Target Yield</string>
@@ -93,6 +102,7 @@
     <string name="live_stage_next_yield_cut">Next %1$s</string>
 
     <string name="island_advanced_scale_required_pill">Scale required · Connect</string>
+    <string name="island_advanced_scale_required_pill_short">Scale · Connect</string>
     <string name="island_advanced_scale_required_pop_title">Connect Scale to Brew</string>
     <string name="island_advanced_scale_required_pop_desc">This advanced profile relies on live scale yield to switch stages. Connect your Bluetooth scale to tare and start.</string>
     <string name="island_advanced_scale_connect_action">Connect</string>

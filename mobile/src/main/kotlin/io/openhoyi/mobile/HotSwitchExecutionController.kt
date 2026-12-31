@@ -68,6 +68,8 @@ internal class HotSwitchExecutionController(
         val stitchedWaterTenthsMl: Int,
         val active: Boolean,
         val abortedByScaleDisconnect: Boolean,
+        val completedNormally: Boolean = false,
+        val stoppedEarly: Boolean = false,
     )
 
     val effectiveFinalTargetWeightHg: Int = run {
@@ -89,6 +91,10 @@ internal class HotSwitchExecutionController(
         private set
     var abortedByScaleDisconnect: Boolean = false
         private set
+    var completedNormally: Boolean = false
+        private set
+    var stoppedEarly: Boolean = false
+        private set
     var outcomeUnknown: Boolean = false
         private set
 
@@ -97,11 +103,16 @@ internal class HotSwitchExecutionController(
     private var hotSwitchFailedOrHalted: Boolean = false
     private var pendingTrigger: TriggerReason? = null
 
-    // Monotonic 0x80 stitching across firmware timer & water resets on every 0x02 hot-switch.
+    // Independent monotonic 0x80 stitching for elapsed seconds & water across 0x02 hot-switches.
+    // Tracking sec & water resets separately guarantees a zero-water Bloom stage never prematurely
+    // clears awaitingSecReset on a stale pre-reset frame and double-adds elapsedSeconds.
     private var hotSwitchCount: Int = 0
-    private var awaitingResetAfterSwitch: Boolean = false
-    private var stitchedElapsedOffsetSeconds: Int = 0
-    private var stitchedWaterOffsetTenths: Int = 0
+    private var awaitingSecReset: Boolean = false
+    private var activeSecOffset: Int = 0
+    private var pendingSecOffset: Int = 0
+    private var awaitingWaterReset: Boolean = false
+    private var activeWaterOffset: Int = 0
+    private var pendingWaterOffset: Int = 0
     private var lastRawElapsedSeconds: Int = -1
     private var lastRawWaterTenths: Int = -1
     var lastStitchedElapsedSeconds: Int = 0
@@ -134,35 +145,63 @@ internal class HotSwitchExecutionController(
     /**
      * Projects raw firmware `0x80` telemetry onto a strictly monotonic cup timeline across
      * `0x02` hot-switches (which reset firmware `S+0x52` elapsed seconds and `S+0x13C` water).
+     *
+     * Clears `brewWait` (bit 0x20) on active hot-switch frames so Bloom stages keep reporting
+     * continuous cup elapsed time in ShotSeries & history without jumping to 00:00.
      */
     fun projectExtractionFrame(frame: ExtractionTelemetry, nowMs: Long): ExtractionTelemetry {
         val rawSec = frame.elapsedSeconds.coerceAtLeast(0)
         val rawWater = frame.totalWaterTenthsMl.coerceAtLeast(0)
+        val pastResetWindow = (nowMs - stageStartedAtMs) >= 1_500L
 
-        if (hotSwitchCount > 0) {
-            val secReset = rawSec == 0 || (lastRawElapsedSeconds >= 0 && rawSec < lastRawElapsedSeconds)
-            val waterReset = rawWater <= 5 || (lastRawWaterTenths >= 0 && rawWater + 5 < lastRawWaterTenths)
-            val prevAlreadyAtZero = lastRawElapsedSeconds <= 0 && lastRawWaterTenths <= 5
-            val pastResetWindow = (nowMs - stageStartedAtMs) >= 1_000L
-            if (awaitingResetAfterSwitch && (secReset || waterReset || prevAlreadyAtZero || pastResetWindow)) {
-                awaitingResetAfterSwitch = false
-            } else if (!awaitingResetAfterSwitch &&
-                ((lastRawElapsedSeconds >= 2 && rawSec + 1 < lastRawElapsedSeconds) ||
-                    (lastRawWaterTenths >= 10 && rawWater + 10 < lastRawWaterTenths))
-            ) {
-                stitchedElapsedOffsetSeconds = maxOf(stitchedElapsedOffsetSeconds, lastStitchedElapsedSeconds)
-                stitchedWaterOffsetTenths = maxOf(stitchedWaterOffsetTenths, lastStitchedWaterTenths)
+        val stitchedSec = if (hotSwitchCount > 0) {
+            if (awaitingSecReset) {
+                val secReset = (rawSec == 0 && lastRawElapsedSeconds > 0) ||
+                    (lastRawElapsedSeconds >= 0 && rawSec < lastRawElapsedSeconds) ||
+                    (lastRawElapsedSeconds <= 0 && rawSec <= 1) ||
+                    pastResetWindow
+                if (secReset) {
+                    activeSecOffset = maxOf(pendingSecOffset, lastStitchedElapsedSeconds)
+                    awaitingSecReset = false
+                    maxOf(lastStitchedElapsedSeconds, activeSecOffset + rawSec)
+                } else {
+                    // Stale pre-reset frame from the ending stage during BLE flight window:
+                    // keep using previous activeSecOffset so rawSec is NEVER double-counted!
+                    val preReset = maxOf(lastStitchedElapsedSeconds, activeSecOffset + rawSec)
+                    pendingSecOffset = maxOf(pendingSecOffset, preReset)
+                    preReset
+                }
+            } else {
+                if (lastRawElapsedSeconds >= 2 && rawSec + 1 < lastRawElapsedSeconds) {
+                    activeSecOffset = maxOf(activeSecOffset, lastStitchedElapsedSeconds)
+                }
+                maxOf(lastStitchedElapsedSeconds, activeSecOffset + rawSec)
             }
-        }
-
-        val stitchedSec = if (hotSwitchCount > 0 && !awaitingResetAfterSwitch) {
-            maxOf(lastStitchedElapsedSeconds, stitchedElapsedOffsetSeconds + rawSec)
         } else {
             maxOf(lastStitchedElapsedSeconds, rawSec)
         }.coerceIn(0, 65535)
 
-        val stitchedWater = if (hotSwitchCount > 0 && !awaitingResetAfterSwitch) {
-            maxOf(lastStitchedWaterTenths, stitchedWaterOffsetTenths + rawWater)
+        val stitchedWater = if (hotSwitchCount > 0) {
+            if (awaitingWaterReset) {
+                val waterReset = (rawWater <= 5 && lastRawWaterTenths > 5) ||
+                    (lastRawWaterTenths >= 0 && rawWater + 5 < lastRawWaterTenths) ||
+                    lastRawWaterTenths <= 5 ||
+                    pastResetWindow
+                if (waterReset) {
+                    activeWaterOffset = maxOf(pendingWaterOffset, lastStitchedWaterTenths)
+                    awaitingWaterReset = false
+                    maxOf(lastStitchedWaterTenths, activeWaterOffset + rawWater)
+                } else {
+                    val preReset = maxOf(lastStitchedWaterTenths, activeWaterOffset + rawWater)
+                    pendingWaterOffset = maxOf(pendingWaterOffset, preReset)
+                    preReset
+                }
+            } else {
+                if (lastRawWaterTenths >= 10 && rawWater + 10 < lastRawWaterTenths) {
+                    activeWaterOffset = maxOf(activeWaterOffset, lastStitchedWaterTenths)
+                }
+                maxOf(lastStitchedWaterTenths, activeWaterOffset + rawWater)
+            }
         } else {
             maxOf(lastStitchedWaterTenths, rawWater)
         }.coerceIn(0, 65535)
@@ -172,12 +211,13 @@ internal class HotSwitchExecutionController(
         lastStitchedElapsedSeconds = stitchedSec
         lastStitchedWaterTenths = stitchedWater
 
-        val curStage = profile.stages[currentStageIndex]
-        val statusBits = if (curStage.action.isBloom) frame.statusBits or 0x20 else frame.statusBits
+        // Keep valveOpen (0x40) active and clear brewWait (0x20) during hot-switch shots (including Bloom),
+        // because ShotSeries drops displayElapsedSeconds to null (00:00) whenever brewWait is set.
+        val cleanStatusBits = (frame.statusBits and 0x20.inv()) or 0x40
         return frame.copy(
             elapsedSeconds = stitchedSec,
             totalWaterTenthsMl = stitchedWater,
-            statusBits = statusBits,
+            statusBits = cleanStatusBits,
         )
     }
 
@@ -286,6 +326,8 @@ internal class HotSwitchExecutionController(
 
     private fun abortForScaleDisconnect(): Action {
         abortedByScaleDisconnect = true
+        stoppedEarly = true
+        completedNormally = false
         active = false
         hotSwitchInFlight = false
         return Action.Stop(StopReason.SCALE_UNAVAILABLE, TriggerReason.SCALE_DISCONNECTED)
@@ -294,6 +336,8 @@ internal class HotSwitchExecutionController(
     private fun advanceOrStop(currentIdx: Int, trigger: TriggerReason): Action {
         if (currentIdx >= profile.stages.lastIndex) {
             active = false
+            completedNormally = true
+            stoppedEarly = false
             val stopReason = if (trigger == TriggerReason.WEIGHT) StopReason.TARGET_WEIGHT else StopReason.MANUAL
             return Action.Stop(stopReason, trigger)
         }
@@ -316,9 +360,10 @@ internal class HotSwitchExecutionController(
             is OperationResult.Success -> {
                 if (!active) return
                 hotSwitchCount++
-                stitchedElapsedOffsetSeconds = maxOf(stitchedElapsedOffsetSeconds, lastStitchedElapsedSeconds)
-                stitchedWaterOffsetTenths = maxOf(stitchedWaterOffsetTenths, lastStitchedWaterTenths)
-                awaitingResetAfterSwitch = true
+                pendingSecOffset = maxOf(pendingSecOffset, lastStitchedElapsedSeconds)
+                pendingWaterOffset = maxOf(pendingWaterOffset, lastStitchedWaterTenths)
+                awaitingSecReset = true
+                awaitingWaterReset = true
                 currentStageIndex = nextStageIndex.coerceIn(0, profile.stages.lastIndex)
                 stageStartedAtMs = nowMs
                 stageStartWaterTenths = lastStitchedWaterTenths
@@ -331,6 +376,7 @@ internal class HotSwitchExecutionController(
             }
             is OperationResult.Unknown -> {
                 outcomeUnknown = true
+                stoppedEarly = true
                 active = false
             }
             is OperationResult.Failed, is OperationResult.Cancelled -> {
@@ -341,6 +387,9 @@ internal class HotSwitchExecutionController(
     }
 
     fun stopOrAbort() {
+        if (active && !completedNormally) {
+            stoppedEarly = true
+        }
         active = false
         hotSwitchInFlight = false
     }
@@ -384,6 +433,8 @@ internal class HotSwitchExecutionController(
             stitchedWaterTenthsMl = lastStitchedWaterTenths,
             active = active,
             abortedByScaleDisconnect = abortedByScaleDisconnect,
+            completedNormally = completedNormally,
+            stoppedEarly = stoppedEarly,
         )
     }
 

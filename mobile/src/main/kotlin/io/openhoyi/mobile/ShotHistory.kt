@@ -102,13 +102,16 @@ class ShotHistory(
 
     fun begin(curveId: String, atMs: Long = now(), slot: Int = 7): String {
         require(activeId == null) { "Previous shot has not been resolved in the history" }
-        val customOrSequence = canonicalDraftId(curveId) || CurveSequenceDocument.isSequenceId(curveId)
+        val customOrSequence = canonicalDraftId(curveId) ||
+            CurveSequenceDocument.isSequenceId(curveId) ||
+            AdvancedCurveProfile.isPresetId(curveId)
         require(isPassiveCurveId(curveId) || CurveCatalog.find(curveId) != null ||
             curveId.matches(Regex("factory-v3-(00[1-9]|0[1-9][0-9]|100)")) || customOrSequence)
         require(when {
             curveId == MANUAL_CURVE_ID -> slot == 6
             curveId == LEVER_AUTO_CURVE_ID -> slot == RIGHT_LEVER_SLOT
             CurveSequenceDocument.isSequenceId(curveId) -> slot == 7
+            AdvancedCurveProfile.isPresetId(curveId) -> slot == 7
             customOrSequence -> slot == 7 || slot == RIGHT_LEVER_SLOT
             else -> slot in 1..5 || slot == 7 || slot == RIGHT_LEVER_SLOT
         })

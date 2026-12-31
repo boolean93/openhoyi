@@ -534,39 +534,76 @@ internal object CurveShareCardRenderer {
         }
 
         var sx = plotLeft
+        val sparseMode = stages.size > 6
+        val hatchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = ColorUtils.setAlphaComponent(palette.temperature, if (palette.dark) 95 else 75)
+        }
         stages.forEachIndexed { idx, stage ->
             val sw = usableW * (waters[idx] / totalWater)
-            val accent = stageColor(stage.unit, idx, stageColors, palette)
-            val value = (stage.target / 10f).coerceIn(0f, maxVal)
-            val sy = plotBottom - (value / maxVal) * plotH
-            val bandRect = RectF(sx, sy, sx + sw, plotBottom)
-
-            fillPaint.color = ColorUtils.setAlphaComponent(accent, if (palette.dark) 54 else 34)
-            canvas.drawRoundRect(bandRect, 8f, 8f, fillPaint)
-
-            linePaint.color = accent
-            canvas.drawLine(sx + 3f, sy, sx + sw - 3f, sy, linePaint)
-
+            val advStage = adv?.stages?.getOrNull(idx)
+            val isBloom = advStage?.action == AdvancedCurveProfile.StageAction.BLOOM
+            val accent = if (isBloom) palette.temperature else stageColor(stage.unit, idx, stageColors, palette)
             val cx = sx + sw / 2f
-            val unitText = when (stage.unit) {
-                CurveStageParameters.Unit.PRESSURE_BAR -> "bar"
-                CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> "ml/s"
-                CurveStageParameters.Unit.RAW_UNKNOWN -> ""
-            }
-            val valStr = "${CurveDraftNumber.format(stage.target, 1)}${if (unitText.isNotEmpty()) " $unitText" else ""}"
-            valLabelPaint.color = accent
-            canvas.drawText(valStr, cx, (sy - 14f).coerceAtLeast(plotTop - 6f), valLabelPaint)
 
-            val waterMl = adv?.stages?.getOrNull(idx)?.let { st ->
-                when (st.exitType) {
-                    AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(st.exitValue, 2)}g"
-                    AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue}s"
-                    AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(st.exitValue, 1)}ml"
+            if (isBloom) {
+                val bandRect = RectF(sx, plotTop, sx + sw, plotBottom)
+                fillPaint.color = ColorUtils.setAlphaComponent(palette.temperature, if (palette.dark) 44 else 28)
+                canvas.drawRoundRect(bandRect, 6f, 6f, fillPaint)
+                canvas.save()
+                canvas.clipRect(bandRect)
+                var hx = sx - plotH
+                while (hx < sx + sw + plotH) {
+                    canvas.drawLine(hx, plotBottom, hx + plotH, plotTop, hatchPaint)
+                    hx += 18f
                 }
-            } ?: "${CurveDraftNumber.format(doc.stages.getOrNull(idx)?.waterTenthsMl ?: 0, 1)}ml"
-            val stageCaption = if (stages.size > 8) "#${idx + 1}"
-                else context.getString(R.string.curve_share_card_stage_label, idx + 1) + " · $waterMl"
-            canvas.drawText(ShareCardCanvasKit.ellipsize(stageCaption, xLabelPaint, sw + 16f), cx, plotBottom + 34f, xLabelPaint)
+                canvas.restore()
+                if (!sparseMode) {
+                    valLabelPaint.color = palette.temperature
+                    canvas.drawText(context.getString(R.string.advanced_action_bloom), cx, plotTop + plotH * 0.5f, valLabelPaint)
+                }
+            } else {
+                val value = (stage.target / 10f).coerceIn(0f, maxVal)
+                val sy = plotBottom - (value / maxVal) * plotH
+                val bandRect = RectF(sx, sy, sx + sw, plotBottom)
+
+                fillPaint.color = ColorUtils.setAlphaComponent(accent, if (palette.dark) 54 else 34)
+                canvas.drawRoundRect(bandRect, if (sparseMode) 4f else 8f, if (sparseMode) 4f else 8f, fillPaint)
+
+                linePaint.color = accent
+                linePaint.strokeWidth = if (sparseMode) 4f else 6f
+                canvas.drawLine(sx + 2f, sy, sx + sw - 2f, sy, linePaint)
+
+                if (!sparseMode) {
+                    val unitText = when (stage.unit) {
+                        CurveStageParameters.Unit.PRESSURE_BAR -> "bar"
+                        CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> "ml/s"
+                        CurveStageParameters.Unit.RAW_UNKNOWN -> ""
+                    }
+                    val valStr = "${CurveDraftNumber.format(stage.target, 1)}${if (unitText.isNotEmpty()) " $unitText" else ""}"
+                    valLabelPaint.color = accent
+                    canvas.drawText(valStr, cx, (sy - 14f).coerceAtLeast(plotTop - 6f), valLabelPaint)
+                }
+            }
+
+            if (!sparseMode) {
+                val waterMl = advStage?.let { st ->
+                    when (st.exitType) {
+                        AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(st.exitValue, 2)}g"
+                        AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue}s"
+                        AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(st.exitValue, 1)}ml"
+                    }
+                } ?: "${CurveDraftNumber.format(doc.stages.getOrNull(idx)?.waterTenthsMl ?: 0, 1)}ml"
+                val stageCaption = context.getString(R.string.curve_share_card_stage_label, idx + 1) + " · $waterMl"
+                canvas.drawText(ShareCardCanvasKit.ellipsize(stageCaption, xLabelPaint, sw + 16f), cx, plotBottom + 34f, xLabelPaint)
+            } else {
+                val showTick = idx == 0 || idx == stages.lastIndex || (idx + 1) % 5 == 0
+                val tooClose = idx != stages.lastIndex && (stages.lastIndex - idx) <= 1
+                if (showTick && !tooClose) {
+                    canvas.drawText("#${idx + 1}", cx, plotBottom + 34f, xLabelPaint)
+                }
+            }
             sx += sw + bandGap
         }
     }

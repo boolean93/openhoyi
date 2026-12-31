@@ -364,36 +364,52 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                     context.getString(R.string.curve_plan_weight) to targetWeightText,
                 ))
             }, LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
-            val maxTarget = advanced.stages.maxOfOrNull {
-                if (it.action == AdvancedCurveProfile.StageAction.BLOOM) 10 else it.targetTenths
-            }?.coerceAtLeast(10)?.toFloat() ?: 90f
-            val bars = advanced.stages.mapIndexed { idx, st ->
-                val topLbl = when (st.action) {
-                    AdvancedCurveProfile.StageAction.BLOOM -> context.getString(R.string.advanced_action_bloom)
-                    AdvancedCurveProfile.StageAction.FLOW -> String.format(Locale.ROOT, "%.1f mL/s", st.targetTenths / 10.0)
-                    AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
-                    AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> String.format(Locale.ROOT, "%.1f bar", st.targetTenths / 10.0)
+            if (advanced.stages.size > 6) {
+                val previewCard = LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    setPadding(dp(10), dp(10), dp(10), dp(8))
+                    background = style.shape(style.surface, outline = true, radius = 16)
+                    keepOwnBackdropTreatment()
                 }
-                val exitLbl = when (st.exitType) {
-                    AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
-                        val g = if (st.exitValue % 100 == 0) "${st.exitValue / 100}g"
-                        else String.format(Locale.ROOT, "%.1fg", st.exitValue / 100.0)
-                        if (idx == advanced.stages.lastIndex) "$g ${context.getString(R.string.advanced_stop_short)}" else g
+                val canvasPreview = AdvancedCurveCanvasView(context, style).apply {
+                    profile = advanced
+                    readOnlyPreview = true
+                }
+                previewCard.addView(canvasPreview, LayoutParams(-1, dp(172)))
+                addView(previewCard, LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+            } else {
+                val maxTarget = advanced.stages.maxOfOrNull {
+                    if (it.action == AdvancedCurveProfile.StageAction.BLOOM) 10 else it.targetTenths
+                }?.coerceAtLeast(10)?.toFloat() ?: 90f
+                val bars = advanced.stages.mapIndexed { idx, st ->
+                    val topLbl = when (st.action) {
+                        AdvancedCurveProfile.StageAction.BLOOM -> context.getString(R.string.advanced_action_bloom)
+                        AdvancedCurveProfile.StageAction.FLOW -> String.format(Locale.ROOT, "%.1f mL/s", st.targetTenths / 10.0)
+                        AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+                        AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> String.format(Locale.ROOT, "%.1f bar", st.targetTenths / 10.0)
                     }
-                    AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue}s"
-                    AdvancedCurveProfile.ExitConditionType.WATER -> amount(st.exitValue)
+                    val exitLbl = when (st.exitType) {
+                        AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                            val g = if (st.exitValue % 100 == 0) "${st.exitValue / 100}g"
+                            else String.format(Locale.ROOT, "%.1fg", st.exitValue / 100.0)
+                            if (idx == advanced.stages.lastIndex) "$g ${context.getString(R.string.advanced_stop_short)}" else g
+                        }
+                        AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue}s"
+                        AdvancedCurveProfile.ExitConditionType.WATER -> amount(st.exitValue)
+                    }
+                    val frac = if (st.action == AdvancedCurveProfile.StageAction.BLOOM) 0.28f
+                    else (st.targetTenths / maxTarget).coerceIn(0.22f, 1f)
+                    StudioStageBarGraphView.BarStage(
+                        topLabel = topLbl,
+                        fraction = frac,
+                        waterLabel = exitLbl,
+                        footLabel = String.format(Locale.ROOT, "#%02d", idx + 1),
+                        isBloom = st.action == AdvancedCurveProfile.StageAction.BLOOM,
+                    )
                 }
-                val frac = if (st.action == AdvancedCurveProfile.StageAction.BLOOM) 0.14f
-                else (st.targetTenths / maxTarget).coerceIn(0.18f, 1f)
-                StudioStageBarGraphView.BarStage(
-                    topLabel = topLbl,
-                    fraction = frac,
-                    waterLabel = exitLbl,
-                    footLabel = String.format(Locale.ROOT, "#%02d", idx + 1),
-                )
+                addView(StudioStageBarGraphView(context, style).apply { present(bars) },
+                    LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
             }
-            addView(StudioStageBarGraphView(context, style).apply { present(bars) },
-                LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
         }
         val detailHost: LinearLayout = if (style.studio) {
             createStudioCollapsibleSection(context.getString(R.string.curve_plan_title))
@@ -466,12 +482,5 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                 )
             }
         }
-        detailHost.addView(
-            label(context.getString(R.string.advanced_app_only_explain_body), TaskProductVisualStyle.auxiliary, style.muted).apply {
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                background = style.shape(style.selected, radius = 12)
-            },
-            LayoutParams(-1, -2).apply { topMargin = dp(12) },
-        )
     }
 }

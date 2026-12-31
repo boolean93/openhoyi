@@ -188,6 +188,15 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     }
     var visibleMetrics: Set<ChartMetric> = ChartSeriesSelection.decode(seriesPreferences.getStringSet(ChartSeriesSelection.VISIBLE_KEY, null))
         private set
+    private var userExplicitlyHidYieldForAdvanced = false
+    var forceDefaultYieldForAdvanced: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) userExplicitlyHidYieldForAdvanced = false
+            rebuildProjection()
+            requestLayout()
+        }
     var leverOpeningVisible: Boolean = seriesPreferences.getBoolean(ChartSeriesSelection.LEVER_VISIBLE_KEY, ChartSeriesSelection.LEVER_DEFAULT_VISIBLE)
         private set
     /**
@@ -211,7 +220,16 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
     val availableSelectableMetrics: List<ChartMetric>
         get() = if (leverOpeningAvailable) selectableLiveMetrics + ChartMetric.LEVER_OPENING else selectableLiveMetrics
     val effectiveVisibleMetrics: Set<ChartMetric>
-        get() = if (leverOpeningAvailable && leverOpeningVisible) visibleMetrics + ChartMetric.LEVER_OPENING else visibleMetrics
+        get() {
+            var set = visibleMetrics
+            if (forceDefaultYieldForAdvanced && !userExplicitlyHidYieldForAdvanced) {
+                set = set + ChartMetric.YIELD
+            }
+            if (leverOpeningAvailable && leverOpeningVisible) {
+                set = set + ChartMetric.LEVER_OPENING
+            }
+            return set
+        }
     internal fun refreshSeriesPreference() {
         val next = ChartSeriesSelection.decode(seriesPreferences.getStringSet(ChartSeriesSelection.VISIBLE_KEY, null))
         val nextLever = seriesPreferences.getBoolean(ChartSeriesSelection.LEVER_VISIBLE_KEY, ChartSeriesSelection.LEVER_DEFAULT_VISIBLE)
@@ -242,8 +260,25 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             updateDescription()
             return true
         }
+        if (metric == ChartMetric.YIELD && forceDefaultYieldForAdvanced) {
+            val currentlyVisible = ChartMetric.YIELD in effectiveVisibleMetrics
+            if (currentlyVisible && ChartMetric.YIELD !in visibleMetrics) {
+                userExplicitlyHidYieldForAdvanced = true
+                rebuildProjection()
+                requestLayout()
+                return true
+            } else if (!currentlyVisible && userExplicitlyHidYieldForAdvanced) {
+                userExplicitlyHidYieldForAdvanced = false
+                rebuildProjection()
+                requestLayout()
+                return true
+            }
+        }
         val next = ChartSeriesSelection.toggle(visibleMetrics, metric)
         if (next == visibleMetrics) return false
+        if (metric == ChartMetric.YIELD) {
+            userExplicitlyHidYieldForAdvanced = ChartMetric.YIELD !in next
+        }
         val flowChanged = metric == ChartMetric.WATER_FLOW || metric == ChartMetric.FLOW
         visibleMetrics = next
         seriesPreferences.edit().putStringSet(ChartSeriesSelection.VISIBLE_KEY, next.map { it.name }.toSet()).apply()
@@ -708,10 +743,10 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
             allowLiveExpansion = allowYExpansion, expectedLiveRanges = expectedRanges,
             previousSteps = previousSteps, expandAllLiveAxes = expandAllLiveAxes, includeLiveWeight = liveChart,
             fixedLiveAxes = liveChart && fixedAxes, fixedInitialTimeSeconds = fixedInitialTimeSeconds,
-            visibleLiveMetrics = if (liveChart) visibleMetrics else null,
+            visibleLiveMetrics = if (liveChart) effectiveVisibleMetrics else null,
             includeLeverOpening = leverOpeningAvailable)
         var projected = project(false)
-        val trackedLiveMetrics = if (liveChart) selectableLiveMetrics.filter { it in visibleMetrics } else liveMetrics
+        val trackedLiveMetrics = if (liveChart) selectableLiveMetrics.filter { it in effectiveVisibleMetrics } else liveMetrics
         if (liveChart && !fixedAxes && !yExpansionStarted && points.isNotEmpty() && projected.series.filter { it.metric in trackedLiveMetrics }.any { series ->
                 val before = previousRanges[series.metric] ?: ChartAxisScale.yAxis(
                     series.metric.initialLow, series.metric.initialHigh, targetDivisions = 5).range

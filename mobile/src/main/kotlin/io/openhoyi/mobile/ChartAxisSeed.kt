@@ -88,6 +88,7 @@ internal object ChartAxisSeed {
         targetGrams?.let { grams ->
             ChartAxisScale.niceBoundary(maxOf(grams * 1.05f, 10f))?.let { boundary ->
                 targets[ChartMetric.WEIGHT] = ChartRange(0f, boundary.high)
+                targets[ChartMetric.YIELD] = ChartRange(0f, boundary.high)
             }
         }
         // Prefer the machine water target (it is what the cup actually stops on); fall back to

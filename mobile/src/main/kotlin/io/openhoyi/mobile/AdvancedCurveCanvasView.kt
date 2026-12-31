@@ -44,6 +44,14 @@ internal class AdvancedCurveCanvasView(
             }
         }
 
+    var readOnlyPreview: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     var onStageTapped: ((Int) -> Unit)? = null
     var onStageTargetDragged: ((index: Int, targetTenths: Int) -> Unit)? = null
 
@@ -173,7 +181,7 @@ internal class AdvancedCurveCanvasView(
 
         // Draw stage bands, step lines, and labels
         val compact = n > 6
-        val ultraCompact = n > 12
+        val sparseAxis = n > 6
         val stepPath = Path()
         for (i in 0 until n) {
             val st = stages[i]
@@ -181,7 +189,7 @@ internal class AdvancedCurveCanvasView(
             val x1 = stageRights[i]
             val cx = (x0 + x1) / 2f
             val segW = x1 - x0
-            val active = i == selectedStageIndex
+            val active = !readOnlyPreview && i == selectedStageIndex
             val color = stageColor(st.action)
             val y = yForStage(st)
 
@@ -210,12 +218,13 @@ internal class AdvancedCurveCanvasView(
                 }
                 canvas.restore()
 
-                if (!ultraCompact || active) {
+                if (!compact || active) {
                     textPaint.typeface = TaskTypography.face(context, 550)
-                    textPaint.textSize = AppTextUnits.pixels(resources, if (compact) 9.5f else 11f)
+                    textPaint.textSize = AppTextUnits.pixels(resources, if (compact) 9.5f else 10.5f)
                     textPaint.color = bloomColor
                     textPaint.textAlign = Paint.Align.CENTER
-                    val label = "${st.exitValue}s"
+                    val bloomWord = context.getString(R.string.advanced_action_bloom)
+                    val label = if (!compact && textPaint.measureText(bloomWord) <= segW - dp(2f)) bloomWord else "${st.exitValue}s"
                     if (active || textPaint.measureText(label) <= segW - dp(2f)) {
                         canvas.drawText(label, cx, plotRect.centerY() + dp(3f), textPaint)
                     }
@@ -223,13 +232,13 @@ internal class AdvancedCurveCanvasView(
             } else {
                 // Area fill under target line
                 fillPaint.color = color
-                fillPaint.alpha = if (active) (if (dark) 64 else 42) else (if (dark) 28 else 18)
+                fillPaint.alpha = if (active) (if (dark) 64 else 42) else (if (dark) 32 else 22)
                 canvas.drawRect(x0 + dp(0.5f), y, x1 - dp(0.5f), plotRect.bottom, fillPaint)
 
                 // Top step stroke
                 strokePaint.pathEffect = null
                 strokePaint.color = color
-                strokePaint.alpha = if (active) 255 else 210
+                strokePaint.alpha = if (active) 255 else 220
                 strokePaint.strokeWidth = dp(if (active) 3f else 2f)
                 canvas.drawLine(x0 + dp(1f), y, x1 - dp(1f), y, strokePaint)
 
@@ -241,24 +250,20 @@ internal class AdvancedCurveCanvasView(
                     canvas.drawLine(x0, prevY, x0, y, strokePaint)
                 }
 
-                // Target value label above step line
-                val valStr = if (st.action == AdvancedCurveProfile.StageAction.FLOW) {
-                    String.format(Locale.ROOT, "%.1f", st.targetTenths / 10.0)
-                } else {
-                    String.format(Locale.ROOT, "%.1f", st.targetTenths / 10.0)
-                }
+                // Target value label above step line (suppressed in >6 stage overview to prevent overlap)
+                val valStr = String.format(Locale.ROOT, "%.1f", st.targetTenths / 10.0)
                 val unitStr = if (st.action == AdvancedCurveProfile.StageAction.FLOW) "mL/s" else "bar"
                 val fullVal = if (compact) valStr else "$valStr $unitStr"
                 textPaint.typeface = TaskTypography.face(context, if (active) 700 else 550)
                 textPaint.textSize = AppTextUnits.pixels(resources, if (compact) 9.5f else 11f)
                 textPaint.color = color
                 textPaint.textAlign = Paint.Align.CENTER
-                if (active || (!ultraCompact && textPaint.measureText(fullVal) <= segW - dp(2f))) {
+                if (active || (!compact && textPaint.measureText(fullVal) <= segW - dp(2f))) {
                     val labelY = (y - dp(8f)).coerceAtLeast(plotRect.top + dp(10f))
                     canvas.drawText(if (active && !compact) "$valStr $unitStr" else fullVal, cx, labelY, textPaint)
                 }
 
-                // Drag handle circle on active stage
+                // Drag handle circle on active stage (interactive editor only)
                 if (active) {
                     fillPaint.color = style.surface
                     fillPaint.alpha = 255
@@ -274,31 +279,36 @@ internal class AdvancedCurveCanvasView(
             // Stage divider line
             if (i > 0) {
                 strokePaint.color = style.border
-                strokePaint.alpha = if (dark) 130 else 160
+                strokePaint.alpha = if (dark) 110 else 140
                 strokePaint.strokeWidth = dp(1f)
                 strokePaint.pathEffect = DashPathEffect(floatArrayOf(dp(2.5f), dp(3.5f)), 0f)
                 canvas.drawLine(x0, plotRect.top, x0, plotRect.bottom, strokePaint)
             }
 
-            // Bottom exit condition pill/label
+            // Bottom exit condition / sparse stage index label
             val exitStr = formatExitShort(st, i, n)
             textPaint.typeface = TaskTypography.face(context, if (active) 700 else 400)
-            textPaint.textSize = AppTextUnits.pixels(resources, if (compact) 9f else 10.5f)
+            textPaint.textSize = AppTextUnits.pixels(resources, if (compact) 9.5f else 10.5f)
             textPaint.color = when {
                 active -> style.ink
-                st.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT -> yieldColor
+                !sparseAxis && st.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT -> yieldColor
                 else -> style.muted
             }
             textPaint.textAlign = Paint.Align.CENTER
             val footY = plotRect.bottom + dp(16f)
-            if (active || !ultraCompact) {
-                val displayFoot = if (!compact && textPaint.measureText(exitStr) <= segW - dp(2f)) exitStr
+            if (!sparseAxis) {
+                val displayFoot = if (textPaint.measureText(exitStr) <= segW - dp(2f)) exitStr
                 else if (textPaint.measureText("#${i + 1}") <= segW) "#${i + 1}" else ""
                 if (displayFoot.isNotEmpty()) {
                     canvas.drawText(displayFoot, cx, footY, textPaint)
                 }
-            } else if (i == 0 || i == n - 1 || (i + 1) % 5 == 0) {
-                canvas.drawText("#${i + 1}", cx, footY, textPaint)
+            } else {
+                val showSparse = active || i == 0 || i == n - 1 || (i + 1) % 5 == 0
+                // Avoid crowding next to last stage if n-1 is within 1 step of a multiple of 5
+                val tooCloseToLast = !active && i != n - 1 && (n - 1 - i) <= 1
+                if (showSparse && !tooCloseToLast) {
+                    canvas.drawText("#${i + 1}", cx, footY, textPaint)
+                }
             }
         }
         stepPath.reset()
@@ -333,6 +343,7 @@ internal class AdvancedCurveCanvasView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (readOnlyPreview) return false
         val stages = profile.stages
         if (stages.isEmpty() || plotRect.width() <= 0f || plotRect.height() <= 0f) return false
         when (event.actionMasked) {

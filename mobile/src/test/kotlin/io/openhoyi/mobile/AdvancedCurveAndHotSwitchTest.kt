@@ -454,4 +454,279 @@ class AdvancedCurveAndHotSwitchTest {
         assertEquals(ExtractionIslandQueue.Item.ScaleRequiredForAdvanced, requiredItems.first())
         assertEquals(ExtractionIslandQueue.Tone.WARN, requiredItems.first().tone)
     }
+
+    @Test
+    fun `all four built-in advanced presets begin directly in ShotHistory and CurveUsageLedger`() {
+        var ledgerRaw = ""
+        val ledgerStorage = object : CurveUsageLedger.Storage {
+            override fun read(): String = ledgerRaw
+            override fun write(value: String) { ledgerRaw = value }
+        }
+        var historyRaw = ""
+        val historyStorage = object : ShotHistory.Storage {
+            override fun read(): String = historyRaw
+            override fun write(value: String) { historyRaw = value }
+        }
+        val ledger = CurveUsageLedger(ledgerStorage)
+        val history = ShotHistory(historyStorage, now = { 1_700_000_000_000L })
+        val templates = AdvancedCurveCatalog.templates()
+        assertEquals(4, templates.size)
+        templates.forEachIndexed { idx, spec ->
+            assertTrue(AdvancedCurveProfile.isPresetId(spec.id))
+            val at = 1_700_000_000_000L + idx * 1000L
+            val shotId = history.begin(spec.id, atMs = at, slot = 7)
+            assertTrue(shotId.isNotBlank())
+            history.transition(io.openhoyi.session.ExtractionState.RUNNING, null, null, atMs = at + 100L)
+            history.transition(
+                io.openhoyi.session.ExtractionState.ENDED_OBSERVED,
+                "TARGET_WEIGHT",
+                3600,
+                atMs = at + 28_000L,
+                timing = ShotTimingEvidence(shotId, 28, 28_000L, interrupted = false),
+            )
+            ledger.record(shotId, spec.id, at)
+            val fp = "%064x".format(idx + 1)
+            assertTrue(ledger.attachFingerprint(shotId, fp))
+            assertEquals(1L, ledger.stats(spec.id).count)
+        }
+        // Reload ledger from serialized text to verify decode() accepts all adv-preset-* IDs with fingerprints
+        val reloaded = CurveUsageLedger(ledgerStorage)
+        templates.forEach { spec ->
+            assertEquals(1L, reloaded.stats(spec.id).count)
+        }
+    }
+
+    @Test
+    fun `blooming hot switch never resets display timer to zero or double counts stale pre-reset frame`() {
+        // Exact Blooming recipe from QA R1 P0-2:
+        // Stage 0: 3.0 mL/s -> 7s
+        // Stage 1: Bloom -> 18s (pump paused, rawWater stays 0!)
+        // Stage 2: 2.2 mL/s -> 28g
+        // Stage 3: 1.5 mL/s -> 45g
+        val blooming = AdvancedCurveCatalog.templates().first { it.id == AdvancedCurveCatalog.ID_BLOOMING }
+        val doc = AdvancedCurveCatalog.toDocument(blooming, "Blooming")
+        val profile = requireNotNull(doc.advancedProfile)
+        val controller = HotSwitchExecutionController(
+            document = doc,
+            profile = profile,
+            shotId = "shot-bloom-p02",
+            scaleMode = true,
+            startedAtMs = 10_000L,
+        )
+        val series = ShotSeries()
+        series.begin("shot-bloom-p02", atElapsedMs = 10_000L, curveId = doc.id, slot = 7)
+
+        // Stage 0 runs 0..7s (machine rawSec 0 -> 7, rawWater 0 -> 21.0 mL >= 20.0 mL)
+        for (sec in 0..7) {
+            val nowMs = 10_000L + sec * 1000L
+            controller.observeBeverageWeight(0, nowMs)
+            val projected = controller.projectExtractionFrame(
+                tx80(7, sec, 25, sec * 30, 9300, 30, statusBits = 0x40),
+                nowMs = nowMs,
+            )
+            series.machine(projected, nowMs, weightHundredthsGram = 0, weightAtElapsedMs = nowMs)
+            assertEquals(sec, projected.elapsedSeconds)
+            assertEquals(
+                sec,
+                series.displayElapsedSeconds(
+                    latest = projected,
+                    coffeeState = io.openhoyi.session.DeviceState.READY,
+                    coffeeAt = nowMs,
+                    now = nowMs,
+                    state = io.openhoyi.session.ExtractionState.RUNNING,
+                    preparingNextShot = false,
+                ),
+            )
+        }
+
+        // Trigger Stage 0 -> Stage 1 (Bloom) at t = 17_000ms
+        val toBloom = controller.evaluate(17_000L, scaleReady = true) as HotSwitchExecutionController.Action.HotSwitch
+        assertEquals(1, toBloom.nextStageIndex)
+        controller.onHotSwitchResult(1, OperationResult.Success(), 17_050L)
+
+        // Firmware resets 0x80 for Bloom (rawSec 0..17, rawWater == 0, statusBits has brewWait 0x20!)
+        var prevDisplaySec = 7
+        for (bloomSec in 0..17) {
+            val nowMs = 17_200L + bloomSec * 1000L
+            controller.observeBeverageWeight(50, nowMs)
+            val projected = controller.projectExtractionFrame(
+                tx80(7, bloomSec, 5, 0, 9300, 0, statusBits = 0x60),
+                nowMs = nowMs,
+            )
+            series.machine(projected, nowMs, weightHundredthsGram = 50, weightAtElapsedMs = nowMs)
+            // Must NEVER drop to null / 00:00 during Bloom!
+            val shown = series.displayElapsedSeconds(
+                latest = projected,
+                coffeeState = io.openhoyi.session.DeviceState.READY,
+                coffeeAt = nowMs,
+                now = nowMs,
+                state = io.openhoyi.session.ExtractionState.RUNNING,
+                preparingNextShot = false,
+            )
+            assertTrue("Bloom display timer must stay monotonic >= $prevDisplaySec, got $shown", shown != null && shown >= prevDisplaySec)
+            assertEquals("Bloom projected frame must clear brewWait bit 0x20", 0, projected.statusBits and 0x20)
+            prevDisplaySec = shown!!
+        }
+        assertEquals(24, prevDisplaySec)
+
+        // Trigger Stage 1 (Bloom) -> Stage 2 (2.2 mL/s) at t = 35_100ms
+        controller.observeBeverageWeight(50, 35_100L)
+        val toMain = controller.evaluate(35_100L, scaleReady = true) as HotSwitchExecutionController.Action.HotSwitch
+        assertEquals(2, toMain.nextStageIndex)
+        controller.onHotSwitchResult(2, OperationResult.Success(), 35_150L)
+
+        // CRITICAL P0-2 REPRO: Right after hot-switch, a stale pre-reset Bloom frame arrives with
+        // rawSec = 17 (NOT reset!) and rawWater = 0 (zero because Bloom pumped no water!).
+        // Old code saw rawWater <= 5 as "reset confirmed" and added activeOffset(24) + rawSec(17) = 41s (+17s jump!).
+        val staleTail = controller.projectExtractionFrame(
+            tx80(7, 17, 5, 0, 9300, 0, statusBits = 0x60),
+            nowMs = 35_300L,
+        )
+        series.machine(staleTail, 35_300L, weightHundredthsGram = null, weightAtElapsedMs = null)
+        assertTrue(
+            "Stale pre-reset Bloom frame must NOT cause +16s jump; expected 24..25s, got ${staleTail.elapsedSeconds}",
+            staleTail.elapsedSeconds in 24..25,
+        )
+
+        // Now firmware actually resets for Stage 2 (rawSec = 0..12, rawWater = 0..26.4 mL)
+        var lastProjected = staleTail
+        var lastNowMs = 35_300L
+        for (s2Sec in 0..12) {
+            val nowMs = 35_600L + s2Sec * 1000L
+            val projected = controller.projectExtractionFrame(
+                tx80(7, s2Sec, 85, s2Sec * 22, 9300, 22, statusBits = 0x40),
+                nowMs = nowMs,
+            )
+            series.machine(projected, nowMs, weightHundredthsGram = null, weightAtElapsedMs = null)
+            assertEquals(24 + s2Sec, projected.elapsedSeconds)
+            lastProjected = projected
+            lastNowMs = nowMs
+        }
+        assertEquals(36, series.observedMachineElapsedSeconds)
+        assertEquals(
+            36,
+            series.displayElapsedSeconds(
+                latest = lastProjected,
+                coffeeState = io.openhoyi.session.DeviceState.READY,
+                coffeeAt = lastNowMs,
+                now = lastNowMs,
+                state = io.openhoyi.session.ExtractionState.RUNNING,
+                preparingNextShot = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `early stop or disconnect sets ABORTED phase instead of false completed full bar`() {
+        val spec = AdvancedCurveCatalog.templates().first()
+        val doc = AdvancedCurveCatalog.toDocument(spec, "Classic 9to6")
+        val profile = requireNotNull(doc.advancedProfile)
+        val controller = HotSwitchExecutionController(
+            document = doc,
+            profile = profile,
+            shotId = "shot-abort-overlay",
+            scaleMode = true,
+            startedAtMs = 1000L,
+        )
+        // Advance to stage 1 then simulate scale disconnect
+        controller.observeBeverageWeight(200, 3000L)
+        controller.evaluate(3000L, scaleReady = true)
+        controller.observeBeverageWeight(210, 3200L)
+        val sw = controller.evaluate(3200L, scaleReady = true) as HotSwitchExecutionController.Action.HotSwitch
+        controller.onHotSwitchResult(sw.nextStageIndex, OperationResult.Success(), 3250L)
+
+        controller.onScaleDisconnected()
+        val live = controller.liveStatus(4000L)
+        assertTrue(live.stoppedEarly)
+        assertFalse(live.completedNormally)
+        assertEquals(1, live.currentStageIndex)
+
+        val item = CurveLibraryItem(doc.id, doc.name, spec.category, "", null, customDocument = doc)
+        val labels = LiveChartStageOverlay.Labels(
+            bloom = "闷蒸",
+            rest = "静置",
+            reheat = { "${it}°C" },
+            blueprintHeader = { it },
+            blueprintStages = { "${it}段" },
+            blueprintBloom = { "闷蒸${it}s" },
+            targetChip = { "目标 $it" },
+            nextPrefix = { "下段 $it" },
+            remainingCount = { "余 ${it} 段" },
+            recipeAction = "配方",
+            totalLimit = { "${it}mL" },
+            orCond = { s, w -> "${s}s / $w" },
+            honestySingle = "",
+            honestySequence = "",
+            honestyIdle = "",
+            honestyManual = "",
+            modePressure = { "变压 $it" },
+            modeFlow = { "变流 $it" },
+            modeMixed = { "压/流 $it" },
+            modeSequence = { "分段 $it" },
+            modeRaw = { "原厂 $it" },
+            stageN = { "第${it}段" },
+            pourN = { "注水$it" },
+            bloomTarget = "0 bar",
+            restTarget = "0 bar",
+            noWeightTarget = "无目标",
+            manualTitle = "Manual",
+            currentTag = "当前",
+            doneTag = "已完成",
+        )
+        val pt = ShotPoint(
+            elapsedMs = 3000L,
+            pressureTenthsBar = 85,
+            machineFlowTenthsMlPerSecond = 20,
+            waterTenthsMl = 120,
+            temperatureHundredthsC = 9300,
+            weightHundredthsGram = 500,
+            scaleFlowHundredths = 150,
+            brewing = true,
+            statusBits = 0x40,
+        )
+        val overlay = LiveCurveStageProjection.build(
+            item = item,
+            profile = null,
+            points = listOf(pt),
+            rawPointsOffsetMs = 0L,
+            sequenceStatus = null,
+            extractionState = io.openhoyi.session.ExtractionState.ENDED_OBSERVED,
+            isManual = false,
+            targetWeightHundredthsGram = profile.finalTargetWeightHundredthsGram,
+            beanSummary = null,
+            labels = labels,
+            hotSwitchStatus = live,
+            abortedEarly = true,
+        )
+        assertEquals(LiveChartStageOverlay.ActivePhase.ABORTED, overlay?.activePhase)
+        assertEquals(1, overlay?.activeStageIndex)
+    }
+
+    @Test
+    fun `curve list row summary leads with weight and formats bloom without 0bar`() {
+        val blooming = AdvancedCurveCatalog.templates().first { it.id == AdvancedCurveCatalog.ID_BLOOMING }
+        val doc = AdvancedCurveCatalog.toDocument(blooming, "浅烘长闷蒸 Blooming")
+        val item = CurveLibraryItem(doc.id, doc.name, blooming.category, "", null, customDocument = doc)
+        val row = CurveListRowSummary.build(
+            item = item,
+            usageCount = 3L,
+            preview = CurveStageParameters.preview(item),
+            rawUnitLabel = "原厂",
+            formatUsage = { "用过 ${it} 次" },
+            bloomLabel = "闷蒸",
+        )
+        assertTrue("Subtitle must start with target weight 45g: ${row.subtitle}", row.subtitle.startsWith("45g · "))
+        assertTrue("Subtitle must show 闷蒸 for bloom stage: ${row.subtitle}", row.subtitle.contains("闷蒸"))
+        assertFalse("Subtitle must NOT show 0bar: ${row.subtitle}", row.subtitle.contains("0bar"))
+        assertFalse("Subtitle must NOT repeat 4段 prefix: ${row.subtitle}", row.subtitle.contains("4段"))
+    }
+
+    @Test
+    fun `advanced chart axis seed covers YIELD range from t0 for next-cut dashed line`() {
+        val classic = AdvancedCurveCatalog.templates().first()
+        val seeded = ChartAxisSeed.fromAdvanced(classic.profile, temperatureC = 93)
+        val yieldRange = seeded[ChartMetric.YIELD]
+        assertTrue("ChartAxisSeed must seed YIELD for advanced curves", yieldRange != null && yieldRange.high >= 36f)
+        assertEquals(seeded[ChartMetric.WEIGHT], yieldRange)
+    }
 }

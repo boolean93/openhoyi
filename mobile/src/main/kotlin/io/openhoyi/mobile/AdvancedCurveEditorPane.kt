@@ -34,7 +34,6 @@ internal class AdvancedCurveEditorPane(
 ) : LinearLayout(activity) {
     private fun dp(v: Int) = style.dp(v)
     private val dark = HoyiUi.dark(activity)
-    private val yieldColor = if (dark) 0xFF34D399.toInt() else 0xFF059669.toInt()
     private val bloomColor = if (dark) 0xFFF59E0B.toInt() else 0xFFD97706.toInt()
 
     var profile: AdvancedCurveProfile = AdvancedCurveCatalog.templates().first().profile
@@ -48,8 +47,14 @@ internal class AdvancedCurveEditorPane(
     private val canvasView = AdvancedCurveCanvasView(activity, style).apply {
         tag = "product/form/curve-editor/advanced-canvas"
     }
+    val categorySlot = LinearLayout(activity).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }
     private val globalTempPill: Button
     private val globalTargetBadge: TextView
+    private val templatesPill: Button
     private val appOnlyBadge: Button
     private val stageCountLabel: TextView
     private val stageStripScroll: HorizontalScrollView
@@ -65,6 +70,7 @@ internal class AdvancedCurveEditorPane(
     private val targetMinusBtn: Button
     private val targetPlusBtn: Button
     private val bloomInfoBox: TextView
+    private val exitConditionHeading: TextView
     private val exitButtons = linkedMapOf<AdvancedCurveProfile.ExitConditionType, Button>()
     private val exitValueSection: LinearLayout
     private val exitValueLabel: TextView
@@ -82,7 +88,12 @@ internal class AdvancedCurveEditorPane(
         orientation = VERTICAL
         tag = "product/form/curve-editor/advanced-pane"
 
-        // 1. Top Meta + Template Strip
+        // 1. Single Horizontally-Scrollable Unified Meta & Tools Pill Strip
+        // [Category (portrait only)] [Temp 93°C ▾] [Target 36g (neutral read-only pill)] [Templates ▾] [App Only ⓘ]
+        val metaScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            tag = "product/form/curve-editor/advanced-meta-strip"
+        }
         val metaBar = LinearLayout(activity).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -94,11 +105,29 @@ internal class AdvancedCurveEditorPane(
             fill = style.surface,
             outlined = true,
         ) { openGlobalTemperatureDialog() }
-        globalTargetBadge = style.text("", TaskProductVisualStyle.Type(12, 550, 18)).apply {
-            setTextColor(yieldColor)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+
+        // Designer spec: neutral read-only capsule matching Temp & App-only material/baseline (no green text, no dropdown arrow)
+        globalTargetBadge = TextView(activity).apply {
+            tag = "product/form/curve-editor/advanced-target-pill"
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = TaskTypography.face(activity, 500)
+            setTextColor(style.ink)
             fontFeatureSettings = "tnum"
+            minHeight = dp(34); minimumHeight = dp(34)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = style.shape(style.surface, outline = true, radius = 999)
         }
+
+        templatesPill = chipButton(
+            tagName = "product/form/curve-editor/advanced-templates",
+            textColor = style.ink,
+            fill = style.surface,
+            outlined = true,
+        ) { openTemplatePickerDialog() }
+        templatesPill.text = activity.getString(R.string.advanced_templates_pill)
+
         appOnlyBadge = chipButton(
             tagName = "product/form/curve-editor/advanced-app-only",
             textColor = style.muted,
@@ -107,51 +136,13 @@ internal class AdvancedCurveEditorPane(
         ) { showAppOnlyExplainDialog() }
         appOnlyBadge.text = "${activity.getString(R.string.advanced_app_only_badge)} ⓘ"
 
+        metaBar.addView(categorySlot, LayoutParams(-2, -2).apply { marginEnd = dp(8) })
         metaBar.addView(globalTempPill, LayoutParams(-2, -2).apply { marginEnd = dp(8) })
         metaBar.addView(globalTargetBadge, LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+        metaBar.addView(templatesPill, LayoutParams(-2, -2).apply { marginEnd = dp(8) })
         metaBar.addView(appOnlyBadge, LayoutParams(-2, -2))
-
-        // 4 curated presets quick-load strip
-        val templateScroll = HorizontalScrollView(activity).apply {
-            isHorizontalScrollBarEnabled = false
-            tag = "product/form/curve-editor/advanced-templates"
-        }
-        val templateRow = LinearLayout(activity).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val templateLabel = style.text(
-            activity.getString(R.string.advanced_templates_label),
-            TaskProductVisualStyle.Type(11, 500, 16),
-            secondary = true,
-        )
-        templateRow.addView(templateLabel, LayoutParams(-2, -2).apply { marginEnd = dp(6) })
-        AdvancedCurveCatalog.templates().forEach { preset ->
-            val btn = chipButton(
-                tagName = "product/form/curve-editor/template-${preset.id}",
-                textColor = style.ink,
-                fill = style.surface,
-                outlined = true,
-            ) {
-                onTemplateSelected(preset)
-            }
-            btn.text = activity.getString(preset.shortNameRes)
-            templateRow.addView(btn, LayoutParams(-2, -2).apply { marginEnd = dp(6) })
-        }
-        templateScroll.addView(templateRow)
-
-        if (wideLandscape) {
-            val topStrip = LinearLayout(activity).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(metaBar, LayoutParams(-2, -2).apply { marginEnd = dp(12) })
-                addView(templateScroll, LayoutParams(0, -2, 1f))
-            }
-            addView(topStrip, LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        } else {
-            addView(metaBar, LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-            addView(templateScroll, LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        }
+        metaScroll.addView(metaBar)
+        addView(metaScroll, LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
         // 2. Canvas card + 1..20 horizontal scrollable stage strip
         val leftCard = cardContainer()
@@ -263,10 +254,12 @@ internal class AdvancedCurveEditorPane(
         rightCard.addView(bloomInfoBox, LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
         // Exit condition 3-way selector
-        rightCard.addView(
-            style.text(activity.getString(R.string.advanced_exit_condition_label), TaskProductVisualStyle.Type(11, 500, 16), secondary = true),
-            LayoutParams(-1, -2).apply { bottomMargin = dp(4) },
+        exitConditionHeading = style.text(
+            activity.getString(R.string.advanced_exit_condition_label),
+            TaskProductVisualStyle.Type(11, 500, 16),
+            secondary = true,
         )
+        rightCard.addView(exitConditionHeading, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         val exitRow = LinearLayout(activity).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -683,6 +676,33 @@ internal class AdvancedCurveEditorPane(
         )
     }
 
+    private fun openTemplatePickerDialog() {
+        val templates = AdvancedCurveCatalog.templates()
+        val labels = templates.map { spec ->
+            val targetStr = if (spec.profile.finalTargetWeightHundredthsGram > 0) {
+                formatGrams(spec.profile.finalTargetWeightHundredthsGram)
+            } else "${spec.profile.totalSafetyWaterBudgetMl}mL"
+            "${activity.getString(spec.nameRes)} · ${spec.temperatureC}°C · $targetStr"
+        }
+        AppDialog.choices(activity, activity.getString(R.string.advanced_templates_dialog_title), labels) { idx ->
+            val spec = templates.getOrNull(idx) ?: return@choices
+            if (profile.stages.isNotEmpty() && profile != spec.profile) {
+                AppDialog.show(
+                    AlertDialog.Builder(activity)
+                        .setTitle(R.string.advanced_templates_replace_title)
+                        .setMessage(activity.getString(R.string.advanced_templates_replace_message, activity.getString(spec.nameRes)))
+                        .setNegativeButton(R.string.machine_settings_cancel, null)
+                        .setPositiveButton(R.string.advanced_templates_replace_confirm) { _, _ ->
+                            onTemplateSelected(spec)
+                        }
+                        .create(),
+                )
+            } else {
+                onTemplateSelected(spec)
+            }
+        }
+    }
+
     private fun showAppOnlyExplainDialog() {
         AppDialog.show(
             AlertDialog.Builder(activity)
@@ -698,9 +718,17 @@ internal class AdvancedCurveEditorPane(
         canvasView.selectedStageIndex = selectedStageIndex
 
         globalTempPill.text = activity.getString(R.string.advanced_global_temp_pill, temperatureC)
-        val targetHg = profile.finalTargetWeightHundredthsGram
-        globalTargetBadge.text = if (targetHg > 0) {
-            activity.getString(R.string.advanced_global_target_badge, formatGrams(targetHg))
+        val lastStage = profile.stages.lastOrNull()
+        val finalTargetText = when (lastStage?.exitType) {
+            AdvancedCurveProfile.ExitConditionType.WEIGHT -> formatGrams(lastStage.exitValue)
+            AdvancedCurveProfile.ExitConditionType.TIME -> "${lastStage.exitValue}s"
+            AdvancedCurveProfile.ExitConditionType.WATER ->
+                if (lastStage.exitValue % 10 == 0) "${lastStage.exitValue / 10}mL"
+                else String.format(Locale.ROOT, "%.1fmL", lastStage.exitValue / 10.0)
+            null -> ""
+        }
+        globalTargetBadge.text = if (finalTargetText.isNotEmpty()) {
+            activity.getString(R.string.advanced_global_target_badge, finalTargetText)
         } else {
             activity.getString(R.string.advanced_global_no_weight_badge)
         }
@@ -821,7 +849,11 @@ internal class AdvancedCurveEditorPane(
             targetValueBtn.text = "${CurveDraftNumber.format(st.targetTenths, 1)} $unit"
         }
 
-        // Exit condition pills
+        // Exit condition heading & pills (PM spec: final stage says "end extraction", non-final says "advance")
+        exitConditionHeading.text = activity.getString(
+            if (isLast) R.string.advanced_exit_condition_final_label
+            else R.string.advanced_exit_condition_label,
+        )
         exitButtons.forEach { (type, btn) ->
             val enabled = !isBloom || type == AdvancedCurveProfile.ExitConditionType.TIME
             val selected = type == st.exitType

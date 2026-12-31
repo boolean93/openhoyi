@@ -54,8 +54,16 @@ internal fun ThemedActivity.sharePreview(workspace: TaskWorkspaceLayout, doc: Cu
         metrics.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = style.dp(24) })
     }
     style.add(preview, metrics, 8)
-    var chart: CurveStageView? = null
-    if (controlPreview.renderable) {
+    var chart: View? = null
+    if (doc.advancedProfile != null) {
+        style.add(preview, style.text(getString(R.string.profiles_preview), TaskProductVisualStyle.section), 8)
+        chart = AdvancedCurveCanvasView(this, style).apply {
+            profile = doc.advancedProfile
+            readOnlyPreview = true
+            tag = "product/share/stage"
+        }
+        preview.addView(chart, LinearLayout.LayoutParams(-1, style.dp(168)))
+    } else if (controlPreview.renderable) {
         style.add(preview, style.text(getString(R.string.profiles_preview), TaskProductVisualStyle.section), 8)
         chart = CurveStageView(this).apply {
             this.preview = controlPreview

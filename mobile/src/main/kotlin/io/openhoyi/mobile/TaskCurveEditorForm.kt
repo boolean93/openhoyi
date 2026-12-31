@@ -39,7 +39,8 @@ internal class TaskCurveEditorForm(
     }
 
     val wideLandscape = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
-        activity.resources.configuration.screenWidthDp >= 720
+        activity.resources.configuration.screenWidthDp >= 720 &&
+        activity.resources.configuration.screenHeightDp >= 480
 
     val metadata: List<LinearLayout> = listOf(
         LinearLayout(activity).apply {
@@ -54,6 +55,8 @@ internal class TaskCurveEditorForm(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
+    var headerInfoButton: View? = null
+        private set
     val editorModeHost = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -147,8 +150,19 @@ internal class TaskCurveEditorForm(
             header.addView(headerModes, titleIndex + 2, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
             header.addView(headerCategoryHost, titleIndex + 3, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         } else {
+            // Phone portrait / short landscape: keep top bar spacious with [Back] [Title] [Traditional|Advanced] only;
+            // move category chip and info button into the second-row tool strip to eliminate title clipping.
+            val infoBtn = (0 until header.childCount).map(header::getChildAt).firstOrNull {
+                it is android.widget.Button && it.text?.toString() == "ⓘ"
+            }
+            if (infoBtn != null) {
+                header.removeView(infoBtn)
+                headerInfoButton = infoBtn
+                headerCategoryHost.addView(infoBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                    marginStart = dp(6)
+                })
+            }
             header.addView(editorModeHost, titleIndex + 1, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
-            header.addView(headerCategoryHost, titleIndex + 2, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
         }
         header.contentDescription = null
 
@@ -177,6 +191,7 @@ internal class TaskCurveEditorForm(
             row.addView(globalRow, LinearLayout.LayoutParams(0, -2, 1.0f))
             inspectorBody.addView(row, LinearLayout.LayoutParams(-1, -2))
         } else {
+            inspectorBody.addView(headerCategoryHost, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             val modeBar = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
