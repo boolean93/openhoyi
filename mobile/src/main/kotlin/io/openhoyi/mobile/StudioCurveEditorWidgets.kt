@@ -464,30 +464,32 @@ internal class StudioBentoSummaryStrip(
                 gravity = Gravity.CENTER_VERTICAL
                 isBaselineAligned = false
             }
-            row.addView(cTemp, LayoutParams(0, -1, 1f))
-            row.addView(vDiv(), LayoutParams(divPx, -1))
-            row.addView(cStages, LayoutParams(0, -1, 1f))
-            row.addView(vDiv(), LayoutParams(divPx, -1))
-            row.addView(cCut, LayoutParams(0, -1, 1f))
-            row.addView(vDiv(), LayoutParams(divPx, -1))
-            row.addView(cTarget, LayoutParams(0, -1, 1f))
+            // Cells MUST use WRAP_CONTENT height (not MATCH_PARENT) so LinearLayout.measureHorizontal()
+            // never triggers allFillParent and stretches the Bento strip to the full AT_MOST height.
+            row.addView(cTemp, LayoutParams(0, LayoutSpec.CELL_HEIGHT_MODE, 1f))
+            row.addView(vDiv(), LayoutParams(divPx, LayoutSpec.DIVIDER_HEIGHT_MODE))
+            row.addView(cStages, LayoutParams(0, LayoutSpec.CELL_HEIGHT_MODE, 1f))
+            row.addView(vDiv(), LayoutParams(divPx, LayoutSpec.DIVIDER_HEIGHT_MODE))
+            row.addView(cCut, LayoutParams(0, LayoutSpec.CELL_HEIGHT_MODE, 1f))
+            row.addView(vDiv(), LayoutParams(divPx, LayoutSpec.DIVIDER_HEIGHT_MODE))
+            row.addView(cTarget, LayoutParams(0, LayoutSpec.CELL_HEIGHT_MODE, 1f))
             addView(row, LayoutParams(-1, -2))
         } else {
             val topRow = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 isBaselineAligned = false
-                addView(cTemp, LayoutParams(0, -1, 1f))
-                addView(vDiv(), LayoutParams(divPx, -1))
-                addView(cStages, LayoutParams(0, -1, 1f))
+                addView(cTemp, LayoutParams(0, LayoutSpec.CELL_HEIGHT_MODE, 1f))
+                addView(vDiv(), LayoutParams(divPx, LayoutSpec.DIVIDER_HEIGHT_MODE))
+                addView(cStages, LayoutParams(0, LayoutSpec.CELL_HEIGHT_MODE, 1f))
             }
             val bottomRow = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 isBaselineAligned = false
-                addView(cCut, LayoutParams(0, -1, 1f))
-                addView(vDiv(), LayoutParams(divPx, -1))
-                addView(cTarget, LayoutParams(0, -1, 1f))
+                addView(cCut, LayoutParams(0, LayoutSpec.CELL_HEIGHT_MODE, 1f))
+                addView(vDiv(), LayoutParams(divPx, LayoutSpec.DIVIDER_HEIGHT_MODE))
+                addView(cTarget, LayoutParams(0, LayoutSpec.CELL_HEIGHT_MODE, 1f))
             }
             addView(topRow, LayoutParams(-1, -2))
             addView(hDiv(), LayoutParams(-1, divPx))
@@ -513,5 +515,26 @@ internal class StudioBentoSummaryStrip(
         cutValue.text = cutText
         targetLabel.text = targetTitle
         targetValue.text = targetText
+    }
+
+    internal object LayoutSpec {
+        const val CELL_HEIGHT_MODE = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+        const val DIVIDER_HEIGHT_MODE = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+
+        /** Android LinearLayout.measureHorizontal stretches to AT_MOST parent height iff all children are MATCH_PARENT. */
+        fun triggersAllFillParent(childHeightModes: List<Int>): Boolean =
+            childHeightModes.isNotEmpty() && childHeightModes.all { it == android.view.ViewGroup.LayoutParams.MATCH_PARENT }
+
+        fun rowChildHeightModes(wideLandscape: Boolean): List<Int> =
+            if (wideLandscape) {
+                listOf(
+                    CELL_HEIGHT_MODE, DIVIDER_HEIGHT_MODE,
+                    CELL_HEIGHT_MODE, DIVIDER_HEIGHT_MODE,
+                    CELL_HEIGHT_MODE, DIVIDER_HEIGHT_MODE,
+                    CELL_HEIGHT_MODE,
+                )
+            } else {
+                listOf(CELL_HEIGHT_MODE, DIVIDER_HEIGHT_MODE, CELL_HEIGHT_MODE)
+            }
     }
 }

@@ -1298,8 +1298,9 @@ class CurveEditorActivity : ThemedActivity() {
                 badge.isClickable = advancedMode
                 badge.setOnClickListener(if (advancedMode) View.OnClickListener { advancedPane.showAppOnlyExplainDialog() } else null)
             }
-            // On portrait/narrow viewports, host the category chip and info button cleanly inside the
-            // advanced second-row scrollable meta strip so top header stays [Back] [Title] [Traditional|Advanced].
+            // On portrait/narrow viewports, host the category chip cleanly inside the advanced
+            // second-row scrollable meta strip so top header stays [Back] [Title] [Traditional|Advanced].
+            // Avoid placing a second standalone ⓘ next to the existing [仅 App ⓘ] pill in Advanced mode.
             if (!sections.wideLandscape) {
                 val infoBtn = sections.headerInfoButton
                 (categoryChip.parent as? ViewGroup)?.removeView(categoryChip)
@@ -1307,11 +1308,6 @@ class CurveEditorActivity : ThemedActivity() {
                 if (advancedMode) {
                     advancedPane.categorySlot.visibility = View.VISIBLE
                     advancedPane.categorySlot.addView(categoryChip, LinearLayout.LayoutParams(-2, -2))
-                    if (infoBtn != null) {
-                        advancedPane.categorySlot.addView(infoBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply {
-                            marginStart = style.dp(4)
-                        })
-                    }
                 } else {
                     advancedPane.categorySlot.visibility = View.GONE
                     sections.headerCategoryHost.addView(categoryChip, LinearLayout.LayoutParams(-2, -2))
@@ -1417,7 +1413,7 @@ class CurveEditorActivity : ThemedActivity() {
                         applyDowngradeToTraditional(advancedProfile)
                     } else {
                         select(true)
-                        val bullets = check.reasons.joinToString("\n• ", prefix = "• ") { reason ->
+                        val bullets = check.reasons.map { reason ->
                             when (reason) {
                                 AdvancedCurveMapper.DowngradeReason.TOO_MANY_STAGES ->
                                     getString(R.string.advanced_downgrade_reason_stages, advancedProfile.stages.size)
@@ -1431,7 +1427,7 @@ class CurveEditorActivity : ThemedActivity() {
                                 AdvancedCurveMapper.DowngradeReason.SAFETY_GUARD_OVERRIDES ->
                                     getString(R.string.advanced_downgrade_reason_safety)
                             }
-                        }
+                        }.distinct().joinToString("\n• ", prefix = "• ")
                         AppDialog.show(
                             AlertDialog.Builder(this@CurveEditorActivity)
                                 .setTitle(R.string.advanced_downgrade_title)
@@ -1503,24 +1499,34 @@ class CurveEditorActivity : ThemedActivity() {
                 btn.background = android.graphics.drawable.RippleDrawable(ripple, fill, fill)
                 btn.setTextColor(if (primary) style.visual.onAccent else style.visual.ink)
             }
-            val arrow = if (withTrailingArrow) {
-                StudioOpticalIconDrawable(
+            if (withTrailingArrow) {
+                val arrow = StudioOpticalIconDrawable(
                     kind = StudioOpticalIconDrawable.Kind.ARROW_RIGHT,
                     color = if (primary) style.visual.onAccent else style.visual.ink,
                     sizePx = style.dp(15),
                     strokeWidthPx = 1.8f * density,
                 )
-            } else null
-            OpticalTextCentering.centerPillButtonWithIcons(
-                view = btn,
-                padStartPx = style.dp(if (primary) 20 else 16),
-                padTopPx = style.dp(10),
-                padEndPx = style.dp(if (withTrailingArrow) 16 else 16),
-                padBottomPx = style.dp(10),
-                endIcon = arrow,
-                iconGapPx = style.dp(6),
-                gravity = Gravity.CENTER,
-            )
+                OpticalTextCentering.setCenteredInlineTrailingIcon(
+                    view = btn,
+                    label = btn.text.toString(),
+                    icon = arrow,
+                    gapPx = style.dp(6),
+                    padStartPx = style.dp(if (primary) 20 else 16),
+                    padTopPx = style.dp(10),
+                    padEndPx = style.dp(if (primary) 20 else 16),
+                    padBottomPx = style.dp(10),
+                    gravity = Gravity.CENTER,
+                )
+            } else {
+                OpticalTextCentering.centerPillButton(
+                    view = btn,
+                    padStartPx = style.dp(if (primary) 20 else 16),
+                    padTopPx = style.dp(10),
+                    padEndPx = style.dp(16),
+                    padBottomPx = style.dp(10),
+                    gravity = Gravity.CENTER,
+                )
+            }
         }
 
         val cancelBtn = style.visual.action(LinearLayout(this), getString(R.string.beans_cancel), "product/form/curve-editor/cancel", top = 0) { requestExit() }.apply {

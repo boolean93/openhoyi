@@ -1434,7 +1434,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val current = shotState
             if (current in setOf(ExtractionState.ENDED_OBSERVED, ExtractionState.IDLE, ExtractionState.OUTCOME_UNKNOWN)) {
                 hotSwitchController?.stopOrAbort()
-        hotSwitchStopReason = null
             }
             val historyState = if (v2SettingEvidence && mock == null)
                 ExtractionStartObservationPresentation.displayState(current, shotStartObservation,
@@ -1452,7 +1451,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 val timing = if (current == ExtractionState.OUTCOME_UNKNOWN ||
                     current == ExtractionState.ENDED_OBSERVED || current == ExtractionState.IDLE)
                     currentTimingEvidence() else null
-                runCatching { history?.transition(historyState, stopReason, weight, timing = timing) }
+                val recordedStopReason = stopReason
+                runCatching { history?.transition(historyState, recordedStopReason, weight, timing = timing) }
                     .onFailure { event(ResourceMessage(R.string.service_shot_history_failed), "shot.history_error") }
                 val label = if (current == ExtractionState.RUNNING || current == ExtractionState.STARTING)
                     ExtractionStartObservationPresentation.label(shotStartObservation) else null
@@ -5912,14 +5912,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         studioStartBlock(profile)?.let { return it }
         if (!current.yieldSettingsReadbackForStart()) return getString(R.string.ble_settings_sync_before_start)
         if (sequenceController?.active != true) sequenceController = null
-        advancedScaleDisconnectAlert = false
-        hotSwitchController = null
-        hotSwitchStopReason = null
         if (current.extraction.state == ExtractionState.ENDED_OBSERVED) {
             runCatching { history?.transition(ExtractionState.ENDED_OBSERVED, stopReason, null, timing = currentTimingEvidence()) }
                 .onFailure { event(ResourceMessage(R.string.service_shot_history_failed), "shot.history_error") }
             finishSeries(true)
         }
+        advancedScaleDisconnectAlert = false
+        hotSwitchController = null
+        hotSwitchStopReason = null
         logs.record("shot.start.attempt", mapOf("ownerId" to ownerId, "curveId" to profile.id,
             "targetHundredthsGram" to profile.targetHundredthsGram.toString(),
             "scaleMode" to (profile.scaleMode?.toString() ?: "captured"), "slot" to slot.toString()))

@@ -8,6 +8,9 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ReplacementSpan
 import android.view.Gravity
 import android.widget.TextView
 import kotlin.math.abs
@@ -205,6 +208,48 @@ internal object OpticalTextCentering {
     }
 
     /**
+     * Renders [label] + compact [gapPx] + [icon] as a single cohesive inline-centered span inside
+     * a pill [TextView]/[Button]. Unlike `drawableEnd` (which sticks to the right border when a
+     * button stretches to fill weight on phones), an inline [OpticalInlineIconSpan] keeps text and
+     * trailing icon compactly centered together at any width while aligning the icon's geometric
+     * center with the exact optical ink center of [REFERENCE_GLYPHS].
+     */
+    fun setCenteredInlineTrailingIcon(
+        view: TextView,
+        label: String,
+        icon: StudioOpticalIconDrawable,
+        gapPx: Int,
+        padStartPx: Int,
+        padTopPx: Int,
+        padEndPx: Int,
+        padBottomPx: Int,
+        gravity: Int = Gravity.CENTER,
+    ) {
+        view.setCompoundDrawablesRelative(null, null, null, null)
+        view.compoundDrawablePadding = 0
+        val spannable = SpannableStringBuilder(label).apply {
+            val start = length
+            append("\uFFFC")
+            setSpan(
+                OpticalInlineIconSpan(icon, gapStartPx = gapPx),
+                start,
+                length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+        view.text = spannable
+        view.contentDescription = label
+        centerPillButton(
+            view = view,
+            padStartPx = padStartPx,
+            padTopPx = padTopPx,
+            padEndPx = padEndPx,
+            padBottomPx = padBottomPx,
+            gravity = gravity,
+        )
+    }
+
+    /**
      * Re-applies optical vertical padding using the view's existing padding (e.g. right after
      * `StudioCapsuleGeometry.applyTo(...)` or `style.button(...)`).
      */
@@ -364,4 +409,55 @@ internal class StudioOpticalIconDrawable(
 
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+/**
+ * Inline [ReplacementSpan] that places a [StudioOpticalIconDrawable] right after text with a fixed
+ * [gapStartPx] and centers it vertically on the exact visible ink center of [OpticalTextCentering.REFERENCE_GLYPHS].
+ */
+internal class OpticalInlineIconSpan(
+    private val drawable: StudioOpticalIconDrawable,
+    private val gapStartPx: Int,
+) : ReplacementSpan() {
+    private val refBounds = Rect()
+
+    override fun getSize(
+        paint: Paint,
+        text: CharSequence?,
+        start: Int,
+        end: Int,
+        fm: Paint.FontMetricsInt?,
+    ): Int = gapStartPx + drawable.intrinsicWidth
+
+    override fun draw(
+        canvas: Canvas,
+        text: CharSequence?,
+        start: Int,
+        end: Int,
+        x: Float,
+        top: Int,
+        y: Int,
+        bottom: Int,
+        paint: Paint,
+    ) {
+        paint.getTextBounds(
+            OpticalTextCentering.REFERENCE_GLYPHS,
+            0,
+            OpticalTextCentering.REFERENCE_GLYPHS.length,
+            refBounds,
+        )
+        val opticalCenterY = if (refBounds.isEmpty) {
+            val fm = paint.fontMetrics
+            y + (fm.ascent + fm.descent) / 2f
+        } else {
+            y + refBounds.exactCenterY()
+        }
+        val iconW = drawable.intrinsicWidth
+        val iconH = drawable.intrinsicHeight
+        val left = (x + gapStartPx).roundToInt()
+        val drawTop = (opticalCenterY - iconH / 2f).roundToInt()
+        drawable.verticalOffsetPx = 0f
+        drawable.setBounds(left, drawTop, left + iconW, drawTop + iconH)
+        drawable.draw(canvas)
+    }
 }

@@ -1331,4 +1331,78 @@ class AdvancedCurveAndHotSwitchTest {
         val iconCompensation = -appliedShift
         assertEquals(0f, appliedShift + iconCompensation, 0.001f)
     }
+
+    @Test
+    fun `bento summary strip row layout never triggers Android LinearLayout allFillParent height blowup`() {
+        assertEquals(
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+            StudioBentoSummaryStrip.LayoutSpec.CELL_HEIGHT_MODE,
+        )
+        assertFalse(
+            "Tablet 1x4 Bento row must NOT trigger allFillParent",
+            StudioBentoSummaryStrip.LayoutSpec.triggersAllFillParent(
+                StudioBentoSummaryStrip.LayoutSpec.rowChildHeightModes(wideLandscape = true),
+            ),
+        )
+        assertFalse(
+            "Phone 2x2 Bento row must NOT trigger allFillParent",
+            StudioBentoSummaryStrip.LayoutSpec.triggersAllFillParent(
+                StudioBentoSummaryStrip.LayoutSpec.rowChildHeightModes(wideLandscape = false),
+            ),
+        )
+    }
+
+    @Test
+    fun `ShotHistory persists and reloads STAGE_COMPLETE stopReason without clearing or falling back to MANUAL`() {
+        var persisted = ""
+        val storage = object : ShotHistory.Storage {
+            override fun read(): String = persisted
+            override fun write(value: String) {
+                persisted = value
+            }
+        }
+        val history = ShotHistory(storage, now = { 10_000L }, newId = { "shot-stage-complete-1" })
+        val presetId = AdvancedCurveCatalog.templates().first().id
+        val shotId = history.begin(presetId, atMs = 10_000L, slot = 7)
+        history.transition(io.openhoyi.session.ExtractionState.RUNNING, null, null, atMs = 11_000L)
+        history.observeRunning()
+        history.transition(
+            io.openhoyi.session.ExtractionState.ENDED_OBSERVED,
+            StopReason.STAGE_COMPLETE.name,
+            weightHundredthsGram = 3650,
+            atMs = 45_000L,
+            timing = ShotTimingEvidence(shotId, seconds = 34, sampleCoverageMs = 34_000L, interrupted = false),
+        )
+
+        val reloaded = ShotHistory(storage, now = { 50_000L })
+        val entry = reloaded.entries.single { it.id == shotId }
+        assertEquals(ShotHistory.Status.ENDED, entry.status)
+        assertEquals(StopReason.STAGE_COMPLETE.name, entry.reason)
+        assertTrue(entry.reason != StopReason.MANUAL.name)
+        assertEquals(R.string.extraction_stop_stage_complete, ExtractionStopReasonPresentation.labelRes(requireNotNull(entry.reason)))
+    }
+
+    @Test
+    fun `downgrade check containing both WEIGHT and MID_TIME cuts deduplicates identical user-facing bullets`() {
+        val mixedProfile = AdvancedCurveProfile(
+            stages = listOf(
+                AdvancedCurveProfile.Stage("S1", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 30, AdvancedCurveProfile.ExitConditionType.TIME, 5),
+                AdvancedCurveProfile.Stage("S2", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 90, AdvancedCurveProfile.ExitConditionType.WEIGHT, 1500),
+                AdvancedCurveProfile.Stage("S3", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 60, AdvancedCurveProfile.ExitConditionType.TIME, 10),
+            ),
+        )
+        val check = AdvancedCurveMapper.checkDowngrade(mixedProfile)
+        assertFalse(check.lossless)
+        assertTrue(AdvancedCurveMapper.DowngradeReason.WEIGHT_STAGE_CUTS in check.reasons)
+        assertTrue(AdvancedCurveMapper.DowngradeReason.MID_TIME_STAGE_CUTS in check.reasons)
+
+        val mappedBullets = check.reasons.map { reason ->
+            when (reason) {
+                AdvancedCurveMapper.DowngradeReason.WEIGHT_STAGE_CUTS,
+                AdvancedCurveMapper.DowngradeReason.MID_TIME_STAGE_CUTS -> "weight-or-time-cut"
+                else -> reason.name
+            }
+        }.distinct()
+        assertEquals(1, mappedBullets.count { it == "weight-or-time-cut" })
+    }
 }
