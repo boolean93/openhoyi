@@ -134,13 +134,13 @@ internal class AdvancedCurveCanvasView(
             textPaint.color = style.muted
             textPaint.textAlign = Paint.Align.RIGHT
             val pVal = (pressureMax * frac).toInt()
-            canvas.drawText("$pVal", plotRect.left - dp(6f), y - (fm.ascent + fm.descent) / 2f, textPaint)
+            canvas.drawText("$pVal", plotRect.left - dp(6f), OpticalTextCentering.canvasBaseline(textPaint, y), textPaint)
 
             if (hasFlow) {
                 textPaint.color = flowColor
                 textPaint.textAlign = Paint.Align.LEFT
                 val fVal = (flowMax * frac).toInt()
-                canvas.drawText("$fVal", plotRect.right + dp(6f), y - (fm.ascent + fm.descent) / 2f, textPaint)
+                canvas.drawText("$fVal", plotRect.right + dp(6f), OpticalTextCentering.canvasBaseline(textPaint, y), textPaint)
             }
         }
         // Axis unit captions
@@ -289,13 +289,9 @@ internal class AdvancedCurveCanvasView(
             val exitStr = formatExitShort(st, i, n)
             textPaint.typeface = TaskTypography.face(context, if (active) 700 else 400)
             textPaint.textSize = AppTextUnits.pixels(resources, if (compact) 9.5f else 10.5f)
-            textPaint.color = when {
-                active -> style.ink
-                !sparseAxis && st.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT -> yieldColor
-                else -> style.muted
-            }
+            textPaint.color = if (active) style.ink else style.muted
             textPaint.textAlign = Paint.Align.CENTER
-            val footY = plotRect.bottom + dp(16f)
+            val footY = OpticalTextCentering.canvasBaseline(textPaint, plotRect.bottom + dp(14f))
             if (!sparseAxis) {
                 val displayFoot = if (textPaint.measureText(exitStr) <= segW - dp(2f)) exitStr
                 else if (textPaint.measureText("#${i + 1}") <= segW) "#${i + 1}" else ""

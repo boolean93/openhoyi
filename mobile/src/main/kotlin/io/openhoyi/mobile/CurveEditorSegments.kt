@@ -12,17 +12,21 @@ import android.widget.TextView
 /** Both choices remain readable inside one track; changing state never triggers another callback. */
 internal class CurveEditorSegments(context: Context, private val style: TaskProductVisualStyle,
     first: String, second: String) : FrameLayout(context) {
+    private val dark = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
     private var selectedColors = listOf(style.primary, style.primary)
     private var selectedInk = style.onAccent
     private var selectedStroke: Int? = null
     private val trackRadius = if (style.studio) 999 else 8
     private val thumbRadius = if (style.studio) 999 else 7
+    private val vInset = style.dp(if (style.studio) 5 else 7)
+    private val thumbPad = style.dp(if (style.studio) 3 else 2)
     private val thumb = View(context).apply { background = style.shape(style.primary, false, thumbRadius) }
     private val row = LinearLayout(context).apply { isBaselineAligned = false }
     private val choices = List(2) { index -> style.text(if (index == 0) first else second, TaskProductVisualStyle.action).apply {
         gravity = Gravity.CENTER; minimumHeight = style.dp(48); minimumWidth = style.dp(48)
         if (style.studio) {
-            StudioCapsuleGeometry.applyTo(this, heightDp = 34f, verticalPaddingDp = 4, baseTextMarginDp = 10f)
+            StudioCapsuleGeometry.applyTo(this, heightDp = 36f, verticalPaddingDp = 6, baseTextMarginDp = 10f)
         } else {
             setPadding(style.dp(8), style.dp(4), style.dp(8), style.dp(4))
         }
@@ -35,9 +39,16 @@ internal class CurveEditorSegments(context: Context, private val style: TaskProd
     var onSelected: (Boolean) -> Unit = {}
     init {
         minimumWidth = style.dp(96)
-        val trackColor = if (style.studio) style.page else style.disabled
-        background = android.graphics.drawable.InsetDrawable(style.shape(trackColor, !style.studio, trackRadius), 0, style.dp(7), 0, style.dp(7))
-        // InsetDrawable padding is decorative; it must not add another 14dp to the 48dp touch row.
+        val trackColor = when {
+            style.studio && dark -> 0xFF101012.toInt()
+            style.studio -> 0xFFEBEBE7.toInt()
+            else -> style.disabled
+        }
+        background = android.graphics.drawable.InsetDrawable(
+            style.shape(trackColor, outline = true, radius = trackRadius),
+            0, vInset, 0, vInset,
+        )
+        // InsetDrawable padding is decorative; it must not add another inset to the 48dp touch row.
         setPadding(0, 0, 0, 0)
         addView(thumb, LayoutParams(0, 0))
         choices.forEach { row.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
@@ -108,17 +119,21 @@ internal class CurveEditorSegments(context: Context, private val style: TaskProd
                 }
             }
         }
-        val x = if (value xor (layoutDirection == LAYOUT_DIRECTION_RTL)) width / 2f else 0f
+        val thumbW = ((width - thumbPad * 2) / 2f).coerceAtLeast(0f)
+        val x = if (value xor (layoutDirection == LAYOUT_DIRECTION_RTL)) thumbW else 0f
         thumb.animate().cancel()
         if (animate && isLaidOut) thumb.animate().translationX(x).setDuration(170).setInterpolator(DecelerateInterpolator(2f)).start()
         else thumb.translationX = x
     }
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        thumb.layout(style.dp(2), style.dp(8), width / 2 - style.dp(2), height - style.dp(8))
+        val thumbTop = vInset + thumbPad
+        val thumbBottom = (height - vInset - thumbPad).coerceAtLeast(thumbTop + style.dp(24))
+        val thumbW = ((width - thumbPad * 2) / 2).coerceAtLeast(1)
+        thumb.layout(thumbPad, thumbTop, thumbPad + thumbW, thumbBottom)
         if (changed || laidOutDirection != layoutDirection) {
             thumb.animate().cancel()
-            thumb.translationX = if (selected xor (layoutDirection == LAYOUT_DIRECTION_RTL)) width / 2f else 0f
+            thumb.translationX = if (selected xor (layoutDirection == LAYOUT_DIRECTION_RTL)) thumbW.toFloat() else 0f
         }
         laidOutDirection = layoutDirection
     }

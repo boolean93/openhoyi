@@ -55,6 +55,11 @@ internal class TaskCurveEditorForm(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
+    val headerTemplateHost = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }
     var headerInfoButton: View? = null
         private set
     val editorModeHost = LinearLayout(activity).apply {
@@ -149,6 +154,7 @@ internal class TaskCurveEditorForm(
             header.addView(editorModeHost, titleIndex + 1, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
             header.addView(headerModes, titleIndex + 2, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
             header.addView(headerCategoryHost, titleIndex + 3, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            header.addView(headerTemplateHost, titleIndex + 4, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         } else {
             // Phone portrait / short landscape: keep top bar spacious with [Back] [Title] [Traditional|Advanced] only;
             // move category chip and info button into the second-row tool strip to eliminate title clipping.
@@ -261,6 +267,7 @@ internal class TaskCurveEditorForm(
         contentScroll.visibility = if (enabled) View.GONE else View.VISIBLE
         advancedBodyHost.visibility = if (enabled) View.VISIBLE else View.GONE
         headerModesRow?.visibility = if (enabled) View.GONE else View.VISIBLE
+        headerTemplateHost.visibility = if (enabled && wideLandscape) View.VISIBLE else View.GONE
     }
 
     fun setStageCount(count: Int) {

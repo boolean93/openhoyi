@@ -136,6 +136,53 @@ data class AdvancedCurveProfile(
         return 0
     }
 
+    /** Enforces strictly increasing cumulative weight exits across all WEIGHT stages (0.1g step). */
+    fun withMonotonicWeights(): AdvancedCurveProfile {
+        var prevWeight = 0
+        val normalized = stages.map { st ->
+            if (st.exitType == ExitConditionType.WEIGHT) {
+                val safe = ((st.exitValue + 5) / 10 * 10)
+                    .coerceAtLeast(prevWeight + MIN_WEIGHT_EXIT_HG)
+                    .coerceAtMost(MAX_WEIGHT_EXIT_HG)
+                prevWeight = safe
+                if (safe != st.exitValue) st.copy(exitValue = safe) else st
+            } else st
+        }
+        return if (normalized == stages) this else copy(stages = normalized)
+    }
+
+    /**
+     * Deletes the stage at [index] (refusing to delete the last remaining stage), preserves strict
+     * monotonic cumulative weights across remaining stages, and computes the updated selection index.
+     */
+    fun removeStageAt(index: Int, currentSelectedIndex: Int): Pair<AdvancedCurveProfile, Int> {
+        if (stages.size <= 1 || index !in stages.indices) {
+            return this to currentSelectedIndex.coerceIn(0, (stages.size - 1).coerceAtLeast(0))
+        }
+        val nextStages = stages.toMutableList().apply { removeAt(index) }
+        val nextSelected = when {
+            index < currentSelectedIndex -> (currentSelectedIndex - 1).coerceAtLeast(0)
+            else -> currentSelectedIndex.coerceIn(0, nextStages.lastIndex)
+        }
+        return copy(stages = nextStages).withMonotonicWeights() to nextSelected
+    }
+
+    /**
+     * Duplicates the stage at [index] right after itself (respecting [MAX_STAGES]) and enforces
+     * monotonic cumulative weights on the cloned and subsequent weight stages.
+     */
+    fun duplicateStageAt(index: Int): Pair<AdvancedCurveProfile, Int> {
+        if (stages.size >= MAX_STAGES || index !in stages.indices) {
+            return this to index.coerceIn(0, (stages.size - 1).coerceAtLeast(0))
+        }
+        val source = stages[index]
+        val clone = if (source.exitType == ExitConditionType.WEIGHT) {
+            source.copy(exitValue = (source.exitValue + 500).coerceAtMost(MAX_WEIGHT_EXIT_HG))
+        } else source
+        val nextStages = stages.toMutableList().apply { add(index + 1, clone) }
+        return copy(stages = nextStages).withMonotonicWeights() to (index + 1)
+    }
+
     fun effectiveSafetyTimeoutSeconds(index: Int): Int {
         val stage = stages[index]
         stage.safetyTimeoutSeconds?.let { return it }

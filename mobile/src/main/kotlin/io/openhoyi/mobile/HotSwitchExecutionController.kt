@@ -369,7 +369,7 @@ internal class HotSwitchExecutionController(
             active = false
             completedNormally = true
             stoppedEarly = false
-            val stopReason = if (trigger == TriggerReason.WEIGHT) StopReason.TARGET_WEIGHT else StopReason.MANUAL
+            val stopReason = if (trigger == TriggerReason.WEIGHT) StopReason.TARGET_WEIGHT else StopReason.STAGE_COMPLETE
             return Action.Stop(stopReason, trigger)
         }
         val nextIdx = currentIdx + 1
@@ -414,6 +414,27 @@ internal class HotSwitchExecutionController(
                 // Do not spin-loop retrying a rejected/failed write; keep current stage under hardware water ceiling.
                 hotSwitchFailedOrHalted = true
             }
+        }
+    }
+
+    /**
+     * Builds persisted stage-cut markers aligned to [points]'s timeline so history & review charts
+     * render the exact hot-switch cut lines observed during the shot.
+     */
+    fun buildPersistedStageMarkers(points: List<ShotPoint>): List<ShotStageMarker> {
+        if (points.isEmpty() || transitions.size <= 1) return emptyList()
+        val firstMs = points.first().elapsedMs.coerceAtLeast(0L)
+        val lastMs = points.last().elapsedMs.coerceAtLeast(firstMs)
+        return transitions.mapNotNull { t ->
+            val st = profile.stages.getOrNull(t.stageIndex) ?: return@mapNotNull null
+            val alignedMs = if (t.stageIndex == 0) firstMs else (firstMs + t.elapsedMs).coerceIn(firstMs, lastMs)
+            val summary = when (st.action) {
+                AdvancedCurveProfile.StageAction.BLOOM -> "Bloom"
+                AdvancedCurveProfile.StageAction.FLOW -> String.format(java.util.Locale.ROOT, "%.1f mL/s", st.targetTenths / 10.0)
+                AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+                AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> String.format(java.util.Locale.ROOT, "%.1f bar", st.targetTenths / 10.0)
+            }
+            ShotStageMarker(stageNumber = t.stageIndex + 1, elapsedMs = alignedMs, summary = summary)
         }
     }
 

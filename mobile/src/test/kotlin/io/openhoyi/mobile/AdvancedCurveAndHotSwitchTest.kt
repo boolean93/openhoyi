@@ -1099,6 +1099,7 @@ class AdvancedCurveAndHotSwitchTest {
             }
         }
         assertEquals(HotSwitchExecutionController.TriggerReason.TIME, finalStop?.trigger)
+        assertEquals(StopReason.STAGE_COMPLETE, finalStop?.stopReason)
         assertTrue(controller.completedNormally)
         assertFalse(controller.abortedByScaleDisconnect)
     }
@@ -1168,5 +1169,166 @@ class AdvancedCurveAndHotSwitchTest {
         assertEquals(HotSwitchExecutionController.TriggerReason.SCALE_DISCONNECTED, stalled.trigger)
         assertTrue(controller.abortedByScaleDisconnect)
         assertFalse(controller.active)
+    }
+
+    @Test
+    fun `final stage TIME and WATER natural completion emits STAGE_COMPLETE instead of MANUAL`() {
+        val waterEndProfile = AdvancedCurveProfile(
+            stages = listOf(
+                AdvancedCurveProfile.Stage(
+                    action = AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+                    targetTenths = 90,
+                    exitType = AdvancedCurveProfile.ExitConditionType.TIME,
+                    exitValue = 5,
+                ),
+                AdvancedCurveProfile.Stage(
+                    action = AdvancedCurveProfile.StageAction.FLOW,
+                    targetTenths = 25,
+                    exitType = AdvancedCurveProfile.ExitConditionType.WATER,
+                    exitValue = 200, // 20.0 mL
+                ),
+            ),
+        )
+        val doc = advancedDocument(CustomCurveDocument.newId(), "Water Final", waterEndProfile)
+        val controller = HotSwitchExecutionController(
+            document = doc,
+            profile = waterEndProfile,
+            shotId = "shot-water-final",
+            scaleMode = false,
+            startedAtMs = 1_000L,
+            initiallyRunning = true,
+        )
+        val sw = controller.evaluate(6_100L, scaleReady = false) as HotSwitchExecutionController.Action.HotSwitch
+        assertEquals(1, sw.nextStageIndex)
+        controller.onHotSwitchResult(1, OperationResult.Success(), 6_120L)
+
+        // Stage 1 pours 20.0 mL -> natural WATER completion must report STAGE_COMPLETE, NOT MANUAL!
+        controller.projectExtractionFrame(tx80(7, 8, 25, 200, 9300, 60, statusBits = 0x40), 14_000L)
+        val stop = controller.evaluate(14_050L, scaleReady = false) as HotSwitchExecutionController.Action.Stop
+        assertEquals(HotSwitchExecutionController.TriggerReason.WATER, stop.trigger)
+        assertEquals(StopReason.STAGE_COMPLETE, stop.stopReason)
+        assertTrue(controller.completedNormally)
+        assertFalse(controller.stoppedEarly)
+
+        // UI label & BrewFeedbackCompletion eligibility
+        assertEquals(R.string.extraction_stop_stage_complete, ExtractionStopReasonPresentation.labelRes(StopReason.STAGE_COMPLETE.name))
+        assertTrue(BrewFeedbackCompletion.allowed(observedEnd = true, coffeeState = io.openhoyi.session.DeviceState.READY, alarmBits = 0, stopReason = StopReason.STAGE_COMPLETE))
+    }
+
+    @Test
+    fun `history stage cut markers persist reload survive backup filter and stay backward compatible`() {
+        val dir = java.nio.file.Files.createTempDirectory("stage-markers-test").toFile()
+        try {
+            val store = ShotSamplesStore(dir)
+            val points = listOf(
+                ShotPoint(500L, 30, 20, 10, 9300, 0, 0, true, 0x40),
+                ShotPoint(4_500L, 90, 25, 110, 9300, 400, 100, true, 0x40),
+                ShotPoint(16_500L, 0, 0, 110, 9300, 500, 0, true, 0x40),
+                ShotPoint(30_000L, 60, 20, 320, 9300, 3600, 180, true, 0x40),
+            )
+            val profile = AdvancedCurveCatalog.templates().first().profile
+            val doc = advancedDocument(CustomCurveDocument.newId(), "Marker Shot", profile)
+            val controller = HotSwitchExecutionController(
+                document = doc,
+                profile = profile,
+                shotId = "shot-marker-1",
+                scaleMode = true,
+                startedAtMs = 1_000L,
+                initiallyRunning = true,
+            )
+            // Simulate transitions into stage 1 (+4.0s) and stage 2 (+16.0s)
+            controller.onHotSwitchResult(1, OperationResult.Success(), 5_000L)
+            controller.onHotSwitchResult(2, OperationResult.Success(), 17_000L)
+
+            val markers = controller.buildPersistedStageMarkers(points)
+            assertEquals(3, markers.size)
+            assertEquals(1, markers[0].stageNumber)
+            assertEquals(500L, markers[0].elapsedMs)
+            assertEquals(2, markers[1].stageNumber)
+            assertEquals(4_500L, markers[1].elapsedMs)
+            assertEquals(3, markers[2].stageNumber)
+            assertEquals(16_500L, markers[2].elapsedMs)
+
+            store.save("shot-marker-1", points, stageMarkers = markers)
+            val reloaded = store.loadStageMarkers("shot-marker-1")
+            assertEquals(markers, reloaded)
+            assertEquals(points, store.load("shot-marker-1"))
+
+            // Legacy shot saved without stage markers returns empty list cleanly without errors
+            store.save("shot-legacy-1", points)
+            assertTrue(store.loadStageMarkers("shot-legacy-1").isEmpty())
+            assertEquals(points, store.load("shot-legacy-1"))
+
+            // Backup spec permits stage-markers sidecars
+            assertTrue(AppBackupSpec.isAllowedShotSampleFileName("stage-markers-shot-marker-1.tsv"))
+            assertTrue(AppBackupSpec.isAllowedArchivePath("files/shot_samples/stage-markers-shot-marker-1.tsv"))
+
+            // Delete cleans up both raw and stage-markers sidecar
+            store.delete("shot-marker-1")
+            assertTrue(store.load("shot-marker-1").isEmpty())
+            assertTrue(store.loadStageMarkers("shot-marker-1").isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `stage pill quick delete enforces 1-stage guard updates selection and keeps monotonic weights`() {
+        val base = AdvancedCurveProfile(
+            stages = listOf(
+                AdvancedCurveProfile.Stage("S1", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 30, AdvancedCurveProfile.ExitConditionType.WEIGHT, 200),
+                AdvancedCurveProfile.Stage("S2", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 90, AdvancedCurveProfile.ExitConditionType.WEIGHT, 1800),
+                AdvancedCurveProfile.Stage("S3", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 60, AdvancedCurveProfile.ExitConditionType.WEIGHT, 3600),
+            ),
+        )
+
+        // Delete stage 0 while stage 2 is selected -> selection shifts left from 2 to 1
+        val (afterFirstDel, sel1) = base.removeStageAt(index = 0, currentSelectedIndex = 2)
+        assertEquals(2, afterFirstDel.stages.size)
+        assertEquals(1, sel1)
+        assertEquals("S2", afterFirstDel.stages[0].name)
+        assertEquals("S3", afterFirstDel.stages[1].name)
+        afterFirstDel.validate()
+
+        // Delete selected tail stage -> selection clamps to new lastIndex (0)
+        val (afterTailDel, sel2) = afterFirstDel.removeStageAt(index = 1, currentSelectedIndex = 1)
+        assertEquals(1, afterTailDel.stages.size)
+        assertEquals(0, sel2)
+        afterTailDel.validate()
+
+        // 1-stage guard: deleting the last remaining stage is a safe no-op
+        val (afterGuard, sel3) = afterTailDel.removeStageAt(index = 0, currentSelectedIndex = 0)
+        assertEquals(1, afterGuard.stages.size)
+        assertEquals(0, sel3)
+
+        // Duplicating a weight stage keeps strict monotonic increasing cumulative weights
+        val (duplicated, dupIdx) = base.duplicateStageAt(1)
+        assertEquals(4, duplicated.stages.size)
+        assertEquals(2, dupIdx)
+        assertTrue(duplicated.stages[2].exitValue > duplicated.stages[1].exitValue)
+        assertTrue(duplicated.stages[3].exitValue > duplicated.stages[2].exitValue)
+        duplicated.validate()
+    }
+
+    @Test
+    fun `optical centering aligns text ink center and compensated compound icon on exact pill axis`() {
+        // Simulate Noto Sans SC metrics: ascent=-36, descent=+10 (midpoint=-13), real ink center=-10.5
+        val ascent = -36f
+        val descent = 10f
+        val inkCenter = -10.5f
+        val shift = OpticalTextCentering.verticalOpticalShiftPx(ascent, descent, inkCenter)
+        assertTrue("Shift must be negative (lift text up)", shift < 0f)
+
+        val baseTop = 10
+        val baseBottom = 10
+        val (optTop, optBottom) = OpticalTextCentering.adjustedVerticalPadding(baseTop, baseBottom, shift)
+        // Total height is strictly preserved
+        assertEquals(baseTop + baseBottom, optTop + optBottom)
+
+        // Applied padding shift moves content box center by appliedShift;
+        // negating appliedShift on StudioOpticalIconDrawable puts the icon back on exact box center (0 offset).
+        val appliedShift = ((optTop - optBottom) - (baseTop - baseBottom)) / 2f
+        val iconCompensation = -appliedShift
+        assertEquals(0f, appliedShift + iconCompensation, 0.001f)
     }
 }

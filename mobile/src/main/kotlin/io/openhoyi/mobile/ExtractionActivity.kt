@@ -930,6 +930,7 @@ class ExtractionActivity : ThemedActivity() {
             val advice = when {
                 owner?.scalePreflight == true -> getString(R.string.extraction_preflight_weight_advice)
                 owner?.stopReason == StopReason.TARGET_WEIGHT.name -> getString(R.string.extraction_target_stop_advice)
+                owner?.stopReason == StopReason.STAGE_COMPLETE.name -> getString(R.string.extraction_stop_stage_complete)
                 owner?.stopReason == StopReason.MANUAL.name -> getString(R.string.extraction_manual_stop_advice)
                 owner?.stopReason == StopReason.SCALE_UNAVAILABLE.name -> getString(R.string.extraction_scale_stop_advice)
                 displayState == ExtractionState.RUNNING -> getString(R.string.extraction_auto_stop_advice)

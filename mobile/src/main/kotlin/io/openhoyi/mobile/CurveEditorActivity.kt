@@ -128,17 +128,18 @@ class CurveEditorActivity : ThemedActivity() {
         val sections = TaskCurveEditorForm(this, body, style)
         form = sections
 
-        // 1. Header editable title + Category pill
+        // 1. Header editable title + subtle edit pen + inline App-only/Lever badge (wide) + Category pill
+        val density = resources.displayMetrics.density
         val name = EditText(this).apply {
             id = View.generateViewId()
             inputType = InputType.TYPE_CLASS_TEXT
             style.input(this, "curve-editor", "name")
             background = null
             backgroundTintList = null
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (sections.wideLandscape) 22f else 20f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (sections.wideLandscape) 22f else 19f)
             typeface = TaskTypography.face(this@CurveEditorActivity, 700)
-            if (android.os.Build.VERSION.SDK_INT >= 28) setLineHeight(AppTextUnits.pixels(resources, 30f).toInt())
-            setPaddingRelative(0, style.dp(6), style.dp(8), style.dp(6))
+            if (android.os.Build.VERSION.SDK_INT >= 28) setLineHeight(AppTextUnits.pixels(resources, 28f).toInt())
+            setPaddingRelative(0, style.dp(6), style.dp(4), style.dp(6))
             minimumHeight = style.dp(48); minHeight = style.dp(48)
             setSingleLine(true)
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -148,32 +149,83 @@ class CurveEditorActivity : ThemedActivity() {
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             setSelectAllOnFocus(true)
         }
-        sections.metadata[0].addView(name, LinearLayout.LayoutParams(-1, -2))
+        sections.metadata[0].addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+        val editPenView = android.widget.ImageView(this).apply {
+            setImageDrawable(
+                StudioOpticalIconDrawable(
+                    kind = StudioOpticalIconDrawable.Kind.EDIT_PEN,
+                    color = style.visual.muted,
+                    sizePx = style.dp(14),
+                    strokeWidthPx = 1.5f * density,
+                ),
+            )
+            scaleType = android.widget.ImageView.ScaleType.CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnClickListener {
+                name.requestFocus()
+                name.setSelection(name.text?.length ?: 0)
+            }
+        }
+        sections.metadata[0].addView(editPenView, LinearLayout.LayoutParams(style.dp(24), style.dp(36)).apply {
+            marginEnd = style.dp(4)
+        })
+        val headerExecutionTag = if (sections.wideLandscape) {
+            Button(this).apply {
+                tag = "product/form/curve-editor/advanced-app-only"
+                isAllCaps = false
+                stateListAnimator = null
+                elevation = 0f
+                setSingleLine(true)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = TaskTypography.face(this@CurveEditorActivity, 500)
+                setTextColor(style.visual.muted)
+                minHeight = style.dp(30); minimumHeight = style.dp(30)
+                minWidth = 0; minimumWidth = 0
+                background = style.visual.shape(style.visual.surface, true, 999)
+                keepOwnBackdropTreatment()
+            }.also {
+                sections.metadata[0].addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(4) })
+            }
+        } else null
         fields["name"] = name
         originalInput["name"] = source.name
         name.setText(savedInstanceState?.getString("name") ?: source.name)
 
         val categoryChoices = listOf<String?>(null, "浅烘", "中烘", "深烘", "超萃")
+        val categoryChevron = StudioOpticalIconDrawable(
+            kind = StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
+            color = style.visual.muted,
+            sizePx = style.dp(12),
+            strokeWidthPx = 1.5f * density,
+        )
         val categoryChip = Button(this).apply {
             tag = "product/form/curve-editor/category"
             isAllCaps = false
             stateListAnimator = null
             elevation = 0f
-            includeFontPadding = false
-            gravity = Gravity.CENTER
+            setSingleLine(true)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = TaskTypography.face(this@CurveEditorActivity, 500)
             setTextColor(style.visual.ink)
             minimumHeight = style.dp(36); minHeight = style.dp(36)
             minWidth = 0; minimumWidth = 0
             background = style.visual.shape(style.visual.surface, true, 999)
-            OpticalTextCentering.centerPillButton(this, style.dp(12), style.dp(4), style.dp(12), style.dp(4))
+            OpticalTextCentering.centerPillButtonWithIcons(
+                view = this,
+                padStartPx = style.dp(12),
+                padTopPx = style.dp(5),
+                padEndPx = style.dp(10),
+                padBottomPx = style.dp(5),
+                endIcon = categoryChevron,
+                iconGapPx = style.dp(5),
+                gravity = Gravity.CENTER,
+            )
             keepOwnBackdropTreatment()
         }
         sections.headerCategoryHost.addView(categoryChip, LinearLayout.LayoutParams(-2, -2))
         fun renderCategoryChip() {
             val display = selectedCategory ?: getString(R.string.curve_editor_category_uncategorized)
-            categoryChip.text = "$display ▾"
+            categoryChip.text = display
             categoryChip.contentDescription = getString(R.string.curve_editor_category_label, display)
         }
         renderCategoryChip()
@@ -298,24 +350,29 @@ class CurveEditorActivity : ThemedActivity() {
                 setPadding(style.dp(1), 0, style.dp(2), 0)
             }
 
-            val btnSize = style.dp(if (primaryMetric) 34 else 30)
-            fun circleBtn(symbol: String, descRes: Int, sign: Int) = Button(this).apply {
-                text = symbol
-                isAllCaps = false
-                stateListAnimator = null
-                elevation = 0f
-                includeFontPadding = false
-                gravity = Gravity.CENTER
+            val btnSize = style.dp(if (primaryMetric) 36 else 32)
+            fun circleBtn(kind: StudioOpticalIconDrawable.Kind, descRes: Int, sign: Int) = android.widget.ImageButton(this).apply {
+                setImageDrawable(
+                    StudioOpticalIconDrawable(
+                        kind = kind,
+                        color = style.visual.ink,
+                        sizePx = style.dp(if (primaryMetric) 16 else 14),
+                        strokeWidthPx = 1.7f * density,
+                    ),
+                )
+                scaleType = android.widget.ImageView.ScaleType.CENTER
                 isFocusable = false
                 isFocusableInTouchMode = false
                 contentDescription = getString(descRes)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (primaryMetric) 17f else 15f)
-                typeface = TaskTypography.face(this@CurveEditorActivity, 500)
-                setTextColor(style.visual.ink)
                 setPadding(0, 0, 0, 0)
-                minWidth = btnSize; minimumWidth = btnSize
-                minHeight = btnSize; minimumHeight = btnSize
-                background = style.visual.shape(style.visual.page, true, 999)
+                minimumWidth = btnSize
+                minimumHeight = btnSize
+                val fill = style.visual.shape(style.visual.page, true, 999)
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(wallpaperTint(style.visual.ink, 28)),
+                    fill,
+                    fill,
+                )
                 keepOwnBackdropTreatment()
                 setOnClickListener {
                     val delta = sign * (dynamicStepScaled?.invoke() ?: stepScaled)
@@ -335,11 +392,11 @@ class CurveEditorActivity : ThemedActivity() {
                 addView(editor, LinearLayout.LayoutParams(-2, -2))
                 addView(unitView, LinearLayout.LayoutParams(-2, -2))
             }
-            ctrlRow.addView(circleBtn("−", R.string.curve_editor_step_minus, -1), LinearLayout.LayoutParams(btnSize, btnSize))
+            ctrlRow.addView(circleBtn(StudioOpticalIconDrawable.Kind.MINUS, R.string.curve_editor_step_minus, -1), LinearLayout.LayoutParams(btnSize, btnSize))
             ctrlRow.addView(valueWrap, LinearLayout.LayoutParams(-2, -2).apply {
                 marginStart = style.dp(8); marginEnd = style.dp(8)
             })
-            ctrlRow.addView(circleBtn("+", R.string.curve_editor_step_plus, 1), LinearLayout.LayoutParams(btnSize, btnSize))
+            ctrlRow.addView(circleBtn(StudioOpticalIconDrawable.Kind.PLUS, R.string.curve_editor_step_plus, 1), LinearLayout.LayoutParams(btnSize, btnSize))
             col.addView(ctrlRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
 
             val errView = style.visual.text("", TaskProductVisualStyle.auxiliary).apply {
@@ -824,14 +881,16 @@ class CurveEditorActivity : ThemedActivity() {
                             isFocusable = true
                             setOnClickListener { removeStageAt(i) }
                         }
-                        val badgeDot = TextView(this).apply {
-                            text = "×"
-                            includeFontPadding = false
-                            gravity = Gravity.CENTER
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                            typeface = TaskTypography.face(this@CurveEditorActivity, 700)
-                            setTextColor(Color.WHITE)
-                            setPadding(0, 0, 0, style.dp(1))
+                        val badgeDot = android.widget.ImageView(this).apply {
+                            setImageDrawable(
+                                StudioOpticalIconDrawable(
+                                    kind = StudioOpticalIconDrawable.Kind.CLOSE_X,
+                                    color = Color.WHITE,
+                                    sizePx = badgeSize,
+                                    strokeWidthPx = 1.5f * density,
+                                ),
+                            )
+                            scaleType = android.widget.ImageView.ScaleType.CENTER
                             background = android.graphics.drawable.GradientDrawable().apply {
                                 shape = android.graphics.drawable.GradientDrawable.OVAL
                                 setColor(getColor(R.color.mobile_danger))
@@ -906,15 +965,14 @@ class CurveEditorActivity : ThemedActivity() {
             isAllCaps = false
             stateListAnimator = null
             elevation = 0f
-            includeFontPadding = false
-            gravity = Gravity.CENTER
+            setSingleLine(true)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = TaskTypography.face(this@CurveEditorActivity, 500)
             setTextColor(style.visual.ink)
-            minimumHeight = style.dp(40); minHeight = style.dp(40)
+            minimumHeight = style.dp(48); minHeight = style.dp(48)
             minWidth = 0; minimumWidth = 0
-            setPadding(style.dp(12), style.dp(4), style.dp(12), style.dp(4))
             background = style.visual.shape(style.visual.surface, true, 999)
+            OpticalTextCentering.centerPillButton(this, style.dp(14), style.dp(8), style.dp(14), style.dp(8))
             keepOwnBackdropTreatment()
         }
         fun renderAdvancedTrigger() {
@@ -1175,10 +1233,71 @@ class CurveEditorActivity : ThemedActivity() {
         )
         sections.advancedBodyHost.addView(advancedPane, LinearLayout.LayoutParams(-1, -1))
 
+        if (sections.wideLandscape) {
+            val templateChevron = StudioOpticalIconDrawable(
+                kind = StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
+                color = style.visual.muted,
+                sizePx = style.dp(12),
+                strokeWidthPx = 1.5f * density,
+            )
+            val headerTemplateBtn = Button(this).apply {
+                tag = "product/form/curve-editor/advanced-templates"
+                text = getString(R.string.advanced_templates_label_short)
+                isAllCaps = false
+                stateListAnimator = null
+                elevation = 0f
+                setSingleLine(true)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = TaskTypography.face(this@CurveEditorActivity, 500)
+                setTextColor(style.visual.ink)
+                minHeight = style.dp(36); minimumHeight = style.dp(36)
+                minWidth = 0; minimumWidth = 0
+                background = style.visual.shape(style.visual.surface, true, 999)
+                OpticalTextCentering.centerPillButtonWithIcons(
+                    view = this,
+                    padStartPx = style.dp(12),
+                    padTopPx = style.dp(5),
+                    padEndPx = style.dp(10),
+                    padBottomPx = style.dp(5),
+                    endIcon = templateChevron,
+                    iconGapPx = style.dp(5),
+                    gravity = Gravity.CENTER,
+                )
+                keepOwnBackdropTreatment()
+                setOnClickListener { advancedPane.openTemplatePickerDialog() }
+            }
+            sections.headerTemplateHost.addView(headerTemplateBtn, LinearLayout.LayoutParams(-2, -2))
+        }
+
+        var footerCancelRef: Button? = null
         fun syncEditorModeUi() {
             sections.setAdvancedMode(advancedMode)
             advTrigger.visibility = if (advancedMode) View.GONE else View.VISIBLE
+            footerCancelRef?.visibility = if (sections.wideLandscape && !advancedMode) View.VISIBLE else View.GONE
             editorModeSwitch.select(advancedMode)
+            headerExecutionTag?.let { badge ->
+                badge.text = getString(if (advancedMode) R.string.advanced_app_only_badge else R.string.advanced_lever_writable_badge)
+                val infoIcon = if (advancedMode) {
+                    StudioOpticalIconDrawable(
+                        kind = StudioOpticalIconDrawable.Kind.INFO_I,
+                        color = style.visual.muted,
+                        sizePx = style.dp(12),
+                        strokeWidthPx = 1.4f * density,
+                    )
+                } else null
+                OpticalTextCentering.centerPillButtonWithIcons(
+                    view = badge,
+                    padStartPx = style.dp(10),
+                    padTopPx = style.dp(4),
+                    padEndPx = style.dp(if (advancedMode) 8 else 10),
+                    padBottomPx = style.dp(4),
+                    endIcon = infoIcon,
+                    iconGapPx = style.dp(4),
+                    gravity = Gravity.CENTER,
+                )
+                badge.isClickable = advancedMode
+                badge.setOnClickListener(if (advancedMode) View.OnClickListener { advancedPane.showAppOnlyExplainDialog() } else null)
+            }
             // On portrait/narrow viewports, host the category chip and info button cleanly inside the
             // advanced second-row scrollable meta strip so top header stays [Back] [Title] [Traditional|Advanced].
             if (!sections.wideLandscape) {
@@ -1330,7 +1449,7 @@ class CurveEditorActivity : ThemedActivity() {
         syncEditorModeUi()
 
         // 8. Fixed Bottom Footer: [Advanced Trigger]  ...  [Cancel] [Save Copy?] [Save] [Save & Use]
-        val actionButtons = mutableListOf<Button>()
+        val actionButtons = mutableListOf<View>()
         val rightActions = object : ViewGroup(this) {
             private val rows = mutableListOf<List<View>>()
             override fun onMeasure(w: Int, h: Int) {
@@ -1370,11 +1489,47 @@ class CurveEditorActivity : ThemedActivity() {
                 }
             }
         }
+        val studioFooter = style.visual.studio
+        fun styleFooterPill(btn: Button, primary: Boolean, withTrailingArrow: Boolean = false) {
+            btn.setSingleLine(true)
+            btn.minHeight = style.dp(48)
+            btn.minimumHeight = style.dp(48)
+            if (studioFooter) {
+                val fill = if (primary) style.visual.shape(style.visual.primary, outline = false, radius = 999)
+                else style.visual.shape(style.visual.surface, outline = true, radius = 999)
+                val ripple = android.content.res.ColorStateList.valueOf(
+                    wallpaperTint(if (primary) style.visual.onAccent else style.visual.ink, 32),
+                )
+                btn.background = android.graphics.drawable.RippleDrawable(ripple, fill, fill)
+                btn.setTextColor(if (primary) style.visual.onAccent else style.visual.ink)
+            }
+            val arrow = if (withTrailingArrow) {
+                StudioOpticalIconDrawable(
+                    kind = StudioOpticalIconDrawable.Kind.ARROW_RIGHT,
+                    color = if (primary) style.visual.onAccent else style.visual.ink,
+                    sizePx = style.dp(15),
+                    strokeWidthPx = 1.8f * density,
+                )
+            } else null
+            OpticalTextCentering.centerPillButtonWithIcons(
+                view = btn,
+                padStartPx = style.dp(if (primary) 20 else 16),
+                padTopPx = style.dp(10),
+                padEndPx = style.dp(if (withTrailingArrow) 16 else 16),
+                padBottomPx = style.dp(10),
+                endIcon = arrow,
+                iconGapPx = style.dp(6),
+                gravity = Gravity.CENTER,
+            )
+        }
+
         val cancelBtn = style.visual.action(LinearLayout(this), getString(R.string.beans_cancel), "product/form/curve-editor/cancel", top = 0) { requestExit() }.apply {
             (parent as ViewGroup).removeView(this)
-            OpticalTextCentering.refineExistingPillPadding(this)
+            styleFooterPill(this, primary = false)
             protectPhotoSection(style.visual)
         }
+        footerCancelRef = cancelBtn
+        cancelBtn.visibility = if (sections.wideLandscape && !advancedMode) View.VISIBLE else View.GONE
         rightActions.addView(cancelBtn)
 
         val saveLabel = if (aiRequested) when (aiDraftKind) {
@@ -1440,28 +1595,34 @@ class CurveEditorActivity : ThemedActivity() {
         val save = style.visual.action(LinearLayout(this), getString(saveLabel),
             "product/form/curve-editor/save", primary = false, top = 0) { performSave(asCopy = false, useAfterSave = false) }.apply {
             (parent as ViewGroup).removeView(this)
-            OpticalTextCentering.refineExistingPillPadding(this)
+            styleFooterPill(this, primary = false)
             protectPhotoSection(style.visual)
         }
         actionButtons += save
         val saveAndUse = style.visual.action(LinearLayout(this), getString(R.string.curve_editor_save_and_use),
             "product/form/curve-editor/save-and-use", primary = true, top = 0) { performSave(asCopy = false, useAfterSave = true) }.apply {
             (parent as ViewGroup).removeView(this)
-            OpticalTextCentering.refineExistingPillPadding(this)
+            styleFooterPill(this, primary = true, withTrailingArrow = true)
             keepOwnBackdropTreatment()
         }
         actionButtons += saveAndUse
 
         val footerRow = if (sections.wideLandscape) {
+            val leftFooter = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                addView(advTrigger, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) })
+            }
             if (localSource && !aiRequested) {
                 val saveCopyBtn = style.visual.action(LinearLayout(this), getString(R.string.curve_editor_save_as_copy),
                     "product/form/curve-editor/save-copy", primary = false, top = 0) { performSave(asCopy = true, useAfterSave = false) }.apply {
                     (parent as ViewGroup).removeView(this)
-                    OpticalTextCentering.refineExistingPillPadding(this)
+                    styleFooterPill(this, primary = false)
                     protectPhotoSection(style.visual)
                 }
                 actionButtons += saveCopyBtn
-                rightActions.addView(saveCopyBtn)
+                leftFooter.addView(saveCopyBtn, LinearLayout.LayoutParams(-2, -2))
             }
             rightActions.addView(save)
             rightActions.addView(saveAndUse)
@@ -1469,12 +1630,12 @@ class CurveEditorActivity : ThemedActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 isBaselineAligned = false
-                addView(advTrigger, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(12) })
+                addView(leftFooter, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(12) })
                 addView(rightActions, LinearLayout.LayoutParams(0, -2, 1f))
             }
         } else {
-            // Designer + PM spec: clean single-row footer on phone portrait/narrow.
-            // Top-left back arrow handles cancel; "Save as Copy" folds into a compact "···" menu button.
+            // Designer + PM spec: clean single-row full-pill footer on phone portrait/narrow.
+            // Top-left back arrow handles cancel; "Save as Copy" folds into a circular "···" menu button.
             cancelBtn.visibility = View.GONE
             val singleActionRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1482,22 +1643,27 @@ class CurveEditorActivity : ThemedActivity() {
                 isBaselineAligned = false
             }
             if (localSource && !aiRequested) {
-                val moreBtn = Button(this).apply {
+                val moreBtn = android.widget.ImageButton(this).apply {
                     tag = "product/form/curve-editor/more-actions"
-                    text = "···"
                     contentDescription = getString(R.string.curve_editor_more_actions)
-                    isAllCaps = false
-                    stateListAnimator = null
-                    elevation = 0f
-                    includeFontPadding = false
-                    gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                    typeface = TaskTypography.face(this@CurveEditorActivity, 700)
-                    setTextColor(style.visual.ink)
-                    minWidth = style.dp(48); minimumWidth = style.dp(48)
-                    minHeight = style.dp(48); minimumHeight = style.dp(48)
-                    background = style.visual.shape(style.visual.surface, true, 12)
-                    OpticalTextCentering.centerPillButton(this, 0, style.dp(4), 0, style.dp(4))
+                    setImageDrawable(
+                        StudioOpticalIconDrawable(
+                            kind = StudioOpticalIconDrawable.Kind.MORE_DOTS,
+                            color = style.visual.ink,
+                            sizePx = style.dp(20),
+                            strokeWidthPx = 1.6f * density,
+                        ),
+                    )
+                    scaleType = android.widget.ImageView.ScaleType.CENTER
+                    setPadding(0, 0, 0, 0)
+                    minimumWidth = style.dp(48)
+                    minimumHeight = style.dp(48)
+                    val fill = style.visual.shape(style.visual.surface, true, if (studioFooter) 999 else 12)
+                    background = android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(wallpaperTint(style.visual.ink, 28)),
+                        fill,
+                        fill,
+                    )
                     keepOwnBackdropTreatment()
                     setOnClickListener {
                         AppDialog.choices(
@@ -1512,10 +1678,8 @@ class CurveEditorActivity : ThemedActivity() {
                 actionButtons += moreBtn
                 singleActionRow.addView(moreBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply { marginEnd = style.dp(8) })
             }
-            save.setSingleLine(true)
-            saveAndUse.setSingleLine(true)
             singleActionRow.addView(save, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
-            singleActionRow.addView(saveAndUse, LinearLayout.LayoutParams(0, -2, 1.15f))
+            singleActionRow.addView(saveAndUse, LinearLayout.LayoutParams(0, -2, 1.2f))
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(advTrigger, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = style.dp(6) })

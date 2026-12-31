@@ -111,4 +111,29 @@
     <string name="island_advanced_scale_disconnected_pop_title">Scale Disconnected — Safely Stopped</string>
     <string name="island_advanced_scale_disconnected_pop_desc">Scale telemetry dropped during weight-driven extraction. The machine stopped immediately to prevent overflow.</string>
     <string name="island_advanced_scale_reconnect_action">Reconnect</string>
+    <string name="extraction_stop_stage_complete">Profile stages complete</string>
+
+    <string name="advanced_bento_temp_label">Brew Temp</string>
+    <string name="advanced_bento_stages_label">Stages</string>
+    <string name="advanced_bento_cut_label">Cut Mode</string>
+    <string name="advanced_bento_target_label">Cup Target</string>
+    <string name="advanced_bento_final_time_label">Final Time</string>
+    <string name="advanced_bento_final_water_label">Final Water</string>
+    <string name="advanced_canvas_title">Profile Preview</string>
+    <string name="advanced_add_stage_label">Add</string>
+    <string name="advanced_duplicate_stage">Duplicate</string>
+    <string name="advanced_action_meta_pressure_const">Closed-loop pressure</string>
+    <string name="advanced_action_meta_pressure_follow">Smooth linear ramp</string>
+    <string name="advanced_action_meta_flow">Closed-loop pump flow</string>
+    <string name="advanced_action_meta_bloom">Pump paused, zero vent</string>
+    <string name="advanced_bloom_range_tag">Zero-vent pause</string>
+    <string name="advanced_stepper_pressure_label">Target Pressure</string>
+    <string name="advanced_stepper_flow_label">Target Flow</string>
+    <string name="advanced_stepper_weight_label">Cumulative Yield</string>
+    <string name="advanced_stepper_final_weight_label">Stop Target</string>
+    <string name="advanced_stepper_time_label">Stage Time</string>
+    <string name="advanced_stepper_water_label">Stage Water</string>
+    <string name="advanced_templates_label_short">Templates</string>
+    <string name="advanced_lever_writable_badge">Lever Ready</string>
+    <string name="advanced_delete_stage_desc">Delete stage %1$d</string>
 </resources>

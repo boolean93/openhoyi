@@ -8,6 +8,7 @@ internal object ExtractionStopReasonPresentation {
     @StringRes
     fun labelResOrNull(reason: String): Int? = when (reason) {
         StopReason.TARGET_WEIGHT.name, "目标液重停机" -> R.string.extraction_stop_target
+        StopReason.STAGE_COMPLETE.name -> R.string.extraction_stop_stage_complete
         StopReason.SCALE_UNAVAILABLE.name -> R.string.extraction_stop_scale
         StopReason.TARE_UNCONFIRMED.name -> R.string.extraction_stop_tare
         StopReason.START_CONDITIONS_CHANGED.name -> R.string.extraction_stop_changed

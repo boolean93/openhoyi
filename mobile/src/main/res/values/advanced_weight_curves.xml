@@ -111,4 +111,29 @@
     <string name="island_advanced_scale_disconnected_pop_title">萃取中蓝牙秤断连，已安全停机</string>
     <string name="island_advanced_scale_disconnected_pop_desc">液重切段期间失去电子秤信号，为防止过萃与溢杯已自动停止出水。请检查秤电量后重连。</string>
     <string name="island_advanced_scale_reconnect_action">重新连接</string>
+    <string name="extraction_stop_stage_complete">曲线阶段完成</string>
+
+    <string name="advanced_bento_temp_label">设定温度</string>
+    <string name="advanced_bento_stages_label">阶段数</string>
+    <string name="advanced_bento_cut_label">切段方式</string>
+    <string name="advanced_bento_target_label">本杯目标</string>
+    <string name="advanced_bento_final_time_label">末段时长</string>
+    <string name="advanced_bento_final_water_label">末段注水</string>
+    <string name="advanced_canvas_title">曲线预览</string>
+    <string name="advanced_add_stage_label">加段</string>
+    <string name="advanced_duplicate_stage">复制本段</string>
+    <string name="advanced_action_meta_pressure_const">压力闭环恒定</string>
+    <string name="advanced_action_meta_pressure_follow">平滑线性过渡</string>
+    <string name="advanced_action_meta_flow">泵流速闭环恒定</string>
+    <string name="advanced_action_meta_bloom">停泵静置排气</string>
+    <string name="advanced_bloom_range_tag">停泵静置</string>
+    <string name="advanced_stepper_pressure_label">目标压力</string>
+    <string name="advanced_stepper_flow_label">目标流速</string>
+    <string name="advanced_stepper_weight_label">累计出液重</string>
+    <string name="advanced_stepper_final_weight_label">停机目标</string>
+    <string name="advanced_stepper_time_label">持续时长</string>
+    <string name="advanced_stepper_water_label">本段注水</string>
+    <string name="advanced_templates_label_short">套用模板</string>
+    <string name="advanced_lever_writable_badge">可写拨杆</string>
+    <string name="advanced_delete_stage_desc">删除第 %1$d 段</string>
 </resources>

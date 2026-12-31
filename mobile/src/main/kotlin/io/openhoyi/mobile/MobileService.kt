@@ -1042,6 +1042,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal fun activeSequenceStatus(nowMs: Long = elapsedNow()): SequenceExecutionController.LiveStatus? =
         sequenceController?.takeIf { it.active }?.liveStatus(nowMs)
     private var hotSwitchController: HotSwitchExecutionController? = null
+    private var hotSwitchStopReason: io.openhoyi.session.StopReason? = null
     var advancedScaleDisconnectAlert: Boolean = false
         private set
     fun dismissAdvancedScaleDisconnectAlert() {
@@ -1084,6 +1085,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     var activeShotTargetHundredthsGram: Int? = null; private set
     val stopReason: String? get() = sequenceController?.terminalReason
+        ?: hotSwitchStopReason?.name
         ?: if (mockExtractionOwner != null) mockExtractionScenario.stopReason
         else hub?.extraction?.stopReason?.name
     val scalePreflight: Boolean get() = if (mockExtractionOwner != null) mockExtractionScenario.preparingScale
@@ -1432,6 +1434,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val current = shotState
             if (current in setOf(ExtractionState.ENDED_OBSERVED, ExtractionState.IDLE, ExtractionState.OUTCOME_UNKNOWN)) {
                 hotSwitchController?.stopOrAbort()
+        hotSwitchStopReason = null
             }
             val historyState = if (v2SettingEvidence && mock == null)
                 ExtractionStartObservationPresentation.displayState(current, shotStartObservation,
@@ -5745,6 +5748,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val now = elapsedNow()
             advancedScaleDisconnectAlert = false
             hotSwitchController = null
+            hotSwitchStopReason = null
             if (sequenceController?.active != true) {
                 sequenceController = null
                 mock.endSequenceMode()
@@ -5910,6 +5914,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (sequenceController?.active != true) sequenceController = null
         advancedScaleDisconnectAlert = false
         hotSwitchController = null
+        hotSwitchStopReason = null
         if (current.extraction.state == ExtractionState.ENDED_OBSERVED) {
             runCatching { history?.transition(ExtractionState.ENDED_OBSERVED, stopReason, null, timing = currentTimingEvidence()) }
                 .onFailure { event(ResourceMessage(R.string.service_shot_history_failed), "shot.history_error") }
@@ -6087,6 +6092,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         clearPendingIdleFreshStart()
         interruptUpdateInstallation()
         hotSwitchController?.stopOrAbort()
+        hotSwitchStopReason = null
         val seq = sequenceController?.takeIf { it.active }
         if (seq != null) {
             val needsUnderlyingStop = seq.requestStop(io.openhoyi.session.StopReason.MANUAL.name)
@@ -6196,13 +6202,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
 
     private fun dispatchHotSwitchStop(reason: io.openhoyi.session.StopReason) {
+        hotSwitchStopReason = reason
+        val msgRes = ExtractionStopReasonPresentation.labelRes(reason.name)
         if (mock != null) {
             mock.stop()
             refreshMock(mock, elapsedNow())
-            event(ResourceMessage(R.string.service_shot_mock_stopped), "hotswitch.mock_stopped")
+            event(ResourceMessage(msgRes), "hotswitch.mock_stopped", extra = mapOf("reason" to reason.name))
         } else {
             hub?.extraction?.stopWithReason(reason)
-            event(ResourceMessage(R.string.service_shot_stop_requested), "hotswitch.stop_requested")
+            event(ResourceMessage(msgRes), "hotswitch.stop_requested", extra = mapOf("reason" to reason.name))
         }
     }
 
@@ -6731,10 +6739,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             val capture = if (eligible) brewFeedbackResult?.let {
                 app.completionShotReview.begin(it, entry.id)
             } else null
-            app.samples.save(finished.first, finished.second, if (capture == null && reviewConfig == null) null else { points ->
-                if (capture != null) app.completionShotReview.persisted(capture, hasSamples = points.isNotEmpty())
-                if (reviewConfig != null) app.shotReviews.afterPersisted(entry, points, reviewConfig)
-            })
+            val stageMarkers = hotSwitchController?.takeIf { it.shotId == finished.first }
+                ?.buildPersistedStageMarkers(finished.second)
+                .orEmpty()
+            app.samples.save(
+                id = finished.first,
+                points = finished.second,
+                stageMarkers = stageMarkers,
+                onPersisted = if (capture == null && reviewConfig == null) null else { points ->
+                    if (capture != null) app.completionShotReview.persisted(capture, hasSamples = points.isNotEmpty())
+                    if (reviewConfig != null) app.shotReviews.afterPersisted(entry, points, reviewConfig)
+                },
+            )
         }
         history?.retainedSampleIds()?.let(app.samples::prune)
     }
@@ -6787,7 +6803,11 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private fun saveSeriesCheckpoint(atElapsedMs: Long = elapsedNow(), force: Boolean = false) {
         series.checkpoint(atElapsedMs, force)?.let { (id, points) ->
             runCatching {
-                fixtureShotEffects?.recordSamples(id,points.size) ?: (application as MobileApplication).samples.save(id, points)
+                val stageMarkers = hotSwitchController?.takeIf { it.shotId == id }
+                    ?.buildPersistedStageMarkers(points)
+                    .orEmpty()
+                fixtureShotEffects?.recordSamples(id,points.size)
+                    ?: (application as MobileApplication).samples.save(id, points, stageMarkers = stageMarkers)
             }
                 .onFailure { event(ResourceMessage(R.string.service_event_sample_save_failed), "shot.samples_error") }
         }
