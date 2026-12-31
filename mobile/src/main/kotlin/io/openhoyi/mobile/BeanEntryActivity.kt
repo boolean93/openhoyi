@@ -507,12 +507,23 @@ class BeanEntryActivity : ThemedActivity() {
             style.unit(it, "g", "bean-entry", "defaultDose")
         }
         val lastGrindField = input(
-            accRoast, "lastGrind", R.string.journal_grind,
+            accRoast, "lastGrind", R.string.bean_v3_initial_grind,
             initial = editingMeta?.lastGrind.orEmpty(),
+            hintRes = R.string.bean_v3_initial_grind_hint,
         ).apply {
+            setSingleLine(true)
             filters = arrayOf(InputFilter.LengthFilter(BeanMetadataStore.MAX_GRIND_CHARS))
             styleFieldLabel(this)
         }
+        accRoast.addView(
+            style.visual.text(
+                getString(R.string.bean_v3_initial_grind_helper),
+                TaskProductVisualStyle.auxiliary,
+                "product/form/bean-entry/initial-grind-helper",
+                secondary = true,
+            ),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2); bottomMargin = style.dp(4) },
+        )
         val defaultCurveValueText = style.visual.text(
             "",
             TaskProductVisualStyle.body,

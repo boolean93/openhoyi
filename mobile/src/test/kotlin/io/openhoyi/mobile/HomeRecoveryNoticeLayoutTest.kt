@@ -9,15 +9,15 @@ class HomeRecoveryNoticeLayoutTest {
     @Test
     fun topOverlayEndMarginClearsFloatingTodayMenuOnWideAndTabletLandscapeOnly() {
         // Tablet landscape (spaciousHome, pageSide = 22dp):
-        // Floating todayMenuButton occupies 48dp + 16dp = 64dp on the right;
-        // 22dp page padding + 54dp extra marginEnd = 76dp => 12dp gap from 48dp touch target.
-        assertEquals(54, HomeTopBannerLayout.topOverlayEndMarginDp(phoneHome = false, shortHome = false, pageSideDp = 22))
+        // Floating todayMenuButton ("豆单"/"Menu") budgets 96dp + 16dp end margin + 12dp gap = 124dp;
+        // 22dp page padding + 102dp extra marginEnd = 124dp.
+        assertEquals(102, HomeTopBannerLayout.topOverlayEndMarginDp(phoneHome = false, shortHome = false, pageSideDp = 22))
 
         // Medium landscape (<800dp, not shortHome, pageSide = 12dp):
-        // 12dp page padding + 64dp extra marginEnd = 76dp => same 12dp clearance.
-        assertEquals(64, HomeTopBannerLayout.topOverlayEndMarginDp(phoneHome = false, shortHome = false, pageSideDp = 12))
+        // 12dp page padding + 112dp extra marginEnd = 124dp => same 12dp clearance.
+        assertEquals(112, HomeTopBannerLayout.topOverlayEndMarginDp(phoneHome = false, shortHome = false, pageSideDp = 12))
 
-        // Phone portrait: todayMenuButton lives inline in MachineModeHeader -> no extra margin needed.
+        // Phone portrait: todayMenuButton lives inside MachineHomeView hero top-right -> no extra margin needed.
         assertEquals(0, HomeTopBannerLayout.topOverlayEndMarginDp(phoneHome = true, shortHome = false, pageSideDp = 22))
 
         // Compact short landscape (720x360): todayMenuButton lives inside MachineHomeView.compactTopAction.

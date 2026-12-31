@@ -177,22 +177,21 @@ internal object StudioActionIcons {
                 canvas.drawPath(tray, strokePaint)
             }
             "todayMenu" -> {
-                // Minimalist tasting deck: overlapping front & back rounded bean cards
-                val backCard = android.graphics.Path().apply {
-                    moveTo(6.5f, 6.2f)
-                    lineTo(6.5f, 4.8f)
-                    quadTo(6.5f, 3.2f, 8.1f, 3.2f)
-                    lineTo(18.4f, 3.2f)
-                    quadTo(20.0f, 3.2f, 20.0f, 4.8f)
-                    lineTo(20.0f, 16.4f)
-                    quadTo(20.0f, 18.0f, 18.4f, 18.0f)
-                    lineTo(17.5f, 18.0f)
+                // Minimalist coffee-bean tasting display card: single rounded card frame + centered bean with S-seam
+                strokePaint.strokeWidth = 1.8f
+                canvas.drawRoundRect(RectF(3.5f, 2.8f, 20.5f, 21.2f), 3.0f, 3.0f, strokePaint)
+                canvas.save()
+                canvas.rotate(24f, 12f, 12f)
+                canvas.drawOval(RectF(8.3f, 6.7f, 15.7f, 17.3f), strokePaint)
+                val seamPaint = Paint(strokePaint).apply {
+                    strokeWidth = 1.55f
                 }
-                canvas.drawPath(backCard, strokePaint)
-                canvas.drawRoundRect(RectF(4.0f, 6.2f, 16.8f, 20.8f), 2.2f, 2.2f, strokePaint)
-                canvas.drawLine(4.6f, 11.4f, 16.2f, 11.4f, strokePaint)
-                canvas.drawLine(7.0f, 15.0f, 13.8f, 15.0f, strokePaint)
-                canvas.drawLine(7.0f, 17.8f, 11.6f, 17.8f, strokePaint)
+                val seam = android.graphics.Path().apply {
+                    moveTo(12.2f, 7.0f)
+                    cubicTo(9.8f, 10.2f, 14.2f, 13.8f, 11.8f, 17.0f)
+                }
+                canvas.drawPath(seam, seamPaint)
+                canvas.restore()
             }
         }
         return true
