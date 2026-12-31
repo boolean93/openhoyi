@@ -166,8 +166,8 @@ class CurveEditorActivity : ThemedActivity() {
             setTextColor(style.visual.ink)
             minimumHeight = style.dp(36); minHeight = style.dp(36)
             minWidth = 0; minimumWidth = 0
-            setPadding(style.dp(12), style.dp(4), style.dp(12), style.dp(4))
             background = style.visual.shape(style.visual.surface, true, 999)
+            OpticalTextCentering.centerPillButton(this, style.dp(12), style.dp(4), style.dp(12), style.dp(4))
             keepOwnBackdropTreatment()
         }
         sections.headerCategoryHost.addView(categoryChip, LinearLayout.LayoutParams(-2, -2))
@@ -1372,6 +1372,7 @@ class CurveEditorActivity : ThemedActivity() {
         }
         val cancelBtn = style.visual.action(LinearLayout(this), getString(R.string.beans_cancel), "product/form/curve-editor/cancel", top = 0) { requestExit() }.apply {
             (parent as ViewGroup).removeView(this)
+            OpticalTextCentering.refineExistingPillPadding(this)
             protectPhotoSection(style.visual)
         }
         rightActions.addView(cancelBtn)
@@ -1439,12 +1440,14 @@ class CurveEditorActivity : ThemedActivity() {
         val save = style.visual.action(LinearLayout(this), getString(saveLabel),
             "product/form/curve-editor/save", primary = false, top = 0) { performSave(asCopy = false, useAfterSave = false) }.apply {
             (parent as ViewGroup).removeView(this)
+            OpticalTextCentering.refineExistingPillPadding(this)
             protectPhotoSection(style.visual)
         }
         actionButtons += save
         val saveAndUse = style.visual.action(LinearLayout(this), getString(R.string.curve_editor_save_and_use),
             "product/form/curve-editor/save-and-use", primary = true, top = 0) { performSave(asCopy = false, useAfterSave = true) }.apply {
             (parent as ViewGroup).removeView(this)
+            OpticalTextCentering.refineExistingPillPadding(this)
             keepOwnBackdropTreatment()
         }
         actionButtons += saveAndUse
@@ -1454,6 +1457,7 @@ class CurveEditorActivity : ThemedActivity() {
                 val saveCopyBtn = style.visual.action(LinearLayout(this), getString(R.string.curve_editor_save_as_copy),
                     "product/form/curve-editor/save-copy", primary = false, top = 0) { performSave(asCopy = true, useAfterSave = false) }.apply {
                     (parent as ViewGroup).removeView(this)
+                    OpticalTextCentering.refineExistingPillPadding(this)
                     protectPhotoSection(style.visual)
                 }
                 actionButtons += saveCopyBtn
@@ -1492,8 +1496,8 @@ class CurveEditorActivity : ThemedActivity() {
                     setTextColor(style.visual.ink)
                     minWidth = style.dp(48); minimumWidth = style.dp(48)
                     minHeight = style.dp(48); minimumHeight = style.dp(48)
-                    setPadding(0, 0, 0, 0)
                     background = style.visual.shape(style.visual.surface, true, 12)
+                    OpticalTextCentering.centerPillButton(this, 0, style.dp(4), 0, style.dp(4))
                     keepOwnBackdropTreatment()
                     setOnClickListener {
                         AppDialog.choices(

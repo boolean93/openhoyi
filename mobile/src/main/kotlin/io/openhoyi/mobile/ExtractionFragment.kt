@@ -585,7 +585,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected), pill, mask),
                 0, dp(targetPillInsetDp), 0, dp(targetPillInsetDp),
             )
-            setPadding(dp(10), dp(targetPillInsetDp), dp(10), dp(targetPillInsetDp))
+            OpticalTextCentering.centerPillButton(this, dp(10), dp(targetPillInsetDp), dp(10), dp(targetPillInsetDp))
             visibility = View.GONE
             setOnClickListener { openPerShotTargetDialog() }
         }

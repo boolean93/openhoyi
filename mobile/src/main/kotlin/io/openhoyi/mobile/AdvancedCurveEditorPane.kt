@@ -109,15 +109,13 @@ internal class AdvancedCurveEditorPane(
         // Designer spec: neutral read-only capsule matching Temp & App-only material/baseline (no green text, no dropdown arrow)
         globalTargetBadge = TextView(activity).apply {
             tag = "product/form/curve-editor/advanced-target-pill"
-            gravity = Gravity.CENTER
-            includeFontPadding = false
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = TaskTypography.face(activity, 500)
             setTextColor(style.ink)
             fontFeatureSettings = "tnum"
             minHeight = dp(34); minimumHeight = dp(34)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
             background = style.shape(style.surface, outline = true, radius = 999)
+            OpticalTextCentering.centerPillButton(this, dp(12), dp(6), dp(12), dp(6))
         }
 
         templatesPill = chipButton(
@@ -749,7 +747,7 @@ internal class AdvancedCurveEditorPane(
             val active = idx == selectedStageIndex
             val card = LinearLayout(activity).apply {
                 orientation = VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
+                gravity = Gravity.CENTER
                 tag = "product/form/curve-editor/advanced-stage-pill-$idx"
                 isClickable = true
                 isFocusable = true
@@ -801,12 +799,12 @@ internal class AdvancedCurveEditorPane(
                 setTextColor(style.accent)
                 minimumWidth = dp(62); minWidth = dp(62)
                 minimumHeight = dp(48); minHeight = dp(48)
-                setPadding(dp(12), dp(6), dp(12), dp(6))
                 background = GradientDrawable().apply {
                     setColor(style.surface)
                     cornerRadius = dp(12).toFloat()
                     setStroke(dp(1), style.border, dp(4).toFloat(), dp(3).toFloat())
                 }
+                OpticalTextCentering.centerPillButton(this, dp(12), dp(6), dp(12), dp(6))
                 setOnClickListener { addStage() }
             }
             stageStripRow.addView(addBtn, LayoutParams(-2, -2).apply { marginStart = dp(6) })
@@ -961,7 +959,7 @@ internal class AdvancedCurveEditorPane(
         val insetV = dp(7)
         val pillBg = style.shape(fill, outline = outlined, radius = 999)
         background = android.graphics.drawable.InsetDrawable(pillBg, 0, insetV, 0, insetV)
-        setPadding(dp(12), insetV, dp(12), insetV)
+        OpticalTextCentering.centerPillButton(this, dp(12), insetV, dp(12), insetV)
         setOnClickListener { onClick() }
     }
 
@@ -971,13 +969,11 @@ internal class AdvancedCurveEditorPane(
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        includeFontPadding = false
-        gravity = Gravity.CENTER
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         typeface = TaskTypography.face(activity, 550)
         minHeight = dp(48); minimumHeight = dp(48)
         minWidth = 0; minimumWidth = 0
-        setPadding(dp(6), dp(6), dp(6), dp(6))
+        OpticalTextCentering.centerPillButton(this, dp(6), dp(6), dp(6), dp(6))
         setOnClickListener { onClick() }
     }
 
@@ -987,8 +983,6 @@ internal class AdvancedCurveEditorPane(
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        includeFontPadding = false
-        gravity = Gravity.CENTER
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         typeface = TaskTypography.face(activity, 500)
         setTextColor(style.ink)
@@ -996,6 +990,7 @@ internal class AdvancedCurveEditorPane(
         minHeight = dp(48); minimumHeight = dp(48)
         val inset = dp(5)
         background = android.graphics.drawable.InsetDrawable(style.shape(style.page, outline = true, radius = 999), inset, inset, inset, inset)
+        OpticalTextCentering.centerPillButton(this, inset, inset, inset, inset)
         setOnClickListener { onClick() }
     }
 
@@ -1004,14 +999,13 @@ internal class AdvancedCurveEditorPane(
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        includeFontPadding = false
-        gravity = Gravity.CENTER
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
         typeface = TaskTypography.face(activity, 700)
         fontFeatureSettings = "tnum"
         setTextColor(style.ink)
         minHeight = dp(48); minimumHeight = dp(48)
         background = style.shape(style.page, outline = true, radius = 10)
+        OpticalTextCentering.centerPillButton(this, dp(8), dp(6), dp(8), dp(6))
         setOnClickListener { onClick() }
     }
 

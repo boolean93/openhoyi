@@ -959,7 +959,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             val padV = dp(2f)
             val chipTop = box.top + dp(5f)
             val chipHeight = (tagFm.descent - tagFm.ascent) + padV * 2
-            val tagBaseline = chipTop + padV - tagFm.ascent
+            val tagBaseline = OpticalTextCentering.canvasBaseline(labels, chipTop + chipHeight / 2f)
             val chipRect = RectF()
             var lastLabelRight = Float.NEGATIVE_INFINITY
 
@@ -1631,8 +1631,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 val single = "${stage.id} ${stage.targetText}"
                 val avail = segW - dp(4f)
                 if (labels.measureText(single) <= avail) {
-                    val fm = labels.fontMetrics
-                    canvas.drawText(single, cx, box.centerY() - (fm.ascent + fm.descent) / 2f, labels)
+                    canvas.drawText(single, cx, OpticalTextCentering.canvasBaseline(labels, box.centerY()), labels)
                 } else {
                     val stackedSize = if (maxOf(labels.measureText(stage.id), labels.measureText(stage.targetText)) <= avail)
                         baseSp else compactSp
@@ -1647,7 +1646,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                         canvas.drawText(stage.id, cx, topBaseline, labels)
                         canvas.drawText(stage.targetText, cx, bottomBaseline, labels)
                     } else if (labels.measureText(stage.targetText) <= avail) {
-                        canvas.drawText(stage.targetText, cx, box.centerY() - (fm.ascent + fm.descent) / 2f, labels)
+                        canvas.drawText(stage.targetText, cx, OpticalTextCentering.canvasBaseline(labels, box.centerY()), labels)
                     }
                 }
             } else {
@@ -1874,7 +1873,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         labels.textSize = style.palette.sp(10)
         val tagFm = labels.fontMetrics
         val targetTxt = context.getString(
-            R.string.live_stage_next_yield_cut,
+            if (guide.isFinalStage) R.string.live_stage_final_yield_target else R.string.live_stage_next_yield_cut,
             if (nextYieldG % 1f == 0f) "${nextYieldG.toInt()}g"
             else String.format(Locale.ROOT, "%.1fg", nextYieldG),
         )

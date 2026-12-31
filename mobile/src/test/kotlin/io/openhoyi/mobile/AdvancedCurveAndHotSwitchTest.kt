@@ -820,9 +820,9 @@ class AdvancedCurveAndHotSwitchTest {
         )
         // Even with stageRecipeOverlayEnabled = false (chart.stageOverlay = null), the independent guide resolves!
         val guideStage2 = LiveCurveStageProjection.resolveNextCutYieldGuide(stage2Overlay, listOf(0L, 7_000L, 25_000L))
-        assertEquals(NextCutYieldGuide(targetGrams = 36f, stageStartMs = 25_000L), guideStage2)
+        assertEquals(NextCutYieldGuide(targetGrams = 36f, stageStartMs = 25_000L, isFinalStage = false), guideStage2)
 
-        // 2. Active final weight stage with per-shot target override (48g instead of 45g)
+        // 2. Active final weight stage with per-shot target override (48g instead of 45g) -> isFinalStage = true ("目标 48g")
         val stage3Live = stage2Live.copy(
             currentStageIndex = 3,
             currentStage = profile.stages[3],
@@ -846,7 +846,7 @@ class AdvancedCurveAndHotSwitchTest {
             hotSwitchStatus = stage3Live,
         )
         val guideStage3 = LiveCurveStageProjection.resolveNextCutYieldGuide(stage3Overlay, listOf(0L, 7_000L, 25_000L, 38_000L))
-        assertEquals(NextCutYieldGuide(targetGrams = 48f, stageStartMs = 38_000L), guideStage3)
+        assertEquals(NextCutYieldGuide(targetGrams = 48f, stageStartMs = 38_000L, isFinalStage = true), guideStage3)
 
         // 3. Active Bloom (time-cut) stage -> must NOT draw weight cut guide
         val bloomLive = stage2Live.copy(
@@ -939,5 +939,45 @@ class AdvancedCurveAndHotSwitchTest {
             labels = labels,
         )
         assertNull(LiveCurveStageProjection.resolveNextCutYieldGuide(tradOverlay, emptyList()))
+    }
+
+    @Test
+    fun `optical text centering computes exact CJK canvas baseline and height-preserving pill shift`() {
+        // Simulated Noto Sans SC at 12sp/420dpi (hhea asc=-36.54, desc=+9.07 -> metricsMid=-13.735;
+        // actual visible ink bounds center for "中H" = -11.0).
+        val centerY = 77.5f
+        val inkExactCenterY = -11.0f
+        val baseline = OpticalTextCentering.canvasBaseline(centerY, inkExactCenterY)
+        assertEquals(88.5f, baseline, 0.001f)
+        // Visual center of drawn glyphs lands strictly at centerY
+        assertEquals(centerY, baseline + inkExactCenterY, 0.001f)
+
+        val shift = OpticalTextCentering.verticalOpticalShiftPx(
+            ascent = -36.54f,
+            descent = 9.07f,
+            referenceBoundsExactCenterY = inkExactCenterY,
+        )
+        assertEquals(-2.735f, shift, 0.01f)
+
+        // Pill padding shift moves text UP by 3px while preserving total vertical padding (14 + 14 == 28)
+        val (topPx, bottomPx) = OpticalTextCentering.adjustedVerticalPadding(14, 14, shift)
+        assertEquals(11, topPx)
+        assertEquals(17, bottomPx)
+        assertEquals(28, topPx + bottomPx)
+
+        // Clamps safely without ever producing negative padding or changing total height
+        val (clampedTop, clampedBottom) = OpticalTextCentering.adjustedVerticalPadding(2, 2, -5.0f)
+        assertEquals(0, clampedTop)
+        assertEquals(4, clampedBottom)
+        assertEquals(4, clampedTop + clampedBottom)
+
+        // Child label inside fixed-height parent (0/0 initial padding) shifts text center by (top - bottom) / 2 == shift
+        val (childTop, childBottom) = OpticalTextCentering.adjustedChildPadding(0, 0, -2.5f)
+        assertEquals(0, childTop)
+        assertEquals(5, childBottom)
+        assertEquals(-2.5f, (childTop - childBottom) / 2f, 0.001f)
+
+        // Already symmetric font yields zero shift
+        assertEquals(0f, OpticalTextCentering.verticalOpticalShiftPx(-20f, 4f, -8f), 0.001f)
     }
 }

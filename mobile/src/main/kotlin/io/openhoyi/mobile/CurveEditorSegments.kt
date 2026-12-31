@@ -26,6 +26,7 @@ internal class CurveEditorSegments(context: Context, private val style: TaskProd
         } else {
             setPadding(style.dp(8), style.dp(4), style.dp(8), style.dp(4))
         }
+        OpticalTextCentering.refineExistingPillPadding(this, Gravity.CENTER)
         isClickable = true; isFocusable = true
         setOnClickListener { if (this@CurveEditorSegments.isEnabled && selected != (index == 1)) { select(index == 1, true); onSelected(index == 1) } }
     } }
@@ -77,6 +78,7 @@ internal class CurveEditorSegments(context: Context, private val style: TaskProd
             } else {
                 label.setPadding(style.dp(5), style.dp(2), style.dp(5), style.dp(2))
             }
+            OpticalTextCentering.refineExistingPillPadding(label, Gravity.CENTER)
         }
     }
     fun requiredWidth(): Int = choices.maxOf { label ->

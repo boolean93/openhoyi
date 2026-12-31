@@ -100,6 +100,7 @@
     <string name="advanced_live_target_apply">应用本次</string>
     <string name="advanced_live_target_reset">恢复默认</string>
     <string name="live_stage_next_yield_cut">下段 %1$s</string>
+    <string name="live_stage_final_yield_target">目标 %1$s</string>
 
     <string name="island_advanced_scale_required_pill">需连接蓝牙秤 · 去连接</string>
     <string name="island_advanced_scale_required_pill_short">需连秤 · 去连接</string>

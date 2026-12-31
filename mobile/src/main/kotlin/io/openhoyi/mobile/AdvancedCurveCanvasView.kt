@@ -226,7 +226,7 @@ internal class AdvancedCurveCanvasView(
                     val bloomWord = context.getString(R.string.advanced_action_bloom)
                     val label = if (!compact && textPaint.measureText(bloomWord) <= segW - dp(2f)) bloomWord else "${st.exitValue}s"
                     if (active || textPaint.measureText(label) <= segW - dp(2f)) {
-                        canvas.drawText(label, cx, plotRect.centerY() + dp(3f), textPaint)
+                        canvas.drawText(label, cx, OpticalTextCentering.canvasBaseline(textPaint, plotRect.centerY()), textPaint)
                     }
                 }
             } else {

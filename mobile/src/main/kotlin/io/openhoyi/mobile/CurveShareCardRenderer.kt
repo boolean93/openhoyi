@@ -378,8 +378,7 @@ internal object CurveShareCardRenderer {
         canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, fill)
         canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, stroke)
         modePaint.textAlign = Paint.Align.CENTER
-        val fm = modePaint.fontMetrics
-        canvas.drawText(modeLabel, pillRect.centerX(), pillRect.centerY() - (fm.ascent + fm.descent) / 2f, modePaint)
+        canvas.drawText(modeLabel, pillRect.centerX(), OpticalTextCentering.canvasBaseline(modePaint, pillRect.centerY()), modePaint)
         modePaint.textAlign = Paint.Align.LEFT
 
         canvas.save()
@@ -561,7 +560,12 @@ internal object CurveShareCardRenderer {
                 canvas.restore()
                 if (!sparseMode) {
                     valLabelPaint.color = palette.temperature
-                    canvas.drawText(context.getString(R.string.advanced_action_bloom), cx, plotTop + plotH * 0.5f, valLabelPaint)
+                    canvas.drawText(
+                        context.getString(R.string.advanced_action_bloom),
+                        cx,
+                        OpticalTextCentering.canvasBaseline(valLabelPaint, plotTop + plotH * 0.5f),
+                        valLabelPaint,
+                    )
                 }
             } else {
                 val value = (stage.target / 10f).coerceIn(0f, maxVal)
@@ -644,7 +648,7 @@ internal object CurveShareCardRenderer {
                 dotPaint.color = accent
                 canvas.drawCircle(card.left + padX + 10f, cy, 8f, dotPaint)
                 val title = context.getString(R.string.curve_share_card_stage_label, idx + 1)
-                canvas.drawText(title, card.left + padX + 34f, cy + 9f, leftPaint)
+                canvas.drawText(title, card.left + padX + 34f, OpticalTextCentering.canvasBaseline(leftPaint, cy), leftPaint)
                 val targetStr = when (st.action) {
                     AdvancedCurveProfile.StageAction.BLOOM -> context.getString(R.string.advanced_action_bloom)
                     AdvancedCurveProfile.StageAction.FLOW -> "${CurveDraftNumber.format(st.targetTenths, 1)} ml/s"
@@ -656,7 +660,7 @@ internal object CurveShareCardRenderer {
                     AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue} s"
                     AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(st.exitValue, 1)} ml"
                 }
-                canvas.drawText("$targetStr  ·  $exitStr", card.right - padX, cy + 9f, rightPaint)
+                canvas.drawText("$targetStr  ·  $exitStr", card.right - padX, OpticalTextCentering.canvasBaseline(rightPaint, cy), rightPaint)
                 if (idx < adv.stages.lastIndex) {
                     canvas.drawLine(card.left + padX, y + rowH, card.right - padX, y + rowH, rulePaint)
                 }
@@ -672,7 +676,7 @@ internal object CurveShareCardRenderer {
             canvas.drawCircle(card.left + padX + 10f, cy, 9f, dotPaint)
 
             val title = context.getString(R.string.curve_share_card_stage_label, idx + 1)
-            canvas.drawText(title, card.left + padX + 34f, cy + 10f, leftPaint)
+            canvas.drawText(title, card.left + padX + 34f, OpticalTextCentering.canvasBaseline(leftPaint, cy), leftPaint)
 
             val targetStr = when (unit) {
                 CurveStageParameters.Unit.PRESSURE_BAR -> "${CurveDraftNumber.format(stage.target, 1)} bar"
@@ -680,7 +684,7 @@ internal object CurveShareCardRenderer {
                 CurveStageParameters.Unit.RAW_UNKNOWN -> stage.target.toString()
             }
             val waterStr = "${CurveDraftNumber.format(stage.waterTenthsMl, 1)} ml"
-            canvas.drawText("$targetStr  ·  $waterStr", card.right - padX, cy + 10f, rightPaint)
+            canvas.drawText("$targetStr  ·  $waterStr", card.right - padX, OpticalTextCentering.canvasBaseline(rightPaint, cy), rightPaint)
 
             if (idx < doc.stages.lastIndex) {
                 canvas.drawLine(card.left + padX, y + rowH, card.right - padX, y + rowH, rulePaint)

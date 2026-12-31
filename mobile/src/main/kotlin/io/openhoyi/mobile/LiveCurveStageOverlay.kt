@@ -36,6 +36,7 @@ internal data class LiveChartStageOverlay(
     val honestyNote: String?,
     val stageCaptionOverride: String? = null,
     val nextCutYieldTargetGrams: Float? = null,
+    val nextCutYieldIsFinalStage: Boolean = false,
 ) {
     enum class Mode { IDLE_BLUEPRINT, LIVE_ACTIVE, MANUAL, NONE }
     enum class ActivePhase { IDLE, RUNNING, BLOOM, RESTING, COMPLETED, ABORTED }
@@ -151,6 +152,7 @@ internal data class LiveChartStageOverlay(
 internal data class NextCutYieldGuide(
     val targetGrams: Float,
     val stageStartMs: Long,
+    val isFinalStage: Boolean = false,
 )
 
 internal object LiveCurveStageProjection {
@@ -173,7 +175,11 @@ internal object LiveCurveStageProjection {
         val startMs = stageOverlay.observedSegments.lastOrNull()?.startMs
             ?: stageMarkersMs.lastOrNull()
             ?: 0L
-        return NextCutYieldGuide(targetGrams = target, stageStartMs = startMs.coerceAtLeast(0L))
+        return NextCutYieldGuide(
+            targetGrams = target,
+            stageStartMs = startMs.coerceAtLeast(0L),
+            isFinalStage = stageOverlay.nextCutYieldIsFinalStage,
+        )
     }
 
     fun build(
@@ -663,6 +669,7 @@ internal object LiveCurveStageProjection {
             honestyNote = labels.honestySequence,
             stageCaptionOverride = captionOverride,
             nextCutYieldTargetGrams = nextYieldTargetGrams,
+            nextCutYieldIsFinalStage = currentIdx == stages.lastIndex,
         )
     }
 

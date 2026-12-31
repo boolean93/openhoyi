@@ -305,6 +305,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                     productStyle.shape(android.graphics.Color.WHITE, radius = 999),
                 )
                 StudioCapsuleGeometry.applyTo(this, heightDp = 38f, verticalPaddingDp = 4, baseTextMarginDp = 13f)
+                OpticalTextCentering.refineExistingPillPadding(this)
             } else {
                 productStyle.button(this)
                 setSingleLine(true)
@@ -387,6 +388,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 } else {
                     setPadding(dp(16), dp(8), dp(16), dp(8))
                 }
+                OpticalTextCentering.refineExistingPillPadding(this)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {

@@ -53,12 +53,12 @@ private class ExtractionIslandChevronDrawable(
     override fun draw(canvas: Canvas) {
         val cx = bounds.exactCenterX()
         val cy = bounds.exactCenterY()
-        val w = minOf(bounds.width(), bounds.height()) * 0.22f
-        val h = minOf(bounds.width(), bounds.height()) * 0.34f
+        val halfW = minOf(bounds.width(), bounds.height()) * 0.16f
+        val halfH = minOf(bounds.width(), bounds.height()) * 0.34f
         path.reset()
-        path.moveTo(cx - w * 0.5f, cy - h)
-        path.lineTo(cx + w, cy)
-        path.lineTo(cx - w * 0.5f, cy + h)
+        path.moveTo(cx - halfW, cy - halfH)
+        path.lineTo(cx + halfW, cy)
+        path.lineTo(cx - halfW, cy + halfH)
         canvas.drawPath(path, paint)
     }
 
@@ -112,6 +112,7 @@ internal class ExtractionDynamicIslandView(
     private val pillContainer = LinearLayout(context).apply {
         tag = "product/extraction/island-pill"
         orientation = LinearLayout.HORIZONTAL
+        isBaselineAligned = false
         gravity = Gravity.CENTER_VERTICAL
         isClickable = true
         isFocusable = true
@@ -126,8 +127,10 @@ internal class ExtractionDynamicIslandView(
         setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compactLandscape) 11f else 12f)
         typeface = TaskTypography.face(context, 500)
         fontFeatureSettings = "tnum"
+        setSingleLine(true)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
+        OpticalTextCentering.centerChildLabel(this, Gravity.CENTER_VERTICAL)
     }
 
     private val inlineConfirmDivider = View(context).apply {
@@ -140,9 +143,8 @@ internal class ExtractionDynamicIslandView(
         text = context.getString(R.string.island_dose_inline_confirm)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compactLandscape) 11f else 12f)
         typeface = TaskTypography.face(context, 700)
-        includeFontPadding = false
-        gravity = Gravity.CENTER
-        setPadding(dp(2), dp(2), dp(2), dp(2))
+        setSingleLine(true)
+        OpticalTextCentering.centerChildLabel(this, Gravity.CENTER, padStartPx = dp(2), padEndPx = dp(2))
         visibility = View.GONE
         isClickable = true
         isFocusable = true
@@ -161,7 +163,9 @@ internal class ExtractionDynamicIslandView(
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         typeface = TaskTypography.face(context, 700)
         fontFeatureSettings = "tnum"
+        setSingleLine(true)
         maxLines = 1
+        OpticalTextCentering.centerChildLabel(this, Gravity.CENTER)
         visibility = View.GONE
     }
 
@@ -171,9 +175,8 @@ internal class ExtractionDynamicIslandView(
         contentDescription = context.getString(R.string.island_collapse_desc)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         typeface = TaskTypography.face(context, 500)
-        includeFontPadding = false
-        gravity = Gravity.CENTER
-        setPadding(dp(5), dp(2), dp(2), dp(2))
+        setSingleLine(true)
+        OpticalTextCentering.centerChildLabel(this, Gravity.CENTER, padStartPx = dp(5), padEndPx = dp(2))
         visibility = View.GONE
         isClickable = true
         isFocusable = true
@@ -207,14 +210,14 @@ internal class ExtractionDynamicIslandView(
         pillContainer.addView(dotView, LinearLayout.LayoutParams(dp(9), dp(9)).apply {
             marginEnd = dp(6)
         })
-        pillContainer.addView(pillText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        pillContainer.addView(pillText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         pillContainer.addView(inlineConfirmDivider, LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), dp(13)).apply {
             marginStart = dp(7)
             marginEnd = dp(7)
         })
         pillContainer.addView(inlineConfirmBtn, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.MATCH_PARENT,
         ))
         pillContainer.addView(moreDivider, LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), dp(14)).apply {
             marginStart = dp(6)
@@ -222,11 +225,11 @@ internal class ExtractionDynamicIslandView(
         })
         pillContainer.addView(moreLabel, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.MATCH_PARENT,
         ))
         pillContainer.addView(dismissBtn, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.MATCH_PARENT,
         ).apply { marginStart = dp(5) })
         pillContainer.addView(chevronView, LinearLayout.LayoutParams(dp(10), dp(10)).apply {
             marginStart = dp(6)
@@ -438,6 +441,7 @@ internal class ExtractionDynamicIslandView(
             pillCopy(top, vp)
         }
         pillText.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (state.collapsed || compactLandscape) 11f else 12f)
+        OpticalTextCentering.centerChildLabel(pillText, Gravity.CENTER_VERTICAL)
         pillText.setTextColor(palette.ink)
         if (pillText.text.toString() != displayText) {
             pillText.text = displayText
