@@ -980,4 +980,193 @@ class AdvancedCurveAndHotSwitchTest {
         // Already symmetric font yields zero shift
         assertEquals(0f, OpticalTextCentering.verticalOpticalShiftPx(-20f, 4f, -8f), 0.001f)
     }
+
+    @Test
+    fun `mid-stage weight cuts with final time stage establish confirmed baseline and finish cleanly`() {
+        // Exact 6-stage real-machine repro from Owner's HOYI v1.1.3 + Bookoo test:
+        // #1 Flow 3.0 -> 18mL, #2 Bloom -> 10s, #3 9bar -> 15g, #4 7.5bar -> 28g, #5 1.8mL/s -> 36g, #6 1bar -> 10s
+        val sixStageProfile = AdvancedCurveProfile(
+            stages = listOf(
+                AdvancedCurveProfile.Stage(action = AdvancedCurveProfile.StageAction.FLOW, targetTenths = 30, exitType = AdvancedCurveProfile.ExitConditionType.WATER, exitValue = 180),
+                AdvancedCurveProfile.Stage(action = AdvancedCurveProfile.StageAction.BLOOM, targetTenths = 0, exitType = AdvancedCurveProfile.ExitConditionType.TIME, exitValue = 10),
+                AdvancedCurveProfile.Stage(action = AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, targetTenths = 90, exitType = AdvancedCurveProfile.ExitConditionType.WEIGHT, exitValue = 1500),
+                AdvancedCurveProfile.Stage(action = AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW, targetTenths = 75, exitType = AdvancedCurveProfile.ExitConditionType.WEIGHT, exitValue = 2800),
+                AdvancedCurveProfile.Stage(action = AdvancedCurveProfile.StageAction.FLOW, targetTenths = 18, exitType = AdvancedCurveProfile.ExitConditionType.WEIGHT, exitValue = 3600),
+                AdvancedCurveProfile.Stage(action = AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, targetTenths = 10, exitType = AdvancedCurveProfile.ExitConditionType.TIME, exitValue = 10),
+            ),
+        )
+        assertTrue(sixStageProfile.requiresScale)
+        assertEquals(0, sixStageProfile.finalTargetWeightHundredthsGram)
+
+        val doc = advancedDocument(CustomCurveDocument.newId(), "Real 6-Stage Time Tail", sixStageProfile, temperatureC = 93)
+        val readout = ExtractionScaleReadout()
+        val hubToken = Any()
+        val ctrlToken = Any()
+        val owner = ExtractionScaleReadout.Owner(hubToken, ctrlToken, shotSerial = 7L, scaleEpoch = 1L, address = "BB:00:11:22:33:44")
+        // targetHundredthsGram == 0, but requireBaseline == true!
+        readout.begin("shot-6-time-tail", targetHundredthsGram = 0, appOwner = owner, requireBaseline = true)
+        readout.observeProof(
+            owner,
+            ExtractionScaleReadout.Proof(shotSerial = 7L, baselineHundredthsGram = 12, confirmedAtMs = 1_000L),
+            io.openhoyi.session.ExtractionState.RUNNING,
+        )
+
+        val controller = HotSwitchExecutionController(
+            document = doc,
+            profile = sixStageProfile,
+            shotId = "shot-6-time-tail",
+            scaleMode = true,
+            startedAtMs = 1_000L,
+            initiallyRunning = true,
+        )
+
+        fun feedScale(nowMs: Long, netWeightHg: Int): HotSwitchExecutionController.Action {
+            val obs = io.openhoyi.protocol.ScaleObservation(
+                hundredthsGram = netWeightHg + 12,
+                receivedAtMs = nowMs,
+                capabilities = io.openhoyi.protocol.ScaleObservationDecoder.bookooCapabilities,
+                evidence = io.openhoyi.protocol.ScaleEvidence.VERIFIED_TRANSPORT,
+                raw = ByteFrame(ByteArray(20)),
+            )
+            val valReading = readout.value(obs, io.openhoyi.session.DeviceState.READY, nowMs)
+            assertEquals(ExtractionScaleReadout.Source.BEVERAGE, valReading.source)
+            assertNull("No target weight overlay when final stage is TIME", valReading.targetHundredthsGram)
+            val confirmed = valReading.confirmedBeverageSample()
+            assertEquals(netWeightHg, confirmed)
+            controller.observeScaleHeartbeat(nowMs)
+            controller.observeBeverageWeight(confirmed!!, nowMs)
+            return controller.evaluate(nowMs, scaleReady = true)
+        }
+
+        // Stage 0 (WATER 18mL): run past 4.5s (past 4.0s grace!) with live confirmed beverage samples -> zero false abort!
+        for (i in 1..45) {
+            val nowMs = 1_000L + i * 100L
+            controller.projectExtractionFrame(tx80(7, i / 10, 30, i * 4, 9300, 30, statusBits = 0x40), nowMs)
+            val act = feedScale(nowMs, 0)
+            if (act is HotSwitchExecutionController.Action.HotSwitch) {
+                assertEquals(1, act.nextStageIndex)
+                assertEquals(HotSwitchExecutionController.TriggerReason.WATER, act.trigger)
+                controller.onHotSwitchResult(1, OperationResult.Success(), nowMs + 25L)
+                break
+            }
+            assertEquals(HotSwitchExecutionController.Action.None, act)
+        }
+        assertEquals(1, controller.currentStageIndex)
+        assertFalse(controller.abortedByScaleDisconnect)
+
+        // Stage 1 (BLOOM 10s) -> Stage 2 (9 bar -> 15g)
+        var t = 5_600L
+        var bloomSwitched = false
+        while (t <= 16_000L) {
+            val act = feedScale(t, 20)
+            if (act is HotSwitchExecutionController.Action.HotSwitch) {
+                assertEquals(2, act.nextStageIndex)
+                assertEquals(HotSwitchExecutionController.TriggerReason.TIME, act.trigger)
+                controller.onHotSwitchResult(2, OperationResult.Success(), t + 25L)
+                bloomSwitched = true
+                break
+            }
+            t += 500L
+        }
+        assertTrue(bloomSwitched)
+
+        // Stages 2 (15g), 3 (28g), 4 (36g) via real weight progression
+        var weightHg = 100
+        var switchedToFinal = false
+        while (t <= 45_000L && !switchedToFinal) {
+            t += 200L
+            weightHg += 40
+            val act = feedScale(t, weightHg)
+            if (act is HotSwitchExecutionController.Action.HotSwitch) {
+                assertEquals(HotSwitchExecutionController.TriggerReason.WEIGHT, act.trigger)
+                controller.onHotSwitchResult(act.nextStageIndex, OperationResult.Success(), t + 20L)
+                if (act.nextStageIndex == 5) switchedToFinal = true
+            }
+        }
+        assertTrue("Must hot-switch through all 3 weight stages into final stage 5", switchedToFinal)
+        assertEquals(5, controller.currentStageIndex)
+
+        // Stage 5 (final stage: 1 bar -> TIME 10s) finishes cleanly on TIME without false disconnect
+        var finalStop: HotSwitchExecutionController.Action.Stop? = null
+        val finalStart = t
+        while (t <= finalStart + 12_000L) {
+            t += 500L
+            weightHg += 15
+            val act = feedScale(t, weightHg)
+            if (act is HotSwitchExecutionController.Action.Stop) {
+                finalStop = act
+                break
+            }
+        }
+        assertEquals(HotSwitchExecutionController.TriggerReason.TIME, finalStop?.trigger)
+        assertTrue(controller.completedNormally)
+        assertFalse(controller.abortedByScaleDisconnect)
+    }
+
+    @Test
+    fun `slow preflight tare exceeding 4 seconds during STARTING never triggers false disconnect on RUNNING`() {
+        val profile = AdvancedCurveCatalog.templates().first().profile
+        val doc = advancedDocument(CustomCurveDocument.newId(), "Slow Tare Test", profile)
+        val controller = HotSwitchExecutionController(
+            document = doc,
+            profile = profile,
+            shotId = "shot-slow-tare",
+            scaleMode = true,
+            startedAtMs = 1_000L,
+            initiallyRunning = false,
+        )
+        assertFalse(controller.isRunningStarted)
+
+        // 5.5 seconds spent in STARTING waiting for Bluetooth scale tare -> MUST NEVER abort!
+        assertEquals(HotSwitchExecutionController.Action.None, controller.evaluate(3_000L, scaleReady = true))
+        assertEquals(HotSwitchExecutionController.Action.None, controller.evaluate(5_500L, scaleReady = true))
+        assertEquals(HotSwitchExecutionController.Action.None, controller.evaluate(6_500L, scaleReady = true))
+        assertFalse(controller.abortedByScaleDisconnect)
+        assertTrue(controller.active)
+
+        // Enter RUNNING at t = 6_500ms -> resets shotStartedAtMs, stageStartedAtMs, and 4s grace window!
+        controller.onRunningStarted(6_500L)
+        assertTrue(controller.isRunningStarted)
+        assertEquals(6_500L, controller.stageStartedAtMs)
+
+        // Within fresh 4s grace window after RUNNING (6_500 + 3_900 = 10_400) -> still active, no abort!
+        assertEquals(HotSwitchExecutionController.Action.None, controller.evaluate(10_400L, scaleReady = true))
+        assertFalse(controller.abortedByScaleDisconnect)
+
+        // If scale frames genuinely never arrive past 4s grace after RUNNING (10_600 > 6_500 + 4_000) -> aborts safely!
+        val staleAbort = controller.evaluate(10_600L, scaleReady = true) as HotSwitchExecutionController.Action.Stop
+        assertEquals(StopReason.SCALE_UNAVAILABLE, staleAbort.stopReason)
+        assertEquals(HotSwitchExecutionController.TriggerReason.SCALE_DISCONNECTED, staleAbort.trigger)
+        assertTrue(controller.abortedByScaleDisconnect)
+    }
+
+    @Test
+    fun `live 10Hz scale heartbeat prevents false disconnect while true stall or disconnect aborts`() {
+        val profile = AdvancedCurveCatalog.templates().first().profile
+        val doc = advancedDocument(CustomCurveDocument.newId(), "Heartbeat Distinction", profile)
+        val controller = HotSwitchExecutionController(
+            document = doc,
+            profile = profile,
+            shotId = "shot-heartbeat",
+            scaleMode = true,
+            startedAtMs = 1_000L,
+            initiallyRunning = true,
+        )
+
+        // Connected scale streaming 10Hz raw heartbeats past 4s grace -> MUST NEVER report scale disconnected!
+        for (tick in 1..60) {
+            val nowMs = 1_000L + tick * 100L
+            controller.observeScaleHeartbeat(nowMs)
+            assertEquals(HotSwitchExecutionController.Action.None, controller.evaluate(nowMs, scaleReady = true))
+        }
+        assertFalse(controller.abortedByScaleDisconnect)
+        assertTrue(controller.active)
+
+        // Now raw scale stream stalls for > 1.5s -> triggers genuine SCALE_UNAVAILABLE abort!
+        val stalled = controller.evaluate(7_000L + 1_600L, scaleReady = true) as HotSwitchExecutionController.Action.Stop
+        assertEquals(StopReason.SCALE_UNAVAILABLE, stalled.stopReason)
+        assertEquals(HotSwitchExecutionController.TriggerReason.SCALE_DISCONNECTED, stalled.trigger)
+        assertTrue(controller.abortedByScaleDisconnect)
+        assertFalse(controller.active)
+    }
 }

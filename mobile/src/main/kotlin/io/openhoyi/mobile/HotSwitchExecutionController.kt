@@ -20,6 +20,7 @@ internal class HotSwitchExecutionController(
     val scaleMode: Boolean,
     val targetOverrideHundredthsGram: Int? = null,
     startedAtMs: Long,
+    initiallyRunning: Boolean = true,
 ) {
     enum class TriggerReason {
         START,
@@ -82,7 +83,9 @@ internal class HotSwitchExecutionController(
         }
     }
 
-    private val shotStartedAtMs: Long = startedAtMs
+    private var shotStartedAtMs: Long = startedAtMs
+    private var runningStarted: Boolean = initiallyRunning
+    val isRunningStarted: Boolean get() = runningStarted
     var active: Boolean = true
         private set
     var currentStageIndex: Int = 0
@@ -126,8 +129,31 @@ internal class HotSwitchExecutionController(
     private var smoothedFlowGramsPerSec: Double = 0.0
     private var consecutiveWeightHits: Int = 0
     private var lastValidWeightTimestampMs: Long = startedAtMs
+    // Separate live BLE scale frame heartbeat so a connected 10Hz scale is never falsely labeled "disconnected".
+    private var lastScaleHeartbeatMs: Long = startedAtMs
 
     private val transitions = mutableListOf(StageTransition(0, 0L, TriggerReason.START))
+
+    /**
+     * Anchors cup/stage/scale-grace clocks to the exact moment extraction enters [ExtractionState.RUNNING]
+     * so slow pre-start BLE scale taring during `STARTING` never eats into Stage-0 time or the 4s grace window.
+     */
+    fun onRunningStarted(nowMs: Long) {
+        if (runningStarted || !active) return
+        runningStarted = true
+        shotStartedAtMs = nowMs
+        stageStartedAtMs = nowMs
+        lastValidWeightTimestampMs = nowMs
+        lastScaleHeartbeatMs = nowMs
+    }
+
+    /** Records that a fresh live scale frame arrived, proving the BLE scale link is actively streaming. */
+    fun observeScaleHeartbeat(atMs: Long) {
+        if (!active) return
+        if (atMs > lastScaleHeartbeatMs) {
+            lastScaleHeartbeatMs = atMs
+        }
+    }
 
     fun stageExitValue(index: Int): Int {
         val st = profile.stages[index]
@@ -243,6 +269,9 @@ internal class HotSwitchExecutionController(
         lastAcceptedWeightHg = weightHundredthsGram
         lastAcceptedWeightAtMs = atMs
         lastValidWeightTimestampMs = atMs
+        if (atMs > lastScaleHeartbeatMs) {
+            lastScaleHeartbeatMs = atMs
+        }
         return true
     }
 
@@ -251,13 +280,15 @@ internal class HotSwitchExecutionController(
      * Safe to invoke on every weight notification, `0x80` frame, and periodic watch tick.
      */
     fun evaluate(nowMs: Long, scaleReady: Boolean): Action {
-        if (!active || hotSwitchInFlight || outcomeUnknown || hotSwitchFailedOrHalted) return Action.None
+        if (!active || !runningStarted || hotSwitchInFlight || outcomeUnknown || hotSwitchFailedOrHalted) return Action.None
 
-        // Hard scale-disconnect safety for scale-dependent advanced curves.
+        // Hard scale-disconnect safety for scale-dependent advanced curves:
+        // only abort as SCALE_DISCONNECTED when the scale actually disconnects or stops streaming
+        // live frames after entering RUNNING (never during STARTING preflight or on a live 10Hz scale).
         if (profile.requiresScale) {
-            val stale = nowMs - lastValidWeightTimestampMs > SCALE_STALE_ABORT_MS &&
+            val heartbeatStale = nowMs - lastScaleHeartbeatMs > SCALE_STALE_ABORT_MS &&
                 nowMs - shotStartedAtMs > SCALE_INITIAL_GRACE_MS
-            if (!scaleReady || stale) {
+            if (!scaleReady || heartbeatStale) {
                 return abortForScaleDisconnect()
             }
         }

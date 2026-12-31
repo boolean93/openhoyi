@@ -602,9 +602,16 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal var activeShotRecipe: ShotRecipeSnapshot? = null; private set
     private val extractionScaleReadout = ExtractionScaleReadout()
     private val terminalWeightTracker = ScaleBusinessReading.TerminalWeightTracker()
-    private fun scaleReadoutOwner(current:NativeDeviceHub? = hub):ExtractionScaleReadout.Owner? = current?.let {
-        val address = it.scaleAddress ?: return@let null
-        ExtractionScaleReadout.Owner(it,it.extraction,it.extraction.displayShotSerial,scaleConnectionEpoch,address)
+    private var mockScaleShotSerial = 0L
+    private var mockScaleProof: ExtractionScaleReadout.Proof? = null
+    private fun scaleReadoutOwner(current:NativeDeviceHub? = hub):ExtractionScaleReadout.Owner? {
+        if (current != null) {
+            val address = current.scaleAddress ?: return null
+            return ExtractionScaleReadout.Owner(current,current.extraction,current.extraction.displayShotSerial,scaleConnectionEpoch,address)
+        }
+        val runtime = mock?.takeIf { mockExtractionOwner == null && it.scaleConnected } ?: return null
+        if (mockScaleShotSerial <= 0L) return null
+        return ExtractionScaleReadout.Owner(runtime, runtime, mockScaleShotSerial, scaleConnectionEpoch, "MOCK-SCALE")
     }
     private fun passiveScaleReadoutOwner(shotId: String?, current: NativeDeviceHub? = hub): ExtractionScaleReadout.PassiveOwner? {
         val id = shotId ?: return null
@@ -614,8 +621,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     }
     private fun observeScaleReadoutProof() {
         val controller = hub?.extraction
-        val proof = controller?.displayTareBaseline?.let {
-            ExtractionScaleReadout.Proof(it.shotSerial,it.baselineHundredthsGram,it.confirmedAtMs,it.softwareTare)
+        val proof = if (controller != null) {
+            controller.displayTareBaseline?.let {
+                ExtractionScaleReadout.Proof(it.shotSerial,it.baselineHundredthsGram,it.confirmedAtMs,it.softwareTare)
+            }
+        } else {
+            val runtime = mock?.takeIf { mockExtractionOwner == null }
+            if (runtime?.scaleConnected == true) mockScaleProof else { mockScaleProof = null; null }
         }
         extractionScaleReadout.observeProof(scaleReadoutOwner(),proof,controller?.state ?: shotState)
         if (passiveScaleTare.active) {
@@ -1578,8 +1590,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         val hs = hotSwitchController?.takeIf { it.active }
         if (hs != null && shotState == ExtractionState.RUNNING) {
+            hs.onRunningStarted(now)
+            // Real BLE and Mock share the exact same confirmed-baseline readout pipeline (no raw-frame fallback).
+            if (snapshot.scaleState == DeviceState.READY &&
+                io.openhoyi.session.ScaleReadingPolicy.isFresh(observation.hundredthsGram, observation.receivedAtMs, now)) {
+                hs.observeScaleHeartbeat(now)
+            }
             val beverage = extractionScaleValue(now).confirmedBeverageSample()
-                ?: if (mock != null) observation.hundredthsGram else null
             if (beverage != null && hs.observeBeverageWeight(beverage, now)) {
                 advanceHotSwitch(now)
             }
@@ -1607,6 +1624,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         if (role == DeviceRole.BOOKOO && state != DeviceState.READY) {
             manualSoftwareTareOffsetHundredthsGram = null
+            mockScaleProof = null
             scaleConnectionEpoch++; beanDoseCapture.reset()
             terminalWeightTracker.reset()
             scaleTrend.observe(null, state, elapsedNow())
@@ -5780,9 +5798,21 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             associateStartedShot()
             clearAutoPreheatOnShotStart()
             activeShotTargetHundredthsGram = profile.targetHundredthsGram
+            val mockAdvancedRequiresScale = advancedDoc?.advancedProfile?.requiresScale == true
+            if (scenarioOwner == null && mock.scaleConnected && ((activeShotTargetHundredthsGram ?: 0) > 0 || mockAdvancedRequiresScale)) {
+                mockScaleShotSerial++
+                mockScaleProof = ExtractionScaleReadout.Proof(mockScaleShotSerial, baselineHundredthsGram = 0, confirmedAtMs = now)
+            } else {
+                mockScaleProof = null
+            }
             series.begin(shotId, elapsedNow(), profile.id, brewCompensationTenthsC = trustedBrewCompensationTenthsC)
             terminalWeightTracker.reset()
-            extractionScaleReadout.begin(shotId, activeShotTargetHundredthsGram)
+            extractionScaleReadout.begin(
+                id = shotId,
+                targetHundredthsGram = activeShotTargetHundredthsGram,
+                appOwner = scaleReadoutOwner(),
+                requireBaseline = mockAdvancedRequiresScale,
+            )
             val libraryItem = controlledCurveLibrary().find(profile.id)
             activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
                 libraryItem?.customDocument, libraryItem?.sequenceDocument)
@@ -5899,7 +5929,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val shotOwner=requireNotNull(shotRecovery.captureOwnership())
         val machineOwner=machineWriteRecovery.captureOwnership()
         appRecoveryOwner=AppRecoveryOwner(current,coffeeAddress,shotOwner,machineOwner,current.coffeeGeneration)
-        if (!current.extraction.start(profile.parameters, profile.targetHundredthsGram, profile.compensationHundredthsGram) {
+        val realAdvancedRequiresScale = realLibItem?.customDocument?.advancedProfile?.requiresScale == true
+        if (!current.extraction.start(
+                parameters = profile.parameters,
+                targetHundredthsGram = profile.targetHundredthsGram,
+                compensationHundredthsGram = profile.compensationHundredthsGram,
+                suppressAutomaticTare = false,
+                allowThermalLeadStart = false,
+                requirePreflightTareBaseline = realAdvancedRequiresScale,
+            ) {
                 val selected=selectedCurve(profileId,slot)
                 val busy=cupResetBusy || scheduleBusy ||
                     sleepNow.state in setOf(SleepNowTracker.State.WRITING,SleepNowTracker.State.WAITING_ASLEEP) ||
@@ -5926,7 +5964,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (brewPreparation.active) brewPreparation.consumed()
         if (machineWriteRecovery.kind == MachineWriteRecoveryState.Kind.BREW_WAIT)
             brewWaitShotStarted = true
-        val libraryItem = controlledCurveLibrary().find(profile.id)
+        val libraryItem = realLibItem
         val sequence = libraryItem?.sequenceDocument
         val advancedDoc = libraryItem?.customDocument?.takeIf { it.isAdvancedMode }
         val targetOverride = perShotTargetWeight(profile.id)
@@ -5947,12 +5985,18 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 scaleMode = profile.scaleMode == true,
                 targetOverrideHundredthsGram = targetOverride,
                 startedAtMs = elapsedNow(),
+                initiallyRunning = current.extraction.state == ExtractionState.RUNNING,
             )
             setPerShotTargetWeight(profile.id, null)
         }
         series.begin(shotId, elapsedNow(), profile.id, brewCompensationTenthsC = trustedBrewCompensationTenthsC)
         terminalWeightTracker.reset()
-        extractionScaleReadout.begin(shotId, activeShotTargetHundredthsGram, scaleReadoutOwner(current))
+        extractionScaleReadout.begin(
+            id = shotId,
+            targetHundredthsGram = activeShotTargetHundredthsGram,
+            appOwner = scaleReadoutOwner(current),
+            requireBaseline = realAdvancedRequiresScale,
+        )
         activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
             libraryItem?.customDocument, sequence)
         beginBrewFeedback(shotId, if (slot == 7) 8 else slot, profile.parameters.preinfusionSeconds)
@@ -6100,6 +6144,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private fun advanceHotSwitch(now: Long) {
         val hs = hotSwitchController?.takeIf { it.active } ?: return
         if (shotState != ExtractionState.RUNNING) return
+        hs.onRunningStarted(now)
         val scaleReady = if (mock != null) mock.scaleConnected else scaleWeightControlActive
         when (val action = hs.evaluate(now, scaleReady)) {
             HotSwitchExecutionController.Action.None -> Unit
@@ -6712,6 +6757,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             )
         }
         val hs = hotSwitchController?.takeIf { it.active }
+        if (hs != null && shotState == ExtractionState.RUNNING) {
+            hs.onRunningStarted(atMs)
+        }
         val effectiveFrame = when {
             seq != null -> seq.projectExtractionFrame(frame, atMs)
             hs != null -> hs.projectExtractionFrame(frame, atMs)

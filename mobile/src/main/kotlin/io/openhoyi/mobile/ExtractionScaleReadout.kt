@@ -49,12 +49,13 @@ internal class ExtractionScaleReadout {
         appOwner: Owner? = null,
         openingWeight: OpeningWeight? = null,
         passiveOwner: PassiveOwner? = null,
+        requireBaseline: Boolean = false,
     ) {
         opening = openingWeight
         endDelta = null
         trace = id; target = targetHundredthsGram?.takeIf { it > 0 }
         terminal = null; endRawHundredthsGram = null; endCandidate = null; brewingObserved = false
-        owner = appOwner?.takeIf { target != null }
+        owner = appOwner?.takeIf { target != null || requireBaseline }
         this.passiveOwner = if (owner == null) passiveOwner?.takeIf { it.shotId == id } else null
         proof = null; passiveProof = null; proofRevoked = false
         lastFrameAt = null

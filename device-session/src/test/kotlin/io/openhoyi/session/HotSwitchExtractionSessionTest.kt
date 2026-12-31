@@ -121,4 +121,82 @@ class HotSwitchExtractionSessionTest {
         assertEquals(StopReason.TARGET_WEIGHT, controller.stopReason)
         assertEquals(1, stopCount)
     }
+
+    @Test fun preflightTareBaselineWithZeroTargetEstablishesDisplayBaselineWithoutUnderlyingTargetStop() {
+        var now = 1_000L
+        var tareCount = 0
+        var startCount = 0
+        var stopCount = 0
+        var scaleReady = true
+        val coffee = object : CoffeeControl {
+            override val ready: Boolean = true
+            override fun prepareStart(parameters: StartParameters): Boolean = true
+            override fun startConditionsValid(parameters: StartParameters): Boolean = true
+            override fun start(parameters: StartParameters, beforeDispatch: () -> Boolean, done: (OperationResult) -> Unit) {
+                startCount++
+                done(OperationResult.Success())
+            }
+            override fun stop(done: (OperationResult) -> Unit) {
+                stopCount++
+                done(OperationResult.Success())
+            }
+        }
+        val scale = object : ScaleControl {
+            override val ready: Boolean get() = scaleReady
+            override val startAllowed: Boolean = true
+            override val capabilities: ScaleCapabilities = ScaleObservationDecoder.bookooCapabilities
+            override fun tare(beforeDispatch: () -> Boolean, done: (OperationResult) -> Unit) {
+                tareCount++
+                done(OperationResult.Success())
+            }
+        }
+        val controller = ExtractionController(coffee, scale, { now })
+        controller.weight(WeightReading(12_300, now)) // 123g cup on scale
+
+        val stage0 = HotSwitchFrameBuilder.build(HotSwitchStageMode.FLOW, 30, 93, 180)
+        assertTrue(
+            controller.start(
+                parameters = stage0,
+                targetHundredthsGram = 0,
+                compensationHundredthsGram = 0,
+                suppressAutomaticTare = false,
+                allowThermalLeadStart = false,
+                requirePreflightTareBaseline = true,
+            ) { true },
+        )
+        // Must run pre-start tare BEFORE sending coffee start frame!
+        assertEquals(ExtractionState.STARTING, controller.state)
+        assertTrue(controller.preparingScale)
+        assertEquals(1, tareCount)
+        assertEquals(0, startCount)
+
+        // Post-tare zero reading arrives -> coffee starts and confirmedDisplayBaseline is established!
+        now = 1_300L
+        controller.weight(WeightReading(5, now))
+        assertEquals(ExtractionState.RUNNING, controller.state)
+        assertEquals(1, startCount)
+        val baseline = controller.displayTareBaseline
+        assertNotNull("displayTareBaseline must be established even when target==0", baseline)
+        assertEquals(5, baseline!!.baselineHundredthsGram)
+        assertEquals(controller.displayShotSerial, baseline.shotSerial)
+
+        // Advance past 15s and 50g beverage weight -> NO redundant +1.5s tare and NO underlying target stop!
+        now = 4_000L
+        controller.tick()
+        assertEquals(1, tareCount)
+        now = 16_000L
+        controller.machineFrame(frame80(sec = 15, pressureTenths = 90, waterTenths = 600), now)
+        controller.weight(WeightReading(5_005, now))
+        controller.tick()
+        assertEquals(ExtractionState.RUNNING, controller.state)
+        assertEquals(0, stopCount)
+
+        // True scale disconnect mid-shot still safely stops with SCALE_UNAVAILABLE.
+        scaleReady = false
+        now = 16_500L
+        controller.tick()
+        assertEquals(ExtractionState.STOP_REQUESTED, controller.state)
+        assertEquals(StopReason.SCALE_UNAVAILABLE, controller.stopReason)
+        assertEquals(1, stopCount)
+    }
 }
