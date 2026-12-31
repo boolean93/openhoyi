@@ -4,6 +4,9 @@ import android.content.Context
 
 /** Presentation derives each unit from the complete mode parameters, never from pressureLogic. */
 internal fun Context.profileModeLabel(doc: CustomCurveDocument): String {
+    if (doc.isAdvancedMode) {
+        return getString(R.string.advanced_mode_badge_full)
+    }
     val preview = CurveStageParameters.preview(doc)
     return getString(when {
         !preview.renderable -> R.string.flow_curve_unknown_mode
@@ -33,6 +36,14 @@ internal fun Context.profileTargetHeading(doc: CustomCurveDocument): String {
 }
 
 internal fun profileTableTarget(doc: CustomCurveDocument, index: Int): String {
+    doc.advancedProfile?.stages?.getOrNull(index)?.let { st ->
+        return when (st.action) {
+            AdvancedCurveProfile.StageAction.BLOOM -> "0.0 bar"
+            AdvancedCurveProfile.StageAction.FLOW -> "${CurveDraftNumber.format(st.targetTenths, 1)} mL/s"
+            AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+            AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> "${CurveDraftNumber.format(st.targetTenths, 1)} bar"
+        }
+    }
     val preview = CurveStageParameters.preview(doc)
     val stage = preview.stages[index]
     if (stage.unit == CurveStageParameters.Unit.RAW_UNKNOWN) return stage.target.toString()
@@ -56,6 +67,9 @@ internal fun Context.profileConfigurationSummary(doc: CustomCurveDocument): Stri
 }
 
 internal fun Context.profileExecutionSummary(doc: CustomCurveDocument): String = getString(when {
+    doc.advancedProfile != null -> if (doc.advancedProfile.requiresScale)
+        R.string.advanced_execution_summary_scale
+    else R.string.advanced_execution_summary_app_only
     doc.controlMode == CustomCurveDocument.ControlMode.FLOW_RAW -> R.string.flow_curve_missing_modes_short
     doc.configuration?.let { !it.variableFlowLogic && it.pressureLogic } == true -> R.string.follow_firmware_required
     CustomCurveAdapter.profile(doc, false)?.parameters?.let(io.openhoyi.session.CustomCurveFirmwarePolicy::requiresReviewedFlowProfile) == true -> R.string.flow_curve_parameters_require_114

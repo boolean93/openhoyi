@@ -19,6 +19,15 @@ internal object CustomCurveFingerprint {
                     .append(',').append(c.firstDurationSeconds).append(',').append(c.compensationHundredthsGram)
                 c.inactiveStages.forEach { append(';').append(it.target).append(',').append(it.waterTenthsMl) }
             }
+            document.advancedProfile?.let { adv ->
+                append("|advanced-v4=").append(adv.compensationHundredthsGram)
+                adv.stages.forEach { s ->
+                    append(';').append(s.action.name).append(',').append(s.targetTenths)
+                        .append(',').append(s.exitType.name).append(',').append(s.exitValue)
+                        .append(',').append(s.safetyTimeoutSeconds ?: -1)
+                        .append(',').append(s.safetyWaterMl ?: -1)
+                }
+            }
         }
         return java.security.MessageDigest.getInstance("SHA-256")
             .digest(normalized.toByteArray(Charsets.UTF_8))

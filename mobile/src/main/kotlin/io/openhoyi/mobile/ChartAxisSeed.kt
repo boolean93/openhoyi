@@ -46,6 +46,28 @@ internal object ChartAxisSeed {
         return base
     }
 
+    fun fromAdvanced(
+        advanced: AdvancedCurveProfile,
+        temperatureC: Int,
+        targetOverrideHundredthsGram: Int? = null,
+    ): Map<ChartMetric, ChartRange> {
+        val peakPressure = advanced.stages
+            .filter { it.action.isPressure }
+            .maxOfOrNull { it.targetTenths }
+        val peakFlow = advanced.stages
+            .filter { it.action.isFlow }
+            .maxOfOrNull { it.targetTenths }
+        val effectiveTarget = (targetOverrideHundredthsGram ?: advanced.finalTargetWeightHundredthsGram)
+            .takeIf { it > 0 }
+        return ranges(
+            peakPressureTenthsBar = peakPressure,
+            targetWeightHundredthsGram = effectiveTarget,
+            temperatureC = temperatureC,
+            maximumWaterMl = advanced.totalSafetyWaterBudgetMl.takeIf { it > 0 },
+            flowTargetTenthsMlPerSecond = peakFlow,
+        )
+    }
+
     /** Pure target rules shared with unit tests; missing inputs simply omit that metric. */
     fun ranges(
         peakPressureTenthsBar: Int?,

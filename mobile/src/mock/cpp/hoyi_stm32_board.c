@@ -930,16 +930,24 @@ hoyi_board_t *hoyi_board_create(const uint8_t *firmware, size_t firmware_len,
     }
     uc_mem_write(b->uc, load_base, firmware, firmware_len);
 
-    /* If OTA app image embeds a bootloader at 0xD89C (with length at 0x113B4),
+    /* If OTA app image embeds a bootloader (at 0xD89C on 1.1.4 or 0xD8E4 on 1.1.5),
      * place that bootloader at 0x08000000 just like a real flashed STM32F103,
      * so startup's byte-by-byte bootloader comparison matches and skips flash erase. */
-    if (load_base == APP_DEFAULT_BASE && firmware_len >= 0x113B8u) {
-        uint32_t loader_len = read_u32_le(firmware + 0x113B4u);
-        uint32_t loader_reset = read_u32_le(firmware + 0xD89Cu + 4u);
-        if (loader_len > 0 && loader_len <= 0x5000u &&
-            0xD89Cu + loader_len <= firmware_len &&
-            loader_reset >= FLASH_BASE && loader_reset < APP_DEFAULT_BASE) {
-            uc_mem_write(b->uc, FLASH_BASE, firmware + 0xD89Cu, loader_len);
+    if (load_base == APP_DEFAULT_BASE) {
+        static const uint32_t cand_off[2] = {0xD89Cu, 0xD8E4u};
+        for (int ci = 0; ci < 2; ci++) {
+            uint32_t loff = cand_off[ci];
+            if (loff + 8u <= firmware_len) {
+                uint32_t loader_sp = read_u32_le(firmware + loff);
+                uint32_t loader_reset = read_u32_le(firmware + loff + 4u);
+                if (loader_sp >= SRAM_BASE && loader_sp <= SRAM_BASE + SRAM_SIZE &&
+                    loader_reset >= FLASH_BASE && loader_reset < APP_DEFAULT_BASE) {
+                    size_t avail = firmware_len - loff;
+                    if (avail > 0x5000u) avail = 0x5000u;
+                    uc_mem_write(b->uc, FLASH_BASE, firmware + loff, avail);
+                    break;
+                }
+            }
         }
     }
 

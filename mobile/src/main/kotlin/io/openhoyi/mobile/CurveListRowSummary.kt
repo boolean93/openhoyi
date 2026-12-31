@@ -66,6 +66,26 @@ internal object CurveListRowSummary {
             val usageBadge = usageCount?.takeIf { it > 0L }?.let(formatUsage)
             return RowText(summaryParts.joinToString(" · "), usageBadge)
         }
+        val advanced = item.customDocument?.advancedProfile
+        if (advanced != null) {
+            val summaryParts = buildList {
+                add("${advanced.stages.size}段")
+                if (advanced.stages.size <= 4) {
+                    stageProfile(preview)?.let(::add)
+                } else {
+                    add(when {
+                        advanced.isMixedMode -> "压/流"
+                        advanced.hasFlow -> "变流"
+                        else -> "变压"
+                    })
+                }
+                val finalWeight = advanced.finalTargetWeightHundredthsGram
+                if (finalWeight > 0) add(formatWeight(finalWeight))
+                else add("${advanced.totalSafetyWaterBudgetMl}mL")
+            }
+            val usageBadge = usageCount?.takeIf { it > 0L }?.let(formatUsage)
+            return RowText(summaryParts.joinToString(" · "), usageBadge)
+        }
         val hasRawUnknown = preview.stages.any { it.unit == CurveStageParameters.Unit.RAW_UNKNOWN }
         val subtitleParts = buildList {
             if (hasRawUnknown) {

@@ -93,15 +93,21 @@ internal sealed interface DecodedCurveShare {
 internal object CurveShareCodec {
     private const val VERSION_V1 = 0x01
     private const val VERSION_V2 = 0x02
-    const val MAX_SUPPORTED_VERSION = VERSION_V2
+    private const val VERSION_V3 = 0x03
+    const val MAX_SUPPORTED_VERSION = VERSION_V3
     private const val MAX_PAYLOAD_CHARS = 2048
     private const val MAX_NAME_BYTES = 300
+    private val V3_CATEGORIES = listOf("深烘", "中烘", "浅烘", "超萃")
 
     const val PAGES_BASE_URL = "https://boolean93.github.io/openhoyi/curve/#"
     const val DEEP_LINK_PREFIX = "openhoyi://curve#"
 
     fun encodePayload(document: CustomCurveDocument, includeUuid: Boolean = false): String {
-        val body = encodeV1Body(document, includeUuid)
+        val body = if (document.isAdvancedMode) {
+            encodeV3Body(document, includeUuid)
+        } else {
+            encodeV1Body(document, includeUuid)
+        }
         return finalizeFrame(body)
     }
 
@@ -214,6 +220,7 @@ internal object CurveShareCodec {
         return when (version) {
             VERSION_V1 -> DecodedCurveShare.SingleCurve(decodeV1Body(bytes, 0, limit))
             VERSION_V2 -> DecodedCurveShare.Sequence(decodeV2Body(bytes, 0, limit))
+            VERSION_V3 -> DecodedCurveShare.SingleCurve(decodeV3Body(bytes, 0, limit))
             else -> throw IllegalArgumentException("Unsupported curve share version: $version")
         }
     }
@@ -647,6 +654,138 @@ internal object CurveShareCodec {
         }
         require(offset == end) { "Unexpected trailing bytes in sequence payload" }
         return doc.also { it.validate() }
+    }
+
+    private fun encodeV3Body(document: CustomCurveDocument, includeUuid: Boolean): ByteArray {
+        document.validate()
+        val advanced = requireNotNull(document.advancedProfile) { "v3 share payload requires advancedProfile" }
+        val nameBytes = document.name.toByteArray(Charsets.UTF_8)
+        require(nameBytes.isNotEmpty() && nameBytes.size <= MAX_NAME_BYTES) { "Curve name UTF-8 size out of range" }
+        val canEmbedUuid = includeUuid && document.id.startsWith("draft-")
+        val categoryIdx = document.category?.let { V3_CATEGORIES.indexOf(it) }?.takeIf { it >= 0 }
+        val flags = (if (canEmbedUuid) 0x01 else 0) or (if (categoryIdx != null) 0x02 else 0)
+
+        val out = ByteArrayOutputStream(96 + nameBytes.size + advanced.stages.size * 16)
+        out.write(VERSION_V3)
+        out.write(flags)
+        if (canEmbedUuid) {
+            val uuid = UUID.fromString(document.id.removePrefix("draft-"))
+            writeLong(out, uuid.mostSignificantBits)
+            writeLong(out, uuid.leastSignificantBits)
+        }
+        out.write(document.temperatureC and 0xFF)
+        writeU16(out, document.targetHundredthsGram)
+        writeU16(out, advanced.compensationHundredthsGram and 0xFFFF)
+        if (categoryIdx != null) {
+            out.write(categoryIdx and 0xFF)
+        }
+        out.write(advanced.stages.size and 0xFF)
+        advanced.stages.forEach { st ->
+            val stNameBytes = st.name.toByteArray(Charsets.UTF_8)
+            require(stNameBytes.size <= 120) { "Stage name UTF-8 size out of range" }
+            val packed = (st.action.code and 0x07) or
+                ((st.exitType.code and 0x07) shl 3) or
+                (if (st.safetyTimeoutSeconds != null) 0x40 else 0) or
+                (if (st.safetyWaterMl != null) 0x80 else 0)
+            out.write(packed)
+            out.write(st.targetTenths and 0xFF)
+            writeU16(out, st.exitValue)
+            st.safetyTimeoutSeconds?.let { out.write(it and 0xFF) }
+            st.safetyWaterMl?.let { writeU16(out, it) }
+            out.write(stNameBytes.size and 0xFF)
+            out.write(stNameBytes)
+        }
+        writeU16(out, nameBytes.size)
+        out.write(nameBytes)
+        return out.toByteArray()
+    }
+
+    private fun decodeV3Body(bytes: ByteArray, start: Int, end: Int): CustomCurveDocument {
+        val bodyLen = end - start
+        require(bodyLen >= 10) { "Advanced curve payload truncated" }
+        var offset = start
+        fun need(count: Int) { require(offset + count <= end) { "Advanced curve payload truncated" } }
+        fun nextU8(): Int { need(1); return bytes[offset++].toInt() and 0xFF }
+        fun nextU16(): Int { need(2); val value = readU16(bytes, offset); offset += 2; return value }
+        fun nextI16(): Int = nextU16().toShort().toInt()
+        fun nextLong(): Long {
+            need(8)
+            var result = 0L
+            repeat(8) { result = (result shl 8) or (bytes[offset++].toLong() and 0xFFL) }
+            return result
+        }
+
+        val version = nextU8()
+        require(version == VERSION_V3) { "Invalid v3 curve version: $version" }
+        val flags = nextU8()
+        require((flags and 0xFC) == 0) { "Unknown v3 curve flag bits" }
+        val hasUuid = (flags and 0x01) != 0
+        val hasCategory = (flags and 0x02) != 0
+        val id = if (hasUuid) {
+            "draft-${UUID(nextLong(), nextLong())}"
+        } else {
+            val prefix = "openhoyi-share-v3:".toByteArray(Charsets.UTF_8)
+            val seed = ByteArray(prefix.size + bodyLen)
+            prefix.copyInto(seed, 0)
+            bytes.copyInto(seed, prefix.size, start, end)
+            "draft-${UUID.nameUUIDFromBytes(seed)}"
+        }
+        val temperatureC = nextU8()
+        val targetHundredthsGram = nextU16()
+        val compensation = nextI16()
+        val category = if (hasCategory) {
+            val idx = nextU8()
+            require(idx in V3_CATEGORIES.indices) { "Invalid v3 category index" }
+            V3_CATEGORIES[idx]
+        } else null
+        val stageCount = nextU8()
+        require(stageCount in 1..AdvancedCurveProfile.MAX_STAGES) { "Advanced stage count out of range" }
+        val stages = List(stageCount) {
+            val packed = nextU8()
+            val action = AdvancedCurveProfile.StageAction.fromCode(packed and 0x07)
+            val exitType = AdvancedCurveProfile.ExitConditionType.fromCode((packed ushr 3) and 0x07)
+            val hasTimeout = (packed and 0x40) != 0
+            val hasWater = (packed and 0x80) != 0
+            val targetTenths = nextU8()
+            val exitValue = nextU16()
+            val safetyTimeout = if (hasTimeout) nextU8() else null
+            val safetyWater = if (hasWater) nextU16() else null
+            val stNameLen = nextU8()
+            require(stNameLen <= 120) { "Invalid stage name length" }
+            need(stNameLen)
+            val stName = if (stNameLen == 0) "" else decodeUtf8(bytes, offset, stNameLen)
+            offset += stNameLen
+            AdvancedCurveProfile.Stage(
+                name = stName,
+                action = action,
+                targetTenths = targetTenths,
+                exitType = exitType,
+                exitValue = exitValue,
+                safetyTimeoutSeconds = safetyTimeout,
+                safetyWaterMl = safetyWater,
+            )
+        }
+        val nameLen = nextU16()
+        require(nameLen in 1..MAX_NAME_BYTES) { "Invalid curve name length" }
+        need(nameLen)
+        val name = decodeUtf8(bytes, offset, nameLen)
+        offset += nameLen
+        require(offset == end) { "Unexpected trailing bytes in v3 curve payload" }
+        val advanced = AdvancedCurveProfile(stages, compensation).also { it.validate() }
+        return CustomCurveDocument(
+            id = id,
+            name = name,
+            temperatureC = temperatureC,
+            targetHundredthsGram = targetHundredthsGram,
+            controlMode = if (advanced.hasFlow && !advanced.hasPressure) {
+                CustomCurveDocument.ControlMode.FLOW
+            } else CustomCurveDocument.ControlMode.PRESSURE,
+            stages = advanced.legacySummaryStages(),
+            totalWaterLimitMl = advanced.totalSafetyWaterBudgetMl,
+            configuration = null,
+            category = category,
+            advancedProfile = advanced,
+        ).also { it.validate() }
     }
 
     private fun finalizeFrame(body: ByteArray): String {

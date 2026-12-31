@@ -288,21 +288,22 @@ class CurveShareCodecTest {
             return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw)
         }
 
-        val futureV3 = frame(version = 3, body = byteArrayOf(0x01, 0x02, 0x03))
+        val futureVersion = CurveShareCodec.MAX_SUPPORTED_VERSION + 1
+        val futurePayload = frame(version = futureVersion, body = byteArrayOf(0x01, 0x02, 0x03))
         for (input in listOf(
-            CurveShareCodec.PAGES_BASE_URL + futureV3,
-            CurveShareCodec.DEEP_LINK_PREFIX + futureV3,
+            CurveShareCodec.PAGES_BASE_URL + futurePayload,
+            CurveShareCodec.DEEP_LINK_PREFIX + futurePayload,
         )) {
             val error = runCatching { CurveShareCodec.decodeAnyImportInput(input) }.exceptionOrNull()
             assertTrue("Expected UnsupportedCurveShareVersionException for $input, got $error",
                 error is UnsupportedCurveShareVersionException)
             val versionError = error as UnsupportedCurveShareVersionException
-            assertEquals(3, versionError.foundVersion)
+            assertEquals(futureVersion, versionError.foundVersion)
             assertEquals(CurveShareCodec.MAX_SUPPORTED_VERSION, versionError.maxSupportedVersion)
         }
 
-        val corruptedV3 = frame(version = 3, body = byteArrayOf(0x01, 0x02, 0x03), corruptCrc = true)
-        val corruptedError = runCatching { CurveShareCodec.decodeSharePayload(corruptedV3) }.exceptionOrNull()
+        val corruptedFuture = frame(version = futureVersion, body = byteArrayOf(0x01, 0x02, 0x03), corruptCrc = true)
+        val corruptedError = runCatching { CurveShareCodec.decodeSharePayload(corruptedFuture) }.exceptionOrNull()
         assertTrue(corruptedError is IllegalArgumentException && corruptedError !is UnsupportedCurveShareVersionException)
 
         val zeroVersion = frame(version = 0, body = byteArrayOf(0x01, 0x02, 0x03))

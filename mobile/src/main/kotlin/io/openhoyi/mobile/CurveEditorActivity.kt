@@ -39,6 +39,10 @@ class CurveEditorActivity : ThemedActivity() {
     private var selectedCategory: String? = null
     private var selectedStageIndex = 0
     private var advancedExpanded = false
+    private var advancedMode = false
+    private var advancedProfile = AdvancedCurveCatalog.templates().first().profile
+    private var advancedTempC = 93
+    private var advancedStageIndex = 0
     private var manualEdit: CustomCurveStore.ManualEdit? = null
     private var sourceDocument: CustomCurveDocument? = null
 
@@ -81,8 +85,13 @@ class CurveEditorActivity : ThemedActivity() {
                 listOf(CustomCurveDocument.Stage(30, 150), CustomCurveDocument.Stage(90, 400)),
             )
             localSource -> manualEdit?.document ?: store.find(sourceId)
-            else -> (application as MobileApplication).curves.find(sourceId)?.takeIf { it.factoryCurve != null }
-                ?.let { item -> runCatching { CustomCurveDocument.fromLibraryItem(item, draftId) }.getOrNull() }
+            else -> (application as MobileApplication).curves.find(sourceId)?.let { item ->
+                when {
+                    item.customDocument?.isBuiltInPreset == true -> item.customDocument.copy(id = draftId)
+                    item.factoryCurve != null -> runCatching { CustomCurveDocument.fromLibraryItem(item, draftId) }.getOrNull()
+                    else -> null
+                }
+            }
         }
         if (source == null) {
             HoyiUi.label(this, body, getString(if (aiRequested) R.string.ai_curve_editor_expired else R.string.profiles_missing), 17)
@@ -109,6 +118,12 @@ class CurveEditorActivity : ThemedActivity() {
         selectedStageIndex = savedInstanceState?.getInt("selectedStageIndex") ?: 0
         advancedExpanded = savedInstanceState?.getBoolean("advancedExpanded") ?: false
         stageCount = savedInstanceState?.getInt("stageCount") ?: source.stages.size
+        advancedMode = savedInstanceState?.getBoolean("advancedMode") ?: source.isAdvancedMode
+        advancedProfile = savedInstanceState?.getString("advancedProfileJson")?.let { raw ->
+            runCatching { AdvancedCurveProfile.fromJson(org.json.JSONObject(raw)) }.getOrNull()
+        } ?: source.advancedProfile ?: AdvancedCurveMapper.fromTraditional(source)
+        advancedTempC = savedInstanceState?.getInt("advancedTempC") ?: source.temperatureC
+        advancedStageIndex = savedInstanceState?.getInt("advancedStageIndex") ?: 0
 
         val sections = TaskCurveEditorForm(this, body, style)
         form = sections
@@ -917,7 +932,7 @@ class CurveEditorActivity : ThemedActivity() {
         }
         sections.setAdvancedExpanded(advancedExpanded)
 
-        fun parsed(): CustomCurveDocument {
+        fun parsedTraditional(): CustomCurveDocument {
             val targetTemperature = try { CurveMetadataInput.temperature(temperature.text.toString()) }
                 catch (_: IllegalArgumentException) { throw FieldFailure("temperature", R.string.profiles_temperature) }
             val targetCup = try { CurveMetadataInput.targetWeight(cup.text.toString()) }
@@ -985,6 +1000,28 @@ class CurveEditorActivity : ThemedActivity() {
                 config,
                 category = selectedCategory,
             ).also { it.validate() }
+        }
+
+        fun parsed(): CustomCurveDocument {
+            if (advancedMode) {
+                val cleanName = name.text.toString().trim()
+                if (cleanName.isEmpty()) throw FieldFailure("name", R.string.profiles_name)
+                return CustomCurveDocument(
+                    id = draftId,
+                    name = cleanName,
+                    temperatureC = advancedTempC.coerceIn(CurveMetadataInput.temperatureRange),
+                    targetHundredthsGram = advancedProfile.finalTargetWeightHundredthsGram,
+                    controlMode = if (advancedProfile.hasFlow && !advancedProfile.hasPressure) {
+                        CustomCurveDocument.ControlMode.FLOW
+                    } else CustomCurveDocument.ControlMode.PRESSURE,
+                    stages = advancedProfile.legacySummaryStages(),
+                    totalWaterLimitMl = advancedProfile.totalSafetyWaterBudgetMl,
+                    configuration = null,
+                    category = selectedCategory,
+                    advancedProfile = advancedProfile,
+                ).also { it.validate() }
+            }
+            return parsedTraditional()
         }
 
         fun showError(failure: Throwable) {
@@ -1108,6 +1145,164 @@ class CurveEditorActivity : ThemedActivity() {
         refreshStageVisibility()
         units()
         sections.restore(savedInstanceState, fields)
+
+        // Traditional <-> Advanced Mode Switch + Dual-Viewport Advanced Curve Pane
+        val presetNames = AdvancedCurveCatalog.templates().map { getString(it.nameRes) }.toSet()
+        lateinit var editorModeSwitch: CurveEditorSegments
+        lateinit var advancedPane: AdvancedCurveEditorPane
+        advancedPane = AdvancedCurveEditorPane(
+            activity = this,
+            style = style.visual,
+            wideLandscape = sections.wideLandscape,
+            onProfileChanged = { next, nextTempC ->
+                advancedProfile = next
+                advancedTempC = nextTempC
+                advancedStageIndex = advancedPane.selectedStageIndex
+                error.text = ""
+            },
+            onTemplateSelected = { preset ->
+                advancedProfile = preset.profile
+                advancedTempC = preset.temperatureC
+                advancedStageIndex = 0
+                advancedPane.bind(advancedProfile, advancedTempC, 0)
+                val curName = name.text.toString().trim()
+                if (curName.isEmpty() || curName == getString(R.string.profiles_default_name) || curName in presetNames) {
+                    name.setText(getString(preset.nameRes))
+                }
+                error.text = ""
+            },
+        )
+        sections.advancedBodyHost.addView(advancedPane, LinearLayout.LayoutParams(-1, -1))
+
+        fun syncEditorModeUi() {
+            sections.setAdvancedMode(advancedMode)
+            advTrigger.visibility = if (advancedMode) View.GONE else View.VISIBLE
+            editorModeSwitch.select(advancedMode)
+            if (advancedMode) {
+                advancedPane.bind(advancedProfile, advancedTempC, advancedStageIndex)
+            }
+        }
+
+        fun snapshotTraditionalForUpgrade(): CustomCurveDocument {
+            return runCatching { parsedTraditional() }.getOrElse {
+                val safeTemp = runCatching { CurveMetadataInput.temperature(temperature.text.toString()) }
+                    .getOrDefault(source.temperatureC)
+                val safeCup = runCatching { CurveMetadataInput.targetWeight(cup.text.toString()) }
+                    .getOrDefault(source.targetHundredthsGram)
+                val liveStages = (0 until stageCount).map { idx ->
+                    val t = runCatching { CurveDraftNumber.parse(fields.getValue("target-$idx").text.toString(), 1) }
+                        .getOrDefault(if (flowMode) 25 else 90).coerceIn(10, if (flowMode) 100 else 120)
+                    val w = runCatching { CurveDraftNumber.parse(fields.getValue("water-$idx").text.toString(), 1) }
+                        .getOrDefault(200).coerceIn(50, 9990)
+                    CustomCurveDocument.Stage(t, w)
+                }
+                val pre = runCatching { CurveDraftNumber.parse(bloom.text.toString(), 0) }.getOrDefault(0).coerceIn(0, 127)
+                val dur = runCatching { CurveDraftNumber.parse(duration.text.toString(), 0) }.getOrDefault(0).coerceIn(0, 254)
+                val cfg = CustomCurveDocument.Configuration(
+                    pressureLogic = pressureLogic,
+                    variableFlowLogic = flowMode,
+                    firstSegmentFlowMode = flowMode && firstFlow,
+                    preinfusionSeconds = pre,
+                    firstDurationSeconds = dur,
+                    compensationHundredthsGram = 0,
+                    inactiveStages = List((4 - liveStages.size).coerceAtLeast(0)) { CustomCurveDocument.Stage(0, 0) },
+                )
+                CustomCurveDocument(
+                    id = draftId,
+                    name = name.text.toString().trim().ifEmpty { source.name },
+                    temperatureC = safeTemp,
+                    targetHundredthsGram = safeCup,
+                    controlMode = if (flowMode) CustomCurveDocument.ControlMode.FLOW else CustomCurveDocument.ControlMode.PRESSURE,
+                    stages = liveStages,
+                    configuration = cfg,
+                    category = selectedCategory,
+                )
+            }
+        }
+
+        fun applyDowngradeToTraditional(profile: AdvancedCurveProfile) {
+            val trad = AdvancedCurveMapper.toTraditionalDocument(
+                id = draftId,
+                name = name.text.toString().trim().ifEmpty { source.name },
+                temperatureC = advancedTempC,
+                category = selectedCategory,
+                profile = profile,
+            )
+            temperature.setText(trad.temperatureC.toString())
+            cup.setText(CurveDraftNumber.format(trad.targetHundredthsGram, 2))
+            flowMode = trad.controlMode == CustomCurveDocument.ControlMode.FLOW
+            firstFlow = trad.configuration?.firstSegmentFlowMode == true
+            pressureLogic = trad.configuration?.pressureLogic == true
+            stageCount = trad.stages.size.coerceIn(1, 4)
+            for (i in 0..3) {
+                val st = trad.stages.getOrNull(i)
+                fields.getValue("target-$i").setText(st?.let { CurveDraftNumber.format(it.target, 1) }.orEmpty())
+                fields.getValue("water-$i").setText(st?.let { CurveDraftNumber.format(it.waterTenthsMl, 1) }.orEmpty())
+            }
+            bloom.setText((trad.configuration?.preinfusionSeconds ?: 0).toString())
+            duration.setText((trad.configuration?.firstDurationSeconds ?: 0).toString())
+            selectedStageIndex = 0
+            advancedMode = false
+            refreshStageVisibility()
+            units()
+            syncEditorModeUi()
+        }
+
+        editorModeSwitch = CurveEditorSegments(
+            this,
+            style.visual,
+            getString(R.string.curve_editor_mode_traditional),
+            getString(R.string.curve_editor_mode_advanced),
+        ).apply {
+            tag = "product/form/curve-editor/editor-mode"
+            compact()
+            applySegmentPalette(this, flowAccent = false)
+            select(advancedMode)
+            sections.editorModeHost.addView(this, LinearLayout.LayoutParams(-2, -2))
+            onSelected = { wantAdvanced ->
+                if (wantAdvanced && !advancedMode) {
+                    val liveTrad = snapshotTraditionalForUpgrade()
+                    advancedProfile = AdvancedCurveMapper.fromTraditional(liveTrad)
+                    advancedTempC = liveTrad.temperatureC
+                    advancedStageIndex = 0
+                    advancedMode = true
+                    syncEditorModeUi()
+                } else if (!wantAdvanced && advancedMode) {
+                    val check = AdvancedCurveMapper.checkDowngrade(advancedProfile)
+                    if (check.lossless) {
+                        applyDowngradeToTraditional(advancedProfile)
+                    } else {
+                        select(true)
+                        val bullets = check.reasons.joinToString("\n• ", prefix = "• ") { reason ->
+                            when (reason) {
+                                AdvancedCurveMapper.DowngradeReason.TOO_MANY_STAGES ->
+                                    getString(R.string.advanced_downgrade_reason_stages, advancedProfile.stages.size)
+                                AdvancedCurveMapper.DowngradeReason.MIXED_PRESSURE_FLOW ->
+                                    getString(R.string.advanced_downgrade_reason_mixed)
+                                AdvancedCurveMapper.DowngradeReason.WEIGHT_STAGE_CUTS,
+                                AdvancedCurveMapper.DowngradeReason.MID_TIME_STAGE_CUTS ->
+                                    getString(R.string.advanced_downgrade_reason_weight)
+                                AdvancedCurveMapper.DowngradeReason.UNSUPPORTED_BLOOM_POSITION ->
+                                    getString(R.string.advanced_downgrade_reason_bloom)
+                                AdvancedCurveMapper.DowngradeReason.SAFETY_GUARD_OVERRIDES ->
+                                    getString(R.string.advanced_downgrade_reason_safety)
+                            }
+                        }
+                        AppDialog.show(
+                            AlertDialog.Builder(this@CurveEditorActivity)
+                                .setTitle(R.string.advanced_downgrade_title)
+                                .setMessage(getString(R.string.advanced_downgrade_message, bullets))
+                                .setNegativeButton(R.string.advanced_downgrade_stay, null)
+                                .setPositiveButton(R.string.advanced_downgrade_confirm) { _, _ ->
+                                    applyDowngradeToTraditional(advancedProfile)
+                                }
+                                .create(),
+                        )
+                    }
+                }
+            }
+        }
+        syncEditorModeUi()
 
         // 8. Fixed Bottom Footer: [Advanced Trigger]  ...  [Cancel] [Save Copy?] [Save] [Save & Use]
         val actionButtons = mutableListOf<Button>()
@@ -1277,6 +1472,13 @@ class CurveEditorActivity : ThemedActivity() {
 
     private fun hasUnsavedChanges(): Boolean {
         val source = sourceDocument?.takeIf { it.isEditable } ?: return false
+        if (advancedMode != source.isAdvancedMode) return true
+        if (advancedMode) {
+            return advancedProfile != source.advancedProfile ||
+                advancedTempC != source.temperatureC ||
+                selectedCategory != source.category ||
+                fields["name"]?.text?.toString() != originalInput["name"]
+        }
         return stageCount != source.stages.size ||
             selectedCategory != source.category ||
             flowMode != (source.controlMode == CustomCurveDocument.ControlMode.FLOW) ||
@@ -1316,6 +1518,10 @@ class CurveEditorActivity : ThemedActivity() {
         outState.putString("selectedCategory", selectedCategory)
         outState.putInt("selectedStageIndex", selectedStageIndex)
         outState.putBoolean("advancedExpanded", advancedExpanded)
+        outState.putBoolean("advancedMode", advancedMode)
+        outState.putString("advancedProfileJson", advancedProfile.toJson().toString())
+        outState.putInt("advancedTempC", advancedTempC)
+        outState.putInt("advancedStageIndex", advancedStageIndex)
         sourceDocument?.let { outState.putString("sourceDocument", it.encode()) }
         manualEdit?.let {
             outState.putString("manualEditEpoch", it.epoch)

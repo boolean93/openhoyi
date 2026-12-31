@@ -391,7 +391,7 @@ internal class TaskProductStageRenderer(private val view: CurveStageView, privat
             val origin = center - textPaint.measureText(value) / 2
             val glyph = RectF(origin + local.left, baseline + local.top, origin + local.right, baseline + local.bottom)
             val protection = RectF(glyph).apply { inset(-protectionPadding, -protectionPadding) }
-            TargetLabel(index, value, center, baseline, if (share) palette.stageColors[index] else palette.pressure, glyph, protection)
+            TargetLabel(index, value, center, baseline, if (share) palette.stageColors[index % palette.stageColors.size] else palette.pressure, glyph, protection)
         }
         targetLabels.forEach { target ->
             evidence.put(JSONObject().put("operation", "targetLabelProtection").put("targetIndex", target.index)
@@ -400,7 +400,7 @@ internal class TaskProductStageRenderer(private val view: CurveStageView, privat
                 .put("paddingPx", protectionPadding).put("measurement", "same_actual_Paint_getTextBounds_and_measureText_as_targetLabel_draw"))
         }
         if (share) for (index in values.indices) {
-            paint.reset(); paint.color = palette.stageColors[index]; paint.alpha = (255 * .06f).toInt()
+            paint.reset(); paint.color = palette.stageColors[index % palette.stageColors.size]; paint.alpha = (255 * .06f).toInt()
             val rect = RectF(plot.left + index * step, plot.top, plot.left + (index + 1) * step, plot.bottom)
             canvas.drawRect(rect, paint)
             evidence.put(JSONObject().put("operation", "stageBackground").put("requestedOpacity", .06)
@@ -419,7 +419,7 @@ internal class TaskProductStageRenderer(private val view: CurveStageView, privat
         line(canvas, plot.left, plot.top, plot.left, plot.bottom, palette.muted, 1f, "axis")
         line(canvas, plot.left, plot.bottom, plot.right, plot.bottom, palette.muted, 1f, "axis")
         values.forEachIndexed { index, target ->
-            val color = if (share) palette.stageColors[index] else palette.pressure
+            val color = if (share) palette.stageColors[index % palette.stageColors.size] else palette.pressure
             val center = plot.left + step * (index + .5f)
             val y = plot.bottom - plot.height() * CurveStageParameters.pressureFraction(target)
             line(canvas, center - step * (if (share) .5f else .34f), y,

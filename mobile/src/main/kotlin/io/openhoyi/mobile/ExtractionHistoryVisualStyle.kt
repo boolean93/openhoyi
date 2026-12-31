@@ -1812,6 +1812,40 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             }
         }
 
+        // Quiet horizontal dashed next-cut yield target marker for weight-driven advanced stages
+        val nextYieldG = overlay.nextCutYieldTargetGrams
+        if (nextYieldG != null && nextYieldG > 0f) {
+            val yieldSeries = data.series.firstOrNull { it.metric == ChartMetric.YIELD }
+            if (yieldSeries != null) {
+                val ty = py(nextYieldG, yieldSeries.range)
+                if (ty in box.top..box.bottom) {
+                    val yieldColor = style.liveMetric(ChartMetric.YIELD)
+                    val lastObsX = overlay.observedSegments.lastOrNull()?.let {
+                        px(it.endMs.coerceIn(timeStart, timeEnd)).coerceIn(box.left, box.right)
+                    } ?: box.left
+                    if (box.right - lastObsX > dp(16f)) {
+                        stroke.reset(); stroke.isAntiAlias = true; stroke.style = Paint.Style.STROKE
+                        stroke.color = yieldColor
+                        stroke.alpha = 155
+                        stroke.strokeWidth = dp(1.1f)
+                        stroke.pathEffect = DashPathEffect(floatArrayOf(dp(3f), dp(4f)), 0f)
+                        canvas.drawLine(lastObsX, ty, box.right, ty, stroke)
+                    }
+                    val targetTxt = context.getString(
+                        R.string.live_stage_next_yield_cut,
+                        if (nextYieldG % 1f == 0f) "${nextYieldG.toInt()}g"
+                        else String.format(Locale.ROOT, "%.1fg", nextYieldG),
+                    )
+                    labels.typeface = TaskTypography.face(context, 500)
+                    labels.color = yieldColor
+                    labels.alpha = 215
+                    labels.textAlign = Paint.Align.RIGHT
+                    val labelBaseline = (ty - dp(3f) - tagFm.descent).coerceAtLeast(box.top + dp(12f))
+                    canvas.drawText(targetTxt, box.right - dp(6f), labelBaseline, labels)
+                }
+            }
+        }
+
         accentPaint.style = Paint.Style.FILL
         stroke.color = savedStrokeColor; stroke.alpha = savedStrokeAlpha
         stroke.strokeWidth = savedStrokeWidth; stroke.pathEffect = savedStrokeEffect

@@ -196,6 +196,9 @@ class MobileApplication : Application() {
             },
             sequencesProvider = {
                 CurveSequenceCatalog.builtInItems(this) + curveSequencesResult.getOrNull()?.items().orEmpty()
+            },
+            advancedPresetsProvider = {
+                AdvancedCurveCatalog.builtInItems(this)
             })
     }
     internal val curveDeletionGuards = mutableMapOf<String, (String) -> Boolean>()

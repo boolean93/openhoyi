@@ -865,6 +865,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 // These remain synthetic and never authorize a Bluetooth write.
                 recordMachinePoint(frame, now)
             }
+            advanceHotSwitch(now)
             advanceSequence(now)
             handler.postDelayed(this, 250)
         }
@@ -1028,6 +1029,34 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private var sequenceController: SequenceExecutionController? = null
     internal fun activeSequenceStatus(nowMs: Long = elapsedNow()): SequenceExecutionController.LiveStatus? =
         sequenceController?.takeIf { it.active }?.liveStatus(nowMs)
+    private var hotSwitchController: HotSwitchExecutionController? = null
+    var advancedScaleDisconnectAlert: Boolean = false
+        private set
+    fun dismissAdvancedScaleDisconnectAlert() {
+        advancedScaleDisconnectAlert = false
+    }
+    private var perShotTargetOverrideCurveId: String? = null
+    private var perShotTargetOverrideHg: Int? = null
+    fun setPerShotTargetWeight(curveId: String, targetHundredthsGram: Int?) {
+        if (targetHundredthsGram == null) {
+            if (perShotTargetOverrideCurveId == curveId) {
+                perShotTargetOverrideCurveId = null
+                perShotTargetOverrideHg = null
+            }
+        } else {
+            perShotTargetOverrideCurveId = curveId
+            perShotTargetOverrideHg = targetHundredthsGram
+        }
+    }
+    fun perShotTargetWeight(curveId: String?): Int? =
+        if (curveId != null && curveId == perShotTargetOverrideCurveId) perShotTargetOverrideHg else null
+    internal fun activeHotSwitchStatus(nowMs: Long = elapsedNow()): HotSwitchExecutionController.LiveStatus? {
+        val hs = hotSwitchController ?: return null
+        if (!hs.active && hs.shotId != chartTraceIdentity) return null
+        val beverage = extractionScaleValue(nowMs).confirmedBeverageSample()
+            ?: series.points.lastOrNull()?.beverageHundredthsGram
+        return hs.liveStatus(nowMs, beverage)
+    }
     private val underlyingShotState: ExtractionState get() = if (mockExtractionOwner != null) mockExtractionScenario.state
         else mock?.shotState ?: hub?.extraction?.state ?: ExtractionState.IDLE
     val shotState: ExtractionState get() {
@@ -1109,6 +1138,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         return when {
             item?.sequenceDocument?.mode == CurveSequenceDocument.Mode.AUTO_POUR -> "pour_over"
             item?.sequenceDocument != null -> "custom_sequence"
+            item?.customDocument?.isAdvancedMode == true -> "custom_advanced"
             item?.customDocument != null -> "custom_single"
             item?.factoryCurve != null -> "factory"
             else -> "captured"
@@ -1117,6 +1147,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
 
     private fun resolveAnalyticsStepCount(profile: CurveProfile, item: CurveLibraryItem?): Int =
         item?.sequenceDocument?.let { sequenceController?.runs?.size ?: it.buildRuns().size }
+            ?: item?.advancedProfile?.stages?.size
             ?: item?.factoryCurve?.segmentCount
             ?: profile.parameters.segmentCount
 
@@ -1382,10 +1413,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             autoRecoverUnknownReadbacks()
             checkPendingIdleFreshStartTimeout(elapsedNow())
             if (mock == null && mockExtractionOwner == null) {
+                advanceHotSwitch(elapsedNow())
                 advanceSequence(elapsedNow())
                 evaluatePassiveScale(elapsedNow())
             }
             val current = shotState
+            if (current in setOf(ExtractionState.ENDED_OBSERVED, ExtractionState.IDLE, ExtractionState.OUTCOME_UNKNOWN)) {
+                hotSwitchController?.stopOrAbort()
+            }
             val historyState = if (v2SettingEvidence && mock == null)
                 ExtractionStartObservationPresentation.displayState(current, shotStartObservation,
                     requiresStartObservation = true, legacyFlowObserved = false)
@@ -1541,6 +1576,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             ScaleBusinessReading.live(observation, snapshot.scaleState, now)
                 ?.let(terminalWeightTracker::record)
         }
+        val hs = hotSwitchController?.takeIf { it.active }
+        if (hs != null && shotState == ExtractionState.RUNNING) {
+            val beverage = extractionScaleValue(now).confirmedBeverageSample()
+                ?: if (mock != null) observation.hundredthsGram else null
+            if (beverage != null && hs.observeBeverageWeight(beverage, now)) {
+                advanceHotSwitch(now)
+            }
+        }
         beanDoseCaptureAt(now)
         evaluatePassiveScale(now)
     }
@@ -1559,6 +1602,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
 
         if(state==DeviceState.READY)selectingDevice=false
+        if (role == DeviceRole.BOOKOO && state == DeviceState.READY) {
+            advancedScaleDisconnectAlert = false
+        }
         if (role == DeviceRole.BOOKOO && state != DeviceState.READY) {
             manualSoftwareTareOffsetHundredthsGram = null
             scaleConnectionEpoch++; beanDoseCapture.reset()
@@ -1569,6 +1615,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 rightLeverAuto.onScaleDisconnected()
                 activeShotTargetHundredthsGram = null
                 extractionScaleReadout.clearTarget()
+            }
+            val hs = hotSwitchController?.takeIf { it.active }
+            if (hs != null) {
+                val action = hs.onScaleDisconnected()
+                if (action is HotSwitchExecutionController.Action.Stop) {
+                    advancedScaleDisconnectAlert = true
+                    dispatchHotSwitchStop(action.stopReason)
+                }
             }
         }
         snapshot = if (role == DeviceRole.COFFEE) {
@@ -2475,7 +2529,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             CurveDeletionPolicy.inUse(id, dispatchingCurveId, series.curveId,
                 ShotGate.active(shotState) || scalePreflight,
                 brewPreparation.profileId, brewPreparation.active) ||
-                sequenceController?.takeIf { it.active }?.referencedCurveIds()?.contains(id) == true
+                sequenceController?.takeIf { it.active }?.referencedCurveIds()?.contains(id) == true ||
+                hotSwitchController?.takeIf { it.active }?.document?.id == id
         }
         app.feedbackPreferences.observe(ownerId) { enabled -> if (!enabled) feedbackDelivery.clear() }
         logs = app.logs
@@ -4947,8 +5002,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             PresetSlots.curveId(slot, getSharedPreferences("presets", MODE_PRIVATE)
                 .getString(PresetSlots.key(slot), null), (application as MobileApplication).curves)
         else null
-        return profileId.takeIf { it == selectedId }?.let {
-            (application as MobileApplication).curves.resolve(it, scaleWeightControlActive, slot)
+        return profileId.takeIf { it == selectedId }?.let { id ->
+            val library = (application as MobileApplication).curves
+            val item = library.find(id)
+            val overrideTarget = perShotTargetWeight(id)
+            if (item?.customDocument?.isAdvancedMode == true && overrideTarget != null && slot == 7) {
+                CustomCurveAdapter.profile(item.customDocument, scaleWeightControlActive, slot, overrideTarget)
+            } else {
+                library.resolve(id, scaleWeightControlActive, slot)
+            }
         }
     }
     /** Trusted 0x83 brew temperature compensation (tenths of °C) for the active connection, or null when unavailable. */
@@ -4991,7 +5053,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             return getString(if (CustomCurveFirmwarePolicy.isPressureFollow(unsupported.parameters))
                 R.string.follow_firmware_required else R.string.flow_editor_firmware_required)
         }
-        val configured = profile?.let { controlledCurveLibrary().find(it.id)?.customDocument?.configuration } != null
+        val customDoc = profile?.let { controlledCurveLibrary().find(it.id)?.customDocument }
+        customDoc?.advancedProfile?.let { advanced ->
+            val unsupported = advanced.stages.indices.firstOrNull { idx ->
+                val p = advanced.buildStageParameters(idx, customDoc.temperatureC, advanced.totalSafetyWaterBudgetMl)
+                !CustomCurveFirmwarePolicy.permits(p, coffeeFirmware)
+            } ?: return null
+            val p = advanced.buildStageParameters(unsupported, customDoc.temperatureC, advanced.totalSafetyWaterBudgetMl)
+            return getString(if (CustomCurveFirmwarePolicy.isPressureFollow(p))
+                R.string.follow_firmware_required else R.string.flow_editor_firmware_required)
+        }
+        val configured = customDoc?.configuration != null
         return if (configured && !CustomCurveFirmwarePolicy.permits(requireNotNull(profile).parameters, coffeeFirmware))
             getString(if (CustomCurveFirmwarePolicy.isPressureFollow(profile.parameters))
                 R.string.follow_firmware_required else R.string.flow_editor_firmware_required) else null
@@ -5010,6 +5082,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (invalidCurve) return getString(R.string.extraction_invalid_curve_block)
         if (!quietReadback && hub?.settingsSyncBlocksStart == true) return getString(R.string.ble_settings_sync_before_start)
         customCurveFirmwareBlock(profile)?.let { return it }
+        val advancedRequiresScale = profile?.let {
+            controlledCurveLibrary().find(it.id)?.customDocument?.advancedProfile?.requiresScale == true
+        } == true
+        if (advancedRequiresScale && !scaleWeightControlActive) {
+            return getString(R.string.advanced_scale_required_block)
+        }
         tareStartBlock(forTargetWeight = (profile?.targetHundredthsGram ?: 0) > 0)?.let { return it }
         val now = elapsedNow()
         val validated = profile?.let((application as MobileApplication).curves::validated) == true
@@ -5638,11 +5716,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (mock != null) {
             if (mock.isSleeping) return getString(R.string.service_shot_mock_sleeping)
             val profile = selectedCurve(profileId, slot) ?: return getString(R.string.start_block_curve_missing)
+            val mockLibItem = controlledCurveLibrary().find(profile.id)
+            if (mockLibItem?.customDocument?.advancedProfile?.requiresScale == true && !mock.scaleConnected) {
+                return getString(R.string.advanced_scale_required_block)
+            }
             if (profile.scaleMode != expectedScaleMode) return getString(R.string.service_shot_mock_scale_changed)
             if (ShotGate.active(shotState)) return getString(R.string.service_shot_mock_running)
             customCurveFirmwareBlock(profile)?.let { return it }
             studioStartBlock(profile)?.let { return it }
             val now = elapsedNow()
+            advancedScaleDisconnectAlert = false
+            hotSwitchController = null
             if (sequenceController?.active != true) {
                 sequenceController = null
                 mock.endSequenceMode()
@@ -5653,7 +5737,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             }
             if (!callerPermits()) return getString(R.string.shortcut_start_cancelled)
             val shotId = beginPreparedShot(profile.id, slot, preparation) ?: return getString(R.string.dose_start_unavailable)
-            val sequence = controlledCurveLibrary().find(profile.id)?.sequenceDocument
+            val sequence = mockLibItem?.sequenceDocument
+            val advancedDoc = mockLibItem?.customDocument?.takeIf { it.isAdvancedMode }
+            val targetOverride = perShotTargetWeight(profile.id)
             val scenarioOwner = mockExtractionOwner
             if (scenarioOwner == null) {
                 if (sequence != null) {
@@ -5668,6 +5754,17 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                     )
                     mock.startSequencePour(now, runs.first().parameters, firstPour = true)
                 } else {
+                    if (advancedDoc?.advancedProfile != null) {
+                        hotSwitchController = HotSwitchExecutionController(
+                            document = advancedDoc,
+                            profile = advancedDoc.advancedProfile,
+                            shotId = shotId,
+                            scaleMode = profile.scaleMode == true,
+                            targetOverrideHundredthsGram = targetOverride,
+                            startedAtMs = now,
+                        )
+                        setPerShotTargetWeight(profile.id, null)
+                    }
                     mock.start(now, slot, profile.parameters)
                 }
             }
@@ -5773,10 +5870,16 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             return blocked.render { id, args -> getString(id, *args) }
         }
         requireNotNull(profile)
+        val realLibItem = controlledCurveLibrary().find(profile.id)
+        if (realLibItem?.customDocument?.advancedProfile?.requiresScale == true && !scaleWeightControlActive) {
+            return getString(R.string.advanced_scale_required_block)
+        }
         customCurveFirmwareBlock(profile)?.let { return it }
         studioStartBlock(profile)?.let { return it }
         if (!current.yieldSettingsReadbackForStart()) return getString(R.string.ble_settings_sync_before_start)
         if (sequenceController?.active != true) sequenceController = null
+        advancedScaleDisconnectAlert = false
+        hotSwitchController = null
         if (current.extraction.state == ExtractionState.ENDED_OBSERVED) {
             runCatching { history?.transition(ExtractionState.ENDED_OBSERVED, stopReason, null, timing = currentTimingEvidence()) }
                 .onFailure { event(ResourceMessage(R.string.service_shot_history_failed), "shot.history_error") }
@@ -5825,6 +5928,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             brewWaitShotStarted = true
         val libraryItem = controlledCurveLibrary().find(profile.id)
         val sequence = libraryItem?.sequenceDocument
+        val advancedDoc = libraryItem?.customDocument?.takeIf { it.isAdvancedMode }
+        val targetOverride = perShotTargetWeight(profile.id)
         if (sequence != null) {
             sequenceController = SequenceExecutionController(
                 document = sequence,
@@ -5834,6 +5939,16 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 totalTargetHundredthsGram = profile.targetHundredthsGram,
                 startedAtMs = elapsedNow(),
             )
+        } else if (advancedDoc?.advancedProfile != null) {
+            hotSwitchController = HotSwitchExecutionController(
+                document = advancedDoc,
+                profile = advancedDoc.advancedProfile,
+                shotId = shotId,
+                scaleMode = profile.scaleMode == true,
+                targetOverrideHundredthsGram = targetOverride,
+                startedAtMs = elapsedNow(),
+            )
+            setPerShotTargetWeight(profile.id, null)
         }
         series.begin(shotId, elapsedNow(), profile.id, brewCompensationTenthsC = trustedBrewCompensationTenthsC)
         terminalWeightTracker.reset()
@@ -5927,6 +6042,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     fun stopShot() {
         clearPendingIdleFreshStart()
         interruptUpdateInstallation()
+        hotSwitchController?.stopOrAbort()
         val seq = sequenceController?.takeIf { it.active }
         if (seq != null) {
             val needsUnderlyingStop = seq.requestStop(io.openhoyi.session.StopReason.MANUAL.name)
@@ -5979,6 +6095,70 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         StopRequestDelivery.request(
             { hub?.extraction?.manualStop() },
             { event(ResourceMessage(R.string.service_shot_stop_requested), "shot.manual_stop") })
+    }
+
+    private fun advanceHotSwitch(now: Long) {
+        val hs = hotSwitchController?.takeIf { it.active } ?: return
+        if (shotState != ExtractionState.RUNNING) return
+        val scaleReady = if (mock != null) mock.scaleConnected else scaleWeightControlActive
+        when (val action = hs.evaluate(now, scaleReady)) {
+            HotSwitchExecutionController.Action.None -> Unit
+            is HotSwitchExecutionController.Action.HotSwitch -> {
+                if (mock != null) {
+                    mock.hotSwitch(now, action.parameters)
+                    hs.onHotSwitchResult(action.nextStageIndex, OperationResult.Success(), now)
+                    logs.record("hotswitch.mock.dispatched", mapOf(
+                        "curveId" to hs.document.id,
+                        "stage" to (action.nextStageIndex + 1).toString(),
+                        "trigger" to action.trigger.name,
+                        "maxWaterMl" to action.parameters.maximumWaterMl.toString(),
+                    ))
+                } else {
+                    val current = hub ?: run {
+                        hs.onHotSwitchResult(action.nextStageIndex, OperationResult.Failed("hub unavailable"), now)
+                        return
+                    }
+                    val library = controlledCurveLibrary()
+                    val dispatched = current.extraction.hotSwitch(
+                        parameters = action.parameters,
+                        beforeDispatch = {
+                            hotSwitchController === hs && hs.active &&
+                                hub === current && snapshot.coffeeState == DeviceState.READY &&
+                                library.permitsCustomStart(hs.document.id, action.parameters)
+                        },
+                    ) { result ->
+                        hs.onHotSwitchResult(action.nextStageIndex, result, elapsedNow())
+                        logs.record("hotswitch.ble.result", mapOf(
+                            "curveId" to hs.document.id,
+                            "stage" to (action.nextStageIndex + 1).toString(),
+                            "trigger" to action.trigger.name,
+                            "outcome" to result.javaClass.simpleName,
+                            "maxWaterMl" to action.parameters.maximumWaterMl.toString(),
+                        ))
+                    }
+                    if (!dispatched) {
+                        hs.onHotSwitchResult(action.nextStageIndex, OperationResult.Failed("hot-switch rejected"), now)
+                    }
+                }
+            }
+            is HotSwitchExecutionController.Action.Stop -> {
+                if (action.trigger == HotSwitchExecutionController.TriggerReason.SCALE_DISCONNECTED) {
+                    advancedScaleDisconnectAlert = true
+                }
+                dispatchHotSwitchStop(action.stopReason)
+            }
+        }
+    }
+
+    private fun dispatchHotSwitchStop(reason: io.openhoyi.session.StopReason) {
+        if (mock != null) {
+            mock.stop()
+            refreshMock(mock, elapsedNow())
+            event(ResourceMessage(R.string.service_shot_mock_stopped), "hotswitch.mock_stopped")
+        } else {
+            hub?.extraction?.stopWithReason(reason)
+            event(ResourceMessage(R.string.service_shot_stop_requested), "hotswitch.stop_requested")
+        }
     }
 
     private fun advanceSequence(now: Long) {
@@ -6531,7 +6711,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 nowMs = atMs,
             )
         }
-        val effectiveFrame = if (seq != null) seq.projectExtractionFrame(frame, atMs) else frame
+        val hs = hotSwitchController?.takeIf { it.active }
+        val effectiveFrame = when {
+            seq != null -> seq.projectExtractionFrame(frame, atMs)
+            hs != null -> hs.projectExtractionFrame(frame, atMs)
+            else -> frame
+        }
+        if (hs != null && effectiveFrame != frame) {
+            snapshot = snapshot.copy(coffee = effectiveFrame)
+        }
         if (CurveUseEvidence.matches(effectiveFrame)) runCatching {
             val observedId = history?.observeRunning()
             val recipe = activeShotRecipe?.takeIf { it.traceId == observedId }

@@ -499,6 +499,7 @@ internal object StudioMorandiPalette {
 
     fun tagForCurve(item: CurveLibraryItem): String {
         if (item.sequenceDocument != null) return "SEQ"
+        if (item.customDocument?.isAdvancedMode == true) return "ADV"
         val preview = CurveStageParameters.preview(item)
         val hasFlow = preview.stages.any { it.unit == CurveStageParameters.Unit.FLOW_ML_PER_SECOND }
         if (hasFlow) return "FLOW"
@@ -507,6 +508,7 @@ internal object StudioMorandiPalette {
 
     fun stagesForCurve(item: CurveLibraryItem): Int {
         item.sequenceDocument?.let { return it.buildRuns().size.coerceAtLeast(1) }
+        item.customDocument?.advancedProfile?.let { return it.stages.size.coerceAtLeast(1) }
         val draft = item.customDocument
         val factory = item.factoryCurve
         val captured = item.controlProfile
@@ -1102,6 +1104,7 @@ internal class StudioLiveTelemetryPanel(
     private val stageStepper: StudioStageStepperView
     private val manualModeDetail: TextView
     private var renderedStages: Triple<Int, Int, StudioStagePhase>? = null
+    private var renderedStageCaptionOverride: String? = null
     private var renderedManualLeverMode: Boolean? = null
 
     init {
@@ -1189,6 +1192,7 @@ internal class StudioLiveTelemetryPanel(
         phase: StudioStagePhase,
         stageProgress: Float,
         pureManualLeverActive: Boolean,
+        stageCaptionOverride: String? = null,
     ) {
         val spec = StudioManualHeaderPresentation.resolve(compact, pureManualLeverActive)
         if (!spec.showStepper) {
@@ -1223,8 +1227,14 @@ internal class StudioLiveTelemetryPanel(
         val clamped = total.coerceIn(1, 20)
         stageStepper.present(clamped, activeIndex, phase, stageProgress)
         val key = Triple(clamped, activeIndex, phase)
-        if (renderedStages == key) return
+        if (renderedStages == key && renderedStageCaptionOverride == stageCaptionOverride) return
         renderedStages = key
+        renderedStageCaptionOverride = stageCaptionOverride
+        if (!stageCaptionOverride.isNullOrBlank()) {
+            stageCaption.text = stageCaptionOverride
+            stageCaption.setTextColor(if (phase == StudioStagePhase.RUNNING) style.ink else style.muted)
+            return
+        }
         when (phase) {
             StudioStagePhase.IDLE -> {
                 stageCaption.text = context.getString(R.string.studio_stage_idle, clamped)
@@ -1253,6 +1263,7 @@ internal class StudioLiveTelemetryPanel(
         stagePhase: StudioStagePhase = StudioStagePhase.IDLE,
         stageProgress: Float = 0f,
         pureManualLeverActive: Boolean = false,
+        stageCaptionOverride: String? = null,
     ) {
         val timeText = elapsedSeconds?.let { sec ->
             String.format(Locale.ROOT, "%02d:%02d", (sec / 60).coerceAtMost(99), sec % 60)
@@ -1268,7 +1279,7 @@ internal class StudioLiveTelemetryPanel(
         pressureDots.value = pressureText
         weightDots.value = weightText
         tempDots.value = cleanTemp
-        renderStages(stageCount, activeStageIndex, stagePhase, stageProgress, pureManualLeverActive)
+        renderStages(stageCount, activeStageIndex, stagePhase, stageProgress, pureManualLeverActive, stageCaptionOverride)
     }
 }
 

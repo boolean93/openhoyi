@@ -93,6 +93,8 @@ internal class ExtractionDynamicIslandView(
     private val onConfirmDose: () -> Unit,
     private val onReconnectCoffee: () -> Unit = {},
     private val onDismissReconnectedNotice: () -> Unit = {},
+    private val onConnectScale: () -> Unit = {},
+    private val onDismissAdvancedScaleAlert: () -> Unit = {},
 ) : FrameLayout(context) {
 
     private val controller = ExtractionIslandController()
@@ -587,6 +589,10 @@ internal class ExtractionDynamicIslandView(
         }
         ExtractionIslandQueue.Item.ReconnectedNotice ->
             context.getString(R.string.island_downlink_reconnected_pill)
+        ExtractionIslandQueue.Item.AdvancedScaleDisconnected ->
+            context.getString(R.string.island_advanced_scale_disconnected_pill)
+        ExtractionIslandQueue.Item.ScaleRequiredForAdvanced ->
+            context.getString(R.string.island_advanced_scale_required_pill)
     }
 
     private fun miniCopy(item: ExtractionIslandQueue.Item): String = when (item) {
@@ -603,6 +609,8 @@ internal class ExtractionDynamicIslandView(
             },
         )
         ExtractionIslandQueue.Item.ReconnectedNotice -> context.getString(R.string.island_downlink_reconnected_pill)
+        ExtractionIslandQueue.Item.AdvancedScaleDisconnected -> context.getString(R.string.island_advanced_scale_disconnected_pill)
+        ExtractionIslandQueue.Item.ScaleRequiredForAdvanced -> context.getString(R.string.island_advanced_scale_required_pill)
     }
 
     private fun showPopover() {
@@ -851,6 +859,25 @@ internal class ExtractionDynamicIslandView(
                     actionBtn.setOnClickListener {
                         dismissPopover()
                         onDismissReconnectedNotice()
+                    }
+                }
+                ExtractionIslandQueue.Item.AdvancedScaleDisconnected -> {
+                    titleView.text = context.getString(R.string.island_advanced_scale_disconnected_pop_title)
+                    descView.text = context.getString(R.string.island_advanced_scale_disconnected_pop_desc)
+                    actionBtn.text = context.getString(R.string.island_advanced_scale_reconnect_action)
+                    actionBtn.setOnClickListener {
+                        dismissPopover()
+                        onDismissAdvancedScaleAlert()
+                        onConnectScale()
+                    }
+                }
+                ExtractionIslandQueue.Item.ScaleRequiredForAdvanced -> {
+                    titleView.text = context.getString(R.string.island_advanced_scale_required_pop_title)
+                    descView.text = context.getString(R.string.island_advanced_scale_required_pop_desc)
+                    actionBtn.text = context.getString(R.string.island_advanced_scale_connect_action)
+                    actionBtn.setOnClickListener {
+                        dismissPopover()
+                        onConnectScale()
                     }
                 }
             }

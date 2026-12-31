@@ -37,13 +37,25 @@ internal object CurveStageParameters {
     }
 
     /** Wire target slots are tenths; per-stage mode, never pressureLogic, supplies the unit. */
-    fun preview(document: CustomCurveDocument): Preview = Preview(document.stages.mapIndexed { index, stage ->
-        Stage(stage.target, when {
-            document.controlMode == CustomCurveDocument.ControlMode.FLOW_RAW -> Unit.RAW_UNKNOWN
-            document.isFlowStage(index) -> Unit.FLOW_ML_PER_SECOND
-            else -> Unit.PRESSURE_BAR
+    fun preview(document: CustomCurveDocument): Preview {
+        document.advancedProfile?.let { advanced ->
+            return Preview(advanced.stages.map { stage ->
+                when (stage.action) {
+                    AdvancedCurveProfile.StageAction.FLOW -> Stage(stage.targetTenths, Unit.FLOW_ML_PER_SECOND)
+                    AdvancedCurveProfile.StageAction.BLOOM -> Stage(0, Unit.PRESSURE_BAR)
+                    AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+                    AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> Stage(stage.targetTenths, Unit.PRESSURE_BAR)
+                }
+            })
+        }
+        return Preview(document.stages.mapIndexed { index, stage ->
+            Stage(stage.target, when {
+                document.controlMode == CustomCurveDocument.ControlMode.FLOW_RAW -> Unit.RAW_UNKNOWN
+                document.isFlowStage(index) -> Unit.FLOW_ML_PER_SECOND
+                else -> Unit.PRESSURE_BAR
+            })
         })
-    })
+    }
 
     fun preview(item: CurveLibraryItem): Preview {
         item.sequenceDocument?.let { sequence ->
