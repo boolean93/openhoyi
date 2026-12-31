@@ -1,6 +1,7 @@
 package io.openhoyi.mobile
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -299,6 +300,28 @@ internal class AiActionCardView(
                     secondary = true,
                     topDp = 6,
                 )
+                val emptySelectionHint = if (multi && selected != null) {
+                    style.text(
+                        context.getString(R.string.ai_card_select_at_least_one),
+                        TaskProductVisualStyle.auxiliary,
+                        "ai/action-card/delete-empty-hint",
+                    ).apply {
+                        setTextColor(context.getColor(R.color.mobile_danger))
+                        visibility = View.GONE
+                    }
+                } else null
+                val checkTextColors = ColorStateList(
+                    arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                    intArrayOf(style.onDisabled, style.ink),
+                )
+                val checkTintColors = ColorStateList(
+                    arrayOf(
+                        intArrayOf(-android.R.attr.state_enabled),
+                        intArrayOf(android.R.attr.state_checked),
+                        intArrayOf(),
+                    ),
+                    intArrayOf(style.onDisabled, context.getColor(R.color.mobile_danger), style.muted),
+                )
                 p.items.forEach { item ->
                     val details = buildList {
                         add("${BeanQuantity.formatGrams(item.balanceMg)} g")
@@ -308,17 +331,25 @@ internal class AiActionCardView(
                     val label = "${item.beanName} ($details)"
                     if (multi && selected != null) {
                         val cb = CheckBox(context).apply {
+                            style.apply(this, TaskProductVisualStyle.body)
                             text = label
                             tag = "ai/action-card/delete-check/${item.batchId}"
                             isChecked = true
                             isEnabled = !committed && !undone && onReview != null
-                            minimumHeight = style.dp(48)
-                            setTextColor(style.ink)
+                            minHeight = style.dp(48)
+                            minimumHeight = minHeight
+                            setSingleLine(false)
+                            maxLines = Int.MAX_VALUE
+                            ellipsize = null
+                            setTextColor(checkTextColors)
+                            buttonTintList = checkTintColors
                             setOnCheckedChangeListener { _, checked ->
                                 if (checked) selected.add(item.batchId) else selected.remove(item.batchId)
+                                val hasSelection = selected.isNotEmpty()
+                                emptySelectionHint?.visibility = if (hasSelection) View.GONE else View.VISIBLE
                                 actionButtonRef?.let { btn ->
                                     btn.text = context.getString(R.string.ai_card_action_delete_many, selected.size)
-                                    btn.isEnabled = !committed && !undone && onReview != null && selected.isNotEmpty()
+                                    btn.isEnabled = !committed && !undone && onReview != null && hasSelection
                                 }
                             }
                         }
@@ -326,6 +357,9 @@ internal class AiActionCardView(
                     } else {
                         addRow(label, TaskProductVisualStyle.body, topDp = 6)
                     }
+                }
+                emptySelectionHint?.let { hint ->
+                    addView(hint, LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
                 }
             }
             AiActionCard.Kind.BEAN_DEFAULT -> card.defaultBeanProposal()?.let { p ->
@@ -526,7 +560,14 @@ internal class AiActionCardView(
         val actionButton = style.button(Button(context), primary = active && !isDanger, outline = isDanger && active).apply {
             tag = "ai/action-card/review"
             text = actionLabel
-            if (isDanger && active) setTextColor(context.getColor(R.color.mobile_danger))
+            if (isDanger && active) {
+                setTextColor(
+                    ColorStateList(
+                        arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                        intArrayOf(style.onDisabled, context.getColor(R.color.mobile_danger)),
+                    ),
+                )
+            }
             isEnabled = active
             setOnClickListener {
                 if (!committed && !undone) {

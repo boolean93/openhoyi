@@ -15,6 +15,7 @@
     <string name="beans_undo_reason">Undo action</string>
     <string name="beans_all_archived_empty">No active beans in stock</string>
     <string name="beans_all_archived_hint">Add a new bean or expand archived batches below.</string>
+    <string name="beans_archived_section_title">Archived beans</string>
 
     <!-- AI action card badges -->
     <string name="ai_card_badge_stock_adjust">Stock adjust</string>

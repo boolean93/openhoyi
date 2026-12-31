@@ -15,6 +15,7 @@
     <string name="beans_undo_reason">撤销操作</string>
     <string name="beans_all_archived_empty">当前无在库咖啡豆</string>
     <string name="beans_all_archived_hint">你可以添加新豆，或展开下方已归档批次。</string>
+    <string name="beans_archived_section_title">已归档咖啡豆</string>
 
     <!-- AI action card badges -->
     <string name="ai_card_badge_stock_adjust">库存校准</string>

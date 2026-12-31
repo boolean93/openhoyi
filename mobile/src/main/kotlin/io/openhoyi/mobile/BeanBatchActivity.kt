@@ -378,10 +378,23 @@ class BeanBatchActivity : ThemedActivity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(actionsFlow, LinearLayout.LayoutParams(-2, -2))
         }
+        fun showNoticeDialog(messageRes: Int) {
+            val dialog = AppDialog.show(
+                android.app.AlertDialog.Builder(this)
+                    .setMessage(messageRes)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .create(),
+            )
+            dialogs += dialog
+            dialog.setOnDismissListener { dialogs.remove(dialog) }
+        }
+        val footerButtonHeight = style.dp(48)
         fun addFooterAction(label: String, actionTag: String, primary: Boolean = false, outline: Boolean = false, danger: Boolean = false, icon: String? = null, onClick: () -> Unit) {
             val btn = style.button(android.widget.Button(this), primary = primary, outline = outline).apply {
                 text = label
                 tag = actionTag
+                minHeight = footerButtonHeight
+                minimumHeight = footerButtonHeight
                 if (danger) setTextColor(getColor(R.color.mobile_danger))
                 setOnClickListener { onClick() }
                 icon?.let { HomeVisualIcon.buttonIcon(this, it) }
@@ -408,7 +421,7 @@ class BeanBatchActivity : ThemedActivity() {
                     markDoneUndo = null
                     render()
                 } else {
-                    android.widget.Toast.makeText(this, R.string.beans_archive_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+                    showNoticeDialog(R.string.beans_archive_save_failed)
                 }
             }
         } else {
@@ -419,7 +432,7 @@ class BeanBatchActivity : ThemedActivity() {
             ) {
                 val prep = app.beanPreparationResult.getOrNull()
                 if (BeanLifecycleOps.isBatchInActiveExtraction(item.batch.id, prep)) {
-                    android.widget.Toast.makeText(this, R.string.beans_delete_in_use, android.widget.Toast.LENGTH_SHORT).show()
+                    showNoticeDialog(R.string.beans_delete_in_use)
                     return@addFooterAction
                 }
                 val saved = runCatching {
@@ -438,14 +451,14 @@ class BeanBatchActivity : ThemedActivity() {
                     app.analytics.trackBeanAction(action = "archive_empty", source = "manual")
                     render()
                 } else {
-                    android.widget.Toast.makeText(this, R.string.beans_archive_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+                    showNoticeDialog(R.string.beans_archive_save_failed)
                 }
             }
         }
         addFooterAction(getString(R.string.beans_delete_batch), "product/batch/delete", outline = true, danger = true) {
             val prep = app.beanPreparationResult.getOrNull()
             if (BeanLifecycleOps.isBatchInActiveExtraction(item.batch.id, prep)) {
-                android.widget.Toast.makeText(this, R.string.beans_delete_in_use, android.widget.Toast.LENGTH_SHORT).show()
+                showNoticeDialog(R.string.beans_delete_in_use)
                 return@addFooterAction
             }
             val message = getString(
@@ -459,7 +472,7 @@ class BeanBatchActivity : ThemedActivity() {
                 message,
                 AppDialog.Action(getString(R.string.beans_delete_batch), danger = true) {
                     if (BeanLifecycleOps.isBatchInActiveExtraction(item.batch.id, prep)) {
-                        android.widget.Toast.makeText(this, R.string.beans_delete_in_use, android.widget.Toast.LENGTH_SHORT).show()
+                        showNoticeDialog(R.string.beans_delete_in_use)
                         return@Action
                     }
                     val deleted = runCatching {
@@ -475,7 +488,7 @@ class BeanBatchActivity : ThemedActivity() {
                         app.recordPendingBeanDeletion(deleted.getOrThrow())
                         finish()
                     } else {
-                        android.widget.Toast.makeText(this, R.string.beans_delete_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        showNoticeDialog(R.string.beans_delete_failed)
                     }
                 },
             )
@@ -521,7 +534,7 @@ class BeanBatchActivity : ThemedActivity() {
                         }.getOrDefault(false)
                         markDoneUndo = null
                         if (!ok) {
-                            android.widget.Toast.makeText(this@BeanBatchActivity, R.string.beans_undo_failed, android.widget.Toast.LENGTH_SHORT).show()
+                            showNoticeDialog(R.string.beans_undo_failed)
                         }
                         render()
                     }
