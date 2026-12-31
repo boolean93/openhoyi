@@ -377,10 +377,11 @@ internal class BeanShelfSyncBackend(
 
         for (bb in inventory.batches()) {
             val batch = bb.batch
-            val isArchivedOrEmpty = metadata.isArchived(batch.id) || bb.balanceMg <= 0L
+            val isDeleted = metadata.isDeleted(batch.id)
+            val isArchivedOrEmpty = isDeleted || metadata.isArchived(batch.id) || bb.balanceMg <= 0L
             val createdAfterLink = peerLinkCutoffMs > 0L && (batchAddTimeMs[batch.id] ?: 0L) >= peerLinkCutoffMs
             val hasPostLinkBrew = batch.id in postLinkShotBatchIds
-            val allowExport = !isArchivedOrEmpty || createdAfterLink || hasPostLinkBrew
+            val allowExport = !isDeleted && (!isArchivedOrEmpty || createdAfterLink || hasPostLinkBrew)
             val existing = linkStore.findLinkByBatch(batch.id)
             if (existing != null) {
                 if (existing.linkId in incomingLinkIds || peerBaselines.containsKey(existing.linkId)) continue
@@ -893,12 +894,12 @@ internal class BeanShelfSyncBackend(
         dto.restDays = beanMeta.restDays
         dto.peakDays = beanMeta.peakDays
         dto.initialMg = batch.initialMg
-        dto.balanceMg = bb.balanceMg
+        dto.balanceMg = if (batchMeta.deleted) 0L else bb.balanceMg
         dto.defaultDoseMg = beanMeta.defaultDoseMg
         dto.priceCents = batchMeta.priceCents
         dto.currency = batchMeta.currency.ifEmpty { BeanMetadataStore.DEFAULT_CURRENCY }
-        dto.storageStatus = metadata.effectiveStorageStatus(batch.id)
-        dto.archived = metadata.isArchived(batch.id)
+        dto.storageStatus = if (batchMeta.deleted) SyncProtocol.STATUS_DONE else metadata.effectiveStorageStatus(batch.id)
+        dto.archived = batchMeta.deleted || metadata.isArchived(batch.id)
         dto.brewStyle = beanMeta.brewStyle.ifEmpty { inferBrewStyleFromCurve(beanMeta.defaultCurveId) }
         dto.rating = beanMeta.rating
         dto.pinned = beanMeta.pinned
@@ -1004,13 +1005,13 @@ internal class BeanShelfSyncBackend(
         }
 
         val nextBatchMeta = curBatch.copy(
-            archived = archived,
+            archived = curBatch.deleted || archived,
             lotCode = safeTrim(merged.lotCode, BeanMetadataStore.MAX_LOT_CODE_CHARS),
             roastedOnOverride = roastOverride,
             roastedOnCleared = roastCleared,
             priceCents = priceCents,
             currency = currency,
-            storageStatus = normalizedStatus,
+            storageStatus = if (curBatch.deleted) BeanMetadataStore.STATUS_DONE else normalizedStatus,
             remark = safeMultiLine(merged.remark, BeanMetadataStore.MAX_REMARK_CHARS),
             updatedAt = batchUpdatedAt,
         )

@@ -79,7 +79,7 @@ class BeanInventoryActivity : ThemedActivity() {
         val body = productStyle.page(this, getString(R.string.beans_title), getString(R.string.beans_subtitle), navigation = BeanInventoryActivity::class.java)
         val inventory = beanInventory(body) ?: return
         val app = application as MobileApplication
-        val batches = inventory.batches()
+        val batches = inventory.batches().filterNot { app.isBatchDeleted(it.batch.id) }
         val doseLookup = app.beanCupDoseLookup(inventory = inventory)
         val cupSummary = app.inventoryCupSummaryFor(batches, doseLookup)
         val regions = body.tag as BeanPageRegions

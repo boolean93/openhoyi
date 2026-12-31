@@ -222,6 +222,8 @@ class ShotHistory(
 
     internal fun contains(id: String): Boolean = records.any { it.id == id }
 
+    internal fun find(id: String): Entry? = records.firstOrNull { it.id == id }
+
     /** User-initiated deletion of a completed/historical shot; refuses active or unrecognized-row histories. */
     internal fun delete(id: String): Boolean {
         if (activeId == id) return false
@@ -230,6 +232,17 @@ class ShotHistory(
         if (index < 0) return false
         val next = records.toMutableList().apply { removeAt(index) }
         write(next)
+        records.clear()
+        records.addAll(next)
+        return true
+    }
+
+    /** Restores a previously deleted historical shot snapshot when its ID is not present. */
+    internal fun restore(entry: Entry): Boolean {
+        if (unrecognizedRows) return false
+        if (records.any { it.id == entry.id }) return false
+        val next = (records + entry).sortedBy { it.startedAtMs }
+        write(next, next)
         records.clear()
         records.addAll(next)
         return true

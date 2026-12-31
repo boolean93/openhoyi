@@ -64,9 +64,12 @@ internal class AiChatPresentation(
     private val curveReviewable: (AiCurveCard) -> Boolean = { false },
     private val onViewCurve: ((AiCurveCard) -> Unit)? = null,
     private val curveLibraryAvailable: (AiCurveCard) -> Boolean = { false },
-    private val onReviewAction: ((AiActionCard) -> Unit)? = null,
+    private val onReviewAction: ((AiActionCard, Set<String>?) -> Unit)? = null,
+    private val onUndoAction: ((AiActionCard) -> Unit)? = null,
     private val actionReviewable: (AiActionCard) -> Boolean = { false },
     private val actionCommitted: (AiActionCard) -> Boolean = { false },
+    private val actionUndone: (AiActionCard) -> Boolean = { false },
+    private val actionCanUndo: (AiActionCard) -> Boolean = { false },
     private val resolveActionCurveName: (String) -> String = { it },
     private val onChooseAttachment: ((AiAttachmentChoice) -> Unit)? = null,
     private val onSwapDraft: (() -> Unit)? = null,
@@ -915,6 +918,7 @@ internal class AiChatPresentation(
         draftImageScroll.visibility = if (draftImages.childCount == 0) View.GONE else View.VISIBLE
     }
     private data class CardActions(val open: Boolean, val review: Boolean, val library: Boolean)
+    private data class ActionCardUiState(val reviewable: Boolean, val committed: Boolean, val undone: Boolean, val canUndo: Boolean)
     private data class ContentRender(
         val lines: List<AiChatLine>,
         val busy: Boolean,
@@ -925,7 +929,7 @@ internal class AiChatPresentation(
         val ownerEpoch: String?,
         val previewSession: String?,
         val cardActions: List<CardActions>,
-        val actionCardStates: List<Pair<Boolean, Boolean>>,
+        val actionCardStates: List<ActionCardUiState>,
         val unfinished: AiUnfinishedTurn?,
     )
 
@@ -972,15 +976,22 @@ internal class AiChatPresentation(
                 style.add(transcript, cardHost, 8)
             }
             if (!line.user) line.actionCards.forEach { card ->
-                val (reviewable, committed) = actionStates.next()
+                val actionState = actionStates.next()
                 val cardView = AiActionCardView(
                     context = context,
                     card = card,
                     style = style,
                     english = context.resources.configuration.locales[0].language != "zh",
                     resolveCurveName = resolveActionCurveName,
-                    onReview = if (reviewable && !committed) onReviewAction?.let { callback -> { callback(card) } } else null,
-                    committed = committed,
+                    onReview = if (actionState.reviewable && !actionState.committed && !actionState.undone) {
+                        onReviewAction?.let { callback -> { picked -> callback(card, picked) } }
+                    } else null,
+                    onUndo = if (actionState.committed && !actionState.undone && actionState.canUndo) {
+                        onUndoAction?.let { callback -> { callback(card) } }
+                    } else null,
+                    committed = actionState.committed,
+                    undone = actionState.undone,
+                    canUndo = actionState.canUndo,
                 )
                 val cardHost = object : FrameLayout(context) {
                     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -1017,7 +1028,14 @@ internal class AiChatPresentation(
             line.curveCards.map { CardActions(curveAvailable(it), !busy && curveReviewable(it), curveLibraryAvailable(it)) }
         }
         val actionStates = lines.filterNot { it.user }.flatMap { line ->
-            line.actionCards.map { card -> (!busy && actionReviewable(card)) to actionCommitted(card) }
+            line.actionCards.map { card ->
+                ActionCardUiState(
+                    reviewable = !busy && actionReviewable(card),
+                    committed = actionCommitted(card),
+                    undone = actionUndone(card),
+                    canUndo = !busy && actionCanUndo(card),
+                )
+            }
         }
         // A status refresh must not detach the view that owns an in-flight long press.
         // Snapshot the mutable host lists; actual content, ownership or card action changes still rebuild.

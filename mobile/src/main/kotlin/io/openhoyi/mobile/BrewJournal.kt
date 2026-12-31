@@ -124,6 +124,16 @@ internal class BrewJournal(private val storage: Storage,
         return true
     }
 
+    /** Restores a previously deleted entry snapshot if its shot ID does not already exist. */
+    @Synchronized
+    fun restore(entry: Entry): Boolean {
+        validate(entry.observation)
+        validate(entry.notes)
+        if (records.containsKey(entry.observation.id)) return false
+        commit(LinkedHashMap(records).apply { put(entry.observation.id, entry) })
+        return true
+    }
+
     @Synchronized
     fun find(id: String): Entry? = records[id]?.takeUnless(::hideRinse)
 
