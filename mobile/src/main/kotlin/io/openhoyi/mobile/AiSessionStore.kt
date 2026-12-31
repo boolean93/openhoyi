@@ -162,7 +162,7 @@ internal object AiSessionCodec {
             val actionCards = if (hasLineActions) line.getValue("actionCards").jsonArray.let { values ->
                 require(values.size in 1..AiActionCard.MAX_CARDS_PER_TURN)
                 values.map { AiActionCard.decode(org.json.JSONObject(it.toString())) }.also { decoded ->
-                    require(decoded.map { it.domain }.distinct().size == decoded.size)
+                    require(decoded.map { it.fingerprint }.distinct().size == decoded.size)
                 }
             } else emptyList()
             require(!user || (cards.isEmpty() && actionCards.isEmpty()))

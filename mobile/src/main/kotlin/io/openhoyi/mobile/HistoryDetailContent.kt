@@ -514,7 +514,10 @@ private fun ThemedActivity.showHistoryMoreActions(
             val inv = app.beanInventoryResult.getOrNull()
             val beanId = notes?.beanId
             val availableBatch = beanId?.let { id ->
-                inv?.batches()?.firstOrNull { it.batch.bean.id == id && it.balanceMg > 0L && !app.isBatchArchived(it.batch.id) }
+                inv?.batches()?.firstOrNull {
+                    it.batch.bean.id == id && it.balanceMg > 0L &&
+                        !app.isBatchArchived(it.batch.id) && !app.isBatchDeleted(it.batch.id)
+                }
             }
             fun openCurveDirect() {
                 if (this is MainActivity) {

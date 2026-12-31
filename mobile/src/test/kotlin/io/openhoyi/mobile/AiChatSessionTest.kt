@@ -163,10 +163,12 @@ class AiChatSessionTest {
             }
             assertFalse(selectionDescription.contains("1–3 best fits"))
             assertEquals(setOf(
-                "current_status", "machine_context", "bean_inventory", "bean_detail",
+                "current_status", "machine_context", "bean_inventory", "bean_detail", "bean_ledger",
                 "curves", "curve_sequences", "curve_sequence_document",
                 "extraction_history", "extraction_samples", "web_search",
-                "propose_custom_curve", "propose_bean_entry", "propose_curve_sequence", "propose_brew_review",
+                "propose_custom_curve", "propose_curve_meta", "propose_delete_curve_or_sequence", "propose_preset_slot",
+                "propose_bean_entry", "propose_bean_stock_adjust", "propose_bean_lifecycle", "propose_bean_preparation",
+                "propose_curve_sequence", "propose_brew_review", "propose_shot_cleanup",
                 "custom_curve_document", "present_curve_cards",
             ), names)
         }

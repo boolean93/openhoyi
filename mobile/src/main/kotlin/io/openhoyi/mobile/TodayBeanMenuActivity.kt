@@ -587,7 +587,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
 
     private fun reloadAndRender() {
         val inventory = app.beanInventoryResult.getOrNull()
-        val batches = inventory?.batches().orEmpty()
+        val batches = inventory?.batches().orEmpty().filterNot { app.isBatchDeleted(it.batch.id) }
         manageBalanceByBatchId = batches.associate { it.batch.id to it.balanceMg }
         val sources = batches.map { balance ->
             TodayBeanMenuLogic.BatchSource(

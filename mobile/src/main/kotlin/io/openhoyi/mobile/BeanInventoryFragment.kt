@@ -26,6 +26,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
     private var collection: TaskCollectionLayout? = null
     private var compact = true
     private var backCallback: android.window.OnBackInvokedCallback? = null
+    private var noticeDialog: android.app.AlertDialog? = null
     private var lastRenderedFingerprint: TabRenderFingerprint.BeanTab? = null
     private val rerender: Runnable = Runnable { render() }
     private val brewFromBean = registerForActivityResult(
@@ -91,8 +92,21 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         render()
     }
     override fun onDestroyView() {
+        noticeDialog?.dismiss()
+        noticeDialog = null
         lastRenderedFingerprint = null
         super.onDestroyView()
+    }
+    private fun showNoticeDialog(messageRes: Int) {
+        noticeDialog?.dismiss()
+        noticeDialog = AppDialog.show(
+            android.app.AlertDialog.Builder(host)
+                .setMessage(messageRes)
+                .setPositiveButton(android.R.string.ok, null)
+                .create(),
+        ).also { dialog ->
+            dialog.setOnDismissListener { if (noticeDialog === dialog) noticeDialog = null }
+        }
     }
     override fun onDestroy() { updateBack(false); super.onDestroy() }
     private fun restoreListWhenReady() {
@@ -126,19 +140,20 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             return
         }
         val app = host.application as MobileApplication
-        val allBatches = inventory.batches()
+        val rawBatches = inventory.batches()
         val numberFormat = java.text.NumberFormat.getIntegerInstance(resources.configuration.locales[0])
-        val batchNumberById = HashMap<String, String>(allBatches.size * 2)
-        allBatches.forEachIndexed { index, entry ->
+        val batchNumberById = HashMap<String, String>(rawBatches.size * 2)
+        rawBatches.forEachIndexed { index, entry ->
             batchNumberById[entry.batch.id] = numberFormat.format(index + 1)
         }
         fun batchNumber(batchId: String): String = batchNumberById[batchId] ?: getString(R.string.beans_not_set)
+        val allBatches = rawBatches.filterNot { app.isBatchDeleted(it.batch.id) }
         val archivedBatches = allBatches.filter { app.isBatchArchived(it.batch.id) }
         val activeBatches = allBatches.filterNot { app.isBatchArchived(it.batch.id) }
-        val batches = if (showArchived || activeBatches.isEmpty()) allBatches else activeBatches
+        val batches = if (showArchived) allBatches else activeBatches
         val journalEntries = app.journalResult.getOrNull()?.entries().orEmpty()
         val doseLookup = app.beanCupDoseLookup(journalEntries, inventory)
-        val summaryBatches = activeBatches.ifEmpty { allBatches }
+        val summaryBatches = activeBatches
         val cupSummary = app.inventoryCupSummaryFor(summaryBatches, doseLookup)
         val radius = productStyle.dp(12)
         val photoFill = wallpaperTint(productStyle.surface)
@@ -254,44 +269,132 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         }
         body.tag = regions.copy(header = header)
         (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = 0
-        if (allBatches.isEmpty()) {
-            val dock=TaskActionDock(host,edgeInsetDp=0)
-            host.beanActions(body).addView(dock,LinearLayout.LayoutParams(-1,-2))
-            HoyiUi.button(host,dock,getString(R.string.beans_add),primary=true) {
-                startActivity(Intent(host,BeanEntryActivity::class.java))
-            }.apply { tag = "product/inventory/add"; keepOwnBackdropTreatment() }
-            HoyiUi.button(host, dock, getString(R.string.ai_quick_entry)) {
-                startActivity(Intent(host, AiChatActivity::class.java))
-            }.apply {
-                tag = "product/inventory/ai-entry"
-                productStyle.button(this, outline = true)
-                HomeVisualIcon.buttonIcon(this, "spark", iconSizeDp = 16)
+        val pendingUndoRemaining = app.pendingBeanDeletionRemainingMs()
+        if (pendingUndoRemaining != null) {
+            val undoBar = productStyle.row("product/inventory/delete-undo").apply {
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                background = productStyle.shape(productStyle.surface, outline = true, radius = 12)
                 keepOwnBackdropTreatment()
+                setPaddingRelative(productStyle.dp(12), productStyle.dp(4), productStyle.dp(4), productStyle.dp(4))
             }
-            HoyiUi.button(host, dock, getString(R.string.today_menu_title)) {
-                startActivity(Intent(host, TodayBeanMenuActivity::class.java))
-            }.apply {
-                tag = "product/inventory/today-menu"
-                contentDescription = getString(R.string.today_menu_open_cd)
-                productStyle.button(this, outline = true)
-                if (productStyle.studio) {
-                    background = android.graphics.drawable.RippleDrawable(
-                        android.content.res.ColorStateList.valueOf(productStyle.selected),
-                        productStyle.shape(productStyle.surface, outline = true, radius = 999),
-                        productStyle.shape(android.graphics.Color.WHITE, radius = 999),
-                    )
+            undoBar.addView(
+                productStyle.text(getString(R.string.beans_deleted_undo_message), TaskProductVisualStyle.auxiliary).apply {
+                    maxLines = 2
+                    setPaddingRelative(0, productStyle.dp(8), productStyle.dp(8), productStyle.dp(8))
+                },
+                LinearLayout.LayoutParams(0, -2, 1f),
+            )
+            undoBar.addView(
+                android.widget.Button(host).apply {
+                    text = getString(R.string.beans_undo_action)
+                    tag = "product/inventory/delete-undo-action"
+                    productStyle.button(this)
+                    setOnClickListener {
+                        val undo = app.pendingBeanDeletionUndo ?: return@setOnClickListener
+                        val ok = runCatching {
+                            BeanLifecycleOps.undoLifecycle(
+                                undo = undo,
+                                undoReason = getString(R.string.beans_undo_reason),
+                                inventory = inventory,
+                                metadata = app.beanMetadataResult.getOrThrow(),
+                                preparation = app.beanPreparationResult.getOrNull(),
+                                defaultBean = app.defaultBeanPreferences,
+                            )
+                        }.getOrDefault(false)
+                        app.clearPendingBeanDeletion()
+                        if (!ok) {
+                            showNoticeDialog(R.string.beans_undo_failed)
+                        }
+                        render()
+                    }
+                },
+                LinearLayout.LayoutParams(-2, -2),
+            )
+            undoBar.addView(
+                android.widget.Button(host).apply {
+                    text = "×"
+                    tag = "product/inventory/delete-undo-dismiss"
+                    productStyle.button(this)
+                    setTextColor(productStyle.muted)
+                    setOnClickListener {
+                        app.clearPendingBeanDeletion()
+                        render()
+                    }
+                },
+                LinearLayout.LayoutParams(-2, -2),
+            )
+            body.addView(undoBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = productStyle.dp(8) })
+            undoBar.postDelayed({
+                if (isAdded && app.pendingBeanDeletionRemainingMs() == null) render()
+            }, pendingUndoRemaining)
+        }
+        if (allBatches.isEmpty() || batches.isEmpty()) {
+            // Only render the bottom TaskActionDock when header tools are absent (truly empty inventory).
+            // When all remaining batches are archived, header tools already expose Add / Menu / Ledger / AI.
+            if (tools == null) {
+                val dock = TaskActionDock(host, edgeInsetDp = 0)
+                host.beanActions(body).addView(dock, LinearLayout.LayoutParams(-1, -2))
+                HoyiUi.button(host, dock, getString(R.string.beans_add), primary = true) {
+                    startActivity(Intent(host, BeanEntryActivity::class.java))
+                }.apply { tag = "product/inventory/add"; keepOwnBackdropTreatment() }
+                HoyiUi.button(host, dock, getString(R.string.ai_quick_entry)) {
+                    startActivity(Intent(host, AiChatActivity::class.java))
+                }.apply {
+                    tag = "product/inventory/ai-entry"
+                    productStyle.button(this, outline = true)
+                    HomeVisualIcon.buttonIcon(this, "spark", iconSizeDp = 16)
+                    keepOwnBackdropTreatment()
                 }
-                HomeVisualIcon.buttonIcon(this, "todayMenu", iconSizeDp = 16)
-                keepOwnBackdropTreatment()
+                HoyiUi.button(host, dock, getString(R.string.today_menu_title)) {
+                    startActivity(Intent(host, TodayBeanMenuActivity::class.java))
+                }.apply {
+                    tag = "product/inventory/today-menu"
+                    contentDescription = getString(R.string.today_menu_open_cd)
+                    productStyle.button(this, outline = true)
+                    if (productStyle.studio) {
+                        background = android.graphics.drawable.RippleDrawable(
+                            android.content.res.ColorStateList.valueOf(productStyle.selected),
+                            productStyle.shape(productStyle.surface, outline = true, radius = 999),
+                            productStyle.shape(android.graphics.Color.WHITE, radius = 999),
+                        )
+                    }
+                    HomeVisualIcon.buttonIcon(this, "todayMenu", iconSizeDp = 16)
+                    keepOwnBackdropTreatment()
+                }
+            } else if (regions.actions !== body) {
+                regions.actions.visibility = View.GONE
             }
             collection = null; selectedBatchId = null; detailRequested = false
             val list = host.beanList(body)
             listScroll = list.parent as ScrollView
-            val empty = HoyiUi.card(host, list, getString(R.string.beans_empty)).apply {
+            val allArchivedOnly = allBatches.isNotEmpty() && archivedBatches.isNotEmpty()
+            val empty = HoyiUi.card(
+                host,
+                list,
+                getString(if (allArchivedOnly) R.string.beans_all_archived_empty else R.string.beans_empty),
+            ).apply {
                 tag = "product/inventory/empty-card"
                 keepOwnBackdropTreatment()
             }
-            HoyiUi.label(host, empty, getString(R.string.beans_empty_hint), 16, muted = true)
+            HoyiUi.label(
+                host,
+                empty,
+                getString(if (allArchivedOnly) R.string.beans_all_archived_hint else R.string.beans_empty_hint),
+                16,
+                muted = true,
+            )
+            if (allArchivedOnly) {
+                productStyle.action(
+                    list,
+                    getString(R.string.beans_archived_toggle_show, archivedBatches.size),
+                    "product/inventory/toggle-archived",
+                    top = 8,
+                ) {
+                    showArchived = true
+                    rerender.run()
+                }
+            }
             lastRenderedFingerprint = currentFingerprint()
             return
         }
@@ -307,7 +410,12 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             } else emptyList()
         })
         body.addView(panes, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = productStyle.dp(8) })
-        productStyle.add(panes.browserBody, productStyle.text(getString(R.string.inventory_visual_in_stock), TaskProductVisualStyle.section,
+        val listTitleRes = if (activeBatches.isEmpty() && showArchived) {
+            R.string.beans_archived_section_title
+        } else {
+            R.string.inventory_visual_in_stock
+        }
+        productStyle.add(panes.browserBody, productStyle.text(getString(listTitleRes), TaskProductVisualStyle.section,
             "product/inventory/list-title").apply { protectRoundedBackdropContent(productStyle.surface, radius, photoFill = photoFill) })
         val list = host.beanList(panes.browserBody)
         listScroll = list.parent as ScrollView
@@ -733,7 +841,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                         if (!isArchived) app.analytics.trackBeanAction(action = "archive_empty", source = "manual")
                         rerender.run()
                     }
-                    else android.widget.Toast.makeText(host, R.string.beans_archive_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+                    else showNoticeDialog(R.string.beans_archive_save_failed)
                 }
             }
             rowButtons.forEach { (id, button) ->
@@ -856,7 +964,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
             list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { if (list.childCount > 0) topMargin = productStyle.dp(8) })
             rowButtons[item.batch.id] = row
         }
-        if (archivedBatches.isNotEmpty() && activeBatches.isNotEmpty()) {
+        if (archivedBatches.isNotEmpty()) {
             productStyle.action(
                 list,
                 if (showArchived) getString(R.string.beans_archived_toggle_hide)

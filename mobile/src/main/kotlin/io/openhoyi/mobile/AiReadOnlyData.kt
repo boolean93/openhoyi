@@ -35,6 +35,7 @@ internal interface AiReadOnlyData {
         limit: Int = 10,
         sinceMs: Long? = null,
         updatedSinceMs: Long? = null,
+        untilMs: Long? = null,
     ): String = history(curveId, offset, limit)
     fun samples(shotId: String, offset: Int = 0, limit: Int = AiExtractionSamples.MAX_LIMIT): String = "{\"status\":\"unavailable\"}"
     fun beans(query: String = "", includeEmpty: Boolean = false, offset: Int = 0, limit: Int = 10): String = "{\"status\":\"unavailable\"}"
@@ -46,6 +47,7 @@ internal interface AiReadOnlyData {
         limit: Int = 10,
     ): String = beans(query, includeEmpty, offset, limit)
     fun beanDetail(batchId: String): String = "{\"status\":\"unavailable\"}"
+    fun beanLedger(batchId: String? = null, offset: Int = 0, limit: Int = 25): String = "{\"status\":\"unavailable\"}"
     fun sequences(query: String = "", mode: String? = null, offset: Int = 0, limit: Int = 10): String = "{\"status\":\"unavailable\"}"
     fun sequenceDocument(id: String): String = "{\"status\":\"unavailable\"}"
     fun machineContext(): String = "{\"status\":\"unavailable\"}"
@@ -97,15 +99,18 @@ internal class LocalAiReadOnlyData(
         limit: Int,
         sinceMs: Long?,
         updatedSinceMs: Long?,
+        untilMs: Long?,
     ): String {
         if (!AiReadOnlyQuery.validCurveId(curveId) ||
             !AiReadOnlyQuery.validBeanId(beanId) ||
             !AiReadOnlyQuery.validQuery(beanQuery ?: "") ||
             (sinceMs != null && sinceMs < 0L) ||
-            (updatedSinceMs != null && updatedSinceMs < 0L)) {
+            (updatedSinceMs != null && updatedSinceMs < 0L) ||
+            (untilMs != null && untilMs < 0L) ||
+            (sinceMs != null && untilMs != null && untilMs < sinceMs)) {
             return AiReadOnlyQuery.invalidArguments()
         }
-        return safe {
+        return safe(maxChars = if (limit > 10) MAX_HISTORY_LARGE_CHARS else MAX_OUTPUT_CHARS) {
             val entries = historyEntries()
             val selected = if (selectedHistoryId == null) entries else entries.filter { it.observation.id == selectedHistoryId }
             val displayNames = readOnlyBeanMetadata().first?.all()
@@ -122,6 +127,7 @@ internal class LocalAiReadOnlyData(
                 displayNames,
                 sinceMs = sinceMs,
                 updatedSinceMs = updatedSinceMs,
+                untilMs = untilMs,
             )
         }
     }
@@ -168,6 +174,7 @@ internal class LocalAiReadOnlyData(
                 flavors[it.batch.bean.id]?.defaultCurveId?.takeIf(String::isNotBlank)
             }
             val curveNames = readOnlyCurveNames(neededCurveIds)
+            val defaultBean = runCatching { DefaultBeanPreference.fromContext(context).current() }.getOrNull()
             AiReadOnlyQuery.beans(
                 batches = batches,
                 flavors = flavors,
@@ -181,6 +188,7 @@ internal class LocalAiReadOnlyData(
                 preparationAvailable = prepResult.isSuccess,
                 storageStatus = storageStatus,
                 curveNames = curveNames,
+                defaultBean = defaultBean,
             )
         }
     }
@@ -207,6 +215,7 @@ internal class LocalAiReadOnlyData(
             val targetBeanId = batches.firstOrNull { it.batch.id == batchId }?.batch?.bean?.id
             val neededCurveIds = flavors[targetBeanId]?.defaultCurveId?.takeIf(String::isNotBlank)?.let(::setOf).orEmpty()
             val curveNames = readOnlyCurveNames(neededCurveIds)
+            val defaultBean = runCatching { DefaultBeanPreference.fromContext(context).current() }.getOrNull()
             AiReadOnlyQuery.beanDetail(
                 batchId = batchId,
                 batches = batches,
@@ -216,6 +225,30 @@ internal class LocalAiReadOnlyData(
                 metadataAvailable = metadataAvailable,
                 preparationAvailable = prepResult.isSuccess,
                 curveNames = curveNames,
+                defaultBean = defaultBean,
+            )
+        }
+    }
+
+    override fun beanLedger(batchId: String?, offset: Int, limit: Int): String {
+        if (!AiReadOnlyQuery.validBeanId(batchId)) return AiReadOnlyQuery.invalidArguments()
+        return safe(maxChars = MAX_BEAN_DETAIL_CHARS) {
+            val inventoryBytes = readBoundedBytes(File(context.filesDir, "bean_inventory_v1.bin"))
+            val inventory = if (inventoryBytes == null) null else BeanInventory(object : InventoryStorage {
+                override fun read(): ByteArray? = inventoryBytes
+                override fun write(bytes: ByteArray) { error("Read-only capability") }
+            })
+            val (metadataStore, _) = readOnlyBeanMetadata()
+            val flavors = metadataStore?.all().orEmpty()
+            val batchMeta = metadataStore?.allBatches().orEmpty()
+            AiReadOnlyQuery.beanLedger(
+                batches = inventory?.batches().orEmpty(),
+                events = inventory?.events().orEmpty(),
+                flavors = flavors,
+                batchMetadata = batchMeta,
+                batchId = batchId,
+                offset = offset,
+                limit = limit,
             )
         }
     }
@@ -413,6 +446,7 @@ internal class LocalAiReadOnlyData(
 
     private companion object {
         const val MAX_OUTPUT_CHARS = 6000
+        const val MAX_HISTORY_LARGE_CHARS = 16000
         const val MAX_BEAN_DETAIL_CHARS = 12000
         const val MAX_SEQUENCE_DOCUMENT_CHARS = 24000
         const val MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
@@ -545,9 +579,11 @@ internal object AiReadOnlyQuery {
         beanDisplayNames: Map<String, String> = emptyMap(),
         sinceMs: Long? = null,
         updatedSinceMs: Long? = null,
+        untilMs: Long? = null,
     ): JSONObject {
         if (!validCurveId(curveId) || !validBeanId(beanId) || !validQuery(beanQuery ?: "") ||
-            (sinceMs != null && sinceMs < 0L) || (updatedSinceMs != null && updatedSinceMs < 0L)) {
+            (sinceMs != null && sinceMs < 0L) || (updatedSinceMs != null && updatedSinceMs < 0L) ||
+            (untilMs != null && untilMs < 0L) || (sinceMs != null && untilMs != null && untilMs < sinceMs)) {
             return JSONObject(invalidArguments())
         }
         val query = beanQuery?.trim().orEmpty()
@@ -560,12 +596,15 @@ internal object AiReadOnlyQuery {
             (curveId == null || entry.observation.curveId == curveId) &&
                 (beanId == null || entry.notes.beanId == beanId) &&
                 (sinceMs == null || entry.observation.startedAtMs >= sinceMs) &&
+                (untilMs == null || entry.observation.startedAtMs <= untilMs) &&
                 (updatedSinceMs == null || effectiveUpdatedTs >= updatedSinceMs) &&
                 (query.isEmpty() ||
                     effectiveName?.contains(query, ignoreCase = true) == true ||
                     entry.notes.beanName?.contains(query, ignoreCase = true) == true)
         }
-        return page(matching, offset, limit) { entry ->
+        val maxLimit = if (limit > 10) 50 else 10
+        val maxChars = if (limit > 10) 16000 else 6000
+        return page(matching, offset, limit, maxLimit = maxLimit, maxChars = maxChars) { entry ->
             val notes = entry.notes
             val effectiveName = resolvedBeanName(notes)
             val hasNotes = notes.beanId != null || notes.doseMg != null || notes.grind.isNotBlank() ||
@@ -609,11 +648,13 @@ internal object AiReadOnlyQuery {
         storageStatus: String? = null,
         today: LocalDate = LocalDate.now(),
         curveNames: Map<String, String> = emptyMap(),
+        defaultBean: DefaultBeanPreference.Config? = null,
     ): JSONObject {
         if (!validQuery(query) || !validStorageStatus(storageStatus)) return JSONObject(invalidArguments())
         val trimmed = query.trim()
         val statusFilter = storageStatus?.trim()?.uppercase(Locale.ROOT)
-        val ordered = batches.asReversed().sortedByDescending { flavors[it.batch.bean.id]?.pinned == true }
+        val nonDeleted = batches.filterNot { batchMetadata[it.batch.id]?.deleted == true }
+        val ordered = nonDeleted.asReversed().sortedByDescending { flavors[it.batch.bean.id]?.pinned == true }
         val matching = ordered.filter { item ->
             val meta = flavors[item.batch.bean.id]
             val bMeta = batchMetadata[item.batch.id]
@@ -653,8 +694,10 @@ internal object AiReadOnlyQuery {
                 bMeta?.remark?.contains(trimmed, ignoreCase = true) == true)
         }
         val prepJson = preparationJson(preparation, flavors)
+        val defaultBeanJson = defaultBeanJson(defaultBean, nonDeleted, flavors)
         val extra = linkedMapOf<String, Any>(
             "currentPreparation" to prepJson,
+            "defaultBean" to defaultBeanJson,
             "includeEmpty" to includeEmpty,
             "metadataAvailable" to metadataAvailable,
             "preparationAvailable" to preparationAvailable,
@@ -669,6 +712,7 @@ internal object AiReadOnlyQuery {
                 today = today,
                 fullText = false,
                 curveNames = curveNames,
+                defaultBeanId = defaultBean?.beanId,
             )
         }
     }
@@ -683,9 +727,14 @@ internal object AiReadOnlyQuery {
         preparationAvailable: Boolean = true,
         today: LocalDate = LocalDate.now(),
         curveNames: Map<String, String> = emptyMap(),
+        defaultBean: DefaultBeanPreference.Config? = null,
     ): JSONObject {
         if (batchId.isBlank() || !validBeanId(batchId)) return JSONObject(invalidArguments())
-        val item = batches.firstOrNull { it.batch.id == batchId }
+        if (batchMetadata[batchId]?.deleted == true) {
+            return JSONObject().put("status", "not_found").put("dataOnly", true)
+        }
+        val nonDeleted = batches.filterNot { batchMetadata[it.batch.id]?.deleted == true }
+        val item = nonDeleted.firstOrNull { it.batch.id == batchId }
             ?: return JSONObject().put("status", "not_found").put("dataOnly", true)
         val meta = flavors[item.batch.bean.id]
         val bMeta = batchMetadata[item.batch.id]
@@ -696,15 +745,66 @@ internal object AiReadOnlyQuery {
             today = today,
             fullText = true,
             curveNames = curveNames,
+            defaultBeanId = defaultBean?.beanId,
         )
         return JSONObject()
             .put("status", "available")
             .put("capturedAtEpochMs", System.currentTimeMillis())
             .put("bean", detail)
             .put("currentPreparation", preparationJson(preparation, flavors))
+            .put("defaultBean", defaultBeanJson(defaultBean, nonDeleted, flavors))
             .put("metadataAvailable", metadataAvailable)
             .put("preparationAvailable", preparationAvailable)
             .put("dataOnly", true)
+    }
+
+    fun beanLedger(
+        batches: List<BatchBalance>,
+        events: List<io.openhoyi.bean.InventoryEvent>,
+        flavors: Map<String, BeanMetadataStore.Metadata> = emptyMap(),
+        batchMetadata: Map<String, BeanMetadataStore.BatchMetadata> = emptyMap(),
+        batchId: String? = null,
+        offset: Int = 0,
+        limit: Int = 25,
+    ): JSONObject {
+        if (!validBeanId(batchId)) return JSONObject(invalidArguments())
+        if (batchId != null && batchMetadata[batchId]?.deleted == true) {
+            return JSONObject().put("status", "not_found").put("dataOnly", true)
+        }
+        val byBatch = batches.associateBy { it.batch.id }
+        val matching = events.asReversed().filter { ev ->
+            if (batchId != null) ev.batchId == batchId
+            else batchMetadata[ev.batchId]?.deleted != true
+        }
+        return page(matching, offset, limit, maxLimit = 50, maxChars = 12000) { ev ->
+            val batch = byBatch[ev.batchId]?.batch
+            val name = batch?.let { flavors[it.bean.id]?.displayName?.takeIf(String::isNotBlank) ?: it.bean.name }
+            JSONObject()
+                .put("eventId", ev.eventId.take(80))
+                .put("batchId", ev.batchId.take(80))
+                .put("beanName", name?.take(100) ?: JSONObject.NULL)
+                .put("kind", ev.kind.name)
+                .put("deltaGrams", ev.deltaMg / 1000.0)
+                .put("balanceGrams", ev.balanceMg / 1000.0)
+                .put("reason", ev.reason?.take(200) ?: JSONObject.NULL)
+                .put("occurredAtEpochMs", ev.occurredAtEpochMs ?: JSONObject.NULL)
+        }
+    }
+
+    private fun defaultBeanJson(
+        defaultBean: DefaultBeanPreference.Config?,
+        nonDeletedBatches: List<BatchBalance>,
+        flavors: Map<String, BeanMetadataStore.Metadata>,
+    ): Any {
+        if (defaultBean == null) return JSONObject.NULL
+        val match = nonDeletedBatches.firstOrNull { it.batch.bean.id == defaultBean.beanId }
+            ?: return JSONObject.NULL
+        val name = flavors[defaultBean.beanId]?.displayName?.takeIf(String::isNotBlank) ?: match.batch.bean.name
+        return JSONObject()
+            .put("beanId", defaultBean.beanId.take(80))
+            .put("beanName", name.take(100))
+            .put("preferredBatchId", defaultBean.preferredBatchId?.take(80) ?: JSONObject.NULL)
+            .put("doseGrams", defaultBean.doseMg?.div(1000.0) ?: JSONObject.NULL)
     }
 
     private fun preparationJson(
@@ -732,6 +832,7 @@ internal object AiReadOnlyQuery {
         today: LocalDate,
         fullText: Boolean,
         curveNames: Map<String, String> = emptyMap(),
+        defaultBeanId: String? = null,
     ): JSONObject {
         val batch = item.batch
         val effectiveName = meta?.displayName?.takeIf { it.isNotBlank() } ?: batch.bean.name
@@ -750,6 +851,7 @@ internal object AiReadOnlyQuery {
             .put("balanceGrams", item.balanceMg / 1000.0)
             .put("initialGrams", batch.initialMg / 1000.0)
             .put("archived", archived)
+            .put("isDefaultBean", defaultBeanId != null && batch.bean.id == defaultBeanId)
             .put("storageStatus", effectiveStatus)
             .put("flavorNotes", flavor ?: JSONObject.NULL)
             .put("purchasedOn", batch.purchasedOn?.toString() ?: JSONObject.NULL)
@@ -1079,10 +1181,12 @@ internal object AiReadOnlyQuery {
         requestedOffset: Int,
         requestedLimit: Int,
         extra: Map<String, Any> = emptyMap(),
+        maxLimit: Int = 10,
+        maxChars: Int = 6000,
         project: (T) -> JSONObject,
     ): JSONObject {
         val offset = requestedOffset.coerceIn(0, 500)
-        val limit = requestedLimit.coerceIn(1, 10)
+        val limit = requestedLimit.coerceIn(1, maxLimit)
         val selected = rows.drop(offset).take(limit).map(project).toMutableList()
         fun result(): JSONObject {
             val end = offset + selected.size
@@ -1096,7 +1200,7 @@ internal object AiReadOnlyQuery {
                 .also { json -> extra.forEach { (k, v) -> json.put(k, v) } }
         }
         var result = result()
-        while (result.toString().length > 6000 && selected.isNotEmpty()) {
+        while (result.toString().length > maxChars && selected.isNotEmpty()) {
             selected.removeAt(selected.lastIndex)
             result = result()
         }

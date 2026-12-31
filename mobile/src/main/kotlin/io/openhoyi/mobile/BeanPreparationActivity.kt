@@ -582,7 +582,7 @@ class BeanPreparationActivity : ScaleOwnerActivity() {
         if (current?.shotId != null) {
             style.add(content, style.text(getString(R.string.dose_next_cup), TaskProductVisualStyle.auxiliary, secondary = true), 8)
         }
-        val allBatches = inventory.batches()
+        val allBatches = inventory.batches().filterNot { app.isBatchDeleted(it.batch.id) }
         if (allBatches.isEmpty()) {
             message(content, getString(R.string.dose_empty))
             action(getString(R.string.dose_add_beans), primary = true) { startActivity(Intent(this, BeanEntryActivity::class.java)) }

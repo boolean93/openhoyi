@@ -210,7 +210,9 @@ class BeanEntryActivity : ThemedActivity() {
         ) { section = it }
         form = sections
         val card = sections.panels[0].apply { tag = "bean-full-field" }
-        val beans = inventory.batches().map { it.batch.bean }.distinctBy { it.id }
+        val beans = inventory.batches()
+            .filterNot { app.isBatchDeleted(it.batch.id) }
+            .map { it.batch.bean }.distinctBy { it.id }
         if (beans.isEmpty() || isEditMode) existingMode = false
 
         val modeRow = LinearLayout(this).apply {
@@ -504,6 +506,13 @@ class BeanEntryActivity : ThemedActivity() {
             styleFieldLabel(it)
             style.unit(it, "g", "bean-entry", "defaultDose")
         }
+        val lastGrindField = input(
+            accRoast, "lastGrind", R.string.journal_grind,
+            initial = editingMeta?.lastGrind.orEmpty(),
+        ).apply {
+            filters = arrayOf(InputFilter.LengthFilter(BeanMetadataStore.MAX_GRIND_CHARS))
+            styleFieldLabel(this)
+        }
         val defaultCurveValueText = style.visual.text(
             "",
             TaskProductVisualStyle.body,
@@ -740,6 +749,7 @@ class BeanEntryActivity : ThemedActivity() {
                 agtronField.text.toString().isNotBlank(),
                 selectedBrewStyle.isNotBlank(),
                 defaultDoseField.text.toString().isNotBlank(),
+                lastGrindField.text.toString().isNotBlank(),
                 selectedDefaultCurveId.isNotBlank(),
             ).count { it }
             val c1 = listOf(
@@ -778,7 +788,7 @@ class BeanEntryActivity : ThemedActivity() {
             override fun afterTextChanged(s: Editable?) = Unit
         }
         listOf(
-            quantity, priceField, defaultDoseField, roasterField, agtronField,
+            quantity, priceField, defaultDoseField, lastGrindField, roasterField, agtronField,
             countryField, regionField, farmField, altitudeField, processField, varietyField, lotCodeField,
             restDaysField, peakDaysField, brewNotesField, remarkField,
         ).forEach { it.addTextChangedListener(liveWatcher) }
@@ -864,6 +874,7 @@ class BeanEntryActivity : ThemedActivity() {
                 roasterField.setText(aiProposal.roaster.orEmpty())
                 agtronField.setText(aiProposal.agtron?.toString().orEmpty())
                 defaultDoseField.setText(aiProposal.defaultDoseMg?.let(BeanQuantity::formatGrams).orEmpty())
+                lastGrindField.setText(aiProposal.lastGrind.orEmpty())
                 countryField.setText(aiProposal.country.orEmpty())
                 regionField.setText(aiProposal.region.orEmpty())
                 farmField.setText(aiProposal.farm.orEmpty())
@@ -884,6 +895,7 @@ class BeanEntryActivity : ThemedActivity() {
                 aiProposal.roaster?.let { roasterField.setText(it) }
                 aiProposal.agtron?.let { agtronField.setText(it.toString()) }
                 aiProposal.defaultDoseMg?.let { defaultDoseField.setText(BeanQuantity.formatGrams(it)) }
+                aiProposal.lastGrind?.let { lastGrindField.setText(it) }
                 aiProposal.country?.let { countryField.setText(it) }
                 aiProposal.region?.let { regionField.setText(it) }
                 aiProposal.farm?.let { farmField.setText(it) }
@@ -974,6 +986,7 @@ class BeanEntryActivity : ThemedActivity() {
             }
 
             val roasterVal = roasterField.text.toString().trim()
+            val lastGrindVal = lastGrindField.text.toString().trim()
             val countryVal = countryField.text.toString().trim()
             val regionVal = regionField.text.toString().trim()
             val farmVal = farmField.text.toString().trim()
@@ -1002,6 +1015,7 @@ class BeanEntryActivity : ThemedActivity() {
                                 else -> selectedDefaultCurveId
                             },
                             defaultDoseMg = defaultDoseVal ?: if (isEditMode) null else prev.defaultDoseMg,
+                            lastGrind = if (preserveExistingBlank && lastGrindVal.isEmpty()) prev.lastGrind else lastGrindVal,
                             country = if (preserveExistingBlank && countryVal.isEmpty()) prev.country else countryVal,
                             region = if (preserveExistingBlank && regionVal.isEmpty()) prev.region else regionVal,
                             farm = if (preserveExistingBlank && farmVal.isEmpty()) prev.farm else farmVal,
@@ -1101,7 +1115,7 @@ class BeanEntryActivity : ThemedActivity() {
 
             val hasV3Input = normalizedFlavor.isNotEmpty() ||
                 roasterVal.isNotEmpty() || selectedRoastLevel.isNotEmpty() || agtronVal != null ||
-                selectedBrewStyle.isNotEmpty() || defaultDoseVal != null ||
+                selectedBrewStyle.isNotEmpty() || defaultDoseVal != null || lastGrindVal.isNotEmpty() ||
                 selectedDefaultCurveId.isNotEmpty() || defaultCurveExplicitlySet ||
                 countryVal.isNotEmpty() || regionVal.isNotEmpty() || farmVal.isNotEmpty() ||
                 altitudeVal.isNotEmpty() || processVal.isNotEmpty() || varietyVal.isNotEmpty() ||
