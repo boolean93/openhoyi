@@ -729,4 +729,215 @@ class AdvancedCurveAndHotSwitchTest {
         assertTrue("ChartAxisSeed must seed YIELD for advanced curves", yieldRange != null && yieldRange.high >= 36f)
         assertEquals(seeded[ChartMetric.WEIGHT], yieldRange)
     }
+
+    @Test
+    fun `next cut yield guide resolves independently when stage overlay is disabled and clears when not active`() {
+        val blooming = AdvancedCurveCatalog.templates().first { it.id == AdvancedCurveCatalog.ID_BLOOMING }
+        val doc = AdvancedCurveCatalog.toDocument(blooming, "浅烘长闷蒸 Blooming")
+        val profile = requireNotNull(doc.advancedProfile)
+        val item = CurveLibraryItem(doc.id, doc.name, blooming.category, "", null, customDocument = doc)
+        val labels = LiveChartStageOverlay.Labels(
+            bloom = "闷蒸",
+            rest = "静置",
+            reheat = { "${it}°C" },
+            blueprintHeader = { it },
+            blueprintStages = { "${it}段" },
+            blueprintBloom = { "闷蒸${it}s" },
+            targetChip = { "目标 $it" },
+            nextPrefix = { "下段 $it" },
+            remainingCount = { "余 ${it} 段" },
+            recipeAction = "配方",
+            totalLimit = { "${it}mL" },
+            orCond = { s, w -> "${s}s / $w" },
+            honestySingle = "",
+            honestySequence = "",
+            honestyIdle = "",
+            honestyManual = "",
+            modePressure = { "变压 $it" },
+            modeFlow = { "变流 $it" },
+            modeMixed = { "压/流 $it" },
+            modeSequence = { "分段 $it" },
+            modeRaw = { "原厂 $it" },
+            stageN = { "第${it}段" },
+            pourN = { "注水$it" },
+            bloomTarget = "0 bar",
+            restTarget = "0 bar",
+            noWeightTarget = "无目标",
+            manualTitle = "Manual",
+            currentTag = "当前",
+            doneTag = "已完成",
+        )
+        val activePt = ShotPoint(
+            elapsedMs = 29_000L,
+            pressureTenthsBar = 65,
+            machineFlowTenthsMlPerSecond = 22,
+            waterTenthsMl = 420,
+            temperatureHundredthsC = 9300,
+            weightHundredthsGram = 2040,
+            scaleFlowHundredths = 180,
+            brewing = true,
+            statusBits = 0x40,
+        )
+
+        // 1. Active weight-cut stage (Stage 2 -> 36g): resolves NextCutYieldGuide even when stageOverlay is NOT shown on chart
+        val stage2Transitions = listOf(
+            HotSwitchExecutionController.StageTransition(0, 0L, HotSwitchExecutionController.TriggerReason.START),
+            HotSwitchExecutionController.StageTransition(1, 7_000L, HotSwitchExecutionController.TriggerReason.WATER),
+            HotSwitchExecutionController.StageTransition(2, 25_000L, HotSwitchExecutionController.TriggerReason.TIME),
+        )
+        val stage2Live = HotSwitchExecutionController.LiveStatus(
+            curveId = doc.id,
+            curveName = doc.name,
+            currentStageIndex = 2,
+            totalStages = 4,
+            currentStage = profile.stages[2],
+            stageElapsedMs = 4_000L,
+            stageWaterTenthsMl = 220,
+            currentBeverageWeightHg = 2040,
+            effectiveFinalTargetWeightHg = 4500,
+            stageProgress = 0.56f,
+            stageStartElapsedMs = listOf(0L, 7_000L, 25_000L),
+            transitions = stage2Transitions,
+            stitchedElapsedSeconds = 29,
+            stitchedWaterTenthsMl = 420,
+            active = true,
+            abortedByScaleDisconnect = false,
+            completedNormally = false,
+            stoppedEarly = false,
+        )
+        val stage2Overlay = LiveCurveStageProjection.build(
+            item = item,
+            profile = null,
+            points = listOf(activePt),
+            rawPointsOffsetMs = 0L,
+            sequenceStatus = null,
+            extractionState = io.openhoyi.session.ExtractionState.RUNNING,
+            isManual = false,
+            targetWeightHundredthsGram = 4500,
+            beanSummary = null,
+            labels = labels,
+            hotSwitchStatus = stage2Live,
+        )
+        // Even with stageRecipeOverlayEnabled = false (chart.stageOverlay = null), the independent guide resolves!
+        val guideStage2 = LiveCurveStageProjection.resolveNextCutYieldGuide(stage2Overlay, listOf(0L, 7_000L, 25_000L))
+        assertEquals(NextCutYieldGuide(targetGrams = 36f, stageStartMs = 25_000L), guideStage2)
+
+        // 2. Active final weight stage with per-shot target override (48g instead of 45g)
+        val stage3Live = stage2Live.copy(
+            currentStageIndex = 3,
+            currentStage = profile.stages[3],
+            effectiveFinalTargetWeightHg = 4800,
+            stageStartElapsedMs = listOf(0L, 7_000L, 25_000L, 38_000L),
+            transitions = stage2Transitions + HotSwitchExecutionController.StageTransition(
+                3, 38_000L, HotSwitchExecutionController.TriggerReason.WEIGHT,
+            ),
+        )
+        val stage3Overlay = LiveCurveStageProjection.build(
+            item = item,
+            profile = null,
+            points = listOf(activePt.copy(elapsedMs = 41_000L)),
+            rawPointsOffsetMs = 0L,
+            sequenceStatus = null,
+            extractionState = io.openhoyi.session.ExtractionState.RUNNING,
+            isManual = false,
+            targetWeightHundredthsGram = 4800,
+            beanSummary = null,
+            labels = labels,
+            hotSwitchStatus = stage3Live,
+        )
+        val guideStage3 = LiveCurveStageProjection.resolveNextCutYieldGuide(stage3Overlay, listOf(0L, 7_000L, 25_000L, 38_000L))
+        assertEquals(NextCutYieldGuide(targetGrams = 48f, stageStartMs = 38_000L), guideStage3)
+
+        // 3. Active Bloom (time-cut) stage -> must NOT draw weight cut guide
+        val bloomLive = stage2Live.copy(
+            currentStageIndex = 1,
+            currentStage = profile.stages[1],
+            transitions = stage2Transitions.take(2),
+        )
+        val bloomOverlay = LiveCurveStageProjection.build(
+            item = item,
+            profile = null,
+            points = listOf(activePt.copy(elapsedMs = 12_000L)),
+            rawPointsOffsetMs = 0L,
+            sequenceStatus = null,
+            extractionState = io.openhoyi.session.ExtractionState.RUNNING,
+            isManual = false,
+            targetWeightHundredthsGram = 4500,
+            beanSummary = null,
+            labels = labels,
+            hotSwitchStatus = bloomLive,
+        )
+        assertNull(LiveCurveStageProjection.resolveNextCutYieldGuide(bloomOverlay, listOf(0L, 7_000L)))
+
+        // 4. Idle / Completed / Aborted states -> must NOT draw next-cut dashed line
+        val idleOverlay = LiveCurveStageProjection.build(
+            item = item,
+            profile = null,
+            points = emptyList(),
+            rawPointsOffsetMs = 0L,
+            sequenceStatus = null,
+            extractionState = io.openhoyi.session.ExtractionState.IDLE,
+            isManual = false,
+            targetWeightHundredthsGram = 4500,
+            beanSummary = null,
+            labels = labels,
+            hotSwitchStatus = null,
+        )
+        assertNull(LiveCurveStageProjection.resolveNextCutYieldGuide(idleOverlay, emptyList()))
+
+        val completedOverlay = LiveCurveStageProjection.build(
+            item = item,
+            profile = null,
+            points = listOf(activePt),
+            rawPointsOffsetMs = 0L,
+            sequenceStatus = null,
+            extractionState = io.openhoyi.session.ExtractionState.ENDED_OBSERVED,
+            isManual = false,
+            targetWeightHundredthsGram = 4500,
+            beanSummary = null,
+            labels = labels,
+            hotSwitchStatus = stage3Live.copy(completedNormally = true),
+        )
+        assertNull(LiveCurveStageProjection.resolveNextCutYieldGuide(completedOverlay, listOf(0L, 7_000L, 25_000L, 38_000L)))
+
+        val abortedOverlay = LiveCurveStageProjection.build(
+            item = item,
+            profile = null,
+            points = listOf(activePt),
+            rawPointsOffsetMs = 0L,
+            sequenceStatus = null,
+            extractionState = io.openhoyi.session.ExtractionState.ENDED_OBSERVED,
+            isManual = false,
+            targetWeightHundredthsGram = 4500,
+            beanSummary = null,
+            labels = labels,
+            hotSwitchStatus = stage2Live.copy(stoppedEarly = true),
+            abortedEarly = true,
+        )
+        assertNull(LiveCurveStageProjection.resolveNextCutYieldGuide(abortedOverlay, listOf(0L, 7_000L, 25_000L)))
+
+        // 5. Traditional curve -> must NOT draw advanced next-cut yield guide
+        val tradDoc = CustomCurveDocument(
+            id = CustomCurveDocument.newId(),
+            name = "Trad 9 bar",
+            temperatureC = 93,
+            targetHundredthsGram = 3600,
+            controlMode = CustomCurveDocument.ControlMode.PRESSURE,
+            stages = listOf(CustomCurveDocument.Stage(30, 150), CustomCurveDocument.Stage(90, 400)),
+        )
+        val tradItem = CurveLibraryItem(tradDoc.id, tradDoc.name, "中烘", "", null, customDocument = tradDoc)
+        val tradOverlay = LiveCurveStageProjection.build(
+            item = tradItem,
+            profile = null,
+            points = listOf(activePt),
+            rawPointsOffsetMs = 0L,
+            sequenceStatus = null,
+            extractionState = io.openhoyi.session.ExtractionState.RUNNING,
+            isManual = false,
+            targetWeightHundredthsGram = 3600,
+            beanSummary = null,
+            labels = labels,
+        )
+        assertNull(LiveCurveStageProjection.resolveNextCutYieldGuide(tradOverlay, emptyList()))
+    }
 }

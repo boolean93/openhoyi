@@ -147,6 +147,12 @@ internal data class LiveChartStageOverlay(
     }
 }
 
+/** Independent next-stage weight target guide rendered in live extraction even when stage overlay is off. */
+internal data class NextCutYieldGuide(
+    val targetGrams: Float,
+    val stageStartMs: Long,
+)
+
 internal object LiveCurveStageProjection {
     private data class StageSpec(
         val index: Int, // 0-based
@@ -155,6 +161,20 @@ internal object LiveCurveStageProjection {
         val targetText: String,
         val waterTenths: Int,
     )
+
+    fun resolveNextCutYieldGuide(
+        stageOverlay: LiveChartStageOverlay?,
+        stageMarkersMs: List<Long>,
+    ): NextCutYieldGuide? {
+        val target = stageOverlay?.nextCutYieldTargetGrams?.takeIf { it > 0f } ?: return null
+        if (stageOverlay.mode != LiveChartStageOverlay.Mode.LIVE_ACTIVE) return null
+        if (stageOverlay.activePhase != LiveChartStageOverlay.ActivePhase.RUNNING &&
+            stageOverlay.activePhase != LiveChartStageOverlay.ActivePhase.BLOOM) return null
+        val startMs = stageOverlay.observedSegments.lastOrNull()?.startMs
+            ?: stageMarkersMs.lastOrNull()
+            ?: 0L
+        return NextCutYieldGuide(targetGrams = target, stageStartMs = startMs.coerceAtLeast(0L))
+    }
 
     fun build(
         item: CurveLibraryItem?,

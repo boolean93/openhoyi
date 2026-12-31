@@ -2080,8 +2080,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             else -> emptyList()
         }
         val visibleChartStageOverlay = if (stageRecipeOverlayEnabled) stageOverlay else null
+        val nextCutYieldGuide = LiveCurveStageProjection.resolveNextCutYieldGuide(stageOverlay, alignedStageMarkers)
         val recipeClickHandler: (() -> Unit)? = if (stageRecipeOverlayEnabled) ({ showRecipeSheet() }) else null
         if (chart.stageMarkersMs != alignedStageMarkers) chart.stageMarkersMs = alignedStageMarkers
+        if (chart.nextCutYieldGuide != nextCutYieldGuide) chart.nextCutYieldGuide = nextCutYieldGuide
         if (chart.stageOverlay != visibleChartStageOverlay) chart.stageOverlay = visibleChartStageOverlay
         if ((chart.onRecipeOverlayClick != null) != (recipeClickHandler != null)) chart.onRecipeOverlayClick = recipeClickHandler
         chart.leverOpeningEnabled = pureManualLeverActive || retainedManualLeverTrace

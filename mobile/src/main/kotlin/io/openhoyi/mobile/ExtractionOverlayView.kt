@@ -122,6 +122,8 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
         set(value) { if (field != value) { field = value; updateDescription() } }
     var stageMarkersMs: List<Long> = emptyList()
         set(value) { if (field != value) { field = value; plot.invalidate() } }
+    var nextCutYieldGuide: NextCutYieldGuide? = null
+        set(value) { if (field != value) { field = value; plot.invalidate() } }
     var stageOverlay: LiveChartStageOverlay? = null
         set(value) { if (field != value) { field = value; updatePlotEnabled(); plot.invalidate(); updateDescription() } }
     var onRecipeOverlayClick: (() -> Unit)? = null
@@ -1817,7 +1819,8 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                 plotBounds.set(it.draw(canvas, width, height, rendered, focusMetric, selected, false, inspectedTime,
                     if (liveChart) revealThroughMs else null, if (liveChart) unavailableLiveMetrics else emptySet(),
                     simpleLivePresentation = liveCompactChrome, stageMarkersMs = stageMarkersMs,
-                    stageOverlay = if (liveChart) stageOverlay else null))
+                    stageOverlay = if (liveChart) stageOverlay else null,
+                    nextCutYieldGuide = if (liveChart) nextCutYieldGuide else null))
                 val activeSnapshot = if (allowSampleInspection) inspectedTime?.let(::buildScrubSnapshot) else null
                 if (activeSnapshot != null) {
                     val railBottom = if (!it.lastStageRailRect.isEmpty) it.lastStageRailRect.bottom else plotBounds.top
