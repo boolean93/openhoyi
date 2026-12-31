@@ -144,6 +144,10 @@ internal class TaskCurveEditorForm(
         val titleIndex = header.indexOfChild(words)
         header.removeView(words)
         header.addView(metadata[0], titleIndex, LinearLayout.LayoutParams(0, -2, 1f))
+        val infoBtn = (0 until header.childCount).map(header::getChildAt).firstOrNull {
+            it is android.widget.Button && it.text?.toString() == "ⓘ"
+        }
+        headerInfoButton = infoBtn
         if (wideLandscape) {
             val headerModes = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -158,12 +162,8 @@ internal class TaskCurveEditorForm(
         } else {
             // Phone portrait / short landscape: keep top bar spacious with [Back] [Title] [Traditional|Advanced] only;
             // move category chip and info button into the second-row tool strip to eliminate title clipping.
-            val infoBtn = (0 until header.childCount).map(header::getChildAt).firstOrNull {
-                it is android.widget.Button && it.text?.toString() == "ⓘ"
-            }
             if (infoBtn != null) {
                 header.removeView(infoBtn)
-                headerInfoButton = infoBtn
                 headerCategoryHost.addView(infoBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
                     marginStart = dp(6)
                 })
@@ -268,6 +268,10 @@ internal class TaskCurveEditorForm(
         advancedBodyHost.visibility = if (enabled) View.VISIBLE else View.GONE
         headerModesRow?.visibility = if (enabled) View.GONE else View.VISIBLE
         headerTemplateHost.visibility = if (enabled && wideLandscape) View.VISIBLE else View.GONE
+        if (wideLandscape) {
+            // Tablet Advanced top bar already hosts [仅 App ⓘ]; hide the redundant rightmost standalone ⓘ.
+            headerInfoButton?.visibility = if (enabled) View.GONE else View.VISIBLE
+        }
     }
 
     fun setStageCount(count: Int) {

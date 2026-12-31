@@ -291,6 +291,7 @@ internal class StudioOpticalIconDrawable(
         PLUS,
         ARROW_RIGHT,
         CHEVRON_DOWN,
+        CHEVRON_UP,
         MORE_DOTS,
         EDIT_PEN,
         INFO_I,
@@ -365,6 +366,15 @@ internal class StudioOpticalIconDrawable(
                 path.moveTo(cx - halfW, cy - halfH)
                 path.lineTo(cx, cy + halfH)
                 path.lineTo(cx + halfW, cy - halfH)
+                canvas.drawPath(path, strokePaint)
+            }
+            Kind.CHEVRON_UP -> {
+                val halfW = s * 0.27f
+                val halfH = s * 0.14f
+                path.reset()
+                path.moveTo(cx - halfW, cy + halfH)
+                path.lineTo(cx, cy - halfH)
+                path.lineTo(cx + halfW, cy + halfH)
                 canvas.drawPath(path, strokePaint)
             }
             Kind.MORE_DOTS -> {

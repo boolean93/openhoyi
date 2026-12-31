@@ -196,8 +196,6 @@ internal class AdvancedCurveEditorPane(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
-            clipChildren = false
-            clipToPadding = false
         }
         stageStripRow = LinearLayout(activity).apply {
             orientation = HORIZONTAL
@@ -206,14 +204,14 @@ internal class AdvancedCurveEditorPane(
             clipChildren = false
             clipToPadding = false
             tag = "product/form/curve-editor/advanced-stage-strip"
-            setPadding(0, dp(4), dp(4), 0)
+            setPadding(0, dp(StageStripLayoutSpec.TOP_PADDING_DP), dp(4), 0)
         }
         stageStripScroll = HorizontalScrollView(activity).apply {
             isHorizontalScrollBarEnabled = false
             isHorizontalFadingEdgeEnabled = true
             setFadingEdgeLength(dp(18))
-            clipChildren = false
-            clipToPadding = false
+            clipChildren = StageStripLayoutSpec.SCROLL_CLIP_CHILDREN
+            clipToPadding = StageStripLayoutSpec.SCROLL_CLIP_TO_PADDING
             addView(stageStripRow)
         }
         addStageBtn = Button(activity).apply {
@@ -259,7 +257,7 @@ internal class AdvancedCurveEditorPane(
         stageStripContainer.addView(stageStripScroll, LayoutParams(0, -2, 1f))
         stageStripContainer.addView(addStageBtn, LayoutParams(-2, -2).apply {
             marginStart = dp(8)
-            topMargin = dp(4)
+            topMargin = dp(StageStripLayoutSpec.TOP_PADDING_DP)
         })
         leftCard.addView(stageStripContainer, LayoutParams(-1, -2))
 
@@ -286,7 +284,7 @@ internal class AdvancedCurveEditorPane(
             tagName = "product/form/curve-editor/advanced-stage-duplicate",
             label = activity.getString(R.string.advanced_duplicate_stage),
             textColor = style.muted,
-            outlined = true,
+            outlined = false,
         ) { duplicateSelectedStage() }
         stageDeleteBtn = createInlineActionPill(
             tagName = "product/form/curve-editor/advanced-stage-delete",
@@ -1167,8 +1165,24 @@ internal class AdvancedCurveEditorPane(
         val water = profile.effectiveSafetyWaterMl(idx)
         val custom = st.safetyTimeoutSeconds != null || st.safetyWaterMl != null
         val tag = activity.getString(if (custom) R.string.advanced_safety_custom_tag else R.string.advanced_safety_auto_tag)
-        val arrow = if (safetyExpanded) "▴" else "▾"
-        safetyToggleBtn.text = activity.getString(R.string.advanced_safety_toggle_line, timeout, water, tag, arrow)
+        val baseLabel = activity.getString(R.string.advanced_safety_toggle_line, timeout, water, tag, "").trimEnd()
+        val chevron = StudioOpticalIconDrawable(
+            kind = if (safetyExpanded) StudioOpticalIconDrawable.Kind.CHEVRON_UP else StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
+            color = style.muted,
+            sizePx = dp(12),
+            strokeWidthPx = 1.5f * density,
+        )
+        OpticalTextCentering.setCenteredInlineTrailingIcon(
+            view = safetyToggleBtn,
+            label = baseLabel,
+            icon = chevron,
+            gapPx = dp(4),
+            padStartPx = dp(2),
+            padTopPx = dp(8),
+            padEndPx = dp(2),
+            padBottomPx = dp(8),
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL,
+        )
         safetyDrawer.visibility = if (safetyExpanded) View.VISIBLE else View.GONE
         safetyTimeoutValue.text = "${timeout}s"
         safetyWaterValue.text = "${water}mL"
@@ -1200,8 +1214,6 @@ internal class AdvancedCurveEditorPane(
         orientation = VERTICAL
         background = style.shape(style.surface, outline = true, radius = if (style.studio) 18 else 12)
         setPadding(dp(14), dp(12), dp(14), dp(12))
-        clipChildren = false
-        clipToPadding = false
         keepOwnBackdropTreatment()
     }
 
@@ -1314,5 +1326,11 @@ internal class AdvancedCurveEditorPane(
         addView(miniKey(StudioOpticalIconDrawable.Kind.MINUS, R.string.curve_editor_step_minus, onMinus), LayoutParams(dp(44), dp(40)))
         addView(valueView, LayoutParams(dp(60), -2).apply { marginStart = dp(4); marginEnd = dp(4) })
         addView(miniKey(StudioOpticalIconDrawable.Kind.PLUS, R.string.curve_editor_step_plus, onPlus), LayoutParams(dp(44), dp(40)))
+    }
+
+    internal object StageStripLayoutSpec {
+        const val SCROLL_CLIP_CHILDREN = true
+        const val SCROLL_CLIP_TO_PADDING = true
+        const val TOP_PADDING_DP = 6
     }
 }

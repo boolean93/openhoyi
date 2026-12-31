@@ -149,7 +149,6 @@ class CurveEditorActivity : ThemedActivity() {
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             setSelectAllOnFocus(true)
         }
-        sections.metadata[0].addView(name, LinearLayout.LayoutParams(0, -2, 1f))
         val editPenView = android.widget.ImageView(this).apply {
             setImageDrawable(
                 StudioOpticalIconDrawable(
@@ -166,9 +165,45 @@ class CurveEditorActivity : ThemedActivity() {
                 name.setSelection(name.text?.length ?: 0)
             }
         }
-        sections.metadata[0].addView(editPenView, LinearLayout.LayoutParams(style.dp(24), style.dp(36)).apply {
+        // Keep rename pencil snug 6dp after the curve title (wrap_content when short, ellipsize name when long),
+        // while the container fills remaining width so the App-only badge stays grouped on the right.
+        val titleWithPen = object : LinearLayout(this) {
+            init {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+            }
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val availW = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && availW > 0 && childCount == 2) {
+                    val pen = getChildAt(1)
+                    val penLp = pen.layoutParams as MarginLayoutParams
+                    pen.measure(
+                        MeasureSpec.makeMeasureSpec(penLp.width.coerceAtLeast(0), MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(penLp.height.coerceAtLeast(0), MeasureSpec.EXACTLY),
+                    )
+                    val maxNameW = (availW - pen.measuredWidth - penLp.marginStart - penLp.marginEnd).coerceAtLeast(0)
+                    val nameChild = getChildAt(0)
+                    nameChild.measure(
+                        MeasureSpec.makeMeasureSpec(maxNameW, MeasureSpec.AT_MOST),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                    )
+                    val h = maxOf(nameChild.measuredHeight, pen.measuredHeight) + paddingTop + paddingBottom
+                    setMeasuredDimension(
+                        resolveSize(availW + paddingLeft + paddingRight, widthMeasureSpec),
+                        resolveSize(h, heightMeasureSpec),
+                    )
+                } else {
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }
+        }
+        titleWithPen.addView(name, LinearLayout.LayoutParams(-2, -2))
+        titleWithPen.addView(editPenView, LinearLayout.LayoutParams(style.dp(24), style.dp(36)).apply {
+            marginStart = style.dp(6)
             marginEnd = style.dp(4)
         })
+        sections.metadata[0].addView(titleWithPen, LinearLayout.LayoutParams(0, -2, 1f))
         val headerExecutionTag = if (sections.wideLandscape) {
             Button(this).apply {
                 tag = "product/form/curve-editor/advanced-app-only"

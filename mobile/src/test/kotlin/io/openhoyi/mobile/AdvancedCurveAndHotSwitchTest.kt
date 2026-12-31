@@ -1405,4 +1405,20 @@ class AdvancedCurveAndHotSwitchTest {
         }.distinct()
         assertEquals(1, mappedBullets.count { it == "weight-or-time-cut" })
     }
+
+    @Test
+    fun `stage strip scroll preserves viewport clipping and top padding for quick-delete badge`() {
+        assertTrue(
+            "HorizontalScrollView must clip children to prevent stage pills bleeding under +Add",
+            AdvancedCurveEditorPane.StageStripLayoutSpec.SCROLL_CLIP_CHILDREN,
+        )
+        assertTrue(
+            "HorizontalScrollView must clipToPadding to keep scrolled pills inside card bounds",
+            AdvancedCurveEditorPane.StageStripLayoutSpec.SCROLL_CLIP_TO_PADDING,
+        )
+        assertTrue(
+            "stageStripRow must reserve top padding >= 6dp so top-right X delete badges stay unclipped",
+            AdvancedCurveEditorPane.StageStripLayoutSpec.TOP_PADDING_DP >= 6,
+        )
+    }
 }

@@ -51,7 +51,12 @@ internal class StudioTrackSegmentsView<T>(
     private val selectedInk = when {
         style.studio && dark -> 0xFF0A0A0B.toInt()
         style.studio -> Color.WHITE
-        else -> style.onAccent
+        else -> {
+            // Classic dark primary is deep teal: pair with highest-contrast ink (preferring white over dark).
+            val whiteContrast = androidx.core.graphics.ColorUtils.calculateContrast(Color.WHITE, thumbFill)
+            val darkContrast = androidx.core.graphics.ColorUtils.calculateContrast(0xFF0A0A0B.toInt(), thumbFill)
+            if (whiteContrast >= darkContrast) Color.WHITE else 0xFF0A0A0B.toInt()
+        }
     }
     private val unselectedInk = if (style.studio) style.muted else style.ink
 
