@@ -43,10 +43,11 @@ internal object HomeRecoveryNoticePolicy {
 
 /**
  * Pure geometry policy for top banners on `HomeFragment` so they never collide with the
- * floating top-right "Today's Bean Menu" button (`48dp` target + `16dp` end margin = `64dp`).
+ * floating top-right "Today's Bean Menu" button (borderless icon + short label "豆单"/"Menu",
+ * budgeted up to `96dp` wide including large font + `16dp` end margin + `12dp` breathing gap).
  */
 internal object HomeTopBannerLayout {
-    const val TODAY_MENU_WIDTH_DP = 48
+    const val TODAY_MENU_WIDTH_DP = 96
     const val TODAY_MENU_END_MARGIN_DP = 16
     const val TODAY_MENU_BREATHING_GAP_DP = 12
     const val TOP_OVERLAY_RESERVED_END_DP =
@@ -55,8 +56,8 @@ internal object HomeTopBannerLayout {
     /**
      * Extra `marginEnd` (in dp) inside `HomeFragment`'s `content` column so top banners stay
      * comfortably clear of the floating `todayMenuButton` in wide/tablet landscape.
-     * In portrait and short landscape (`720×360`), `todayMenuButton` is docked inline rather
-     * than overlaid on `viewportHost`, so no extra end margin is needed.
+     * In portrait and short landscape (`720×360`), `todayMenuButton` is docked in `MachineHomeView`
+     * rather than overlaid on `viewportHost`, so no extra end margin is needed.
      */
     fun topOverlayEndMarginDp(phoneHome: Boolean, shortHome: Boolean, pageSideDp: Int): Int {
         if (phoneHome || shortHome) return 0
