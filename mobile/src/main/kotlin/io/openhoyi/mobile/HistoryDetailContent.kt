@@ -212,6 +212,7 @@ internal fun ThemedActivity.renderHistoryDetail(body: LinearLayout, shotId: Stri
     openFullPage?.let { action(getString(R.string.ui_full_details), click = it) }
     Thread({
         val points = runCatching { app.samples.load(entry.id) }
+        val persistedMarkers = runCatching { app.samples.loadStageMarkers(entry.id) }.getOrDefault(emptyList())
         // View.post queues pre-attach results until the chart can receive them. A late
         // result for an already detached selection still cannot update the visible cup.
         chart.post {
@@ -223,7 +224,11 @@ internal fun ThemedActivity.renderHistoryDetail(body: LinearLayout, shotId: Stri
                 body.findViewWithTag<android.widget.TextView>("history-legacy-timing-label")?.text = getString(recovered.timingLabel)
                 body.findViewWithTag<android.widget.TextView>("history-legacy-timing-value")?.text = recovered.timingValue?.let { "$it s" } ?: "—"
 
-                chart.stageMarkersMs = if (CurveSequenceDocument.isSequenceId(entry.curveId)) SequenceStageMarkers.fromPoints(it) else emptyList()
+                chart.stageMarkersMs = when {
+                    persistedMarkers.isNotEmpty() -> persistedMarkers.map { m -> m.elapsedMs }
+                    CurveSequenceDocument.isSequenceId(entry.curveId) -> SequenceStageMarkers.fromPoints(it)
+                    else -> emptyList()
+                }
                 chart.points = it
                 chartStatus.text = if (it.isEmpty()) getString(R.string.history_no_samples) else
                     getString(if (entry.status == ShotHistory.Status.ENDED) R.string.history_samples_complete else R.string.history_samples_partial, it.size.toString())
@@ -434,11 +439,16 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
     }
     Thread({
         val points = runCatching { app.samples.load(entry.id) }
+        val persistedMarkers = runCatching { app.samples.loadStageMarkers(entry.id) }.getOrDefault(emptyList())
         chart.post {
             if (isFinishing || isDestroyed || !chart.isAttachedToWindow) return@post
             points.onSuccess {
                 val recovered = app.recoverViewedSampleCoverage(entry, it)
-                chart.stageMarkersMs = if (CurveSequenceDocument.isSequenceId(entry.curveId)) SequenceStageMarkers.fromPoints(it) else emptyList()
+                chart.stageMarkersMs = when {
+                    persistedMarkers.isNotEmpty() -> persistedMarkers.map { m -> m.elapsedMs }
+                    CurveSequenceDocument.isSequenceId(entry.curveId) -> SequenceStageMarkers.fromPoints(it)
+                    else -> emptyList()
+                }
                 chart.points = it
                 seriesSelector.refreshReadings()
                 timingQuantity.present(recovered.timingValue ?: "—", if (recovered.timingValue != null) "s" else null)
@@ -1070,6 +1080,7 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
     style.add(preview.content, notes, 12)
     Thread({
         val points = runCatching { app.samples.load(entry.id) }
+        val persistedMarkers = runCatching { app.samples.loadStageMarkers(entry.id) }.getOrDefault(emptyList())
         chart.post {
             if (isFinishing || isDestroyed || !chart.isAttachedToWindow) return@post
             points.onSuccess {
@@ -1078,7 +1089,11 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
                 else if (entry.observedMachineElapsedSeconds == null && entry.observedSampleCoverageMs == null)
                     entry.copy(observedSampleCoverageMs = observedSampleCoverage(it))
                 else entry
-                chart.stageMarkersMs = if (CurveSequenceDocument.isSequenceId(entry.curveId)) SequenceStageMarkers.fromPoints(it) else emptyList()
+                chart.stageMarkersMs = when {
+                    persistedMarkers.isNotEmpty() -> persistedMarkers.map { m -> m.elapsedMs }
+                    CurveSequenceDocument.isSequenceId(entry.curveId) -> SequenceStageMarkers.fromPoints(it)
+                    else -> emptyList()
+                }
                 chart.points = it
                 timingQuantity.present(recovered.timingValue ?: "—", if (recovered.timingValue != null) "s" else null)
                 metrics.findViewWithTag<android.widget.TextView>("product/history/elapsed/label")?.text = getString(recovered.timingLabel)

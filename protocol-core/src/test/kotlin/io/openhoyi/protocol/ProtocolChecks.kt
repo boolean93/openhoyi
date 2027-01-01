@@ -286,5 +286,6 @@ fun main() {
         val p=line.split('\t'); val result=if(p[3]=="coffee") HoyiCodec.decode(hex(p[4])) else BookooCodec.decode(hex(p[4])); verify(result is DecodeResult.Valid); frames++
     } }
     verify(frames==32856)
+    verifyHotSwitchFramePolicy()
     println("protocol-core: $checks checks passed; $frames captured notifications replayed")
 }

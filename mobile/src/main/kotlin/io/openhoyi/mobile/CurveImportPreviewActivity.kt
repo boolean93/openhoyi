@@ -233,10 +233,22 @@ class CurveImportPreviewActivity : ThemedActivity() {
         )
         metricCards.forEachIndexed { index, card -> metrics.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = style.dp(16) }) }
         style.add(preview, metrics, 8)
-        var stageChart: CurveStageView? = null
+        var stageChart: android.view.View? = null
         var pressureCaption: android.widget.TextView? = null
-        if (controlPreview.renderable) {
-            style.add(preview, style.text(getString(R.string.curve_visual_preview_parameters, doc.stages.size), TaskProductVisualStyle.section,
+        val trueStageCount = doc.advancedProfile?.stages?.size ?: doc.stages.size
+        if (doc.advancedProfile != null) {
+            style.add(preview, style.text(getString(R.string.curve_visual_preview_parameters, trueStageCount), TaskProductVisualStyle.section,
+                "product/import-preview/stage-heading"), 8)
+            stageChart = AdvancedCurveCanvasView(this, style).apply {
+                profile = doc.advancedProfile
+                readOnlyPreview = true
+                tag = "product/import-preview/chart"
+            }
+            preview.addView(stageChart, LinearLayout.LayoutParams(-1, style.dp(168)))
+            pressureCaption = style.text(profileStageCaption(doc), TaskProductVisualStyle.auxiliary,
+                "product/import-preview/stage-caption", true)
+        } else if (controlPreview.renderable) {
+            style.add(preview, style.text(getString(R.string.curve_visual_preview_parameters, trueStageCount), TaskProductVisualStyle.section,
                 "product/import-preview/stage-heading"), 8)
             stageChart = CurveStageView(this).apply {
                 this.preview = controlPreview
@@ -248,7 +260,7 @@ class CurveImportPreviewActivity : ThemedActivity() {
             pressureCaption = style.text(profileStageCaption(doc), TaskProductVisualStyle.auxiliary,
                 "product/import-preview/stage-caption", true)
         } else {
-            style.add(preview, style.text(getString(R.string.profiles_stage_summary, doc.stages.size), TaskProductVisualStyle.auxiliary,
+            style.add(preview, style.text(getString(R.string.profiles_stage_summary, trueStageCount), TaskProductVisualStyle.auxiliary,
                 "product/import-preview/stage-count"), 8)
             style.add(preview, style.text(getString(R.string.flow_curve_missing_modes), TaskProductVisualStyle.body, secondary = true), 8)
         }
@@ -427,7 +439,7 @@ class CurveImportPreviewActivity : ThemedActivity() {
                     gravity = android.view.Gravity.CENTER_VERTICAL
                     addView(android.view.View(this@CurveImportPreviewActivity).apply {
                         tag = "product/import-preview/table/row${stageIndex + 1}/dot"
-                        background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(style.stageColors[stageIndex]) }
+                        background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(style.stageColors[stageIndex % style.stageColors.size]) }
                     }, LinearLayout.LayoutParams(style.dp(12), style.dp(12)))
                     addView(label, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(8) })
                 } else label
@@ -437,10 +449,26 @@ class CurveImportPreviewActivity : ThemedActivity() {
                 line.addView(cell, LinearLayout.LayoutParams(0, if (portraitHeader) -1 else -2, 1f))
             }
         }
-        row(listOf(getString(R.string.import_table_stage), profileTargetHeading(doc), getString(R.string.import_table_water)), true)
-        doc.stages.forEachIndexed { index, stage ->
-            row(listOf(getString(R.string.profiles_stage, index + 1), profileTableTarget(doc, index),
-                CurveDraftNumber.format(stage.waterTenthsMl, 1)), false, index)
+        val adv = doc.advancedProfile
+        if (adv != null) {
+            row(listOf(getString(R.string.import_table_stage), getString(R.string.flow_curve_control_target), getString(R.string.advanced_exit_column)), true)
+            adv.stages.forEachIndexed { index, stage ->
+                val exitStr = when (stage.exitType) {
+                    AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(stage.exitValue, 2)} g"
+                    AdvancedCurveProfile.ExitConditionType.TIME -> "${stage.exitValue} s"
+                    AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(stage.exitValue, 1)} mL"
+                }
+                val targetStr = if (stage.action == AdvancedCurveProfile.StageAction.BLOOM) {
+                    getString(R.string.advanced_action_bloom)
+                } else profileTableTarget(doc, index)
+                row(listOf(getString(R.string.profiles_stage, index + 1), targetStr, exitStr), false, index)
+            }
+        } else {
+            row(listOf(getString(R.string.import_table_stage), profileTargetHeading(doc), getString(R.string.import_table_water)), true)
+            doc.stages.forEachIndexed { index, stage ->
+                row(listOf(getString(R.string.profiles_stage, index + 1), profileTableTarget(doc, index),
+                    CurveDraftNumber.format(stage.waterTenthsMl, 1)), false, index)
+            }
         }
     }
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putBoolean("finishedSave", finishedSave) }

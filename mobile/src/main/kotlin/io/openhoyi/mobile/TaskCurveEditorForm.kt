@@ -39,7 +39,8 @@ internal class TaskCurveEditorForm(
     }
 
     val wideLandscape = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
-        activity.resources.configuration.screenWidthDp >= 720
+        activity.resources.configuration.screenWidthDp >= 720 &&
+        activity.resources.configuration.screenHeightDp >= 480
 
     val metadata: List<LinearLayout> = listOf(
         LinearLayout(activity).apply {
@@ -54,6 +55,17 @@ internal class TaskCurveEditorForm(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
+    val headerTemplateHost = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }
+    var headerInfoButton: View? = null
+        private set
+    val editorModeHost = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
     val globalModeHost = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -62,6 +74,12 @@ internal class TaskCurveEditorForm(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
+    val advancedBodyHost = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        tag = "product/form/curve-editor/advanced-body-host"
+        visibility = View.GONE
+    }
+    private var headerModesRow: LinearLayout? = null
     val stageSelectorHost = cell()
     val stageRows: List<LinearLayout> = List(4) { index ->
         LinearLayout(activity).apply {
@@ -126,17 +144,31 @@ internal class TaskCurveEditorForm(
         val titleIndex = header.indexOfChild(words)
         header.removeView(words)
         header.addView(metadata[0], titleIndex, LinearLayout.LayoutParams(0, -2, 1f))
+        val infoBtn = (0 until header.childCount).map(header::getChildAt).firstOrNull {
+            it is android.widget.Button && it.text?.toString() == "ⓘ"
+        }
+        headerInfoButton = infoBtn
         if (wideLandscape) {
             val headerModes = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 addView(globalModeHost, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
                 addView(globalLogicHost, LinearLayout.LayoutParams(-2, -2))
-            }
-            header.addView(headerModes, titleIndex + 1, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
-            header.addView(headerCategoryHost, titleIndex + 2, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            }.also { headerModesRow = it }
+            header.addView(editorModeHost, titleIndex + 1, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            header.addView(headerModes, titleIndex + 2, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            header.addView(headerCategoryHost, titleIndex + 3, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            header.addView(headerTemplateHost, titleIndex + 4, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         } else {
-            header.addView(headerCategoryHost, titleIndex + 1, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            // Phone portrait / short landscape: keep top bar spacious with [Back] [Title] [Traditional|Advanced] only;
+            // move category chip and info button into the second-row tool strip to eliminate title clipping.
+            if (infoBtn != null) {
+                header.removeView(infoBtn)
+                headerCategoryHost.addView(infoBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                    marginStart = dp(6)
+                })
+            }
+            header.addView(editorModeHost, titleIndex + 1, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
         }
         header.contentDescription = null
 
@@ -165,6 +197,7 @@ internal class TaskCurveEditorForm(
             row.addView(globalRow, LinearLayout.LayoutParams(0, -2, 1.0f))
             inspectorBody.addView(row, LinearLayout.LayoutParams(-1, -2))
         } else {
+            inspectorBody.addView(headerCategoryHost, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             val modeBar = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -224,9 +257,21 @@ internal class TaskCurveEditorForm(
             column.addView(settingsBody, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             host.addView(contentScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
+        host.addView(advancedBodyHost, LinearLayout.LayoutParams(-1, 0, 1f))
 
         body.addView(host, LinearLayout.LayoutParams(-1, 0, 1f))
         body.addView(actions, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    fun setAdvancedMode(enabled: Boolean) {
+        contentScroll.visibility = if (enabled) View.GONE else View.VISIBLE
+        advancedBodyHost.visibility = if (enabled) View.VISIBLE else View.GONE
+        headerModesRow?.visibility = if (enabled) View.GONE else View.VISIBLE
+        headerTemplateHost.visibility = if (enabled && wideLandscape) View.VISIBLE else View.GONE
+        if (wideLandscape) {
+            // Tablet Advanced top bar already hosts [仅 App ⓘ]; hide the redundant rightmost standalone ⓘ.
+            headerInfoButton?.visibility = if (enabled) View.GONE else View.VISIBLE
+        }
     }
 
     fun setStageCount(count: Int) {

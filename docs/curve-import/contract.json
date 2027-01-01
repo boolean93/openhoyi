@@ -2,10 +2,10 @@
   "schema": 3,
   "revision": 1,
   "files": {
-    "mobile/src/main/kotlin/io/openhoyi/mobile/CustomCurveDocument.kt": "424ba2ba046351b2e3020c1ce1013546dade04120a753205bbaeb2a8bb4f1116",
-    "mobile/src/main/kotlin/io/openhoyi/mobile/CustomCurveAdapter.kt": "8c54b863cdae2d8f260473d7b51fcb5daa9bb1acd67f932fcda6162c6e26e98d",
+    "mobile/src/main/kotlin/io/openhoyi/mobile/CustomCurveDocument.kt": "6124a676620409b03ea1342857fc6c3e9c9bd635245243344356ec13dd1b888e",
+    "mobile/src/main/kotlin/io/openhoyi/mobile/CustomCurveAdapter.kt": "9bee5f1a202a12a2105c12e07239cc2e42845431bca3cd06d198d5c9fe223e6c",
     "mobile/src/main/kotlin/io/openhoyi/mobile/CustomPressureCurveAdapter.kt": "92db5be1fae96b067db0e78f5528d85e7dc6f7f4b36daba27eb5c57e195cce46",
-    "mobile/src/main/kotlin/io/openhoyi/mobile/CurveDocumentPresentation.kt": "a317e42e61c3e1ef97dd7f102c4c6772dc27f9a0229497a7f5c14cce5d5b6b26",
+    "mobile/src/main/kotlin/io/openhoyi/mobile/CurveDocumentPresentation.kt": "421d148cc197040f2edb297de1b0f93a954395904a059bceb31679aabb621b65",
     "protocol-core/src/main/kotlin/io/openhoyi/protocol/CustomCurveStartPolicy.kt": "957144f90994111a26f2d0f05c7dbfedd845e8de837aba0e56239f59a5628f65",
     "docs/curve-import/photo-to-json.zh-CN.txt": "4142ca2357d9394dca797210dfd841deab1efa08c98b06dea924363af2ddc75b",
     "docs/curve-import/examples/pressure.json": "9fdd07a3096999921af750afbdf27cff16c83aa55c970f983ef5eb8088a5be3d",

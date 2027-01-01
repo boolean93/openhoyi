@@ -18,6 +18,9 @@ interface CoffeeControl {
     fun start(parameters:StartParameters,done:(OperationResult)->Unit)=start(parameters,{true},done)
     /** Asynchronous implementations must evaluate this predicate at actual transport dispatch. */
     fun start(parameters:StartParameters,beforeDispatch:()->Boolean,done:(OperationResult)->Unit)
+    fun hotSwitch(parameters:StartParameters,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
+        done(OperationResult.Failed("hot-switch unsupported"))
+    }
     fun stop(done:(OperationResult)->Unit)
 }
 interface ScaleControl {
@@ -31,7 +34,7 @@ interface ScaleControl {
 }
 class CoffeeSessionControl(private val session:DeviceSession):CoffeeControl {
     init{require(session.role==DeviceRole.COFFEE)}
-    private data class StopOwner(val address:String,val slot:Int)
+    private data class StopOwner(val address:String,val slot:Int,val generation:Long)
     private var stopOwner:StopOwner?=null
     private var approvedStart:CoffeeStartContext?=null
     private var observationOwner:CoffeeStartContext?=null
@@ -54,9 +57,14 @@ class CoffeeSessionControl(private val session:DeviceSession):CoffeeControl {
         if(context==null || !session.startConditionsValid(parameters,context) || context.address==null) {
             done(OperationResult.Failed("start context not prepared or no longer valid"));return
         }
-        stopOwner=StopOwner(context.address,parameters.slot)
+        stopOwner=StopOwner(context.address,parameters.slot,context.generation)
         observationOwner=context
         session.startExtraction(parameters,context,beforeDispatch,done)
+    }
+    override fun hotSwitch(parameters:StartParameters,beforeDispatch:()->Boolean,done:(OperationResult)->Unit) {
+        val owner=stopOwner
+        if(owner==null) {done(OperationResult.Failed("no submitted start owns this hot-switch"));return}
+        session.hotSwitchExtraction(parameters,owner.address,owner.generation,beforeDispatch,done)
     }
     override fun stop(done:(OperationResult)->Unit) {
         val owner=stopOwner
@@ -139,7 +147,14 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
     private var lastStopIdleAt:Long?=null
     private fun clearStopIdleEvidence(){stopIdleSince=null;lastStopIdleAt=null}
     private var target=0
+    private var requireScaleBaseline=false
     private var postStartTareSent=false
+    var hotSwitchCount:Int=0;private set
+    private var stitchedElapsedOffsetSeconds:Int=0
+    private var lastRawMachineElapsedSeconds:Int=-1
+    private var lastStitchedElapsedSeconds:Int=0
+    private var awaitingHotSwitchElapsedReset:Boolean=false
+    private var hotSwitchInFlight:Boolean=false
     private data class PendingStart(val parameters:StartParameters,val target:Int,val compensation:Int,val deadline:Long,val beforeDispatch:()->Boolean)
     private var pendingStart:PendingStart?=null
     private var preflightTareWrittenAt:Long?=null
@@ -161,22 +176,28 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
               suppressAutomaticTare:Boolean,beforeDispatch:()->Boolean):Boolean =
         start(parameters,targetHundredthsGram,compensationHundredthsGram,suppressAutomaticTare,false,beforeDispatch)
     fun start(parameters:StartParameters,targetHundredthsGram:Int,compensationHundredthsGram:Int,
-              suppressAutomaticTare:Boolean,allowThermalLeadStart:Boolean,beforeDispatch:()->Boolean):Boolean {
+              suppressAutomaticTare:Boolean,allowThermalLeadStart:Boolean,beforeDispatch:()->Boolean):Boolean =
+        start(parameters,targetHundredthsGram,compensationHundredthsGram,suppressAutomaticTare,allowThermalLeadStart,false,beforeDispatch)
+    fun start(parameters:StartParameters,targetHundredthsGram:Int,compensationHundredthsGram:Int,
+              suppressAutomaticTare:Boolean,allowThermalLeadStart:Boolean,
+              requirePreflightTareBaseline:Boolean,beforeDispatch:()->Boolean):Boolean {
         if(!permitted(beforeDispatch))return false
         if(state!=ExtractionState.IDLE&&state!=ExtractionState.ENDED_OBSERVED)return false
         if(runCatching { CoffeeCommands.start(parameters) }.isFailure)return false
         if(targetHundredthsGram !in 0..600_000 || compensationHundredthsGram !in -10_000..10_000 || (targetHundredthsGram>0 && compensationHundredthsGram>=targetHundredthsGram))return false
+        val needsPreflightScale=targetHundredthsGram>0 || requirePreflightTareBaseline
         val now=clock();val sample=latest
-        if(!coffee.ready || (!scale.startAllowed && (targetHundredthsGram==0 || !canRetryTareForWeightStart())))return false
-        if(targetHundredthsGram>0&&(!scale.capabilities.supportsTargetWeight || !scale.capabilities.supportsAnyTare || !scale.ready||sample==null||!ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,now)))return false
-        if(!coffee.prepareStart(parameters,allowThermalLeadStart,allowTareIdleJitter=targetHundredthsGram>0))return false
+        if(!coffee.ready || (!scale.startAllowed && (!needsPreflightScale || !canRetryTareForWeightStart())))return false
+        if(needsPreflightScale&&(!scale.capabilities.supportsTargetWeight || !scale.capabilities.supportsAnyTare || !scale.ready||sample==null||!ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,now)))return false
+        if(!coffee.prepareStart(parameters,allowThermalLeadStart,allowTareIdleJitter=needsPreflightScale))return false
         val id=++serial
         displayOutcomeWasUnknown = false
         clearDisplayBaseline()
         clearStopIdleEvidence()
-        started=now;machineStartSentAtMs=null;observedMachineExtractionSignal=false;lastActiveFrame=null;startNotSubmitted=false;lastStartRejectedBeforeTransport=false;stopWrittenAt=null;firstStopWrittenAt=null;automaticStopResends=0;target=targetHundredthsGram;postStartTareSent=suppressAutomaticTare;stopReason=null
+        started=now;machineStartSentAtMs=null;observedMachineExtractionSignal=false;lastActiveFrame=null;startNotSubmitted=false;lastStartRejectedBeforeTransport=false;stopWrittenAt=null;firstStopWrittenAt=null;automaticStopResends=0;target=targetHundredthsGram;requireScaleBaseline=requirePreflightTareBaseline;postStartTareSent=suppressAutomaticTare;stopReason=null
+        hotSwitchCount=0;stitchedElapsedOffsetSeconds=0;lastRawMachineElapsedSeconds=-1;lastStitchedElapsedSeconds=0;awaitingHotSwitchElapsedReset=false;hotSwitchInFlight=false
         state=ExtractionState.STARTING
-        if(targetHundredthsGram>0){
+        if(needsPreflightScale){
             val useSoftwareTare=!scale.capabilities.tare && scale.capabilities.softwareTare
             if(useSoftwareTare) {
                 beginMachineStart(id,parameters,targetHundredthsGram,compensationHundredthsGram,sample!!.receivedAtMs,sample,beforeDispatch,softwareTareBaseline=true)
@@ -212,8 +233,9 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         started=atMs
         coffee.start(parameters,{
             val sample=latest
+            val needsScale=target>0 || requireScaleBaseline
             permitted(beforeDispatch) && id==serial && state==ExtractionState.STARTING && lastActiveFrame==null && coffee.ready && scale.startAllowed &&
-                (target==0 || (scale.capabilities.supportsTargetWeight && scale.capabilities.supportsAnyTare && scale.ready && sample!=null &&
+                (!needsScale || (scale.capabilities.supportsTargetWeight && scale.capabilities.supportsAnyTare && scale.ready && sample!=null &&
                     ScaleReadingPolicy.isFresh(sample.hundredthsGram,sample.receivedAtMs,clock())))
         }){result ->
             if(id!=serial)return@start
@@ -293,20 +315,64 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         }
         if(state!=ExtractionState.RUNNING)return
         val now=clock()
-        // Flow-only profiles retain the observed legacy tare timing; weight-target profiles
-        // complete tare before any machine start frame is sent.
-        if(target==0&&!postStartTareSent&&scale.capabilities.tare&&scale.capabilities.automaticTare&&scale.ready&&now-started>=1500){
+        // Flow-only profiles retain the observed legacy tare timing; weight-target and
+        // scale-baseline profiles complete tare before any machine start frame is sent.
+        if(target==0&&!requireScaleBaseline&&!postStartTareSent&&scale.capabilities.tare&&scale.capabilities.automaticTare&&scale.ready&&now-started>=1500){
             postStartTareSent=true
             val tareShot=serial
             scale.tare({tareShot==serial && state==ExtractionState.RUNNING && coffee.ready}) { }
         }
-        if(target>0&&!scale.ready){requestStop(StopReason.SCALE_UNAVAILABLE);return}
+        if((target>0||requireScaleBaseline)&&!scale.ready){requestStop(StopReason.SCALE_UNAVAILABLE);return}
         policy.checkHealth(serial,now)?.let{requestStop(it)}
     }
     fun manualStop(){
+        hotSwitchInFlight=false
         if(pendingStart!=null){abortPreflight(StopReason.MANUAL);return}
         if(state==ExtractionState.OUTCOME_UNKNOWN&&coffee.ready)requestStop(StopReason.MANUAL,true)
         else if(state==ExtractionState.RUNNING||state==ExtractionState.STARTING)policy.manualStop(serial)?.let{requestStop(it)}
+    }
+    /** Explicit stop requested by an external orchestrator (e.g. advanced hot-switch engine reaching final stage). */
+    fun stopWithReason(reason:StopReason) {
+        hotSwitchInFlight=false
+        if(pendingStart!=null){abortPreflight(reason);return}
+        if(state==ExtractionState.RUNNING||state==ExtractionState.STARTING)requestStop(reason)
+    }
+    /**
+     * Dispatches a mid-extraction 20-byte `0x02` hot-switch while [ExtractionState.RUNNING].
+     * Preserves monotonic elapsed seconds across firmware timer resets and never retries on [OperationResult.Unknown].
+     */
+    fun hotSwitch(
+        parameters:StartParameters,
+        beforeDispatch:()->Boolean={true},
+        done:(OperationResult)->Unit={},
+    ):Boolean {
+        if(state!=ExtractionState.RUNNING || !coffee.ready || hotSwitchInFlight)return false
+        if(!io.openhoyi.protocol.HotSwitchFramePolicy.permits(parameters))return false
+        if(!permitted(beforeDispatch))return false
+        val id=serial
+        hotSwitchInFlight=true
+        coffee.hotSwitch(parameters,{
+            id==serial && state==ExtractionState.RUNNING && coffee.ready && permitted(beforeDispatch)
+        }) { result ->
+            if(id!=serial) { done(result); return@hotSwitch }
+            hotSwitchInFlight=false
+            when(result) {
+                is OperationResult.Success -> {
+                    hotSwitchCount++
+                    stitchedElapsedOffsetSeconds=maxOf(stitchedElapsedOffsetSeconds,lastStitchedElapsedSeconds)
+                    awaitingHotSwitchElapsedReset=true
+                }
+                is OperationResult.Unknown -> {
+                    if(state==ExtractionState.RUNNING) {
+                        clearDisplayBaseline()
+                        state=ExtractionState.OUTCOME_UNKNOWN
+                    }
+                }
+                is OperationResult.Failed, is OperationResult.Cancelled -> Unit
+            }
+            done(result)
+        }
+        return true
     }
     private fun requestStop(reason:StopReason,explicitRetry:Boolean=false){
         if(state==ExtractionState.STOP_REQUESTED||(state==ExtractionState.OUTCOME_UNKNOWN&&!explicitRetry))return
@@ -376,7 +442,22 @@ class ExtractionController(private val coffee:CoffeeControl,private val scale:Sc
         if(frame is ExtractionTelemetry){
             observedMachineExtractionSignal=true
             clearStopIdleEvidence()
-            policy.observeMachineElapsed(serial,frame.elapsedSeconds,receivedAtMs)
+            val rawElapsed=frame.elapsedSeconds
+            if(hotSwitchCount>0) {
+                if(awaitingHotSwitchElapsedReset && (rawElapsed==0 || rawElapsed<lastRawMachineElapsedSeconds)) {
+                    awaitingHotSwitchElapsedReset=false
+                } else if(!awaitingHotSwitchElapsedReset && lastRawMachineElapsedSeconds>=0 && rawElapsed+1<lastRawMachineElapsedSeconds) {
+                    stitchedElapsedOffsetSeconds=maxOf(stitchedElapsedOffsetSeconds,lastStitchedElapsedSeconds)
+                }
+            }
+            val stitchedElapsed=if(hotSwitchCount>0 && !awaitingHotSwitchElapsedReset) {
+                maxOf(lastStitchedElapsedSeconds, stitchedElapsedOffsetSeconds + rawElapsed)
+            } else {
+                maxOf(lastStitchedElapsedSeconds, rawElapsed)
+            }
+            lastRawMachineElapsedSeconds=rawElapsed
+            lastStitchedElapsedSeconds=stitchedElapsed
+            policy.observeMachineElapsed(serial,stitchedElapsed,receivedAtMs)
             val previousActive=lastActiveFrame
             // Freshness alone does not establish ordering: delayed activity must not
             // move the idle-completion boundary earlier than newer observed activity.

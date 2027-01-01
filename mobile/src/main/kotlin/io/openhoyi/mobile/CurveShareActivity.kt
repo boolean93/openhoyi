@@ -489,7 +489,8 @@ class CurveShareActivity : ThemedActivity() {
         } else {
             val d = requireNotNull(doc)
             val mode = profileModeLabel(d)
-            "${d.temperatureC}°C · ${CurveDraftNumber.format(d.targetHundredthsGram, 2)}g · ${d.stages.size}段$mode"
+            val stageCount = d.advancedProfile?.stages?.size ?: d.stages.size
+            "${d.temperatureC}°C · ${CurveDraftNumber.format(d.targetHundredthsGram, 2)}g · ${stageCount}段$mode"
         }
 
     @Deprecated("Platform activity results")
@@ -589,7 +590,8 @@ internal fun ThemedActivity.profileDocument(id: String?): CustomCurveDocument? {
 
 internal fun ThemedActivity.profileSummary(doc: CustomCurveDocument): String = buildString {
     val preview = CurveStageParameters.preview(doc)
-    append(getString(R.string.profiles_summary, doc.temperatureC, CurveDraftNumber.format(doc.targetHundredthsGram, 2), doc.stages.size))
+    val stageCount = doc.advancedProfile?.stages?.size ?: doc.stages.size
+    append(getString(R.string.profiles_summary, doc.temperatureC, CurveDraftNumber.format(doc.targetHundredthsGram, 2), stageCount))
     if (doc.totalWaterLimitMl != null || preview.renderable)
         append('\n').append(profileWaterLimitSummary(doc))
     doc.stages.forEachIndexed { index, stage ->
