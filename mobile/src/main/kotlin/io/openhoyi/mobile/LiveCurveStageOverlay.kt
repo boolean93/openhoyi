@@ -34,9 +34,12 @@ internal data class LiveChartStageOverlay(
     val activePhase: ActivePhase,
     val activeStageProgress: Float,
     val honestyNote: String?,
+    val stageCaptionOverride: String? = null,
+    val nextCutYieldTargetGrams: Float? = null,
+    val nextCutYieldIsFinalStage: Boolean = false,
 ) {
     enum class Mode { IDLE_BLUEPRINT, LIVE_ACTIVE, MANUAL, NONE }
-    enum class ActivePhase { IDLE, RUNNING, BLOOM, RESTING, COMPLETED }
+    enum class ActivePhase { IDLE, RUNNING, BLOOM, RESTING, COMPLETED, ABORTED }
     enum class SegmentKind { STAGE, BLOOM, REST }
     enum class RowState { DONE, ACTIVE, BLOOM_ACTIVE, FUTURE }
 
@@ -145,6 +148,13 @@ internal data class LiveChartStageOverlay(
     }
 }
 
+/** Independent next-stage weight target guide rendered in live extraction even when stage overlay is off. */
+internal data class NextCutYieldGuide(
+    val targetGrams: Float,
+    val stageStartMs: Long,
+    val isFinalStage: Boolean = false,
+)
+
 internal object LiveCurveStageProjection {
     private data class StageSpec(
         val index: Int, // 0-based
@@ -153,6 +163,24 @@ internal object LiveCurveStageProjection {
         val targetText: String,
         val waterTenths: Int,
     )
+
+    fun resolveNextCutYieldGuide(
+        stageOverlay: LiveChartStageOverlay?,
+        stageMarkersMs: List<Long>,
+    ): NextCutYieldGuide? {
+        val target = stageOverlay?.nextCutYieldTargetGrams?.takeIf { it > 0f } ?: return null
+        if (stageOverlay.mode != LiveChartStageOverlay.Mode.LIVE_ACTIVE) return null
+        if (stageOverlay.activePhase != LiveChartStageOverlay.ActivePhase.RUNNING &&
+            stageOverlay.activePhase != LiveChartStageOverlay.ActivePhase.BLOOM) return null
+        val startMs = stageOverlay.observedSegments.lastOrNull()?.startMs
+            ?: stageMarkersMs.lastOrNull()
+            ?: 0L
+        return NextCutYieldGuide(
+            targetGrams = target,
+            stageStartMs = startMs.coerceAtLeast(0L),
+            isFinalStage = stageOverlay.nextCutYieldIsFinalStage,
+        )
+    }
 
     fun build(
         item: CurveLibraryItem?,
@@ -165,6 +193,8 @@ internal object LiveCurveStageProjection {
         targetWeightHundredthsGram: Int?,
         beanSummary: String?,
         labels: LiveChartStageOverlay.Labels,
+        hotSwitchStatus: HotSwitchExecutionController.LiveStatus? = null,
+        abortedEarly: Boolean = false,
     ): LiveChartStageOverlay? {
         if (isManual) {
             val active = extractionState == ExtractionState.RUNNING || extractionState == ExtractionState.STOP_REQUESTED
@@ -211,6 +241,22 @@ internal object LiveCurveStageProjection {
         }
 
         val effectiveItem = item ?: return null
+        val advancedDoc = effectiveItem.customDocument?.takeIf { it.isAdvancedMode }
+        if (advancedDoc?.advancedProfile != null) {
+            return buildAdvancedCurve(
+                item = effectiveItem,
+                document = advancedDoc,
+                advanced = advancedDoc.advancedProfile,
+                points = points,
+                rawPointsOffsetMs = rawPointsOffsetMs,
+                hotSwitchStatus = hotSwitchStatus,
+                extractionState = extractionState,
+                targetWeightHundredthsGram = targetWeightHundredthsGram ?: advancedDoc.advancedProfile.finalTargetWeightHundredthsGram,
+                beanSummary = beanSummary,
+                labels = labels,
+                abortedEarly = abortedEarly,
+            )
+        }
         return buildSingleCurve(
             item = effectiveItem,
             profile = profile,
@@ -359,6 +405,271 @@ internal object LiveCurveStageProjection {
             },
             activeStageProgress = if (isCompleted && !isRunning) 1f else trace.activeStageProgress,
             honestyNote = labels.honestySingle,
+        )
+    }
+
+    private fun buildAdvancedCurve(
+        item: CurveLibraryItem,
+        document: CustomCurveDocument,
+        advanced: AdvancedCurveProfile,
+        points: List<ShotPoint>,
+        rawPointsOffsetMs: Long,
+        hotSwitchStatus: HotSwitchExecutionController.LiveStatus?,
+        extractionState: ExtractionState,
+        targetWeightHundredthsGram: Int?,
+        beanSummary: String?,
+        labels: LiveChartStageOverlay.Labels,
+        abortedEarly: Boolean = false,
+    ): LiveChartStageOverlay {
+        val stages = advanced.stages
+        val total = stages.size
+        val effectiveFinalTarget = hotSwitchStatus?.effectiveFinalTargetWeightHg
+            ?: targetWeightHundredthsGram
+            ?: advanced.finalTargetWeightHundredthsGram
+        val modeSummary = when {
+            advanced.isMixedMode -> labels.modeMixed(total)
+            advanced.hasFlow -> labels.modeFlow(total)
+            else -> labels.modePressure(total)
+        }
+        val headerParts = buildList {
+            add(labels.blueprintStages(total))
+            add("${document.temperatureC}°C")
+            if (effectiveFinalTarget > 0) add(formatGrams(effectiveFinalTarget))
+            else add("${advanced.totalSafetyWaterBudgetMl}mL")
+        }
+        val headerSummary = labels.blueprintHeader(headerParts.joinToString(" · "))
+
+        fun stageMetric(st: AdvancedCurveProfile.Stage): ChartMetric? = when (st.action) {
+            AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+            AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> ChartMetric.PRESSURE
+            AdvancedCurveProfile.StageAction.FLOW -> ChartMetric.WATER_FLOW
+            AdvancedCurveProfile.StageAction.BLOOM -> null
+        }
+
+        fun stageTargetValue(st: AdvancedCurveProfile.Stage): Float? = when (st.action) {
+            AdvancedCurveProfile.StageAction.BLOOM -> null
+            else -> st.targetTenths / 10f
+        }
+
+        fun stageTargetText(st: AdvancedCurveProfile.Stage): String = when (st.action) {
+            AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+            AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> String.format(Locale.ROOT, "%.1f bar", st.targetTenths / 10.0)
+            AdvancedCurveProfile.StageAction.FLOW -> String.format(Locale.ROOT, "%.1f mL/s", st.targetTenths / 10.0)
+            AdvancedCurveProfile.StageAction.BLOOM -> labels.bloom
+        }
+
+        fun stageExitLabel(idx: Int, st: AdvancedCurveProfile.Stage): String {
+            val isLast = idx == stages.lastIndex
+            return when (st.exitType) {
+                AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                    val v = if (isLast && effectiveFinalTarget > 0) effectiveFinalTarget else st.exitValue
+                    formatGrams(v)
+                }
+                AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue}s"
+                AdvancedCurveProfile.ExitConditionType.WATER -> formatWaterTenths(st.exitValue)
+            }
+        }
+
+        val blueprint = stages.mapIndexed { idx, st ->
+            val weight = when (st.exitType) {
+                AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                    val prev = advanced.previousWeightExitBefore(idx)
+                    ((st.exitValue - prev).coerceAtLeast(200) / 10f)
+                }
+                AdvancedCurveProfile.ExitConditionType.TIME -> (st.exitValue * 20f).coerceIn(80f, 320f)
+                AdvancedCurveProfile.ExitConditionType.WATER -> st.exitValue.toFloat().coerceIn(80f, 400f)
+            }
+            LiveChartStageOverlay.BlueprintStage(
+                id = "#${idx + 1}",
+                targetMetric = stageMetric(st),
+                targetValue = stageTargetValue(st),
+                targetText = stageTargetText(st),
+                conditionText = stageExitLabel(idx, st),
+                kind = if (st.action.isBloom) LiveChartStageOverlay.SegmentKind.BLOOM
+                else LiveChartStageOverlay.SegmentKind.STAGE,
+                weight = weight,
+            )
+        }
+
+        val isRunning = extractionState == ExtractionState.RUNNING ||
+            extractionState == ExtractionState.STOP_REQUESTED ||
+            extractionState == ExtractionState.STARTING
+        val isCompleted = extractionState == ExtractionState.ENDED_OBSERVED ||
+            extractionState == ExtractionState.OUTCOME_UNKNOWN
+
+        if (points.isEmpty()) {
+            val rows = stages.mapIndexed { idx, st ->
+                LiveChartStageOverlay.DetailRow(
+                    label = st.name.ifBlank { labels.stageN(idx + 1) },
+                    target = stageTargetText(st),
+                    condition = stageExitLabel(idx, st),
+                    state = LiveChartStageOverlay.RowState.FUTURE,
+                    observedFact = true,
+                )
+            }
+            return LiveChartStageOverlay(
+                mode = LiveChartStageOverlay.Mode.IDLE_BLUEPRINT,
+                curveName = item.name,
+                modeSummary = modeSummary,
+                headerSummary = headerSummary,
+                temperatureSummary = "${document.temperatureC} °C",
+                waterSummary = "${advanced.totalSafetyWaterBudgetMl} mL",
+                targetWeightSummary = formatWeightSummary(effectiveFinalTarget, labels),
+                beanSummary = beanSummary,
+                advice = null,
+                blueprintStages = blueprint,
+                observedSegments = emptyList(),
+                upcomingStages = emptyList(),
+                detailRows = rows,
+                activeStageIndex = -1,
+                totalStageCount = total,
+                activePhase = LiveChartStageOverlay.ActivePhase.IDLE,
+                activeStageProgress = 0f,
+                honestyNote = labels.honestyIdle,
+                stageCaptionOverride = null,
+                nextCutYieldTargetGrams = null,
+            )
+        }
+
+        val lastElapsed = points.last().elapsedMs
+        val currentIdx = (hotSwitchStatus?.currentStageIndex ?: 0).coerceIn(0, total - 1)
+        val transitions = hotSwitchStatus?.transitions.orEmpty()
+        val alignedStarts = if (transitions.isNotEmpty()) {
+            transitions.mapIndexed { i, tr ->
+                tr.stageIndex to if (i == 0) 0L else (tr.elapsedMs - rawPointsOffsetMs).coerceIn(0L, lastElapsed)
+            }
+        } else {
+            listOf(0 to 0L)
+        }
+
+        val observedSegments = alignedStarts.mapIndexed { i, (stageIdx, startMs) ->
+            val st = stages[stageIdx.coerceIn(0, total - 1)]
+            val nextStart = alignedStarts.getOrNull(i + 1)?.second ?: lastElapsed
+            val endMs = if (i == alignedStarts.lastIndex) lastElapsed else nextStart.coerceAtLeast(startMs)
+            val isActiveSeg = isRunning && i == alignedStarts.lastIndex
+            val curW = hotSwitchStatus?.currentBeverageWeightHg
+            val subText = if (isActiveSeg) {
+                when (st.exitType) {
+                    AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                        val curStr = curW?.let { String.format(Locale.ROOT, "%.1f", it / 100.0) } ?: "0.0"
+                        "$curStr / ${stageExitLabel(stageIdx, st)}"
+                    }
+                    AdvancedCurveProfile.ExitConditionType.TIME -> {
+                        val sec = ((hotSwitchStatus?.stageElapsedMs ?: (endMs - startMs)) / 1000L).toInt()
+                        "${sec}/${st.exitValue}s"
+                    }
+                    AdvancedCurveProfile.ExitConditionType.WATER -> {
+                        val w = hotSwitchStatus?.stageWaterTenthsMl ?: 0
+                        "${formatWaterNumber(w)}/${formatWaterTenths(st.exitValue)}"
+                    }
+                }
+            } else {
+                stageExitLabel(stageIdx, st)
+            }
+            LiveChartStageOverlay.ObservedSegment(
+                startMs = startMs,
+                endMs = endMs,
+                id = "#${stageIdx + 1}",
+                targetMetric = stageMetric(st),
+                targetValue = stageTargetValue(st),
+                targetText = stageTargetText(st),
+                subText = subText,
+                kind = if (st.action.isBloom) LiveChartStageOverlay.SegmentKind.BLOOM
+                else LiveChartStageOverlay.SegmentKind.STAGE,
+                active = isActiveSeg,
+                progress = if (isActiveSeg) (hotSwitchStatus?.stageProgress ?: 0.5f) else 1f,
+                observedFact = true,
+            )
+        }
+
+        val upcoming = if (isRunning && currentIdx < total - 1) {
+            ((currentIdx + 1) until total).map { idx ->
+                val st = stages[idx]
+                LiveChartStageOverlay.UpcomingStage(
+                    id = "#${idx + 1}",
+                    targetText = stageTargetText(st),
+                    conditionText = stageExitLabel(idx, st),
+                )
+            }
+        } else emptyList()
+
+        val stoppedAborted = isCompleted && !isRunning && (
+            hotSwitchStatus?.stoppedEarly == true ||
+                hotSwitchStatus?.abortedByScaleDisconnect == true ||
+                (abortedEarly && hotSwitchStatus?.completedNormally != true)
+            )
+        val curStage = stages[currentIdx]
+        val rows = stages.mapIndexed { idx, st ->
+            val rowState = when {
+                isCompleted && !isRunning && !stoppedAborted -> LiveChartStageOverlay.RowState.DONE
+                stoppedAborted && idx < currentIdx -> LiveChartStageOverlay.RowState.DONE
+                stoppedAborted -> LiveChartStageOverlay.RowState.FUTURE
+                idx < currentIdx -> LiveChartStageOverlay.RowState.DONE
+                idx == currentIdx && st.action.isBloom -> LiveChartStageOverlay.RowState.BLOOM_ACTIVE
+                idx == currentIdx -> LiveChartStageOverlay.RowState.ACTIVE
+                else -> LiveChartStageOverlay.RowState.FUTURE
+            }
+            val cond = if (idx == currentIdx && isRunning) {
+                observedSegments.lastOrNull()?.subText ?: stageExitLabel(idx, st)
+            } else stageExitLabel(idx, st)
+            LiveChartStageOverlay.DetailRow(
+                label = st.name.ifBlank { labels.stageN(idx + 1) },
+                target = stageTargetText(st),
+                condition = cond,
+                state = rowState,
+                observedFact = true,
+            )
+        }
+
+        val liveSubText = observedSegments.lastOrNull()?.subText.orEmpty()
+        val captionOverride = if (isRunning) {
+            "${currentIdx + 1}/$total · ${stageTargetText(curStage)}" +
+                if (liveSubText.isNotBlank()) " · $liveSubText" else ""
+        } else null
+
+        val nextYieldTargetGrams = if (isRunning && curStage.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT) {
+            val targetHg = if (currentIdx == stages.lastIndex && effectiveFinalTarget > 0) {
+                effectiveFinalTarget
+            } else curStage.exitValue
+            targetHg / 100f
+        } else null
+
+        return LiveChartStageOverlay(
+            mode = LiveChartStageOverlay.Mode.LIVE_ACTIVE,
+            curveName = item.name,
+            modeSummary = modeSummary,
+            headerSummary = headerSummary,
+            temperatureSummary = "${document.temperatureC} °C",
+            waterSummary = "${advanced.totalSafetyWaterBudgetMl} mL",
+            targetWeightSummary = formatWeightSummary(effectiveFinalTarget, labels),
+            beanSummary = beanSummary,
+            advice = null,
+            blueprintStages = blueprint,
+            observedSegments = observedSegments,
+            upcomingStages = upcoming,
+            detailRows = rows,
+            activeStageIndex = when {
+                stoppedAborted -> currentIdx
+                isCompleted && !isRunning -> total
+                else -> currentIdx
+            },
+            totalStageCount = total,
+            activePhase = when {
+                stoppedAborted -> LiveChartStageOverlay.ActivePhase.ABORTED
+                isCompleted && !isRunning -> LiveChartStageOverlay.ActivePhase.COMPLETED
+                curStage.action.isBloom -> LiveChartStageOverlay.ActivePhase.BLOOM
+                isRunning -> LiveChartStageOverlay.ActivePhase.RUNNING
+                else -> LiveChartStageOverlay.ActivePhase.COMPLETED
+            },
+            activeStageProgress = when {
+                stoppedAborted -> (hotSwitchStatus?.stageProgress ?: 0.45f).coerceIn(0.15f, 0.9f)
+                isCompleted && !isRunning -> 1f
+                else -> hotSwitchStatus?.stageProgress ?: 0.2f
+            },
+            honestyNote = labels.honestySequence,
+            stageCaptionOverride = captionOverride,
+            nextCutYieldTargetGrams = nextYieldTargetGrams,
+            nextCutYieldIsFinalStage = currentIdx == stages.lastIndex,
         )
     }
 

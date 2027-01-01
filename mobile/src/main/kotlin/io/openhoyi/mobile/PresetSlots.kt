@@ -21,7 +21,8 @@ object PresetSlots {
         if (value == EMPTY) return EMPTY
         // Preserve even a missing draft reference. It must never become another recipe.
         return value?.takeIf {
-            it.startsWith("draft-") || CurveSequenceDocument.isSequenceId(it) ||
+            it.startsWith("draft-") || AdvancedCurveProfile.isPresetId(it) ||
+                CurveSequenceDocument.isSequenceId(it) ||
                 it.matches(Regex("factory-v3-(00[1-9]|0[1-9][0-9]|100)"))
         } ?: "factory-v3-00$slot"
     }
@@ -39,7 +40,7 @@ object PresetSlots {
             return Route.Ready(id, 7, true)
         }
         // Keep the original factory route, including its existing start-time guards.
-        if (!id.startsWith("draft-")) return Route.Ready(id, slot, false)
+        if (!id.startsWith("draft-") && !AdvancedCurveProfile.isPresetId(id)) return Route.Ready(id, slot, false)
         val item = library.find(id) ?: return Route.Missing
         if (item.customDocument == null || !library.canStart(item)) return Route.Unavailable
         return Route.Ready(id, 7, true)

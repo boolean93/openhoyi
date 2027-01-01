@@ -25,6 +25,8 @@ internal object MachineLeverRecipeResolver {
      */
     fun resolve(library: CurveLibrary, curveId: String, scaleMode: Boolean): Resolved? {
         if (CurveSequenceDocument.isSequenceId(curveId)) return null
+        if (AdvancedCurveProfile.isPresetId(curveId)) return null
+        if (library.find(curveId)?.customDocument?.isAdvancedMode == true) return null
         val wireProfile = library.resolve(curveId, scaleMode, 7) ?: return null
         if (!library.validated(wireProfile)) return null
         val weightProfile = if (scaleMode) wireProfile else library.resolve(curveId, true, 7)

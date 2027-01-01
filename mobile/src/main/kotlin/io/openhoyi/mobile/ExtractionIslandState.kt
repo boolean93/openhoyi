@@ -16,11 +16,13 @@ internal object ExtractionIslandQueue {
     enum class Priority(val rank: Int) {
         P1_CRITICAL_ALARM(1),
         P1_CONTROL_UNRESPONSIVE(2),
-        P1_START_UNRESPONSIVE(3),
-        P2_UNKNOWN_WRITE(4),
-        P3_UNCONFIRMED_DOSE(5),
-        P4_COOLING_GUIDE(6),
-        P5_RECONNECTED_NOTICE(7),
+        P1_ADVANCED_SCALE_DISCONNECTED(3),
+        P1_START_UNRESPONSIVE(4),
+        P2_UNKNOWN_WRITE(5),
+        P2_ADVANCED_SCALE_REQUIRED(6),
+        P3_UNCONFIRMED_DOSE(7),
+        P4_COOLING_GUIDE(8),
+        P5_RECONNECTED_NOTICE(9),
     }
 
     enum class Tone { CRIT, WARN, COOL, CALM }
@@ -71,6 +73,12 @@ internal object ExtractionIslandQueue {
 
         data object ReconnectedNotice :
             Item("downlink_reconnected", Priority.P5_RECONNECTED_NOTICE, Tone.CALM, dismissible = true)
+
+        data object AdvancedScaleDisconnected :
+            Item("advanced_scale_disconnected", Priority.P1_ADVANCED_SCALE_DISCONNECTED, Tone.CRIT, dismissible = false)
+
+        data object ScaleRequiredForAdvanced :
+            Item("advanced_scale_required", Priority.P2_ADVANCED_SCALE_REQUIRED, Tone.WARN, dismissible = false)
     }
 
     data class Facts(
@@ -92,6 +100,8 @@ internal object ExtractionIslandQueue {
         val controlUnresponsive: Boolean = false,
         val startUnresponsive: Boolean = false,
         val reconnectedNotice: Boolean = false,
+        val advancedScaleRequired: Boolean = false,
+        val advancedScaleDisconnected: Boolean = false,
     )
 
     fun build(facts: Facts): List<Item> {
@@ -117,6 +127,11 @@ internal object ExtractionIslandQueue {
             items += Item.ControlUnresponsive
         }
 
+        // P1: Mid-shot Bluetooth scale disconnect while running a scale-dependent advanced curve
+        if (!facts.observeOnly && facts.running && facts.advancedScaleDisconnected) {
+            items += Item.AdvancedScaleDisconnected
+        }
+
         // High-priority: Start command sent, zero 0x80 response past threshold (not scale issue)
         if (!facts.observeOnly && facts.running && !facts.controlUnresponsive && facts.startUnresponsive) {
             items += Item.StartUnresponsive
@@ -137,6 +152,13 @@ internal object ExtractionIslandQueue {
                     kind = resolvedKind,
                 )
             }
+        }
+
+        // P2: Advanced curve requires a connected Bluetooth scale before starting (idle only)
+        if (!facts.observeOnly && !facts.extracting && facts.running &&
+            facts.advancedScaleRequired && !facts.advancedScaleDisconnected
+        ) {
+            items += Item.ScaleRequiredForAdvanced
         }
 
         // P3: Unconfirmed prepared dose (auto-hidden when EXTRACTING)

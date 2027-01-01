@@ -54,8 +54,16 @@ internal fun ThemedActivity.sharePreview(workspace: TaskWorkspaceLayout, doc: Cu
         metrics.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = style.dp(24) })
     }
     style.add(preview, metrics, 8)
-    var chart: CurveStageView? = null
-    if (controlPreview.renderable) {
+    var chart: View? = null
+    if (doc.advancedProfile != null) {
+        style.add(preview, style.text(getString(R.string.profiles_preview), TaskProductVisualStyle.section), 8)
+        chart = AdvancedCurveCanvasView(this, style).apply {
+            profile = doc.advancedProfile
+            readOnlyPreview = true
+            tag = "product/share/stage"
+        }
+        preview.addView(chart, LinearLayout.LayoutParams(-1, style.dp(168)))
+    } else if (controlPreview.renderable) {
         style.add(preview, style.text(getString(R.string.profiles_preview), TaskProductVisualStyle.section), 8)
         chart = CurveStageView(this).apply {
             this.preview = controlPreview
@@ -66,7 +74,7 @@ internal fun ThemedActivity.sharePreview(workspace: TaskWorkspaceLayout, doc: Cu
     } else style.add(preview, style.text(getString(R.string.flow_curve_missing_modes), TaskProductVisualStyle.body, secondary = true), 8)
     val caption = if (chart != null) style.text(profileStageCaption(doc), TaskProductVisualStyle.auxiliary,
         "product/share/stage-caption", true) else null
-    val count = style.text(getString(R.string.profiles_stage_summary, doc.stages.size), TaskProductVisualStyle.auxiliary.copy(weight = 500), "product/share/stage-count")
+    val count = style.text(getString(R.string.profiles_stage_summary, doc.advancedProfile?.stages?.size ?: doc.stages.size), TaskProductVisualStyle.auxiliary.copy(weight = 500), "product/share/stage-count")
     val metadata = object : android.widget.FrameLayout(this) {
         var inline = false
             set(value) { if (field != value) { field = value; forceLayout() } }
@@ -122,7 +130,7 @@ internal fun ThemedActivity.sharePreview(workspace: TaskWorkspaceLayout, doc: Cu
                     addView(View(this@sharePreview).apply {
                         tag = "product/share/table/row${stageIndex + 1}/dot"
                         background = android.graphics.drawable.GradientDrawable().apply {
-                            shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(style.stageColors[stageIndex])
+                            shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(style.stageColors[stageIndex % style.stageColors.size])
                         }
                     }, LinearLayout.LayoutParams(style.dp(12), style.dp(12)))
                     addView(label, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(8) })
@@ -133,13 +141,32 @@ internal fun ThemedActivity.sharePreview(workspace: TaskWorkspaceLayout, doc: Cu
             line.addView(cell, LinearLayout.LayoutParams(0, if (portraitHeader) -1 else -2, 1f))
         }
     }
-    // Raw flow values are kept raw and labelled; they never become pressure targets.
-    row(listOf(getString(R.string.import_table_stage), profileTargetHeading(doc),
-        getString(R.string.import_table_water)), true)
-    doc.stages.forEachIndexed { index, stage ->
-        row(listOf(getString(R.string.profiles_stage, index + 1),
-            profileTableTarget(doc, index),
-            CurveDraftNumber.format(stage.waterTenthsMl, 1)), false, index)
+    val adv = doc.advancedProfile
+    if (adv != null) {
+        row(listOf(getString(R.string.import_table_stage), getString(R.string.flow_curve_control_target),
+            getString(R.string.advanced_exit_column)), true)
+        adv.stages.forEachIndexed { index, stage ->
+            val exitStr = when (stage.exitType) {
+                AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(stage.exitValue, 2)} g"
+                AdvancedCurveProfile.ExitConditionType.TIME -> "${stage.exitValue} s"
+                AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(stage.exitValue, 1)} mL"
+            }
+            val targetStr = if (stage.action == AdvancedCurveProfile.StageAction.BLOOM) {
+                getString(R.string.advanced_action_bloom)
+            } else {
+                profileTableTarget(doc, index)
+            }
+            row(listOf(getString(R.string.profiles_stage, index + 1), targetStr, exitStr), false, index)
+        }
+    } else {
+        // Raw flow values are kept raw and labelled; they never become pressure targets.
+        row(listOf(getString(R.string.import_table_stage), profileTargetHeading(doc),
+            getString(R.string.import_table_water)), true)
+        doc.stages.forEachIndexed { index, stage ->
+            row(listOf(getString(R.string.profiles_stage, index + 1),
+                profileTableTarget(doc, index),
+                CurveDraftNumber.format(stage.waterTenthsMl, 1)), false, index)
+        }
     }
     profileConfigurationSummary(doc)?.let {
         style.add(preview, style.text(it, TaskProductVisualStyle.auxiliary, "product/share/configuration", true), 8)

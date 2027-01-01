@@ -9,9 +9,16 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
-/** Legacy raw samples stay unchanged; optional proven beverage readings live in a bound sidecar. */
+/** Persisted stage-cut marker for advanced hot-switch shots; optional sidecar keeps old records 100% compatible. */
+data class ShotStageMarker(
+    val stageNumber: Int,
+    val elapsedMs: Long,
+    val summary: String = "",
+)
+
+/** Legacy raw samples stay unchanged; optional proven beverage & stage-marker readings live in bound sidecars. */
 class ShotSamplesStore(private val directory: File, private val now: () -> Long = System::currentTimeMillis) {
-    fun save(id: String, points: List<ShotPoint>) {
+    fun save(id: String, points: List<ShotPoint>, stageMarkers: List<ShotStageMarker> = emptyList()) {
         val target = file(id)
         require(points.size <= ShotSeries.MAX_POINTS)
         require(points.all {
@@ -64,6 +71,10 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
             val canWriteCompensation = !compSidecar.exists() || isOwnedCompensationFile(compSidecar)
             if (compSidecar.exists() && canWriteCompensation)
                 check(compSidecar.delete()) { "Cannot invalidate temperature compensation samples" }
+            val markerSidecar = stageMarkersFile(id)
+            val canWriteMarkers = !markerSidecar.exists() || isOwnedStageMarkersFile(markerSidecar)
+            if (markerSidecar.exists() && canWriteMarkers)
+                check(markerSidecar.delete()) { "Cannot invalidate stage markers" }
             // Optional unknown/corrupt evidence must not block saving authoritative raw data.
             // Preserve it for recovery/future readers, and do not replace it with a new sidecar.
             replace(temporary, target)
@@ -71,6 +82,8 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
                 saveBeverage(sidecar, digest, points)
             if (canWriteCompensation && compensation != null)
                 saveCompensation(compSidecar, digest, compensation)
+            if (canWriteMarkers && stageMarkers.isNotEmpty())
+                saveStageMarkers(markerSidecar, digest, stageMarkers)
         } finally { temporary.delete() }
     }
 
@@ -243,6 +256,54 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
     } catch (_: IOException) { false }
     catch (_: SecurityException) { false }
 
+    private fun saveStageMarkers(target: File, digest: String, markers: List<ShotStageMarker>) {
+        val temporary = File.createTempFile("stage-markers-", ".tmp", directory)
+        try {
+            temporary.bufferedWriter(Charsets.UTF_8).use { writer ->
+                writer.appendLine(STAGE_MARKERS_HEADER)
+                writer.appendLine(STAGE_MARKERS_SOURCE)
+                writer.appendLine("# raw-sha256=$digest")
+                markers.forEach { marker ->
+                    val cleanSummary = marker.summary.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').take(48)
+                    writer.appendLine("${marker.stageNumber}\t${marker.elapsedMs}\t$cleanSummary")
+                }
+            }
+            replace(temporary, target)
+        } finally { temporary.delete() }
+    }
+
+    /** Optional persisted stage-cut markers for history replay; returns empty for legacy/missing/mismatched files. */
+    fun loadStageMarkers(id: String): List<ShotStageMarker> {
+        val raw = runCatching { file(id) }.getOrNull() ?: return emptyList()
+        if (!raw.isFile || raw.length() > MAX_FILE_BYTES) return emptyList()
+        val sidecar = runCatching { stageMarkersFile(id) }.getOrNull() ?: return emptyList()
+        if (!sidecar.isFile || sidecar.length() > MAX_FILE_BYTES) return emptyList()
+        return try {
+            val rawDigest = sha256(readBounded(raw))
+            val lines = readBounded(sidecar).inputStream().bufferedReader(Charsets.UTF_8).use { it.readLines() }
+            if (lines.size < 4 || lines.size > 3 + AdvancedCurveProfile.MAX_STAGES * 2 ||
+                lines[0] != STAGE_MARKERS_HEADER || lines[1] != STAGE_MARKERS_SOURCE ||
+                lines[2] != "# raw-sha256=$rawDigest") return emptyList()
+            lines.drop(3).mapNotNull { line ->
+                val fields = line.split('\t')
+                if (fields.size < 2) return@mapNotNull null
+                val stageNumber = fields[0].toIntOrNull()?.takeIf { it in 1..AdvancedCurveProfile.MAX_STAGES } ?: return@mapNotNull null
+                val elapsedMs = fields[1].toLongOrNull()?.takeIf { it >= 0L } ?: return@mapNotNull null
+                val summary = fields.getOrNull(2).orEmpty()
+                ShotStageMarker(stageNumber, elapsedMs, summary)
+            }
+        } catch (_: IOException) { emptyList() }
+        catch (_: SecurityException) { emptyList() }
+    }
+
+    private fun isOwnedStageMarkersFile(file: File): Boolean = try {
+        file.isFile && file.length() <= MAX_FILE_BYTES &&
+            readBounded(file).inputStream().bufferedReader(Charsets.UTF_8).use {
+                it.readLine() == STAGE_MARKERS_HEADER && it.readLine() == STAGE_MARKERS_SOURCE
+            }
+    } catch (_: IOException) { false }
+    catch (_: SecurityException) { false }
+
     fun delete(id: String) {
         if (!directory.isDirectory) return
         val raw = runCatching { file(id) }.getOrNull() ?: return
@@ -251,6 +312,8 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
         if (sidecar != null && sidecar.exists() && isOwnedBeverageFile(sidecar)) sidecar.delete()
         val compSidecar = runCatching { compensationFile(id) }.getOrNull()
         if (compSidecar != null && compSidecar.exists() && isOwnedCompensationFile(compSidecar)) compSidecar.delete()
+        val markerSidecar = runCatching { stageMarkersFile(id) }.getOrNull()
+        if (markerSidecar != null && markerSidecar.exists() && isOwnedStageMarkersFile(markerSidecar)) markerSidecar.delete()
     }
 
     fun prune(retainedIds: Set<String>) {
@@ -266,6 +329,8 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
                 if (isOwnedBeverageFile(sidecar)) check(sidecar.delete()) { "Cannot prune beverage samples" }
                 val compSidecar = compensationFile(id)
                 if (isOwnedCompensationFile(compSidecar)) check(compSidecar.delete()) { "Cannot prune temperature compensation samples" }
+                val markerSidecar = stageMarkersFile(id)
+                if (isOwnedStageMarkersFile(markerSidecar)) check(markerSidecar.delete()) { "Cannot prune stage markers" }
             }
         }
         // Only old, orphaned files from our exact namespace/schema may be removed. Preserve
@@ -282,9 +347,16 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
             if (id !in retainedIds && !file(id).exists() && modifiedAt > 0 && modifiedAt <= cutoff &&
                 isOwnedCompensationFile(sidecar)) check(sidecar.delete()) { "Cannot prune orphaned temperature compensation samples" }
         }
+        directory.listFiles()?.filter { it.isFile && it.name.matches(STAGE_MARKERS_PATTERN) }?.forEach { sidecar ->
+            val id = sidecar.name.removePrefix("stage-markers-").removeSuffix(".tsv")
+            val modifiedAt = sidecar.lastModified()
+            if (id !in retainedIds && !file(id).exists() && modifiedAt > 0 && modifiedAt <= cutoff &&
+                isOwnedStageMarkersFile(sidecar)) check(sidecar.delete()) { "Cannot prune orphaned stage markers" }
+        }
         directory.listFiles()?.filter {
             it.isFile && it.name.endsWith(".tmp") && (it.name.startsWith("samples-") ||
-                it.name.startsWith("beverage-") || it.name.startsWith("compensation-"))
+                it.name.startsWith("beverage-") || it.name.startsWith("compensation-") ||
+                it.name.startsWith("stage-markers-"))
         }?.forEach { check(it.delete()) { "Cannot prune temporary sample file" } }
     }
 
@@ -300,6 +372,10 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
         require(id.matches(ID_PATTERN)) { "Invalid shot ID" }
         return File(directory, "compensation-samples-$id.tsv")
     }
+    private fun stageMarkersFile(id: String): File {
+        require(id.matches(ID_PATTERN)) { "Invalid shot ID" }
+        return File(directory, "stage-markers-$id.tsv")
+    }
     companion object {
         private const val MAX_FILE_BYTES = 512 * 1024
         private const val BEVERAGE_HEADER = "# openhoyi-shot-beverage-v1"
@@ -309,6 +385,9 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
         private const val COMPENSATION_SOURCE = "# source=app-shot-settings-v1"
         private const val COMPENSATION_FIELD_PREFIX = "brewCompensationTenthsC="
         private val COMPENSATION_PATTERN = Regex("compensation-samples-[A-Za-z0-9-]{1,64}\\.tsv")
+        private const val STAGE_MARKERS_HEADER = "# openhoyi-shot-stage-markers-v1"
+        private const val STAGE_MARKERS_SOURCE = "# source=app-shot-hotswitch-v1"
+        private val STAGE_MARKERS_PATTERN = Regex("stage-markers-[A-Za-z0-9-]{1,64}\\.tsv")
         private const val MIN_COMPENSATION_TENTHS_C = -500
         private const val MAX_COMPENSATION_TENTHS_C = 500
         private const val HEADER_V1 = "# openhoyi-shot-points-v1"
@@ -324,17 +403,22 @@ class ShotSamplesStore(private val directory: File, private val now: () -> Long 
 /** BLE callbacks enqueue disk work; an in-memory pending copy keeps new history immediately readable. */
 class ShotSamplesRepository(directory: File, private val onError: (Throwable) -> Unit = {}) {
     private val store = ShotSamplesStore(directory)
-    private class Pending(val points: List<ShotPoint>)
+    private class Pending(val points: List<ShotPoint>, val stageMarkers: List<ShotStageMarker>)
     private val pending = ConcurrentHashMap<String, Pending>()
     private val writer = Executors.newSingleThreadExecutor { task ->
         Thread(task, "shot-samples").apply { isDaemon = true }
     }
-    fun save(id: String, points: List<ShotPoint>, onPersisted: ((List<ShotPoint>) -> Unit)? = null) {
-        val latest = Pending(points.toList())
+    fun save(
+        id: String,
+        points: List<ShotPoint>,
+        stageMarkers: List<ShotStageMarker> = emptyList(),
+        onPersisted: ((List<ShotPoint>) -> Unit)? = null,
+    ) {
+        val latest = Pending(points.toList(), stageMarkers.toList())
         pending[id] = latest
         writer.execute {
             try {
-                store.save(id, latest.points)
+                store.save(id, latest.points, latest.stageMarkers)
             } catch (error: Throwable) {
                 pending.remove(id, latest)
                 onError(error)
@@ -348,6 +432,7 @@ class ShotSamplesRepository(directory: File, private val onError: (Throwable) ->
         }
     }
     fun load(id: String): List<ShotPoint> = pending[id]?.points ?: loadPersisted(id)
+    fun loadStageMarkers(id: String): List<ShotStageMarker> = pending[id]?.stageMarkers ?: store.loadStageMarkers(id)
 
     /** Explicit review must not promise a sample file that is still queued for persistence. */
     internal fun loadPersisted(id: String): List<ShotPoint> = store.load(id)

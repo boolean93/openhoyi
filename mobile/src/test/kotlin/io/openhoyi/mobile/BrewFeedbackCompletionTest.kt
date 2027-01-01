@@ -14,7 +14,7 @@ class BrewFeedbackCompletionTest {
     }
     @Test fun safetyStopsNeverBecomeAnEncouragement() {
         for(reason in StopReason.entries)
-            assertEquals(reason.name, reason == StopReason.MANUAL || reason == StopReason.TARGET_WEIGHT,
+            assertEquals(reason.name, reason == StopReason.MANUAL || reason == StopReason.TARGET_WEIGHT || reason == StopReason.STAGE_COMPLETE,
                 BrewFeedbackCompletion.allowed(true, DeviceState.READY, 0, reason))
         assertTrue(BrewFeedbackCompletion.allowed(true, DeviceState.READY, 0, null))
     }

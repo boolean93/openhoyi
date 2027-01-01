@@ -623,7 +623,8 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         selected: ChartMetric?, comparison: Boolean, inspectedTime: Long? = null,
         revealThroughMs: Long? = null, unavailableMetrics: Set<ChartMetric> = emptySet(), simpleLivePresentation: Boolean = false,
         stageMarkersMs: List<Long> = emptyList(),
-        stageOverlay: LiveChartStageOverlay? = null): RectF {
+        stageOverlay: LiveChartStageOverlay? = null,
+        nextCutYieldGuide: NextCutYieldGuide? = null): RectF {
         evidence = JSONArray()
         lastStageRailRect.setEmpty()
         lastInteractiveRecipeRect.setEmpty()
@@ -931,69 +932,41 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             drawFusedStageRail(canvas, railRect, activeStageOverlay, timeStart, timeEnd, ::px, drawBlueprintHairline = showIdleBlueprint)
         }
         canvas.save(); canvas.clipRect(box)
+        val drawStandaloneStageMarkers = !showIdleBlueprint &&
+            !(activeStageOverlay?.mode == LiveChartStageOverlay.Mode.LIVE_ACTIVE && activeStageOverlay.observedSegments.isNotEmpty()) &&
+            !comparison && stageMarkersMs.isNotEmpty()
         if (showIdleBlueprint && activeStageOverlay != null) {
             drawIdleRecipeBlueprint(canvas, box, activeStageOverlay, axisData, ::py)
         } else if (activeStageOverlay?.mode == LiveChartStageOverlay.Mode.LIVE_ACTIVE && activeStageOverlay.observedSegments.isNotEmpty()) {
             drawLiveStagePlotOverlay(canvas, box, activeStageOverlay, data, timeStart, timeEnd, ::px, ::py)
-        } else if (!comparison && stageMarkersMs.isNotEmpty()) {
+        } else if (drawStandaloneStageMarkers) {
+            // Draw quiet vertical dashed stage-cut hairlines beneath curves; chips render on top after curves.
             val savedStrokeColor = stroke.color
             val savedStrokeAlpha = stroke.alpha
             val savedStrokeWidth = stroke.strokeWidth
             val savedStrokeEffect = stroke.pathEffect
-            val savedLabelSize = labels.textSize
-            val savedLabelColor = labels.color
-            val savedLabelAlign = labels.textAlign
-            val savedLabelAlpha = labels.alpha
 
             stroke.reset(); stroke.isAntiAlias = true; stroke.style = Paint.Style.STROKE
             stroke.color = style.palette.muted; stroke.alpha = 95; stroke.strokeWidth = dp(1f)
             stroke.pathEffect = DashPathEffect(floatArrayOf(dp(3f), dp(4f)), 0f)
-
-            labels.textSize = style.palette.sp(10)
-            labels.color = style.palette.muted
-            labels.alpha = 230
-            labels.textAlign = Paint.Align.LEFT
-            val tagFm = labels.fontMetrics
-            val padH = dp(4.5f)
-            val padV = dp(2f)
-            val chipTop = box.top + dp(5f)
-            val chipHeight = (tagFm.descent - tagFm.ascent) + padV * 2
-            val tagBaseline = chipTop + padV - tagFm.ascent
-            val chipRect = RectF()
-            var lastLabelRight = Float.NEGATIVE_INFINITY
-
-            stageMarkersMs.forEachIndexed { index, markerMs ->
+            stageMarkersMs.forEach { markerMs ->
                 if (markerMs in timeStart..timeEnd) {
                     val mx = px(markerMs)
                     if (mx > box.left + dp(1f) && mx < box.right - dp(1f)) {
                         canvas.drawLine(mx, box.top, mx, box.bottom, stroke)
                     }
-                    val tag = "#${index + 1}"
-                    val tagWidth = labels.measureText(tag)
-                    val chipWidth = tagWidth + padH * 2
-                    val chipLeft = (mx + dp(4f)).coerceAtLeast(box.left + dp(6f))
-                    if (chipLeft >= lastLabelRight + dp(4f) && chipLeft + chipWidth <= box.right - dp(4f)) {
-                        chipRect.set(chipLeft, chipTop, chipLeft + chipWidth, chipTop + chipHeight)
-                        accentPaint.style = Paint.Style.FILL
-                        accentPaint.color = style.liveStageChipFill
-                        accentPaint.alpha = 228
-                        canvas.drawRoundRect(chipRect, dp(4f), dp(4f), accentPaint)
-                        accentPaint.style = Paint.Style.STROKE
-                        accentPaint.strokeWidth = dp(0.75f)
-                        accentPaint.color = style.liveStageChipStroke
-                        accentPaint.alpha = 200
-                        canvas.drawRoundRect(chipRect, dp(4f), dp(4f), accentPaint)
-                        accentPaint.style = Paint.Style.FILL
-                        canvas.drawText(tag, chipLeft + padH, tagBaseline, labels)
-                        lastLabelRight = chipLeft + chipWidth
-                    }
                 }
             }
-
             stroke.color = savedStrokeColor; stroke.alpha = savedStrokeAlpha
             stroke.strokeWidth = savedStrokeWidth; stroke.pathEffect = savedStrokeEffect
-            labels.textSize = savedLabelSize; labels.color = savedLabelColor
-            labels.textAlign = savedLabelAlign; labels.alpha = savedLabelAlpha
+        }
+        val effectiveYieldGuide = if (liveMode && !comparison && !embeddedHistory) {
+            nextCutYieldGuide ?: activeStageOverlay?.let {
+                LiveCurveStageProjection.resolveNextCutYieldGuide(it, stageMarkersMs)
+            }
+        } else null
+        if (effectiveYieldGuide != null) {
+            drawNextCutYieldGuide(canvas, box, effectiveYieldGuide, data, timeStart, timeEnd, ::px, ::py)
         }
         fun segments(item: MetricChartSeries, historic: Boolean) {
             val sourceValues = if (historic) item.reference else item.current
@@ -1212,6 +1185,67 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
             if (liveMode) data.series.forEach { segments(it, true) }
             else data.series.firstOrNull { it.metric == focused }?.let { segments(it,true) }
             data.series.sortedBy { it.metric == selected }.forEach { segments(it,false) }
+        }
+        if (drawStandaloneStageMarkers) {
+            val savedLabelSize = labels.textSize
+            val savedLabelColor = labels.color
+            val savedLabelAlign = labels.textAlign
+            val savedLabelAlpha = labels.alpha
+
+            labels.textSize = style.palette.sp(10)
+            labels.color = style.palette.muted
+            labels.alpha = 238
+            labels.textAlign = Paint.Align.LEFT
+            val tagFm = labels.fontMetrics
+            val padH = dp(4.5f)
+            val padV = dp(2f)
+            val chipTop = box.top + dp(4f)
+            val chipHeight = (tagFm.descent - tagFm.ascent) + padV * 2
+            val tagBaseline = OpticalTextCentering.canvasBaseline(labels, chipTop + chipHeight / 2f)
+            val chipRect = RectF()
+            val minChipGap = if (embeddedHistory) dp(8f) else dp(4f)
+            var lastLabelRight = Float.NEGATIVE_INFINITY
+
+            stageMarkersMs.forEachIndexed { index, markerMs ->
+                if (markerMs in timeStart..timeEnd) {
+                    val mx = px(markerMs)
+                    val tag = "#${index + 1}"
+                    val tagWidth = labels.measureText(tag)
+                    val chipWidth = tagWidth + padH * 2
+                    val rightGuard = if (liveMode && simpleLivePresentation) dp(84f) else dp(4f)
+                    val rightCandidate = (mx + dp(4f)).coerceAtLeast(box.left + dp(6f))
+                    val leftCandidate = mx - dp(4f) - chipWidth
+                    val nextMarkerX = stageMarkersMs.getOrNull(index + 1)
+                        ?.takeIf { it in timeStart..timeEnd }
+                        ?.let(::px)
+                    val rightFitsBeforeNext = !embeddedHistory || nextMarkerX == null ||
+                        rightCandidate + chipWidth <= nextMarkerX - dp(2f)
+                    val chipLeft = when {
+                        rightFitsBeforeNext && rightCandidate >= lastLabelRight + minChipGap &&
+                            rightCandidate + chipWidth <= box.right - rightGuard -> rightCandidate
+                        !embeddedHistory && leftCandidate >= maxOf(box.left + dp(6f), lastLabelRight + minChipGap) &&
+                            leftCandidate + chipWidth <= box.right - rightGuard -> leftCandidate
+                        else -> Float.NaN
+                    }
+                    if (!chipLeft.isNaN()) {
+                        chipRect.set(chipLeft, chipTop, chipLeft + chipWidth, chipTop + chipHeight)
+                        accentPaint.style = Paint.Style.FILL
+                        accentPaint.color = style.liveStageChipFill
+                        accentPaint.alpha = 244
+                        canvas.drawRoundRect(chipRect, dp(4f), dp(4f), accentPaint)
+                        accentPaint.style = Paint.Style.STROKE
+                        accentPaint.strokeWidth = dp(0.75f)
+                        accentPaint.color = style.liveStageChipStroke
+                        accentPaint.alpha = 215
+                        canvas.drawRoundRect(chipRect, dp(4f), dp(4f), accentPaint)
+                        accentPaint.style = Paint.Style.FILL
+                        canvas.drawText(tag, chipLeft + padH, tagBaseline, labels)
+                        lastLabelRight = chipLeft + chipWidth
+                    }
+                }
+            }
+            labels.textSize = savedLabelSize; labels.color = savedLabelColor
+            labels.textAlign = savedLabelAlign; labels.alpha = savedLabelAlpha
         }
         if (!comparison) data.observedThroughMs?.let { time ->
             axis.pathEffect = DashPathEffect(floatArrayOf(dp(3f), dp(3f)), 0f)
@@ -1615,8 +1649,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                 val single = "${stage.id} ${stage.targetText}"
                 val avail = segW - dp(4f)
                 if (labels.measureText(single) <= avail) {
-                    val fm = labels.fontMetrics
-                    canvas.drawText(single, cx, box.centerY() - (fm.ascent + fm.descent) / 2f, labels)
+                    canvas.drawText(single, cx, OpticalTextCentering.canvasBaseline(labels, box.centerY()), labels)
                 } else {
                     val stackedSize = if (maxOf(labels.measureText(stage.id), labels.measureText(stage.targetText)) <= avail)
                         baseSp else compactSp
@@ -1631,7 +1664,7 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
                         canvas.drawText(stage.id, cx, topBaseline, labels)
                         canvas.drawText(stage.targetText, cx, bottomBaseline, labels)
                     } else if (labels.measureText(stage.targetText) <= avail) {
-                        canvas.drawText(stage.targetText, cx, box.centerY() - (fm.ascent + fm.descent) / 2f, labels)
+                        canvas.drawText(stage.targetText, cx, OpticalTextCentering.canvasBaseline(labels, box.centerY()), labels)
                     }
                 }
             } else {
@@ -1813,6 +1846,86 @@ internal class ProductHistoryChartRenderer(private val context: Context, private
         }
 
         accentPaint.style = Paint.Style.FILL
+        stroke.color = savedStrokeColor; stroke.alpha = savedStrokeAlpha
+        stroke.strokeWidth = savedStrokeWidth; stroke.pathEffect = savedStrokeEffect
+        stroke.style = savedStrokeStyle
+        labels.textSize = savedLabelSize; labels.color = savedLabelColor
+        labels.textAlign = savedLabelAlign; labels.alpha = savedLabelAlpha
+        labels.typeface = savedTypeface
+    }
+
+    /** Quiet 1dp horizontal dashed next-cut yield target line + minimal right label, decoupled from stage overlay toggle. */
+    private fun drawNextCutYieldGuide(
+        canvas: Canvas,
+        box: RectF,
+        guide: NextCutYieldGuide,
+        data: FourMetricChartData,
+        timeStart: Long,
+        timeEnd: Long,
+        px: (Long) -> Float,
+        py: (Float, ChartRange) -> Float,
+    ) {
+        val nextYieldG = guide.targetGrams
+        if (nextYieldG <= 0f) return
+        val yieldSeries = data.series.firstOrNull { it.metric == ChartMetric.YIELD }
+            ?: data.series.firstOrNull { it.metric == ChartMetric.WEIGHT }
+            ?: return
+        val ty = py(nextYieldG, yieldSeries.range)
+        if (ty !in box.top..box.bottom) return
+
+        val savedStrokeColor = stroke.color
+        val savedStrokeAlpha = stroke.alpha
+        val savedStrokeWidth = stroke.strokeWidth
+        val savedStrokeEffect = stroke.pathEffect
+        val savedStrokeStyle = stroke.style
+        val savedLabelSize = labels.textSize
+        val savedLabelColor = labels.color
+        val savedLabelAlign = labels.textAlign
+        val savedLabelAlpha = labels.alpha
+        val savedTypeface = labels.typeface
+
+        val yieldColor = style.liveMetric(ChartMetric.YIELD)
+        val lineStartX = px(guide.stageStartMs.coerceIn(timeStart, timeEnd)).coerceIn(box.left, box.right)
+        val baseDrawLeft = if (box.right - lineStartX > dp(48f)) lineStartX else box.left
+
+        labels.textSize = style.palette.sp(10)
+        val tagFm = labels.fontMetrics
+        val targetTxt = context.getString(
+            if (guide.isFinalStage) R.string.live_stage_final_yield_target else R.string.live_stage_next_yield_cut,
+            if (nextYieldG % 1f == 0f) "${nextYieldG.toInt()}g"
+            else String.format(Locale.ROOT, "%.1fg", nextYieldG),
+        )
+        labels.typeface = TaskTypography.face(context, 500)
+        labels.color = yieldColor
+        labels.alpha = 225
+        // Keep minimal label clear of right-edge live endpoint readout bubbles on all viewports
+        val endpointGuardPx = dp(88f)
+        val labelW = labels.measureText(targetTxt)
+        val labelRight = box.right - endpointGuardPx
+        val labelLeft = labelRight - labelW
+        val canPlaceClearRight = labelLeft >= box.left + dp(6f)
+        val drawLeft = if (canPlaceClearRight) {
+            minOf(baseDrawLeft, (labelLeft - dp(4f)).coerceAtLeast(box.left))
+        } else {
+            box.left
+        }
+
+        stroke.reset(); stroke.isAntiAlias = true; stroke.style = Paint.Style.STROKE
+        stroke.color = yieldColor
+        stroke.alpha = 155
+        stroke.strokeWidth = dp(1f)
+        stroke.pathEffect = DashPathEffect(floatArrayOf(dp(4f), dp(4f)), 0f)
+        canvas.drawLine(drawLeft, ty, box.right, ty, stroke)
+
+        val labelBaseline = (ty - dp(3f) - tagFm.descent).coerceAtLeast(box.top + dp(12f))
+        if (canPlaceClearRight) {
+            labels.textAlign = Paint.Align.RIGHT
+            canvas.drawText(targetTxt, labelRight, labelBaseline, labels)
+        } else if (box.left + dp(6f) + labelW <= box.right - dp(4f)) {
+            labels.textAlign = Paint.Align.LEFT
+            canvas.drawText(targetTxt, box.left + dp(6f), labelBaseline, labels)
+        }
+
         stroke.color = savedStrokeColor; stroke.alpha = savedStrokeAlpha
         stroke.strokeWidth = savedStrokeWidth; stroke.pathEffect = savedStrokeEffect
         stroke.style = savedStrokeStyle

@@ -22,6 +22,7 @@ internal object CurveListRowSummary {
         preview = preview,
         rawUnitLabel = context.getString(R.string.curve_control_mode_raw),
         formatUsage = { count -> context.getString(R.string.curve_usage_count, count).removePrefix(" · ") },
+        bloomLabel = context.getString(R.string.advanced_action_bloom),
     )
 
     fun styleUsageBadge(context: Context, badge: String): CharSequence {
@@ -44,6 +45,7 @@ internal object CurveListRowSummary {
         preview: CurveStageParameters.Preview,
         rawUnitLabel: String,
         formatUsage: (Long) -> String,
+        bloomLabel: String = "闷蒸",
     ): RowText {
         val plan = CurveRecipePlan.from(item)
         val sequence = item.sequenceDocument
@@ -66,6 +68,27 @@ internal object CurveListRowSummary {
             val usageBadge = usageCount?.takeIf { it > 0L }?.let(formatUsage)
             return RowText(summaryParts.joinToString(" · "), usageBadge)
         }
+        val advanced = item.customDocument?.advancedProfile
+        if (advanced != null) {
+            val summaryParts = buildList {
+                // Lead with target yield/water so it is never truncated into an orphan trailing line;
+                // the left Morandi cover badge already displays the stage count.
+                val finalWeight = advanced.finalTargetWeightHundredthsGram
+                if (finalWeight > 0) add(formatWeight(finalWeight))
+                else add("${advanced.totalSafetyWaterBudgetMl}mL")
+                if (advanced.stages.size <= 4) {
+                    add(advancedStageProfile(advanced, bloomLabel))
+                } else {
+                    add(when {
+                        advanced.isMixedMode -> "压/流"
+                        advanced.hasFlow -> "变流"
+                        else -> "变压"
+                    })
+                }
+            }
+            val usageBadge = usageCount?.takeIf { it > 0L }?.let(formatUsage)
+            return RowText(summaryParts.joinToString(" · "), usageBadge)
+        }
         val hasRawUnknown = preview.stages.any { it.unit == CurveStageParameters.Unit.RAW_UNKNOWN }
         val subtitleParts = buildList {
             if (hasRawUnknown) {
@@ -78,6 +101,16 @@ internal object CurveListRowSummary {
         val usageBadge = usageCount?.takeIf { it > 0L }?.let(formatUsage)
         return RowText(subtitleParts.joinToString(" · "), usageBadge)
     }
+
+    private fun advancedStageProfile(advanced: AdvancedCurveProfile, bloomLabel: String): String =
+        advanced.stages.joinToString("→") { st ->
+            when (st.action) {
+                AdvancedCurveProfile.StageAction.BLOOM -> bloomLabel
+                AdvancedCurveProfile.StageAction.FLOW -> "${formatTenths(st.targetTenths)}mL/s"
+                AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+                AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> "${formatTenths(st.targetTenths)}bar"
+            }
+        }
 
     private fun stageProfile(preview: CurveStageParameters.Preview): String? {
         if (preview.stages.isEmpty()) return null
