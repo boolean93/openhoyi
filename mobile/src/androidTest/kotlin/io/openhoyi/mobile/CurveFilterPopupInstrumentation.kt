@@ -133,7 +133,11 @@ class CurveFilterPopupInstrumentation : Instrumentation() {
                     await { activity.hasWindowFocus() }; verify(CurveSortMode.RECENT, true)
                     main {
                         val visible = field(owner, "visibleItems") as List<*>
-                        check(visible.isNotEmpty() && visible.all { (it as CurveLibraryItem).customDocument != null })
+                        check(visible.isNotEmpty() && visible.all {
+                            val item = it as CurveLibraryItem
+                            (item.customDocument != null && !item.isBuiltInAdvancedPreset) ||
+                                item.sequenceDocument?.isUserEditable == true
+                        })
                         val chip = views(activity.window.decorView).filterIsInstance<TextView>().single {
                             it.isClickable && it.text.toString() == CurveCategoryFilter.DARK.label(activity) }
                         check(chip.performClick())

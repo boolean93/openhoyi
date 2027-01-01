@@ -289,11 +289,20 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
 }
 
 /** Display-only extraction shared by Home identity, recent rows and compact metrics. */
-internal data class HomeRecipePresentation(val temperatureC: Int?, val weightHundredthsGram: Int?, val stages: Int?, val pressureMode: Boolean?) {
-    fun mode(context: Context) = context.getString(when (pressureMode) {
-        true -> R.string.home_visual_pressure_mode
-        false -> R.string.home_visual_flow_mode
-        null -> R.string.home_visual_unknown_mode
+internal data class HomeRecipePresentation(
+    val temperatureC: Int?,
+    val weightHundredthsGram: Int?,
+    val stages: Int?,
+    val pressureMode: Boolean?,
+    val mixedMode: Boolean = false,
+    val isAdvanced: Boolean = false,
+) {
+    fun mode(context: Context) = context.getString(when {
+        mixedMode -> R.string.home_visual_mixed_mode
+        isAdvanced && pressureMode == false -> R.string.home_visual_advanced_flow_mode
+        pressureMode == true -> R.string.home_visual_pressure_mode
+        pressureMode == false -> R.string.home_visual_flow_mode
+        else -> R.string.home_visual_unknown_mode
     })
     fun description(context: Context) = context.getString(R.string.home_visual_stage_mode, stages?.toString() ?: "—", mode(context))
     fun compact(context: Context) = listOf(temperatureC?.let { "$it °C" } ?: "—",
@@ -305,6 +314,16 @@ internal data class HomeRecipePresentation(val temperatureC: Int?, val weightHun
                 return HomeRecipePresentation(seq.initialTemperatureC, seq.targetHundredthsGram, seq.totalRunsCount, false)
             }
             val draft = item.customDocument; val factory = item.factoryCurve; val captured = item.controlProfile
+            draft?.advancedProfile?.let { adv ->
+                return HomeRecipePresentation(
+                    temperatureC = draft.temperatureC,
+                    weightHundredthsGram = adv.finalTargetWeightHundredthsGram,
+                    stages = adv.stages.size,
+                    pressureMode = if (adv.hasFlow && !adv.hasPressure) false else true,
+                    mixedMode = adv.isMixedMode,
+                    isAdvanced = true,
+                )
+            }
             return HomeRecipePresentation(draft?.temperatureC ?: factory?.temperatureC ?: captured?.temperatureC,
                 draft?.targetHundredthsGram ?: factory?.weightTenthsGram?.times(10) ?: captured?.targetHundredthsGram,
                 draft?.stages?.size ?: factory?.segmentCount ?: captured?.parameters?.segmentCount,

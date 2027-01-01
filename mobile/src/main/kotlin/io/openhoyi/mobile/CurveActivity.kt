@@ -214,6 +214,7 @@ class CurveActivity : ThemedActivity() {
                 gravity = android.view.Gravity.CENTER
                 minHeight = dp(48); minimumHeight = dp(48); minimumWidth = dp(48)
                 setPadding(dp(16), dp(8), dp(16), dp(8))
+                OpticalTextCentering.refineExistingPillPadding(this)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {

@@ -11,6 +11,8 @@
     <string name="home_visual_edit">Edit</string>
     <string name="home_visual_pressure_mode">Pressure mode</string>
     <string name="home_visual_flow_mode">Flow mode (raw)</string>
+    <string name="home_visual_advanced_flow_mode">Flow mode</string>
+    <string name="home_visual_mixed_mode">Pressure + Flow</string>
     <string name="home_visual_unknown_mode">Unknown mode</string>
     <string name="home_visual_stage_mode">%1$s stages · %2$s</string>
     <string name="home_visual_stage_count">%1$s stages</string>

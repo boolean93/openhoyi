@@ -19,6 +19,7 @@ internal object AdvancedCurveCatalog {
         val category: String,
         val temperatureC: Int,
         val profile: AdvancedCurveProfile,
+        val stageNameRes: List<Int> = emptyList(),
     )
 
     fun templates(): List<TemplateSpec> = listOf(
@@ -28,6 +29,12 @@ internal object AdvancedCurveCatalog {
             shortNameRes = R.string.advanced_preset_classic_9to6_short,
             category = "中烘",
             temperatureC = 93,
+            stageNameRes = listOf(
+                R.string.advanced_preset_stage_preinfuse,
+                R.string.advanced_preset_stage_main,
+                R.string.advanced_preset_stage_taper,
+                R.string.advanced_preset_stage_finish,
+            ),
             profile = AdvancedCurveProfile(
                 stages = listOf(
                     AdvancedCurveProfile.Stage(
@@ -67,6 +74,11 @@ internal object AdvancedCurveCatalog {
             shortNameRes = R.string.advanced_preset_flow_adaptive_short,
             category = "中烘",
             temperatureC = 93,
+            stageNameRes = listOf(
+                R.string.advanced_preset_stage_flow_fill,
+                R.string.advanced_preset_stage_pressure_main,
+                R.string.advanced_preset_stage_flow_finish,
+            ),
             profile = AdvancedCurveProfile(
                 stages = listOf(
                     AdvancedCurveProfile.Stage(
@@ -99,6 +111,12 @@ internal object AdvancedCurveCatalog {
             shortNameRes = R.string.advanced_preset_blooming_short,
             category = "浅烘",
             temperatureC = 94,
+            stageNameRes = listOf(
+                R.string.advanced_preset_stage_fast_wet,
+                R.string.advanced_preset_stage_bloom_soak,
+                R.string.advanced_preset_stage_flow_brew,
+                R.string.advanced_preset_stage_gentle_finish,
+            ),
             profile = AdvancedCurveProfile(
                 stages = listOf(
                     AdvancedCurveProfile.Stage(
@@ -138,6 +156,10 @@ internal object AdvancedCurveCatalog {
             shortNameRes = R.string.advanced_preset_turbo_short,
             category = "超萃",
             temperatureC = 92,
+            stageNameRes = listOf(
+                R.string.advanced_preset_stage_fast_ramp,
+                R.string.advanced_preset_stage_high_flow_main,
+            ),
             profile = AdvancedCurveProfile(
                 stages = listOf(
                     AdvancedCurveProfile.Stage(
@@ -159,24 +181,39 @@ internal object AdvancedCurveCatalog {
         ),
     )
 
-    fun toDocument(spec: TemplateSpec, name: String, id: String = spec.id): CustomCurveDocument =
+    fun localizedProfile(context: Context, spec: TemplateSpec): AdvancedCurveProfile {
+        if (spec.stageNameRes.size != spec.profile.stages.size) return spec.profile
+        val localizedStages = spec.profile.stages.mapIndexed { idx, stage ->
+            stage.copy(name = context.getString(spec.stageNameRes[idx]))
+        }
+        return spec.profile.copy(stages = localizedStages)
+    }
+
+    fun toDocument(
+        spec: TemplateSpec,
+        name: String,
+        id: String = spec.id,
+        profileOverride: AdvancedCurveProfile = spec.profile,
+    ): CustomCurveDocument =
         CustomCurveDocument(
             id = id,
             name = name,
             temperatureC = spec.temperatureC,
-            targetHundredthsGram = spec.profile.finalTargetWeightHundredthsGram,
-            controlMode = if (spec.profile.hasFlow && !spec.profile.hasPressure) {
+            targetHundredthsGram = profileOverride.finalTargetWeightHundredthsGram,
+            controlMode = if (profileOverride.hasFlow && !profileOverride.hasPressure) {
                 CustomCurveDocument.ControlMode.FLOW
             } else CustomCurveDocument.ControlMode.PRESSURE,
-            stages = spec.profile.legacySummaryStages(),
-            totalWaterLimitMl = spec.profile.totalSafetyWaterBudgetMl,
+            stages = profileOverride.legacySummaryStages(),
+            totalWaterLimitMl = profileOverride.totalSafetyWaterBudgetMl,
             configuration = null,
             category = spec.category,
-            advancedProfile = spec.profile,
+            advancedProfile = profileOverride,
         ).also { it.validate() }
 
     fun builtInDocuments(context: Context): List<CustomCurveDocument> =
-        templates().map { spec -> toDocument(spec, context.getString(spec.nameRes)) }
+        templates().map { spec ->
+            toDocument(spec, context.getString(spec.nameRes), profileOverride = localizedProfile(context, spec))
+        }
 
     fun builtInItems(context: Context): List<CurveLibraryItem> =
         builtInDocuments(context).map { doc ->

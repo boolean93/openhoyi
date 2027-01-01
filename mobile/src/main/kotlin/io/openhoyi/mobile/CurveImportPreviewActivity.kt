@@ -18,7 +18,11 @@ class CurveImportPreviewActivity : ThemedActivity() {
     private fun finishImported(id: String, useAfterSave: Boolean, alreadyExists: Boolean = false) {
         finishedSave = true
         if (!alreadyExists) {
-            val recipeKind = if (sequenceDocument != null) "pour_over" else "espresso"
+            val recipeKind = when {
+                sequenceDocument != null -> "pour_over"
+                document?.isAdvancedMode == true -> "custom_advanced"
+                else -> "espresso"
+            }
             (application as MobileApplication).analytics.trackRecipeImported(
                 source = analyticsImportSource(),
                 recipeKind = recipeKind,
@@ -340,7 +344,8 @@ class CurveImportPreviewActivity : ThemedActivity() {
                 runCatching { store.saveCopy(doc) }
                     .onSuccess { saved -> finishImported(saved.id, useAfterSave = false) }
                     .onFailure {
-                        (application as MobileApplication).analytics.trackRecipeImported(analyticsImportSource(), "espresso", success = false)
+                        val kind = if (doc.isAdvancedMode) "custom_advanced" else "espresso"
+                        (application as MobileApplication).analytics.trackRecipeImported(analyticsImportSource(), kind, success = false)
                         showSaveError(); copy.isEnabled = true
                     }
             }
@@ -366,7 +371,8 @@ class CurveImportPreviewActivity : ThemedActivity() {
                         alreadyExists = it.status == CustomCurveStore.ImportStatus.ALREADY_EXISTS,
                     )
                 }.onFailure {
-                    (application as MobileApplication).analytics.trackRecipeImported(analyticsImportSource(), "espresso", success = false)
+                    val kind = if (doc.isAdvancedMode) "custom_advanced" else "espresso"
+                    (application as MobileApplication).analytics.trackRecipeImported(analyticsImportSource(), kind, success = false)
                     showSaveError(); save.isEnabled = true; saveAndUse.isEnabled = true
                 }
             }

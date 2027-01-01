@@ -1255,7 +1255,7 @@ class CurveEditorActivity : ThemedActivity() {
                 error.text = ""
             },
             onTemplateSelected = { preset ->
-                advancedProfile = preset.profile
+                advancedProfile = AdvancedCurveCatalog.localizedProfile(this, preset)
                 advancedTempC = preset.temperatureC
                 advancedStageIndex = 0
                 advancedPane.bind(advancedProfile, advancedTempC, 0)
@@ -1596,7 +1596,8 @@ class CurveEditorActivity : ThemedActivity() {
                 val copyName = if (doc.name.endsWith(suffix)) doc.name else (doc.name + suffix).take(40)
                 val copyDoc = doc.copy(id = CustomCurveDocument.newId(), name = copyName)
                 val saved = runCatching { available.saveCopy(copyDoc) }.getOrNull()
-                (application as MobileApplication).analytics.trackRecipeImported("clone_template", "espresso", success = saved != null)
+                val kind = if (copyDoc.isAdvancedMode) "custom_advanced" else "espresso"
+                (application as MobileApplication).analytics.trackRecipeImported("clone_template", kind, success = saved != null)
                 if (saved != null) finishSaved(saved.id, useAfterSave)
                 else { error.setText(R.string.profiles_save_failed); setSaveEnabled(true) }
                 return
@@ -1629,7 +1630,8 @@ class CurveEditorActivity : ThemedActivity() {
                 sourceId != null -> "clone_template"
                 else -> "create_custom"
             }
-            (application as MobileApplication).analytics.trackRecipeImported(recipeSource, "espresso", success = saved != null)
+            val recipeKind = if (doc.isAdvancedMode) "custom_advanced" else "espresso"
+            (application as MobileApplication).analytics.trackRecipeImported(recipeSource, recipeKind, success = saved != null)
             if (saved != null) finishSaved(saved.id, useAfterSave)
             else { error.setText(if (aiRequested) R.string.ai_curve_editor_expired else R.string.profiles_save_failed); setSaveEnabled(!aiRequested) }
         }

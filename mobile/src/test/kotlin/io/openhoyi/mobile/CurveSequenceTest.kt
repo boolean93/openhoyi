@@ -1593,4 +1593,44 @@ class CurveSequenceTest {
         assertEquals(SequenceExecutionController.REASON_INTER_POUR_PREHEAT_UNKNOWN, unknownCtrl.terminalReason)
         assertNull(unknownCtrl.pendingInterPourPreheatTarget(true, 93, 8250, true, 0x114, nowMs = 20_000L))
     }
+
+    @Test
+    fun customGroupSequenceRejectsAdvancedWeightFirstCurvesAndBuiltInAdvancedPresets() {
+        val advProfile = AdvancedCurveProfile(
+            stages = listOf(
+                AdvancedCurveProfile.Stage("预浸", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 20, AdvancedCurveProfile.ExitConditionType.WEIGHT, 150),
+                AdvancedCurveProfile.Stage("主萃", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 90, AdvancedCurveProfile.ExitConditionType.WEIGHT, 3600),
+            ),
+        )
+        val advDoc = CustomCurveDocument(
+            id = CustomCurveDocument.newId(),
+            name = "高级曲线",
+            temperatureC = 93,
+            targetHundredthsGram = 3600,
+            controlMode = CustomCurveDocument.ControlMode.PRESSURE,
+            stages = advProfile.legacySummaryStages(),
+            totalWaterLimitMl = advProfile.totalSafetyWaterBudgetMl,
+            configuration = null,
+            advancedProfile = advProfile,
+        )
+        val seq = CurveSequenceDocument(
+            id = CurveSequenceDocument.newId(),
+            name = "违规高级编排",
+            targetHundredthsGram = 0,
+            mode = CurveSequenceDocument.Mode.CUSTOM_GROUP,
+            customGroup = CurveSequenceDocument.CustomGroupConfig(
+                steps = listOf(
+                    CurveSequenceDocument.GroupStep(
+                        sourceCurveId = advDoc.id,
+                        stepName = "高级步骤",
+                        curve = advDoc,
+                        repeatCount = 2,
+                        restAfterSeconds = 15,
+                    ),
+                ),
+            ),
+        )
+        assertThrows(IllegalArgumentException::class.java) { seq.validate() }
+        assertThrows(IllegalArgumentException::class.java) { CurveShareCodec.encodePayload(seq) }
+    }
 }

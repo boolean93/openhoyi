@@ -1125,6 +1125,8 @@ class AiChatActivity : ThemedActivity() {
                         when {
                             AiCurveDetail.validFactoryId(id) ->
                                 app.curves.find(id)?.takeIf { it.id == id && it.factoryCurve != null }?.name
+                            AiCurveDetail.validAdvancedPresetId(id) ->
+                                app.curves.find(id)?.takeIf { it.id == id && it.isBuiltInAdvancedPreset }?.name
                             AiCurveDetail.validId(id) ->
                                 app.customCurvesResult.getOrNull()?.find(id)?.takeIf { it.id == id }?.name
                             CurveSequenceDocument.isUserId(id) ->
@@ -1161,7 +1163,9 @@ class AiChatActivity : ThemedActivity() {
                     override fun lastError(credentialRevision: Long): String? =
                         if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) lastCurveProposalError else null
                     override fun readFactory(id: String, credentialRevision: Long): CurveLibraryItem? =
-                        if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) app.curves.find(id)?.takeIf { it.factoryCurve != null } else null
+                        if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) {
+                            app.curves.find(id)?.takeIf { it.factoryCurve != null || it.isBuiltInAdvancedPreset }
+                        } else null
                     override fun readDocument(id: String, credentialRevision: Long): CustomCurveDocument? =
                         if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) coordinator?.readDocument(id) else null
                 }

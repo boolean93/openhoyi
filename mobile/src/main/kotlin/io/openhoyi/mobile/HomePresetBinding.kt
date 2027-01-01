@@ -24,7 +24,7 @@ internal class HomePresetBinding(private val style: TaskProductVisualStyle) {
     ): Slot {
         val empty = id == PresetSlots.EMPTY
         val canStart = item?.let(library::canStart) == true
-        val unavailable = (id.startsWith("draft-") || CurveSequenceDocument.isSequenceId(id)) && !canStart
+        val unavailable = (id.startsWith("draft-") || AdvancedCurveProfile.isPresetId(id) || CurveSequenceDocument.isSequenceId(id)) && !canStart
         val fallback = when {
             empty -> context.getString(R.string.curve_slot_choose)
             unavailable -> context.getString(R.string.curve_slot_invalid)

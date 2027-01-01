@@ -77,6 +77,7 @@ class ShotShareActivity : ThemedActivity() {
     private var statusBadge: String? = null
     private var recipeShareUrl: String? = null
     private var loadedPoints: List<ShotPoint> = emptyList()
+    private var loadedStageMarkers: List<ShotStageMarker> = emptyList()
     private var currentModel: ShotPrintModel? = null
 
     private var visualMode: VisualMode = VisualMode.PORCELAIN
@@ -209,12 +210,14 @@ class ShotShareActivity : ThemedActivity() {
         syncControls()
         rebuildModelAndRender()
 
-        // Load sampled extraction points off the main thread.
+        // Load sampled extraction points & stage markers off the main thread.
         Thread({
             val points = runCatching { app.samples.load(entry.id) }.getOrDefault(emptyList())
+            val persistedMarkers = runCatching { app.samples.loadStageMarkers(entry.id) }.getOrDefault(emptyList())
             mainHandler.post {
                 if (isFinishing || isDestroyed) return@post
                 loadedPoints = points
+                loadedStageMarkers = persistedMarkers
                 rebuildModelAndRender()
             }
         }, "shot-share-samples").start()
@@ -835,6 +838,11 @@ class ShotShareActivity : ThemedActivity() {
             includeNotes = showNotes,
             shopSignature = if (showSignature) printOptions.shopSignature else "",
         )
+        val markerTimesMs = when {
+            loadedStageMarkers.isNotEmpty() -> loadedStageMarkers.map { it.elapsedMs }
+            CurveSequenceDocument.isSequenceId(entry.curveId) -> SequenceStageMarkers.fromPoints(loadedPoints)
+            else -> emptyList()
+        }
         currentModel = ShotPrintReceiptBuilder.build(
             entry = entry,
             curveTitle = curveTitle,
@@ -845,6 +853,7 @@ class ShotShareActivity : ThemedActivity() {
             statusBadge = statusBadge,
             options = effectivePrintOptions,
             beanFlavor = beanFlavor,
+            stageMarkersMs = markerTimesMs,
         )
         syncCompactPriorityRow()
         renderPreviewAsync()
@@ -1063,7 +1072,7 @@ class ShotShareActivity : ThemedActivity() {
                 }, "shot-card-saf").start()
             }
             REQUEST_EXPORT_CSV -> {
-                val csv = ShotShareCardRenderer.formatShotCsv(loadedPoints)
+                val csv = ShotShareCardRenderer.formatShotCsv(loadedPoints, loadedStageMarkers)
                 Thread({
                     val res = runCatching {
                         val out = contentResolver.openOutputStream(uri) ?: error("No document output")

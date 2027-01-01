@@ -23,6 +23,8 @@ internal class TwoCupComparisonData(
     first: List<ShotPoint>, second: List<ShotPoint>,
     alignedFirst: ExtractionReference.Timeline? = null,
     alignedSecond: ExtractionReference.Timeline? = null,
+    val firstStageMarkersMs: List<Long> = emptyList(),
+    val secondStageMarkersMs: List<Long> = emptyList(),
 ) {
     val firstPoints = first.toList()
     val secondPoints = second.toList()
@@ -338,7 +340,39 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
             val firstColor = visual?.metric(metric) ?: context.getColor(R.color.chart_pressure)
             val secondColor = visual?.comparisonReferenceInk ?: context.getColor(R.color.chart_label)
             productRenderer?.let {
-                drawnBounds.set(it.draw(canvas, width, height, projection, metric, metric, true, inspectedTimeMs))
+                val primaryMarkers = comparisonData.firstStageMarkersMs.ifEmpty { comparisonData.secondStageMarkersMs }
+                drawnBounds.set(
+                    it.draw(
+                        canvas = canvas,
+                        width = width,
+                        height = height,
+                        data = projection,
+                        focused = metric,
+                        selected = metric,
+                        comparison = true,
+                        inspectedTime = inspectedTimeMs,
+                        stageMarkersMs = primaryMarkers,
+                    ),
+                )
+                if (comparisonData.firstStageMarkersMs.isNotEmpty() && comparisonData.secondStageMarkersMs.isNotEmpty() && !drawnBounds.isEmpty) {
+                    val bPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        color = secondColor
+                        alpha = 110
+                        strokeWidth = dp(1f)
+                        pathEffect = DashPathEffect(floatArrayOf(dp(3f), dp(4f)), 0f)
+                    }
+                    val span = (projection.timeEndMs - projection.timeStartMs).coerceAtLeast(1L).toDouble()
+                    canvas.save()
+                    canvas.clipRect(drawnBounds)
+                    comparisonData.secondStageMarkersMs.forEach { ms ->
+                        if (ms in projection.timeStartMs..projection.timeEndMs) {
+                            val mx = drawnBounds.left + drawnBounds.width() * ((ms - projection.timeStartMs) / span).toFloat()
+                            canvas.drawLine(mx, drawnBounds.top, mx, drawnBounds.bottom, bPaint)
+                        }
+                    }
+                    canvas.restore()
+                }
                 val time = inspectedTimeMs
                 if (time != null) {
                     val snapshot = ChartScrubMath.buildComparisonSnapshot(focusedSeries, time)
@@ -385,6 +419,22 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
             fun x(ms: Long) = box.left + box.width() * (ms.toDouble() / projection.timeEndMs).toFloat()
             fun y(value: Float) = box.bottom - box.height() * (value - series.range.low) / (series.range.high - series.range.low)
             canvas.save(); canvas.clipRect(box)
+            val fallbackMarkers = comparisonData.firstStageMarkersMs.ifEmpty { comparisonData.secondStageMarkersMs }
+            if (fallbackMarkers.isNotEmpty()) {
+                val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    color = context.getColor(R.color.chart_label)
+                    alpha = 140
+                    strokeWidth = dp(1f)
+                    pathEffect = DashPathEffect(floatArrayOf(dp(4f), dp(4f)), 0f)
+                }
+                fallbackMarkers.forEach { ms ->
+                    if (ms in 0L..projection.timeEndMs) {
+                        val mx = x(ms)
+                        canvas.drawLine(mx, box.top, mx, box.bottom, markerPaint)
+                    }
+                }
+            }
             fun drawSegments(segments: List<List<ChartValue>>, second: Boolean) {
                 stroke.color = context.getColor(R.color.chart_pressure)
                 stroke.pathEffect = if (second) dash else null

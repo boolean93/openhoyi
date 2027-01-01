@@ -1535,6 +1535,7 @@ internal class AiActionProposalCoordinator(
             val id = CurveDocumentJson.string(root, "id")
             when {
                 AiCurveDetail.validFactoryId(id) -> error("Built-in factory curves cannot be deleted")
+                AiCurveDetail.validAdvancedPresetId(id) -> error("Built-in advanced preset curves cannot be deleted")
                 CurveSequenceDocument.isPresetId(id) -> error("Built-in preset sequences cannot be deleted")
                 AiCurveDetail.validId(id) -> {
                     requireSeenCurve(id)
@@ -1590,7 +1591,7 @@ internal class AiActionProposalCoordinator(
             }
             val afterName = if (afterId == null) null else {
                 when {
-                    AiCurveDetail.validFactoryId(afterId) || AiCurveDetail.validId(afterId) -> requireSeenCurve(afterId)
+                    AiCurveDetail.validFactoryId(afterId) || AiCurveDetail.validAdvancedPresetId(afterId) || AiCurveDetail.validId(afterId) -> requireSeenCurve(afterId)
                     CurveSequenceDocument.isUserId(afterId) || CurveSequenceDocument.isPresetId(afterId) -> requireSeenSequence(afterId)
                     else -> error("Invalid curveId '$afterId'")
                 }
@@ -1776,11 +1777,12 @@ internal class AiActionProposalCoordinator(
             "Invalid defaultCurveId '$raw': expected an exact curve ID from list_curves / list_curve_sequences (or null to unbind)."
         }
         val validFormat = AiCurveDetail.validFactoryId(raw) ||
+            AiCurveDetail.validAdvancedPresetId(raw) ||
             AiCurveDetail.validId(raw) ||
             CurveSequenceDocument.isUserId(raw) ||
             CurveSequenceDocument.isPresetId(raw)
         require(validFormat) {
-            "Invalid defaultCurveId '$raw': expected factory-v3-001..100, draft-<UUID>, seq-<UUID>, or seq-preset-* (or null to unbind)."
+            "Invalid defaultCurveId '$raw': expected factory-v3-001..100, adv-preset-*, draft-<UUID>, seq-<UUID>, or seq-preset-* (or null to unbind)."
         }
         val resolvedName = resolveBindableCurve(raw)
         require(!resolvedName.isNullOrBlank()) {

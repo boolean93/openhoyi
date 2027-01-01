@@ -589,8 +589,51 @@ internal fun ThemedActivity.profileDocument(id: String?): CustomCurveDocument? {
 }
 
 internal fun ThemedActivity.profileSummary(doc: CustomCurveDocument): String = buildString {
+    val advanced = doc.advancedProfile
+    if (advanced != null) {
+        val targetWeight = advanced.finalTargetWeightHundredthsGram
+        append(getString(R.string.profiles_summary, doc.temperatureC, CurveDraftNumber.format(targetWeight, 2), advanced.stages.size))
+        append('\n').append(getString(R.string.curve_plan_total_limit, advanced.totalSafetyWaterBudgetMl))
+        if (advanced.compensationHundredthsGram != 0) {
+            append('\n').append(getString(R.string.advanced_details_compensation, CurveDraftNumber.format(advanced.compensationHundredthsGram, 2)))
+        }
+        advanced.stages.forEachIndexed { index, st ->
+            val isLast = index == advanced.stages.lastIndex
+            val actionStr = when (st.action) {
+                AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT ->
+                    "${getString(R.string.advanced_action_pressure_const)} ${CurveDraftNumber.format(st.targetTenths, 1)} bar"
+                AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW ->
+                    "${getString(R.string.advanced_action_pressure_follow)} ${CurveDraftNumber.format(st.targetTenths, 1)} bar"
+                AdvancedCurveProfile.StageAction.FLOW ->
+                    "${getString(R.string.advanced_action_flow)} ${CurveDraftNumber.format(st.targetTenths, 1)} mL/s"
+                AdvancedCurveProfile.StageAction.BLOOM ->
+                    getString(R.string.advanced_action_bloom)
+            }
+            val exitStr = when (st.exitType) {
+                AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                    val wText = "${CurveDraftNumber.format(st.exitValue, 2)} g"
+                    if (isLast) getString(R.string.advanced_exit_weight_stop, wText)
+                    else getString(R.string.advanced_exit_weight_cut, wText)
+                }
+                AdvancedCurveProfile.ExitConditionType.TIME ->
+                    getString(R.string.advanced_exit_time_cut, st.exitValue)
+                AdvancedCurveProfile.ExitConditionType.WATER ->
+                    getString(R.string.advanced_exit_water_cut, "${CurveDraftNumber.format(st.exitValue, 1)} mL")
+            }
+            val guardStr = if (st.safetyTimeoutSeconds != null || st.safetyWaterMl != null) {
+                " · " + getString(
+                    R.string.advanced_safety_summary_inline,
+                    advanced.effectiveSafetyTimeoutSeconds(index),
+                    advanced.effectiveSafetyWaterMl(index),
+                )
+            } else ""
+            val titleSuffix = if (st.name.isNotBlank()) " (${st.name})" else ""
+            append('\n').append(getString(R.string.advanced_details_stage_line, index + 1, titleSuffix, actionStr, exitStr, guardStr))
+        }
+        return@buildString
+    }
     val preview = CurveStageParameters.preview(doc)
-    val stageCount = doc.advancedProfile?.stages?.size ?: doc.stages.size
+    val stageCount = doc.stages.size
     append(getString(R.string.profiles_summary, doc.temperatureC, CurveDraftNumber.format(doc.targetHundredthsGram, 2), stageCount))
     if (doc.totalWaterLimitMl != null || preview.renderable)
         append('\n').append(profileWaterLimitSummary(doc))
@@ -642,7 +685,16 @@ internal fun ThemedActivity.profileCard(body: LinearLayout, doc: CustomCurveDocu
     }
     HoyiUi.label(this, primary, profileExecutionSummary(doc), 14, true)
     val controlPreview = CurveStageParameters.preview(doc)
-    if (controlPreview.renderable) {
+    if (doc.advancedProfile != null) {
+        primary.addView(
+            AdvancedCurveCanvasView(this, TaskProductVisualStyle(this)).apply {
+                profile = doc.advancedProfile
+                readOnlyPreview = true
+            },
+            LinearLayout.LayoutParams(-1, HoyiUi.dp(this, 168)),
+        )
+        HoyiUi.label(this, primary, profileStageCaption(doc), 14, muted = true)
+    } else if (controlPreview.renderable) {
         primary.addView(
             CurveStageView(this).apply {
                 preview = controlPreview

@@ -242,10 +242,11 @@ internal class TaskProductRecipeMetrics(private val activity: ThemedActivity, pr
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
     fun present(item: CurveLibraryItem) {
+        val sequence = item.sequenceDocument
         val draft = item.customDocument; val factory = item.factoryCurve; val captured = item.controlProfile
-        val temperature = draft?.temperatureC ?: factory?.temperatureC ?: captured?.temperatureC
-        val weight = draft?.targetHundredthsGram ?: factory?.weightTenthsGram?.times(10) ?: captured?.targetHundredthsGram
-        val stages = draft?.stages?.size ?: factory?.segmentCount ?: captured?.parameters?.segmentCount
+        val temperature = sequence?.initialTemperatureC ?: draft?.temperatureC ?: factory?.temperatureC ?: captured?.temperatureC
+        val weight = sequence?.targetHundredthsGram ?: draft?.advancedProfile?.finalTargetWeightHundredthsGram ?: draft?.targetHundredthsGram ?: factory?.weightTenthsGram?.times(10) ?: captured?.targetHundredthsGram
+        val stages = sequence?.totalRunsCount ?: draft?.advancedProfile?.stages?.size ?: draft?.stages?.size ?: factory?.segmentCount ?: captured?.parameters?.segmentCount
         val values = listOf(temperature?.toString() ?: "—", weight?.let {
             if (it == 0) activity.getString(R.string.curve_details_no_weight) else CurveDraftNumber.format(it, 2)
         } ?: "—", stages?.toString() ?: "—")

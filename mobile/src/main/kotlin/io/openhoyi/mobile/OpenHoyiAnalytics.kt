@@ -266,7 +266,7 @@ internal object OpenHoyiAnalyticsPolicy {
         val raw = rawReason?.trim().orEmpty()
         return when (raw) {
             "TARGET_WEIGHT", "目标液重停机" -> "auto_weight"
-            "", "SEQUENCE_COMPLETED", "机器待机回报" -> "auto_water"
+            "", "SEQUENCE_COMPLETED", "STAGE_COMPLETE", "机器待机回报", "曲线阶段完成" -> "auto_water"
             "MANUAL", "手动停止" -> "manual_or_lever"
             "SCALE_UNAVAILABLE", "连接中断", "设备服务停止",
             "INTER_POUR_DISCONNECTED", "CONNECTION_UNAVAILABLE", "DEVICE_STATE_CHANGED",

@@ -3,9 +3,14 @@
 
   var VERSION_V1 = 1;
   var VERSION_V2 = 2;
-  var MAX_SUPPORTED_VERSION = 2;
+  var VERSION_V3 = 3;
+  var MAX_SUPPORTED_VERSION = 3;
+  var V3_CATEGORIES = ['深烘', '中烘', '浅烘', '超萃'];
+  var V3_ACTIONS = ['pressure_constant', 'pressure_follow', 'flow', 'bloom'];
+  var V3_EXIT_TYPES = ['weight', 'time', 'water'];
   var COLOR_PRESSURE = '#2563EB';
   var COLOR_FLOW = '#111315';
+  var COLOR_BLOOM = '#9CA3AF';
   var FLOW_STAGE_SHADES = ['#111315', '#3E444D', '#6B7280', '#9CA3AF'];
   var SVG_NS = 'http://www.w3.org/2000/svg';
   var MAX_PAYLOAD_CHARS = 2048;
@@ -306,6 +311,168 @@
     };
   }
 
+  function decodeV3Body(bytes, start, end) {
+    if (end - start < 10) throw new Error('Advanced curve payload truncated');
+    var offset = start;
+    function need(n) {
+      if (offset + n > end) throw new Error('Advanced curve payload truncated');
+    }
+    function u8() { need(1); return bytes[offset++]; }
+    function u16() { need(2); var v = (bytes[offset] << 8) | bytes[offset + 1]; offset += 2; return v; }
+    function i16() { var v = u16(); return v >= 0x8000 ? v - 0x10000 : v; }
+
+    var version = u8();
+    if (version !== VERSION_V3) throw new Error('Invalid v3 curve version');
+    var flags = u8();
+    if ((flags & 0xfc) !== 0) throw new Error('Unknown v3 curve flag bits');
+    var hasUuid = (flags & 0x01) !== 0;
+    var hasCategory = (flags & 0x02) !== 0;
+    if (hasUuid) { need(16); offset += 16; }
+
+    var temperatureC = u8();
+    var targetHundredthsGram = u16();
+    var compensationHundredthsGram = i16();
+    var category = null;
+    if (hasCategory) {
+      var catIdx = u8();
+      if (catIdx >= V3_CATEGORIES.length) throw new Error('Invalid v3 category index');
+      category = V3_CATEGORIES[catIdx];
+    }
+
+    var stageCount = u8();
+    if (stageCount < 1 || stageCount > 20) throw new Error('Advanced stage count out of range');
+
+    var stages = [];
+    var lastWeight = 0;
+    for (var i = 0; i < stageCount; i++) {
+      var packed = u8();
+      var actionCode = packed & 0x07;
+      var exitCode = (packed >>> 3) & 0x07;
+      var hasTimeout = (packed & 0x40) !== 0;
+      var hasWater = (packed & 0x80) !== 0;
+      if (actionCode >= V3_ACTIONS.length) throw new Error('Unknown stage action code');
+      if (exitCode >= V3_EXIT_TYPES.length) throw new Error('Unknown exit condition code');
+      var action = V3_ACTIONS[actionCode];
+      var exitType = V3_EXIT_TYPES[exitCode];
+      var targetTenths = u8();
+      var exitValue = u16();
+      var safetyTimeoutSeconds = hasTimeout ? u8() : null;
+      var safetyWaterMl = hasWater ? u16() : null;
+      var stNameLen = u8();
+      if (stNameLen > 120) throw new Error('Invalid stage name length');
+      need(stNameLen);
+      var stName = stNameLen === 0 ? '' : decodeUtf8(bytes, offset, stNameLen);
+      offset += stNameLen;
+
+      if (stName.length > 40) throw new Error('Stage name too long');
+      if (action === 'pressure_constant' || action === 'pressure_follow') {
+        if (targetTenths < 10 || targetTenths > 120) throw new Error('Pressure target out of range');
+      } else if (action === 'flow') {
+        if (targetTenths < 10 || targetTenths > 100) throw new Error('Flow target out of range');
+      } else if (action === 'bloom') {
+        if (targetTenths !== 0 || exitType !== 'time') throw new Error('Invalid bloom stage');
+      }
+
+      if (exitType === 'weight') {
+        if (exitValue < 50 || exitValue > 20000 || exitValue % 10 !== 0) {
+          throw new Error('Weight exit out of range');
+        }
+        if (exitValue <= lastWeight) throw new Error('Weight exits must be strictly increasing');
+        lastWeight = exitValue;
+      } else if (exitType === 'time') {
+        if (exitValue < 1 || exitValue > 120) throw new Error('Time exit out of range');
+      } else if (exitType === 'water') {
+        if (exitValue < 50 || exitValue > 3000 || exitValue % 10 !== 0) {
+          throw new Error('Water exit out of range');
+        }
+      }
+
+      if (safetyTimeoutSeconds !== null && (safetyTimeoutSeconds < 5 || safetyTimeoutSeconds > 180)) {
+        throw new Error('Safety timeout out of range');
+      }
+      if (safetyWaterMl !== null && (safetyWaterMl < 10 || safetyWaterMl > 300)) {
+        throw new Error('Safety water out of range');
+      }
+
+      stages.push({
+        name: stName,
+        action: action,
+        targetTenths: targetTenths,
+        exitType: exitType,
+        exitValue: exitValue,
+        safetyTimeoutSeconds: safetyTimeoutSeconds,
+        safetyWaterMl: safetyWaterMl,
+      });
+    }
+
+    var nameLen = u16();
+    if (nameLen < 1 || nameLen > MAX_NAME_BYTES) throw new Error('Invalid curve name length');
+    need(nameLen);
+    var name = decodeUtf8(bytes, offset, nameLen);
+    offset += nameLen;
+    if (offset !== end) throw new Error('Unexpected trailing bytes in v3 curve payload');
+
+    if (!name.trim() || name.length > 100) throw new Error('Invalid curve name');
+    if (temperatureC < 75 || temperatureC > 105) throw new Error('Temperature out of range');
+    if (targetHundredthsGram > 20000) throw new Error('Weight out of range');
+    if (compensationHundredthsGram < -10000 || compensationHundredthsGram > 10000 || compensationHundredthsGram % 10 !== 0) {
+      throw new Error('Compensation out of range');
+    }
+
+    var lastStage = stages[stages.length - 1];
+    var finalTargetWeightHundredthsGram = lastStage && lastStage.exitType === 'weight' ? lastStage.exitValue : 0;
+    if (finalTargetWeightHundredthsGram > 0 && compensationHundredthsGram >= finalTargetWeightHundredthsGram) {
+      throw new Error('Compensation must be less than final weight');
+    }
+
+    var requiresScale = stages.some(function (st) { return st.exitType === 'weight'; });
+    var totalSafetyWater = 0;
+    for (var idx = 0; idx < stages.length; idx++) {
+      totalSafetyWater += effectiveAdvancedSafetyWaterMl(stages, idx);
+    }
+    var totalSafetyWaterBudgetMl = Math.max(30, Math.min(800, totalSafetyWater));
+
+    return {
+      kind: 'advanced_curve',
+      version: VERSION_V3,
+      schema: 4,
+      name: name,
+      category: category,
+      temperatureC: temperatureC,
+      targetHundredthsGram: targetHundredthsGram,
+      compensationHundredthsGram: compensationHundredthsGram,
+      requiresScale: requiresScale,
+      finalTargetWeightHundredthsGram: finalTargetWeightHundredthsGram,
+      totalSafetyWaterBudgetMl: totalSafetyWaterBudgetMl,
+      stages: stages,
+    };
+  }
+
+  function previousAdvancedWeightExit(stages, index) {
+    for (var i = index - 1; i >= 0; i--) {
+      if (stages[i].exitType === 'weight') return stages[i].exitValue;
+    }
+    return 0;
+  }
+
+  function effectiveAdvancedSafetyWaterMl(stages, index) {
+    var st = stages[index];
+    if (st.safetyWaterMl !== null) return st.safetyWaterMl;
+    if (st.action === 'bloom') return 15;
+    if (st.exitType === 'water') {
+      return Math.max(20, Math.min(300, Math.floor(st.exitValue / 10) + 15));
+    }
+    if (st.exitType === 'time') {
+      var estFlow = st.action === 'flow' ? st.targetTenths / 10 : 2.5;
+      return Math.max(20, Math.min(140, Math.round(st.exitValue * estFlow + 15)));
+    }
+    if (st.exitType === 'weight' && st.exitValue <= 200) return 30;
+    var prev = previousAdvancedWeightExit(stages, index);
+    var deltaG = Math.max(100, st.exitValue - prev) / 100;
+    var wetBonus = (index === 0 || prev === 0) ? 28 : 15;
+    return Math.max(30, Math.min(150, Math.round(deltaG * 1.8 + wetBonus)));
+  }
+
   function decodePayload(payload) {
     var bytes = decodeBase64Url(payload.trim());
     // Permanent framing invariant: byte[0] is protocol version and trailing 2 bytes are CRC-16/CCITT-FALSE.
@@ -324,6 +491,7 @@
     }
     if (version === VERSION_V1) return decodeV1Body(bytes, 0, limit);
     if (version === VERSION_V2) return decodeV2Body(bytes, 0, limit);
+    if (version === VERSION_V3) return decodeV3Body(bytes, 0, limit);
     throw new Error('Invalid version');
   }
 
@@ -1165,6 +1333,260 @@
     document.getElementById('error-card').hidden = false;
   }
 
+  function renderAdvancedChart(doc, host, legendEl) {
+    var stages = doc.stages;
+    if (!stages || stages.length === 0) return false;
+
+    var hasPressure = stages.some(function (s) { return s.action === 'pressure_constant' || s.action === 'pressure_follow'; });
+    var hasFlow = stages.some(function (s) { return s.action === 'flow'; });
+    var hasBloom = stages.some(function (s) { return s.action === 'bloom'; });
+
+    legendEl.textContent = '';
+    if (hasPressure) {
+      var lp = el('span', 'legend-item');
+      var sp = el('span', 'legend-swatch');
+      sp.style.background = COLOR_PRESSURE;
+      lp.appendChild(sp);
+      lp.appendChild(document.createTextNode('压力'));
+      legendEl.appendChild(lp);
+    }
+    if (hasFlow) {
+      var lf = el('span', 'legend-item');
+      var sf = el('span', 'legend-swatch');
+      sf.style.background = COLOR_FLOW;
+      lf.appendChild(sf);
+      lf.appendChild(document.createTextNode('流速'));
+      legendEl.appendChild(lf);
+    }
+    if (hasBloom) {
+      var lb = el('span', 'legend-item');
+      lb.appendChild(el('span', 'legend-swatch-dash'));
+      lb.appendChild(document.createTextNode('闷蒸'));
+      legendEl.appendChild(lb);
+    }
+
+    var svg = svgEl('svg', { viewBox: '0 0 320 100', width: '100%', height: '100', role: 'img', 'aria-label': '高级多段目标预览图' });
+    var defs = svgEl('defs', {});
+    var gBlue = svgEl('linearGradient', { id: 'advGradBlue', x1: '0', y1: '0', x2: '0', y2: '1' });
+    gBlue.appendChild(svgEl('stop', { offset: '0%', 'stop-color': COLOR_PRESSURE, 'stop-opacity': '0.18' }));
+    gBlue.appendChild(svgEl('stop', { offset: '100%', 'stop-color': COLOR_PRESSURE, 'stop-opacity': '0.01' }));
+    defs.appendChild(gBlue);
+
+    var gInk = svgEl('linearGradient', { id: 'advGradInk', x1: '0', y1: '0', x2: '0', y2: '1' });
+    gInk.appendChild(svgEl('stop', { offset: '0%', 'stop-color': COLOR_FLOW, 'stop-opacity': '0.15' }));
+    gInk.appendChild(svgEl('stop', { offset: '100%', 'stop-color': COLOR_FLOW, 'stop-opacity': '0.01' }));
+    defs.appendChild(gInk);
+    svg.appendChild(defs);
+
+    var left = 10, right = 310, top = 22, bottom = 80;
+    var step = (right - left) / stages.length;
+
+    [28, 54].forEach(function (gy) {
+      svg.appendChild(svgEl('line', { x1: left, y1: gy, x2: right, y2: gy, stroke: '#F0F1F4', 'stroke-width': 1 }));
+    });
+    svg.appendChild(svgEl('line', { x1: left, y1: bottom, x2: right, y2: bottom, stroke: '#E2E5EA', 'stroke-width': 1 }));
+
+    var pMax = 12, fMax = 6;
+    stages.forEach(function (s) {
+      var val = s.targetTenths / 10;
+      if ((s.action === 'pressure_constant' || s.action === 'pressure_follow') && val > pMax) pMax = val;
+      if (s.action === 'flow' && val > fMax) fMax = val;
+    });
+
+    function stageGroup(s) {
+      if (s.action === 'bloom') return 'bloom';
+      return s.action === 'flow' ? 'flow' : 'pressure';
+    }
+    function stageY(s) {
+      if (s.action === 'bloom') return bottom - 1;
+      var lim = s.action === 'flow' ? fMax : pMax;
+      var ratio = Math.max(0, Math.min(1, (s.targetTenths / 10) / lim));
+      return bottom - (bottom - top) * (0.1 + ratio * 0.84);
+    }
+
+    var gap = stages.length > 8 ? 2 : 5;
+    var showValueLabels = stages.length <= 6;
+    var showIndexEvery = stages.length <= 10 ? 1 : 2;
+    stages.forEach(function (s, i) {
+      var grp = stageGroup(s);
+      var rawX1 = left + step * i;
+      var rawX2 = rawX1 + step;
+      var x1 = i > 0 && stageGroup(stages[i - 1]) !== grp ? rawX1 + gap : rawX1;
+      var x2 = i < stages.length - 1 && stageGroup(stages[i + 1]) !== grp ? rawX2 - gap : rawX2;
+      if (x2 <= x1 + 2) { x1 = rawX1 + 0.5; x2 = rawX2 - 0.5; }
+      var y = stageY(s);
+      var cx = (x1 + x2) / 2;
+
+      if (grp === 'bloom') {
+        svg.appendChild(svgEl('line', {
+          x1: x1,
+          y1: bottom - 1,
+          x2: x2,
+          y2: bottom - 1,
+          stroke: COLOR_BLOOM,
+          'stroke-width': 2.2,
+          'stroke-dasharray': '3 3',
+          'stroke-linecap': 'round',
+        }));
+        if (showValueLabels) {
+          var bLbl = svgEl('text', { x: cx, y: bottom - 8, 'text-anchor': 'middle', 'font-size': 8.5, 'font-weight': 600, fill: '#6B7280' });
+          bLbl.textContent = '闷蒸 ' + s.exitValue + 's';
+          svg.appendChild(bLbl);
+        }
+      } else {
+        var isPressure = grp === 'pressure';
+        var color = isPressure ? COLOR_PRESSURE : COLOR_FLOW;
+        svg.appendChild(svgEl('rect', {
+          x: x1,
+          y: y,
+          width: Math.max(1, x2 - x1),
+          height: Math.max(0, bottom - y),
+          fill: isPressure ? 'url(#advGradBlue)' : 'url(#advGradInk)',
+        }));
+        var strokeAttrs = {
+          x1: x1,
+          y1: y,
+          x2: x2,
+          y2: y,
+          stroke: color,
+          'stroke-width': stages.length > 10 ? 2 : 2.6,
+          'stroke-linecap': 'round',
+        };
+        if (s.action === 'pressure_follow') strokeAttrs['stroke-dasharray'] = '4 2.5';
+        svg.appendChild(svgEl('line', strokeAttrs));
+        if (i > 0 && stageGroup(stages[i - 1]) === grp) {
+          svg.appendChild(svgEl('line', {
+            x1: rawX1,
+            y1: stageY(stages[i - 1]),
+            x2: rawX1,
+            y2: y,
+            stroke: color,
+            'stroke-width': stages.length > 10 ? 2 : 2.6,
+            'stroke-linecap': 'round',
+          }));
+        }
+        if (stages.length <= 12) {
+          svg.appendChild(svgEl('circle', { cx: cx, cy: y, r: stages.length > 6 ? 2.4 : 3.3, fill: color, stroke: '#FFFFFF', 'stroke-width': 1.3 }));
+        }
+        if (showValueLabels) {
+          var vLbl = svgEl('text', { x: cx, y: Math.max(12, y - 7), 'text-anchor': 'middle', 'font-size': 9, 'font-weight': 700, fill: color });
+          vLbl.textContent = formatFixed(s.targetTenths, 1) + (isPressure ? ' bar' : ' ml/s');
+          svg.appendChild(vLbl);
+        }
+      }
+
+      if (i % showIndexEvery === 0 || i === stages.length - 1) {
+        var xLbl = svgEl('text', { x: cx, y: 95, 'text-anchor': 'middle', 'font-size': 8.5, fill: '#8E949E' });
+        xLbl.textContent = (i + 1 < 10 ? '0' : '') + (i + 1);
+        svg.appendChild(xLbl);
+      }
+    });
+
+    host.textContent = '';
+    host.appendChild(svg);
+    return true;
+  }
+
+  function formatAdvancedAction(stage) {
+    if (stage.action === 'pressure_constant') return '恒压 ' + formatFixed(stage.targetTenths, 1) + ' bar';
+    if (stage.action === 'pressure_follow') return '跟随压 ' + formatFixed(stage.targetTenths, 1) + ' bar';
+    if (stage.action === 'flow') return '控流 ' + formatFixed(stage.targetTenths, 1) + ' ml/s';
+    return '停泵闷蒸';
+  }
+
+  function formatAdvancedExit(stage) {
+    if (stage.exitType === 'weight') {
+      var prefix = stage.exitValue <= 200 ? '首滴 ' : '液重达 ';
+      return prefix + formatFixed(stage.exitValue, 2) + ' g';
+    }
+    if (stage.exitType === 'time') return '时长 ' + stage.exitValue + ' s';
+    return '水量 ' + formatFixed(stage.exitValue, 1) + ' ml';
+  }
+
+  function renderAdvancedRecipe(doc, payload) {
+    document.title = doc.name + ' · OpenHOYI 高级曲线配方';
+    setupHero(payload);
+
+    document.getElementById('curve-name').textContent = doc.name;
+    var modePill = document.getElementById('curve-mode');
+    modePill.textContent = '高级 · 液重优先';
+    modePill.classList.add('mode-pill-advanced');
+
+    var hasP = doc.stages.some(function (s) { return s.action === 'pressure_constant' || s.action === 'pressure_follow'; });
+    var hasF = doc.stages.some(function (s) { return s.action === 'flow'; });
+    var hasBloom = doc.stages.some(function (s) { return s.action === 'bloom'; });
+    var metaParts = [doc.stages.length + ' 段高级配方'];
+    if (doc.category) metaParts.push(doc.category);
+    if (hasP && hasF) metaParts.push('压流混搭');
+    else if (hasF) metaParts.push('纯流速');
+    else if (hasP) metaParts.push('纯压力');
+    if (hasBloom) metaParts.push('含闷蒸');
+    if (doc.requiresScale) metaParts.push('需蓝牙秤');
+    document.getElementById('curve-meta').textContent = metaParts.join(' · ');
+
+    var targetWeight = doc.finalTargetWeightHundredthsGram > 0 ? doc.finalTargetWeightHundredthsGram : doc.targetHundredthsGram;
+    renderKpis([
+      { label: '萃取水温', val: String(doc.temperatureC), unit: '°C' },
+      { label: '目标液重', val: targetWeight === 0 ? '按段结束' : formatFixed(targetWeight, 2), unit: targetWeight === 0 ? '' : 'g' },
+      { label: '安全水量', val: String(doc.totalSafetyWaterBudgetMl), unit: 'ml' },
+    ]);
+
+    var chartTitle = document.getElementById('chart-title');
+    if (chartTitle) chartTitle.textContent = 'ADVANCED PROFILE · 1–20 段液重优先配方';
+    var chartWrap = document.getElementById('chart-wrap');
+    if (renderAdvancedChart(doc, document.getElementById('chart-host'), document.getElementById('chart-legend'))) {
+      chartWrap.hidden = false;
+    }
+
+    var stagesHost = document.getElementById('stages-grid');
+    stagesHost.textContent = '';
+    stagesHost.classList.toggle('single-col', doc.stages.length === 1);
+    var flowOrdinal = 0;
+    doc.stages.forEach(function (s, idx) {
+      var chip = el('div', 'stage-chip');
+      var bar = el('span', 'stage-bar');
+      if (s.action === 'bloom') {
+        bar.style.background = COLOR_BLOOM;
+      } else if (s.action === 'flow') {
+        bar.style.background = stageAccent('flow', flowOrdinal++);
+      } else {
+        bar.style.background = COLOR_PRESSURE;
+      }
+      chip.appendChild(bar);
+
+      var info = el('div');
+      var stageTitle = (idx + 1 < 10 ? '0' : '') + (idx + 1) + (s.name ? ' · ' + s.name : '');
+      info.appendChild(el('div', 'stage-main', stageTitle + ' · ' + formatAdvancedAction(s)));
+
+      var subParts = [formatAdvancedExit(s)];
+      if (s.safetyTimeoutSeconds !== null) subParts.push('超时 ' + s.safetyTimeoutSeconds + 's');
+      if (s.safetyWaterMl !== null) subParts.push('限水 ' + s.safetyWaterMl + 'ml');
+      info.appendChild(el('div', 'stage-sub', subParts.join(' · ')));
+      chip.appendChild(info);
+      stagesHost.appendChild(chip);
+    });
+
+    var notes = [];
+    if (doc.compensationHundredthsGram !== 0) {
+      var sign = doc.compensationHundredthsGram > 0 ? '+' : '';
+      notes.push('重量补偿：' + sign + formatFixed(doc.compensationHundredthsGram, 2) + ' g');
+    }
+    if (doc.requiresScale) {
+      notes.push('液重优先切段：本配方含按液重切段步骤，萃取前需连接蓝牙秤。');
+    }
+    notes.push('高级模式通过 OpenHOYI App 实时热切执行，不写入咖啡机机身手柄。');
+
+    var noteEl = document.getElementById('config-note');
+    noteEl.textContent = '';
+    noteEl.classList.remove('config-note-caution');
+    notes.forEach(function (line) {
+      noteEl.appendChild(el('span', 'note-line', line));
+    });
+    noteEl.hidden = false;
+
+    document.getElementById('recipe-card').hidden = false;
+  }
+
   function boot() {
     var payload = extractPayload();
     if (!payload) {
@@ -1175,6 +1597,8 @@
       var doc = decodePayload(payload);
       if (doc.kind === 'sequence') {
         renderSequence(doc, payload);
+      } else if (doc.kind === 'advanced_curve') {
+        renderAdvancedRecipe(doc, payload);
       } else {
         renderRecipe(doc, payload);
       }
@@ -1196,6 +1620,7 @@
       crc16: crc16,
       VERSION_V1: VERSION_V1,
       VERSION_V2: VERSION_V2,
+      VERSION_V3: VERSION_V3,
       MAX_SUPPORTED_VERSION: MAX_SUPPORTED_VERSION,
       sequenceTimelineSegments: sequenceTimelineSegments,
       summarizeSequence: summarizeSequence,

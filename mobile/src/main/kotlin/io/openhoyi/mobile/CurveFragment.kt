@@ -1145,13 +1145,46 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             item.name, detailCategory.text.toString(), usageDetails.text.toString(),
             previewMetrics.contentDescription.toString(), availability.text.toString(),
             if (hasPressure) getString(R.string.curve_plan_title) else previewFallbackText(preview),
-            if (hasPressure) getString(if (preview.hasFlow) R.string.curve_control_short_preview
-                else R.string.task_curve_library_short_preview,
-                preview.stages.mapIndexed { index, stage ->
-                    val water = CurveRecipePlan.from(item).stageWaterTenthsMl.getOrNull(index)
-                    stageDescription(index, stage) + " · " + getString(R.string.curve_plan_stage_water) + " " +
-                        (water?.let { if (it % 10 == 0) "${it / 10} mL" else String.format(java.util.Locale.ROOT, "%.1f mL", it / 10.0) } ?: "—")
-                }.joinToString("; ")) else "",
+            when {
+                item.advancedProfile != null -> {
+                    val adv = requireNotNull(item.advancedProfile)
+                    val summary = adv.stages.mapIndexed { index, st ->
+                        val isLast = index == adv.stages.lastIndex
+                        val actionStr = when (st.action) {
+                            AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT ->
+                                "${getString(R.string.advanced_action_pressure_const)} ${CurveDraftNumber.format(st.targetTenths, 1)} bar"
+                            AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW ->
+                                "${getString(R.string.advanced_action_pressure_follow)} ${CurveDraftNumber.format(st.targetTenths, 1)} bar"
+                            AdvancedCurveProfile.StageAction.FLOW ->
+                                "${getString(R.string.advanced_action_flow)} ${CurveDraftNumber.format(st.targetTenths, 1)} mL/s"
+                            AdvancedCurveProfile.StageAction.BLOOM ->
+                                getString(R.string.advanced_action_bloom)
+                        }
+                        val exitStr = when (st.exitType) {
+                            AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                                val wText = "${CurveDraftNumber.format(st.exitValue, 2)} g"
+                                if (isLast) getString(R.string.advanced_exit_weight_stop, wText)
+                                else getString(R.string.advanced_exit_weight_cut, wText)
+                            }
+                            AdvancedCurveProfile.ExitConditionType.TIME ->
+                                getString(R.string.advanced_exit_time_cut, st.exitValue)
+                            AdvancedCurveProfile.ExitConditionType.WATER ->
+                                getString(R.string.advanced_exit_water_cut, "${CurveDraftNumber.format(st.exitValue, 1)} mL")
+                        }
+                        val title = if (st.name.isNotBlank()) " (${st.name})" else ""
+                        getString(R.string.advanced_details_stage_line, index + 1, title, actionStr, exitStr, "")
+                    }.joinToString("; ")
+                    getString(R.string.curve_control_short_preview, summary)
+                }
+                hasPressure -> getString(if (preview.hasFlow) R.string.curve_control_short_preview
+                    else R.string.task_curve_library_short_preview,
+                    preview.stages.mapIndexed { index, stage ->
+                        val water = CurveRecipePlan.from(item).stageWaterTenthsMl.getOrNull(index)
+                        stageDescription(index, stage) + " · " + getString(R.string.curve_plan_stage_water) + " " +
+                            (water?.let { if (it % 10 == 0) "${it / 10} mL" else String.format(java.util.Locale.ROOT, "%.1f mL", it / 10.0) } ?: "—")
+                    }.joinToString("; "))
+                else -> ""
+            },
         ).filter { it.isNotBlank() }.joinToString("\n\n") else previewFallbackText(preview)
         if (previewFallback.text.toString() != fallbackText) previewFallback.text = fallbackText
     }

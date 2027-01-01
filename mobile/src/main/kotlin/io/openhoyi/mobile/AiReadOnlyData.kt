@@ -78,12 +78,15 @@ internal class LocalAiReadOnlyData(
         return safe {
             // No application lazy stores: querying must not initialize a recovering writer.
             val factory = context.assets.open("factory_curves_v3.tsv").use(FactoryCurveCatalog::load)
+            val advancedPresets = AdvancedCurveCatalog.builtInDocuments(context)
             val customText = readBounded(File(context.filesDir, "custom_curves_v1.json"))
             val custom = CustomCurveStore(object : CustomCurveStore.Storage {
                 override fun read() = customText
                 override fun write(value: String) { error("Read-only capability") }
             }).list()
-            val rows = custom.map(AiReadOnlyQuery::fromDocument) + factory.map(AiReadOnlyQuery::fromFactory)
+            val rows = custom.map(AiReadOnlyQuery::fromDocument) +
+                advancedPresets.map(AiReadOnlyQuery::fromDocument) +
+                factory.map(AiReadOnlyQuery::fromFactory)
             AiReadOnlyQuery.curves(rows, query, offset, limit)
         }
     }
@@ -323,6 +326,13 @@ internal class LocalAiReadOnlyData(
                 if (curve.id in neededIds) names[curve.id] = curve.name
             }
         }
+        if (neededIds.any(AiCurveDetail::validAdvancedPresetId)) {
+            runCatching { AdvancedCurveCatalog.builtInDocuments(context) }
+                .getOrDefault(emptyList())
+                .forEach { doc ->
+                    if (doc.id in neededIds) names[doc.id] = doc.name
+                }
+        }
         if (neededIds.any(AiCurveDetail::validId)) {
             runCatching {
                 readBounded(File(context.filesDir, "custom_curves_v1.json"))?.let { text ->
@@ -392,6 +402,9 @@ internal class LocalAiReadOnlyData(
         val presetSequences = runCatching {
             CurveSequenceCatalog.builtInItems(context).mapNotNull { it.sequenceDocument }
         }.getOrDefault(emptyList())
+        val advancedPresetById = runCatching {
+            AdvancedCurveCatalog.builtInDocuments(context)
+        }.getOrDefault(emptyList()).associateBy { it.id }
         val factoryById = factory.associateBy { it.id }
         val customById = customStore?.list()?.associateBy { it.id }.orEmpty()
         val seqById = (sequenceStore?.list().orEmpty() + presetSequences).associateBy { it.id }
@@ -403,6 +416,7 @@ internal class LocalAiReadOnlyData(
             when {
                 id == PresetSlots.EMPTY -> AiReadOnlyQuery.PresetSlotSummary(slot, PresetSlots.label(slot), null, null, "empty")
                 id in factoryById -> AiReadOnlyQuery.PresetSlotSummary(slot, PresetSlots.label(slot), id, factoryById.getValue(id).name, "factory")
+                id in advancedPresetById -> AiReadOnlyQuery.PresetSlotSummary(slot, PresetSlots.label(slot), id, advancedPresetById.getValue(id).name, "advanced_preset")
                 id in customById -> AiReadOnlyQuery.PresetSlotSummary(slot, PresetSlots.label(slot), id, customById.getValue(id).name, "custom")
                 id in seqById -> AiReadOnlyQuery.PresetSlotSummary(slot, PresetSlots.label(slot), id, seqById.getValue(id).name, "sequence")
                 else -> AiReadOnlyQuery.PresetSlotSummary(slot, PresetSlots.label(slot), id, null, "missing")
@@ -457,14 +471,81 @@ internal class LocalAiReadOnlyData(
 internal object AiReadOnlyQuery {
     data class Curve(val id: String, val name: String, val origin: String,
         val temperatureC: Int, val targetWeightGrams: Double?, val stageCount: Int,
-        val recipe: Recipe? = null)
+        val recipe: Recipe? = null, val isAdvanced: Boolean = false,
+        val advancedRecipe: AdvancedRecipe? = null)
     data class RecipeStage(val controlMode: String, val target: Double?, val waterMl: Double)
     data class Recipe(val stages: List<RecipeStage>, val totalWaterLimitMl: Double,
         val waterLimitSource: String, val pressureLogic: Boolean?, val variableFlowLogic: Boolean?,
         val firstSegmentFlowMode: Boolean?, val preinfusionSeconds: Int?,
         val firstDurationSeconds: Int?, val weightCompensationGrams: Double?)
+    data class AdvancedRecipeStage(
+        val index: Int,
+        val name: String,
+        val action: String,
+        val targetBar: Double?,
+        val targetMlPerSecond: Double?,
+        val exitType: String,
+        val exitWeightGrams: Double?,
+        val exitTimeSeconds: Int?,
+        val exitWaterMl: Double?,
+        val safetyTimeoutSeconds: Int?,
+        val effectiveSafetyTimeoutSeconds: Int,
+        val safetyWaterMl: Int?,
+        val effectiveSafetyWaterMl: Int,
+    )
+    data class AdvancedRecipe(
+        val controlMode: String,
+        val requiresScale: Boolean,
+        val weightCompensationGrams: Double,
+        val totalSafetyWaterBudgetMl: Int,
+        val stages: List<AdvancedRecipeStage>,
+    )
 
     fun fromDocument(document: CustomCurveDocument): Curve {
+        val advanced = document.advancedProfile
+        if (advanced != null) {
+            val origin = if (document.isBuiltInPreset) "advanced_preset" else "local"
+            val advControlMode = when {
+                advanced.isMixedMode -> "mixed"
+                advanced.hasFlow -> "flow"
+                advanced.hasPressure -> "pressure"
+                else -> "bloom"
+            }
+            val advStages = advanced.stages.mapIndexed { index, st ->
+                AdvancedRecipeStage(
+                    index = index + 1,
+                    name = st.name,
+                    action = st.action.wireKey,
+                    targetBar = if (st.action.isPressure) st.targetTenths / 10.0 else null,
+                    targetMlPerSecond = if (st.action.isFlow) st.targetTenths / 10.0 else null,
+                    exitType = st.exitType.wireKey,
+                    exitWeightGrams = if (st.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT) st.exitValue / 100.0 else null,
+                    exitTimeSeconds = if (st.exitType == AdvancedCurveProfile.ExitConditionType.TIME) st.exitValue else null,
+                    exitWaterMl = if (st.exitType == AdvancedCurveProfile.ExitConditionType.WATER) st.exitValue / 10.0 else null,
+                    safetyTimeoutSeconds = st.safetyTimeoutSeconds,
+                    effectiveSafetyTimeoutSeconds = advanced.effectiveSafetyTimeoutSeconds(index),
+                    safetyWaterMl = st.safetyWaterMl,
+                    effectiveSafetyWaterMl = advanced.effectiveSafetyWaterMl(index),
+                )
+            }
+            return Curve(
+                id = document.id,
+                name = document.name,
+                origin = origin,
+                temperatureC = document.temperatureC,
+                targetWeightGrams = advanced.finalTargetWeightHundredthsGram.takeIf { it > 0 }?.div(100.0),
+                stageCount = advStages.size,
+                recipe = null,
+                isAdvanced = true,
+                advancedRecipe = AdvancedRecipe(
+                    controlMode = advControlMode,
+                    requiresScale = advanced.requiresScale,
+                    weightCompensationGrams = advanced.compensationHundredthsGram / 100.0,
+                    totalSafetyWaterBudgetMl = advanced.totalSafetyWaterBudgetMl,
+                    stages = advStages,
+                ),
+            )
+        }
         val configuration = document.configuration
         val unknown = document.controlMode == CustomCurveDocument.ControlMode.FLOW_RAW
         val preview = CurveStageParameters.preview(document)
@@ -550,6 +631,34 @@ internal object AiReadOnlyQuery {
     private const val LIST_BREW_NOTES_MAX_CHARS = 120
     private const val LIST_REMARK_MAX_CHARS = 100
 
+    private fun advancedRecipeJson(recipe: AdvancedRecipe): JSONObject =
+        JSONObject()
+            .put("valueKind", "recipe_settings_not_live_readings")
+            .put("mode", "advanced")
+            .put("schema", 4)
+            .put("controlMode", recipe.controlMode)
+            .put("requiresScale", recipe.requiresScale)
+            .put("weightCompensationGrams", recipe.weightCompensationGrams)
+            .put("totalSafetyWaterBudgetMl", recipe.totalSafetyWaterBudgetMl)
+            .put("stages", JSONArray(recipe.stages.map { st ->
+                JSONObject()
+                    .put("index", st.index)
+                    .put("name", st.name)
+                    .put("action", st.action)
+                    .put("exitType", st.exitType)
+                    .put("effectiveSafetyTimeoutSeconds", st.effectiveSafetyTimeoutSeconds)
+                    .put("effectiveSafetyWaterMl", st.effectiveSafetyWaterMl)
+                    .also { json ->
+                        st.targetBar?.let { json.put("targetBar", it) }
+                        st.targetMlPerSecond?.let { json.put("targetMlPerSecond", it) }
+                        st.exitWeightGrams?.let { json.put("exitWeightGrams", it) }
+                        st.exitTimeSeconds?.let { json.put("exitTimeSeconds", it) }
+                        st.exitWaterMl?.let { json.put("exitWaterMl", it) }
+                        st.safetyTimeoutSeconds?.let { json.put("safetyTimeoutSeconds", it) }
+                        st.safetyWaterMl?.let { json.put("safetyWaterMl", it) }
+                    }
+            }))
+
     fun curves(rows: List<Curve>, query: String, offset: Int, limit: Int): JSONObject {
         if (!validQuery(query)) return JSONObject(invalidArguments())
         val matching = rows.filter { it.name.contains(query, ignoreCase = true) || it.id.contains(query, ignoreCase = true) }
@@ -558,7 +667,12 @@ internal object AiReadOnlyQuery {
                 .put("origin", curve.origin).put("temperatureC", curve.temperatureC)
                 .put("targetWeightGrams", curve.targetWeightGrams ?: JSONObject.NULL)
                 .put("stageCount", curve.stageCount).also { json ->
-                    curve.recipe?.let { json.put("recipe", recipeJson(it)) }
+                    if (curve.isAdvanced) {
+                        json.put("isAdvanced", true)
+                        json.put("mode", "advanced")
+                    }
+                    curve.advancedRecipe?.let { json.put("recipe", advancedRecipeJson(it)) }
+                        ?: curve.recipe?.let { json.put("recipe", recipeJson(it)) }
                 }
         }
     }

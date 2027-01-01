@@ -812,7 +812,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolListCurves() = McpToolDefinition(
         name = "list_curves",
         title = "List Espresso & Pour-Over Curves",
-        description = "Read bounded factory curves (factory-v3-001..100) and local custom curves (draft-UUID), optionally filtered by name or ID substring. Setpoints are targets, not live readings.",
+        description = "Read bounded factory curves (factory-v3-001..100), built-in weight-first advanced presets (adv-preset-*), and local custom curves (draft-UUID, including schema 4 advanced curves), optionally filtered by name or ID substring. Setpoints are targets, not live readings.",
         requiredScope = OpenMcpScope.READ,
         inputSchema = McpSchemaBuilder.obj {
             put("query", McpSchemaBuilder.string("Optional search by curve name or ID", maxLength = 100))
@@ -829,11 +829,11 @@ internal class OpenHoyiToolRegistry(
 
     private fun toolGetCurveDocument() = McpToolDefinition(
         name = "get_curve_document",
-        title = "Get Complete Curve Document or Factory Copy Template",
-        description = "Read one exact editable local curve document (draft-UUID) or a read-only factory curve copy template (factory-v3-001..100). Required before replacing or copying a curve.",
+        title = "Get Complete Curve Document or Built-in Copy Template",
+        description = "Read one exact editable local curve document (draft-UUID, including schema 4 advanced curves) or a read-only built-in copy template (factory-v3-001..100 or adv-preset-*). Required before replacing or copying a curve.",
         requiredScope = OpenMcpScope.READ,
         inputSchema = McpSchemaBuilder.obj(required = listOf("id")) {
-            put("id", McpSchemaBuilder.string("Exact draft-UUID or factory-v3-001..100 curve ID from list_curves", maxLength = 80))
+            put("id", McpSchemaBuilder.string("Exact draft-UUID, factory-v3-001..100, or adv-preset-* curve ID from list_curves", maxLength = 80))
         },
         annotations = readAnnotations,
     ) { args, _ ->
@@ -841,7 +841,8 @@ internal class OpenHoyiToolRegistry(
         val result = when {
             AiCurveDetail.validId(id) -> AiCurveDetail.result(id, customCurvesProvider().find(id))
             AiCurveDetail.validFactoryId(id) -> AiCurveDetail.factoryResult(id, factoryCurveFinder(id))
-            else -> return@McpToolDefinition errorResult("Invalid curve id '$id'. Expected draft-<UUID> or factory-v3-001..100.")
+            AiCurveDetail.validAdvancedPresetId(id) -> AiCurveDetail.advancedPresetResult(id, factoryCurveFinder(id))
+            else -> return@McpToolDefinition errorResult("Invalid curve id '$id'. Expected draft-<UUID>, factory-v3-001..100, or adv-preset-*.")
         }
         McpToolResult(result)
     }
@@ -883,7 +884,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolProposeCustomCurve() = McpToolDefinition(
         name = "propose_custom_curve",
         title = "Propose Custom Curve Draft (Requires App Confirmation)",
-        description = "Validate and queue a local pressure/flow custom curve proposal (create, replace draft-UUID, or copy_from_factory) in OpenHOYI's Pending Proposals inbox. Never saves silently and never sends commands to the coffee machine. curve must be a complete openhoyi.local-curve JSON object without id (schema 1/2/3, temperatureC 75..105, targetHundredthsGram multiple of 10, controlMode pressure/flow, stages with target in tenths bar or tenths ml/s and waterTenthsMl multiple of 10).",
+        description = "Validate and queue a local pressure/flow/advanced custom curve proposal (create, replace draft-UUID, or copy_from_factory from factory-v3-* or adv-preset-*) in OpenHOYI's Pending Proposals inbox. Never saves silently and never sends commands to the coffee machine. curve must be a complete openhoyi.local-curve JSON object without id (schema 1/2/3 legacy or schema 4 advancedProfile with 1..20 stages). Replacing an existing schema 4 advanced curve requires preserving schema 4 advancedProfile.",
         requiredScope = OpenMcpScope.PROPOSE,
         inputSchema = curveProposalInputSchema(),
         annotations = proposeAnnotations,
@@ -891,11 +892,14 @@ internal class OpenHoyiToolRegistry(
         val proposal = buildValidatedCurveProposal(args)
         val card = AiCurveCard.proposal(proposal)
         val doc = proposal.after
+        val summaryText = doc.advancedProfile?.let { adv ->
+            "${doc.temperatureC}°C · advanced · ${adv.stages.size} stages"
+        } ?: "${doc.temperatureC}°C · ${doc.controlMode.name.lowercase()} · ${doc.stages.size} stages"
         val entry = proposalInbox.enqueue(
             domain = OpenMcpProposalInbox.Domain.CURVE,
             operation = proposal.operation,
             title = "${proposal.operation}: ${doc.name}",
-            summary = "${doc.temperatureC}°C · ${doc.controlMode.name.lowercase()} · ${doc.stages.size} stages",
+            summary = summaryText,
             clientId = ctx.clientId,
             clientName = ctx.clientName,
             cardJson = card.encode().toString(),
@@ -946,7 +950,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolSaveCustomCurve() = McpToolDefinition(
         name = "save_custom_curve",
         title = "Save Custom Curve Directly to Local Draft Library",
-        description = "Validate against OpenHOYI's strict pressure/flow safety policy and save a local custom curve (draft-UUID) directly to CustomCurveStore. Never alters factory curves, never changes Home preset slots, and never sends commands to the coffee machine. Requires write:curves scope.",
+        description = "Validate against OpenHOYI's strict pressure/flow/advanced safety policy and save a local custom curve (draft-UUID, schema 1/2/3 or schema 4 advancedProfile) directly to CustomCurveStore. Refuses overwriting an existing schema 4 advanced curve with a legacy payload lacking advancedProfile. Never alters built-in curves, never changes Home preset slots, and never sends commands to the coffee machine. Requires write:curves scope.",
         requiredScope = OpenMcpScope.WRITE_CURVES,
         inputSchema = curveProposalInputSchema(),
         annotations = destructiveWriteAnnotations,
@@ -1244,6 +1248,10 @@ internal class OpenHoyiToolRegistry(
             factoryCurveFinder(id)
                 ?.takeIf { it.id == id && it.factoryCurve != null && it.customDocument == null && it.sequenceDocument == null }
                 ?.name
+        AiCurveDetail.validAdvancedPresetId(id) ->
+            factoryCurveFinder(id)
+                ?.takeIf { it.id == id && it.isBuiltInAdvancedPreset }
+                ?.name
         AiCurveDetail.validId(id) ->
             customCurvesProvider().find(id)
                 ?.takeIf { it.id == id }
@@ -1471,7 +1479,7 @@ internal class OpenHoyiToolRegistry(
         put(
             "defaultCurveId",
             McpSchemaBuilder.nullableString(
-                "Default brew curve or sequence ID to bind to this bean (supports factory-v3-001..100, local custom draft-<UUID>, and curve sequence seq-<UUID> / seq-preset-* from list_curves / list_curve_sequences). Pass null to unbind; omit to preserve existing binding; empty string '' is rejected. Supported on create_bean_batch, add_batch_to_bean, and edit_bean_batch.",
+                "Default brew curve or sequence ID to bind to this bean (supports factory-v3-001..100, built-in advanced preset adv-preset-*, local custom draft-<UUID>, and curve sequence seq-<UUID> / seq-preset-* from list_curves / list_curve_sequences). Pass null to unbind; omit to preserve existing binding; empty string '' is rejected. Supported on create_bean_batch, add_batch_to_bean, and edit_bean_batch.",
                 maxLength = BeanMetadataStore.MAX_CURVE_ID_CHARS,
             ),
         )
@@ -1493,8 +1501,8 @@ internal class OpenHoyiToolRegistry(
     ) {
         put("operation", McpSchemaBuilder.string("Curve operation", enum = listOf("create", "replace", "copy_from_factory")))
         put("targetId", McpSchemaBuilder.string("Required for replace: exact draft-UUID from list_curves", maxLength = 80))
-        put("sourceId", McpSchemaBuilder.string("Required for copy_from_factory: exact factory-v3-001..100", maxLength = 80))
-        put("curve", McpSchemaBuilder.rawObject("Complete openhoyi.local-curve JSON object without id (schema 1/2/3)"))
+        put("sourceId", McpSchemaBuilder.string("Required for copy_from_factory: exact factory-v3-001..100 or adv-preset-*", maxLength = 80))
+        put("curve", McpSchemaBuilder.rawObject("Complete openhoyi.local-curve JSON object without id (schema 1/2/3 legacy or schema 4 advancedProfile)"))
     }
 
     private fun sequenceProposalInputSchema(): JSONObject = McpSchemaBuilder.obj(
