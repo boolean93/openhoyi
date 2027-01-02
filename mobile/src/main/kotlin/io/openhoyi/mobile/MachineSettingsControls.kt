@@ -52,6 +52,8 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     private data class ScheduleCard(val heading: TextView, val period: TextView, var enabled: Boolean = false)
     private var wideScheduleTiles = false
     private var machineModes:MachineModeControls?=null
+    private var waterTankSettingsCard: WaterTankSettingsCard? = null
+    private var waterTankDetailDialog: WaterTankDetailDialog? = null
     private var documentMode = false
     var statusChanged: (String) -> Unit = {}
     var cupCountChanged: (String) -> Unit = {}
@@ -335,6 +337,11 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             confirm(MachineSettingChange.RunMode(it))
         }
         controlButtons += listOf(brewHeatingButton, steamHeatingButton, lightButton, waterSupplyButton, runModeButton)
+        if (!documentMode) {
+            waterTankSettingsCard = WaterTankSettingsCard(host, visual, ::openWaterTankDetail).also { card ->
+                functionsSection.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            }
+        }
         val standbyCard = card(standbySection, getString(R.string.machine_settings_standby_title))
         val standbyDelay = action(standbyCard, getString(R.string.machine_settings_standby_delay_set)) { chooseStandbyDelay() }
         standbyDelayButton = standbyDelay
@@ -560,15 +567,37 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                 render()
             }.also { functionsCard.addView(it, LinearLayout.LayoutParams(-1,-2)) }
             body.addView(recoveryCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-            style.add(body, SettingsColumns(host, style, controls, functionsCard, org.json.JSONObject(),
-                firstFraction = .48f, gapDp = 14, minimumFirstWidth = { dp(345) }, minimumSecondWidth = { dp(380) },
-                stackGapDp = 12, equalizeHeight = true, onMeasuredSplit = { split ->
-                    grouped.forEach { it.setWideDraftLayout(split) }
-                    val tablet = split && resources.configuration.smallestScreenWidthDp >= 600
-                    grouped[1].setTabletQuantityAlignment(tablet)
-                    targetRows.forEach { it.alignTabletQuantities(tablet) }
-                    machineModes?.setWidePanel(split)
-                }).apply { tag = "settings/machine/main-columns" })
+            val tankCard = WaterTankSettingsCard(host, visual, ::openWaterTankDetail).also {
+                waterTankSettingsCard = it
+            }
+            val wideMachineColumns = resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_PORTRAIT &&
+                resources.configuration.screenWidthDp >= 780
+            if (wideMachineColumns) {
+                style.add(body, SettingsColumns(host, style, controls, functionsCard, org.json.JSONObject(),
+                    firstFraction = .48f, gapDp = 14, minimumFirstWidth = { dp(345) }, minimumSecondWidth = { dp(380) },
+                    stackGapDp = 12, equalizeHeight = true, onMeasuredSplit = { split ->
+                        grouped.forEach { it.setWideDraftLayout(split) }
+                        val tablet = split && resources.configuration.smallestScreenWidthDp >= 600
+                        grouped[1].setTabletQuantityAlignment(tablet)
+                        targetRows.forEach { it.alignTabletQuantities(tablet) }
+                        machineModes?.setWidePanel(split)
+                    }).apply { tag = "settings/machine/main-columns" })
+                body.addView(tankCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            } else {
+                // Portrait / narrow: keep water tank card immediately below `供水` (controls), before `加热与机器功能` (functionsCard).
+                grouped.forEach { it.setWideDraftLayout(false) }
+                grouped[1].setTabletQuantityAlignment(false)
+                targetRows.forEach { it.alignTabletQuantities(false) }
+                machineModes?.setWidePanel(false)
+                val stackedColumns = LinearLayout(host).apply {
+                    orientation = LinearLayout.VERTICAL
+                    tag = "settings/machine/main-columns"
+                    addView(controls, LinearLayout.LayoutParams(-1, -2))
+                    addView(tankCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+                    addView(functionsCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+                }
+                style.add(body, stackedColumns)
+            }
             body.addView(queueBannerView.root, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             (settings.parent as? android.view.ViewGroup)?.removeView(settings)
             body.addView(settings)
@@ -677,6 +706,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     }
     fun stop() {
         dialogs.forEach { it.dismiss() }; dialogs.clear()
+        waterTankDetailDialog?.dialog?.dismiss(); waterTankDetailDialog = null
         visible = false
         handler.removeCallbacks(refresh)
         release()
@@ -976,6 +1006,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         status(waterSupplyButton,R.string.machine_settings_supply_label,if(snapshot.settings?.flags?.and(0x02)==0x02)R.string.setting_water_piped else R.string.setting_water_tank,R.string.setting_water_supply_status)
         status(runModeButton,R.string.machine_settings_run_mode_label,if(snapshot.settings?.flags?.and(0x04)==0x04)R.string.setting_run_studio else R.string.setting_run_cafe,R.string.setting_run_mode_status)
         machineModes?.render(service)
+        waterTankSettingsCard?.render(service)
         if (sleepScheduleButton is HoyiSwitch) {
             val switchControl = sleepScheduleButton as HoyiSwitch
             val recovery = owner?.settingWriteState == SettingsWriteTracker.State.UNKNOWN &&
@@ -1001,6 +1032,19 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         change is MachineSettingChange.StandbyDelay ||
             change is MachineSettingChange.StandbyTemperature ||
             change is MachineSettingChange.SleepScheduleEnabled
+
+    private fun openWaterTankDetail(address: String) {
+        if (waterTankDetailDialog?.dialog?.isShowing == true) return
+        val store = (host.application as MobileApplication).waterTankStore
+        waterTankDetailDialog = WaterTankDetailDialog(
+            activity = host,
+            address = address,
+            store = store,
+            liveStateProvider = { service?.waterTankDisplayState() },
+            onOpenCapacitySettings = { /* Already on machine settings */ },
+            onDismissed = { waterTankDetailDialog = null; render() },
+        )
+    }
 
     private fun showBlockedBanner(message: String) {
         transientBlockedBanner = message
@@ -1254,6 +1298,17 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
 
     private fun confirm(change: MachineSettingChange) {
         if (simulatedMock) {
+            if (change is MachineSettingChange.WaterSupply) {
+                AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_mock_confirm_title))
+                    .setMessage(getString(R.string.machine_settings_mock_confirm_message, settingsPresentation.change(change)))
+                    .setPositiveButton(getString(R.string.machine_settings_done)) { _, _ ->
+                        service?.changeMachineSetting(change)
+                        render()
+                    }
+                    .setNegativeButton(getString(R.string.machine_settings_cancel), null)
+                    .show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }
+                return
+            }
             AlertDialog.Builder(this).setTitle(getString(R.string.machine_settings_mock_confirm_title))
                 .setMessage(getString(R.string.machine_settings_mock_confirm_message, settingsPresentation.change(change)))
                 .setPositiveButton(getString(R.string.machine_settings_done), null).show().also { visual.dialog(it); AppDialog.styleShown(it); dialogs += it }

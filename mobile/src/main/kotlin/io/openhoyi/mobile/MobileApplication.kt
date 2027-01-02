@@ -138,6 +138,8 @@ class MobileApplication : Application() {
         })
     }
 
+    internal val waterTankStore by lazy { WaterTankStore.fromContext(this) }
+
     private val traceSessionId: String = UUID.randomUUID().toString()
     private val traceAppInfo: TraceAppInfo = TraceAppInfo(
         BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong(), BuildConfig.BUILD_TYPE,

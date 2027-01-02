@@ -109,6 +109,7 @@ internal object AppBackupSpec {
         BeanShelfSyncPreferences.PREFS_NAME,
         TodayMenuPreferences.PREFS_NAME,
         DefaultBeanPreference.PREFS_NAME,
+        WaterTankStore.PREFS_NAME,
     )
 
     val ALL_PREFERENCES: List<String> = CORE_PREFERENCES + APP_PREFERENCES

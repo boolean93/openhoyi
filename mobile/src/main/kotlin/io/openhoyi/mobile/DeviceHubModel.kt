@@ -210,6 +210,7 @@ internal object DeviceHubV3Policy {
         BREW_HEATING,
         STEAM_HEATING,
         WATER_SUPPLY,
+        WATER_TANK_LEVEL,
         LEVER_MODE,
         RUN_MODE,
         LIGHTING,
@@ -230,6 +231,7 @@ internal object DeviceHubV3Policy {
         data class TenthsCelsius(val tenths: Int) : CoffeeParamValue
         data class Toggle(val enabled: Boolean) : CoffeeParamValue
         data class WaterSupply(val piped: Boolean) : CoffeeParamValue
+        data class WaterTankLevel(val summary: String) : CoffeeParamValue
         data class LeverMode(val mode: CoffeeLeverModeValue) : CoffeeParamValue
         data class RunMode(val studio: Boolean) : CoffeeParamValue
         data class StandbyMinutes(val minutes: Int) : CoffeeParamValue
@@ -254,15 +256,28 @@ internal object DeviceHubV3Policy {
      * Projects decoded 0x83 `Settings` into structured, non-duplicated inline groups for `CoffeeDetailPane`.
      * Firmware version stays in the Hero subtitle and cumulative cup count stays in Maintenance.
      */
-    fun coffeeReadbackSnapshot(settings: Settings?): CoffeeReadbackSnapshot? {
+    fun coffeeReadbackSnapshot(
+        settings: Settings?,
+        waterTankSummary: String? = null,
+    ): CoffeeReadbackSnapshot? {
         if (settings == null) return null
         val pressure = settings.flags and 0x80 != 0
         val flow = settings.flags and 0x40 != 0
+        val piped = settings.flags and 0x02 != 0
         val leverMode = when {
             flow && pressure -> CoffeeLeverModeValue.FLOW_FAST
             flow -> CoffeeLeverModeValue.FLOW_SLOW
             pressure -> CoffeeLeverModeValue.PRESSURE_FOLLOW
             else -> CoffeeLeverModeValue.PRESSURE_CONSTANT
+        }
+        val waterModeItems = buildList {
+            add(CoffeeParamEntry(CoffeeParamItemKey.WATER_SUPPLY, CoffeeParamValue.WaterSupply(piped)))
+            if (!piped && !waterTankSummary.isNullOrBlank()) {
+                add(CoffeeParamEntry(CoffeeParamItemKey.WATER_TANK_LEVEL, CoffeeParamValue.WaterTankLevel(waterTankSummary)))
+            }
+            add(CoffeeParamEntry(CoffeeParamItemKey.LEVER_MODE, CoffeeParamValue.LeverMode(leverMode)))
+            add(CoffeeParamEntry(CoffeeParamItemKey.RUN_MODE, CoffeeParamValue.RunMode(settings.flags and 0x04 != 0)))
+            add(CoffeeParamEntry(CoffeeParamItemKey.LIGHTING, CoffeeParamValue.Toggle(settings.flags and 0x08 != 0)))
         }
         return CoffeeReadbackSnapshot(
             groups = listOf(
@@ -278,12 +293,7 @@ internal object DeviceHubV3Policy {
                 ),
                 CoffeeParamGroup(
                     key = CoffeeParamGroupKey.WATER_MODE,
-                    items = listOf(
-                        CoffeeParamEntry(CoffeeParamItemKey.WATER_SUPPLY, CoffeeParamValue.WaterSupply(settings.flags and 0x02 != 0)),
-                        CoffeeParamEntry(CoffeeParamItemKey.LEVER_MODE, CoffeeParamValue.LeverMode(leverMode)),
-                        CoffeeParamEntry(CoffeeParamItemKey.RUN_MODE, CoffeeParamValue.RunMode(settings.flags and 0x04 != 0)),
-                        CoffeeParamEntry(CoffeeParamItemKey.LIGHTING, CoffeeParamValue.Toggle(settings.flags and 0x08 != 0)),
-                    ),
+                    items = waterModeItems,
                 ),
                 CoffeeParamGroup(
                     key = CoffeeParamGroupKey.SLEEP_STANDBY,
