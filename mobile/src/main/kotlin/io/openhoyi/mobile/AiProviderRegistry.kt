@@ -271,12 +271,11 @@ internal class AiProviderRegistry internal constructor(
             val knownById = preset.models.associateBy { it.id }
             val resolvedModels = if (enabledIds != null) {
                 enabledIds.map { id ->
-                    val base = knownById[id] ?: AiProviderModel(
-                        id = id,
-                        label = id.substringAfterLast('/').ifBlank { id },
+                    val base = knownById[id] ?: AiProviderCatalog.inferModelCapabilities(
+                        providerId = providerId,
+                        modelId = id,
                         images = customVision ?: preset.defaultModelImages(),
                         contextTokens = customContext ?: preset.defaultModelContextTokens(),
-                        thinking = preset.models.firstOrNull()?.thinking ?: AiThinkingControl.NONE,
                     )
                     base.copy(
                         images = customVision ?: base.images,
@@ -335,7 +334,11 @@ internal class AiProviderRegistry internal constructor(
     fun activeProvider(credentials: AiProviderKeyStore? = null): AiProviderConfig {
         val st = state()
         val resolved = resolveProvider(st.activeProviderId)
-        if (resolved != null) return resolved
+        if (resolved != null) {
+            if (credentials == null || isConfigured(resolved, credentials, st)) return resolved
+            configuredProviders(credentials).firstOrNull()?.let { return it }
+            return resolved
+        }
         if (credentials != null) {
             configuredProviders(credentials).firstOrNull()?.let { return it }
         }

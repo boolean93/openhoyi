@@ -178,4 +178,79 @@ class AiEndpointSecurityTest {
         assertEquals(AiFailureKind.TRANSPORT_CONTRACT, failure.diagnostic?.kind)
         assertEquals(0, opened)
     }
+
+    @Test fun pinnedSslSocketFactoryFourArgAndZeroArgBlockDnsRebindingAndPreserveSni() {
+        val allowedPublicIp = ip(104, 18, 7, 192)
+        val resolved = AiEndpointPolicy.validateAndResolve(
+            "https://api.openai.com/v1/chat/completions",
+            allowInsecureLanHttp = false,
+        ) { arrayOf(allowedPublicIp) }
+
+        var capturedSniHost: String? = null
+        val fakeDelegate = object : javax.net.ssl.SSLSocketFactory() {
+            override fun getDefaultCipherSuites(): Array<String> = emptyArray()
+            override fun getSupportedCipherSuites(): Array<String> = emptyArray()
+            override fun createSocket(s: java.net.Socket?, host: String?, port: Int, autoClose: Boolean): java.net.Socket {
+                capturedSniHost = host
+                return s ?: java.net.Socket()
+            }
+            override fun createSocket(host: String?, port: Int): java.net.Socket = java.net.Socket()
+            override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): java.net.Socket = java.net.Socket()
+            override fun createSocket(host: InetAddress?, port: Int): java.net.Socket = java.net.Socket()
+            override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): java.net.Socket = java.net.Socket()
+        }
+        val factory = AiEndpointPolicy.createPinnedSslSocketFactory(
+            resolved = resolved,
+            allowInsecureLanHttp = false,
+            delegate = fakeDelegate,
+        )
+
+        fun fakeConnectedSocket(peer: InetAddress): Pair<java.net.Socket, java.util.concurrent.atomic.AtomicBoolean> {
+            val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val sock = object : java.net.Socket() {
+                override fun getInetAddress(): InetAddress = peer
+                override fun close() { closed.set(true) }
+            }
+            return sock to closed
+        }
+
+        // 1. Rebound to cloud metadata 169.254.169.254 -> rejected + socket closed immediately!
+        val (imdsSock, imdsClosed) = fakeConnectedSocket(ip(169, 254, 169, 254))
+        val imdsErr = runCatching { factory.createSocket(imdsSock, "api.openai.com", 443, true) }
+            .exceptionOrNull() as? AiEndpointRejectedException
+        assertEquals(AiEndpointRejectReason.CLOUD_METADATA_BLOCKED, imdsErr?.reason)
+        assertTrue(imdsClosed.get())
+
+        // 2. Rebound to loopback 127.0.0.1 -> rejected + socket closed immediately!
+        val (loSock, loClosed) = fakeConnectedSocket(ip(127, 0, 0, 1))
+        val loErr = runCatching { factory.createSocket(loSock, "api.openai.com", 443, true) }
+            .exceptionOrNull() as? AiEndpointRejectedException
+        assertEquals(AiEndpointRejectReason.PRIVATE_OR_LOOPBACK_BLOCKED, loErr?.reason)
+        assertTrue(loClosed.get())
+
+        // 3. Rebound to unvalidated third-party public IP (not in pre-validated DNS set) -> rejected + closed!
+        val (otherPublicSock, otherClosed) = fakeConnectedSocket(ip(93, 184, 216, 34))
+        val otherErr = runCatching { factory.createSocket(otherPublicSock, "api.openai.com", 443, true) }
+            .exceptionOrNull() as? AiEndpointRejectedException
+        assertEquals(AiEndpointRejectReason.UNSAFE_ADDRESS, otherErr?.reason)
+        assertTrue(otherClosed.get())
+
+        // 4. Legitimate pre-validated IP passes and preserves SNI hostname!
+        val (okSock, okClosed) = fakeConnectedSocket(allowedPublicIp)
+        factory.createSocket(okSock, "104.18.7.192", 443, true)
+        assertFalse(okClosed.get())
+        assertEquals("api.openai.com", capturedSniHost)
+
+        // 5. 0-arg createSocket() is supported (for OpenJDK HttpsClient) instead of throwing UnsupportedOperationException.
+        assertNotNull(factory.createSocket())
+
+        // 6. Deprecated IPv4-compatible IPv6 ::169.254.169.254 and ::127.0.0.1 are also blocked!
+        val compatImds = InetAddress.getByAddress(byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 169.toByte(), 254.toByte(), 169.toByte(), 254.toByte()))
+        val compatErr = runCatching {
+            AiEndpointPolicy.validateAndResolve("https://compat.example.com/v1/chat/completions", allowInsecureLanHttp = false) {
+                arrayOf(compatImds)
+            }
+        }.exceptionOrNull() as? AiEndpointRejectedException
+        assertEquals(AiEndpointRejectReason.CLOUD_METADATA_BLOCKED, compatErr?.reason)
+    }
 }

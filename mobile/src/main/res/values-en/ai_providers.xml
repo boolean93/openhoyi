@@ -90,4 +90,6 @@
     <string name="ai_providers_review_binding_change">Change bound model</string>
     <string name="ai_providers_review_binding_billing">When enabled, each confirmed extraction calls %1$s · %2$s automatically. Charges are billed to that provider account and do not change when switching chat models.</string>
     <string name="ai_providers_review_binding_deleted_warning">The bound provider was removed or is unavailable. Automatic shot review has been safely turned off; choose another provider and model.</string>
+    <string name="ai_providers_cap_vision">Vision</string>
+    <string name="ai_providers_cap_text_only">Text only</string>
 </resources>

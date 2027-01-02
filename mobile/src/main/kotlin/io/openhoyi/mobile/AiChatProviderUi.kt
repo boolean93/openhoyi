@@ -156,6 +156,21 @@ internal object AiChatProviderUi {
         }
     }
 
+    private class MaxHeightLinearLayout(
+        context: Context,
+        private val maxHeightPx: Int,
+    ) : LinearLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val boundedHeightSpec = if (maxHeightPx > 0) {
+                val mode = MeasureSpec.getMode(heightMeasureSpec)
+                val size = MeasureSpec.getSize(heightMeasureSpec)
+                val limit = if (mode == MeasureSpec.UNSPECIFIED) maxHeightPx else minOf(size, maxHeightPx)
+                MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST)
+            } else heightMeasureSpec
+            super.onMeasure(widthMeasureSpec, boundedHeightSpec)
+        }
+    }
+
     /** Studio opaque bottom-sheet switcher preventing wallpaper bleed-through. */
     fun buildSwitcherSheetContent(
         context: Context,
@@ -166,9 +181,12 @@ internal object AiChatProviderUi {
         onSelect: (AiProviderConfig, AiProviderModel) -> Unit,
         onManageProviders: () -> Unit,
         onDismiss: () -> Unit = {},
+        maxHeightPx: Int = 0,
     ): LinearLayout {
         val english = isEnglish(context)
-        val sheet = style.column("ai/chat/switcher-sheet").apply {
+        val sheet = MaxHeightLinearLayout(context, maxHeightPx).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "ai/chat/switcher-sheet"
             background = GradientDrawable().apply {
                 setColor(style.surface)
                 val r = style.dp(16).toFloat()
@@ -238,8 +256,7 @@ internal object AiChatProviderUi {
                         setSingleLine(false); maxLines = 3
                     }, LinearLayout.LayoutParams(-1, -2))
                     val capNote = buildList {
-                        if (model.images) add(if (english) "Vision" else "支持识图")
-                        else add(if (english) "Text only" else "仅文字")
+                        add(context.getString(if (model.images) R.string.ai_providers_cap_vision else R.string.ai_providers_cap_text_only))
                         if (model.contextTokens >= 1_000_000L) add("1M")
                         else add("${(model.contextTokens / 1024L).coerceAtLeast(1)}K")
                     }.joinToString(" · ")
@@ -256,7 +273,7 @@ internal object AiChatProviderUi {
         val scroller = ScrollView(context).apply {
             addView(listColumn, ViewGroup.LayoutParams(-1, -2))
         }
-        sheet.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = style.dp(8) })
+        sheet.addView(scroller, LinearLayout.LayoutParams(-1, -2, 1f).apply { topMargin = style.dp(8) })
         sheet.addView(style.text(context.getString(R.string.ai_providers_switcher_footer), monoHintType, secondary = true).apply {
             setPadding(style.dp(4), style.dp(10), style.dp(4), 0)
         }, LinearLayout.LayoutParams(-1, -2))
@@ -274,6 +291,8 @@ internal object AiChatProviderUi {
     ): Dialog {
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val maxHeight = (context.resources.displayMetrics.heightPixels * 0.72f).toInt().coerceAtLeast(style.dp(320))
+        val maxWidth = minOf(context.resources.displayMetrics.widthPixels, style.dp(640))
         val content = buildSwitcherSheetContent(
             context = context,
             style = style,
@@ -283,10 +302,9 @@ internal object AiChatProviderUi {
             onSelect = onSelect,
             onManageProviders = onManageProviders,
             onDismiss = { dialog.dismiss() },
+            maxHeightPx = maxHeight,
         )
-        val maxHeight = (context.resources.displayMetrics.heightPixels * 0.72f).toInt().coerceAtLeast(style.dp(320))
-        val maxWidth = minOf(context.resources.displayMetrics.widthPixels, style.dp(640))
-        dialog.setContentView(content, ViewGroup.LayoutParams(maxWidth, maxHeight))
+        dialog.setContentView(content, ViewGroup.LayoutParams(maxWidth, WindowManager.LayoutParams.WRAP_CONTENT))
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
@@ -294,8 +312,6 @@ internal object AiChatProviderUi {
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0.45f)
         }
-        // Cap measured height so long provider lists scroll comfortably inside the sheet.
-        content.layoutParams = ViewGroup.LayoutParams(maxWidth, minOf(maxHeight, WindowManager.LayoutParams.WRAP_CONTENT))
         dialog.show()
         return dialog
     }

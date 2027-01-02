@@ -194,6 +194,7 @@ class AiKeyActivity : ThemedActivity() {
                         .setPositiveButton(android.R.string.ok) { _, _ ->
                             registry.setAutoShotReviewBinding(chosen)
                             if (wasEnabled) reviews.setEnabled(true, chosen)
+                            else reviews.clearBindingLostNotice()
                             showOverview()
                         }
                         .create().also { it.show(); visual.dialog(it) }
@@ -575,14 +576,13 @@ class AiKeyActivity : ThemedActivity() {
                 return@button
             }
             val typedKey = input.text.toString().trim()
-            val credential = when {
-                typedKey.isNotEmpty() -> typedKey
-                provider != null && providerKeys.hasSavedKey(provider.id) ->
-                    runCatching { providerKeys.readForRequest(provider.id) }.getOrDefault("")
-                else -> ""
-            }
             val allowOpt = isOllama || isCustom
-            if (!allowOpt && !AiKeyCodec.valid(credential)) {
+            val hasStoredKey = provider != null && providerKeys.hasSavedKey(provider.id)
+            if (typedKey.isNotEmpty() && !AiKeyCodec.valid(typedKey)) {
+                renderTestState(AiProviderEditorUi.TestUiState(errorMessage = getString(R.string.ai_key_invalid)))
+                return@button
+            }
+            if (!allowOpt && typedKey.isEmpty() && !hasStoredKey) {
                 renderTestState(AiProviderEditorUi.TestUiState(errorMessage = getString(R.string.ai_key_invalid)))
                 return@button
             }
@@ -596,9 +596,17 @@ class AiKeyActivity : ThemedActivity() {
                 extraHeaders = provider?.extraHeaders.orEmpty(),
             )
             val useMaxCompletion = provider?.resolveModel(testModel)?.useMaxCompletionTokens == true
+            val credentialProvider: () -> String = {
+                when {
+                    typedKey.isNotEmpty() -> typedKey
+                    provider != null && providerKeys.hasSavedKey(provider.id) ->
+                        providerKeys.readForRequest(provider.id, allowMissing = allowOpt)
+                    else -> ""
+                }
+            }
             renderTestState(AiProviderEditorUi.TestUiState(running = true))
             testJob = scope.launch {
-                val result = AiConnectionTester.test(endpoint, testModel, credential, useMaxCompletion)
+                val result = AiConnectionTester.test(endpoint, testModel, credentialProvider, useMaxCompletion)
                 if (isFinishing || isDestroyed) return@launch
                 when (result) {
                     is AiConnectionTestResult.Success ->
@@ -617,11 +625,15 @@ class AiKeyActivity : ThemedActivity() {
         // Primary Save button (keeps R.string.ai_key_save on DeepSeek for backward compat + clear action)
         val saveLabel = getString(if (isDeepSeek) R.string.ai_key_save else R.string.ai_providers_save_config)
         HoyiUi.button(this, card, saveLabel) {
+            val hadConfiguredActive = registry.isConfigured(registry.activeProvider(providerKeys), providerKeys)
             val typedKey = input.text.toString().trim()
             if (isDeepSeek) {
                 if (!AiKeyCodec.valid(typedKey)) { status.setText(R.string.ai_key_invalid); return@button }
                 val saved = providerKeys.save(AiProviderCatalog.DEEPSEEK_ID, typedKey)
                 input.text.clear()
+                if (saved && !hadConfiguredActive) {
+                    registry.setActive(AiProviderCatalog.DEEPSEEK_ID, AiModelPolicy.FLASH)
+                }
                 status.setText(if (saved) R.string.ai_key_saved else R.string.ai_key_failed)
                 return@button
             }
@@ -681,8 +693,10 @@ class AiKeyActivity : ThemedActivity() {
             if (metaSaved) {
                 if (isOllama || isCustom) providerKeys.credentialEpoch(targetId, createIfMissing = true)
                 status.setText(R.string.ai_providers_config_saved)
-                if (isNewCustom) {
+                if (isNewCustom || !hadConfiguredActive) {
                     registry.setActive(targetId, models.first())
+                }
+                if (isNewCustom) {
                     showOverview()
                 } else {
                     refreshStatusText(targetId)
@@ -708,9 +722,21 @@ class AiKeyActivity : ThemedActivity() {
                         .setPositiveButton(R.string.ai_providers_delete_custom) { _, _ ->
                             input.text.clear()
                             val id = provider.id
-                            providerKeys.removeCustomProvider(id)
-                            AiSessionStore.deleteProviderSession(this, id)
+                            val customEpoch = providerKeys.credentialEpoch(id, createIfMissing = false)
+                            val orphanAttachments = if (customEpoch != null) {
+                                collectProviderAttachments(id, customEpoch)
+                            } else emptyList()
+                            reviews.handleProviderRemoved(id)
                             registry.deleteCustomProvider(id)
+                            AiSessionStore.deleteProviderSession(this, id)
+                            providerKeys.removeCustomProvider(id)
+                            if (customEpoch != null && orphanAttachments.isNotEmpty()) {
+                                val appCtx = applicationContext
+                                CoroutineScope(Dispatchers.IO).launch {
+                                    val vault = AiAttachmentVault(appCtx, customEpoch)
+                                    orphanAttachments.forEach { runCatching { vault.remove(it) } }
+                                }
+                            }
                             showOverview()
                         }
                         .create().also { it.show(); visual.dialog(it) }
@@ -720,6 +746,7 @@ class AiKeyActivity : ThemedActivity() {
                     input.text.clear()
                     val deleted = providerKeys.delete(provider.id)
                     if (!isDeepSeek) registry.clearPresetConfig(provider.id)
+                    reviews.handleProviderRemoved(provider.id)
                     status.setText(if (deleted) R.string.ai_key_missing else R.string.ai_key_failed)
                     refreshLanWarning()
                 }.also { visual.action(it, outline = true); it.setSingleLine(false); it.maxLines = Int.MAX_VALUE; it.ellipsize = null }
@@ -730,6 +757,19 @@ class AiKeyActivity : ThemedActivity() {
         }
         // Keep reference to avoid unused warning
         testButton.isEnabled = true
+    }
+
+    private fun collectProviderAttachments(providerId: String, epoch: String): List<AiAttachment> {
+        if (providerId == AiProviderCatalog.DEEPSEEK_ID) return emptyList()
+        return runCatching {
+            val loaded = AiSessionStore.forProvider(this, providerId).load(epoch) as? AiSessionLoad.Ready
+                ?: return emptyList()
+            fun fromSession(s: AiSession): List<AiAttachment> =
+                s.lines.flatMap { it.attachments } + s.draftAttachments +
+                    s.unfinished?.attachments.orEmpty() + s.otherDraft?.attachments.orEmpty() +
+                    s.ocr.flatMap { listOfNotNull(it.original, it.extracted) }
+            (fromSession(loaded.session) + loaded.session.inactive.flatMap(::fromSession)).distinctBy { it.id }
+        }.getOrDefault(emptyList())
     }
 
     private fun refreshStatusText(providerId: String) {

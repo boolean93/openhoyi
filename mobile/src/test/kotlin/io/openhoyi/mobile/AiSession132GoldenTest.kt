@@ -203,4 +203,144 @@ class AiSession132GoldenTest {
         val back = AiModelSessions.switch(decodedSession, cfModel, allowCustomModel = true)
         assertEquals("cf draft", back.draft)
     }
+
+    @Test fun deletingActiveCustomProviderFallsBackToDeepSeekAndPreservesLegacySessionIntact() {
+        val dir = java.nio.file.Files.createTempDirectory("ai-delete-custom-fallback").toFile()
+        fun diskStorage(fileName: String) = object : AiSessionStorage {
+            private val target = java.io.File(dir, fileName)
+            override fun read(): ByteArray? = if (target.exists()) target.readBytes() else null
+            override fun write(bytes: ByteArray) { target.writeBytes(bytes) }
+        }
+        try {
+            var dsKey: javax.crypto.SecretKey? = null
+            var otherKey: javax.crypto.SecretKey? = null
+            var sessionKey: javax.crypto.SecretKey? = null
+            fun keySource(get: () -> javax.crypto.SecretKey?, set: (javax.crypto.SecretKey) -> Unit) = object : AiKeySource {
+                override fun existing() = get()
+                override fun create() = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also(set)
+            }
+            var dsSealed: String? = null
+            var dsStoredEpoch: String? = null
+            val dsStore = AiKeyStore(
+                storage = object : AiCiphertextStorage {
+                    override fun contains() = dsSealed != null
+                    override fun read() = dsSealed
+                    override fun credentialEpoch() = AiCredentialEpochPolicy.resolve(dsStoredEpoch)
+                    override fun write(ciphertext: String?): Boolean {
+                        dsStoredEpoch = java.util.UUID.randomUUID().toString()
+                        dsSealed = ciphertext
+                        return true
+                    }
+                },
+                keys = keySource({ dsKey }, { dsKey = it }),
+            )
+            val otherSealed = mutableMapOf<String, String>()
+            val otherEpochs = mutableMapOf<String, String>()
+            val multiKeys = AiProviderKeyStore(
+                deepSeekStore = dsStore,
+                otherStorage = object : AiProviderCiphertextStorage {
+                    override fun contains(providerId: String) = providerId in otherSealed
+                    override fun read(providerId: String) = otherSealed[providerId]
+                    override fun write(providerId: String, ciphertext: String?): Boolean {
+                        otherEpochs[providerId] = java.util.UUID.randomUUID().toString()
+                        if (ciphertext == null) otherSealed.remove(providerId) else otherSealed[providerId] = ciphertext
+                        return true
+                    }
+                    override fun readEpoch(providerId: String) = otherEpochs[providerId]
+                    override fun ensureEpoch(providerId: String) = otherEpochs.getOrPut(providerId) { java.util.UUID.randomUUID().toString() }
+                    override fun removeProvider(providerId: String): Boolean {
+                        otherSealed.remove(providerId); otherEpochs.remove(providerId); return true
+                    }
+                },
+                otherKeys = keySource({ otherKey }, { otherKey = it }),
+            )
+            val sessionKeys = keySource({ sessionKey }, { sessionKey = it })
+            assertTrue(dsStore.save("sk-legacy-deepseek-keep-001"))
+            val dsEpoch = multiKeys.credentialEpoch(AiProviderCatalog.DEEPSEEK_ID)!!
+
+            // Persist legacy DeepSeek conversation on disk.
+            val dsLines = listOf(AiChatLine(true, "我的 DeepSeek 历史问题"), AiChatLine(false, "我的 DeepSeek 历史回答"))
+            val dsSessionStore = AiSessionStore(diskStorage(AiSessionStore.fileNameForProvider(AiProviderCatalog.DEEPSEEK_ID)), sessionKeys, AiSessionCipher.DEFAULT_AAD)
+            assertSame(AiSessionLoad.Empty, dsSessionStore.load(dsEpoch))
+            assertTrue(dsSessionStore.save(AiSession(dsEpoch, dsLines, AiProtocolHistory.checked(AiContextPolicy.lines(dsLines)), "未发送草稿", AiUsageSnapshot())))
+
+            // Create and activate custom-1, then delete custom-1 via registry + credentials.
+            var registryBytes: ByteArray? = null
+            val registry = AiProviderRegistry(
+                readBytes = { registryBytes },
+                writeBytes = { bytes -> registryBytes = bytes.copyOf(); true },
+            )
+            val customRecord = AiCustomProviderRecord(
+                id = "custom-deadbeef",
+                name = "Temp LAN",
+                protocol = AiWireProtocol.OPENAI_COMPATIBLE,
+                baseUrl = "http://192.168.1.99:11434/v1",
+                models = listOf("qwen3:8b"),
+                images = false,
+                contextTokens = 32_768L,
+                allowInsecureLanHttp = true,
+            )
+            assertTrue(registry.saveCustomProvider(customRecord))
+            assertTrue(multiKeys.save(customRecord.id, "sk-custom-temp-001"))
+            assertTrue(registry.setActive(customRecord.id, "qwen3:8b"))
+            assertEquals(customRecord.id, registry.activeProvider(multiKeys).id)
+
+            // Deleting custom-deadbeef: registry removes it FIRST, then key store notifies mutation.
+            assertTrue(registry.deleteCustomProvider(customRecord.id))
+            assertTrue(multiKeys.removeCustomProvider(customRecord.id))
+
+            // Active provider cleanly falls back to DeepSeek, custom provider no longer resolves,
+            // and reloading DeepSeek's session from disk returns the full legacy conversation intact.
+            assertNull(registry.resolveProvider(customRecord.id))
+            val fallback = registry.activeProvider(multiKeys)
+            assertEquals(AiProviderCatalog.DEEPSEEK_ID, fallback.id)
+            val reloaded = AiSessionStore(diskStorage(AiSessionStore.fileNameForProvider(AiProviderCatalog.DEEPSEEK_ID)), sessionKeys, AiSessionCipher.DEFAULT_AAD)
+                .load(dsEpoch) as AiSessionLoad.Ready
+            assertEquals(dsLines, reloaded.session.lines)
+            assertEquals("未发送草稿", reloaded.session.draft)
+
+            // Verify P1-2: fresh user with unconfigured DeepSeek + configured preset resolves to that preset automatically!
+            assertTrue(dsStore.delete())
+            assertTrue(multiKeys.save(AiProviderCatalog.OPENAI_ID, "sk-openai-fresh-001"))
+            assertEquals(AiProviderCatalog.OPENAI_ID, registry.activeProvider(multiKeys).id)
+
+            // Verify P2-4: publishForRevision rejects missing key when allowMissing=false, permits when allowMissing=true.
+            val revOllama = multiKeys.revision(AiProviderCatalog.OLLAMA_ID)
+            assertFalse(multiKeys.publishForRevision(AiProviderCatalog.OLLAMA_ID, revOllama, allowMissing = false) { true })
+            assertTrue(multiKeys.publishForRevision(AiProviderCatalog.OLLAMA_ID, revOllama, allowMissing = true) { true })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun consentPolicySchemeChangeAndShotReviewLegacyEpochInheritanceWorkCleanly() {
+        // P2-1: Scheme change on same LAN host/port (https -> http) invalidates consent token!
+        val httpsToken = AiConsentPolicy.providerToken("https://192.168.1.10:8080/v1")
+        val httpToken = AiConsentPolicy.providerToken("http://192.168.1.10:8080/v1")
+        assertNotEquals(httpsToken, httpToken)
+        assertTrue(httpsToken.contains("https|192.168.1.10:8080"))
+        assertTrue(httpToken.contains("http|192.168.1.10:8080"))
+        assertTrue(AiConsentPolicy.accepts(AiConsentPolicy.CURRENT_VERSION))
+
+        // Legacy ShotReviewPreferences seamlessly inherits authorized_deepseek_epoch token and supports clean revoke/rebind.
+        var persistedToken: String? = "${AiProviderCatalog.DEEPSEEK_ID}|${AiCredentialEpochPolicy.LEGACY}"
+        var grantPresent = true
+        val prefs = ShotReviewPreferences(
+            loadEpoch = { persistedToken },
+            persistEpoch = { persistedToken = it; true },
+            grantExists = { grantPresent },
+            revokeGrant = { grantPresent = false; true },
+            createGrant = { grantPresent = true; true },
+        )
+        // Legacy DeepSeek user is enabled immediately without re-consent.
+        assertNotNull(prefs.revision("${AiProviderCatalog.DEEPSEEK_ID}|${AiCredentialEpochPolicy.LEGACY}"))
+        // Switching to custom provider and then deleting custom provider revokes cleanly.
+        assertTrue(prefs.set("custom-1|epoch-custom-1"))
+        assertNotNull(prefs.revision("custom-1|epoch-custom-1"))
+        assertNull(prefs.revision("${AiProviderCatalog.DEEPSEEK_ID}|${AiCredentialEpochPolicy.LEGACY}"))
+        assertTrue(prefs.set(null))
+        assertFalse(grantPresent)
+        assertNull(persistedToken)
+        assertNull(prefs.revision("custom-1|epoch-custom-1"))
+    }
 }

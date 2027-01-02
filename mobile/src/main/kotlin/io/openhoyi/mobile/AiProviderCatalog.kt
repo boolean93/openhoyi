@@ -68,12 +68,11 @@ internal data class AiProviderConfig(
     fun displayName(english: Boolean): String = if (english) nameEn else name
 
     fun resolveModel(modelId: String): AiProviderModel =
-        models.firstOrNull { it.id == modelId } ?: AiProviderModel(
-            id = modelId,
-            label = modelId,
+        models.firstOrNull { it.id == modelId } ?: AiProviderCatalog.inferModelCapabilities(
+            providerId = id,
+            modelId = modelId,
             images = defaultModelImages(),
             contextTokens = defaultModelContextTokens(),
-            thinking = AiThinkingControl.NONE,
         )
 
     fun defaultModelImages(): Boolean = when {
@@ -131,8 +130,67 @@ internal object AiProviderCatalog {
     fun normalizeChatCompletionsUrl(rawBaseUrl: String): String {
         val base = normalizeBaseUrl(rawBaseUrl)
         if (base.isEmpty()) return ""
-        return if (base.endsWith("/chat/completions", ignoreCase = false)) base
+        return if (base.endsWith("/chat/completions", ignoreCase = true)) base
         else "$base/chat/completions"
+    }
+
+    private val OPENAI_REASONING_REGEX = Regex("^(o1|o3|o4|gpt-5)($|[-.])", RegexOption.IGNORE_CASE)
+
+    /**
+     * Infers conservative wire capabilities for user-entered models under a built-in preset
+     * (or generic custom provider). Unknown models never send provider-specific thinking params
+     * by default to avoid HTTP 400 on non-thinking models.
+     */
+    fun inferModelCapabilities(
+        providerId: String,
+        modelId: String,
+        images: Boolean,
+        contextTokens: Long,
+    ): AiProviderModel {
+        val label = modelId.substringAfterLast('/').ifBlank { modelId }
+        val lower = modelId.lowercase()
+        return when (providerId) {
+            OPENAI_ID -> {
+                val reasoning = OPENAI_REASONING_REGEX.containsMatchIn(lower)
+                AiProviderModel(
+                    id = modelId,
+                    label = label,
+                    images = images,
+                    contextTokens = contextTokens,
+                    thinking = if (reasoning) AiThinkingControl.EFFORT_LOW_MEDIUM_HIGH else AiThinkingControl.NONE,
+                    useMaxCompletionTokens = reasoning,
+                    supportsTemperature = true,
+                )
+            }
+            MOONSHOT_ID -> AiProviderModel(
+                id = modelId,
+                label = label,
+                images = images,
+                contextTokens = contextTokens,
+                thinking = AiThinkingControl.NONE,
+                useMaxCompletionTokens = false,
+                supportsTemperature = false,
+            )
+            GEMINI_ID -> {
+                val thinking = if (lower.contains("2.5") || lower.contains("thinking")) {
+                    AiThinkingControl.EFFORT_LOW_MEDIUM_HIGH
+                } else AiThinkingControl.NONE
+                AiProviderModel(
+                    id = modelId,
+                    label = label,
+                    images = images,
+                    contextTokens = contextTokens,
+                    thinking = thinking,
+                )
+            }
+            else -> AiProviderModel(
+                id = modelId,
+                label = label,
+                images = images,
+                contextTokens = contextTokens,
+                thinking = AiThinkingControl.NONE,
+            )
+        }
     }
 
     fun sanitizeProviderIdForFile(providerId: String): String {

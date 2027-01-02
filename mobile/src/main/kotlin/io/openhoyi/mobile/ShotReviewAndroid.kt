@@ -91,26 +91,30 @@ internal class AppShotReview(private val context: Context) {
 
     fun boundProvider(): AiProviderConfig? = registry.resolveProvider(binding().providerId)
 
+    private fun isModelPresent(provider: AiProviderConfig, modelId: String): Boolean =
+        provider.models.any { it.id == modelId }
+
     fun isBindingReady(): Boolean {
         val ref = binding()
         val provider = registry.resolveProvider(ref.providerId) ?: return false
-        return registry.isConfigured(provider, providerKeys) && provider.models.any { it.id == ref.modelId }
+        return registry.isConfigured(provider, providerKeys) && isModelPresent(provider, ref.modelId)
     }
 
-    private fun currentBoundToken(providerId: String): String? {
+    private fun currentBoundToken(providerId: String, modelId: String): String? {
         val provider = registry.resolveProvider(providerId) ?: return null
-        if (!registry.isConfigured(provider, providerKeys)) return null
+        if (!registry.isConfigured(provider, providerKeys) || !isModelPresent(provider, modelId)) return null
         val epoch = providerKeys.credentialEpoch(providerId, createIfMissing = provider.authMode == AiAuthMode.OPTIONAL_BEARER) ?: return null
         return "$providerId|$epoch"
     }
 
     fun enabled(): Boolean {
         val ref = binding()
-        val token = currentBoundToken(ref.providerId) ?: return false
+        val token = currentBoundToken(ref.providerId, ref.modelId) ?: return false
         return preferences.revision(token) != null
     }
 
     fun bindingUnavailable(): Boolean {
+        if (settings.getBoolean(BINDING_LOST_NOTICE_KEY, false)) return true
         if (!grant.exists()) return false
         val stored = loadAuthorizedToken() ?: return false
         val storedPid = stored.substringBefore('|')
@@ -119,21 +123,48 @@ internal class AppShotReview(private val context: Context) {
         return !isBindingReady()
     }
 
+    fun handleProviderRemoved(providerId: String) {
+        val storedPid = loadAuthorizedToken()?.substringBefore('|')
+        val boundPid = binding().providerId
+        if (storedPid == providerId || boundPid == providerId) {
+            val wasAuthorized = grant.exists() && storedPid == providerId
+            preferences.set(null)
+            cancelTransport()
+            if (wasAuthorized) {
+                settings.edit().putBoolean(BINDING_LOST_NOTICE_KEY, true).commit()
+            }
+        }
+    }
+
+    fun clearBindingLostNotice() {
+        settings.edit().putBoolean(BINDING_LOST_NOTICE_KEY, false).commit()
+        if (!enabled()) {
+            // Revoke any stale orphaned grant/token so warning banner cannot stay stuck after rebinding.
+            preferences.set(null)
+        }
+    }
+
     val revocationUnconfirmed: Boolean get() = preferences.revocationUnconfirmed
 
-    private fun withAuthorization(cfg: ShotReviewConfig, action: () -> Unit): Boolean =
-        providerKeys.publishForRevision(cfg.providerId, cfg.keyRevision) { epoch ->
+    private fun withAuthorization(cfg: ShotReviewConfig, action: () -> Unit): Boolean {
+        val provider = registry.resolveProvider(cfg.providerId) ?: return false
+        if (!isModelPresent(provider, cfg.modelId)) return false
+        val allowMissing = provider.authMode == AiAuthMode.OPTIONAL_BEARER
+        return providerKeys.publishForRevision(cfg.providerId, cfg.keyRevision, allowMissing = allowMissing) { epoch ->
             preferences.publishForRevision("${cfg.providerId}|$epoch", cfg.consentRevision, action)
         }
+    }
 
     fun setEnabled(enabled: Boolean, targetBinding: AiProviderModelRef? = null): Boolean {
+        settings.edit().putBoolean(BINDING_LOST_NOTICE_KEY, false).commit()
         if (!enabled) return preferences.set(null).also { cancelTransport() }
         val ref = targetBinding ?: binding()
         val provider = registry.resolveProvider(ref.providerId) ?: return false
-        if (!registry.isConfigured(provider, providerKeys)) return false
+        if (!registry.isConfigured(provider, providerKeys) || !isModelPresent(provider, ref.modelId)) return false
         if (targetBinding != null && !registry.setAutoShotReviewBinding(targetBinding)) return false
         val snapshot = providerKeys.revision(provider.id)
-        return providerKeys.publishForRevision(provider.id, snapshot) { epoch ->
+        val allowMissing = provider.authMode == AiAuthMode.OPTIONAL_BEARER
+        return providerKeys.publishForRevision(provider.id, snapshot, allowMissing = allowMissing) { epoch ->
             preferences.set("${provider.id}|$epoch")
         }
     }
@@ -143,9 +174,9 @@ internal class AppShotReview(private val context: Context) {
         if (BuildConfig.MOCK_MODE || !ready) return null
         val ref = binding()
         val provider = registry.resolveProvider(ref.providerId) ?: return null
-        if (!registry.isConfigured(provider, providerKeys)) return null
+        if (!registry.isConfigured(provider, providerKeys) || !isModelPresent(provider, ref.modelId)) return null
         val keyRevision = providerKeys.revision(provider.id)
-        val token = currentBoundToken(provider.id) ?: return null
+        val token = currentBoundToken(provider.id, ref.modelId) ?: return null
         val allowed = preferences.revision(token) ?: return null
         val model = provider.resolveModel(ref.modelId)
         return ShotReviewConfig(
@@ -156,13 +187,14 @@ internal class AppShotReview(private val context: Context) {
             modelId = model.id,
             protocol = provider.protocol,
             useMaxCompletionTokens = model.useMaxCompletionTokens,
+            thinkingControl = model.thinking,
         )
     }
 
     private fun current(cfg: ShotReviewConfig): Boolean {
         val provider = registry.resolveProvider(cfg.providerId) ?: return false
-        if (!registry.isConfigured(provider, providerKeys)) return false
-        val token = currentBoundToken(cfg.providerId) ?: return false
+        if (!registry.isConfigured(provider, providerKeys) || !isModelPresent(provider, cfg.modelId)) return false
+        val token = currentBoundToken(cfg.providerId, cfg.modelId) ?: return false
         return providerKeys.revision(cfg.providerId) == cfg.keyRevision &&
             preferences.revision(token) == cfg.consentRevision
     }
@@ -239,6 +271,7 @@ internal class AppShotReview(private val context: Context) {
 
     companion object {
         const val ATTEMPTS_FILE = "ai_automatic_shot_review_attempts_v1.json"
+        private const val BINDING_LOST_NOTICE_KEY = "binding_lost_notice"
     }
 }
 

@@ -149,8 +149,10 @@ def validate_strict_contract(profile: str, body: dict[str, Any]) -> str | None:
 
     if profile in {"openai", "gemini", "cf", "ollama"} and "thinking" in body:
         return f"Forbidden DeepSeek 'thinking' object sent to {profile}"
-    if profile not in {"bailian"} and "enable_thinking" in body:
+    if profile not in {"bailian", "siliconflow"} and "enable_thinking" in body:
         return f"Unexpected 'enable_thinking' field sent to {profile}"
+    if body.get("reasoning_effort") == "max":
+        return f"Forbidden DeepSeek-only reasoning_effort='max' sent to {profile}"
 
     if profile == "gemini":
         # If there is a tool result message, the preceding assistant tool_calls MUST echo thought_signature verbatim.
@@ -275,6 +277,11 @@ class MockProviderHandler(BaseHTTPRequestHandler):
         if profile == "err-no-vision" and has_image:
             self._log_sanitized(profile, has_auth, turns, tool_count, has_image, 400, "vision_unsupported")
             self._send_json(400, {"error": {"message": "vision_not_supported", "type": "invalid_request_error"}})
+            return
+
+        if profile == "deepseek" and subpath.endswith("/tools/search"):
+            self._log_sanitized(profile, has_auth, turns, tool_count, has_image, 200, "deepseek_search")
+            self._send_json(200, {"results": [{"title": "OpenHOYI Mock Result", "url": "https://openhoyi.io", "snippet": "Mock search snippet"}]})
             return
 
         if not subpath.endswith("/chat/completions"):
@@ -545,6 +552,28 @@ def run_self_check() -> int:
         with urllib.request.urlopen(ping) as resp:
             assert resp.status == 200
             assert json.loads(resp.read().decode("utf-8"))["choices"][0]["message"]["content"] == "ok"
+
+        # 6. Strict mode rejects reasoning_effort="max" on non-DeepSeek routes
+        bad_max = urllib.request.Request(
+            f"{base}/openai/v1/chat/completions",
+            data=json.dumps({"model": "gpt-5", "reasoning_effort": "max", "messages": [{"role": "user", "content": "hi"}]}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer fake-test-key"},
+        )
+        try:
+            urllib.request.urlopen(bad_max)
+            raise AssertionError("Expected HTTP 400 for reasoning_effort=max on /openai/v1")
+        except urllib.error.HTTPError as err:
+            assert err.code == 400
+
+        # 7. /deepseek/v1/tools/search mock route responds 200 JSON
+        ds_search = urllib.request.Request(
+            f"{base}/deepseek/v1/tools/search",
+            data=json.dumps({"query": "ethiopia washed"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer fake-test-key"},
+        )
+        with urllib.request.urlopen(ds_search) as resp:
+            assert resp.status == 200
+            assert len(json.loads(resp.read().decode("utf-8"))["results"]) >= 1
 
         print("mock_ai_provider_server.py self-check passed.")
         return 0

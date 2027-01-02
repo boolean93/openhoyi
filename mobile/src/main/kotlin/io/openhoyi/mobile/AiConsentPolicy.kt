@@ -14,7 +14,7 @@ internal object AiConsentPolicy {
 
     fun providerKey(providerId: String): String = "provider_consent_v1_$providerId"
 
-    fun providerToken(baseUrl: String): String = "$PROVIDER_CONSENT_VERSION|${AiEndpointPolicy.normalizedHostKey(baseUrl)}"
+    fun providerToken(baseUrl: String): String = "$PROVIDER_CONSENT_VERSION|${AiEndpointPolicy.normalizedSchemeHostKey(baseUrl)}"
 
     fun isConsented(context: Context, provider: AiProviderConfig): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

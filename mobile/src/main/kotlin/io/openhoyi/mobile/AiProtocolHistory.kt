@@ -159,7 +159,7 @@ internal class AiProtocolTurn(
         val message = choice.getValue("message").jsonObject
         if (message["role"] != JsonPrimitive("assistant")) throw protocolFailure(AiFailureKind.PROTOCOL_FORMAT, diagnostics)
         if (!validReason(message)) throw protocolFailure(AiFailureKind.PROTOCOL_REASON, diagnostics)
-        if (choice["finish_reason"] == JsonPrimitive("length") ||
+        if (choice["finish_reason"] in setOf(JsonPrimitive("length"), JsonPrimitive("max_tokens")) ||
             ((message["content"] as? JsonPrimitive)?.content?.length ?: 0) > AiChatPolicy.OUTPUT_CHARS) {
             val content = (message["content"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
             // Never expose reasoning or execute incomplete tool arguments. The marker survives restart.

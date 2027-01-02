@@ -154,10 +154,16 @@ internal class AiProviderKeyStore internal constructor(
         if (isDeepSeek(providerId)) deepSeekStore.revision()
         else generationFor(providerId).get()
 
-    internal fun publishForRevision(providerId: String, expected: Long, publish: (String) -> Boolean): Boolean {
+    internal fun publishForRevision(
+        providerId: String,
+        expected: Long,
+        allowMissing: Boolean = false,
+        publish: (String) -> Boolean,
+    ): Boolean {
         if (isDeepSeek(providerId)) return deepSeekStore.publishForRevision(expected, publish)
         return synchronized(providerLock) {
-            if (expected != revision(providerId)) false
+            if (failedFor(providerId).get() || expected != revision(providerId)) false
+            else if (!allowMissing && !hasSavedKey(providerId)) false
             else credentialEpoch(providerId, createIfMissing = true)?.let(publish) ?: false
         }
     }

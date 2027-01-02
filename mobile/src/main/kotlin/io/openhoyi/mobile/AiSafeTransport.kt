@@ -173,7 +173,7 @@ internal class AiSafeTransport(
         }
         val resolver = endpointConfig.dnsResolver ?: sandboxDnsResolver ?: { host -> InetAddress.getAllByName(host) }
         val resolved = AiEndpointPolicy.validateAndResolve(endpoint, allowLanHttp, resolver)
-        return AiEndpointPolicy.openPinnedConnection(resolved, connectTimeoutMs = 15_000)
+        return AiEndpointPolicy.openPinnedConnection(resolved, connectTimeoutMs = 15_000, allowInsecureLanHttp = allowLanHttp)
     }
 
     private suspend fun send(requestBody: String, search: Boolean): String {
@@ -422,10 +422,26 @@ internal class AiSafeTransport(
 
 /** Lightweight max_tokens=1 connection test without relying on GET /models. Never leaks keys or raw provider bodies. */
 internal object AiConnectionTester {
+    private const val MAX_TEST_BODY_BYTES = 32 * 1024
+
     suspend fun test(
         endpoint: AiTransportEndpoint,
         modelId: String,
         credential: String,
+        useMaxCompletionTokens: Boolean = false,
+        connection: ((URL) -> HttpURLConnection)? = null,
+    ): AiConnectionTestResult = test(
+        endpoint = endpoint,
+        modelId = modelId,
+        credentialProvider = { credential },
+        useMaxCompletionTokens = useMaxCompletionTokens,
+        connection = connection,
+    )
+
+    suspend fun test(
+        endpoint: AiTransportEndpoint,
+        modelId: String,
+        credentialProvider: () -> String,
         useMaxCompletionTokens: Boolean = false,
         connection: ((URL) -> HttpURLConnection)? = null,
     ): AiConnectionTestResult = withContext(Dispatchers.IO) {
@@ -436,6 +452,9 @@ internal object AiConnectionTester {
                 return@withContext AiConnectionTestResult.Failure(AiProblem.MODEL)
             }
             AiEndpointPolicy.validateHeaders(endpoint.extraHeaders)
+            val credential = try { credentialProvider() } catch (_: Exception) {
+                return@withContext AiConnectionTestResult.Failure(AiProblem.KEY)
+            }
             val useAuth = when {
                 credential.isEmpty() && endpoint.allowOptionalKey -> false
                 !AiKeyCodec.valid(credential) -> return@withContext AiConnectionTestResult.Failure(AiProblem.KEY)
@@ -456,7 +475,7 @@ internal object AiConnectionTester {
             } else {
                 val resolver = endpoint.dnsResolver ?: AiSafeTransport.sandboxDnsResolver ?: { InetAddress.getAllByName(it) }
                 val resolved = AiEndpointPolicy.validateAndResolve(endpoint.chatEndpoint, endpoint.allowInsecureLanHttp, resolver)
-                AiEndpointPolicy.openPinnedConnection(resolved, 10_000)
+                AiEndpointPolicy.openPinnedConnection(resolved, 10_000, allowInsecureLanHttp = endpoint.allowInsecureLanHttp)
             }
             socket.instanceFollowRedirects = false
             socket.useCaches = false
@@ -475,7 +494,29 @@ internal object AiConnectionTester {
             val status = socket.responseCode
             val elapsed = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
             if (status in 200..299) {
-                runCatching { socket.inputStream?.close() }
+                val raw = try {
+                    socket.inputStream?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(2048)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (out.size() + n > MAX_TEST_BODY_BYTES) return@withContext AiConnectionTestResult.Failure(AiProblem.PROTOCOL, httpStatus = status)
+                            out.write(buf, 0, n)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    }.orEmpty()
+                } catch (_: Exception) {
+                    return@withContext AiConnectionTestResult.Failure(AiProblem.PROTOCOL, httpStatus = status)
+                }
+                val parsed = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                    ?: return@withContext AiConnectionTestResult.Failure(AiProblem.PROTOCOL, httpStatus = status)
+                if (parsed["error"] != null && parsed["error"] != JsonNull) {
+                    return@withContext AiConnectionTestResult.Failure(AiProblem.PROTOCOL, httpStatus = status)
+                }
+                if (parsed["choices"] !is JsonArray) {
+                    return@withContext AiConnectionTestResult.Failure(AiProblem.PROTOCOL, httpStatus = status)
+                }
                 AiConnectionTestResult.Success(elapsed)
             } else {
                 runCatching { socket.errorStream?.close() }

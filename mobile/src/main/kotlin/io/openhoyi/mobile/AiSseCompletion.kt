@@ -86,7 +86,10 @@ internal object AiSseCompletion {
             }
             root["usage"]?.takeIf { it != JsonNull }?.let {
                 usage = it
-                AiUsagePolicy.reported(JsonObject(metadata + ("usage" to it)).toString(), strictTotal = !compat)?.let(onUsage)
+                // In compat mode, intermediate chunks may carry partial usage; defer onUsage until stream end so final usage wins.
+                if (!compat) {
+                    AiUsagePolicy.reported(JsonObject(metadata + ("usage" to it)).toString(), strictTotal = true)?.let(onUsage)
+                }
             }
             if (root["error"] != null && root["error"] != JsonNull) fail()
             val choicesElement = root["choices"]
@@ -101,12 +104,22 @@ internal object AiSseCompletion {
             val choiceIndex = (choice["index"] as? JsonPrimitive)?.intOrNull
             if (choiceIndex != null && choiceIndex != 0) fail()
             if (!compat && choiceIndex == null) fail()
-            if (terminal != null) fail()
             val delta = choice["delta"] as? JsonObject ?: fail()
             // Refusal must win before emitting content, even if the stream later loses [DONE].
             val refusal = delta["refusal"]
             val rawFinish = choice["finish_reason"]?.takeIf { it != JsonNull }
             val finishReason = rawFinish?.let(::normalizeFinishReason)
+            if (terminal != null) {
+                if (compat) {
+                    val hasPayload = listOf("content", "reasoning_content", "reasoning", "refusal").any { k ->
+                        val v = delta[k]
+                        v != null && v != JsonNull && ((v as? JsonPrimitive)?.contentOrNull?.isNotEmpty() != false)
+                    } || ((delta["tool_calls"] as? JsonArray)?.isNotEmpty() == true)
+                    val compatibleFinish = finishReason == null || finishReason == terminal
+                    if (!hasPayload && compatibleFinish) return
+                }
+                fail()
+            }
             if (refusal != null && refusal != JsonNull &&
                 ((refusal as? JsonPrimitive)?.takeIf { it.isString }?.content?.isNotBlank() != false)) {
                 throw AiFailure(AiProblem.REFUSED, diagnostics?.failure(AiFailureKind.RESPONSE_POLICY))
@@ -194,30 +207,41 @@ internal object AiSseCompletion {
             }
         }
         var wasCr = false
-        while (!done) {
-            check()
-            val byte = input.read()
-            check()
-            if (byte < 0) {
-                if (compat) {
-                    if (line.size() > 0) endLine()
-                    if (data.isNotEmpty()) event()
-                    if (done || terminal != null) { done = true; break }
+        var compatUsageEmitted = false
+        fun emitFinalCompatUsage() {
+            if (!compat || compatUsageEmitted) return
+            val finalUsage = usage ?: return
+            compatUsageEmitted = true
+            AiUsagePolicy.reported(JsonObject(metadata + ("usage" to finalUsage)).toString(), strictTotal = false)?.let(onUsage)
+        }
+        try {
+            while (!done) {
+                check()
+                val byte = input.read()
+                check()
+                if (byte < 0) {
+                    if (compat) {
+                        if (line.size() > 0) endLine()
+                        if (data.isNotEmpty()) event()
+                        if (done || terminal != null) { done = true; break }
+                    }
+                    fail() // A partial frame or missing [DONE] (without terminal finish_reason in compat) is never complete.
                 }
-                fail() // A partial frame or missing [DONE] (without terminal finish_reason in compat) is never complete.
-            }
-            // Per-token envelopes can dwarf the final JSON. Keep a separate finite wire budget;
-            // payload and final assembled JSON retain a separate bounded memory ceiling.
-            if (++bytes > minOf(AiContextPolicy.STREAM_WIRE_BYTES, maxBytes.toLong() * 128)) limited(AiFailureKind.STREAM_WIRE_LIMIT)
-            if (wasCr) { wasCr = false; if (byte == 10) continue }
-            when (byte) {
-                13 -> { endLine(); wasCr = true }
-                10 -> endLine()
-                else -> {
-                    if (line.size() >= maxBytes || data.length >= maxBytes) limited()
-                    line.write(byte)
+                // Per-token envelopes can dwarf the final JSON. Keep a separate finite wire budget;
+                // payload and final assembled JSON retain a separate bounded memory ceiling.
+                if (++bytes > minOf(AiContextPolicy.STREAM_WIRE_BYTES, maxBytes.toLong() * 128)) limited(AiFailureKind.STREAM_WIRE_LIMIT)
+                if (wasCr) { wasCr = false; if (byte == 10) continue }
+                when (byte) {
+                    13 -> { endLine(); wasCr = true }
+                    10 -> endLine()
+                    else -> {
+                        if (line.size() >= maxBytes || data.length >= maxBytes) limited()
+                        line.write(byte)
+                    }
                 }
             }
+        } finally {
+            emitFinalCompatUsage()
         }
         check()
         texts.forEach { (key, value) -> message[key] = JsonPrimitive(value.toString()) }
@@ -232,7 +256,7 @@ internal object AiSseCompletion {
                 val name = (function["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: fail()
                 if (name.isEmpty()) fail()
                 val rawArgs = (function["arguments"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                val normalizedArgs = if (compat && rawArgs.isNullOrEmpty()) "{}" else rawArgs ?: fail()
+                val normalizedArgs = if (compat && rawArgs.isNullOrBlank()) "{}" else rawArgs ?: fail()
                 if (normalizedArgs.isEmpty()) fail()
                 val parsed = try { Json.parseToJsonElement(normalizedArgs) } catch (_: Exception) { fail() }
                 if (parsed !is JsonObject) fail()

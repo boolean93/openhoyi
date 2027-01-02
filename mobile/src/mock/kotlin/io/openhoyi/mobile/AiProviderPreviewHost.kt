@@ -258,22 +258,10 @@ internal class AiProviderPreviewHost(
     }
 
     private fun renderChatErrors() {
-        val container = scrollableContainer()
         val sampleLines = listOf(
             AiChatLine(true, if (english) "Analyze this extraction with Cloudflare Qwen3" else "用 Cloudflare Qwen3 分析这杯萃取"),
-            AiChatLine(false, if (english) "Offline preview of frameless header subtitle + 4 recoverable action banners." else "离线预览：顶栏去框副标 + 4 类可恢复错误与能力降级动作条。"),
+            AiChatLine(false, if (english) "Offline preview of real frameless header subtitle + recoverable action banners." else "离线预览：真实去框顶栏副标 + 可恢复错误与能力降级动作条。"),
         )
-        val previewHeader = style.row("ai/preview/frameless-header").apply {
-            gravity = Gravity.CENTER
-            setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
-            background = style.shape(style.surface, outline = true, radius = 16)
-        }
-        val titleCol = style.column().apply { gravity = Gravity.CENTER_HORIZONTAL }
-        titleCol.addView(style.text(context.getString(R.string.ai_title), TaskProductVisualStyle.Type(18, 700, 23)), LinearLayout.LayoutParams(-2, -2))
-        titleCol.addView(style.text("Cloudflare · qwen3-30b ▾", AiChatProviderUi.headerSubtitleType, secondary = true), LinearLayout.LayoutParams(-2, -2))
-        previewHeader.addView(titleCol, LinearLayout.LayoutParams(-2, -2))
-        container.addView(previewHeader, LinearLayout.LayoutParams(-1, -2))
-
         val banners = listOf(
             AiActionBanner(context.getString(R.string.ai_error_auth), context.getString(R.string.ai_providers_go_configure_key), isDanger = true, tag = "ai/preview/banner-401"),
             AiActionBanner(context.getString(R.string.ai_error_rate), context.getString(R.string.ai_providers_switch_provider), isDanger = true, tag = "ai/preview/banner-429"),
@@ -282,14 +270,38 @@ internal class AiProviderPreviewHost(
             AiActionBanner(context.getString(R.string.ai_model_image_unavailable), context.getString(R.string.ai_providers_switch_model), isDanger = false, tag = "ai/preview/banner-vision"),
             AiActionBanner(context.getString(R.string.ai_providers_error_context_too_small), context.getString(R.string.ai_providers_switch_model), isDanger = true, tag = "ai/preview/banner-window"),
         )
-        banners.forEach { banner ->
-            container.addView(
-                AiChatProviderUi.buildActionBannerView(context, style, banner),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) },
+        var bannerIndex = 0
+        lateinit var presentation: AiChatPresentation
+        fun renderBannerAt(idx: Int) {
+            bannerIndex = idx % banners.size
+            val active = banners[bannerIndex]
+            presentation.render(
+                lines = sampleLines,
+                draft = "",
+                busy = false,
+                statusText = "",
+                headerSubtitle = "Cloudflare · qwen3-30b ▾",
+                thinkingMenuTitle = null,
+                documentOcrSupported = false,
+                actionBanner = active.copy(onAction = { renderBannerAt(bannerIndex + 1) }),
             )
         }
-        // Keep sampleLines referenced
-        sampleLines.size
+        presentation = AiChatPresentation(
+            context = context,
+            visual = visual,
+            initialDraft = "",
+            selectionStart = 0,
+            selectionEnd = 0,
+            onBack = { activity.finish() },
+            onNewChat = {},
+            onKey = { renderScene(SCENE_OVERVIEW) },
+            onSendOrStop = { renderBannerAt(bannerIndex + 1) },
+            onModel = { renderScene(SCENE_CHAT_SWITCHER) },
+            onSelectTemplate = {},
+        )
+        activePresentation = presentation
+        contentHost.addView(presentation.root, LinearLayout.LayoutParams(-1, -1))
+        renderBannerAt(0)
     }
 
     fun destroy() {

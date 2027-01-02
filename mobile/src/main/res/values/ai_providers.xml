@@ -90,4 +90,6 @@
     <string name="ai_providers_review_binding_change">更换绑定模型</string>
     <string name="ai_providers_review_binding_billing">启用后，每杯确认完成的萃取会自动调用 %1$s · %2$s 进行评价，费用由该服务商账户承担，且不会随聊天页切换模型而改变。</string>
     <string name="ai_providers_review_binding_deleted_warning">原绑定的自动评价服务商已移除或不可用，自动评价已安全关闭，请重新选择服务商与模型。</string>
+    <string name="ai_providers_cap_vision">支持识图</string>
+    <string name="ai_providers_cap_text_only">仅文字</string>
 </resources>

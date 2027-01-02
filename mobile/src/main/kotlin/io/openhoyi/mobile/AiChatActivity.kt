@@ -285,13 +285,22 @@ class AiChatActivity : ThemedActivity() {
         if (memory.focused) input.requestFocus()
         stopKeyObserver = providerKeys.observeAnyMutation {
             scope.launch {
+                registry.invalidateCache()
+                val desiredProvider = registry.activeProvider(providerKeys)
+                val desiredModelId = registry.selectedModelId(desiredProvider)
+                val activeProviderRemoved = registry.resolveProvider(memory.providerId) == null
+                if (activeProviderRemoved || desiredProvider.id != memory.providerId) {
+                    // Never clear & fence another provider's session (e.g. legacy DeepSeek) when a custom
+                    // provider is deleted or active provider switched externally; load target cleanly from disk.
+                    cancelOcr(false); stop(); clearStreamPreview()
+                    switchToProviderModel(desiredProvider, desiredProvider.resolveModel(desiredModelId), persistCurrent = false)
+                    return@launch
+                }
                 val activeRev = currentKeyRevision()
                 // Only reset active chat when the currently active provider's own credential changed.
                 if (memory.keyRevision != null && memory.keyRevision != activeRev) {
-                    val provider = currentProvider()
-                    val defaultModel = registry.selectedModelId(provider)
                     cancelOcr(false); stop(); clearStreamPreview()
-                    memory.clear(provider.id, defaultModel); input.text.clear()
+                    memory.clear(desiredProvider.id, desiredModelId); input.text.clear()
                     memory.credentialEpoch = currentCredentialEpoch()
                     activeSessionStore = null; sessionLoaded = false
                     loadSessionFence()
@@ -346,6 +355,8 @@ class AiChatActivity : ThemedActivity() {
                 memory.clear(desiredProvider.id, desiredModelId); input.text.clear()
                 memory.credentialEpoch = currentCredentialEpoch()
                 activeSessionStore = null; sessionLoaded = false; loadSessionFence(); configureUsage(); render()
+            } else if (!busy && !attachmentBusy && desiredProvider.models.none { it.id == memory.protocol.modelId }) {
+                switchToProviderModel(desiredProvider, desiredProvider.resolveModel(desiredModelId))
             }
             memory.keyRevision = revision
         }
@@ -588,6 +599,7 @@ class AiChatActivity : ThemedActivity() {
         if (saveState) { memory.notice = R.string.ai_ocr_unknown; persistSession() }
     }
     private fun startOcr(document: AiAttachment, epoch: String, modelId: String, continueText: String? = null) {
+        if (!currentProvider().supportsDocumentOcr) return
         if (memory.ocr.any { it.original.id == document.id }) return
         if (AiKeyStore(this).status() != AiKeyStatus.SAVED) { memory.notice = R.string.ai_key_unavailable; render(); return }
         val revision = AiKeyStore(this).revision()

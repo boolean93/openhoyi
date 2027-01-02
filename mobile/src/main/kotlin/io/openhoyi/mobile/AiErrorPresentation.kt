@@ -55,11 +55,20 @@ internal object AiErrorPresentation {
     private val connectionKinds = setOf(AiFailureKind.DNS, AiFailureKind.TLS, AiFailureKind.CONNECT, AiFailureKind.IO)
     private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
+    private val knownPresetModelIds: Set<String> by lazy {
+        AiProviderCatalog.presets.flatMap { preset -> preset.models.map { it.id } }.toSet()
+    }
+
     /** Mock-only host call. Each value is closed or bounded, never a Throwable or provider payload. */
     fun mockDetails(buildCode: Int, modelId: String, diagnostic: AiDiagnostic?, attemptId: String? = null,
         previousUnsuccessfulAttemptId: String? = null): String {
         fun id(value: String?) = value?.takeIf { it.length == 36 && uuid.matches(it) } ?: "unknown"
-        val model = when (modelId) { AiModelPolicy.FLASH -> "flash"; AiModelPolicy.PRO -> "pro"; else -> "unknown" }
+        val model = when {
+            modelId == AiModelPolicy.FLASH -> "flash"
+            modelId == AiModelPolicy.PRO -> "pro"
+            modelId in knownPresetModelIds -> modelId
+            else -> "unknown"
+        }
         return listOfNotNull("Build: ${buildCode.takeIf { it >= 0 } ?: "unknown"}", "Model: $model · reply",
             "Stage: ${diagnostic?.stage?.name ?: "unknown"} / ${diagnostic?.kind?.name ?: "unknown"}",
             "HTTP: ${diagnostic?.httpStatus?.takeIf { it in 100..599 } ?: "unknown"}",

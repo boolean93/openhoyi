@@ -292,51 +292,53 @@ data: [DONE]
     }
 
     @Test fun smallContextWindowsTriggerHumanErrorOrUseActiveProviderForSummaryAndIsolatedCooldown() = runBlocking {
-        // 8K and 16K windows cannot fit system prompt + 23 tools -> human-readable CONTEXT_WINDOW_TOO_SMALL.
+        // Measure REAL toolSchemaTokens from the live 23-tool OpenAI-compatible registry (including Schema 4 curves).
+        val probeSession = AiChatSession(
+            data = readOnlyData,
+            transport = AiSafeTransport({ "" }, { true }, AiRequestBudget(), { FakeAiConnection(url = it) }),
+            budget = AiRequestBudget(),
+            statusDispatcher = Dispatchers.Unconfined,
+            protocol = AiWireProtocol.OPENAI_COMPATIBLE,
+            supportsWebSearch = false,
+        )
+        val realSchemaTokens = probeSession.toolSchemaTokens()
+        val systemNoSearch = AiChatPolicy.systemPrompt(false)
+
+        // 8K and 16K windows cannot fit system prompt + real 23-tool schema -> human-readable CONTEXT_WINDOW_TOO_SMALL.
         val tinyBudget = AiContextBudget.forModel(8_192L, 2_048L)
         val tinyFailure = runCatching {
-            AiContextPolicy.checkMinimumWindow(tinyBudget, AiChatPolicy.systemPrompt(false), 18_000L)
+            AiContextPolicy.checkMinimumWindow(tinyBudget, systemNoSearch, realSchemaTokens)
         }.exceptionOrNull() as AiFailure
         assertEquals(AiProblem.CONTEXT_WINDOW_TOO_SMALL, tinyFailure.problem)
 
         val small16k = AiContextBudget.forModel(16_384L, 2_048L)
         val smallFailure = runCatching {
-            AiContextPolicy.checkMinimumWindow(small16k, AiChatPolicy.systemPrompt(false), 18_000L)
+            AiContextPolicy.checkMinimumWindow(small16k, systemNoSearch, realSchemaTokens)
         }.exceptionOrNull() as AiFailure
         assertEquals(AiProblem.CONTEXT_WINDOW_TOO_SMALL, smallFailure.problem)
 
-        // 32K window fits with smaller schema budget, compacts via OpenAI-compatible summary (no safety_check / thinking),
-        // and cooldown is isolated per providerId:modelId!
-        val budget32k = AiContextBudget.forModel(32_768L, 4_096L)
+        // 32K window (Ollama / Cloudflare Qwen3 default) passes minimum window AND does NOT falsely trigger needsCompact on Turn 1!
+        val budget32k = AiContextBudget.forModel(32_768L, 8_192L)
+        AiContextPolicy.checkMinimumWindow(budget32k, systemNoSearch, realSchemaTokens)
+        val emptyHistory = AiProtocolHistory.empty("qwen3:8b", allowCustomModel = true)
+        assertFalse(
+            "32K Turn 1 must not trigger needsCompact (projected=${AiContextPolicy.projected(emptyHistory, "你好，帮我看看当前机器状态", schemaTokens = realSchemaTokens, systemPrompt = systemNoSearch)}, compactAt=${budget32k.compactAt})",
+            AiContextPolicy.needsCompact(emptyHistory, "你好，帮我看看当前机器状态", schemaTokens = realSchemaTokens, budget = budget32k, systemPrompt = systemNoSearch),
+        )
+        assertTrue(
+            AiContextPolicy.withinHardLimits(emptyHistory, "你好，帮我看看当前机器状态", schemaTokens = realSchemaTokens, budget = budget32k, systemPrompt = systemNoSearch),
+        )
+
+        // After multi-turn growth past 32K compactAt, compacts cleanly via OpenAI-compatible summary (no safety_check / thinking),
+        // using REAL schemaTokens, and cooldown is isolated per providerId:modelId!
         val lines = listOf(
-            AiChatLine(true, "turn1 " + "中".repeat(8000)),
-            AiChatLine(false, "reply1 " + "中".repeat(8000)),
+            AiChatLine(true, "turn1 " + "中".repeat(4500)),
+            AiChatLine(false, "reply1 " + "中".repeat(4500)),
             AiChatLine(true, "turn2"),
             AiChatLine(false, "reply2"),
         )
         val history = AiProtocolHistory.checked(AiContextPolicy.lines(lines), modelId = "qwen3:8b", allowCustomModel = true)
-        val sentSummary = mutableListOf<JsonObject>()
-        val summaryTransport = AiSafeTransport(
-            key = { "" },
-            keyStillCurrent = { true },
-            budget = AiRequestBudget(),
-            connection = { url ->
-                FakeAiConnection(
-                    answer = """{"id":"sum1","object":"chat.completion","created":1,"model":"qwen3:8b","choices":[{"index":0,"message":{"role":"assistant","content":"Concise summary"},"finish_reason":"stop"}]}""",
-                    url = url,
-                ).also { conn ->
-                    // Capture after write
-                    sentSummary.clear()
-                }
-            },
-            endpointConfig = AiTransportEndpoint(
-                chatEndpoint = "http://127.0.0.1:11434/v1/chat/completions",
-                searchEndpoint = null,
-                protocol = AiWireProtocol.OPENAI_COMPATIBLE,
-                allowOptionalKey = true,
-                allowInsecureLanHttp = true,
-            ),
-        )
+        assertTrue(AiContextPolicy.needsCompact(history, "next", schemaTokens = realSchemaTokens, budget = budget32k, systemPrompt = systemNoSearch))
         var capturedSummaryConn: FakeAiConnection? = null
         val trackingSummaryTransport = AiSafeTransport(
             key = { "" },
@@ -361,10 +363,10 @@ data: [DONE]
             lines = lines,
             input = "next",
             transport = trackingSummaryTransport,
-            schemaTokens = 2_000L,
+            schemaTokens = realSchemaTokens,
             protocol = AiWireProtocol.OPENAI_COMPATIBLE,
             budget = budget32k,
-            systemPrompt = AiChatPolicy.systemPrompt(false),
+            systemPrompt = systemNoSearch,
             allowCustomModel = true,
         )
         assertEquals(2, compacted.coveredLines)
@@ -380,19 +382,97 @@ data: [DONE]
         assertFalse(cooldown.shouldSkipSoftCompaction("custom-1:qwen3:8b", 4, 22_500L))
     }
 
-    @Test fun sseCompatHandlesOpenRouterReasoningZhipuSensitiveMissingDoneEmptyArgsAndChunkedUtf8() {
-        // 1. OpenRouter delta.reasoning + unknown extension keys + model drift + missing [DONE] after finish_reason
+    @Test fun realJpegImageAttachmentUsesDetailAutoForOpenAiCompatAndDetailOriginalForDeepSeek() = runBlocking {
+        // Valid minimal JPEG header + EOI bytes matching AiAttachmentPolicy.imageSignature.
+        val jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0xFF.toByte(), 0xD9.toByte())
+        val imgAttachment = AiAttachment(
+            id = "00000000-0000-0000-0000-0000000000aa",
+            name = "bean.jpg",
+            mimeType = "image/jpeg",
+            size = jpegBytes.size,
+            kind = AiAttachmentKind.IMAGE,
+        )
+        val capturedPayloads = CopyOnWriteArrayList<Pair<String, String>>()
+        LoopbackHttpServer { req ->
+            capturedPayloads += req.path to req.body
+            // Strict reverse contract: OpenAI route rejects detail="original", DeepSeek route expects detail="original".
+            if (req.path.contains("/openai/") && req.body.contains("\"detail\":\"original\"")) {
+                LoopbackResponse(400, "application/json", """{"error":{"message":"original_forbidden"}}""".toByteArray())
+            } else {
+                val sse = """data: {"id":"img1","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"saw jpeg"},"finish_reason":"stop"}]}${"\n\n"}data: [DONE]${"\n\n"}""".toByteArray(Charsets.UTF_8)
+                LoopbackResponse(200, "text/event-stream", sse)
+            }
+        }.use { server ->
+            // 1. OpenAI-compatible path with real JPEG attachment -> must send detail="auto".
+            val openai = AiProviderCatalog.preset(AiProviderCatalog.OPENAI_ID)!!
+                .copy(baseUrl = "http://127.0.0.1:${server.port}/openai/v1", allowInsecureLanHttp = true)
+            val oaModel = openai.resolveModel("gpt-4o")
+            val oaBudget = AiRequestBudget()
+            val oaTransport = AiSafeTransport(
+                key = { "sk-fake-openai-key" },
+                keyStillCurrent = { true },
+                budget = oaBudget,
+                endpointConfig = AiTransportEndpoint.fromProvider(openai),
+            )
+            val oaTurn = AiProtocolTurn(
+                base = AiProtocolHistory.empty(oaModel.id, allowCustomModel = true),
+                lines = emptyList(),
+                input = "describe bean bag",
+                delegate = oaTransport,
+                attachments = listOf(imgAttachment),
+                loadAttachment = { AiPreparedAttachment(it, jpegBytes.copyOf()) },
+                systemPrompt = AiChatPolicy.systemPrompt(false),
+                budget = AiContextBudget.forModel(oaModel.contextTokens, oaModel.maxOutputTokens),
+                modelSpec = oaModel.toModelSpec(),
+                imageDetail = "auto",
+                allowCustomModel = true,
+                protocol = AiWireProtocol.OPENAI_COMPATIBLE,
+            )
+            val oaReply = AiChatSession(
+                data = readOnlyData,
+                transport = oaTurn,
+                budget = oaBudget,
+                statusDispatcher = Dispatchers.Unconfined,
+                modelId = oaModel.id,
+                protocol = AiWireProtocol.OPENAI_COMPATIBLE,
+                supportsWebSearch = false,
+                modelConfig = oaModel,
+            ).reply(emptyList(), "describe bean bag")
+            assertEquals("saw jpeg", oaReply)
+            val oaBody = capturedPayloads.first { it.first.contains("/openai/") }.second
+            assertTrue("Expected image_url block in OpenAI request", oaBody.contains("\"type\":\"image_url\""))
+            assertTrue("Expected detail=auto in OpenAI request", oaBody.contains("\"detail\":\"auto\""))
+            assertFalse("Must never send detail=original to OpenAI", oaBody.contains("\"detail\":\"original\""))
+
+            // 2. DeepSeek path with real JPEG attachment -> preserves detail="original".
+            val dsWire = AiAttachmentConversation.wire(
+                messages = listOf(AiAttachmentConversation.message("describe bean bag", listOf(imgAttachment))),
+                imageDetail = "original",
+            ) { AiPreparedAttachment(it, jpegBytes.copyOf()) }
+            val dsJson = JsonArray(dsWire).toString()
+            assertTrue("Expected detail=original for DeepSeek", dsJson.contains("\"detail\":\"original\""))
+        }
+    }
+
+    @Test fun sseCompatHandlesTrailingNonEmptyChoicesIntermediateUsageWhitespaceArgsAndZhipuSensitive() {
+        // 1. OpenRouter delta.reasoning + trailing non-empty choices after finish_reason + intermediate partial usage overwritten by final usage!
         val openRouterStream = listOf(
-            """data: {"id":"or1","created":1,"model":"openrouter/auto","choices":[{"index":0,"delta":{"role":null,"reasoning":"先看","obfuscation":"xyz","annotations":[]},"finish_reason":null}]}""",
-            """data: {"id":"or1","created":2,"model":"anthropic/claude-sonnet-4","choices":[{"index":0,"delta":{"role":"","content":"你好，"},"finish_reason":null}]}""",
+            """data: {"id":"or1","created":1,"model":"openrouter/auto","choices":[{"index":0,"delta":{"role":null,"reasoning":"先看","obfuscation":"xyz","annotations":[]},"finish_reason":null}],"usage":{"prompt_tokens":100,"completion_tokens":1,"total_tokens":101}}""",
+            """data: {"id":"or1","created":2,"model":"anthropic/claude-sonnet-4","choices":[{"index":0,"delta":{"role":"","content":"你好，"},"finish_reason":null}],"usage":{"prompt_tokens":100,"completion_tokens":8,"total_tokens":108}}""",
             """data: {"id":"or1","created":3,"model":"anthropic/claude-sonnet-4","choices":[{"index":0,"delta":{"content":"世界"},"finish_reason":"end_turn"}]}""",
-            """data: {"id":"or1","usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":150,"prompt_tokens_details":{"cached_tokens":40}}}""",
+            """data: {"id":"or1","created":4,"model":"anthropic/claude-sonnet-4","choices":[{"index":0,"delta":{},"finish_reason":null}],"usage":{"prompt_tokens":100,"completion_tokens":42,"total_tokens":150,"prompt_tokens_details":{"cached_tokens":40}}}""",
         ).joinToString("\n\n") + "\n\n"
         val deltas = mutableListOf<AiStreamDelta>()
-        var reported: AiReportedUsage? = null
+        val ledger = AiUsageLedger()
+        val reqId = "req-compat-usage"
+        ledger.begin(reqId, AiUsageKind.CHAT, "openrouter/auto")
+        var usageCallbacks = 0
         val assembled = AiSseCompletion.read(
             ByteArrayInputStream(openRouterStream.toByteArray(Charsets.UTF_8)),
-            131072, {}, deltas::add, onUsage = { reported = it }, protocol = AiWireProtocol.OPENAI_COMPATIBLE,
+            131072, {}, deltas::add, onUsage = {
+                usageCallbacks++
+                ledger.finish(reqId, it)
+            }, protocol = AiWireProtocol.OPENAI_COMPATIBLE,
         )
         val root = Json.parseToJsonElement(assembled).jsonObject
         val choice = root["choices"]!!.jsonArray.single().jsonObject
@@ -400,8 +480,13 @@ data: [DONE]
         assertEquals("你好，世界", choice["message"]!!.jsonObject["content"]!!.jsonPrimitive.content)
         assertEquals("先看", choice["message"]!!.jsonObject["reasoning_content"]!!.jsonPrimitive.content)
         assertTrue(deltas.any { it is AiStreamDelta.Reasoning && it.text == "先看" })
-        assertEquals(40L, reported?.cacheHit)
-        assertEquals(60L, reported?.cacheMiss)
+        // Intermediate usage must NOT have prematurely finalized the ledger; final 42 output tokens + drifted model win!
+        assertEquals(1, usageCallbacks)
+        val modelUsage = ledger.snapshot().models.single()
+        assertEquals("anthropic/claude-sonnet-4", modelUsage.model)
+        assertEquals(42L, modelUsage.output)
+        assertEquals(40L, modelUsage.cacheHit)
+        assertEquals(60L, modelUsage.cacheMiss)
 
         // 2. Zhipu finish_reason: "sensitive" -> REFUSED immediately
         val zhipuSensitive = """data: {"id":"z1","model":"glm-4.5","choices":[{"index":0,"delta":{"content":""},"finish_reason":"sensitive"}]}${"\n\n"}data: [DONE]${"\n\n"}"""
@@ -410,8 +495,8 @@ data: [DONE]
         }.exceptionOrNull() as AiFailure
         assertEquals(AiProblem.REFUSED, err.problem)
 
-        // 3. Empty tool arguments "" and missing tool_calls[].index normalized to "{}"
-        val emptyArgsStream = """data: {"id":"o1","model":"qwen3:8b","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"id":"tc1","type":"function","function":{"name":"current_status","arguments":""}}]},"finish_reason":"function_call"}]}${"\n\n"}"""
+        // 3. Empty/whitespace tool arguments "   " and missing tool_calls[].index normalized to "{}"
+        val emptyArgsStream = """data: {"id":"o1","model":"qwen3:8b","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"id":"tc1","type":"function","function":{"name":"current_status","arguments":"   "}}]},"finish_reason":"function_call"}]}${"\n\n"}"""
         val toolJson = Json.parseToJsonElement(
             AiSseCompletion.read(ByteArrayInputStream(emptyArgsStream.toByteArray()), 131072, {}, {}, protocol = AiWireProtocol.OPENAI_COMPATIBLE)
         ).jsonObject
@@ -420,22 +505,78 @@ data: [DONE]
         assertEquals("{}", tcChoice["message"]!!.jsonObject["tool_calls"]!!.jsonArray.single().jsonObject["function"]!!.jsonObject["arguments"]!!.jsonPrimitive.content)
     }
 
-    @Test fun automaticShotReviewSupportsCustomModelAndStripsMarkdownJsonFence() {
+    @Test fun automaticShotReviewHandlesThinkingModelsAndStripsMarkdownJsonFence() {
         val points = listOf(
             ShotPoint(500L, 88, 20, 150, 9300, null, brewing = true),
             ShotPoint(15000L, 86, 21, 320, 9300, null, brewing = true),
         )
-        val req = Json.parseToJsonElement(
-            ShotReviewWire.request(points, 15, AppLanguage.CHINESE, modelId = "gpt-5", protocol = AiWireProtocol.OPENAI_COMPATIBLE, useMaxCompletionTokens = true)!!
+        // OpenAI reasoning model -> reasoning_effort=low + expanded max_completion_tokens=1536
+        val gpt5Req = Json.parseToJsonElement(
+            ShotReviewWire.request(
+                points, 15, AppLanguage.CHINESE,
+                modelId = "gpt-5",
+                protocol = AiWireProtocol.OPENAI_COMPATIBLE,
+                useMaxCompletionTokens = true,
+                thinkingControl = AiThinkingControl.EFFORT_LOW_MEDIUM_HIGH,
+            )!!
         ).jsonObject
-        assertEquals("gpt-5", req["model"]!!.jsonPrimitive.content)
-        assertEquals(350, req["max_completion_tokens"]!!.jsonPrimitive.int)
-        assertFalse("max_tokens" in req)
-        assertFalse("thinking" in req)
+        assertEquals("gpt-5", gpt5Req["model"]!!.jsonPrimitive.content)
+        assertEquals(1536, gpt5Req["max_completion_tokens"]!!.jsonPrimitive.int)
+        assertEquals("low", gpt5Req["reasoning_effort"]!!.jsonPrimitive.content)
+        assertFalse("max_tokens" in gpt5Req)
+        assertFalse("thinking" in gpt5Req)
+
+        // Bailian toggle model -> enable_thinking=false + max_tokens=350
+        val bailianReq = Json.parseToJsonElement(
+            ShotReviewWire.request(
+                points, 15, AppLanguage.CHINESE,
+                modelId = "qwen-plus",
+                protocol = AiWireProtocol.OPENAI_COMPATIBLE,
+                thinkingControl = AiThinkingControl.TOGGLE_ENABLE_THINKING,
+            )!!
+        ).jsonObject
+        assertEquals(JsonPrimitive(false), bailianReq["enable_thinking"])
+        assertEquals(350, bailianReq["max_tokens"]!!.jsonPrimitive.int)
+
+        // Ark/Zhipu toggle object model -> thinking.type=disabled
+        val zhipuReq = Json.parseToJsonElement(
+            ShotReviewWire.request(
+                points, 15, AppLanguage.CHINESE,
+                modelId = "glm-4.5",
+                protocol = AiWireProtocol.OPENAI_COMPATIBLE,
+                thinkingControl = AiThinkingControl.TOGGLE_THINKING_OBJECT,
+            )!!
+        ).jsonObject
+        assertEquals(buildJsonObject { put("type", "disabled") }, zhipuReq["thinking"])
 
         val fenced = "```json\n{\"good\":\"表现：3-12秒稳定\",\"deviation\":\"变化：无异常\",\"nextCup\":\"下杯：记录液重\"}\n```"
         val rawResp = """{"choices":[{"finish_reason":"stop","message":{"content":${JsonPrimitive(fenced)}}}]}"""
         assertEquals("表现：3-12秒稳定\n变化：无异常\n下杯：记录液重", ShotReviewWire.answer(rawResp))
+    }
+
+    @Test fun presetManualModelsInferSafeCapabilitiesWithoutLeakingThinkingParams() {
+        val openai = AiProviderCatalog.preset(AiProviderCatalog.OPENAI_ID)!!
+        val o3Mini = openai.resolveModel("o3-mini")
+        assertTrue(o3Mini.useMaxCompletionTokens)
+        assertEquals(AiThinkingControl.EFFORT_LOW_MEDIUM_HIGH, o3Mini.thinking)
+        val gpt5Mini = openai.resolveModel("gpt-5-mini")
+        assertTrue(gpt5Mini.useMaxCompletionTokens)
+        val gpt4Turbo = openai.resolveModel("gpt-4-turbo")
+        assertFalse(gpt4Turbo.useMaxCompletionTokens)
+        assertEquals(AiThinkingControl.NONE, gpt4Turbo.thinking)
+
+        val moonshot = AiProviderCatalog.preset(AiProviderCatalog.MOONSHOT_ID)!!
+        assertFalse(moonshot.resolveModel("moonshot-v1-auto").supportsTemperature)
+
+        // Unknown models under Bailian/Ark/Zhipu default to NONE (no thinking field) to avoid HTTP 400.
+        assertEquals(AiThinkingControl.NONE, AiProviderCatalog.preset(AiProviderCatalog.BAILIAN_ID)!!.resolveModel("qwen-turbo").thinking)
+        assertEquals(AiThinkingControl.NONE, AiProviderCatalog.preset(AiProviderCatalog.ZHIPU_ID)!!.resolveModel("glm-4-flash").thinking)
+        assertEquals(AiThinkingControl.NONE, AiProviderCatalog.preset(AiProviderCatalog.ARK_ID)!!.resolveModel("ep-2026-custom").thinking)
+        // Case-insensitive /chat/completions normalization
+        assertEquals(
+            "https://api.example.com/v1/Chat/Completions",
+            AiProviderCatalog.normalizeChatCompletionsUrl("https://api.example.com/v1/Chat/Completions/"),
+        )
     }
 
     @Test fun openaiReasoningModelUsesMaxCompletionTokensAndMappedEffort() = runBlocking {
@@ -479,26 +620,42 @@ data: [DONE]
         assertFalse("thinking" in body)
     }
 
-    @Test fun connectionTesterHandlesSuccessAndClosedErrorsWithoutLeakingSecrets() = runBlocking {
+    @Test fun connectionTesterValidates200JsonBodyReadsKeyLazilyAndNeverLeaksSecrets() = runBlocking {
         val secret = "sk-super-secret-sentinel-key"
         val endpoint = AiTransportEndpoint(
             chatEndpoint = "https://api.openai.com/v1/chat/completions",
             searchEndpoint = null,
             protocol = AiWireProtocol.OPENAI_COMPATIBLE,
         )
-        val ok = AiConnectionTester.test(endpoint, "gpt-4o", secret) { url ->
+        var providerInvoked = 0
+        val ok = AiConnectionTester.test(endpoint, "gpt-4o", { providerInvoked++; secret }) { url ->
             FakeAiConnection(200, """{"choices":[{"message":{"content":"ok"}}]}""", url)
         }
         assertTrue(ok is AiConnectionTestResult.Success)
+        assertEquals(1, providerInvoked)
 
-        val authFail = AiConnectionTester.test(endpoint, "gpt-4o", secret) { url ->
+        // HTTP 200 HTML landing page must NOT falsely report success!
+        val htmlFail = AiConnectionTester.test(endpoint, "gpt-4o", { secret }) { url ->
+            FakeAiConnection(200, "<html><body>Welcome to nginx</body></html>", url)
+        } as AiConnectionTestResult.Failure
+        assertEquals(AiProblem.PROTOCOL, htmlFail.problem)
+        assertEquals(200, htmlFail.httpStatus)
+
+        // HTTP 200 with {"error": {...}} must NOT falsely report success!
+        val errJsonFail = AiConnectionTester.test(endpoint, "gpt-4o", { secret }) { url ->
+            FakeAiConnection(200, """{"error":{"message":"bad key $secret"}}""", url)
+        } as AiConnectionTestResult.Failure
+        assertEquals(AiProblem.PROTOCOL, errJsonFail.problem)
+        assertFalse(errJsonFail.toString().contains(secret))
+
+        val authFail = AiConnectionTester.test(endpoint, "gpt-4o", { secret }) { url ->
             FakeAiConnection(401, "leaked $secret body", url)
         } as AiConnectionTestResult.Failure
         assertEquals(AiProblem.AUTH, authFail.problem)
         assertEquals(401, authFail.httpStatus)
         assertFalse(authFail.toString().contains(secret))
 
-        val notFound = AiConnectionTester.test(endpoint, "missing-model", secret) { url ->
+        val notFound = AiConnectionTester.test(endpoint, "missing-model", { secret }) { url ->
             FakeAiConnection(404, "model missing", url)
         } as AiConnectionTestResult.Failure
         assertEquals(AiProblem.MODEL_NOT_FOUND, notFound.problem)

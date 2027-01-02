@@ -17,11 +17,24 @@ internal data class AiContextBudget(
         fun forModel(contextTokens: Long, maxOutputTokens: Long = AiContextPolicy.OUTPUT_TOKENS.toLong()): AiContextBudget {
             if (contextTokens >= AiContextPolicy.WORKING_TOKENS.toLong()) return DEFAULT
             val working = contextTokens.coerceAtLeast(4_096L).toInt()
-            val output = minOf(maxOutputTokens, AiContextPolicy.OUTPUT_TOKENS.toLong(), (working / 4).toLong())
-                .toInt().coerceAtLeast(512)
-            val reserve = minOf(AiContextPolicy.TOOL_RESERVE_TOKENS, working / 8).coerceAtLeast(512)
+            // Tighter 32K..64K windows cap output/tool reserve so Turn 1 with full HOYI tool schemas
+            // leaves real multi-turn headroom without falsely triggering needsCompact on Turn 1,
+            // while 8K/16K windows still accurately fail checkMinimumWindow with CONTEXT_WINDOW_TOO_SMALL.
+            val (output, reserve, compactPct) = if (working <= 65_536) {
+                Triple(
+                    minOf(maxOutputTokens, 4_096L, (working / 8).toLong()).toInt().coerceAtLeast(512),
+                    minOf(2_048, working / 16).coerceAtLeast(512),
+                    84L,
+                )
+            } else {
+                Triple(
+                    minOf(maxOutputTokens, AiContextPolicy.OUTPUT_TOKENS.toLong(), (working / 4).toLong()).toInt().coerceAtLeast(512),
+                    minOf(AiContextPolicy.TOOL_RESERVE_TOKENS, working / 8).coerceAtLeast(512),
+                    78L,
+                )
+            }
             val input = (working - output - reserve).coerceAtLeast(0)
-            val compactAt = ((input * 78L) / 100L).toInt().coerceAtLeast(1024)
+            val compactAt = ((input * compactPct) / 100L).toInt().coerceAtLeast(1024)
             val summary = minOf(AiContextPolicy.SUMMARY_TOKENS, output).coerceAtLeast(512)
             return AiContextBudget(
                 contextTokens = contextTokens,

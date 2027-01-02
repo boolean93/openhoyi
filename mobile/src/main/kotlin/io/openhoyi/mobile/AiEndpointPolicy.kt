@@ -182,34 +182,64 @@ internal object AiEndpointPolicy {
         }
     }
 
-    /** Extract IPv4 bytes for plain IPv4 and IPv4-mapped IPv6 (::ffff:a.b.c.d). */
+    /** Extract IPv4 bytes for plain IPv4, IPv4-mapped IPv6 (::ffff:a.b.c.d), and deprecated IPv4-compatible IPv6 (::a.b.c.d). */
     private fun extractIpv4Bytes(address: InetAddress): ByteArray? {
         if (address is Inet4Address) return address.address
         if (address is Inet6Address) {
             val b = address.address
-            if (b.size == 16 &&
-                (0 until 10).all { b[it] == 0.toByte() } &&
-                b[10] == 0xFF.toByte() && b[11] == 0xFF.toByte()
-            ) {
-                return b.copyOfRange(12, 16)
+            if (b.size == 16 && (0 until 10).all { b[it] == 0.toByte() }) {
+                if (b[10] == 0xFF.toByte() && b[11] == 0xFF.toByte()) {
+                    return b.copyOfRange(12, 16)
+                }
+                // Deprecated IPv4-compatible IPv6 ::a.b.c.d (excluding ::0 and ::1).
+                if (b[10] == 0.toByte() && b[11] == 0.toByte()) {
+                    val isZero = b[12] == 0.toByte() && b[13] == 0.toByte() && b[14] == 0.toByte() && b[15] == 0.toByte()
+                    val isLoopback = b[12] == 0.toByte() && b[13] == 0.toByte() && b[14] == 0.toByte() && b[15] == 1.toByte()
+                    if (!isZero && !isLoopback) return b.copyOfRange(12, 16)
+                }
             }
         }
         return null
     }
 
+    internal fun createPinnedSslSocketFactory(
+        resolved: AiResolvedEndpoint,
+        allowInsecureLanHttp: Boolean,
+        delegate: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory,
+        connectTimeoutMs: Int = 15_000,
+    ): SSLSocketFactory = PinnedSSLSocketFactory(
+        delegate = delegate,
+        allowedAddresses = resolved.addresses,
+        sniHost = resolved.validated.host,
+        allowInsecureLanHttp = allowInsecureLanHttp,
+        connectTimeoutMs = connectTimeoutMs,
+    )
+
     /**
-     * Opens a pinned connection using the already-validated InetAddress so DNS cannot rebind
-     * between policy verification and TCP connect.
+     * Opens a pinned connection using the already-validated InetAddress list so DNS cannot rebind
+     * between policy verification and TCP connect, while preserving TLS SNI, hostname verification,
+     * and Android instrumentation HTTP sandbox compatibility.
      */
-    fun openPinnedConnection(resolved: AiResolvedEndpoint, connectTimeoutMs: Int = 15_000): HttpURLConnection {
-        val targetAddress = resolved.addresses.first()
+    fun openPinnedConnection(
+        resolved: AiResolvedEndpoint,
+        connectTimeoutMs: Int = 15_000,
+        allowInsecureLanHttp: Boolean = !resolved.validated.isHttps,
+    ): HttpURLConnection {
         val validated = resolved.validated
         if (validated.isHttps) {
             val conn = validated.url.openConnection() as HttpsURLConnection
-            conn.sslSocketFactory = PinnedSSLSocketFactory(conn.sslSocketFactory, targetAddress, validated.host, connectTimeoutMs)
+            conn.sslSocketFactory = createPinnedSslSocketFactory(
+                resolved = resolved,
+                allowInsecureLanHttp = allowInsecureLanHttp,
+                delegate = conn.sslSocketFactory,
+                connectTimeoutMs = connectTimeoutMs,
+            )
             return conn
         } else {
-            val ipHost = if (targetAddress is Inet6Address) "[${targetAddress.hostAddress}]" else targetAddress.hostAddress
+            // Prefer IPv4 first on dual-stack LAN hosts if available, and strip any IPv6 %scopeId.
+            val targetAddress = resolved.addresses.firstOrNull { it is Inet4Address } ?: resolved.addresses.first()
+            val cleanHostAddress = targetAddress.hostAddress?.substringBefore('%').orEmpty()
+            val ipHost = if (targetAddress is Inet6Address) "[$cleanHostAddress]" else cleanHostAddress
             val pinnedUrl = URL("http", ipHost, validated.port, validated.url.file)
             val conn = pinnedUrl.openConnection() as HttpURLConnection
             conn.setRequestProperty("Host", validated.normalizedHostPort)
@@ -227,17 +257,54 @@ internal object AiEndpointPolicy {
         }.getOrDefault("")
     }
 
+    fun normalizedSchemeHostKey(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        return runCatching {
+            val uri = URI(trimmed)
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            val host = uri.host?.lowercase().orEmpty()
+            val port = uri.port
+            val hostPort = if (port > 0) "$host:$port" else host
+            if (scheme.isNotEmpty() && hostPort.isNotEmpty()) "$scheme|$hostPort" else hostPort
+        }.getOrDefault("")
+    }
+
     private class PinnedSSLSocketFactory(
         private val delegate: SSLSocketFactory,
-        private val pinned: InetAddress,
+        private val allowedAddresses: List<InetAddress>,
         private val sniHost: String,
+        private val allowInsecureLanHttp: Boolean,
         private val connectTimeoutMs: Int,
     ) : SSLSocketFactory() {
+        private val allowedRawBytes: List<ByteArray> = allowedAddresses.map { it.address }
+
         override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
         override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
 
-        override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean): Socket =
-            delegate.createSocket(s, sniHost, port, autoClose)
+        private fun verifyPeerAddress(peer: InetAddress?) {
+            if (peer == null) throw AiEndpointRejectedException(AiEndpointRejectReason.UNSAFE_ADDRESS)
+            // First run full IP policy so cloud metadata / RFC1918 / loopback get exact rejection reasons.
+            validateAddress(peer, isHttps = true, allowInsecureLanHttp = allowInsecureLanHttp)
+            // Then enforce strict membership in the pre-validated DNS resolution set (blocks DNS rebinding to any other IP).
+            val raw = peer.address
+            if (allowedRawBytes.none { it.contentEquals(raw) }) {
+                throw AiEndpointRejectedException(AiEndpointRejectReason.UNSAFE_ADDRESS)
+            }
+        }
+
+        override fun createSocket(): Socket = PinnedConnectSocket(allowedAddresses, connectTimeoutMs)
+
+        override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean): Socket {
+            if (s != null) {
+                try {
+                    verifyPeerAddress(s.inetAddress)
+                } catch (rejected: AiEndpointRejectedException) {
+                    runCatching { s.close() }
+                    throw rejected
+                }
+            }
+            return delegate.createSocket(s, sniHost, port, autoClose)
+        }
 
         override fun createSocket(host: String?, port: Int): Socket = createPinned(port)
         override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket = createPinned(port)
@@ -245,9 +312,44 @@ internal object AiEndpointPolicy {
         override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket = createPinned(port)
 
         private fun createPinned(port: Int): Socket {
-            val raw = Socket()
-            raw.connect(InetSocketAddress(pinned, port), connectTimeoutMs)
-            return delegate.createSocket(raw, sniHost, port, true)
+            var lastError: IOException? = null
+            for (addr in allowedAddresses) {
+                val raw = Socket()
+                try {
+                    raw.connect(InetSocketAddress(addr, port), connectTimeoutMs)
+                    return delegate.createSocket(raw, sniHost, port, true)
+                } catch (e: IOException) {
+                    runCatching { raw.close() }
+                    lastError = e
+                }
+            }
+            throw lastError ?: AiEndpointRejectedException(AiEndpointRejectReason.DNS_FAILED)
+        }
+    }
+
+    /** Unconnected socket that ignores any untrusted connect() hostname and connects strictly to validated IPs. */
+    private class PinnedConnectSocket(
+        private val allowedAddresses: List<InetAddress>,
+        private val defaultTimeoutMs: Int,
+    ) : Socket() {
+        override fun connect(endpoint: java.net.SocketAddress?) {
+            connect(endpoint, defaultTimeoutMs)
+        }
+
+        override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) {
+            val port = (endpoint as? InetSocketAddress)?.port
+                ?: throw AiEndpointRejectedException(AiEndpointRejectReason.MALFORMED)
+            val effectiveTimeout = if (timeout > 0) timeout else defaultTimeoutMs
+            var lastError: IOException? = null
+            for (addr in allowedAddresses) {
+                try {
+                    super.connect(InetSocketAddress(addr, port), effectiveTimeout)
+                    return
+                } catch (e: IOException) {
+                    lastError = e
+                }
+            }
+            throw lastError ?: AiEndpointRejectedException(AiEndpointRejectReason.DNS_FAILED)
         }
     }
 }

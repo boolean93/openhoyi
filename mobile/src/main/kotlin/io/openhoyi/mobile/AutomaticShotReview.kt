@@ -26,6 +26,7 @@ internal object ShotReviewWire {
         modelId: String = AiModelPolicy.FLASH,
         protocol: AiWireProtocol = AiWireProtocol.DEEPSEEK_NATIVE,
         useMaxCompletionTokens: Boolean = false,
+        thinkingControl: AiThinkingControl = AiThinkingControl.NONE,
     ): String? {
         val brewing = points.filter { it.brewing == true }
         if (brewing.size < 2 || brewing.last().elapsedMs <= brewing.first().elapsedMs) return null
@@ -56,11 +57,21 @@ internal object ShotReviewWire {
                 }) }
             })
         }
+        val effortThinking = protocol != AiWireProtocol.DEEPSEEK_NATIVE &&
+            (thinkingControl == AiThinkingControl.EFFORT_LOW_MEDIUM_HIGH || thinkingControl == AiThinkingControl.EFFORT_LOW_HIGH_MAX)
+        val tokenLimit = if (effortThinking) 1536 else 350
         return buildJsonObject {
             put("model", modelId)
-            if (useMaxCompletionTokens) put("max_completion_tokens", 350) else put("max_tokens", 350)
-            if (protocol == AiWireProtocol.DEEPSEEK_NATIVE) {
-                put("thinking", buildJsonObject { put("type", "disabled") })
+            if (useMaxCompletionTokens) put("max_completion_tokens", tokenLimit) else put("max_tokens", tokenLimit)
+            when {
+                protocol == AiWireProtocol.DEEPSEEK_NATIVE ->
+                    put("thinking", buildJsonObject { put("type", "disabled") })
+                thinkingControl == AiThinkingControl.TOGGLE_ENABLE_THINKING ->
+                    put("enable_thinking", false)
+                thinkingControl == AiThinkingControl.TOGGLE_THINKING_OBJECT ->
+                    put("thinking", buildJsonObject { put("type", "disabled") })
+                effortThinking ->
+                    put("reasoning_effort", "low")
             }
             put("messages", buildJsonArray {
                 add(buildJsonObject {
@@ -141,6 +152,7 @@ internal data class ShotReviewConfig(
     val modelId: String = AiModelPolicy.FLASH,
     val protocol: AiWireProtocol = AiWireProtocol.DEEPSEEK_NATIVE,
     val useMaxCompletionTokens: Boolean = false,
+    val thinkingControl: AiThinkingControl = AiThinkingControl.NONE,
 )
 
 internal interface ShotReviewLedger {
@@ -176,7 +188,15 @@ internal class AutomaticShotReview(
             var reserved = false
             var outcome = ShotReviewResult(ShotReviewStatus.UNKNOWN)
             try {
-                val request = ShotReviewWire.request(points, machineSeconds, config.language, config.modelId, config.protocol, config.useMaxCompletionTokens) ?: return@launch
+                val request = ShotReviewWire.request(
+                    points,
+                    machineSeconds,
+                    config.language,
+                    config.modelId,
+                    config.protocol,
+                    config.useMaxCompletionTokens,
+                    config.thinkingControl,
+                ) ?: return@launch
                 if (!current(config) || !ledger.reserve(id)) return@launch
                 reserved = true
                 signal()
