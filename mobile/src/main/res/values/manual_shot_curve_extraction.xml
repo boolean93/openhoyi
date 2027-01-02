@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="history_extract_curve">提取为高级曲线</string>
+    <string name="history_extract_curve_compact">提取曲线</string>
+    <string name="history_tune_advanced_curve">基于本次微调</string>
+    <string name="history_tune_advanced_curve_compact">基于本次微调</string>
+
+    <string name="manual_extract_name_prefix">手拨提取</string>
+    <string name="manual_extract_stage_preinfuse">预浸</string>
+    <string name="manual_extract_stage_bloom">闷蒸</string>
+    <string name="manual_extract_stage_main">主萃</string>
+    <string name="manual_extract_stage_taper">降压</string>
+    <string name="manual_extract_stage_finish">收尾</string>
+
+    <string name="advanced_actual_overlay_toggle">实测底图</string>
+    <string name="advanced_actual_overlay_toggle_desc">切换实测虚线底图显示</string>
+
+    <string name="manual_extract_granularity_label">拟合精度</string>
+    <string name="manual_extract_granularity_simple">更简</string>
+    <string name="manual_extract_granularity_standard">标准</string>
+    <string name="manual_extract_granularity_detailed">更贴合</string>
+
+    <string name="manual_extract_no_scale_notice">原记录未连秤，已按时长与水量提取</string>
+    <string name="manual_extract_notice_dismiss">关闭提示</string>
+    <string name="manual_extract_unavailable">无法从该记录提取曲线</string>
+</resources>

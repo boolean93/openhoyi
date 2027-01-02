@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="history_extract_curve">Extract Advanced Curve</string>
+    <string name="history_extract_curve_compact">Extract Curve</string>
+    <string name="history_tune_advanced_curve">Tune from Shot</string>
+    <string name="history_tune_advanced_curve_compact">Tune Curve</string>
+
+    <string name="manual_extract_name_prefix">Manual Extract</string>
+    <string name="manual_extract_stage_preinfuse">Preinfuse</string>
+    <string name="manual_extract_stage_bloom">Bloom</string>
+    <string name="manual_extract_stage_main">Main</string>
+    <string name="manual_extract_stage_taper">Taper</string>
+    <string name="manual_extract_stage_finish">Finish</string>
+
+    <string name="advanced_actual_overlay_toggle">Shot Overlay</string>
+    <string name="advanced_actual_overlay_toggle_desc">Toggle actual shot dashed overlay</string>
+
+    <string name="manual_extract_granularity_label">Fit</string>
+    <string name="manual_extract_granularity_simple">Simple</string>
+    <string name="manual_extract_granularity_standard">Standard</string>
+    <string name="manual_extract_granularity_detailed">Detailed</string>
+
+    <string name="manual_extract_no_scale_notice">Recorded without a scale; extracted by time &amp; water</string>
+    <string name="manual_extract_notice_dismiss">Dismiss notice</string>
+    <string name="manual_extract_unavailable">Unable to extract a curve from this shot</string>
+</resources>

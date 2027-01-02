@@ -66,6 +66,10 @@ internal class AdvancedCurveEditorPane(
     var selectedStageIndex: Int = 0
         private set
     private var safetyExpanded = false
+    private var overlayState = ManualExtractEditorOverlayState()
+
+    var onGranularitySelected: ((ExtractionGranularity) -> Unit)? = null
+    var onOverlayStateChanged: ((ManualExtractEditorOverlayState) -> Unit)? = null
 
     private val canvasView = AdvancedCurveCanvasView(activity, style).apply {
         tag = "product/form/curve-editor/advanced-canvas"
@@ -78,6 +82,11 @@ internal class AdvancedCurveEditorPane(
         visibility = View.GONE
     }
 
+    private val noScaleNoticeBanner: LinearLayout
+    private val dragHintView: TextView
+    private val overlayToggleBtn: Button
+    private val granularityBar: LinearLayout
+    private val granularityTrack: StudioTrackSegmentsView<ExtractionGranularity>
     private val bentoStrip: StudioBentoSummaryStrip
     private val stageStripScroll: HorizontalScrollView
     private val stageStripRow: LinearLayout
@@ -140,6 +149,67 @@ internal class AdvancedCurveEditorPane(
             addView(toolScroll, LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
 
+        // 1.5 Optional scale-less manual extract single-line dismissible notice (hidden when scale present)
+        noScaleNoticeBanner = LinearLayout(activity).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            tag = "product/form/curve-editor/manual-extract-no-scale-notice"
+            visibility = View.GONE
+            minimumHeight = dp(36)
+            setPadding(dp(12), dp(4), dp(4), dp(4))
+            background = style.shape(style.surface, outline = true, radius = if (style.studio) 12 else 10)
+            keepOwnBackdropTreatment()
+
+            val infoIcon = ImageView(activity).apply {
+                setImageDrawable(
+                    StudioOpticalIconDrawable(
+                        kind = StudioOpticalIconDrawable.Kind.INFO_I,
+                        color = style.muted,
+                        sizePx = dp(14),
+                        strokeWidthPx = 1.4f * density,
+                    ),
+                )
+                scaleType = ImageView.ScaleType.CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            val noticeText = TextView(activity).apply {
+                text = activity.getString(R.string.manual_extract_no_scale_notice)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = TaskTypography.face(activity, 400)
+                setTextColor(style.muted)
+                setSingleLine(true)
+                ellipsize = TextUtils.TruncateAt.END
+                OpticalTextCentering.centerChildLabel(this, Gravity.START or Gravity.CENTER_VERTICAL)
+            }
+            val dismissBtn = ImageButton(activity).apply {
+                tag = "product/form/curve-editor/manual-extract-no-scale-dismiss"
+                contentDescription = activity.getString(R.string.manual_extract_notice_dismiss)
+                setImageDrawable(
+                    StudioOpticalIconDrawable(
+                        kind = StudioOpticalIconDrawable.Kind.CLOSE_X,
+                        color = style.muted,
+                        sizePx = dp(12),
+                        strokeWidthPx = 1.5f * density,
+                    ),
+                )
+                scaleType = ImageView.ScaleType.CENTER
+                background = null
+                minimumWidth = dp(36)
+                minimumHeight = dp(36)
+                setPadding(0, 0, 0, 0)
+                setOnClickListener {
+                    overlayState = overlayState.onDismissNoScaleNotice()
+                    renderOverlayChrome()
+                    onOverlayStateChanged?.invoke(overlayState)
+                }
+            }
+            addView(infoIcon, LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(6) })
+            addView(noticeText, LayoutParams(0, -2, 1f))
+            addView(dismissBtn, LayoutParams(dp(36), dp(36)))
+        }
+        addView(noScaleNoticeBanner, LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
         // 2. Unified 4-Column Bento Summary Strip (2x2 on phone), monochrome warm-gray (zero green)
         bentoStrip = StudioBentoSummaryStrip(
             context = activity,
@@ -173,8 +243,33 @@ internal class AdvancedCurveEditorPane(
             ellipsize = TextUtils.TruncateAt.END
             OpticalTextCentering.centerChildLabel(this, Gravity.END or Gravity.CENTER_VERTICAL)
         }
+        dragHintView = dragHint
+        overlayToggleBtn = Button(activity).apply {
+            tag = "product/form/curve-editor/advanced-overlay-toggle"
+            text = activity.getString(R.string.advanced_actual_overlay_toggle)
+            contentDescription = activity.getString(R.string.advanced_actual_overlay_toggle_desc)
+            isAllCaps = false
+            stateListAnimator = null
+            elevation = 0f
+            setSingleLine(true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = TaskTypography.face(activity, 500)
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = dp(34)
+            minimumHeight = dp(34)
+            visibility = View.GONE
+            keepOwnBackdropTreatment()
+            setOnClickListener {
+                overlayState = overlayState.onToggleActualOverlay()
+                canvasView.showActualOverlay = overlayState.showActualOverlay
+                renderOverlayChrome()
+                onOverlayStateChanged?.invoke(overlayState)
+            }
+        }
         canvasHeader.addView(canvasTitle, LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
         canvasHeader.addView(dragHint, LayoutParams(-2, -2))
+        canvasHeader.addView(overlayToggleBtn, LayoutParams(-2, -2).apply { marginStart = dp(8) })
         leftCard.addView(canvasHeader, LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
 
         if (wideLandscape) {
@@ -182,6 +277,49 @@ internal class AdvancedCurveEditorPane(
         } else {
             leftCard.addView(canvasView, LayoutParams(-1, dp(184)))
         }
+
+        // Manual-extract 3-level granularity switcher at bottom edge of canvas (auto-hides on any manual edit)
+        granularityTrack = StudioTrackSegmentsView(
+            context = activity,
+            style = style,
+            items = listOf(
+                ExtractionGranularity.SIMPLE to activity.getString(R.string.manual_extract_granularity_simple),
+                ExtractionGranularity.STANDARD to activity.getString(R.string.manual_extract_granularity_standard),
+                ExtractionGranularity.DETAILED to activity.getString(R.string.manual_extract_granularity_detailed),
+            ),
+            tagPrefix = "product/form/curve-editor/granularity",
+        ).apply {
+            onSelected = { next ->
+                val updated = overlayState.onSelectGranularity(next)
+                if (updated != overlayState) {
+                    overlayState = updated
+                    onOverlayStateChanged?.invoke(overlayState)
+                    onGranularitySelected?.invoke(next)
+                }
+            }
+        }
+        granularityBar = LinearLayout(activity).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            tag = "product/form/curve-editor/manual-extract-granularity-bar"
+            visibility = View.GONE
+            if (wideLandscape) {
+                val fitLabel = TextView(activity).apply {
+                    text = activity.getString(R.string.manual_extract_granularity_label)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    typeface = TaskTypography.face(activity, 500)
+                    setTextColor(style.muted)
+                    setSingleLine(true)
+                    OpticalTextCentering.centerChildLabel(this, Gravity.START or Gravity.CENTER_VERTICAL)
+                }
+                addView(fitLabel, LayoutParams(-2, -2).apply { marginEnd = dp(10) })
+                addView(granularityTrack, LayoutParams(0, -2, 1f))
+            } else {
+                addView(granularityTrack, LayoutParams(-1, -2))
+            }
+        }
+        leftCard.addView(granularityBar, LayoutParams(-1, -2).apply { topMargin = dp(4) })
 
         // Hairline divider separating canvas & stage strip
         leftCard.addView(
@@ -577,6 +715,67 @@ internal class AdvancedCurveEditorPane(
         renderAll(scrollStrip = false)
     }
 
+    fun bindActualShotOverlay(trace: ActualShotOverlayTrace?, state: ManualExtractEditorOverlayState) {
+        overlayState = state.copy(hasOverlayTrace = trace != null)
+        canvasView.actualOverlayTrace = trace
+        canvasView.showActualOverlay = overlayState.showActualOverlay
+        renderOverlayChrome()
+    }
+
+    fun markUserManualEdit() {
+        val next = overlayState.onUserManualEdit()
+        if (next != overlayState) {
+            overlayState = next
+            renderOverlayChrome()
+            onOverlayStateChanged?.invoke(overlayState)
+        }
+    }
+
+    private fun renderOverlayChrome() {
+        noScaleNoticeBanner.visibility = if (overlayState.showNoScaleNotice) View.VISIBLE else View.GONE
+        granularityBar.visibility = if (overlayState.showGranularityBar) View.VISIBLE else View.GONE
+        if (overlayState.showGranularityBar) {
+            granularityTrack.select(overlayState.granularity, animate = false)
+        }
+        val showToggle = overlayState.showOverlayToggle
+        overlayToggleBtn.visibility = if (showToggle) View.VISIBLE else View.GONE
+        dragHintView.visibility = if (!wideLandscape && showToggle) View.GONE else View.VISIBLE
+        if (showToggle) {
+            val active = overlayState.showActualOverlay
+            val vInset = dp(4) // 34dp touch height -> crisp 26dp monochrome warm-gray micro-capsule
+            val fillColor = when {
+                active && dark -> 0xFF2B2B30.toInt()
+                active -> 0xFF18181B.toInt()
+                else -> style.page
+            }
+            val borderColor = when {
+                active && dark -> 0xFF52525B.toInt()
+                active -> 0xFF18181B.toInt()
+                else -> style.border
+            }
+            val inkColor = when {
+                active -> 0xFFF4F4F5.toInt()
+                else -> style.muted
+            }
+            val pill = GradientDrawable().apply {
+                setColor(fillColor)
+                cornerRadius = dp(999).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), borderColor)
+            }
+            val insetPill = android.graphics.drawable.InsetDrawable(pill, 0, vInset, 0, vInset)
+            overlayToggleBtn.background = RippleDrawable(
+                ColorStateList.valueOf(wallpaperTint(if (active) Color.WHITE else style.ink, 32)),
+                insetPill,
+                insetPill,
+            )
+            overlayToggleBtn.setTextColor(inkColor)
+            overlayToggleBtn.alpha = if (active) 1f else 0.82f
+            overlayToggleBtn.isSelected = active
+            val hPad = dp(StudioCapsuleGeometry.textPaddingDp(26f, 8f))
+            OpticalTextCentering.centerPillButton(overlayToggleBtn, hPad, vInset, hPad, vInset)
+        }
+    }
+
     fun selectStage(index: Int, scrollStrip: Boolean = true) {
         val bounded = index.coerceIn(0, (profile.stages.size - 1).coerceAtLeast(0))
         selectedStageIndex = bounded
@@ -592,6 +791,7 @@ internal class AdvancedCurveEditorPane(
         profile = next
         temperatureC = nextTemperatureC.coerceIn(75, 105)
         selectedStageIndex = selectedStageIndex.coerceIn(0, (next.stages.size - 1).coerceAtLeast(0))
+        markUserManualEdit()
         renderAll(scrollStrip = scrollStrip)
         onProfileChanged(next, temperatureC)
     }

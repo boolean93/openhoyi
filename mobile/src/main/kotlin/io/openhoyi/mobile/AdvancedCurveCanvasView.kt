@@ -52,6 +52,22 @@ internal class AdvancedCurveCanvasView(
             }
         }
 
+    var actualOverlayTrace: ActualShotOverlayTrace? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var showActualOverlay: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     var onStageTapped: ((Int) -> Unit)? = null
     var onStageTargetDragged: ((index: Int, targetTenths: Int) -> Unit)? = null
 
@@ -70,6 +86,14 @@ internal class AdvancedCurveCanvasView(
         style = Paint.Style.STROKE
         strokeWidth = dp(1f)
     }
+    private val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(1.35f)
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        pathEffect = DashPathEffect(floatArrayOf(dp(4.5f), dp(3.5f)), 0f)
+    }
+    private val overlayPath = Path()
 
     private val plotRect = RectF()
     private var stageLefts = FloatArray(0)
@@ -105,7 +129,9 @@ internal class AdvancedCurveCanvasView(
         val stages = profile.stages
         if (stages.isEmpty()) return
 
-        val hasFlow = stages.any { it.action == AdvancedCurveProfile.StageAction.FLOW }
+        val overlay = actualOverlayTrace?.takeIf { showActualOverlay && it.samples.size >= 2 }
+        val hasFlow = stages.any { it.action == AdvancedCurveProfile.StageAction.FLOW } ||
+            (overlay?.hasFlowData == true)
         val leftPad = dp(34f)
         val rightPad = if (hasFlow) dp(34f) else dp(12f)
         val topPad = dp(24f)
@@ -177,6 +203,11 @@ internal class AdvancedCurveCanvasView(
             stageLefts[i] = curX
             stageRights[i] = if (i == n - 1) plotRect.right else curX + segW
             curX = stageRights[i]
+        }
+
+        // Draw recorded shot dashed backdrop strictly behind foreground stage fills, step lines, and dividers.
+        if (overlay != null) {
+            drawActualOverlay(canvas, overlay)
         }
 
         // Draw stage bands, step lines, and labels
@@ -308,6 +339,54 @@ internal class AdvancedCurveCanvasView(
             }
         }
         stepPath.reset()
+    }
+
+    private fun drawActualOverlay(canvas: Canvas, trace: ActualShotOverlayTrace) {
+        val samples = trace.samples
+        if (samples.size < 2) return
+        canvas.save()
+        canvas.clipRect(plotRect)
+
+        // Pressure dashed trace (1.35dp, ~38% alpha, zero fill)
+        overlayPath.reset()
+        samples.forEachIndexed { idx, s ->
+            val x = ActualOverlayAxisMapper.mapSampleX(
+                elapsedMs = s.elapsedMs,
+                trace = trace,
+                stageLefts = stageLefts,
+                stageRights = stageRights,
+                plotLeft = plotRect.left,
+                plotRight = plotRect.right,
+            )
+            val y = plotRect.bottom - (s.pressureBar / pressureMax).coerceIn(0f, 1f) * plotRect.height()
+            if (idx == 0) overlayPath.moveTo(x, y) else overlayPath.lineTo(x, y)
+        }
+        overlayPaint.color = pressureColor
+        overlayPaint.alpha = if (dark) 102 else 96
+        canvas.drawPath(overlayPath, overlayPaint)
+
+        // Flow dashed trace (1.35dp, ~37% alpha, zero fill)
+        if (trace.hasFlowData) {
+            overlayPath.reset()
+            samples.forEachIndexed { idx, s ->
+                val x = ActualOverlayAxisMapper.mapSampleX(
+                    elapsedMs = s.elapsedMs,
+                    trace = trace,
+                    stageLefts = stageLefts,
+                    stageRights = stageRights,
+                    plotLeft = plotRect.left,
+                    plotRight = plotRect.right,
+                )
+                val y = plotRect.bottom - (s.flowMlPerSecond / flowMax).coerceIn(0f, 1f) * plotRect.height()
+                if (idx == 0) overlayPath.moveTo(x, y) else overlayPath.lineTo(x, y)
+            }
+            overlayPaint.color = flowColor
+            overlayPaint.alpha = if (dark) 98 else 94
+            canvas.drawPath(overlayPath, overlayPaint)
+        }
+
+        overlayPath.reset()
+        canvas.restore()
     }
 
     private fun formatExitShort(stage: AdvancedCurveProfile.Stage, index: Int, total: Int): String = when (stage.exitType) {

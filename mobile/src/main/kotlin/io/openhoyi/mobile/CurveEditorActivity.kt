@@ -45,6 +45,9 @@ class CurveEditorActivity : ThemedActivity() {
     private var advancedStageIndex = 0
     private var manualEdit: CustomCurveStore.ManualEdit? = null
     private var sourceDocument: CustomCurveDocument? = null
+    private var manualExtractSession: HistoryShotCurveBridge.ManualExtractSession? = null
+    private var actualOverlayTrace: ActualShotOverlayTrace? = null
+    private var overlayState = ManualExtractEditorOverlayState()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,12 +63,54 @@ class CurveEditorActivity : ThemedActivity() {
         aiDraftToken = intent.getStringExtra(AI_DRAFT)
         val aiDraft = AiCurveEditorDrafts.get(aiDraftToken)
         aiDraftKind = aiDraft?.card?.kind ?: savedInstanceState?.getString("aiDraftKind")?.let { runCatching { AiCurveCard.Kind.valueOf(it) }.getOrNull() }
-        val sourceId = if (aiRequested) aiDraft?.card?.before?.id else intent.getStringExtra(CURVE_ID)
+        val shotEditorMode = intent.getStringExtra(HistoryShotCurveBridge.EXTRA_SHOT_EDITOR_MODE)
+        val isManualExtractRequest = !aiRequested && shotEditorMode == HistoryShotCurveBridge.MODE_MANUAL_EXTRACT
+        val isHistoryTuneRequest = !aiRequested && shotEditorMode == HistoryShotCurveBridge.MODE_HISTORY_TUNE
+        val restoredGranularity = savedInstanceState?.getString("extractGranularity")
+            ?.let { runCatching { ExtractionGranularity.valueOf(it) }.getOrNull() }
+            ?: ExtractionGranularity.STANDARD
+        val restoredUserEdited = savedInstanceState?.getBoolean("extractUserEdited") ?: false
+        val restoredShowActual = savedInstanceState?.getBoolean("overlayShowActual") ?: true
+        val restoredNoScaleDismissed = savedInstanceState?.getBoolean("extractNoScaleDismissed") ?: false
+        val sourceId = when {
+            aiRequested -> aiDraft?.card?.before?.id
+            isManualExtractRequest -> null
+            else -> intent.getStringExtra(CURVE_ID)
+        }
         draftId = savedInstanceState?.getString("draftId") ?: draftId
         val restoredSource = savedInstanceState?.getString("sourceDocument")?.let {
             runCatching { CustomCurveDocument.decode(it) }.getOrNull()
         }
-        val localSource = !aiRequested && sourceId?.startsWith("draft-") == true
+        if (isManualExtractRequest) {
+            manualExtractSession = HistoryShotCurveBridge.loadManualExtractSession(
+                activity = this,
+                intent = intent,
+                draftId = draftId,
+                granularity = restoredGranularity,
+            )
+            val session = manualExtractSession
+            if (session != null) {
+                actualOverlayTrace = session.initialResult.overlayTrace
+                overlayState = ManualExtractEditorOverlayState(
+                    isManualExtractMode = true,
+                    hasOverlayTrace = true,
+                    granularity = restoredGranularity,
+                    userEdited = restoredUserEdited,
+                    showActualOverlay = restoredShowActual,
+                    extractedWithoutScale = session.initialResult.extractedWithoutScale,
+                    noScaleNoticeDismissed = restoredNoScaleDismissed,
+                )
+            }
+        } else if (isHistoryTuneRequest) {
+            val tuneSession = HistoryShotCurveBridge.loadHistoryTuneSession(this, intent)
+            actualOverlayTrace = tuneSession?.overlayTrace
+            overlayState = ManualExtractEditorOverlayState(
+                isManualExtractMode = false,
+                hasOverlayTrace = actualOverlayTrace != null,
+                showActualOverlay = restoredShowActual,
+            )
+        }
+        val localSource = !aiRequested && !isManualExtractRequest && sourceId?.startsWith("draft-") == true
         if (localSource && sourceId != null) {
             manualEdit = if (savedInstanceState == null) store.manualEditSnapshot(sourceId)
             else if (restoredSource?.id == sourceId && savedInstanceState.containsKey("manualEditRevision")) {
@@ -74,8 +119,8 @@ class CurveEditorActivity : ThemedActivity() {
                 }
             } else null
         }
-        val source = restoredSource ?: aiDraft?.seed ?: when {
-            aiRequested -> null
+        val source = restoredSource ?: aiDraft?.seed ?: manualExtractSession?.seedDocument ?: when {
+            aiRequested || isManualExtractRequest -> null
             sourceId == null -> CustomCurveDocument(
                 draftId,
                 getString(R.string.profiles_default_name),
@@ -94,7 +139,18 @@ class CurveEditorActivity : ThemedActivity() {
             }
         }
         if (source == null) {
-            HoyiUi.label(this, body, getString(if (aiRequested) R.string.ai_curve_editor_expired else R.string.profiles_missing), 17)
+            HoyiUi.label(
+                this,
+                body,
+                getString(
+                    when {
+                        aiRequested -> R.string.ai_curve_editor_expired
+                        isManualExtractRequest -> R.string.manual_extract_unavailable
+                        else -> R.string.profiles_missing
+                    },
+                ),
+                17,
+            )
             return
         }
         if (aiRequested && aiDraft?.available() != true) {
@@ -1258,6 +1314,7 @@ class CurveEditorActivity : ThemedActivity() {
                 advancedProfile = AdvancedCurveCatalog.localizedProfile(this, preset)
                 advancedTempC = preset.temperatureC
                 advancedStageIndex = 0
+                advancedPane.markUserManualEdit()
                 advancedPane.bind(advancedProfile, advancedTempC, 0)
                 val curName = name.text.toString().trim()
                 if (curName.isEmpty() || curName == getString(R.string.profiles_default_name) || curName in presetNames) {
@@ -1266,6 +1323,26 @@ class CurveEditorActivity : ThemedActivity() {
                 error.text = ""
             },
         )
+        advancedPane.onOverlayStateChanged = { overlayState = it }
+        advancedPane.onGranularitySelected = { nextGranularity ->
+            val session = manualExtractSession
+            if (session != null && !overlayState.userEdited) {
+                val reextracted = HistoryShotCurveBridge.reextract(this, session, nextGranularity)
+                if (reextracted != null) {
+                    advancedProfile = reextracted.profile
+                    advancedTempC = reextracted.temperatureC
+                    advancedStageIndex = 0
+                    actualOverlayTrace = reextracted.overlayTrace
+                    overlayState = overlayState.copy(
+                        granularity = nextGranularity,
+                        extractedWithoutScale = reextracted.extractedWithoutScale,
+                    )
+                    advancedPane.bind(advancedProfile, advancedTempC, 0)
+                    advancedPane.bindActualShotOverlay(actualOverlayTrace, overlayState)
+                    error.text = ""
+                }
+            }
+        }
         sections.advancedBodyHost.addView(advancedPane, LinearLayout.LayoutParams(-1, -1))
 
         if (sections.wideLandscape) {
@@ -1355,6 +1432,7 @@ class CurveEditorActivity : ThemedActivity() {
             }
             if (advancedMode) {
                 advancedPane.bind(advancedProfile, advancedTempC, advancedStageIndex)
+                advancedPane.bindActualShotOverlay(actualOverlayTrace, overlayState)
             }
         }
 
@@ -1806,6 +1884,10 @@ class CurveEditorActivity : ThemedActivity() {
         outState.putString("advancedProfileJson", advancedProfile.toJson().toString())
         outState.putInt("advancedTempC", advancedTempC)
         outState.putInt("advancedStageIndex", advancedStageIndex)
+        outState.putBoolean("overlayShowActual", overlayState.showActualOverlay)
+        outState.putString("extractGranularity", overlayState.granularity.name)
+        outState.putBoolean("extractUserEdited", overlayState.userEdited)
+        outState.putBoolean("extractNoScaleDismissed", overlayState.noScaleNoticeDismissed)
         sourceDocument?.let { outState.putString("sourceDocument", it.encode()) }
         manualEdit?.let {
             outState.putString("manualEditEpoch", it.epoch)
