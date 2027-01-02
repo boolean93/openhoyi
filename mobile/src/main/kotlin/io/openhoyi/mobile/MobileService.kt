@@ -1679,16 +1679,13 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             scaleCapabilities = hub?.scaleCapabilities ?: snapshot.scaleCapabilities,
             scaleNonGramUnit = null,
         )
-        if (role == DeviceRole.BOOKOO && state == DeviceState.FAILED && prevScaleState != DeviceState.FAILED &&
-            hub?.scaleProtocolId == LumicurveScaleProtocolAdapter.id) {
-            val reason = hub?.scaleFailureReason.orEmpty()
+        if (role == DeviceRole.BOOKOO && hub?.scaleProtocolId == LumicurveScaleProtocolAdapter.id) {
             when {
-                reason.startsWith("lumicurve unsupported") || reason.startsWith("lumicurve incomplete identity") ||
-                    reason.startsWith("lumicurve identity") || reason.startsWith("scale identity characteristic") ->
+                state == DeviceState.UNSUPPORTED && prevScaleState != DeviceState.UNSUPPORTED ->
                     event(ResourceMessage(R.string.scale_lumicurve_firmware_unsupported))
-                reason.startsWith("lumicurve") ->
+                state == DeviceState.FAILED && prevScaleState != DeviceState.FAILED &&
+                    hub?.scaleFailureReason.orEmpty().startsWith("lumicurve non-basic mode") ->
                     event(ResourceMessage(R.string.scale_lumicurve_basic_mode_required))
-                else -> Unit
             }
         }
         if (role == DeviceRole.BOOKOO && state == DeviceState.READY) {
@@ -2970,6 +2967,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if(!automatic)autoConnect.pause(DeviceRole.COFFEE,false)
         return true
     }
+    fun scaleModeReady(address: String, protocolId: String?): Boolean {
+        if (protocolId != LumicurveScaleProtocolAdapter.id) return true
+        val current = hub ?: return false
+        return current.scaleModeReady(address)
+    }
+
     fun connectScale(address: String, protocolId: String) {
         if (io.openhoyi.session.ScaleSelectionPolicy.adapter(protocolId) == null) {
             event(ResourceMessage(R.string.scale_protocol_unsupported)); return

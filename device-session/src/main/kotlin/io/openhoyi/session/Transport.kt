@@ -15,7 +15,25 @@ sealed interface GattOperation {
     }
 }
 sealed interface OperationResult {
-    data class Success(val characteristics: List<CharacteristicInfo> = emptyList(), val readBytes: ByteArray? = null) : OperationResult
+    class Success(
+        val characteristics: List<CharacteristicInfo> = emptyList(),
+        readBytes: ByteArray? = null,
+    ) : OperationResult {
+        private val payload: ByteArray? = readBytes?.copyOf()
+        val readBytes: ByteArray? get() = payload?.copyOf()
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Success) return false
+            return characteristics == other.characteristics && payload.contentEquals(other.payload)
+        }
+
+        override fun hashCode(): Int =
+            31 * characteristics.hashCode() + payload.contentHashCode()
+
+        override fun toString(): String =
+            "Success(characteristics=$characteristics, readBytesLength=${payload?.size})"
+    }
     data class Failed(val reason: String) : OperationResult
     data class Unknown(val reason: String) : OperationResult
     data class Cancelled(val reason: String) : OperationResult

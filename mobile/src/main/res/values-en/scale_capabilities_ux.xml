@@ -11,9 +11,10 @@
     <string name="scale_tag_battery">Battery</string>
     <string name="scale_tag_confirm_grams">Confirm g unit</string>
     <string name="scale_tag_community_protocol">Community protocol</string>
-    <string name="scale_tag_basic_mode">Basic mode</string>
-    <string name="scale_lumicurve_basic_mode_required">Switch the MAVO Lumicurve scale to basic weighing mode (Basic) first, then tap Connect</string>
-    <string name="scale_lumicurve_firmware_unsupported">Lumicurve model or firmware cannot stream live weight (requires CK850 ≥053.24, EN ≥011.09, JP ≥012.10). Update firmware in the MAVO app first</string>
+    <string name="scale_tag_basic_mode">Basic mode only</string>
+    <string name="scale_lumicurve_switch_basic_hint">Switch to Basic mode</string>
+    <string name="scale_lumicurve_basic_mode_required">MAVO Lumicurve only works in Basic weighing mode. Switch on the scale and retry.</string>
+    <string name="scale_lumicurve_firmware_unsupported">Lumicurve firmware is too old. Update to the latest firmware in the MAVO app and retry.</string>
     <string name="scale_capability_target_stop">Stop by target weight</string>
     <string name="scale_capability_auto_tare">Auto-tare on brew</string>
     <string name="scale_capability_manual_only">Manual only</string>

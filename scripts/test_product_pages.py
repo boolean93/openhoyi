@@ -325,13 +325,15 @@ class ProductPagesTest(unittest.TestCase):
 
     def test_scale_copy_names_models_and_verification(self):
         compatibility = self.section("compatibility")
-        for text in ("BOOKOO", "Felicita", "TIMEMORE", "Acaia", "DiFluid",
+        for text in ("BOOKOO", "Felicita", "TIMEMORE", "Acaia", "DiFluid", "MAVO",
                      "指定的型号与协议", "非品牌全系列", "独立秤工具"):
             self.assertIn(text, compatibility)
         self.assertNotIn("待验证", compatibility)
         self.assertNotIn("待实机验证", compatibility)
         self.assertNotIn("全品牌兼容", self.html)
         self.assertNotIn("全系列均兼容", self.html)
+        self.assertIn("grid-template-columns: repeat(3, minmax(0, 1fr));", self.css)
+        self.assertNotIn(".brand-strip li:last-child", self.css)
 
     def test_compatibility_table_keeps_all_rows_and_statuses(self):
         compatibility = self.section("compatibility")
@@ -351,7 +353,7 @@ class ProductPagesTest(unittest.TestCase):
             "Acaia A，PROCHBT / ACAIA": "克单位重量、电量、手动/自动去皮、按重停机（协议支持）",
             "Acaia AP，LUNAR / PEARL / PYXIS": "克单位重量、电量、手动/自动去皮、按重停机（协议支持）",
             "DiFluid，Microbalance / difluid / Mb Ti": "克单位重量、电量、手动/自动去皮、按重停机（协议支持；最低固件 V300 / V010）",
-            "MAVO 光曲 Lumicurve，CK850 / CK850_EN / CK850_JP": "克单位重量、电量、手动/自动去皮、按重停机（协议支持；仅限基础称重模式，最低固件 CK850 053.24 / EN 011.09 / JP 012.10）",
+            "MAVO 光曲 Lumicurve，CK850 / CK850_EN / CK850_JP": "克单位重量、手动/自动去皮、按重停机（社区协议 · 待真机实测确认；仅限基础称重模式，暂不支持电量显示，最低固件 CK850 053.24 / EN 011.09 / JP 012.10）",
         }
         for model, capability in rows.items():
             self.assertIn(model, compatibility)

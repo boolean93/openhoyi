@@ -4,6 +4,12 @@ import io.openhoyi.protocol.*
 
 data class ScaleHeartbeat(val command:EncodedCommand,val intervalMs:Long)
 
+sealed interface ScaleIdentityResult {
+    data object Supported:ScaleIdentityResult
+    data class TransientFailure(val reason:String):ScaleIdentityResult
+    data class Unsupported(val reason:String):ScaleIdentityResult
+}
+
 sealed interface ScaleProtocolEvent {
     data object ReadingInvalidated:ScaleProtocolEvent
     data object FrameBoundaryResynchronized:ScaleProtocolEvent
@@ -42,6 +48,8 @@ interface ScaleProtocolAdapter {
     /** Optional serialized revival sequence sent on a heartbeat tick if READY weight stream stalls. */
     val streamRevivalCommands:List<EncodedCommand> get()=emptyList()
     val requiresWriteWithoutResponse:Boolean get()=false
+    /** Require GATT PROPERTY_WRITE (WRITE_TYPE_DEFAULT with-response) at discovery time. */
+    val requiresWriteWithResponse:Boolean get()=false
     /** Prefer WRITE_TYPE_NO_RESPONSE when advertised by the write characteristic, falling back to with-response otherwise. */
     val preferWriteWithoutResponse:Boolean get()=false
     /** Best-effort BLE MTU negotiation before subscription; failure or timeout never blocks subscription. */
@@ -59,8 +67,8 @@ interface ScaleProtocolAdapter {
     val preSubscribeReadEndpoints:List<Endpoint> get()=emptyList()
     /** Optional one-shot battery endpoint read after identity approval; read failure never blocks subscription. */
     val batteryReadEndpoint:Endpoint? get()=null
-    /** Return null to permit notification subscription, or a bounded diagnostic reason to reject the link. */
-    fun verifyIdentity(values:Map<Endpoint,ByteArray>,characteristics:List<CharacteristicInfo>):String?=null
+    /** Verify identity read values before notification subscription; distinguish permanent incompatibility from transient read issues. */
+    fun verifyIdentity(values:Map<Endpoint,ByteArray>,characteristics:List<CharacteristicInfo>):ScaleIdentityResult=ScaleIdentityResult.Supported
     fun decode(bytes:ByteArray,receivedAtMs:Long):DecodeResult<ScaleObservation>
     fun permitsWrite(operation:GattOperation.Write):Boolean
 }

@@ -2,10 +2,12 @@ package io.openhoyi.mobile
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
 import io.openhoyi.protocol.ScaleCapabilities
 import io.openhoyi.protocol.ScaleEvidence
 import io.openhoyi.session.LumicurveScaleProtocolAdapter
@@ -163,19 +165,26 @@ internal object ScaleCapabilityPresentation {
                 else -> ScaleStatusTone.INACTIVE
             }
             val textColor = when (tone) {
-                ScaleStatusTone.LIVE -> ScaleStudioChrome.toneColor(style, ScaleStatusTone.LIVE)
+                ScaleStatusTone.LIVE -> if (style.studio) style.ink else ScaleStudioChrome.toneColor(style, ScaleStatusTone.LIVE)
                 ScaleStatusTone.CAUTION -> ScaleStudioChrome.toneColor(style, ScaleStatusTone.CAUTION)
                 ScaleStatusTone.INACTIVE -> style.muted
             }
             val fill = when (tone) {
-                ScaleStatusTone.LIVE -> wallpaperTint(textColor, if (dark) 40 else 22)
+                ScaleStatusTone.LIVE -> if (style.studio) {
+                    if (dark) 0xFF26262A.toInt() else 0xFFEAEAE6.toInt()
+                } else {
+                    wallpaperTint(textColor, if (dark) 40 else 22)
+                }
                 ScaleStatusTone.CAUTION -> wallpaperTint(textColor, if (dark) 46 else 24)
-                ScaleStatusTone.INACTIVE -> style.selected
+                ScaleStatusTone.INACTIVE -> Color.TRANSPARENT
             }
             val chip = style.text(context.getString(item.labelRes), chipType).apply {
                 setTextColor(textColor)
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(style.dp(8), style.dp(3), style.dp(8), style.dp(3))
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                maxLines = 1
+                minHeight = style.dp(22)
+                setPadding(style.dp(8), style.dp(2), style.dp(8), style.dp(2))
                 background = GradientDrawable().apply {
                     cornerRadius = style.dp(8).toFloat()
                     setColor(fill)
@@ -187,5 +196,30 @@ internal object ScaleCapabilityPresentation {
             container.addView(chip, ViewGroup.LayoutParams(-2, -2))
         }
         return container
+    }
+
+    fun buildModeHintRow(
+        context: Context,
+        style: TaskProductVisualStyle,
+        labelRes: Int,
+        viewTag: String? = null,
+    ): View {
+        val cautionColor = ScaleStudioChrome.toneColor(style, ScaleStatusTone.CAUTION)
+        val dotSize = style.dp(6)
+        val dot = View(context).apply {
+            background = ScaleStudioChrome.statusDotDrawable(style, ScaleStatusTone.CAUTION, 6)
+        }
+        val label = style.text(context.getString(labelRes), TaskProductVisualStyle.Type(12, 500, 17)).apply {
+            setTextColor(cautionColor)
+            includeFontPadding = false
+        }
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            if (viewTag != null) tag = viewTag
+            addView(dot, LinearLayout.LayoutParams(dotSize, dotSize).apply { marginEnd = style.dp(6) })
+            addView(label, LinearLayout.LayoutParams(-2, -2))
+        }
     }
 }

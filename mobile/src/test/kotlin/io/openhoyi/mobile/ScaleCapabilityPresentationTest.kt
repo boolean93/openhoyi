@@ -105,12 +105,25 @@ class ScaleCapabilityPresentationTest {
         assertTrue(ScaleCapabilityPresentation.tagsForProtocol("unknown-scale").isEmpty())
     }
 
-    @Test fun lumicurveShowsStopByWeightCommunityAndBasicModeCautionTags() {
+    @Test fun lumicurveShowsStopByWeightCommunityAndBasicModeCautionTagsWithoutBattery() {
         val tags = ScaleCapabilityPresentation.tagsForProtocol(io.openhoyi.session.LumicurveScaleProtocolAdapter.id)
+        assertEquals(
+            listOf(
+                R.string.scale_tag_live_weight,
+                R.string.scale_tag_remote_tare,
+                R.string.scale_tag_target_stop,
+                R.string.scale_tag_community_protocol,
+                R.string.scale_tag_basic_mode,
+            ),
+            tags.map { it.labelRes },
+        )
         val target = tags.single { it.labelRes == R.string.scale_tag_target_stop }
         assertTrue(target.supported && !target.caution)
+        val community = tags.single { it.labelRes == R.string.scale_tag_community_protocol }
+        assertTrue(!community.supported && !community.caution)
         val basic = tags.single { it.labelRes == R.string.scale_tag_basic_mode }
         assertTrue(!basic.supported && basic.caution)
+        assertTrue(tags.none { it.labelRes == R.string.scale_tag_battery })
         assertTrue(tags.none { it.labelRes == R.string.scale_tag_no_target_stop })
     }
 }

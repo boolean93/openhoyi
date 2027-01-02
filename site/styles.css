@@ -2512,7 +2512,7 @@ h3 {
 
 .brand-strip {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-top: 14px;
 }
@@ -3489,10 +3489,6 @@ body:has(.viewer[open]) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .brand-strip li:last-child {
-    grid-column: span 2;
-  }
-
   .scale-disclosure,
   .faq {
     padding: 0 16px;
@@ -3624,10 +3620,6 @@ body:has(.viewer[open]) {
   .support-cards,
   .brand-strip {
     grid-template-columns: 1fr;
-  }
-
-  .brand-strip li:last-child {
-    grid-column: auto;
   }
 
   .download-package > div {

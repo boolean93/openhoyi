@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import io.openhoyi.protocol.LumicurveAdvertisement
 import io.openhoyi.protocol.LumicurveCodec
 import io.openhoyi.session.DeviceRole
 import io.openhoyi.session.LumicurveScaleProtocolAdapter
@@ -20,6 +21,73 @@ import java.util.Locale
 
 data class DiscoveredDevice(val address:String,val advertisedName:String,val rssi:Int,val candidateRole:DeviceRole,
     val scaleProtocolId:String?=null,val scaleModeReady:Boolean=true)
+
+/**
+ * Tracks fresh Lumicurve Basic-mode advertisement verdicts.
+ * - Never defaults to ready on cache miss or expiration (blocks blind connections).
+ * - Automatic reconnect follows de1app#384 `may_connect`: requires >=2 consecutive mode==0 frames,
+ *   spanning >=500ms, with the latest frame <=1500ms old.
+ */
+internal class LumicurveAdvertisementGate {
+    companion object {
+        const val MANUAL_FRESHNESS_MS = 15_000L
+        const val AUTO_CONNECT_FRESHNESS_MS = 1_500L
+        const val AUTO_CONNECT_MIN_SPAN_MS = 500L
+        const val AUTO_CONNECT_MIN_FRAMES = 2
+    }
+
+    private data class Entry(
+        val lastSeenAtMs: Long,
+        val isBasicMode: Boolean,
+        val firstConsecutiveBasicAtMs: Long?,
+        val consecutiveBasicFrames: Int,
+    )
+
+    private val entries = HashMap<String, Entry>()
+
+    fun record(address: String, adv: LumicurveAdvertisement?, nowMs: Long): Boolean {
+        val key = address.uppercase(Locale.ROOT)
+        if (adv != null && adv.isBasicMode) {
+            val prev = entries[key]
+            val continuous = prev != null && prev.isBasicMode &&
+                (nowMs - prev.lastSeenAtMs) in 0..AUTO_CONNECT_FRESHNESS_MS
+            val firstBasic = if (continuous) prev.firstConsecutiveBasicAtMs ?: nowMs else nowMs
+            val count = if (continuous) prev.consecutiveBasicFrames + 1 else 1
+            entries[key] = Entry(
+                lastSeenAtMs = nowMs,
+                isBasicMode = true,
+                firstConsecutiveBasicAtMs = firstBasic,
+                consecutiveBasicFrames = count,
+            )
+            return true
+        }
+        entries[key] = Entry(
+            lastSeenAtMs = nowMs,
+            isBasicMode = false,
+            firstConsecutiveBasicAtMs = null,
+            consecutiveBasicFrames = 0,
+        )
+        return false
+    }
+
+    fun isModeReady(address: String, nowMs: Long): Boolean {
+        val entry = entries[address.uppercase(Locale.ROOT)] ?: return false
+        val age = nowMs - entry.lastSeenAtMs
+        if (age < 0 || age > MANUAL_FRESHNESS_MS) return false
+        return entry.isBasicMode
+    }
+
+    fun mayAutoConnect(address: String, nowMs: Long): Boolean {
+        val entry = entries[address.uppercase(Locale.ROOT)] ?: return false
+        val age = nowMs - entry.lastSeenAtMs
+        if (age < 0 || age > AUTO_CONNECT_FRESHNESS_MS) return false
+        if (!entry.isBasicMode) return false
+        val first = entry.firstConsecutiveBasicAtMs ?: return false
+        val span = entry.lastSeenAtMs - first
+        return entry.consecutiveBasicFrames >= AUTO_CONNECT_MIN_FRAMES && span >= AUTO_CONNECT_MIN_SPAN_MS
+    }
+}
+
 /** A single application/service-owned coordinator scans both device roles. Names are candidates, never protocol proof. */
 class ScanCoordinator(context:Context,private val disabled:Boolean=false,private val diagnostic:(String)->Unit={}):AutoCloseable {
     private val context=context.applicationContext
@@ -90,9 +158,9 @@ class ScanCoordinator(context:Context,private val disabled:Boolean=false,private
                     val timemoreManufacturerData=result.scanRecord?.getManufacturerSpecificData(ScaleAdvertisementClassifier.TIMEMORE_MANUFACTURER_ID)
                     val deviceName=result.device.name
                     val localName=result.scanRecord?.deviceName
-                    val name=ScaleAdvertisementClassifier.discoveryName(deviceName,localName,serviceUuids,timemoreManufacturerData)
+                    val name=ScaleAdvertisementClassifier.discoveryName(deviceName,localName,serviceUuids,timemoreManufacturerData,address)
                     val known=remembered?.takeIf { it.address.equals(address,ignoreCase=true) }
-                    val protocolId=known?.protocolId ?: ScaleAdvertisementClassifier.protocolId(name,serviceUuids,timemoreManufacturerData)
+                    val protocolId=known?.protocolId ?: ScaleAdvertisementClassifier.protocolId(name,serviceUuids,timemoreManufacturerData,address)
                     ScaleAdvertisementClassifier.timemoreScanDiagnostic(deviceName,localName,serviceUuids,timemoreManufacturerData,protocolId)?.let { summary ->
                         if(loggedTimemoreScans.size<16 && loggedTimemoreScans.add(summary)) {
                             runCatching { diagnostic("scale.scan.timemore=$summary") }
@@ -105,16 +173,13 @@ class ScanCoordinator(context:Context,private val disabled:Boolean=false,private
                     }
                     val role=when{known!=null->DeviceRole.BOOKOO;name.contains("HOYI",true)->DeviceRole.COFFEE;protocolId!=null->DeviceRole.BOOKOO;else->return@post }
                     var modeReady=true
-                    if(role==DeviceRole.BOOKOO &&
-                        (protocolId==LumicurveScaleProtocolAdapter.id || LumicurveCodec.isCandidateName(name))) {
+                    if(role==DeviceRole.BOOKOO && protocolId==LumicurveScaleProtocolAdapter.id) {
+                        val now=SystemClock.elapsedRealtime()
                         val adv=LumicurveCodec.parseAdvertisement(name,address,result.scanRecord?.bytes,manufacturerEntries(result.scanRecord))
-                        val basic=adv?.isBasicMode==true
-                        lumicurveBasicByAddress[address.uppercase(Locale.ROOT)]=SystemClock.elapsedRealtime() to basic
-                        if(protocolId==LumicurveScaleProtocolAdapter.id) {
-                            modeReady=basic
-                            // Never auto-connect into pour-over/other modes where FFF3 does not carry plain weight.
-                            if(requestedOwner==Owner.AUTOMATIC && !basic)return@post
-                        }
+                        val basic=lumicurveGate.record(address,adv,now)
+                        modeReady=basic
+                        // Never auto-connect until de1app#384 may_connect debounce passes (>=2 mode==0 frames, >=500ms span, <=1500ms fresh).
+                        if(requestedOwner==Owner.AUTOMATIC && !lumicurveGate.mayAutoConnect(address,now))return@post
                     }
                     onDevice(DiscoveredDevice(address,name,result.rssi,role,if(role==DeviceRole.BOOKOO)protocolId else null,modeReady))
                 }catch(_:SecurityException){finish("scan permission revoked")}
@@ -130,14 +195,16 @@ class ScanCoordinator(context:Context,private val disabled:Boolean=false,private
         catch(_:SecurityException){finish("scan permission revoked")}
         catch(_:IllegalStateException){finish("Bluetooth became unavailable")}
     }
-    private val lumicurveBasicByAddress=HashMap<String,Pair<Long,Boolean>>()
-    /** Fresh cached Lumicurve advertisement Basic-mode verdict; unknown/stale returns true so GATT gates decide. */
+    private val lumicurveGate=LumicurveAdvertisementGate()
+    /** Fresh cached Lumicurve Basic-mode verdict; unknown or stale returns false (never blind-connect). */
     fun scaleModeReady(address:String,protocolId:String):Boolean {
         if(protocolId!=LumicurveScaleProtocolAdapter.id)return true
-        val entry=lumicurveBasicByAddress[address.uppercase(Locale.ROOT)] ?: return true
-        val age=SystemClock.elapsedRealtime()-entry.first
-        if(age<0 || age>15_000L)return true
-        return entry.second
+        return lumicurveGate.isModeReady(address,SystemClock.elapsedRealtime())
+    }
+    /** Debounced automatic-reconnect gate aligned with de1app#384 may_connect. */
+    fun scaleAutoConnectReady(address:String,protocolId:String):Boolean {
+        if(protocolId!=LumicurveScaleProtocolAdapter.id)return true
+        return lumicurveGate.mayAutoConnect(address,SystemClock.elapsedRealtime())
     }
     private fun manufacturerEntries(record:ScanRecord?):List<Pair<Int,ByteArray>> {
         val sparse=record?.manufacturerSpecificData ?: return emptyList()
