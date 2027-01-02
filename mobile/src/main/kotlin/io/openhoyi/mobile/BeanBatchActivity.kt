@@ -435,23 +435,39 @@ class BeanBatchActivity : ThemedActivity() {
                     showNoticeDialog(R.string.beans_delete_in_use)
                     return@addFooterAction
                 }
-                val saved = runCatching {
-                    BeanLifecycleOps.markDoneBatches(
-                        batchIds = listOf(item.batch.id),
-                        zeroRemaining = true,
-                        zeroReason = getString(R.string.beans_mark_done_reason),
-                        inventory = inventory,
-                        metadata = app.beanMetadataResult.getOrThrow(),
-                        preparation = prep,
-                        defaultBean = app.defaultBeanPreferences,
-                    )
+                fun executeMarkDone() {
+                    val saved = runCatching {
+                        BeanLifecycleOps.markDoneBatches(
+                            batchIds = listOf(item.batch.id),
+                            zeroRemaining = true,
+                            zeroReason = getString(R.string.beans_mark_done_reason),
+                            inventory = inventory,
+                            metadata = app.beanMetadataResult.getOrThrow(),
+                            preparation = prep,
+                            defaultBean = app.defaultBeanPreferences,
+                        )
+                    }
+                    if (saved.isSuccess) {
+                        val undo = saved.getOrNull()
+                        markDoneUndo = undo
+                        if (undo != null) app.recordPendingBeanMarkDone(undo)
+                        app.analytics.trackBeanAction(action = "archive_empty", source = "manual")
+                        render()
+                    } else {
+                        showNoticeDialog(R.string.beans_archive_save_failed)
+                    }
                 }
-                if (saved.isSuccess) {
-                    markDoneUndo = saved.getOrNull()
-                    app.analytics.trackBeanAction(action = "archive_empty", source = "manual")
-                    render()
+                if (item.balanceMg > 0L) {
+                    val confirm = AppDialog.confirm(
+                        this,
+                        getString(R.string.ux_bean_mark_done_confirm_title),
+                        getString(R.string.ux_bean_mark_done_confirm_message, BeanQuantity.formatGrams(item.balanceMg)),
+                        AppDialog.Action(getString(R.string.beans_mark_done)) { executeMarkDone() },
+                    )
+                    dialogs += confirm
+                    confirm.setOnDismissListener { dialogs.remove(confirm) }
                 } else {
-                    showNoticeDialog(R.string.beans_archive_save_failed)
+                    executeMarkDone()
                 }
             }
         }

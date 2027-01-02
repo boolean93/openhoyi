@@ -53,6 +53,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
     private var brewNoteText: String = ""
     private var initialDraftSnapshot: String? = null
     private var discardDialog: AlertDialog? = null
+    private var expandedStepIndex: Int? = null
+    private var lastSyncedAutoConfig: CurveSequenceDocument.AutoPourConfig? = null
 
     private lateinit var titleInput: EditText
     private lateinit var waveformView: SequenceWaveformView
@@ -371,6 +373,9 @@ class CurveSequenceEditorActivity : ThemedActivity() {
         if (groupSteps.isEmpty()) {
             val converted = doc.toCustomGroupDocument(sequenceId)
             groupSteps = converted.customGroup?.steps.orEmpty().toMutableList()
+            lastSyncedAutoConfig = autoConfig
+        } else if (doc.mode == CurveSequenceDocument.Mode.AUTO_POUR) {
+            lastSyncedAutoConfig = autoConfig
         }
     }
 
@@ -399,12 +404,25 @@ class CurveSequenceEditorActivity : ThemedActivity() {
                 )
             }
         }
+        lastSyncedAutoConfig = autoConfig
     }
 
     private fun switchMode(next: CurveSequenceDocument.Mode) {
         if (mode == next) return
-        if (next == CurveSequenceDocument.Mode.CUSTOM_GROUP && groupSteps.isEmpty()) {
-            seedDefaultGroupSteps(application as MobileApplication)
+        if (next == CurveSequenceDocument.Mode.CUSTOM_GROUP) {
+            if (groupSteps.isEmpty() || autoConfig != lastSyncedAutoConfig) {
+                val converted = currentDraftDocument().toCustomGroupDocument(sequenceId)
+                val convertedSteps = converted.customGroup?.steps.orEmpty()
+                if (convertedSteps.isNotEmpty()) {
+                    groupSteps = convertedSteps.toMutableList()
+                    groupDoseTenthsGram = converted.doseTenthsGram
+                    groupRepeatCount = 1
+                    expandedStepIndex = null
+                } else if (groupSteps.isEmpty()) {
+                    seedDefaultGroupSteps(application as MobileApplication)
+                }
+                lastSyncedAutoConfig = autoConfig
+            }
         }
         mode = next
         renderAll()
@@ -727,6 +745,8 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             groupSteps = converted.customGroup?.steps.orEmpty().toMutableList()
             groupDoseTenthsGram = converted.doseTenthsGram
             groupRepeatCount = 1
+            lastSyncedAutoConfig = autoConfig
+            expandedStepIndex = null
             mode = CurveSequenceDocument.Mode.CUSTOM_GROUP
             renderAll()
         }.apply {
@@ -821,12 +841,128 @@ class CurveSequenceEditorActivity : ThemedActivity() {
             card.addView(topLine, LinearLayout.LayoutParams(-1, -2))
 
             val waterMl = step.curve.totalWaterLimitMl ?: max(1, step.curve.assignedWaterTenthsMl / 10)
+            val isExpanded = expandedStepIndex == index
+            val detailRow = style.row("product/sequence-editor/step-$index/toggle").apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = style.dp(48)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    expandedStepIndex = if (isExpanded) null else index
+                    renderAll()
+                }
+            }
             val detail = style.text(
                 "${step.curve.temperatureC} °C · $waterMl mL · ${stepStageBrief(preview)}",
                 TaskProductVisualStyle.auxiliary,
                 secondary = true,
             )
-            card.addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
+            val editToggleHint = style.text(
+                getString(if (isExpanded) R.string.ux_sequence_step_collapse_hint else R.string.ux_sequence_step_edit_hint),
+                TaskProductVisualStyle.auxiliary.copy(weight = 500),
+                "product/sequence-editor/step-$index/edit-toggle",
+            ).apply {
+                setTextColor(style.accent)
+                setPadding(style.dp(8), style.dp(4), 0, style.dp(4))
+            }
+            detailRow.addView(detail, LinearLayout.LayoutParams(0, -2, 1f))
+            detailRow.addView(editToggleHint, LinearLayout.LayoutParams(-2, -2))
+            card.addView(detailRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
+
+            if (isExpanded) {
+                val inlineEditor = style.column("task-inline-form").apply {
+                    setPadding(style.dp(10), style.dp(8), style.dp(10), style.dp(10))
+                    background = style.shape(style.page, true, if (style.studio) 12 else 10)
+                }
+                inlineEditor.addView(
+                    style.text(getString(R.string.ux_sequence_step_name_label), TaskProductVisualStyle.auxiliary, secondary = true),
+                    LinearLayout.LayoutParams(-1, -2),
+                )
+                val stepNameInput = EditText(this).apply {
+                    tag = "product/sequence-editor/step-$index/name-input"
+                    setText(step.stepName)
+                    setTextColor(style.ink)
+                    setHintTextColor(style.muted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    typeface = TaskTypography.face(this@CurveSequenceEditorActivity, 500)
+                    background = style.shape(style.surface, true, 10)
+                    setPadding(style.dp(10), style.dp(8), style.dp(10), style.dp(8))
+                    minimumHeight = style.dp(48)
+                    setSingleLine(true)
+                    inputType = InputType.TYPE_CLASS_TEXT
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(40))
+                    addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                            val nextName = s?.toString()?.trim().orEmpty()
+                            if (nextName.isNotEmpty() && index in groupSteps.indices) {
+                                val cur = groupSteps[index]
+                                groupSteps[index] = cur.copy(
+                                    stepName = nextName,
+                                    curve = cur.curve.copy(name = nextName),
+                                )
+                                titleLabel.text = "#${index + 1}  $nextName$badge"
+                                refreshPreviewOnly()
+                            }
+                        }
+                        override fun afterTextChanged(s: Editable?) = Unit
+                    })
+                }
+                inlineEditor.addView(stepNameInput, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
+
+                val isFlowStep = step.curve.controlMode == CustomCurveDocument.ControlMode.FLOW
+                val currentTargetTenths = step.curve.stages.firstOrNull()?.target
+                    ?: if (isFlowStep) 35 else 40
+                val waterStepper = stepperCell(
+                    title = getString(R.string.ux_sequence_step_water_label),
+                    value = "$waterMl mL",
+                    onMinus = {
+                        val updated = SequenceStepEditorHelper.updateWaterMl(step.curve, waterMl - 5)
+                        groupSteps[index] = step.copy(curve = updated)
+                        renderAll()
+                    },
+                    onPlus = {
+                        val updated = SequenceStepEditorHelper.updateWaterMl(step.curve, waterMl + 5)
+                        groupSteps[index] = step.copy(curve = updated)
+                        renderAll()
+                    },
+                    nested = true,
+                )
+                val targetStepper = stepperCell(
+                    title = getString(if (isFlowStep) R.string.ux_sequence_step_flow_label else R.string.ux_sequence_step_pressure_label),
+                    value = String.format(Locale.ROOT, "%.1f %s", currentTargetTenths / 10.0, if (isFlowStep) "mL/s" else "bar"),
+                    onMinus = {
+                        val updated = SequenceStepEditorHelper.updatePrimaryTargetTenths(step.curve, currentTargetTenths - 5)
+                        groupSteps[index] = step.copy(curve = updated)
+                        renderAll()
+                    },
+                    onPlus = {
+                        val updated = SequenceStepEditorHelper.updatePrimaryTargetTenths(step.curve, currentTargetTenths + 5)
+                        groupSteps[index] = step.copy(curve = updated)
+                        renderAll()
+                    },
+                    nested = true,
+                )
+                val tempStepper = stepperCell(
+                    title = getString(R.string.ux_sequence_step_temp_label),
+                    value = "${step.curve.temperatureC} °C",
+                    onMinus = {
+                        val updated = SequenceStepEditorHelper.updateTemperatureC(step.curve, step.curve.temperatureC - 1)
+                        groupSteps[index] = step.copy(curve = updated)
+                        renderAll()
+                    },
+                    onPlus = {
+                        val updated = SequenceStepEditorHelper.updateTemperatureC(step.curve, step.curve.temperatureC + 1)
+                        groupSteps[index] = step.copy(curve = updated)
+                        renderAll()
+                    },
+                    nested = true,
+                )
+                inlineEditor.addView(waterStepper, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+                inlineEditor.addView(targetStepper, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+                inlineEditor.addView(tempStepper, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+                card.addView(inlineEditor, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+            }
 
             val wideStep = !style.studio || resources.configuration.screenWidthDp >= 520
             val stepControls = if (wideStep) style.row() else style.column()
@@ -1142,7 +1278,24 @@ class CurveSequenceEditorActivity : ThemedActivity() {
     private fun saveSequence(store: CurveSequenceStore, useAfterSave: Boolean = false) {
         val app = application as MobileApplication
         if (editingExistingUserId != null && app.curveDeletionGuards.values.any { it(sequenceId) }) {
-            Toast.makeText(this, R.string.curve_delete_in_use, Toast.LENGTH_LONG).show()
+            transientDialogs += AppDialog.show(
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.ux_sequence_save_conflict_title)
+                    .setMessage(R.string.ux_sequence_save_conflict_message)
+                    .setPositiveButton(R.string.ux_sequence_save_as_copy) { _, _ ->
+                        val suffix = getString(R.string.ux_sequence_copy_suffix)
+                        val curTitle = titleInput.text.toString().trim()
+                        if (curTitle.isNotEmpty() && !curTitle.endsWith(suffix)) {
+                            titleInput.setText("$curTitle · $suffix".take(100))
+                        }
+                        sequenceId = CurveSequenceDocument.newId()
+                        editingExistingUserId = null
+                        expectedOriginal = null
+                        saveSequence(store, useAfterSave = false)
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .create(),
+            )
             return
         }
         val doc = runCatching { currentDraftDocument().also { it.validate() } }.getOrElse {

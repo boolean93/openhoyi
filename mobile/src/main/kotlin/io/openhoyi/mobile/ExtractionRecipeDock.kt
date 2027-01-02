@@ -55,7 +55,8 @@ internal class ExtractionRecipeDock(
         }
 
         session = host.liveShortcutSession(fragment)
-        val enabled = session != null
+        val offlinePreview = session == null
+        val enabled = true
         val nextActiveSlot = selectedId?.let { id ->
             val matches = cards.filter { it.choice.item?.id == id }
             (matches.firstOrNull { it.choice.slot == selectedSlot } ?: matches.firstOrNull())?.choice?.slot
@@ -65,7 +66,8 @@ internal class ExtractionRecipeDock(
             slotsEnabled = enabled
             cards.forEach { card ->
                 val choice = card.choice
-                binding.bindSlot(grid.visuals[choice.slot], card.display, activeSlot == choice.slot, enabled && choice.route != null)
+                val slotClickable = choice.route != null || choice.curveId == PresetSlots.EMPTY
+                binding.bindSlot(grid.visuals[choice.slot], card.display, activeSlot == choice.slot, slotClickable)
             }
         }
         return true
@@ -73,8 +75,16 @@ internal class ExtractionRecipeDock(
 
     private fun openSlot(slot: Int) {
         if (!grid.isShown || slot == 0) return
-        val shownSession = session ?: return
         val shownCard = cards.firstOrNull { it.choice.slot == slot } ?: return
+        val shownSession = session
+        if (shownCard.choice.curveId == PresetSlots.EMPTY) {
+            host.openOfflineExtractionDockSlot(fragment, shownCard.choice)
+            return
+        }
+        if (shownSession == null) {
+            host.openOfflineExtractionDockSlot(fragment, shownCard.choice)
+            return
+        }
         host.openExtractionDockSlot(fragment, shownSession, shownCard.choice)
     }
 }

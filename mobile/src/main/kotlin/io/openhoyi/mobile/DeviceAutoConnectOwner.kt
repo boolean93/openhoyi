@@ -64,6 +64,17 @@ internal class DeviceAutoConnectOwner(private val app:MobileApplication) {
         if(!stored || BuildConfig.MOCK_MODE || BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)return stored
         return session.remainingPauseMs(role,stamp())?.let { it>0L } ?: true
     }
+    fun remainingPauseMs(role: DeviceRole): Long? {
+        if (!paused(role)) return null
+        if (BuildConfig.MOCK_MODE || BuildConfig.MANUAL_REAL_BLE_EXISTING_ID) return null
+        return session.remainingPauseMs(role, stamp())?.takeIf { it > 0L }
+    }
+    fun clearPause(role: DeviceRole) {
+        if (paused(role)) {
+            pause(role, false)
+            onChanged?.invoke()
+        }
+    }
     fun pause(role:DeviceRole,value:Boolean){
         val now=stamp()
         session.pause(role,value,now)

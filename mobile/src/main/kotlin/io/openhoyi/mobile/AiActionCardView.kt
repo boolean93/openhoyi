@@ -614,5 +614,8 @@ internal class AiActionCardView(
         }
 
         addView(buttonRow, LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+        if ((committed && !canUndo) || undone) {
+            alpha = 0.68f
+        }
     }
 }

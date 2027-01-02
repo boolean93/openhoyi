@@ -23,11 +23,13 @@ internal data class AiSavedComposer(val text: String, val attachments: List<AiAt
 internal class AiSession(val epoch: String, val lines: List<AiChatLine>, val protocol: AiProtocolHistory,
     val draft: String, val usage: AiUsageSnapshot, val draftAttachments: List<AiAttachment> = emptyList(),
     val inactive: List<AiSession> = emptyList(), val ocr: List<AiOcrRecord> = emptyList(),
-    val unfinished: AiUnfinishedTurn? = null, val otherDraft: AiSavedComposer? = null) {
+    val unfinished: AiUnfinishedTurn? = null, val otherDraft: AiSavedComposer? = null,
+    val committedActionFingerprints: Set<String> = emptySet(),
+    val undoneActionFingerprints: Set<String> = emptySet()) {
     val modelId get() = protocol.modelId
-    fun withUsage(next: AiUsageSnapshot) = AiSession(epoch, lines, protocol, draft, next, draftAttachments, inactive, ocr, unfinished, otherDraft)
+    fun withUsage(next: AiUsageSnapshot) = AiSession(epoch, lines, protocol, draft, next, draftAttachments, inactive, ocr, unfinished, otherDraft, committedActionFingerprints, undoneActionFingerprints)
     fun withWriteStarted() = AiSession(epoch, lines, protocol, draft, usage, draftAttachments, inactive, ocr,
-        requireNotNull(unfinished).copy(writeStarted = true), otherDraft)
+        requireNotNull(unfinished).copy(writeStarted = true), otherDraft, committedActionFingerprints, undoneActionFingerprints)
     override fun toString() = "AiSession"
 }
 internal object AiSessionCodec {
@@ -51,11 +53,15 @@ internal object AiSessionCodec {
         return raw
     }
     private fun encodeObject(s: AiSession): JsonObject = buildJsonObject {
+            val hasActionStates = s.committedActionFingerprints.isNotEmpty() ||
+                s.undoneActionFingerprints.isNotEmpty() ||
+                s.inactive.any { slot -> slot.committedActionFingerprints.isNotEmpty() || slot.undoneActionFingerprints.isNotEmpty() }
             val hasActionCards = s.lines.any { it.actionCards.isNotEmpty() } ||
                 s.inactive.any { slot -> slot.lines.any { it.actionCards.isNotEmpty() } }
             val hasCompletion = s.lines.any { it.completionShotId != null } ||
                 s.inactive.any { slot -> slot.lines.any { it.completionShotId != null } }
             put("schema", when {
+                hasActionStates -> 10
                 hasActionCards -> 9
                 s.unfinished != null || s.otherDraft != null -> 8
                 hasCompletion -> 7
@@ -103,6 +109,12 @@ internal object AiSessionCodec {
                 put("reportedOutput", s.protocol.reportedOutput)
             })
             put("protocol", JsonArray(s.protocol.messages)); put("usage", Json.parseToJsonElement(AiUsageCodec.encode(s.usage)))
+            if (s.committedActionFingerprints.isNotEmpty()) {
+                put("committedActions", JsonArray(s.committedActionFingerprints.sorted().map(::JsonPrimitive)))
+            }
+            if (s.undoneActionFingerprints.isNotEmpty()) {
+                put("undoneActions", JsonArray(s.undoneActionFingerprints.sorted().map(::JsonPrimitive)))
+            }
         }
     internal fun resolveHoyiScreenshotSource(id: String?, draftAttachments: List<AiAttachment>, lines: List<AiChatLine>): AiAttachment? {
         if (id == null) return null
@@ -119,7 +131,7 @@ internal object AiSessionCodec {
     }
     private fun decodeObject(o: JsonObject, allowInactive: Boolean): AiSession {
         val schema = o.getValue("schema").jsonPrimitive.int
-        require(schema in 1..9)
+        require(schema in 1..10)
         val expected = buildSet {
             addAll(setOf("schema", "epoch", "draft", "lines", "protocol", "usage"))
             if (schema >= 2) add("context")
@@ -132,6 +144,10 @@ internal object AiSessionCodec {
             if (schema >= 8) {
                 if ("unfinished" in o) add("unfinished")
                 if ("otherDraft" in o) add("otherDraft")
+            }
+            if (schema >= 10) {
+                if ("committedActions" in o) add("committedActions")
+                if ("undoneActions" in o) add("undoneActions")
             }
         }
         require(o.keys == expected)
@@ -212,8 +228,20 @@ internal object AiSessionCodec {
             require(text.isNotEmpty() || attachments.isNotEmpty())
             AiSavedComposer(text, attachments)
         }
+        fun decodeFingerprints(field: String): Set<String> {
+            val arr = o[field]?.jsonArray ?: return emptySet()
+            require(arr.size <= 2000)
+            return arr.map { elem ->
+                val prim = elem as? JsonPrimitive ?: error("Invalid action fingerprint")
+                require(prim.isString && prim.content.isNotBlank() && prim.content.length <= 256)
+                prim.content
+            }.toSet()
+        }
+        val committedActions = if (schema >= 10) decodeFingerprints("committedActions") else emptySet()
+        val undoneActions = if (schema >= 10) decodeFingerprints("undoneActions") else emptySet()
         return AiSession(epoch, lines, protocol, draft, AiUsageCodec.decode(usage.toString()), draftAttachments, inactive,
-            if (schema >= 4) AiOcrRecords.decode(o["ocr"]) else emptyList(), unfinished, otherDraft)
+            if (schema >= 4) AiOcrRecords.decode(o["ocr"]) else emptyList(), unfinished, otherDraft,
+            committedActions, undoneActions)
     }
 }
 internal interface AiSessionStorage {

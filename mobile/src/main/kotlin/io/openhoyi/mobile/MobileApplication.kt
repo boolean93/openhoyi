@@ -52,9 +52,35 @@ class MobileApplication : Application() {
         get() = if (::autoConnect.isInitialized) autoConnect else null
     internal val feedbackPreferences by lazy {
         BrewFeedbackPreference(object : BrewFeedbackPreference.Storage {
-            override fun read(): Boolean = getSharedPreferences("brew_feedback", MODE_PRIVATE).getBoolean("enabled", false)
-            override fun write(enabled: Boolean): Boolean = getSharedPreferences("brew_feedback", MODE_PRIVATE)
-                .edit().putBoolean("enabled", enabled).commit()
+            private fun prefs() = getSharedPreferences("brew_feedback", MODE_PRIVATE)
+            private fun resolved(): BrewFeedbackPreferenceMigration.Resolved {
+                val p = prefs()
+                return BrewFeedbackPreferenceMigration.resolve(
+                    hasLegacyKey = p.contains("enabled"),
+                    legacyEnabled = p.getBoolean("enabled", false),
+                    hasCardKey = p.contains("card_enabled"),
+                    storedCardEnabled = p.getBoolean("card_enabled", true),
+                    hasAudioKey = p.contains("audio_enabled"),
+                    storedAudioEnabled = p.getBoolean("audio_enabled", false),
+                )
+            }
+            override fun read(): Boolean = resolved().cardEnabled
+            override fun write(enabled: Boolean): Boolean {
+                val current = resolved()
+                return prefs().edit()
+                    .putBoolean("card_enabled", enabled)
+                    .putBoolean("audio_enabled", current.audioEnabled)
+                    .putBoolean("enabled", enabled)
+                    .commit()
+            }
+            override fun readAudio(): Boolean = resolved().audioEnabled
+            override fun writeAudio(enabled: Boolean): Boolean {
+                val current = resolved()
+                return prefs().edit()
+                    .putBoolean("card_enabled", current.cardEnabled)
+                    .putBoolean("audio_enabled", enabled)
+                    .commit()
+            }
         })
     }
     internal val defaultBeanPreferences by lazy { DefaultBeanPreference.fromContext(this) }
@@ -496,14 +522,26 @@ class MobileApplication : Application() {
     internal fun isBatchDeleted(batchId: String?): Boolean =
         beanMetadataResult.getOrNull()?.isDeleted(batchId) == true
 
+    internal enum class BeanLifecycleUndoKind { DELETED, MARKED_DONE }
+
     @Volatile internal var pendingBeanDeletionUndo: BeanLifecycleOps.LifecycleUndo? = null
+        private set
+    @Volatile internal var pendingBeanUndoKind: BeanLifecycleUndoKind = BeanLifecycleUndoKind.DELETED
         private set
     @Volatile private var pendingBeanDeletionExpiresAtMs: Long = 0L
 
-    internal fun recordPendingBeanDeletion(undo: BeanLifecycleOps.LifecycleUndo, timeoutMs: Long = 6_000L) {
+    internal fun recordPendingBeanDeletion(
+        undo: BeanLifecycleOps.LifecycleUndo,
+        timeoutMs: Long = 10_000L,
+        kind: BeanLifecycleUndoKind = BeanLifecycleUndoKind.DELETED,
+    ) {
         pendingBeanDeletionUndo = undo
+        pendingBeanUndoKind = kind
         pendingBeanDeletionExpiresAtMs = android.os.SystemClock.elapsedRealtime() + timeoutMs
     }
+
+    internal fun recordPendingBeanMarkDone(undo: BeanLifecycleOps.LifecycleUndo, timeoutMs: Long = 10_000L) =
+        recordPendingBeanDeletion(undo, timeoutMs, BeanLifecycleUndoKind.MARKED_DONE)
 
     internal fun pendingBeanDeletionRemainingMs(): Long? {
         if (pendingBeanDeletionUndo == null) return null
@@ -517,6 +555,7 @@ class MobileApplication : Application() {
 
     internal fun clearPendingBeanDeletion() {
         pendingBeanDeletionUndo = null
+        pendingBeanUndoKind = BeanLifecycleUndoKind.DELETED
         pendingBeanDeletionExpiresAtMs = 0L
     }
 

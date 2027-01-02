@@ -212,7 +212,7 @@ class AiChatActivity : ThemedActivity() {
         presentation = AiChatPresentation(this, visual, memory.draft, memory.selectionStart, memory.selectionEnd,
             onBack = { finish() },
             onNewChat = ::newConversation,
-            onKey = { stop(); startActivity(Intent(this, AiKeyActivity::class.java)) },
+            onKey = { cancelOcr(false); stop(); startActivity(Intent(this, AiKeyActivity::class.java)) },
             onSendOrStop = { if (busy) stop() else sendOrConfirm() },
             onOpenLink = ::confirmExternalLink,
             onUsage = ::showUsage, onChooseAttachment = ::chooseAttachment,
@@ -228,6 +228,7 @@ class AiChatActivity : ThemedActivity() {
             actionCanUndo = { card -> card.fingerprint in memory.actionUndoTokens },
             resolveActionCurveName = { id -> (application as MobileApplication).historicalCurveName(id) ?: id },
             onSwapDraft = ::swapDraft, onSelectTemplate = ::selectPromptTemplate,
+            onRetry = ::retryInterruptedOrFailedTurn,
             pageBackgrounds = (application as MobileApplication).pageBackgrounds)
         transcript = presentation.transcript
         input = presentation.input
@@ -308,7 +309,7 @@ class AiChatActivity : ThemedActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
-        if (::presentation.isInitialized && !busy) render()
+        if (::presentation.isInitialized) render()
         val ticket = memory.completionReviewTicket ?: return
         if (!completionReviewAccess.hasConfiguredKey()) {
             abandonCompletionReview()
@@ -346,6 +347,8 @@ class AiChatActivity : ThemedActivity() {
                 is AiSessionLoad.Ready -> {
                     val state = loaded.session
                     memory.ocr.addAll(state.ocr); memory.inactive.addAll(state.inactive); memory.lines.addAll(state.lines); memory.protocol = state.protocol
+                    memory.committedActionFingerprints.addAll(state.committedActionFingerprints)
+                    memory.undoneActionFingerprints.addAll(state.undoneActionFingerprints)
                     restoreComposer(state)
                     memory.usage = AiUsageLedger(state.usage)
                 }
@@ -402,7 +405,8 @@ class AiChatActivity : ThemedActivity() {
         val draftAttachments = if (memory.submission.pending == null) memory.attachments.toList() else emptyList()
         return AiSession(epoch, memory.lines.toList(), memory.protocol, memory.draft, usage,
             draftAttachments, memory.inactive.toList(), memory.ocr.toList(),
-            currentSubmission(questionWrite?.started == true) ?: memory.unfinished, memory.otherDraft)
+            currentSubmission(questionWrite?.started == true) ?: memory.unfinished, memory.otherDraft,
+            memory.committedActionFingerprints.toSet(), memory.undoneActionFingerprints.toSet())
     }
     private fun persistSession(replacedUnfinished: List<AiAttachment> = emptyList()): Boolean {
         loadSessionFence()
@@ -645,6 +649,8 @@ class AiChatActivity : ThemedActivity() {
         clearStreamPreview()
         memory.clear(); memory.contextGeneration++
         memory.protocol = candidate.protocol; memory.lines.addAll(candidate.lines)
+        memory.committedActionFingerprints.addAll(candidate.committedActionFingerprints)
+        memory.undoneActionFingerprints.addAll(candidate.undoneActionFingerprints)
         restoreComposer(candidate)
         memory.ocr.addAll(candidate.ocr); memory.inactive.addAll(candidate.inactive); memory.usage = AiUsageLedger(candidate.usage)
         configureUsage(); render()
@@ -1484,7 +1490,13 @@ class AiChatActivity : ThemedActivity() {
             origin.committedActionFingerprints += card.fingerprint
             origin.undoneActionFingerprints -= card.fingerprint
             origin.actionUndoTokens[card.fingerprint] = undoToken
+            persistSession()
             render()
+        }
+        fun persistExternalCommit(fingerprint: String) {
+            origin.committedActionFingerprints += fingerprint
+            origin.undoneActionFingerprints -= fingerprint
+            persistSession()
         }
         when (card.kind) {
             AiActionCard.Kind.BEAN_CREATE, AiActionCard.Kind.BEAN_ADD_BATCH -> {
@@ -1497,7 +1509,7 @@ class AiChatActivity : ThemedActivity() {
                         beanExists = { id -> inventory.batches().any { it.batch.bean.id == id && !app.isBatchDeleted(it.batch.id) } },
                         originCurrent = ::originCurrent,
                         currentFlavor = { id -> app.beanFlavorFor(id) },
-                        onCommitted = { origin.committedActionFingerprints += card.fingerprint },
+                        onCommitted = { persistExternalCommit(card.fingerprint) },
                     )
                     token = AiActionEditorDrafts.putBean(draft)
                     cancelCurveProposal()
@@ -1528,6 +1540,8 @@ class AiChatActivity : ThemedActivity() {
                         validationErrorRes = R.string.ai_action_draft_expired,
                         onSaved = {
                             origin.committedActionFingerprints += card.fingerprint
+                            origin.undoneActionFingerprints -= card.fingerprint
+                            persistSession()
                             render()
                         },
                     )
@@ -1558,7 +1572,7 @@ class AiChatActivity : ThemedActivity() {
                                     )
                                 }
                         },
-                        onCommitted = { origin.committedActionFingerprints += card.fingerprint },
+                        onCommitted = { persistExternalCommit(card.fingerprint) },
                     )
                     token = AiActionEditorDrafts.putBean(draft)
                     cancelCurveProposal()
@@ -1924,7 +1938,7 @@ class AiChatActivity : ThemedActivity() {
                         store = store,
                         expectedRevision = store.revision,
                         originCurrent = ::originCurrent,
-                        onCommitted = { origin.committedActionFingerprints += card.fingerprint },
+                        onCommitted = { persistExternalCommit(card.fingerprint) },
                     )
                     token = AiActionEditorDrafts.putSequence(draft)
                     cancelCurveProposal()
@@ -1946,7 +1960,7 @@ class AiChatActivity : ThemedActivity() {
                         proposal = proposal,
                         journal = journal,
                         originCurrent = ::originCurrent,
-                        onCommitted = { origin.committedActionFingerprints += card.fingerprint },
+                        onCommitted = { persistExternalCommit(card.fingerprint) },
                     )
                     token = AiActionEditorDrafts.putReview(draft)
                     cancelCurveProposal()
@@ -2041,6 +2055,7 @@ class AiChatActivity : ThemedActivity() {
         if (ok) {
             memory.actionUndoTokens.remove(card.fingerprint)
             memory.undoneActionFingerprints += card.fingerprint
+            persistSession()
             render()
         } else {
             AlertDialog.Builder(this).setMessage(R.string.ai_card_undo_failed).setPositiveButton(android.R.string.ok, null)
@@ -2084,6 +2099,37 @@ class AiChatActivity : ThemedActivity() {
         rememberInput()
     }
 
+    private fun retryInterruptedOrFailedTurn() {
+        if (busy || attachmentBusy) return
+        val turn = memory.unfinished
+        if (turn != null) {
+            memory.unfinished = null
+            memory.notice = 0
+            memory.diagnostic = null
+            memory.failureAttemptId = null
+            memory.failureNotice = 0
+            clearStreamPreview()
+            val prevDraft = memory.draft
+            val prevAttachments = memory.attachments.toList()
+            if ((prevDraft.isNotBlank() || prevAttachments.isNotEmpty()) &&
+                (prevDraft != turn.question || prevAttachments != turn.attachments)) {
+                memory.otherDraft = AiSavedComposer(prevDraft, prevAttachments)
+            }
+            loadComposer(AiSavedComposer(turn.question, turn.attachments))
+            persistSession()
+            sendOrConfirm()
+            return
+        }
+        // Unsent failure path: original text and selected images are already preserved in the composer.
+        if (memory.draft.isNotBlank() || memory.attachments.isNotEmpty()) {
+            memory.notice = 0
+            memory.diagnostic = null
+            memory.failureAttemptId = null
+            memory.failureNotice = 0
+            sendOrConfirm()
+        }
+    }
+
     private fun render() {
         val statusText = when {
             busy -> retryProgress?.let { progress ->
@@ -2100,11 +2146,15 @@ class AiChatActivity : ThemedActivity() {
             it.original.name + ": " + getString(ocrNotice(it.status)) + (it.pages?.let { count -> "\n" + getString(R.string.ai_ocr_reference, count, it.referenceInput ?: 0, it.referenceOutput ?: 0) } ?: "")
         }
         val unfinished = memory.unfinished.takeUnless { busy }
+        val showRetry = !busy && !attachmentBusy && (
+            unfinished != null ||
+                (memory.notice != 0 && (memory.draft.isNotBlank() || memory.attachments.isNotEmpty()))
+            )
         presentation.render(memory.lines, pendingCompletionQuestion ?: memory.submission.pending ?: memory.draft, busy, listOf(statusText, ocrStatus).filter { it.isNotBlank() }.joinToString("\n"), memory.attachments, attachmentBusy, memory.protocol.modelId, memory.credentialEpoch, "${memory.credentialEpoch}:${memory.protocol.modelId}:${memory.contextGeneration}",
             allowDraftWhileBusy = canEditDuringReply(), draftCapacity = memory.submission.remainingDraftCapacity(AiChatPolicy.INPUT_CHARS),
             pendingAttachments = if (pendingCompletionQuestion != null) emptyList() else memory.attachments,
             showResponseProgress = retryProgress == null,
-            unfinished = unfinished, otherDraftAvailable = memory.otherDraft != null)
+            unfinished = unfinished, otherDraftAvailable = memory.otherDraft != null, showRetry = showRetry)
         presentation.updateStreamPreview(unfinished?.preview() ?: streamPreview.snapshot())
     }
     private fun restoreUnsentSubmission() {
@@ -2165,12 +2215,12 @@ class AiChatActivity : ThemedActivity() {
         super.onSaveInstanceState(outState)
     }
     override fun onPause() {
-        // Cancel before another screen can replace/delete the key; never resume from the checkpoint.
+        // Keep in-flight AI generation and OCR alive across backgrounding / screen-off.
+        // Key mutations remain guarded by AiKeyStore.observeMutation and explicit stop().
         stickToBottomOnEntry = false
         rememberInput(); presentation.dismissOptions()
-        val stopped = stop()
-        cancelOcr(); draftSave?.cancel()
-        if (!stopped) persistSession()
+        draftSave?.cancel()
+        persistSession()
         super.onPause()
     }
     override fun onStop() {

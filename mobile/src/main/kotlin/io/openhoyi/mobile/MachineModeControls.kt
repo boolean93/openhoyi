@@ -93,7 +93,7 @@ internal class MachineModeControls(context: Context, private val submit: (Machin
             MachineSettingsEditGate.allowed(owner)
         }
         listOf(mode, logic).forEach { toggle ->
-            if (settingsPanel) toggle.setSelectionVisible(known)
+            toggle.setSelectionVisible(known)
             toggle.isEnabled = enabled
             toggle.contentDescription = if (known)
                 context.getString(R.string.machine_mode_title) + " · " + toggle.text

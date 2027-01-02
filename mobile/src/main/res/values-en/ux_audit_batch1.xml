@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Item 1: Monochrome vs Classic skin rename & monochrome palette explanation -->
+    <string name="ux_interface_style_monochrome">Monochrome</string>
+    <string name="ux_interface_style_classic">Classic</string>
+    <string name="ux_monochrome_palette_hint">Monochrome uses a fixed neutral grayscale palette, so color palette selection is hidden.</string>
+
+    <!-- Item 10: Back button double-tap exit, extraction lock back hint, actionable blocking banners -->
+    <string name="ux_back_press_exit_again">Press back again to exit</string>
+    <string name="ux_extraction_back_locked">Extraction in progress. Stop the shot before leaving.</string>
+    <string name="ux_action_open_bluetooth_settings">Bluetooth settings</string>
+    <string name="ux_action_open_device_hub">Device Hub</string>
+    <string name="ux_action_choose_curve">Choose curve</string>
+    <string name="ux_action_dismiss">Got it</string>
+
+    <!-- Item 2: Brew completion card & English audio decoupled + duration -->
+    <string name="ux_feedback_card_title">Brew completion card</string>
+    <string name="ux_feedback_card_desc">Show yield, brew time, and bean deduction summary after a shot finishes.</string>
+    <string name="ux_feedback_audio_title">Play English voice prompt</string>
+    <string name="ux_feedback_audio_desc">Play a brief English voice cue when the completion card appears.</string>
+    <string name="ux_completion_card_duration">Duration</string>
+    <string name="ux_completion_card_sec_unit">s</string>
+
+    <!-- Item 3: Extraction 1-tap scale tare -->
+    <string name="ux_extraction_tare_button">Tare</string>
+    <string name="ux_extraction_tare_cd">One-tap scale tare</string>
+
+    <!-- Item 7: Pour-over free-edit inline params & save conflict copy -->
+    <string name="ux_sequence_step_edit_hint">Tap to edit</string>
+    <string name="ux_sequence_step_collapse_hint">Hide editor</string>
+    <string name="ux_sequence_step_name_label">Step name</string>
+    <string name="ux_sequence_step_water_label">Water</string>
+    <string name="ux_sequence_step_flow_label">Flow</string>
+    <string name="ux_sequence_step_pressure_label">Pressure</string>
+    <string name="ux_sequence_step_temp_label">Temp</string>
+    <string name="ux_sequence_save_conflict_title">Recipe is currently brewing</string>
+    <string name="ux_sequence_save_conflict_message">This multi-stage recipe is currently running and cannot be overwritten. Save it as a new copy now, or wait until extraction finishes.</string>
+    <string name="ux_sequence_save_as_copy">Save as copy</string>
+    <string name="ux_sequence_copy_suffix">Copy</string>
+
+    <!-- Item 8 & 9: Device connect fixes, returning-user reconnect, scale cooldown -->
+    <string name="ux_password_show">Show</string>
+    <string name="ux_password_hide">Hide</string>
+    <string name="ux_coffee_retry_connect">Retry connect</string>
+    <string name="ux_home_offline_badge">Offline</string>
+    <string name="ux_home_returning_offline_title">Coffee machine offline</string>
+    <string name="ux_home_returning_reconnect_btn">Reconnect</string>
+    <string name="ux_scale_cooldown_countdown">Manual disconnect cooldown · %1$s left</string>
+    <string name="ux_scale_cooldown_paused">Manual disconnect cooldown active; auto-reconnect paused</string>
+    <string name="ux_scale_reconnect_now">Reconnect now</string>
+    <string name="ux_scale_primary_reconnect">Reconnect</string>
+    <string name="ux_scale_secondary_scan_change">Scan &amp; change</string>
+    <string name="ux_scale_quick_connect_title">Connect Scale</string>
+    <string name="ux_scale_quick_connect_hint">Scan and connect a nearby Bluetooth scale in place without interrupting weighing.</string>
+
+    <!-- Item 4: HOYI.AI 1-tap retry -->
+    <string name="ux_ai_retry_button">Retry</string>
+
+    <!-- Item 6: Unsaved form discard confirmation -->
+    <string name="ux_unsaved_changes_title">Discard unsaved changes?</string>
+    <string name="ux_unsaved_changes_message">You have unsaved edits on this page. Leaving now will discard them.</string>
+    <string name="ux_unsaved_continue_editing">Keep editing</string>
+    <string name="ux_unsaved_discard">Discard</string>
+
+    <!-- Item 11: Unified Bean detail overflow & mark-done confirmation -->
+    <string name="ux_bean_more_actions">More actions</string>
+    <string name="ux_bean_mark_done_confirm_title">Mark this batch as finished?</string>
+    <string name="ux_bean_mark_done_confirm_message">There is still %1$s g remaining. Marking as finished will zero the balance (you can undo it right after).</string>
+
+    <!-- Item 12: Label print separate Save to Gallery -->
+    <string name="ux_label_save_gallery">Save to gallery</string>
+    <string name="ux_label_share_failed">Could not share the label image. Please try again.</string>
+</resources>

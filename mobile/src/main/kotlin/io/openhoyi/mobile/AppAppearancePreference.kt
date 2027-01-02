@@ -2,8 +2,8 @@ package io.openhoyi.mobile
 
 /** Keep the original dark flag independent of palette and interface style, including on downgrade. */
 internal enum class AppInterfaceStyle(val key: String, @androidx.annotation.StringRes val label: Int) {
-    STUDIO("studio", R.string.settings_interface_style_studio),
-    CLASSIC("classic", R.string.settings_interface_style_classic);
+    STUDIO("studio", R.string.ux_interface_style_monochrome),
+    CLASSIC("classic", R.string.ux_interface_style_classic);
 
     companion object {
         fun restore(key: String?) = entries.firstOrNull { it.key == key } ?: STUDIO
@@ -14,7 +14,11 @@ internal data class AppAppearance(
     val dark: Boolean = false,
     val palette: AppThemePalette = AppThemePalette.CLASSIC,
     val interfaceStyle: AppInterfaceStyle = AppInterfaceStyle.STUDIO,
-)
+) {
+    fun resolvedNativeOverlay(): Int =
+        if (interfaceStyle == AppInterfaceStyle.STUDIO) R.style.MobilePaletteMonochrome
+        else palette.nativeOverlay
+}
 
 internal class AppAppearancePreference(private val storage: Storage) {
     interface Storage {

@@ -1083,6 +1083,43 @@ class DeviceHubActivity : ThemedActivity() {
         }
     }
 
+    internal fun reconnectRememberedScale() {
+        val prefs = getSharedPreferences(DeviceAutoConnectPreferences.PREFS_NAME, MODE_PRIVATE)
+        val remembered = io.openhoyi.session.ScaleSelectionPolicy.remembered(
+            prefs.getString("scale", null),
+            prefs.getString("scaleProtocol", null),
+        )?.takeIf { BluetoothAdapter.checkBluetoothAddress(it.address) }
+        if (remembered == null) {
+            openBleScanDialog(DeviceRole.BOOKOO)
+            return
+        }
+        (application as MobileApplication).autoConnect.clearPause(DeviceRole.BOOKOO)
+        if (!BuildConfig.MOCK_MODE) {
+            val missing = missingBlePermissions()
+            if (missing.isNotEmpty()) {
+                requestBlePermissions(missing.toTypedArray())
+                return
+            }
+            val adapter = runCatching { getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull()
+            if (adapter?.isEnabled != true) {
+                requestEnableBluetooth()
+                return
+            }
+        }
+        val svc = service
+        if (svc != null && svc.running) {
+            svc.connectScale(remembered.address, remembered.protocolId)
+            refreshAll()
+            return
+        }
+        runCatching {
+            if (BuildConfig.MOCK_MODE) startService(Intent(this, MobileService::class.java))
+            else startForegroundService(Intent(this, MobileService::class.java))
+            serviceBinding.bindCreated()
+        }
+        refreshAll()
+    }
+
     internal fun requestBlePermissions(perms: Array<String>) {
         blePermissionLauncher.launch(perms)
     }

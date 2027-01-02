@@ -41,6 +41,8 @@ class BeanEntryActivity : ThemedActivity() {
     private var dateDialog: DatePickerDialog? = null
     private var curveDialog: android.app.AlertDialog? = null
     private var expiredDialog: android.app.AlertDialog? = null
+    private var discardDialog: android.app.AlertDialog? = null
+    private var initialFormFingerprint: String? = null
     private var saved = false
     private var section = 0
     private var selectedBeanId: String? = null
@@ -930,10 +932,43 @@ class BeanEntryActivity : ThemedActivity() {
         refreshAccordionSummaries()
         sections.restore(savedInstanceState, fields)
 
+        fun currentFormFingerprint(): String = UnsavedFormGuard.fingerprint(
+            listOf(
+                existingMode.toString(),
+                selectedBeanId,
+                selectedRoastLevel,
+                selectedBrewStyle,
+                selectedDefaultCurveId,
+                selectedStorageStatus,
+                draftCurrency,
+                selectedRating?.toString(),
+            ) + fields.entries.sortedBy { it.key }.map { it.value.text.toString() },
+        )
+        initialFormFingerprint = savedInstanceState?.getString("initialFormFingerprint") ?: currentFormFingerprint()
+        fun requestExit() {
+            if (isFinishing || saved || discardDialog?.isShowing == true) return
+            if (!UnsavedFormGuard.isDirty(initialFormFingerprint, currentFormFingerprint())) {
+                finish()
+                return
+            }
+            discardDialog = AppDialog.show(
+                android.app.AlertDialog.Builder(this)
+                    .setTitle(R.string.ux_unsaved_changes_title)
+                    .setMessage(R.string.ux_unsaved_changes_message)
+                    .setNegativeButton(R.string.ux_unsaved_discard) { _, _ -> finish() }
+                    .setPositiveButton(R.string.ux_unsaved_continue_editing, null)
+                    .create(),
+            )
+        }
+        ((body.tag as? BeanPageRegions)?.header?.getChildAt(0) as? View)?.setOnClickListener { requestExit() }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = requestExit()
+        })
+
         val error = beanError(body)
         style.error(error)
         val actionRow = style.visual.row()
-        style.visual.action(actionRow, getString(R.string.beans_cancel), "product/form/bean-entry/cancel", top = 0) { finish() }
+        style.visual.action(actionRow, getString(R.string.beans_cancel), "product/form/bean-entry/cancel", top = 0) { requestExit() }
             .layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) }
         val save = style.visual.action(actionRow, getString(R.string.beans_save), "product/form/bean-entry/save", primary = true, top = 0) {}
         save.layoutParams = LinearLayout.LayoutParams(-2, -2)
@@ -1203,6 +1238,8 @@ class BeanEntryActivity : ThemedActivity() {
         if (isFinishing) AiActionEditorDrafts.removeBean(aiDraftToken)
         expiredDialog?.dismiss()
         expiredDialog = null
+        discardDialog?.dismiss()
+        discardDialog = null
         dateDialog?.dismiss()
         dateDialog = null
         curveDialog?.dismiss()
@@ -1212,6 +1249,7 @@ class BeanEntryActivity : ThemedActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString("initialFormFingerprint", initialFormFingerprint)
         outState.putString("editBatchId", editBatchId)
         outState.putBoolean("aiPrefilled", aiPrefilled)
         val currentFlavor = fields["flavor"]?.text?.toString()

@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class ShotShareActivity : ThemedActivity() {
     companion object {
         const val EXTRA_SHOT_ID = "shotId"
+        const val EXTRA_INITIAL_STYLE = "initialStyle"
         private const val REQUEST_SAVE_PNG_SAF = 91
         private const val REQUEST_EXPORT_CSV = 92
         private const val REQUEST_BT_PERMISSION = 93
@@ -50,8 +51,10 @@ class ShotShareActivity : ThemedActivity() {
         private const val KEY_SHOW_SIGNATURE = "show_signature"
         private const val KEY_INCLUDE_RECIPE_QR = "include_recipe_qr"
 
-        internal fun intent(context: Context, shotId: String): Intent =
-            Intent(context, ShotShareActivity::class.java).putExtra(EXTRA_SHOT_ID, shotId)
+        internal fun intent(context: Context, shotId: String, initialStyle: String? = null): Intent =
+            Intent(context, ShotShareActivity::class.java)
+                .putExtra(EXTRA_SHOT_ID, shotId)
+                .apply { if (!initialStyle.isNullOrBlank()) putExtra(EXTRA_INITIAL_STYLE, initialStyle) }
     }
 
     private enum class VisualMode(val key: String) {
@@ -141,7 +144,11 @@ class ShotShareActivity : ThemedActivity() {
         printOptions = printPrefs.current()
 
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        visualMode = VisualMode.fromKey(savedInstanceState?.getString("visualMode") ?: prefs.getString(KEY_STYLE, null))
+        visualMode = VisualMode.fromKey(
+            savedInstanceState?.getString("visualMode")
+                ?: intent.getStringExtra(EXTRA_INITIAL_STYLE)
+                ?: prefs.getString(KEY_STYLE, null),
+        )
         showBeanFlavor = savedInstanceState?.getBoolean("showBeanFlavor", printOptions.includeBeanFlavor)
             ?: printOptions.includeBeanFlavor
         showNotes = savedInstanceState?.getBoolean("showNotes", printOptions.includeNotes)
@@ -497,11 +504,21 @@ class ShotShareActivity : ThemedActivity() {
             HomeVisualIcon.buttonIcon(this, "print")
             setOnClickListener {
                 val model = currentModel ?: return@setOnClickListener
-                if (ShotPrintTransport.startSystemPrint(this@ShotShareActivity, model, printOptions.paper)) {
+                val started = if (visualMode == VisualMode.THERMAL) {
+                    ShotPrintTransport.startSystemPrint(this@ShotShareActivity, model, printOptions.paper)
+                } else {
+                    ShotPrintTransport.startColorCardSystemPrint(
+                        this@ShotShareActivity,
+                        model,
+                        currentCardOptions(),
+                        recipeShareUrl,
+                    )
+                }
+                if (started) {
                     (application as MobileApplication).analytics.trackShareExported(
                         contentType = "pdf",
-                        cardTheme = "thermal",
-                        withQrCode = false,
+                        cardTheme = visualMode.key,
+                        withQrCode = visualMode != VisualMode.THERMAL && currentCardOptions().includeRecipeQr,
                     )
                 } else {
                     Toast.makeText(this@ShotShareActivity, R.string.shot_print_system_unavailable, Toast.LENGTH_SHORT).show()

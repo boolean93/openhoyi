@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import io.openhoyi.protocol.IdleTelemetry
+import io.openhoyi.session.CoffeeAlarmPolicy
 import io.openhoyi.session.DeviceState
 import java.util.Locale
 import kotlin.random.Random
@@ -26,8 +27,10 @@ internal class BrewFeedbackDialog(private val activity: Activity, saved: Bundle?
     private val reviewAccess get() = app.completionShotReviewAccess
     private var reviewObserver: Job? = null
     private var dialog: AlertDialog? = null
+    private var activeCard: BrewCompletionDialog? = null
     private var shownId: String? = null
     private var shownHistoryId: String? = null
+    private var shownResult: BrewFeedbackResult? = null
     private var variant = 0
     private var restoreId = saved?.getString(SHOT)
     private var restoreHistoryId = saved?.getString(HISTORY_ID)
@@ -43,12 +46,20 @@ internal class BrewFeedbackDialog(private val activity: Activity, saved: Bundle?
         val result = owner.brewFeedbackResult
         val snapshot = owner.snapshot
         val eligible = prefs.enabled && result != null && snapshot.coffeeState == DeviceState.READY &&
-            snapshot.coffee is IdleTelemetry && snapshot.alarmBits == 0 &&
+            snapshot.coffee is IdleTelemetry &&
+            snapshot.alarmBits != null && CoffeeAlarmPolicy.permitsNewControl(snapshot.alarmBits) &&
             owner.manualSafetyMessage == null && owner.machineWriteSafetyMessage == null
         if (!eligible) {
             stop(); restoreId = null; restoreHistoryId = null; owner.discardBrewFeedback(); return
         }
-        if (isShowing && shownId == result!!.shotId) return
+        if (isShowing && shownId == result!!.shotId) {
+            val latestHistoryId = owner.brewFeedbackHistoryIdFor(result) ?: shownHistoryId
+            if (latestHistoryId != null) {
+                shownHistoryId = latestHistoryId
+                refreshBeanSection(latestHistoryId, result)
+            }
+            return
+        }
         stop()
         val restored = restoreId == result!!.shotId
         val savedHistoryId = if (restored) restoreHistoryId else null
@@ -81,10 +92,36 @@ internal class BrewFeedbackDialog(private val activity: Activity, saved: Bundle?
     }
     fun stop() {
         val previous = dialog
-        dialog = null; shownId = null; shownHistoryId = null
+        dialog = null; activeCard = null; shownId = null; shownHistoryId = null; shownResult = null
         reviewObserver?.cancel(); reviewObserver = null
         stopAudio()
         try { previous?.dismiss() } catch (_: RuntimeException) { /* Local window cleanup only. */ }
+    }
+    private fun undoActionFor(historyId: String?, summary: BrewCompletionDialog.BeanSummary?): (() -> Boolean)? =
+        if (historyId != null && summary?.canRevert == true) {
+            {
+                runCatching {
+                    val preparation = app.beanPreparationResult.getOrThrow()
+                    val journal = app.journalResult.getOrThrow()
+                    val inventory = app.beanInventoryResult.getOrThrow()
+                    val outcome = DefaultBeanShotBinder.revertSettledShot(
+                        shotId = historyId,
+                        preparation = preparation,
+                        inventory = inventory,
+                        journal = journal,
+                        preference = app.defaultBeanPreferences,
+                        reason = activity.getString(R.string.dose_revert_ledger_reason),
+                    )
+                    outcome == BeanPreparation.RevertOutcome.REVERTED ||
+                        outcome == BeanPreparation.RevertOutcome.ALREADY_REVERTED
+                }.getOrDefault(false)
+            }
+        } else null
+    private fun refreshBeanSection(historyId: String?, result: BrewFeedbackResult) {
+        val card = activeCard ?: return
+        val summary = resolveBeanSummary(historyId, result)
+        card.refreshBeanSummary(summary, undoActionFor(historyId, summary))
+        card.refreshTasteNote(historyId != null && app.journalResult.getOrNull()?.find(historyId) != null)
     }
     private fun resolveBeanSummary(historyId: String?, result: BrewFeedbackResult): BrewCompletionDialog.BeanSummary? {
         if (historyId == null) return null
@@ -114,44 +151,28 @@ internal class BrewFeedbackDialog(private val activity: Activity, saved: Bundle?
     private fun show(result: BrewFeedbackResult, historyId: String?, voice: Int, autoplay: Boolean) {
         variant = voice
         val beanSummary = resolveBeanSummary(historyId, result)
-        val onUndoPassive: (() -> Boolean)? = if (historyId != null && beanSummary?.canRevert == true) {
-            {
-                runCatching {
-                    val preparation = app.beanPreparationResult.getOrThrow()
-                    val journal = app.journalResult.getOrThrow()
-                    val inventory = app.beanInventoryResult.getOrThrow()
-                    val outcome = DefaultBeanShotBinder.revertSettledShot(
-                        shotId = historyId,
-                        preparation = preparation,
-                        inventory = inventory,
-                        journal = journal,
-                        preference = app.defaultBeanPreferences,
-                        reason = activity.getString(R.string.dose_revert_ledger_reason),
-                    )
-                    outcome == BeanPreparation.RevertOutcome.REVERTED ||
-                        outcome == BeanPreparation.RevertOutcome.ALREADY_REVERTED
-                }.getOrDefault(false)
-            }
-        } else null
-        val onTasteNote: (() -> Unit)? = if (historyId != null) {
-            {
+        val onUndoPassive = undoActionFor(historyId, beanSummary)
+        val onTasteNote: (() -> Unit)? = {
+            val targetId = shownHistoryId ?: historyId
+            if (targetId != null) {
                 stop()
                 try {
                     activity.startActivity(
                         Intent(activity, BrewReviewActivity::class.java)
-                            .putExtra(BrewReviewActivity.SHOT_ID, historyId)
+                            .putExtra(BrewReviewActivity.SHOT_ID, targetId)
                             .putExtra(BrewReviewActivity.ANALYTICS_ENTRY, "finish_dialog"),
                     )
                 } catch (_: RuntimeException) {
                     /* Ignore if host cannot launch review screen. */
                 }
             }
-        } else null
+        }
         val card = BrewCompletionDialog(
             activity = activity,
             level = result.level,
             completionWeight = result.completionWeight,
             endCupCount = result.endCupCount,
+            machineSeconds = result.machineSeconds,
             beanSummary = beanSummary,
             onUndoPassiveBean = onUndoPassive,
             onTasteNote = onTasteNote,
@@ -169,13 +190,14 @@ internal class BrewFeedbackDialog(private val activity: Activity, saved: Bundle?
             val availability = reviewAccess.availability(result)
             card.refresh(hasKey, availability == CompletionShotReview.Availability.READY,
                 availability == CompletionShotReview.Availability.SAVING && !saveTimedOut)
-            card.refreshTasteNote(historyId != null && app.journalResult.getOrNull()?.find(historyId) != null)
+            val resolvedHistoryId = shownHistoryId ?: historyId
+            refreshBeanSection(resolvedHistoryId, result)
         }
-        dialog = created; shownId = result.shotId; shownHistoryId = historyId
+        dialog = created; activeCard = card; shownId = result.shotId; shownHistoryId = historyId; shownResult = result
         created.setOnDismissListener {
             // A delayed dismissal from an old dialog cannot cancel a newer request.
             if (dialog === created) {
-                dialog = null; shownId = null; shownHistoryId = null
+                dialog = null; activeCard = null; shownId = null; shownHistoryId = null; shownResult = null
                 reviewObserver?.cancel(); reviewObserver = null
                 stopAudio()
             }
@@ -189,7 +211,7 @@ internal class BrewFeedbackDialog(private val activity: Activity, saved: Bundle?
                 saveTimedOut = true
                 refreshReview()
             }
-            if (autoplay) {
+            if (autoplay && prefs.audioEnabled) {
                 if (BuildConfig.MOCK_MODE) Log.i("OpenHoyiFeedback", "dialog.autoplay:${result.shotId}")
                 audio.play(result.level, variant)
             }

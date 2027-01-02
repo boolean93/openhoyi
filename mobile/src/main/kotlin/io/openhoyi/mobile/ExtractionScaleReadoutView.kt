@@ -82,6 +82,9 @@ internal class ExtractionScaleReadoutView(
         val manuallyTared: Boolean,
     )
     private var lastRendered: RenderedKey? = null
+    private var lastStatusSubtitle: String = ""
+
+    fun currentStatusSubtitle(): String = lastStatusSubtitle
 
     fun present(
         value: ExtractionScaleReadout.Value,
@@ -127,6 +130,12 @@ internal class ExtractionScaleReadoutView(
         if (target.text.toString() != targetText) target.text = targetText
         val targetVis = if (rawTarget.isEmpty() || rawDetail.isNotEmpty()) GONE else VISIBLE
         if (target.visibility != targetVis) target.visibility = targetVis
+        lastStatusSubtitle = when {
+            rawDetail.isNotEmpty() -> rawDetail
+            rawTarget.isNotEmpty() -> rawTarget
+            net -> headingText
+            else -> ""
+        }
         val nextDesc = listOf(headingText, readingText, rawDetail, rawTarget).filter { it.isNotEmpty() }.joinToString(" · ")
         if (contentDescription?.toString() != nextDesc) contentDescription = nextDesc
     }

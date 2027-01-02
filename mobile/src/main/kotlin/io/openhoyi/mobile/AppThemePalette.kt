@@ -62,12 +62,20 @@ internal fun Context.isStudioStyle(): Boolean = interfaceStyle() == AppInterface
 /** Legacy resource-based views share the palette, but only these three explicit brand roles.
  * Chart, warning, success and danger resources still resolve verbatim.
  */
-internal fun Context.appColor(@ColorRes role: Int): Int = getColor(when (role) {
-    R.color.mobile_accent -> themePalette().accent
-    R.color.mobile_primary_button -> themePalette().primary
-    R.color.mobile_accent_soft -> themePalette().selected
-    else -> role
-})
+internal fun Context.appColor(@ColorRes role: Int): Int = if (isStudioStyle()) {
+    getColor(when (role) {
+        R.color.mobile_accent, R.color.mobile_primary_button -> R.color.palette_monochrome_accent
+        R.color.mobile_accent_soft -> R.color.palette_monochrome_selected
+        else -> role
+    })
+} else {
+    getColor(when (role) {
+        R.color.mobile_accent -> themePalette().accent
+        R.color.mobile_primary_button -> themePalette().primary
+        R.color.mobile_accent_soft -> themePalette().selected
+        else -> role
+    })
+}
 
 internal class AppPalette(private val context: Context, val choice: AppThemePalette = context.themePalette()) {
     private val classic = choice == AppThemePalette.CLASSIC

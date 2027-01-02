@@ -821,6 +821,7 @@ class BrewAudioInstrumentation : Instrumentation() {
         val previous = prefs.getString("selected", null)
         val feedbackPrefs = (targetContext.applicationContext as MobileApplication).feedbackPreferences
         val previouslyEnabled = feedbackPrefs.enabled
+        val previouslyAudioEnabled = feedbackPrefs.audioEnabled
         fun autoplayCount(): Int = android.os.ParcelFileDescriptor.AutoCloseInputStream(
             uiAutomation.executeShellCommand("logcat -d -v brief -s OpenHoyiFeedback:I '*:S'"))
             .bufferedReader().use { it.readLines().count { line -> line.contains("dialog.autoplay:") } }
@@ -835,7 +836,10 @@ class BrewAudioInstrumentation : Instrumentation() {
             }
         }
         try {
-            runOnMainSync { check(feedbackPrefs.setEnabled(false)) }
+            runOnMainSync {
+                check(feedbackPrefs.setEnabled(false))
+                check(feedbackPrefs.setAudioEnabled(false))
+            }
             val settings = MainPageTestHost(this, home).select(TaskDestination.SETTINGS) as AppSettingsFragment
             waitForIdleSync()
             runOnMainSync {
@@ -854,9 +858,13 @@ class BrewAudioInstrumentation : Instrumentation() {
             waitForIdleSync()
             runOnMainSync {
                 check(!settingsCard(settings).enabledSwitch.isChecked)
+                check(!settingsCard(settings).audioSwitch.isChecked)
                 settingsCard(settings).enabledSwitch.performClick()
                 check(feedbackPrefs.enabled)
                 check(targetContext.getSharedPreferences("brew_feedback", Context.MODE_PRIVATE).getBoolean("enabled", false))
+                settingsCard(settings).audioSwitch.performClick()
+                check(feedbackPrefs.audioEnabled)
+                check(targetContext.getSharedPreferences("brew_feedback", Context.MODE_PRIVATE).getBoolean("audio_enabled", false))
                 audition()
                 check(playback(settingsCard(settings))?.playing == true)
             }
@@ -962,6 +970,7 @@ class BrewAudioInstrumentation : Instrumentation() {
             runOnMainSync {
                 owner.get()?.stopShot()
                 check(feedbackPrefs.setEnabled(previouslyEnabled))
+                check(feedbackPrefs.setAudioEnabled(previouslyAudioEnabled))
                 if (bound) targetContext.unbindService(connection)
             }
             val edit = prefs.edit()

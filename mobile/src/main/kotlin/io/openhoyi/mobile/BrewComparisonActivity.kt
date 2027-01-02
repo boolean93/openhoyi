@@ -140,15 +140,18 @@ class BrewComparisonActivity : ThemedActivity() {
         selectionLine.addView(selectors); selectionLine.addView(shared)
         toolbarBody.addView(selectionLine, 0, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
         val summaryTable = ComparisonSummaryTable(this, visual)
-        support.addView(summaryTable, LinearLayout.LayoutParams(-1, -2))
+        workspace.summary.addView(summaryTable, LinearLayout.LayoutParams(-1, -2))
+        val narrowPhone = resources.configuration.screenWidthDp < 480
         val recordActions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false
+            orientation = if (narrowPhone) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            isBaselineAligned = false
             support.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
         val differenceSummary = ComparisonDifferenceSummary(this, style)
         style.add(support, differenceSummary, 16)
         val sourceCards = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false
+            orientation = if (narrowPhone) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            isBaselineAligned = false
             support.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         }
         val sourceSummaries = mutableListOf<TextView>()
@@ -160,7 +163,14 @@ class BrewComparisonActivity : ThemedActivity() {
                 setPadding(dp(16), dp(16), dp(16), dp(16))
                 background = style.shape(style.surface, true, if (style.studio) 16 else 12)
             }
-            sourceCards.addView(cup, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = dp(16) })
+            sourceCards.addView(
+                cup,
+                if (narrowPhone) {
+                    LinearLayout.LayoutParams(-1, -2).apply { if (index > 0) topMargin = dp(12) }
+                } else {
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = dp(16) }
+                },
+            )
             sourceSummaries += HoyiUi.label(this, cup, "", 14).apply { tag = "comparison-source-${index + 1}" }
             detailButtons += HoyiUi.button(this, recordActions, getString(label) + " · " + getString(R.string.journal_detail)) {
                 val entry = journal.find((if (index == 0) firstId else secondId) ?: return@button) ?: return@button
@@ -169,8 +179,12 @@ class BrewComparisonActivity : ThemedActivity() {
                 style.button(this)
                 HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true)
                 gravity = android.view.Gravity.CENTER_VERTICAL or
-                    if (index == 0) android.view.Gravity.START else android.view.Gravity.END
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = dp(16) }
+                    if (narrowPhone || index == 0) android.view.Gravity.START else android.view.Gravity.END
+                layoutParams = if (narrowPhone) {
+                    LinearLayout.LayoutParams(-1, -2).apply { if (index > 0) topMargin = dp(8) }
+                } else {
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = dp(16) }
+                }
             }
             noteButtons += HoyiUi.button(this, cup, getString(label) + " · " + getString(R.string.journal_notes_title)) {
                 val entry = journal.find((if (index == 0) firstId else secondId) ?: return@button) ?: return@button

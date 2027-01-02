@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Item 1: Monochrome vs Classic skin rename & monochrome palette explanation -->
+    <string name="ux_interface_style_monochrome">极简黑白</string>
+    <string name="ux_interface_style_classic">经典配色</string>
+    <string name="ux_monochrome_palette_hint">极简黑白采用固定无彩色阶，无需单独设置主题配色。</string>
+
+    <!-- Item 10: Back button double-tap exit, extraction lock back hint, actionable blocking banners -->
+    <string name="ux_back_press_exit_again">再按一次返回退出应用</string>
+    <string name="ux_extraction_back_locked">萃取进行中，请先点击停止后再离开</string>
+    <string name="ux_action_open_bluetooth_settings">打开蓝牙设置</string>
+    <string name="ux_action_open_device_hub">前往设备管理</string>
+    <string name="ux_action_choose_curve">选择曲线</string>
+    <string name="ux_action_dismiss">知道了</string>
+
+    <!-- Item 2: Brew completion card & English audio decoupled + duration -->
+    <string name="ux_feedback_card_title">完杯总结卡</string>
+    <string name="ux_feedback_card_desc">萃取完成后显示出液重、萃取时长与豆子扣减总结。</string>
+    <string name="ux_feedback_audio_title">播放英语提示音</string>
+    <string name="ux_feedback_audio_desc">完杯总结卡出现时同时播放简短英语鼓励提示音。</string>
+    <string name="ux_completion_card_duration">萃取时长</string>
+    <string name="ux_completion_card_sec_unit">秒</string>
+
+    <!-- Item 3: Extraction 1-tap scale tare -->
+    <string name="ux_extraction_tare_button">去皮</string>
+    <string name="ux_extraction_tare_cd">电子秤一键去皮</string>
+
+    <!-- Item 7: Pour-over free-edit inline params & save conflict copy -->
+    <string name="ux_sequence_step_edit_hint">点此编辑参数</string>
+    <string name="ux_sequence_step_collapse_hint">收起参数</string>
+    <string name="ux_sequence_step_name_label">步骤名称</string>
+    <string name="ux_sequence_step_water_label">水量</string>
+    <string name="ux_sequence_step_flow_label">流速</string>
+    <string name="ux_sequence_step_pressure_label">压力</string>
+    <string name="ux_sequence_step_temp_label">水温</string>
+    <string name="ux_sequence_save_conflict_title">当前配方正在萃取</string>
+    <string name="ux_sequence_save_conflict_message">当前多段配方正在萃取，暂时无法直接覆盖。你可以先另存为副本，或等本杯结束后再保存。</string>
+    <string name="ux_sequence_save_as_copy">另存为副本</string>
+    <string name="ux_sequence_copy_suffix">副本</string>
+
+    <!-- Item 8 & 9: Device connect fixes, returning-user reconnect, scale cooldown -->
+    <string name="ux_password_show">显示</string>
+    <string name="ux_password_hide">隐藏</string>
+    <string name="ux_coffee_retry_connect">重试连接</string>
+    <string name="ux_home_offline_badge">离线</string>
+    <string name="ux_home_returning_offline_title">咖啡机当前离线</string>
+    <string name="ux_home_returning_reconnect_btn">重新连接</string>
+    <string name="ux_scale_cooldown_countdown">手动断开冷却中 · 剩余 %1$s</string>
+    <string name="ux_scale_cooldown_paused">手动断开冷却中，已暂停自动重连</string>
+    <string name="ux_scale_reconnect_now">立即重连</string>
+    <string name="ux_scale_primary_reconnect">重新连接</string>
+    <string name="ux_scale_secondary_scan_change">扫描更换</string>
+    <string name="ux_scale_quick_connect_title">连接电子秤</string>
+    <string name="ux_scale_quick_connect_hint">扫描附近蓝牙电子秤并就地连接，不中断当前称豆。</string>
+
+    <!-- Item 4: HOYI.AI 1-tap retry -->
+    <string name="ux_ai_retry_button">重试</string>
+
+    <!-- Item 6: Unsaved form discard confirmation -->
+    <string name="ux_unsaved_changes_title">放弃未保存的更改？</string>
+    <string name="ux_unsaved_changes_message">当前页面有尚未保存的修改，直接离开将会丢失这些内容。</string>
+    <string name="ux_unsaved_continue_editing">继续编辑</string>
+    <string name="ux_unsaved_discard">放弃更改</string>
+
+    <!-- Item 11: Unified Bean detail overflow & mark-done confirmation -->
+    <string name="ux_bean_more_actions">更多操作</string>
+    <string name="ux_bean_mark_done_confirm_title">确认标记为已喝完？</string>
+    <string name="ux_bean_mark_done_confirm_message">当前还剩 %1$s g，标记喝完后余额将归零，操作后可在页面顶部撤销。</string>
+
+    <!-- Item 12: Label print separate Save to Gallery -->
+    <string name="ux_label_save_gallery">保存相册</string>
+    <string name="ux_label_share_failed">分享标签图片失败，请重试。</string>
+</resources>

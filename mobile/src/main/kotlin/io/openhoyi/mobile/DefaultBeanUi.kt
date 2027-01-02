@@ -456,7 +456,9 @@ internal object DefaultBeanUi {
         val quickRow = ShareChipFlowLayout(activity, style.dp(8), style.dp(6)).apply {
             tag = "product/default-bean/dose-dialog-presets"
         }
+        val inlineForm = style.column("task-inline-form")
         val fields = style.column("bean-full-field")
+        inlineForm.addView(fields, LinearLayout.LayoutParams(-1, -2))
         val input: EditText = activity.beanInput(fields, R.string.dose_amount, numeric = true).apply {
             formStyle.input(this, "default-dose", "amount")
             setText(BeanQuantity.formatGrams(currentDoseMg))
@@ -468,14 +470,44 @@ internal object DefaultBeanUi {
             ?.let { formStyle.label(it, belowGap = true) }
         formStyle.unit(input, "g", "default-dose", "amount")
 
+        fun applyDelta(deltaMg: Long) {
+            val current = runCatching { BeanQuantity.parseGrams(input.text.toString()) }.getOrNull()
+                ?.takeIf { it > 0L }
+            val next = DefaultDoseStepPolicy.step(current, deltaMg, BeanMetadataStore.MAX_DOSE_MG)
+            val formatted = BeanQuantity.formatGrams(next)
+            input.setText(formatted)
+            input.setSelection(formatted.length)
+        }
+        val stepperRow = style.row("product/default-bean/dose-stepper-row").apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun stepButton(label: String, tagName: String, deltaMg: Long): TextView =
+            style.text(label, TaskProductVisualStyle.body.copy(weight = 500), tagName).apply {
+                minHeight = style.dp(48)
+                minWidth = style.dp(48)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
+                background = style.shape(style.page, outline = true, radius = 999)
+                keepOwnBackdropTreatment()
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { applyDelta(deltaMg) }
+            }
+        val minusBtn = stepButton("−0.5 g", "product/default-bean/dose-step-minus", -DefaultDoseStepPolicy.STEP_MG)
+        val plusBtn = stepButton("+0.5 g", "product/default-bean/dose-step-plus", DefaultDoseStepPolicy.STEP_MG)
+        stepperRow.addView(minusBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+        stepperRow.addView(plusBtn, LinearLayout.LayoutParams(0, -2, 1f))
+
         QUICK_DOSE_PRESETS_MG.forEach { mg ->
             val chip = style.text(
                 "${BeanQuantity.formatGrams(mg)} g",
                 TaskProductVisualStyle.auxiliary.copy(weight = 500),
                 "product/default-bean/dose-preset/$mg",
             ).apply {
-                minHeight = style.dp(40)
+                minHeight = style.dp(48)
                 gravity = Gravity.CENTER
+                includeFontPadding = false
                 setPadding(style.dp(14), style.dp(8), style.dp(14), style.dp(8))
                 background = style.shape(style.page, outline = true, radius = 999)
                 isClickable = true
@@ -489,7 +521,8 @@ internal object DefaultBeanUi {
             quickRow.addView(chip)
         }
         style.add(body, quickRow, 12)
-        style.add(body, fields, 12)
+        style.add(body, inlineForm, 12)
+        style.add(body, stepperRow, 10)
 
         val errorView = formStyle.error(activity.beanError(body))
 

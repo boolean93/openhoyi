@@ -285,6 +285,7 @@ internal class CoffeeConnectionWizardDialog(
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
         addView(hintBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) })
 
+        var passwordVisible = false
         passwordInput = EditText(host).apply {
             tag = "coffee-connect-wizard/password/input"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -302,7 +303,33 @@ internal class CoffeeConnectionWizardDialog(
                 if (actionId == EditorInfo.IME_ACTION_DONE) { submitPassword(); true } else false
             }
         }
-        addView(passwordInput, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
+        val visibilityToggle = style.button(Button(host), outline = true).apply {
+            tag = "coffee-connect-wizard/password/toggle-visibility"
+            text = host.getString(R.string.ux_password_show)
+            minWidth = style.dp(56)
+            minimumWidth = style.dp(56)
+            minHeight = style.dp(52)
+            minimumHeight = style.dp(52)
+            setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
+            setOnClickListener {
+                passwordVisible = !passwordVisible
+                val sel = passwordInput.selectionStart.coerceAtLeast(0)
+                passwordInput.inputType = if (passwordVisible) {
+                    InputType.TYPE_CLASS_NUMBER
+                } else {
+                    InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                }
+                passwordInput.setSelection(sel.coerceAtMost(passwordInput.text.length))
+                text = host.getString(if (passwordVisible) R.string.ux_password_hide else R.string.ux_password_show)
+            }
+        }
+        val passwordRow = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(passwordInput, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+            addView(visibilityToggle, LinearLayout.LayoutParams(-2, style.dp(52)))
+        }
+        addView(passwordRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
 
         passwordError = style.text("", TaskProductVisualStyle.auxiliary, "coffee-connect-wizard/password/error").apply {
             setTextColor(host.getColor(R.color.mobile_danger))
@@ -397,6 +424,20 @@ internal class CoffeeConnectionWizardDialog(
         val service = host.currentService
         if (service == null || !service.running) {
             passwordError.text = host.getString(R.string.home_bind_failed)
+            passwordError.visibility = View.VISIBLE
+            return
+        }
+        val rememberedCoffee = host.getSharedPreferences(DeviceAutoConnectPreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .getString("coffee", null)
+        val coffeeAllowed = CoffeePasswordSubmitGate.allowed(
+            bleActionsAllowed = !service.manualShotActive && io.openhoyi.session.DeviceConnectionGate.mayChangeScale(service.shotState),
+            shotState = service.shotState,
+            rememberedOrAttemptedAddress = service.lastAttemptedCoffeeAddress ?: rememberedCoffee,
+            targetAddress = address,
+        )
+        if (!coffeeAllowed) {
+            passwordError.text = service.snapshot.messageForDisplay { id, args -> host.getString(id, *args) }
+                .ifBlank { host.getString(R.string.coffee_connection_blocked_hint) }
             passwordError.visibility = View.VISIBLE
             return
         }
@@ -703,6 +744,46 @@ internal class CoffeeConnectionWizardDialog(
             else R.string.coffee_guide_connect_failed_title)
         authFailedBody.text = host.getString(if (authFailed) R.string.coffee_guide_auth_failed_body
             else R.string.coffee_guide_connect_failed_body)
+        if (!authFailed) {
+            setFooter(
+                primaryLabel = host.getString(R.string.ux_coffee_retry_connect),
+                onPrimary = {
+                    val addr = selectedAddress
+                    val active = host.currentService
+                    if (addr != null && active != null) {
+                        when (active.connectRememberedCoffee(addr)) {
+                            RememberedCoffeeConnection.STARTED -> {
+                                connectionAttempted = true
+                                enteringPassword = false
+                            }
+                            RememberedCoffeeConnection.PASSWORD_REQUIRED -> {
+                                passwordInput.text.clear()
+                                passwordError.visibility = View.GONE
+                                enteringPassword = true
+                            }
+                            RememberedCoffeeConnection.BLOCKED -> {
+                                authFailedBody.text = active.snapshot.messageForDisplay { id, args -> host.getString(id, *args) }
+                                    .ifBlank { host.getString(R.string.coffee_connection_blocked_hint) }
+                            }
+                        }
+                        render(active)
+                    } else {
+                        enteringPassword = false
+                        connectionAttempted = false
+                        triggerScan()
+                        render(host.currentService)
+                    }
+                },
+                secondaryLabel = host.getString(R.string.coffee_guide_change_device),
+                onSecondary = {
+                    enteringPassword = false
+                    connectionAttempted = false
+                    triggerScan()
+                    render(host.currentService)
+                },
+            )
+            return
+        }
         setFooter(
             primaryLabel = host.getString(R.string.coffee_guide_password_reenter),
             onPrimary = {

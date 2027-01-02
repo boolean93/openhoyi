@@ -1209,6 +1209,7 @@ internal class StudioLiveTelemetryPanel(
     private val timeDots: StudioDotMatrixView
     private val pressureDots: StudioDotMatrixView
     private val weightDots: StudioDotMatrixView
+    private val weightSubtitleLabel: TextView
     private val tempDots: StudioDotMatrixView
     private val stageCaption: TextView
     private val stageStepper: StudioStageStepperView
@@ -1230,7 +1231,7 @@ internal class StudioLiveTelemetryPanel(
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
         }
-        fun metricCell(label: String, initial: String): StudioDotMatrixView {
+        fun metricCell(label: String, initial: String, includeSubtitle: Boolean = false): Pair<StudioDotMatrixView, TextView?> {
             val col = style.column()
             col.addView(style.text(label, TaskProductVisualStyle.Type(if (compact) 10 else 11, 400, 15), secondary = true).apply {
                 setSingleLine(true)
@@ -1240,13 +1241,23 @@ internal class StudioLiveTelemetryPanel(
                 value = initial
             }
             col.addView(dots, LayoutParams(-2, -2).apply { topMargin = style.dp(if (compact) 3 else 4) })
+            val sub = if (includeSubtitle) {
+                style.text("", TaskProductVisualStyle.Type(10, 400, 14), "product/extraction/studio-scale-subtitle", secondary = true).apply {
+                    setSingleLine(true)
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    visibility = View.GONE
+                    col.addView(this, LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
+                }
+            } else null
             metricsRow.addView(col, LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(if (compact) 6 else 8) })
-            return dots
+            return dots to sub
         }
-        timeDots = metricCell(context.getString(R.string.task_extraction_elapsed), "00:00")
-        pressureDots = metricCell("${context.getString(R.string.task_chart_pressure)} bar", "0.0")
-        weightDots = metricCell("${context.getString(R.string.task_extraction_scale)} g", "—")
-        tempDots = metricCell("${context.getString(R.string.task_chart_temperature)} °C", "—")
+        timeDots = metricCell(context.getString(R.string.task_extraction_elapsed), "00:00").first
+        pressureDots = metricCell("${context.getString(R.string.task_chart_pressure)} bar", "0.0").first
+        val (wDots, wSub) = metricCell("${context.getString(R.string.task_extraction_scale)} g", "—", includeSubtitle = true)
+        weightDots = wDots
+        weightSubtitleLabel = requireNotNull(wSub)
+        tempDots = metricCell("${context.getString(R.string.task_chart_temperature)} °C", "—").first
 
         stageCaption = style.text("", TaskProductVisualStyle.Type(11, 500, 16), secondary = true).apply {
             tag = "product/extraction/studio-stage-caption"
@@ -1379,6 +1390,7 @@ internal class StudioLiveTelemetryPanel(
         stageProgress: Float = 0f,
         pureManualLeverActive: Boolean = false,
         stageCaptionOverride: String? = null,
+        weightSubtitle: String? = null,
     ) {
         val timeText = elapsedSeconds?.let { sec ->
             String.format(Locale.ROOT, "%02d:%02d", (sec / 60).coerceAtMost(99), sec % 60)
@@ -1393,6 +1405,10 @@ internal class StudioLiveTelemetryPanel(
         timeDots.value = timeText
         pressureDots.value = pressureText
         weightDots.value = weightText
+        val cleanSub = weightSubtitle?.trim().orEmpty()
+        if (weightSubtitleLabel.text.toString() != cleanSub) weightSubtitleLabel.text = cleanSub
+        val subVis = if (cleanSub.isEmpty()) View.GONE else View.VISIBLE
+        if (weightSubtitleLabel.visibility != subVis) weightSubtitleLabel.visibility = subVis
         tempDots.value = cleanTemp
         renderStages(stageCount, activeStageIndex, stagePhase, stageProgress, pureManualLeverActive, stageCaptionOverride)
     }
@@ -1413,25 +1429,27 @@ internal class StudioBoilerPanel(
 ) : LinearLayout(context) {
     private val compactPhone = resources.configuration.smallestScreenWidthDp < 600 &&
         resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+    private val compactTwoColumn = compactPhone && resources.configuration.screenWidthDp < 480 &&
+        resources.configuration.fontScale <= 1.3f
     private val dotDisplay = StudioDotMatrixView(
         context,
-        dotPitchSp = if (compactLandscape) 3.9f else if (compactPhone) 5.0f else 5.6f,
+        dotPitchSp = if (compactTwoColumn) 3.4f else if (compactLandscape) 3.9f else if (compactPhone) 5.0f else 5.6f,
         dotColor = style.ink,
         alignStart = true,
     )
     private val unitView = style.text(
         "°C",
-        if (compactLandscape) TaskProductVisualStyle.Type(12, 400, 16) else TaskProductVisualStyle.auxiliary,
+        if (compactLandscape || compactTwoColumn) TaskProductVisualStyle.Type(11, 400, 15) else TaskProductVisualStyle.auxiliary,
         secondary = true,
     )
 
     init {
         orientation = VERTICAL
         setPadding(
-            style.dp(if (compactLandscape) 12 else if (compactPhone) 14 else 18),
-            style.dp(if (compactLandscape) 8 else if (compactPhone) 12 else 16),
-            style.dp(if (compactLandscape) 12 else if (compactPhone) 14 else 18),
-            style.dp(if (compactLandscape) 8 else if (compactPhone) 12 else 14),
+            style.dp(if (compactTwoColumn) 10 else if (compactLandscape) 12 else if (compactPhone) 14 else 18),
+            style.dp(if (compactTwoColumn || compactLandscape) 8 else if (compactPhone) 12 else 16),
+            style.dp(if (compactTwoColumn) 10 else if (compactLandscape) 12 else if (compactPhone) 14 else 18),
+            style.dp(if (compactTwoColumn || compactLandscape) 8 else if (compactPhone) 12 else 14),
         )
         val panelBg = GradientDrawable().apply {
             setColor(style.surface)
@@ -1494,14 +1512,14 @@ internal class StudioBoilerPanel(
         }
         readoutRow.addView(dotDisplay, LayoutParams(-2, -2))
         readoutRow.addView(unitView, LayoutParams(-2, -2).apply { marginStart = readoutGap })
-        val readoutMargin = style.dp(if (compactLandscape) 4 else 12)
+        val readoutMargin = style.dp(if (compactLandscape || compactTwoColumn) 4 else 12)
         addView(readoutRow, LayoutParams(-1, -2).apply { topMargin = readoutMargin; bottomMargin = readoutMargin })
 
         // Host the original pressure TextView invisibly so HomeFragment updates drive the split left/right bar!
         pressure.visibility = View.GONE
         addView(pressure, LayoutParams(0, 0))
-        val pressLabel = style.text("", TaskProductVisualStyle.Type(if (compactLandscape) 12 else 13, 400, if (compactLandscape) 16 else 18), secondary = true)
-        val pressVal = style.text("—", TaskProductVisualStyle.Type(if (compactLandscape) 13 else 14, 700, if (compactLandscape) 18 else 20)).apply {
+        val pressLabel = style.text("", TaskProductVisualStyle.Type(if (compactLandscape || compactTwoColumn) 11 else 13, 400, if (compactLandscape || compactTwoColumn) 15 else 18), secondary = true)
+        val pressVal = style.text("—", TaskProductVisualStyle.Type(if (compactLandscape || compactTwoColumn) 12 else 14, 700, if (compactLandscape || compactTwoColumn) 16 else 20)).apply {
             gravity = Gravity.END
             fontFeatureSettings = "tnum"
         }
@@ -1525,18 +1543,18 @@ internal class StudioBoilerPanel(
         val pressRow = style.row().apply { gravity = Gravity.CENTER_VERTICAL }
         pressRow.addView(pressLabel, LayoutParams(0, -2, 1f))
         pressRow.addView(pressVal, LayoutParams(-2, -2))
-        addView(pressRow, LayoutParams(-1, -2).apply { bottomMargin = style.dp(if (compactLandscape) 6 else 12) })
+        addView(pressRow, LayoutParams(-1, -2).apply { bottomMargin = style.dp(if (compactLandscape || compactTwoColumn) 6 else 12) })
 
         val stepper = style.row().apply {
             gravity = Gravity.CENTER_VERTICAL
-            val pad = style.dp(if (compactLandscape) 3 else 4)
+            val pad = style.dp(if (compactLandscape || compactTwoColumn) 3 else 4)
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
                 setColor(style.page)
-                cornerRadius = style.dp(if (compactLandscape) 10 else 12).toFloat()
+                cornerRadius = style.dp(if (compactLandscape || compactTwoColumn) 10 else 12).toFloat()
             }
         }
-        val stepWidth = style.dp(if (compactLandscape) 38 else 48)
+        val stepWidth = style.dp(if (compactTwoColumn) 36 else if (compactLandscape) 38 else 48)
         val stepHeight = style.dp(if (compactLandscape) 40 else 48)
         val stepRipple = android.content.res.ColorStateList.valueOf(wallpaperTint(style.ink, 36))
         val stepInk = android.content.res.ColorStateList(
@@ -1567,7 +1585,7 @@ internal class StudioBoilerPanel(
         }
         target.gravity = Gravity.CENTER
         target.setTextColor(style.ink)
-        if (compactLandscape) {
+        if (compactLandscape || compactTwoColumn) {
             style.apply(target, TaskProductVisualStyle.Type(12, 500, 16))
             target.setSingleLine(true)
             target.ellipsize = TextUtils.TruncateAt.END

@@ -80,7 +80,7 @@ abstract class ThemedActivity : FragmentActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        theme.applyStyle(appliedAppearance.palette.nativeOverlay, true)
+        theme.applyStyle(appliedAppearance.resolvedNativeOverlay(), true)
         if (resources.configuration.locales[0].language == "zh") theme.applyStyle(R.style.MobileChineseTypography, true)
         super.onCreate(savedInstanceState)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {

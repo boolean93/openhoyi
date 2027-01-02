@@ -3139,6 +3139,81 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         return null
     }
+    /**
+     * One-tap tare from the live extraction screen. Strictly reuses ScaleCapabilities verification
+     * and only permits idle ready state or pure manual lever (never stop-by-weight protection).
+     */
+    fun tareScaleForExtraction(): String? {
+        val tareBusy = tareState in setOf(StandaloneTare.State.WRITING, StandaloneTare.State.WAITING_ZERO)
+        val allowed = ExtractionScaleTarePolicy.isAllowed(
+            scaleState = snapshot.scaleState,
+            capabilities = snapshot.scaleCapabilities,
+            shotState = shotState,
+            manualShotActive = manualShotActive,
+            scalePreflight = scalePreflight,
+            rightLeverAutoActive = rightLeverAutoActive,
+            scaleWeightControlActive = scaleWeightControlActive,
+            tareBusy = tareBusy,
+        )
+        if (!allowed) {
+            return when {
+                snapshot.scaleState != DeviceState.READY -> getString(R.string.service_tare_not_ready)
+                tareBusy -> getString(R.string.service_tare_waiting)
+                ShotGate.active(shotState) || scalePreflight || rightLeverAutoActive ||
+                    (manualShotActive && scaleWeightControlActive) -> getString(R.string.service_tare_shot_block)
+                else -> getString(R.string.service_tare_failed)
+            }
+        }
+        if (!manualShotActive) return tareScale()
+        // Pure manual lever tare (outside stop-by-weight protection), gated by verified ScaleCapabilities.
+        interruptUpdateInstallation()
+        if (mock != null) {
+            val result = mock.tare()
+            if (result == null) {
+                scaleConnectionEpoch++
+                refreshMock(mock)
+                event(ResourceMessage(R.string.service_tare_mock), "mock.tare")
+            }
+            return result
+        }
+        val current = hub ?: return getString(R.string.service_unavailable)
+        if (!current.scaleCapabilities.tare && current.scaleCapabilities.softwareTare && current.scaleCapabilities.unitVerified) {
+            val now = elapsedNow()
+            val live = LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now)
+                ?: return getString(R.string.scale_tare_stale_hint)
+            manualSoftwareTareOffsetHundredthsGram = live.hundredthsGram
+            scaleConnectionEpoch++
+            beanDoseCapture.reset()
+            scaleTrend.clear()
+            scaleTrend.observe(displayScaleObservation(live), snapshot.scaleState, now)
+            event(ResourceMessage(R.string.scale_software_tare_applied), "scale.software_tare_applied")
+            return null
+        }
+        val scaleAddress = current.scaleAddress
+        scaleConnectionEpoch++
+        beanDoseCapture.reset()
+        event(ResourceMessage(R.string.service_tare_requested), "scale.tare_requested")
+        current.tareScale({
+            !scaleAddress.isNullOrBlank() &&
+                scaleAddress.equals(current.scaleAddress, ignoreCase = true) &&
+                hub === current &&
+                snapshot.scaleState == DeviceState.READY &&
+                !ShotGate.active(shotState) &&
+                !scalePreflight &&
+                !rightLeverAutoActive &&
+                !scaleWeightControlActive
+        }) done@{ result ->
+            if (hub !== current) return@done
+            logTarePhase(tareState)
+            lastTareState = tareState
+            when (tareState) {
+                StandaloneTare.State.WAITING_ZERO -> event(ResourceMessage(R.string.service_tare_written), "scale.tare_written")
+                StandaloneTare.State.UNKNOWN -> event(ResourceMessage(R.string.service_tare_unknown), "scale.tare_unknown")
+                else -> if (result !is OperationResult.Success) event(ResourceMessage(R.string.service_tare_failed), "scale.tare_failed")
+            }
+        }
+        return null
+    }
     private fun permitsOrdinaryWrite(current:NativeDeviceHub,address:String,token:Long,
         request:MachineWriteDispatchPermit.Request):Boolean = holdsMachineWriter() && hub === current && snapshot.coffeeState == DeviceState.READY &&
         MachineWriteDispatchPermit.allows(token,request,MachineWriteDispatchPermit.Context(machineWriteRecovery,

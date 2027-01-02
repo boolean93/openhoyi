@@ -21,6 +21,7 @@ internal class BrewCompletionDialog(
     level: BrewFeedbackClips.Level,
     completionWeight: ExtractionScaleReadout.CompletionWeight? = null,
     endCupCount: Int? = null,
+    machineSeconds: Int? = null,
     beanSummary: BeanSummary? = null,
     private val onUndoPassiveBean: (() -> Boolean)? = null,
     private val onTasteNote: (() -> Unit)? = null,
@@ -46,6 +47,11 @@ internal class BrewCompletionDialog(
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
     private var tasteNoteButton: Button? = null
+    private val beanContainer = style.column("completion-card/bean-container").apply {
+        visibility = View.GONE
+    }
+    private var renderedBeanSummary: BeanSummary? = null
+    private var beanUndoneByUser = false
     private val body = style.column("completion-card/body").apply {
         setPadding(style.dp(24), style.dp(4), style.dp(24), if (onTasteNote != null) 0 else style.dp(5))
         val weight = style.column("completion-card/weight-group").apply {
@@ -60,6 +66,23 @@ internal class BrewCompletionDialog(
                 "completion-card/weight"), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             describeMetric(this, label, number, R.string.completion_card_gram_unit)
         }
+        val duration = style.column("completion-card/duration-group").apply {
+            val label = activity.getString(R.string.ux_completion_card_duration)
+            val secs = machineSeconds?.takeIf { it > 0 }
+            val number = secs?.let { numberFormat.format(it) }
+            style.add(this, style.text(label, TaskProductVisualStyle.auxiliary, secondary = true))
+            addView(quantity(label, number, R.string.ux_completion_card_sec_unit, TaskProductVisualStyle.largeValue,
+                "completion-card/duration"), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            describeMetric(this, label, number, R.string.ux_completion_card_sec_unit)
+        }
+        val heroMetrics = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false
+            addView(weight, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            addView(duration, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                marginStart = style.dp(20)
+            })
+        }
         val flowLabel = activity.getString(when (level) {
             BrewFeedbackClips.Level.BRAVO -> R.string.completion_card_flow_balanced
             BrewFeedbackClips.Level.HIGH_FLOW -> R.string.completion_card_flow_fast
@@ -69,7 +92,7 @@ internal class BrewCompletionDialog(
             background = style.shape(if (style.studio) style.page else style.selected, outline = true, radius = if (style.studio) 999 else 20)
             setPadding(style.dp(if (style.studio) 12 else 10), style.dp(4), style.dp(if (style.studio) 12 else 10), style.dp(4))
         }
-        style.add(this, CompletionReadingsRow(activity, style.dp(12), weight, flow, alignEnd = true))
+        style.add(this, CompletionReadingsRow(activity, style.dp(12), heroMetrics, flow, alignEnd = true))
         style.add(this, style.text(activity.getString(R.string.feedback_note), TaskProductVisualStyle.auxiliary,
             "completion-card/note", secondary = true), top = 8)
         style.divider(this, top = 12, bottom = 9)
@@ -85,114 +108,8 @@ internal class BrewCompletionDialog(
             describeMetric(this, cupsLabel, cupsNumber, cupsUnit)
         }
         style.add(this, cups)
-        if (beanSummary != null) {
-            val beanCard = style.column("completion-card/bean-group").apply {
-                background = style.shape(
-                    if (style.studio) style.page else ColorUtils.blendARGB(style.surface, style.selected, 0.35f),
-                    outline = style.studio,
-                    radius = if (style.studio) 14 else 12,
-                )
-                setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
-            }
-            val summaryText = style.text(
-                beanSummary.beanName,
-                TaskProductVisualStyle.body,
-                "completion-card/bean-summary",
-            ).apply {
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            }
-            style.add(beanCard, summaryText)
-            val metricParts = buildList {
-                beanSummary.doseMg?.let { add("${BeanQuantity.formatGrams(it)} g") }
-                beanSummary.ratioText?.let { add(it) }
-            }
-            val metricLine = if (metricParts.isNotEmpty()) {
-                style.text(
-                    metricParts.joinToString(" · "),
-                    TaskProductVisualStyle.auxiliary,
-                    "completion-card/bean-metrics",
-                    secondary = true,
-                ).apply {
-                    fontFeatureSettings = "'tnum'"
-                }.also { style.add(beanCard, it, top = 3) }
-            } else null
-            val statusLabel = when {
-                beanSummary.stockDeducted && beanSummary.passiveClaimed && beanSummary.doseMg != null ->
-                    activity.getString(R.string.completion_card_bean_deducted_passive_tag, BeanQuantity.formatGrams(beanSummary.doseMg))
-                beanSummary.stockDeducted && beanSummary.doseMg != null ->
-                    activity.getString(R.string.completion_card_bean_deducted_tag, BeanQuantity.formatGrams(beanSummary.doseMg))
-                beanSummary.passiveClaimed ->
-                    activity.getString(R.string.completion_card_bean_passive_tag)
-                else -> null
-            }
-            if (beanSummary.canRevert && onUndoPassiveBean != null) {
-                val statusTag = style.text(
-                    statusLabel.orEmpty(),
-                    TaskProductVisualStyle.auxiliary,
-                    "completion-card/bean-passive-tag",
-                    secondary = true,
-                )
-                val undoButton = style.text(
-                    activity.getString(
-                        if (beanSummary.stockDeducted) R.string.completion_card_bean_revert
-                        else R.string.completion_card_bean_undo,
-                    ),
-                    TaskProductVisualStyle.auxiliary,
-                    "completion-card/bean-undo",
-                ).apply {
-                    setTextColor(style.accent)
-                    minHeight = style.dp(48)
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
-                    background = style.shape(style.surface, outline = true, radius = 999)
-                    isClickable = true
-                    isFocusable = true
-                }
-                val feedbackLine = style.text(
-                    "",
-                    TaskProductVisualStyle.auxiliary,
-                    "completion-card/bean-undo-feedback",
-                    secondary = true,
-                ).apply {
-                    visibility = View.GONE
-                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                }
-                val actionRow = CompletionReadingsRow(activity, style.dp(8), statusTag, undoButton, alignEnd = true)
-                undoButton.setOnClickListener {
-                    undoButton.isEnabled = false
-                    val undone = runCatching { onUndoPassiveBean.invoke() }.getOrDefault(false)
-                    if (undone) {
-                        summaryText.text = activity.getString(
-                            if (beanSummary.stockDeducted) R.string.completion_card_bean_reverted
-                            else R.string.completion_card_bean_undone,
-                        )
-                        summaryText.setTextColor(style.muted)
-                        metricLine?.visibility = View.GONE
-                        actionRow.visibility = View.GONE
-                        feedbackLine.visibility = View.GONE
-                    } else {
-                        undoButton.isEnabled = true
-                        feedbackLine.text = activity.getString(R.string.completion_card_bean_undo_failed)
-                        feedbackLine.visibility = View.VISIBLE
-                    }
-                }
-                style.add(beanCard, actionRow, top = 6)
-                style.add(beanCard, feedbackLine, top = 4)
-            } else if (statusLabel != null) {
-                style.add(
-                    beanCard,
-                    style.text(
-                        statusLabel,
-                        TaskProductVisualStyle.auxiliary,
-                        "completion-card/bean-passive-tag",
-                        secondary = true,
-                    ),
-                    top = 4,
-                )
-            }
-            style.add(this, beanCard, top = 10)
-        }
+        style.add(this, beanContainer, top = 10)
+        refreshBeanSummary(beanSummary, onUndoPassiveBean)
         style.add(this, status, top = 6)
         if (onTasteNote != null) {
             val tasteBtn = style.button(Button(activity), outline = true).apply {
@@ -265,6 +182,125 @@ internal class BrewCompletionDialog(
             if (status.text != text) status.text = text
             status.visibility = View.VISIBLE
         }
+    }
+
+    fun refreshBeanSummary(summary: BeanSummary?, onUndo: (() -> Boolean)? = onUndoPassiveBean) {
+        if (beanUndoneByUser) return
+        if (summary == renderedBeanSummary) return
+        renderedBeanSummary = summary
+        beanContainer.removeAllViews()
+        if (summary == null) {
+            beanContainer.visibility = View.GONE
+            return
+        }
+        beanContainer.visibility = View.VISIBLE
+        val beanCard = style.column("completion-card/bean-group").apply {
+            background = style.shape(
+                if (style.studio) style.page else ColorUtils.blendARGB(style.surface, style.selected, 0.35f),
+                outline = style.studio,
+                radius = if (style.studio) 14 else 12,
+            )
+            setPadding(style.dp(14), style.dp(10), style.dp(14), style.dp(10))
+        }
+        val summaryText = style.text(
+            summary.beanName,
+            TaskProductVisualStyle.body,
+            "completion-card/bean-summary",
+        ).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        style.add(beanCard, summaryText)
+        val metricParts = buildList {
+            summary.doseMg?.let { add("${BeanQuantity.formatGrams(it)} g") }
+            summary.ratioText?.let { add(it) }
+        }
+        val metricLine = if (metricParts.isNotEmpty()) {
+            style.text(
+                metricParts.joinToString(" · "),
+                TaskProductVisualStyle.auxiliary,
+                "completion-card/bean-metrics",
+                secondary = true,
+            ).apply {
+                fontFeatureSettings = "'tnum'"
+            }.also { style.add(beanCard, it, top = 3) }
+        } else null
+        val statusLabel = when {
+            summary.stockDeducted && summary.passiveClaimed && summary.doseMg != null ->
+                activity.getString(R.string.completion_card_bean_deducted_passive_tag, BeanQuantity.formatGrams(summary.doseMg))
+            summary.stockDeducted && summary.doseMg != null ->
+                activity.getString(R.string.completion_card_bean_deducted_tag, BeanQuantity.formatGrams(summary.doseMg))
+            summary.passiveClaimed ->
+                activity.getString(R.string.completion_card_bean_passive_tag)
+            else -> null
+        }
+        if (summary.canRevert && onUndo != null) {
+            val statusTag = style.text(
+                statusLabel.orEmpty(),
+                TaskProductVisualStyle.auxiliary,
+                "completion-card/bean-passive-tag",
+                secondary = true,
+            )
+            val undoButton = style.text(
+                activity.getString(
+                    if (summary.stockDeducted) R.string.completion_card_bean_revert
+                    else R.string.completion_card_bean_undo,
+                ),
+                TaskProductVisualStyle.auxiliary,
+                "completion-card/bean-undo",
+            ).apply {
+                setTextColor(style.accent)
+                minHeight = style.dp(48)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
+                background = style.shape(style.surface, outline = true, radius = 999)
+                isClickable = true
+                isFocusable = true
+            }
+            val feedbackLine = style.text(
+                "",
+                TaskProductVisualStyle.auxiliary,
+                "completion-card/bean-undo-feedback",
+                secondary = true,
+            ).apply {
+                visibility = View.GONE
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            val actionRow = CompletionReadingsRow(activity, style.dp(8), statusTag, undoButton, alignEnd = true)
+            undoButton.setOnClickListener {
+                undoButton.isEnabled = false
+                val undone = runCatching { onUndo.invoke() }.getOrDefault(false)
+                if (undone) {
+                    beanUndoneByUser = true
+                    summaryText.text = activity.getString(
+                        if (summary.stockDeducted) R.string.completion_card_bean_reverted
+                        else R.string.completion_card_bean_undone,
+                    )
+                    summaryText.setTextColor(style.muted)
+                    metricLine?.visibility = View.GONE
+                    actionRow.visibility = View.GONE
+                    feedbackLine.visibility = View.GONE
+                } else {
+                    undoButton.isEnabled = true
+                    feedbackLine.text = activity.getString(R.string.completion_card_bean_undo_failed)
+                    feedbackLine.visibility = View.VISIBLE
+                }
+            }
+            style.add(beanCard, actionRow, top = 6)
+            style.add(beanCard, feedbackLine, top = 4)
+        } else if (statusLabel != null) {
+            style.add(
+                beanCard,
+                style.text(
+                    statusLabel,
+                    TaskProductVisualStyle.auxiliary,
+                    "completion-card/bean-passive-tag",
+                    secondary = true,
+                ),
+                top = 4,
+            )
+        }
+        beanContainer.addView(beanCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
     fun refreshTasteNote(available: Boolean) {

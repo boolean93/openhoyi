@@ -22,7 +22,12 @@
     <color name="palette_graphite_primary">#474E5B</color>
     <color name="palette_graphite_selected">#EAEDF1</color>
     <color name="palette_graphite_switch_on">#596474</color>
+    <color name="palette_monochrome_accent">#111111</color>
+    <color name="palette_monochrome_selected">#EBEBEF</color>
 
+    <style name="MobilePaletteMonochrome">
+        <item name="android:colorAccent">@color/palette_monochrome_accent</item>
+    </style>
     <style name="MobilePaletteClassic">
         <item name="android:colorAccent">@color/mobile_accent</item>
     </style>

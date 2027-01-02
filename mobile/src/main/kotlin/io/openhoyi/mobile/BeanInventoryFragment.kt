@@ -278,8 +278,13 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 keepOwnBackdropTreatment()
                 setPaddingRelative(productStyle.dp(12), productStyle.dp(4), productStyle.dp(4), productStyle.dp(4))
             }
+            val undoMessageRes = if (app.pendingBeanUndoKind == MobileApplication.BeanLifecycleUndoKind.MARKED_DONE) {
+                R.string.beans_marked_done_undo_message
+            } else {
+                R.string.beans_deleted_undo_message
+            }
             undoBar.addView(
-                productStyle.text(getString(R.string.beans_deleted_undo_message), TaskProductVisualStyle.auxiliary).apply {
+                productStyle.text(getString(undoMessageRes), TaskProductVisualStyle.auxiliary).apply {
                     maxLines = 2
                     setPaddingRelative(0, productStyle.dp(8), productStyle.dp(8), productStyle.dp(8))
                 },
@@ -494,9 +499,19 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 iconKind = "print",
                 contentDesc = getString(R.string.label_print_bean_entry),
                 buttonTag = "product/inventory/print-label",
-                flushEnd = true,
+                flushEnd = false,
             ) {
                 startActivity(LabelPrintActivity.intentForBean(host, item.batch.id))
+            }
+            val moreActionsBtn = BeanDetailBentoViews.createHeaderIconButton(
+                context = host,
+                style = productStyle,
+                iconKind = "more",
+                contentDesc = getString(R.string.ux_bean_more_actions),
+                buttonTag = "product/inventory/more-actions",
+                flushEnd = true,
+            ) {
+                showBatchOverflowActions(inventory, item, resolvedName, isArchived, rerender)
             }
             val identityGroup = object : LinearLayout(host) {
                 init {
@@ -524,6 +539,7 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
                 addView(editProfileBtn, LinearLayout.LayoutParams(-2, -2))
                 addView(printLabelBtn, LinearLayout.LayoutParams(-2, -2))
+                addView(moreActionsBtn, LinearLayout.LayoutParams(-2, -2))
             }
             val name = productStyle.row("product/inventory/name").apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -819,30 +835,11 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
                 brewFromBean.launch(prepIntent)
             }.also { HomeVisualIcon.buttonIcon(it, "coffee") }
             val alignedActionHeight = productStyle.dp(56)
-            productStyle.action(if (portrait) metadata else actionRegion, getString(R.string.beans_batch_title), "product/inventory/batch-details", outline = true, top = 0) {
-                startActivity(Intent(host, BeanBatchActivity::class.java).putExtra(BeanBatchActivity.BATCH_ID, item.batch.id))
+            productStyle.action(actionRegion, getString(R.string.beans_adjust), "product/inventory/adjust", outline = true, top = 0) {
+                showInlineStockAdjustDialog(inventory, item.batch.id, rerender)
             }.also {
-                HomeVisualIcon.buttonIcon(it, "chevron")
+                HomeVisualIcon.buttonIcon(it, "edit")
                 if (!portrait) { it.minHeight = alignedActionHeight; it.minimumHeight = alignedActionHeight }
-            }
-            productStyle.action(if (portrait) metadata else actionRegion, getString(R.string.beans_batch_ledger), "product/inventory/batch-ledger", top = 0) {
-                startActivity(Intent(host, BeanLedgerActivity::class.java).putExtra(BeanBatchActivity.BATCH_ID, item.batch.id))
-            }.also {
-                HomeVisualIcon.buttonIcon(it, "history")
-                if (!portrait) { it.minHeight = alignedActionHeight; it.minimumHeight = alignedActionHeight }
-            }
-            if (item.balanceMg == 0L || isArchived) {
-                productStyle.action(metadata, getString(if (isArchived) R.string.beans_unarchive_batch else R.string.beans_archive_batch),
-                    "product/inventory/archive-toggle", outline = true, top = 8) {
-                    val saved = runCatching {
-                        app.beanMetadataResult.getOrThrow().setArchived(item.batch.id, !isArchived, updatedAtMs = System.currentTimeMillis())
-                    }
-                    if (saved.isSuccess) {
-                        if (!isArchived) app.analytics.trackBeanAction(action = "archive_empty", source = "manual")
-                        rerender.run()
-                    }
-                    else showNoticeDialog(R.string.beans_archive_save_failed)
-                }
             }
             rowButtons.forEach { (id, button) ->
                 button.isActivated = id == selectedBatchId
@@ -1004,5 +1001,189 @@ class BeanInventoryFragment : androidx.fragment.app.Fragment() {
         productStyle.button(HoyiUi.button(host, parent, value, action = action)).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
         }
+
+    private fun showBatchOverflowActions(
+        inventory: io.openhoyi.bean.BeanInventory,
+        item: io.openhoyi.bean.BatchBalance,
+        resolvedName: String,
+        isArchived: Boolean,
+        rerender: Runnable,
+    ) {
+        val app = host.application as MobileApplication
+        val markActionLabel = when {
+            isArchived -> getString(R.string.beans_unarchive_batch)
+            item.balanceMg == 0L -> getString(R.string.beans_archive_batch)
+            else -> getString(R.string.beans_mark_done)
+        }
+        val choices = listOf(
+            markActionLabel,
+            getString(R.string.beans_batch_ledger),
+            getString(R.string.beans_delete_batch),
+        )
+        host.trackDialog(
+            AppDialog.choices(host, getString(R.string.ux_bean_more_actions), choices) { index ->
+                when (index) {
+                    0 -> {
+                        val prep = app.beanPreparationResult.getOrNull()
+                        if (isArchived) {
+                            val saved = runCatching {
+                                BeanLifecycleOps.restoreBatches(
+                                    batchIds = listOf(item.batch.id),
+                                    inventory = inventory,
+                                    metadata = app.beanMetadataResult.getOrThrow(),
+                                )
+                            }
+                            if (saved.isSuccess) rerender.run()
+                            else host.trackDialog(AppDialog.show(android.app.AlertDialog.Builder(host).setMessage(R.string.beans_archive_save_failed).setPositiveButton(android.R.string.ok, null).create()))
+                        } else {
+                            if (BeanLifecycleOps.isBatchInActiveExtraction(item.batch.id, prep)) {
+                                host.trackDialog(AppDialog.show(android.app.AlertDialog.Builder(host).setMessage(R.string.beans_delete_in_use).setPositiveButton(android.R.string.ok, null).create()))
+                                return@choices
+                            }
+                            fun executeMarkDone() {
+                                val saved = runCatching {
+                                    BeanLifecycleOps.markDoneBatches(
+                                        batchIds = listOf(item.batch.id),
+                                        zeroRemaining = true,
+                                        zeroReason = getString(R.string.beans_mark_done_reason),
+                                        inventory = inventory,
+                                        metadata = app.beanMetadataResult.getOrThrow(),
+                                        preparation = prep,
+                                        defaultBean = app.defaultBeanPreferences,
+                                    )
+                                }
+                                if (saved.isSuccess) {
+                                    saved.getOrNull()?.let { app.recordPendingBeanMarkDone(it) }
+                                    app.analytics.trackBeanAction(action = "archive_empty", source = "manual")
+                                    rerender.run()
+                                } else {
+                                    host.trackDialog(AppDialog.show(android.app.AlertDialog.Builder(host).setMessage(R.string.beans_archive_save_failed).setPositiveButton(android.R.string.ok, null).create()))
+                                }
+                            }
+                            if (item.balanceMg > 0L) {
+                                host.trackDialog(
+                                    AppDialog.confirm(
+                                        host,
+                                        getString(R.string.ux_bean_mark_done_confirm_title),
+                                        getString(R.string.ux_bean_mark_done_confirm_message, BeanQuantity.formatGrams(item.balanceMg)),
+                                        AppDialog.Action(getString(R.string.beans_mark_done)) { executeMarkDone() },
+                                    ),
+                                )
+                            } else {
+                                executeMarkDone()
+                            }
+                        }
+                    }
+                    1 -> startActivity(Intent(host, BeanLedgerActivity::class.java).putExtra(BeanBatchActivity.BATCH_ID, item.batch.id))
+                    2 -> {
+                        val prep = app.beanPreparationResult.getOrNull()
+                        if (BeanLifecycleOps.isBatchInActiveExtraction(item.batch.id, prep)) {
+                            host.trackDialog(AppDialog.show(android.app.AlertDialog.Builder(host).setMessage(R.string.beans_delete_in_use).setPositiveButton(android.R.string.ok, null).create()))
+                            return@choices
+                        }
+                        val message = getString(
+                            R.string.beans_delete_confirm_message,
+                            resolvedName,
+                            BeanQuantity.formatGrams(item.balanceMg),
+                        )
+                        host.trackDialog(
+                            AppDialog.confirm(
+                                host,
+                                getString(R.string.beans_delete_confirm_title),
+                                message,
+                                AppDialog.Action(getString(R.string.beans_delete_batch), danger = true) {
+                                    if (BeanLifecycleOps.isBatchInActiveExtraction(item.batch.id, prep)) {
+                                        host.trackDialog(AppDialog.show(android.app.AlertDialog.Builder(host).setMessage(R.string.beans_delete_in_use).setPositiveButton(android.R.string.ok, null).create()))
+                                        return@Action
+                                    }
+                                    val deleted = runCatching {
+                                        BeanLifecycleOps.softDeleteBatches(
+                                            batchIds = listOf(item.batch.id),
+                                            inventory = inventory,
+                                            metadata = app.beanMetadataResult.getOrThrow(),
+                                            preparation = prep,
+                                            defaultBean = app.defaultBeanPreferences,
+                                        )
+                                    }
+                                    if (deleted.isSuccess) {
+                                        app.recordPendingBeanDeletion(deleted.getOrThrow())
+                                        rerender.run()
+                                    } else {
+                                        host.trackDialog(AppDialog.show(android.app.AlertDialog.Builder(host).setMessage(R.string.beans_delete_failed).setPositiveButton(android.R.string.ok, null).create()))
+                                    }
+                                },
+                            ),
+                        )
+                    }
+                }
+            },
+        )
+    }
+
+    private fun showInlineStockAdjustDialog(
+        inventory: io.openhoyi.bean.BeanInventory,
+        batchId: String,
+        rerender: Runnable,
+    ) {
+        var current = inventory.batches().find { it.batch.id == batchId } ?: return
+        val formStyle = TaskProductFormStyle(host)
+        val form = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "task-inline-form"
+            setPadding(productStyle.dp(16), productStyle.dp(8), productStyle.dp(16), productStyle.dp(8))
+        }
+        productStyle.add(form, productStyle.text(getString(R.string.beans_adjust_hint), TaskProductVisualStyle.auxiliary, secondary = true))
+        val fields = productStyle.column("bean-full-field").also { productStyle.add(form, it, 12) }
+        val target = host.beanInput(fields, R.string.beans_target, true).apply {
+            setText(BeanQuantity.formatGrams(current.balanceMg))
+            setSelection(text.length)
+        }
+        val reason = host.beanInput(fields, R.string.beans_reason)
+        listOf(target to "target", reason to "reason").forEach { (field, key) ->
+            formStyle.input(field, "inventory-adjust", key)
+            (0 until fields.childCount).map(fields::getChildAt).filterIsInstance<android.widget.TextView>()
+                .firstOrNull { it.labelFor == field.id }
+                ?.let { label ->
+                    formStyle.label(label)
+                    if (key == "reason") (label.layoutParams as LinearLayout.LayoutParams).topMargin = productStyle.dp(12)
+                }
+        }
+        formStyle.unit(target, "g", "inventory-adjust", "target")
+        val error = formStyle.error(host.beanError(form))
+        val dialog = AppDialog.show(
+            context = host,
+            title = getString(R.string.beans_adjust),
+            body = form,
+            positive = AppDialog.Action(getString(R.string.beans_confirm_adjust)) {},
+            negative = AppDialog.Action(getString(R.string.beans_cancel)) {},
+        )
+        host.trackDialog(dialog)
+        dialog.findViewById<View>(android.R.id.content)?.findViewWithTag<View>("app-dialog-positive")
+            ?.setOnClickListener {
+                val targetMg = runCatching { BeanQuantity.parseGrams(target.text.toString()) }.getOrElse {
+                    error.setText(R.string.beans_bad_quantity); return@setOnClickListener
+                }
+                val note = reason.text.toString().trim()
+                if (note.isBlank() || note.length > 4096) {
+                    error.setText(R.string.beans_reason_required); return@setOnClickListener
+                }
+                val delta = targetMg - current.balanceMg
+                if (delta == 0L) {
+                    error.setText(R.string.beans_no_change); return@setOnClickListener
+                }
+                val eventId = java.util.UUID.randomUUID().toString()
+                val result = synchronized(inventory) {
+                    if (inventory.batches().find { it.batch.id == batchId }?.balanceMg != current.balanceMg) null
+                    else runCatching { inventory.adjust(eventId, batchId, delta, note) }
+                }
+                if (result?.isSuccess == true) {
+                    dialog.dismiss()
+                    rerender.run()
+                } else {
+                    error.setText(if (result == null) R.string.beans_changed else R.string.beans_save_failed)
+                    if (result == null) current = inventory.batches().find { it.batch.id == batchId } ?: current
+                }
+            }
+    }
 
 }

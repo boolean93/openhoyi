@@ -1640,6 +1640,8 @@ internal class ScaleDetailPane(
     private val heroIconTile: FrameLayout
     private val brewLockBanner: TextView
     private val nonGramWarn: TextView
+    private val cooldownBanner: LinearLayout
+    private val cooldownText: TextView
     private val statusIndicator: DeviceHubChrome.StatusIndicator
     private val subtitleText: TextView
     private val changeBtn: Button
@@ -1696,6 +1698,25 @@ internal class ScaleDetailPane(
             visibility = View.GONE
         }
         style.add(parent, nonGramWarn, 8)
+
+        cooldownBanner = style.row("device-hub/scale/cooldown").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(style.dp(12), style.dp(8), style.dp(8), style.dp(8))
+            background = style.shape(warning.warningSurface, radius = 12).apply {
+                setStroke(style.dp(1), warning.warningBorder)
+            }
+            keepOwnBackdropTreatment()
+            visibility = View.GONE
+            cooldownText = style.text("", TaskProductVisualStyle.auxiliary, "device-hub/scale/cooldown-text").apply {
+                setTextColor(warning.warningInk)
+            }
+            addView(cooldownText, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+            addView(DeviceHubChrome.primaryButton(host, style, "device-hub/scale/cooldown-reconnect").apply {
+                text = host.getString(R.string.ux_scale_reconnect_now)
+                setOnClickListener { host.reconnectRememberedScale() }
+            }, LinearLayout.LayoutParams(-2, -2))
+        }
+        style.add(parent, cooldownBanner, 8)
 
         mainCard = DeviceHubChrome.cleanCard(style, "device-hub/scale/status-card", photo = false)
         style.add(parent, mainCard, 4)
@@ -1844,7 +1865,27 @@ internal class ScaleDetailPane(
         val fullSub = if (protoName != null) "$protoName · $summaryLine" else summaryLine
         DeviceHubChrome.updateText(subtitleText, fullSub)
 
-        changeBtn.visibility = if (ready) View.VISIBLE else View.GONE
+        val rememberedScale = ScaleSelectionPolicy.remembered(
+            devicePrefs.getString("scale", null),
+            protoId,
+        )?.takeIf { android.bluetooth.BluetoothAdapter.checkBluetoothAddress(it.address) }
+        val reconnectPrimary = ScaleCooldownPresentation.shouldShowReconnectPrimary(state, rememberedScale != null)
+        val scalePaused = !ready && app.autoConnect.paused(DeviceRole.BOOKOO)
+        cooldownBanner.visibility = if (scalePaused) View.VISIBLE else View.GONE
+        if (scalePaused) {
+            val rem = app.autoConnect.remainingPauseMs(DeviceRole.BOOKOO)
+            DeviceHubChrome.updateText(
+                cooldownText,
+                rem?.let { host.getString(R.string.ux_scale_cooldown_countdown, ScaleCooldownPresentation.formatRemaining(it)) }
+                    ?: host.getString(R.string.ux_scale_cooldown_paused),
+            )
+        }
+
+        changeBtn.visibility = if (ready || reconnectPrimary) View.VISIBLE else View.GONE
+        DeviceHubChrome.updateText(
+            changeBtn,
+            host.getString(if (reconnectPrimary) R.string.ux_scale_secondary_scan_change else R.string.device_hub_action_change),
+        )
         changeBtn.isEnabled = allowed
 
         val connIsPrimary = !ready
@@ -1861,7 +1902,13 @@ internal class ScaleDetailPane(
         }
         DeviceHubChrome.updateText(
             primaryConnBtn,
-            host.getString(if (ready) R.string.device_hub_action_disconnect else R.string.device_hub_scan_connect),
+            host.getString(
+                when {
+                    ready -> R.string.device_hub_action_disconnect
+                    reconnectPrimary -> R.string.ux_scale_primary_reconnect
+                    else -> R.string.device_hub_scan_connect
+                },
+            ),
         )
         primaryConnBtn.isEnabled = allowed && (ready || !TaskShellDeviceStatus.connecting(state))
 
@@ -1937,7 +1984,16 @@ internal class ScaleDetailPane(
             }
             host.refreshAll()
         } else {
-            host.openBleScanDialog(DeviceRole.BOOKOO)
+            val devicePrefs = host.getSharedPreferences(DeviceAutoConnectPreferences.PREFS_NAME, Context.MODE_PRIVATE)
+            val rememberedScale = ScaleSelectionPolicy.remembered(
+                devicePrefs.getString("scale", null),
+                devicePrefs.getString("scaleProtocol", null),
+            )?.takeIf { android.bluetooth.BluetoothAdapter.checkBluetoothAddress(it.address) }
+            if (rememberedScale != null) {
+                host.reconnectRememberedScale()
+            } else {
+                host.openBleScanDialog(DeviceRole.BOOKOO)
+            }
         }
     }
 }
