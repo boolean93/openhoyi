@@ -891,7 +891,22 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             render()
             return
         }
-        if (device.candidateRole == DeviceRole.BOOKOO) { device.scaleProtocolId?.let { service?.connectScale(device.address, it) }; return }
+        if (device.candidateRole == DeviceRole.BOOKOO) {
+            device.scaleProtocolId?.let { protocol ->
+                val svc = service
+                when (ScaleQuickReconnectPolicy.candidateActionFor(
+                    protocolId = protocol,
+                    mockMode = BuildConfig.MOCK_MODE,
+                    advertisedModeReady = device.scaleModeReady,
+                    liveModeReady = svc?.scaleModeReady(device.address, protocol) == true,
+                )) {
+                    ScaleCandidateTapAction.CONNECT, ScaleCandidateTapAction.PROMPT_BASIC_MODE ->
+                        svc?.connectScale(device.address, protocol)
+                    ScaleCandidateTapAction.RESCAN -> enableAndScan()
+                }
+            }
+            return
+        }
         if (service?.connectRememberedCoffee(device.address) != RememberedCoffeeConnection.PASSWORD_REQUIRED) return
         val input = EditText(host).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -1541,12 +1556,18 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             }
             presetVisualsDirty = false
         }
-        val keys = s.candidates.map { "${it.address}:${it.advertisedName}:${it.scaleProtocolId}" }
+        val keys = s.candidates.map { "${it.address}:${it.advertisedName}:${it.scaleProtocolId}:${it.scaleModeReady}:${service?.scaleModeReady(it.address, it.scaleProtocolId)}" }
         if (keys != candidateKeys) {
             candidateKeys = keys; candidates.removeAllViews()
             s.candidates.forEach { device ->
                 ScaleCapabilityPresentation.candidateSummary(host, device.scaleProtocolId)?.let { summary ->
                     HoyiUi.label(host, candidates, summary, 14, muted = true)
+                }
+                if (device.candidateRole == DeviceRole.BOOKOO &&
+                    device.scaleProtocolId == io.openhoyi.session.LumicurveScaleProtocolAdapter.id &&
+                    !device.scaleModeReady
+                ) {
+                    HoyiUi.label(host, candidates, getString(R.string.scale_lumicurve_switch_basic_hint), 12, muted = true)
                 }
                 button(candidates, getString(R.string.home_candidate, device.advertisedName, getString(if (device.candidateRole == DeviceRole.COFFEE) R.string.home_coffee else R.string.home_scale))) { choose(device) }
             }

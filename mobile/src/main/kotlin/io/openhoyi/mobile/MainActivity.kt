@@ -148,7 +148,15 @@ class MainActivity : ThemedActivity() {
                 if(reconnectCoffeeAfterBind && service?.running==true){reconnectCoffeeAfterBind=false;reconnectCoffee()}
                 reconnectScaleAfterBind?.let { (address, protocol) ->
                     reconnectScaleAfterBind = null
-                    service?.connectScale(address, protocol)
+                    val svc = service ?: return@let
+                    if (ScaleQuickReconnectPolicy.actionFor(
+                            protocolId = protocol,
+                            serviceRunning = svc.running,
+                            mockMode = BuildConfig.MOCK_MODE,
+                            scaleModeReady = svc.scaleModeReady(address, protocol),
+                        ) == ScaleQuickReconnectAction.OPEN_SCAN
+                    ) openScale()
+                    else svc.connectScale(address, protocol)
                 }
                 if (scanAfterBind) {
                     val owner = scanOwnerAfterBind
@@ -553,7 +561,19 @@ class MainActivity : ThemedActivity() {
         if (remembered == null) { openScale(); return }
         if (missingBle().isNotEmpty()) { openScale(); return }
         val owner = service
-        if (owner != null && (!BuildConfig.MANUAL_REAL_BLE_EXISTING_ID || owner.running)) {
+        val serviceReady = owner != null && (!BuildConfig.MANUAL_REAL_BLE_EXISTING_ID || owner.running)
+        if (ScaleQuickReconnectPolicy.actionFor(
+                protocolId = remembered.protocolId,
+                serviceRunning = serviceReady && owner?.running == true,
+                mockMode = BuildConfig.MOCK_MODE,
+                scaleModeReady = owner?.scaleModeReady(remembered.address, remembered.protocolId) == true,
+            ) == ScaleQuickReconnectAction.OPEN_SCAN
+        ) {
+            if (BuildConfig.MANUAL_REAL_BLE_EXISTING_ID) clearManualBleActions()
+            openScale()
+            return
+        }
+        if (serviceReady && owner != null) {
             if(BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)clearManualBleActions()
             owner.connectScale(remembered.address, remembered.protocolId)
         } else {
@@ -590,7 +610,13 @@ class MainActivity : ThemedActivity() {
         val scanOwner=scanOwnerAfterBind
         clearManualBleActions() // One actual dispatch, not a retained replay across binding.
         when {
-            target!=null -> owner.connectScale(target.first,target.second)
+            target!=null -> if (ScaleQuickReconnectPolicy.actionFor(
+                    protocolId = target.second,
+                    serviceRunning = owner.running,
+                    mockMode = BuildConfig.MOCK_MODE,
+                    scaleModeReady = owner.scaleModeReady(target.first, target.second),
+                ) == ScaleQuickReconnectAction.OPEN_SCAN
+            ) openScale() else owner.connectScale(target.first,target.second)
             coffee -> if(coffeeAddress!=null && coffeeAddress==getSharedPreferences("devices",MODE_PRIVATE).getString("coffee",null))
                 reconnectCoffee(afterSleep)
             scan -> owner.scan(scanOwner)

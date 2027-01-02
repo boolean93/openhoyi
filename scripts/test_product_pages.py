@@ -332,7 +332,27 @@ class ProductPagesTest(unittest.TestCase):
         self.assertNotIn("待实机验证", compatibility)
         self.assertNotIn("全品牌兼容", self.html)
         self.assertNotIn("全系列均兼容", self.html)
-        self.assertIn("grid-template-columns: repeat(3, minmax(0, 1fr));", self.css)
+        # Desktop base .brand-strip must be 3x2 grid.
+        base_brand_strip = re.search(r"\n\.brand-strip\s*\{([^}]*)\}", self.css)
+        self.assertIsNotNone(base_brand_strip)
+        self.assertIn("grid-template-columns: repeat(3, minmax(0, 1fr));", base_brand_strip.group(1))
+        # <=760px mobile breakpoint must use 2x3 symmetric grid without last-child span.
+        mq_760 = re.search(r"@media\s*\(max-width:\s*760px\)\s*\{(.*?)\n\}\n\n@media", self.css, re.S)
+        self.assertIsNotNone(mq_760)
+        mq_760_brand_strip = re.search(r"\.brand-strip\s*\{([^}]*)\}", mq_760.group(1))
+        self.assertIsNotNone(mq_760_brand_strip)
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", mq_760_brand_strip.group(1))
+        # <=480px narrow mobile breakpoint must NOT override .brand-strip to 1fr,
+        # and must stack .brand-strip li vertically to prevent horizontal cramping.
+        mq_480 = re.search(r"@media\s*\(max-width:\s*480px\)\s*\{(.*?)\n\}\n\n@media", self.css, re.S)
+        self.assertIsNotNone(mq_480)
+        self.assertIsNone(re.search(r"\.brand-strip\s*\{[^}]*grid-template-columns\s*:\s*1fr", mq_480.group(1)))
+        self.assertIsNone(re.search(r",\s*\.brand-strip\s*\{[^}]*grid-template-columns\s*:\s*1fr", mq_480.group(1)))
+        mq_480_li = re.search(r"\.brand-strip\s+li\s*\{([^}]*)\}", mq_480.group(1))
+        self.assertIsNotNone(mq_480_li)
+        self.assertIn("flex-direction: column;", mq_480_li.group(1))
+        self.assertIn("align-items: flex-start;", mq_480_li.group(1))
+        self.assertIn("gap: 3px;", mq_480_li.group(1))
         self.assertNotIn(".brand-strip li:last-child", self.css)
 
     def test_compatibility_table_keeps_all_rows_and_statuses(self):

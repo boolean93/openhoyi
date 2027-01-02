@@ -3617,9 +3617,14 @@ body:has(.viewer[open]) {
     gap: 4px;
   }
 
-  .support-cards,
-  .brand-strip {
+  .support-cards {
     grid-template-columns: 1fr;
+  }
+
+  .brand-strip li {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
   }
 
   .download-package > div {
