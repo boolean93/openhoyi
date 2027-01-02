@@ -26,13 +26,13 @@
     <string name="water_tank_meta_last_refill">Last refilled</string>
     <string name="water_tank_meta_never">Not recorded</string>
 
-    <string name="water_tank_drift_hint">%1$d offline shots detected; level may read high and can be calibrated here</string>
+    <string name="water_tank_drift_hint">%1$d offline shots detected; level may read high</string>
     <string name="water_tank_quick_calibrate_title">Visual calibration</string>
     <string name="water_tank_preset_full">Full</string>
     <string name="water_tank_preset_three_quarters">3/4</string>
     <string name="water_tank_preset_half">Half</string>
     <string name="water_tank_preset_quarter">1/4</string>
-    <string name="water_tank_disclaimer">Tracks profiles, left/right levers, and flushes. Steam and hot water are not metered.</string>
+    <string name="water_tank_disclaimer">Meters profiles, levers, and flushes; excludes steam/hot water.</string>
 
     <string name="water_tank_settings_enable">Enable water tank prediction</string>
     <string name="water_tank_settings_plumbed_paused">Plumbed water supply active; water tank prediction paused</string>

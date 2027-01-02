@@ -14,10 +14,13 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Scheme A · Home water-tank 2-row precision card with 14-segment vertical grid gauge:
- * - Top row (tappable -> opens WaterTankDetailDialog): 15dp water drop + `水箱` label | honest readout + 12dp `›`
- * - Bottom row: 14-segment `WaterTankSegmentGaugeView` + right 30dp capsule (`加满` / `已加满` / `已加满？` / 5s `已加满 · 撤销`)
- *   with >= 48x48dp TouchDelegate.
+ * Scheme A · Home water-tank precision card with 14-segment grid gauge:
+ * - Standard 2-row card (Studio tablet/phone landscape Bento, Classic tablet landscape, phone portrait):
+ *   Top row: 15dp water drop + `水箱` label | honest readout + 12dp `›`
+ *   Bottom row: full-width 14-segment `WaterTankSegmentGaugeView` + right 30dp capsule (`加满` / `已加满` / `已加满？` / 5s `已加满 · 撤销`)
+ * - Compact single-row mode (`singleRowCompact = true`, Classic short landscape `800×360dp`):
+ *   Single 38dp row (`[水滴 + 水箱] [14-segment gauge] [readout ›] [capsule]`) paired beside Classic mode bar so `quickRow` is never clipped.
+ * - Whole card is clickable to open `WaterTankDetailDialog`, while the right capsule + >=48dp `TouchDelegate` exclusively consumes refill/undo taps.
  * - Strictly `View.GONE` (0dp) when plumbed or disabled.
  */
 internal class WaterTankHomeBar(
@@ -25,6 +28,7 @@ internal class WaterTankHomeBar(
     private val style: TaskProductVisualStyle,
     private val compactLandscape: Boolean,
     private val portrait: Boolean,
+    private val singleRowCompact: Boolean = false,
     private val onOpenDetail: () -> Unit,
     private val onRefill: () -> Unit,
     private val onUndo: () -> Unit,
@@ -43,7 +47,6 @@ internal class WaterTankHomeBar(
     private val labelView: TextView
     private val readoutView: TextView
     private val chevronIcon: ImageView
-    private val bottomRow: LinearLayout
     private val gaugeView: WaterTankSegmentGaugeView
     private val actionButton: Button
 
@@ -53,6 +56,7 @@ internal class WaterTankHomeBar(
 
     private val cornerRadiusDp: Int
         get() = when {
+            singleRowCompact -> 12
             studio && compactLandscape -> 12
             studio && !portrait -> 20
             studio && portrait -> 16
@@ -61,61 +65,45 @@ internal class WaterTankHomeBar(
 
     init {
         tag = "product/home/water-tank-bar"
-        orientation = VERTICAL
+        orientation = if (singleRowCompact) HORIZONTAL else VERTICAL
         gravity = Gravity.CENTER_VERTICAL
         isBaselineAligned = false
         clipChildren = false
         clipToPadding = false
         visibility = View.GONE
+        isClickable = true
+        isFocusable = true
+        contentDescription = context.getString(R.string.water_tank_cd_open_detail)
 
-        val hPad = dp(if (compactLandscape) 12 else if (studio) 16 else 14)
-        val vPad = dp(if (compactLandscape) 6 else if (studio) 12 else 10)
+        val hPad = dp(if (singleRowCompact) 10 else if (compactLandscape) 10 else if (studio) 16 else 14)
+        val vPad = dp(if (singleRowCompact) 0 else if (compactLandscape) 5 else if (studio) 12 else 10)
         setPadding(hPad, vPad, hPad, vPad)
+        if (singleRowCompact) {
+            minimumHeight = dp(38)
+        }
 
-        cardBg.cornerRadius = dp(cornerRadiusDp).toFloat()
+        val radiusPx = dp(cornerRadiusDp).toFloat()
+        cardBg.cornerRadius = radiusPx
         cardBg.setStroke(dp(1).coerceAtLeast(1), style.border)
-        applySurfaceColor()
-        background = cardBg
+        background = RippleDrawable(
+            ColorStateList.valueOf(style.selected),
+            cardBg,
+            GradientDrawable().apply {
+                cornerRadius = radiusPx
+                setColor(Color.WHITE)
+            },
+        )
         keepOwnBackdropTreatment()
-
-        (context.applicationContext as? MobileApplication)?.pageBackgrounds?.let { backgrounds ->
-            observeActiveWallpaper(backgrounds) { photo ->
-                wallpaperPhoto = photo
-                applySurfaceColor()
-            }
-        }
-
-        // Top row: [drop icon + 水箱]  <flex>  [readout + ›] (entire row opens detail sheet)
-        topHeaderRow = LinearLayout(context).apply {
-            tag = "product/home/water-tank-detail-trigger"
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            isBaselineAligned = false
-            isClickable = true
-            isFocusable = true
-            contentDescription = context.getString(R.string.water_tank_cd_open_detail)
-            background = RippleDrawable(
-                ColorStateList.valueOf(style.selected),
-                null,
-                GradientDrawable().apply {
-                    cornerRadius = dp(8).toFloat()
-                    setColor(Color.WHITE)
-                },
-            )
-            setOnClickListener { onOpenDetail() }
-        }
+        setOnClickListener { onOpenDetail() }
 
         dropIcon = ImageView(context).apply {
             setImageDrawable(dropDrawable)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        topHeaderRow.addView(dropIcon, LayoutParams(dp(15), dp(15)).apply {
-            marginEnd = dp(6)
-        })
 
         labelView = style.text(
             context.getString(R.string.water_tank_label),
-            if (compactLandscape) TaskProductVisualStyle.Type(12, 500, 16)
+            if (compactLandscape || singleRowCompact) TaskProductVisualStyle.Type(12, 500, 16)
             else TaskProductVisualStyle.Type(14, 500, 20),
             "product/home/water-tank-label",
             secondary = true,
@@ -125,13 +113,10 @@ internal class WaterTankHomeBar(
             setSingleLine(true)
             maxLines = 1
         }
-        topHeaderRow.addView(labelView, LayoutParams(-2, -2).apply {
-            marginEnd = dp(8)
-        })
 
         readoutView = style.text(
             "",
-            if (compactLandscape) TaskProductVisualStyle.Type(12, 550, 16)
+            if (compactLandscape || singleRowCompact) TaskProductVisualStyle.Type(12, 550, 16)
             else TaskProductVisualStyle.Type(13, 550, 18),
             "product/home/water-tank-readout",
         ).apply {
@@ -142,46 +127,25 @@ internal class WaterTankHomeBar(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        topHeaderRow.addView(readoutView, LayoutParams(0, -2, 1f))
 
         chevronIcon = ImageView(context).apply {
             setImageDrawable(chevronDrawable)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        topHeaderRow.addView(chevronIcon, LayoutParams(dp(12), dp(12)).apply {
-            marginStart = dp(4)
-        })
 
-        addView(topHeaderRow, LayoutParams(-1, -2))
-
-        // Bottom row: [14-segment precision grid gauge] + [30dp capsule button]
-        bottomRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            isBaselineAligned = false
-            clipChildren = false
-            clipToPadding = false
-        }
-
-        val gaugeHeightDp = if (compactLandscape) 12f else 16f
+        val gaugeHeightDp = if (singleRowCompact) 11f else if (compactLandscape) 11f else 16f
         gaugeView = WaterTankSegmentGaugeView(context, barHeightDp = gaugeHeightDp).apply {
             tag = "product/home/water-tank-gauge"
-            isClickable = true
-            isFocusable = true
-            contentDescription = context.getString(R.string.water_tank_cd_open_detail)
-            setOnClickListener { onOpenDetail() }
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        bottomRow.addView(gaugeView, LayoutParams(0, dp(gaugeHeightDp.toInt() + 4), 1f).apply {
-            marginEnd = dp(if (compactLandscape) 8 else 10)
-        })
 
-        val pillH = dp(if (compactLandscape) 26 else 30)
+        val pillH = dp(if (singleRowCompact || compactLandscape) 26 else 30)
         actionButton = Button(context).apply {
             tag = "product/home/water-tank-action"
             isAllCaps = false
             stateListAnimator = null
             elevation = 0f
-            style.apply(this, TaskProductVisualStyle.Type(if (compactLandscape) 12 else 13, 550, 16))
+            style.apply(this, TaskProductVisualStyle.Type(if (singleRowCompact || compactLandscape) 12 else 13, 550, 16))
             gravity = Gravity.CENTER
             includeFontPadding = false
             setSingleLine(true)
@@ -190,17 +154,67 @@ internal class WaterTankHomeBar(
             minimumWidth = 0
             minHeight = pillH
             minimumHeight = pillH
-            setPaddingRelative(dp(if (compactLandscape) 10 else 12), 0, dp(if (compactLandscape) 10 else 12), 0)
+            setPaddingRelative(dp(if (singleRowCompact || compactLandscape) 9 else 12), 0, dp(if (singleRowCompact || compactLandscape) 9 else 12), 0)
             setOnClickListener {
                 if (lastDisplay?.undoActive == true) onUndo() else onRefill()
             }
         }
-        bottomRow.addView(actionButton, LayoutParams(-2, pillH))
-        installExpandedTouchDelegate(bottomRow, actionButton, minTouchDp = 48)
 
-        addView(bottomRow, LayoutParams(-1, -2).apply {
-            topMargin = dp(if (compactLandscape) 6 else 10)
-        })
+        if (singleRowCompact) {
+            topHeaderRow = LinearLayout(context).apply {
+                tag = "product/home/water-tank-detail-trigger"
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                addView(dropIcon, LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(4) })
+                addView(labelView, LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+                addView(gaugeView, LayoutParams(0, dp(15), 1f).apply { marginEnd = dp(8) })
+                addView(readoutView, LayoutParams(-2, -2))
+                addView(chevronIcon, LayoutParams(dp(11), dp(11)).apply { marginStart = dp(3) })
+            }
+            addView(topHeaderRow, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(8) })
+            addView(actionButton, LayoutParams(-2, pillH))
+        } else {
+            topHeaderRow = LinearLayout(context).apply {
+                tag = "product/home/water-tank-detail-trigger"
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                addView(dropIcon, LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(6) })
+                addView(labelView, LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+                addView(readoutView, LayoutParams(0, -2, 1f))
+                addView(chevronIcon, LayoutParams(dp(12), dp(12)).apply { marginStart = dp(4) })
+            }
+            addView(topHeaderRow, LayoutParams(-1, -2))
+
+            val bottomRow = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                clipChildren = false
+                clipToPadding = false
+                addView(gaugeView, LayoutParams(0, dp(gaugeHeightDp.toInt() + 4), 1f).apply {
+                    marginEnd = dp(if (compactLandscape) 8 else 10)
+                })
+                addView(actionButton, LayoutParams(-2, pillH))
+            }
+            addView(bottomRow, LayoutParams(-1, -2).apply {
+                topMargin = dp(if (compactLandscape) 4 else 10)
+            })
+        }
+
+        // Expand right capsule touch target to >= 48x48dp directly on the card root so taps near
+        // the button are exclusively consumed by actionButton without triggering onOpenDetail.
+        installExpandedTouchDelegate(this, actionButton, minTouchDp = 48)
+
+        // Apply surface color & wallpaper observer strictly AFTER all child views are initialized.
+        applySurfaceColor()
+        (context.applicationContext as? MobileApplication)?.pageBackgrounds?.let { backgrounds ->
+            observeActiveWallpaper(backgrounds) { photo ->
+                wallpaperPhoto = photo
+                applySurfaceColor()
+            }
+        }
     }
 
     private fun applySurfaceColor() {
@@ -237,6 +251,7 @@ internal class WaterTankHomeBar(
             d.undoActive,
             narrow,
             compactLandscape,
+            singleRowCompact,
         ).joinToString("|")
         if (sig == renderedSignature) return true
         renderedSignature = sig
@@ -281,7 +296,7 @@ internal class WaterTankHomeBar(
             WaterTankVisualState.TAIL_WATER_C16 -> context.getString(R.string.water_tank_state_tail_water)
             WaterTankVisualState.LOW -> {
                 val vol = WaterTankFormatter.formatHonestVolume(rec.remainingTenthsMl)
-                if (narrow) context.getString(R.string.water_tank_state_low_narrow, vol)
+                if (narrow || singleRowCompact) context.getString(R.string.water_tank_state_low_narrow, vol)
                 else context.getString(R.string.water_tank_state_low, vol)
             }
             WaterTankVisualState.NORMAL -> {
@@ -290,7 +305,7 @@ internal class WaterTankHomeBar(
             }
             WaterTankVisualState.HIDDEN -> ""
         }
-        val displayReadout = if (d.isOfflineEstimate && !isUncalibrated && !narrow) {
+        val displayReadout = if (d.isOfflineEstimate && !isUncalibrated && !narrow && !singleRowCompact) {
             context.getString(R.string.water_tank_state_offline_suffix, baseReadout)
         } else {
             baseReadout
@@ -384,8 +399,8 @@ internal class HomeStudioBentoFooter(
     private val density = resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).toInt()
     private val modeBg = GradientDrawable()
-    private val modeCard: LinearLayout
     private val modeTitle: TextView
+    private val modeCard: LinearLayout
     private var wallpaperPhoto = false
     private var dualModeActive: Boolean = false
     private var seamGapPx: Int = dp(if (compactLandscape) 12 else 20)
@@ -402,14 +417,6 @@ internal class HomeStudioBentoFooter(
 
         modeBg.cornerRadius = dp(if (compactLandscape) 12 else 20).toFloat()
         modeBg.setStroke(dp(1).coerceAtLeast(1), style.border)
-        applyModeSurfaceColor()
-
-        (context.applicationContext as? MobileApplication)?.pageBackgrounds?.let { backgrounds ->
-            observeActiveWallpaper(backgrounds) { photo ->
-                wallpaperPhoto = photo
-                applyModeSurfaceColor()
-            }
-        }
 
         modeTitle = style.text(
             context.getString(R.string.machine_mode_title),
@@ -438,6 +445,15 @@ internal class HomeStudioBentoFooter(
 
         addView(waterTankCard, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         addView(modeCard, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+
+        // Strictly AFTER modeCard & modeTitle are fully initialized!
+        applyModeSurfaceColor()
+        (context.applicationContext as? MobileApplication)?.pageBackgrounds?.let { backgrounds ->
+            observeActiveWallpaper(backgrounds) { photo ->
+                wallpaperPhoto = photo
+                applyModeSurfaceColor()
+            }
+        }
         applyLayoutMode(dual = false)
     }
 
@@ -476,16 +492,16 @@ internal class HomeStudioBentoFooter(
     private fun applyLayoutMode(dual: Boolean) {
         dualModeActive = dual
         machineModes.bentoFillRow = dual
-        val hPad = dp(if (compactLandscape) 12 else 16)
+        val hPad = dp(if (compactLandscape) 10 else 16)
         if (dual) {
-            val vPad = dp(if (compactLandscape) 6 else 12)
+            val vPad = dp(if (compactLandscape) 5 else 12)
             modeCard.orientation = VERTICAL
             modeCard.gravity = Gravity.CENTER_VERTICAL
             modeCard.setPadding(hPad, vPad, hPad, vPad)
             modeBg.cornerRadius = dp(if (compactLandscape) 12 else 20).toFloat()
             modeTitle.layoutParams = LayoutParams(-1, -2)
             machineModes.layoutParams = LayoutParams(-1, -2).apply {
-                topMargin = dp(if (compactLandscape) 6 else 10)
+                topMargin = dp(if (compactLandscape) 4 else 10)
             }
             (modeCard.layoutParams as LayoutParams).apply {
                 width = 0

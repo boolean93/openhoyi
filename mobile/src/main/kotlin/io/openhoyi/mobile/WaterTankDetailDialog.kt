@@ -426,7 +426,8 @@ internal class WaterTankDetailDialog(
             dashedEmpty = isUncalibrated,
             dashedStrokeColor = palette.dashedTrackStroke,
             thresholdFraction = if (rec.lowThresholdPercent > 0) rec.lowThresholdPercent / 100f else 0f,
-            tickColor = palette.thresholdTick,
+            tickColor = palette.thresholdTickUncovered,
+            coveredTickColor = palette.thresholdTickCovered,
             animate = true,
         )
 

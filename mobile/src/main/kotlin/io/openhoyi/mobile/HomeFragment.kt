@@ -537,11 +537,13 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             compactLandscapeStop = emergencyStop.takeIf { compactLandscape },
             phoneLandscapeHome = phoneLandscapeHome,
             quickRow = quickRow)
+        val classicShortLandscape = !phoneHome && !productStyle.studio && (compactLandscape || shortHome)
         waterTankBar = WaterTankHomeBar(
             context = host,
             style = productStyle,
             compactLandscape = compactLandscape || shortHome,
             portrait = phoneHome,
+            singleRowCompact = classicShortLandscape,
             onOpenDetail = ::openWaterTankDetail,
             onRefill = ::refillWaterTankFromHome,
             onUndo = ::undoWaterTankRefillFromHome,
@@ -565,14 +567,31 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                     }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
                     addView(machineModes, LinearLayout.LayoutParams(-2, -2))
                 }
-                content.addView(waterTankBar, content.indexOfChild(quickRow), LinearLayout.LayoutParams(-1, -2).apply {
-                    topMargin = dp(6)
-                    bottomMargin = dp(6)
-                })
-                content.addView(modeGroup, content.indexOfChild(quickRow), LinearLayout.LayoutParams(-2, -2).apply {
-                    gravity = android.view.Gravity.END
-                    marginStart = -shortcutOutset; marginEnd = -shortcutOutset
-                })
+                if (classicShortLandscape) {
+                    val classicShortRow = LinearLayout(host).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                        isBaselineAligned = false
+                        clipChildren = false
+                        clipToPadding = false
+                        addView(waterTankBar, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                            marginEnd = dp(8)
+                        })
+                        addView(modeGroup, LinearLayout.LayoutParams(-2, -2))
+                    }
+                    content.addView(classicShortRow, content.indexOfChild(quickRow), LinearLayout.LayoutParams(-1, -2).apply {
+                        marginStart = -shortcutOutset; marginEnd = -shortcutOutset
+                    })
+                } else {
+                    content.addView(waterTankBar, content.indexOfChild(quickRow), LinearLayout.LayoutParams(-1, -2).apply {
+                        topMargin = dp(6)
+                        bottomMargin = dp(6)
+                    })
+                    content.addView(modeGroup, content.indexOfChild(quickRow), LinearLayout.LayoutParams(-2, -2).apply {
+                        gravity = android.view.Gravity.END
+                        marginStart = -shortcutOutset; marginEnd = -shortcutOutset
+                    })
+                }
             }
         } else {
             val boilerIdx = content.indexOfChild(boilerRow)

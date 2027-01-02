@@ -4012,7 +4012,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (mock != null) {
             val result = mock.changeSetting(change)
             if (result == null) {
-                refreshMock(mock)
+                val now = elapsedNow()
+                refreshMock(mock, now)
+                observeMockWaterTank(now)
                 event(ResourceMessage(R.string.service_write_mock_setting, settingsPresentation.changeMessage(change)), "mock.setting")
             }
             return result

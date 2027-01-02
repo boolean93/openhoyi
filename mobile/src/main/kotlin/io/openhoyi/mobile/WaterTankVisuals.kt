@@ -15,6 +15,7 @@ import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.view.TouchDelegate
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -55,7 +56,8 @@ internal class WaterTankPalette(context: Context, style: TaskProductVisualStyle)
     val undoPillFill: Int = if (dark) 0x22FFFFFF else 0x12000000
     val undoPillStroke: Int = if (dark) 0x44FFFFFF else 0x33000000
 
-    val thresholdTick: Int = if (dark) 0xCCFFFFFF.toInt() else 0xAA181818.toInt()
+    val thresholdTickUncovered: Int = if (dark) 0xCCFFFFFF.toInt() else 0xAA181818.toInt()
+    val thresholdTickCovered: Int = if (dark) Color.parseColor("#18181B") else Color.WHITE
     val cardInnerSurface: Int = if (dark) Color.parseColor("#1E1E21") else Color.parseColor("#F5F5F3")
 }
 
@@ -184,11 +186,36 @@ internal class WaterTankCloseDrawable(
 }
 
 /**
- * Pure JVM helper computing lit segment count (0..14) for the 14-segment precision grid gauge.
- * Non-zero calibrated water always lights at least 1 segment so low water never reads visually empty.
+ * Pure JVM helper computing lit segment count (0..14) and full-width edge-to-edge layout
+ * for the 14-segment precision grid gauge.
  */
 internal object WaterTankSegmentGaugePolicy {
     const val SEGMENT_COUNT = 14
+    private const val GAP_RATIO = 0.32f
+
+    data class LayoutMetrics(
+        val barWidthPx: Float,
+        val gapPx: Float,
+    ) {
+        fun leftOf(index: Int): Float = index * (barWidthPx + gapPx)
+        fun rightOf(index: Int): Float = leftOf(index) + barWidthPx
+    }
+
+    /** Distributes all 14 segments edge-to-edge across [availableWidthPx] without leaving right void. */
+    fun computeLayout(availableWidthPx: Float, density: Float): LayoutMetrics {
+        if (availableWidthPx <= 0f) return LayoutMetrics(0f, 0f)
+        val count = SEGMENT_COUNT
+        val minGap = (1.5f * density).coerceAtMost(availableWidthPx / (count * 3f))
+        val proportionalBarW = availableWidthPx / (count + (count - 1) * GAP_RATIO)
+        val proportionalGap = (availableWidthPx - count * proportionalBarW) / (count - 1)
+        return if (proportionalGap >= minGap) {
+            LayoutMetrics(barWidthPx = proportionalBarW, gapPx = proportionalGap)
+        } else {
+            val barW = ((availableWidthPx - (count - 1) * minGap) / count).coerceAtLeast(1f)
+            val gap = ((availableWidthPx - count * barW) / (count - 1)).coerceAtLeast(0f)
+            LayoutMetrics(barWidthPx = barW, gapPx = gap)
+        }
+    }
 
     fun targetLitSegments(
         visualState: WaterTankVisualState,
@@ -207,9 +234,10 @@ internal object WaterTankSegmentGaugePolicy {
 }
 
 /**
- * Scheme A · 14-segment precision vertical grid water-level gauge echoing Studio's dot-matrix LED DNA.
+ * Scheme A · 14-segment precision grid water-level gauge echoing Studio's dot-matrix LED DNA.
  *
- * - 14 equal-width rounded vertical bars with 240ms smooth sweep transition.
+ * - 14 equal-width rounded segments automatically spanning the full available width edge-to-edge.
+ * - 240ms smooth sweep transition when refilling or draining.
  * - Uncalibrated: 14 subtle 1dp dashed empty frames (never fakes 100%).
  * - Empty / C11: 14 empty slots with subtle soft-red outline & tint.
  * - Low / C16: lit segments turn warm amber.
@@ -297,7 +325,7 @@ internal class WaterTankSegmentGaugeView(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val desiredH = (barHeightDp * density).toInt().coerceAtLeast(1)
-        val minW = (76f * density).toInt()
+        val minW = (64f * density).toInt()
         val w = resolveSize(maxOf(suggestedMinimumWidth, minW), widthMeasureSpec)
         val h = resolveSize(desiredH, heightMeasureSpec)
         setMeasuredDimension(w, h)
@@ -313,26 +341,13 @@ internal class WaterTankSegmentGaugeView(
         val top = (h - barH) / 2f
         val bottom = top + barH
 
-        val maxBarW = 5.0f * density
-        val preferredGap = 3.2f * density
-        val minGap = 1.8f * density
-        val totalPrefGap = preferredGap * (count - 1)
-        val rawBarW = (w - totalPrefGap) / count
-        val gap: Float
-        val barW: Float
-        if (rawBarW >= 2.6f * density) {
-            gap = preferredGap
-            barW = rawBarW.coerceAtMost(maxBarW)
-        } else {
-            gap = minGap
-            barW = ((w - minGap * (count - 1)) / count).coerceAtLeast(1.5f * density).coerceAtMost(maxBarW)
-        }
-        val radius = (barW / 2f).coerceAtMost(2.2f * density)
+        val metrics = WaterTankSegmentGaugePolicy.computeLayout(w, density)
+        val radius = minOf(metrics.barWidthPx / 2f, barH / 2f, 3.5f * density)
         val strokeInset = 0.5f * density
 
         for (i in 0 until count) {
-            val left = i * (barW + gap)
-            val right = left + barW
+            val left = metrics.leftOf(i)
+            val right = if (i == count - 1) w else metrics.rightOf(i)
             if (dashedEmpty) {
                 slotRect.set(left + strokeInset, top + strokeInset, right - strokeInset, bottom - strokeInset)
                 canvas.drawRoundRect(slotRect, radius, radius, dashedStrokePaint)
@@ -360,7 +375,7 @@ internal class WaterTankSegmentGaugeView(
  * Custom rounded water-level progress bar for the detail sheet:
  * - Smooth 240ms fill transitions
  * - 1dp dashed empty slot when uncalibrated
- * - Optional 1.5dp threshold tick line
+ * - Optional 1.5dp threshold tick line with automatic inverted contrast when covered by fill
  */
 internal class WaterTankProgressBarView(
     context: Context,
@@ -380,6 +395,11 @@ internal class WaterTankProgressBarView(
         strokeWidth = 1.5f * density
         strokeCap = Paint.Cap.ROUND
     }
+    private val tickOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * density
+        strokeCap = Paint.Cap.ROUND
+    }
     private val trackRect = RectF()
     private val fillRect = RectF()
 
@@ -388,6 +408,8 @@ internal class WaterTankProgressBarView(
     private var hasInitialized = false
     private var dashedEmpty: Boolean = false
     private var thresholdFraction: Float = 0f
+    private var uncoveredTickColor: Int = Color.WHITE
+    private var coveredTickColor: Int = Color.BLACK
     private var animator: ValueAnimator? = null
 
     fun render(
@@ -398,6 +420,7 @@ internal class WaterTankProgressBarView(
         dashedStrokeColor: Int = trackColor,
         thresholdFraction: Float = 0f,
         tickColor: Int = fillColor,
+        coveredTickColor: Int = trackColor,
         animate: Boolean = true,
     ) {
         val clamped = fraction.coerceIn(0f, 1f)
@@ -405,14 +428,16 @@ internal class WaterTankProgressBarView(
         val colorsChanged = fillPaint.color != fillColor ||
             trackPaint.color != trackColor ||
             dashedPaint.color != dashedStrokeColor ||
-            tickPaint.color != tickColor ||
+            this.uncoveredTickColor != tickColor ||
+            this.coveredTickColor != coveredTickColor ||
             this.dashedEmpty != dashedEmpty ||
             abs(this.thresholdFraction - clampedThreshold) > 0.001f
 
         fillPaint.color = fillColor
         trackPaint.color = trackColor
         dashedPaint.color = dashedStrokeColor
-        tickPaint.color = tickColor
+        this.uncoveredTickColor = tickColor
+        this.coveredTickColor = coveredTickColor
         this.dashedEmpty = dashedEmpty
         this.thresholdFraction = clampedThreshold
 
@@ -475,22 +500,37 @@ internal class WaterTankProgressBarView(
         trackRect.set(0f, top, w, bottom)
         canvas.drawRoundRect(trackRect, radius, radius, trackPaint)
 
+        var fillW = 0f
         if (displayFraction > 0.001f) {
-            val fillW = (w * displayFraction).coerceAtLeast(barH).coerceAtMost(w)
+            fillW = (w * displayFraction).coerceAtLeast(barH).coerceAtMost(w)
             fillRect.set(0f, top, fillW, bottom)
             canvas.drawRoundRect(fillRect, radius, radius, fillPaint)
         }
 
         if (showThresholdTick && thresholdFraction in 0.02f..0.98f) {
             val tickX = (w * thresholdFraction).coerceIn(density, w - density)
-            val tickPad = 1.5f * density
-            canvas.drawLine(tickX, (top - tickPad).coerceAtLeast(0f), tickX, (bottom + tickPad).coerceAtMost(h), tickPaint)
+            val tickPad = 1.8f * density
+            val coveredByFill = fillW >= tickX - density * 0.5f
+            if (coveredByFill) {
+                // Draw crisp outer ears above/below bar in uncovered color, and inner bar-cut line in high-contrast inverted color
+                tickOuterPaint.color = uncoveredTickColor
+                canvas.drawLine(tickX, (top - tickPad).coerceAtLeast(0f), tickX, top, tickOuterPaint)
+                canvas.drawLine(tickX, bottom, tickX, (bottom + tickPad).coerceAtMost(h), tickOuterPaint)
+                tickPaint.color = coveredTickColor
+                canvas.drawLine(tickX, top + 0.5f * density, tickX, bottom - 0.5f * density, tickPaint)
+            } else {
+                tickPaint.color = uncoveredTickColor
+                canvas.drawLine(tickX, (top - tickPad).coerceAtLeast(0f), tickX, (bottom + tickPad).coerceAtMost(h), tickPaint)
+            }
         }
     }
 }
 
-/** Expands a compact visual capsule button's touch area to >= 48x48dp inside its parent. */
-internal fun installExpandedTouchDelegate(parent: View, child: View, minTouchDp: Int = 48) {
+/**
+ * Expands a compact visual capsule button's touch area to >= 48x48dp inside [parent],
+ * properly translating descendant coordinates even when [child] is nested inside a sub-row.
+ */
+internal fun installExpandedTouchDelegate(parent: ViewGroup, child: View, minTouchDp: Int = 48) {
     val density = parent.resources.displayMetrics.density
     val minPx = (minTouchDp * density).toInt()
     parent.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -499,7 +539,9 @@ internal fun installExpandedTouchDelegate(parent: View, child: View, minTouchDp:
             return@addOnLayoutChangeListener
         }
         val rect = Rect()
-        child.getHitRect(rect)
+        child.getDrawingRect(rect)
+        runCatching { parent.offsetDescendantRectToMyCoords(child, rect) }
+            .onFailure { child.getHitRect(rect) }
         val extraW = ((minPx - rect.width()) / 2).coerceAtLeast(0)
         val extraH = ((minPx - rect.height()) / 2).coerceAtLeast(0)
         rect.inset(-extraW, -extraH)

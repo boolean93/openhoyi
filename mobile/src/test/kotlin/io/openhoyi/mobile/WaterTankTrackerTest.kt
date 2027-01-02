@@ -465,5 +465,51 @@ class WaterTankTrackerTest {
         // Non-zero low water always lights at least 1 segment
         assertEquals(1, WaterTankSegmentGaugePolicy.targetLitSegments(WaterTankVisualState.LOW, 0.01f))
         assertEquals(1, WaterTankSegmentGaugePolicy.targetLitSegments(WaterTankVisualState.TAIL_WATER_C16, 0.08f))
+
+        // Full-width edge-to-edge layout spans 100% of available width across narrow & wide cards
+        val density = 2.0f
+        listOf(100f, 180f, 320f, 560f).forEach { widthDp ->
+            val widthPx = widthDp * density
+            val layout = WaterTankSegmentGaugePolicy.computeLayout(widthPx, density)
+            assertTrue("barWidth positive at ${widthDp}dp", layout.barWidthPx > 0f)
+            assertTrue("gap positive at ${widthDp}dp", layout.gapPx >= 1.5f * density)
+            assertEquals(0f, layout.leftOf(0), 0.01f)
+            assertEquals(widthPx, layout.rightOf(WaterTankSegmentGaugePolicy.SEGMENT_COUNT - 1), 0.1f)
+        }
+    }
+
+    @Test
+    fun mockRuntimeWaterSupplyToggleDrivesWaterTankVisibility() {
+        val storage = MemoryTankStorage()
+        val store = WaterTankStore(storage, elapsedClock = { 1000L }, wallClock = { 1_700_000_000_000L })
+        val meter = WaterTankMeter(store)
+        val mock = MockDeviceRuntime { "mock" }
+
+        // Default Mock is water tank mode
+        val initialSettings = mock.sample(1000L).settings!!
+        meter.observeRawFrame(addrA, 1L, initialSettings, 1000L)
+        assertEquals(WaterSupplyMode.TANK, store.recordFor(addrA).lastWaterSupply)
+
+        // Flip to plumbed in Mock -> immediately projects HIDDEN
+        assertNull(mock.changeSetting(io.openhoyi.protocol.MachineSettingChange.WaterSupply(true)))
+        val pipedSettings = mock.sample(2000L).settings!!
+        meter.observeRawFrame(addrA, 1L, pipedSettings, 2000L)
+        assertEquals(WaterSupplyMode.PLUMBED, store.recordFor(addrA).lastWaterSupply)
+        val hidden = WaterTankPolicy.projectDisplay(
+            record = store.recordFor(addrA),
+            connected = true,
+            liveSettings = pipedSettings,
+            activeC11 = false,
+            activeC16 = false,
+            undo = null,
+            nowElapsedMs = 2000L,
+        )
+        assertEquals(WaterTankVisualState.HIDDEN, hidden.visualState)
+
+        // Flip back to tank -> visible again
+        assertNull(mock.changeSetting(io.openhoyi.protocol.MachineSettingChange.WaterSupply(false)))
+        val tankSettings = mock.sample(3000L).settings!!
+        meter.observeRawFrame(addrA, 1L, tankSettings, 3000L)
+        assertEquals(WaterSupplyMode.TANK, store.recordFor(addrA).lastWaterSupply)
     }
 }

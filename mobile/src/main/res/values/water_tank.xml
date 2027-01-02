@@ -26,13 +26,13 @@
     <string name="water_tank_meta_last_refill">上次加满</string>
     <string name="water_tank_meta_never">未记录</string>
 
-    <string name="water_tank_drift_hint">离线期间新增 %1$d 杯萃取，余量可能偏高，可在此校准</string>
+    <string name="water_tank_drift_hint">离线新增 %1$d 杯，余量可能偏高，可在此校准</string>
     <string name="water_tank_quick_calibrate_title">目测校准</string>
     <string name="water_tank_preset_full">满水</string>
     <string name="water_tank_preset_three_quarters">3/4</string>
     <string name="water_tank_preset_half">半箱</string>
     <string name="water_tank_preset_quarter">1/4</string>
-    <string name="water_tank_disclaimer">自动统计曲线、左/右拨杆及冲洗出水；蒸汽与热水暂不计入。</string>
+    <string name="water_tank_disclaimer">统计曲线、左右拨杆与冲洗出水，暂不含蒸汽及热水。</string>
 
     <string name="water_tank_settings_enable">启用水位预测</string>
     <string name="water_tank_settings_plumbed_paused">当前为管路供水，水位预测已自动暂停</string>
