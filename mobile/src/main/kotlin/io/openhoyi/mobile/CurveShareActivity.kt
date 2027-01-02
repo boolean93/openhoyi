@@ -609,16 +609,31 @@ internal fun ThemedActivity.profileSummary(doc: CustomCurveDocument): String = b
                 AdvancedCurveProfile.StageAction.BLOOM ->
                     getString(R.string.advanced_action_bloom)
             }
-            val exitStr = when (st.exitType) {
+            fun formatCond(type: AdvancedCurveProfile.ExitConditionType, value: Int): String = when (type) {
                 AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
-                    val wText = "${CurveDraftNumber.format(st.exitValue, 2)} g"
+                    val wText = "${CurveDraftNumber.format(value, 2)} g"
                     if (isLast) getString(R.string.advanced_exit_weight_stop, wText)
                     else getString(R.string.advanced_exit_weight_cut, wText)
                 }
                 AdvancedCurveProfile.ExitConditionType.TIME ->
-                    getString(R.string.advanced_exit_time_cut, st.exitValue)
+                    getString(R.string.advanced_exit_time_cut, value)
                 AdvancedCurveProfile.ExitConditionType.WATER ->
-                    getString(R.string.advanced_exit_water_cut, "${CurveDraftNumber.format(st.exitValue, 1)} mL")
+                    getString(R.string.advanced_exit_water_cut, "${CurveDraftNumber.format(value, 1)} mL")
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
+                    getString(R.string.advanced_exit_pressure_over_cut, CurveDraftNumber.format(value, 1))
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+                    getString(R.string.advanced_exit_pressure_under_cut, CurveDraftNumber.format(value, 1))
+                AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
+                    getString(R.string.advanced_exit_flow_over_cut, CurveDraftNumber.format(value, 1))
+                AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+                    getString(R.string.advanced_exit_flow_under_cut, CurveDraftNumber.format(value, 1))
+            }
+            val exitStr = buildString {
+                append(formatCond(st.exitType, st.exitValue))
+                st.secondaryExitCondition?.let { sec ->
+                    append(" ").append(getString(R.string.advanced_or_short)).append(" ")
+                    append(formatCond(sec.type, sec.value))
+                }
             }
             val guardStr = if (st.safetyTimeoutSeconds != null || st.safetyWaterMl != null) {
                 " · " + getString(

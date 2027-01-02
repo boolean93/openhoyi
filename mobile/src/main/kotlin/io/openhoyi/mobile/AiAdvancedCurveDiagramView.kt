@@ -31,6 +31,7 @@ internal class AiAdvancedCurveDiagram private constructor(
         val exitType: AdvancedCurveProfile.ExitConditionType,
         val exitValue: Int,
         val isLast: Boolean,
+        val secondaryExitCondition: AdvancedCurveProfile.ExitCondition? = null,
     )
 
     fun targetFraction(stage: Stage): Float? = when (stage.action) {
@@ -51,13 +52,27 @@ internal class AiAdvancedCurveDiagram private constructor(
             if (english) "Bloom" else "闷蒸"
     }
 
-    fun exitLabel(stage: Stage, english: Boolean): String = when (stage.exitType) {
+    private fun formatCondition(type: AdvancedCurveProfile.ExitConditionType, value: Int, english: Boolean): String = when (type) {
         AdvancedCurveProfile.ExitConditionType.WEIGHT ->
-            (if (english) "at " else "达 ") + "${CurveDraftNumber.format(stage.exitValue, 2)} g"
+            (if (english) "at " else "达 ") + "${CurveDraftNumber.format(value, 2)} g"
         AdvancedCurveProfile.ExitConditionType.TIME ->
-            "${stage.exitValue} s"
+            "$value s"
         AdvancedCurveProfile.ExitConditionType.WATER ->
-            "${CurveDraftNumber.format(stage.exitValue, 1)} mL"
+            "${CurveDraftNumber.format(value, 1)} mL"
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
+            "≥ ${CurveDraftNumber.format(value, 1)} bar"
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+            "≤ ${CurveDraftNumber.format(value, 1)} bar"
+        AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
+            "≥ ${CurveDraftNumber.format(value, 1)} mL/s"
+        AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+            "≤ ${CurveDraftNumber.format(value, 1)} mL/s"
+    }
+
+    fun exitLabel(stage: Stage, english: Boolean): String {
+        val primary = formatCondition(stage.exitType, stage.exitValue, english)
+        val secondary = stage.secondaryExitCondition?.let { formatCondition(it.type, it.value, english) }
+        return if (secondary != null) "$primary / $secondary" else primary
     }
 
     fun stageAccessibilityText(stage: Stage, english: Boolean): String {
@@ -77,6 +92,7 @@ internal class AiAdvancedCurveDiagram private constructor(
                     exitType = st.exitType,
                     exitValue = st.exitValue,
                     isLast = index == profile.stages.lastIndex,
+                    secondaryExitCondition = st.secondaryExitCondition,
                 )
             }
             val maxPressure = profile.stages

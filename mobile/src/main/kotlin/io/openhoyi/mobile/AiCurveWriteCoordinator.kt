@@ -110,7 +110,7 @@ internal class AiCurveWriteCoordinator(
         private val ADVANCED_PROFILE_ALLOWED_KEYS = setOf("stages", "compensationHundredthsGram")
         private val ADVANCED_STAGE_REQUIRED_KEYS = setOf("action", "targetTenths", "exitType", "exitValue")
         private val ADVANCED_STAGE_ALLOWED_KEYS = ADVANCED_STAGE_REQUIRED_KEYS + setOf(
-            "name", "safetyTimeoutSeconds", "safetyWaterMl",
+            "name", "secondaryExitType", "secondaryExitValue", "safetyTimeoutSeconds", "safetyWaterMl",
         )
 
         /**
@@ -183,6 +183,12 @@ internal class AiCurveWriteCoordinator(
                     .put("targetTenths", CurveDocumentJson.number(st, "targetTenths"))
                     .put("exitType", CurveDocumentJson.string(st, "exitType"))
                     .put("exitValue", CurveDocumentJson.number(st, "exitValue"))
+                if (st.has("secondaryExitType") && !st.isNull("secondaryExitType")) {
+                    item.put("secondaryExitType", CurveDocumentJson.string(st, "secondaryExitType"))
+                }
+                if (st.has("secondaryExitValue") && !st.isNull("secondaryExitValue")) {
+                    item.put("secondaryExitValue", CurveDocumentJson.number(st, "secondaryExitValue"))
+                }
                 if (st.has("safetyTimeoutSeconds") && !st.isNull("safetyTimeoutSeconds")) {
                     item.put("safetyTimeoutSeconds", CurveDocumentJson.number(st, "safetyTimeoutSeconds"))
                 }
@@ -265,13 +271,28 @@ internal object AiCurveWritePresentation {
             AdvancedCurveProfile.StageAction.BLOOM ->
                 if (english) "Bloom (pump off)" else "闷蒸（停泵）"
         }
-        val exitText = when (stage.exitType) {
+        fun formatCond(type: AdvancedCurveProfile.ExitConditionType, value: Int): String = when (type) {
             AdvancedCurveProfile.ExitConditionType.WEIGHT ->
-                "${if (english) "at" else "达"} ${CurveDraftNumber.format(stage.exitValue, 2)} g"
+                "${if (english) "at" else "达"} ${CurveDraftNumber.format(value, 2)} g"
             AdvancedCurveProfile.ExitConditionType.TIME ->
-                "${stage.exitValue} s"
+                "$value s"
             AdvancedCurveProfile.ExitConditionType.WATER ->
-                "${CurveDraftNumber.format(stage.exitValue, 1)} mL"
+                "${CurveDraftNumber.format(value, 1)} mL"
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
+                "${if (english) "pressure" else "压力"} ≥ ${CurveDraftNumber.format(value, 1)} bar"
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+                "${if (english) "pressure" else "压力"} ≤ ${CurveDraftNumber.format(value, 1)} bar"
+            AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
+                "${if (english) "flow" else "流速"} ≥ ${CurveDraftNumber.format(value, 1)} mL/s"
+            AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+                "${if (english) "flow" else "流速"} ≤ ${CurveDraftNumber.format(value, 1)} mL/s"
+        }
+        val exitText = buildString {
+            append(formatCond(stage.exitType, stage.exitValue))
+            stage.secondaryExitCondition?.let { sec ->
+                append(if (english) " or " else " 或 ")
+                append(formatCond(sec.type, sec.value))
+            }
         }
         val guards = buildList {
             stage.safetyTimeoutSeconds?.let { add(if (english) "max ${it}s" else "超时 ${it}s") }

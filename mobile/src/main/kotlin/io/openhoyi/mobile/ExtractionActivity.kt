@@ -614,7 +614,7 @@ class ExtractionActivity : ThemedActivity() {
             else toast(block)
             render();return
         }
-        val missingScale = MissingScaleFallback.warningFor(
+        val missingScale = if (item?.isAdvancedCurve == true) null else MissingScaleFallback.warningFor(
             item, profile, owner.snapshot.scaleState,
             scaleWeightControlActive = owner.scaleWeightControlActive,
         )?.takeIf { it.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED }

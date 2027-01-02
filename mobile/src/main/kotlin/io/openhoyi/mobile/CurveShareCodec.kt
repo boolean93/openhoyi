@@ -94,7 +94,8 @@ internal object CurveShareCodec {
     private const val VERSION_V1 = 0x01
     private const val VERSION_V2 = 0x02
     private const val VERSION_V3 = 0x03
-    const val MAX_SUPPORTED_VERSION = VERSION_V3
+    private const val VERSION_V4 = 0x04
+    const val MAX_SUPPORTED_VERSION = VERSION_V4
     private const val MAX_PAYLOAD_CHARS = 2048
     private const val MAX_NAME_BYTES = 300
     private val V3_CATEGORIES = listOf("深烘", "中烘", "浅烘", "超萃")
@@ -104,7 +105,11 @@ internal object CurveShareCodec {
 
     fun encodePayload(document: CustomCurveDocument, includeUuid: Boolean = false): String {
         val body = if (document.isAdvancedMode) {
-            encodeV3Body(document, includeUuid)
+            if (document.advancedProfile?.requiresV4ShareCodec == true) {
+                encodeV4Body(document, includeUuid)
+            } else {
+                encodeV3Body(document, includeUuid)
+            }
         } else {
             encodeV1Body(document, includeUuid)
         }
@@ -221,6 +226,7 @@ internal object CurveShareCodec {
             VERSION_V1 -> DecodedCurveShare.SingleCurve(decodeV1Body(bytes, 0, limit))
             VERSION_V2 -> DecodedCurveShare.Sequence(decodeV2Body(bytes, 0, limit))
             VERSION_V3 -> DecodedCurveShare.SingleCurve(decodeV3Body(bytes, 0, limit))
+            VERSION_V4 -> DecodedCurveShare.SingleCurve(decodeV4Body(bytes, 0, limit))
             else -> throw IllegalArgumentException("Unsupported curve share version: $version")
         }
     }
@@ -744,7 +750,9 @@ internal object CurveShareCodec {
         val stages = List(stageCount) {
             val packed = nextU8()
             val action = AdvancedCurveProfile.StageAction.fromCode(packed and 0x07)
-            val exitType = AdvancedCurveProfile.ExitConditionType.fromCode((packed ushr 3) and 0x07)
+            val exitCode = (packed ushr 3) and 0x07
+            require(exitCode in 0..2) { "Unsupported v3 exit condition code: $exitCode" }
+            val exitType = AdvancedCurveProfile.ExitConditionType.fromCode(exitCode)
             val hasTimeout = (packed and 0x40) != 0
             val hasWater = (packed and 0x80) != 0
             val targetTenths = nextU8()
@@ -772,6 +780,154 @@ internal object CurveShareCodec {
         val name = decodeUtf8(bytes, offset, nameLen)
         offset += nameLen
         require(offset == end) { "Unexpected trailing bytes in v3 curve payload" }
+        val advanced = AdvancedCurveProfile(stages, compensation).also { it.validate() }
+        return CustomCurveDocument(
+            id = id,
+            name = name,
+            temperatureC = temperatureC,
+            targetHundredthsGram = targetHundredthsGram,
+            controlMode = if (advanced.hasFlow && !advanced.hasPressure) {
+                CustomCurveDocument.ControlMode.FLOW
+            } else CustomCurveDocument.ControlMode.PRESSURE,
+            stages = advanced.legacySummaryStages(),
+            totalWaterLimitMl = advanced.totalSafetyWaterBudgetMl,
+            configuration = null,
+            category = category,
+            advancedProfile = advanced,
+        ).also { it.validate() }
+    }
+
+    private fun encodeV4Body(document: CustomCurveDocument, includeUuid: Boolean): ByteArray {
+        document.validate()
+        val advanced = requireNotNull(document.advancedProfile) { "v4 share payload requires advancedProfile" }
+        val nameBytes = document.name.toByteArray(Charsets.UTF_8)
+        require(nameBytes.isNotEmpty() && nameBytes.size <= MAX_NAME_BYTES) { "Curve name UTF-8 size out of range" }
+        val canEmbedUuid = includeUuid && document.id.startsWith("draft-")
+        val categoryIdx = document.category?.let { V3_CATEGORIES.indexOf(it) }?.takeIf { it >= 0 }
+        val flags = (if (canEmbedUuid) 0x01 else 0) or (if (categoryIdx != null) 0x02 else 0)
+
+        val out = ByteArrayOutputStream(96 + nameBytes.size + advanced.stages.size * 20)
+        out.write(VERSION_V4)
+        out.write(flags)
+        if (canEmbedUuid) {
+            val uuid = UUID.fromString(document.id.removePrefix("draft-"))
+            writeLong(out, uuid.mostSignificantBits)
+            writeLong(out, uuid.leastSignificantBits)
+        }
+        out.write(document.temperatureC and 0xFF)
+        writeU16(out, document.targetHundredthsGram)
+        writeU16(out, advanced.compensationHundredthsGram and 0xFFFF)
+        if (categoryIdx != null) {
+            out.write(categoryIdx and 0xFF)
+        }
+        out.write(advanced.stages.size and 0xFF)
+        advanced.stages.forEach { st ->
+            val stNameBytes = st.name.toByteArray(Charsets.UTF_8)
+            require(stNameBytes.size <= 120) { "Stage name UTF-8 size out of range" }
+            val packed = (st.action.code and 0x07) or
+                ((st.exitType.code and 0x07) shl 3) or
+                (if (st.safetyTimeoutSeconds != null) 0x40 else 0) or
+                (if (st.safetyWaterMl != null) 0x80 else 0)
+            val sec = st.secondaryExitCondition
+            val extFlags = if (sec != null) 0x01 or ((sec.type.code and 0x07) shl 1) else 0x00
+            out.write(packed)
+            out.write(extFlags)
+            out.write(st.targetTenths and 0xFF)
+            writeU16(out, st.exitValue)
+            sec?.let { writeU16(out, it.value) }
+            st.safetyTimeoutSeconds?.let { out.write(it and 0xFF) }
+            st.safetyWaterMl?.let { writeU16(out, it) }
+            out.write(stNameBytes.size and 0xFF)
+            out.write(stNameBytes)
+        }
+        writeU16(out, nameBytes.size)
+        out.write(nameBytes)
+        return out.toByteArray()
+    }
+
+    private fun decodeV4Body(bytes: ByteArray, start: Int, end: Int): CustomCurveDocument {
+        val bodyLen = end - start
+        require(bodyLen >= 10) { "Advanced v4 curve payload truncated" }
+        var offset = start
+        fun need(count: Int) { require(offset + count <= end) { "Advanced v4 curve payload truncated" } }
+        fun nextU8(): Int { need(1); return bytes[offset++].toInt() and 0xFF }
+        fun nextU16(): Int { need(2); val value = readU16(bytes, offset); offset += 2; return value }
+        fun nextI16(): Int = nextU16().toShort().toInt()
+        fun nextLong(): Long {
+            need(8)
+            var result = 0L
+            repeat(8) { result = (result shl 8) or (bytes[offset++].toLong() and 0xFFL) }
+            return result
+        }
+
+        val version = nextU8()
+        require(version == VERSION_V4) { "Invalid v4 curve version: $version" }
+        val flags = nextU8()
+        require((flags and 0xFC) == 0) { "Unknown v4 curve flag bits" }
+        val hasUuid = (flags and 0x01) != 0
+        val hasCategory = (flags and 0x02) != 0
+        val id = if (hasUuid) {
+            "draft-${UUID(nextLong(), nextLong())}"
+        } else {
+            val prefix = "openhoyi-share-v4:".toByteArray(Charsets.UTF_8)
+            val seed = ByteArray(prefix.size + bodyLen)
+            prefix.copyInto(seed, 0)
+            bytes.copyInto(seed, prefix.size, start, end)
+            "draft-${UUID.nameUUIDFromBytes(seed)}"
+        }
+        val temperatureC = nextU8()
+        val targetHundredthsGram = nextU16()
+        val compensation = nextI16()
+        val category = if (hasCategory) {
+            val idx = nextU8()
+            require(idx in V3_CATEGORIES.indices) { "Invalid v4 category index" }
+            V3_CATEGORIES[idx]
+        } else null
+        val stageCount = nextU8()
+        require(stageCount in 1..AdvancedCurveProfile.MAX_STAGES) { "Advanced stage count out of range" }
+        val stages = List(stageCount) {
+            val packed = nextU8()
+            val action = AdvancedCurveProfile.StageAction.fromCode(packed and 0x07)
+            val exitType = AdvancedCurveProfile.ExitConditionType.fromCode((packed ushr 3) and 0x07)
+            val hasTimeout = (packed and 0x40) != 0
+            val hasWater = (packed and 0x80) != 0
+            val extFlags = nextU8()
+            require((extFlags and 0xF0) == 0) { "Unknown v4 stage extension flag bits" }
+            val hasSecondary = (extFlags and 0x01) != 0
+            val secCode = (extFlags ushr 1) and 0x07
+            if (!hasSecondary) require(secCode == 0) { "Non-zero secondary type without flag" }
+            val targetTenths = nextU8()
+            val exitValue = nextU16()
+            val secondary = if (hasSecondary) {
+                AdvancedCurveProfile.ExitCondition(
+                    type = AdvancedCurveProfile.ExitConditionType.fromCode(secCode),
+                    value = nextU16(),
+                )
+            } else null
+            val safetyTimeout = if (hasTimeout) nextU8() else null
+            val safetyWater = if (hasWater) nextU16() else null
+            val stNameLen = nextU8()
+            require(stNameLen <= 120) { "Invalid stage name length" }
+            need(stNameLen)
+            val stName = if (stNameLen == 0) "" else decodeUtf8(bytes, offset, stNameLen)
+            offset += stNameLen
+            AdvancedCurveProfile.Stage(
+                name = stName,
+                action = action,
+                targetTenths = targetTenths,
+                exitType = exitType,
+                exitValue = exitValue,
+                safetyTimeoutSeconds = safetyTimeout,
+                safetyWaterMl = safetyWater,
+                secondaryExitCondition = secondary,
+            )
+        }
+        val nameLen = nextU16()
+        require(nameLen in 1..MAX_NAME_BYTES) { "Invalid curve name length" }
+        need(nameLen)
+        val name = decodeUtf8(bytes, offset, nameLen)
+        offset += nameLen
+        require(offset == end) { "Unexpected trailing bytes in v4 curve payload" }
         val advanced = AdvancedCurveProfile(stages, compensation).also { it.validate() }
         return CustomCurveDocument(
             id = id,

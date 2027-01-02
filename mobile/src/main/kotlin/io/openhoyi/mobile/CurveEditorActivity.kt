@@ -21,10 +21,16 @@ class CurveEditorActivity : ThemedActivity() {
         const val CURVE_ID = "curveId"
         internal const val AI_DRAFT = "io.openhoyi.mobile.ai_curve_draft"
         internal const val SAVED_CURVE_ID = "io.openhoyi.mobile.saved_curve_id"
+        internal const val IMPORTED_DOCUMENT = "io.openhoyi.mobile.imported_curve_document"
+        internal const val DECENT_IMPORT_REPORT = "io.openhoyi.mobile.decent_import_report"
+        internal const val IMPORT_SOURCE = "io.openhoyi.mobile.import_source"
     }
 
     private var aiDraftToken: String? = null
     private var aiDraftKind: AiCurveCard.Kind? = null
+    private var decentImportReport: DecentTranslationReport? = null
+    private var decentImportSource: String? = null
+    private var decentBannerDismissed: Boolean = false
     private var form: TaskCurveEditorForm? = null
     private val fields = linkedMapOf<String, EditText>()
     private val originalInput = mutableMapOf<String, String>()
@@ -65,7 +71,16 @@ class CurveEditorActivity : ThemedActivity() {
         val restoredSource = savedInstanceState?.getString("sourceDocument")?.let {
             runCatching { CustomCurveDocument.decode(it) }.getOrNull()
         }
-        val localSource = !aiRequested && sourceId?.startsWith("draft-") == true
+        val importedDoc = intent.getStringExtra(IMPORTED_DOCUMENT)?.let {
+            runCatching { CustomCurveDocument.decode(it) }.getOrNull()
+        }
+        decentImportReport = (savedInstanceState?.getString("decentImportReport")
+            ?: intent.getStringExtra(DECENT_IMPORT_REPORT))
+            ?.let(DecentTranslationReport::fromJson)
+        decentImportSource = savedInstanceState?.getString("decentImportSource")
+            ?: intent.getStringExtra(IMPORT_SOURCE)
+        decentBannerDismissed = savedInstanceState?.getBoolean("decentBannerDismissed") ?: false
+        val localSource = !aiRequested && importedDoc == null && sourceId?.startsWith("draft-") == true
         if (localSource && sourceId != null) {
             manualEdit = if (savedInstanceState == null) store.manualEditSnapshot(sourceId)
             else if (restoredSource?.id == sourceId && savedInstanceState.containsKey("manualEditRevision")) {
@@ -74,7 +89,7 @@ class CurveEditorActivity : ThemedActivity() {
                 }
             } else null
         }
-        val source = restoredSource ?: aiDraft?.seed ?: when {
+        val source = restoredSource ?: aiDraft?.seed ?: importedDoc ?: when {
             aiRequested -> null
             sourceId == null -> CustomCurveDocument(
                 draftId,
@@ -142,13 +157,52 @@ class CurveEditorActivity : ThemedActivity() {
             setPaddingRelative(0, style.dp(6), style.dp(4), style.dp(6))
             minimumHeight = style.dp(48); minHeight = style.dp(48)
             setSingleLine(true)
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setHorizontallyScrolling(true)
+            maxLines = 1
             hint = getString(R.string.profiles_name)
             contentDescription = getString(R.string.profiles_name)
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             setSelectAllOnFocus(true)
         }
+        val editableNameKeyListener = name.keyListener
+        fun syncNameEllipsize(focused: Boolean) {
+            if (focused) {
+                if (name.keyListener == null) name.keyListener = editableNameKeyListener
+                name.ellipsize = null
+                name.setHorizontallyScrolling(true)
+                name.maxLines = 1
+            } else {
+                // Android EditText suppresses TruncateAt.END whenever horizontallyScrolling or a KeyListener is active.
+                // Switch to display ellipsis when unfocused so long titles fade to "…" instead of hard-clipping.
+                name.maxLines = 1
+                name.setHorizontallyScrolling(false)
+                name.ellipsize = android.text.TextUtils.TruncateAt.END
+                name.keyListener = null
+                name.isFocusable = true
+                name.isFocusableInTouchMode = true
+                name.isClickable = true
+                name.scrollTo(0, 0)
+            }
+        }
+        fun beginEditingName() {
+            syncNameEllipsize(focused = true)
+            name.requestFocus()
+            name.setSelection(name.text?.length ?: 0)
+            val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            imm?.showSoftInput(name, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+        name.setOnFocusChangeListener { _, hasFocus -> syncNameEllipsize(hasFocus) }
+        name.setOnClickListener {
+            if (name.keyListener == null) beginEditingName()
+        }
+        name.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                name.clearFocus()
+                val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                imm?.hideSoftInputFromWindow(name.windowToken, 0)
+                true
+            } else false
+        }
+        syncNameEllipsize(focused = false)
         val editPenView = android.widget.ImageView(this).apply {
             setImageDrawable(
                 StudioOpticalIconDrawable(
@@ -160,10 +214,7 @@ class CurveEditorActivity : ThemedActivity() {
             )
             scaleType = android.widget.ImageView.ScaleType.CENTER
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setOnClickListener {
-                name.requestFocus()
-                name.setSelection(name.text?.length ?: 0)
-            }
+            setOnClickListener { beginEditingName() }
         }
         // Keep rename pencil snug 6dp after the curve title (wrap_content when short, ellipsize name when long),
         // while the container fills remaining width so the App-only badge stays grouped on the right.
@@ -1240,6 +1291,29 @@ class CurveEditorActivity : ThemedActivity() {
         units()
         sections.restore(savedInstanceState, fields)
 
+        var headerTempBtn: Button? = null
+        fun syncHeaderTempButton() {
+            headerTempBtn?.let { btn ->
+                btn.text = getString(R.string.advanced_header_temp_pill, advancedTempC)
+                val tempChevron = StudioOpticalIconDrawable(
+                    kind = StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
+                    color = style.visual.muted,
+                    sizePx = style.dp(12),
+                    strokeWidthPx = 1.5f * density,
+                )
+                OpticalTextCentering.centerPillButtonWithIcons(
+                    view = btn,
+                    padStartPx = style.dp(12),
+                    padTopPx = style.dp(5),
+                    padEndPx = style.dp(10),
+                    padBottomPx = style.dp(5),
+                    endIcon = tempChevron,
+                    iconGapPx = style.dp(5),
+                    gravity = Gravity.CENTER,
+                )
+            }
+        }
+
         // Traditional <-> Advanced Mode Switch + Dual-Viewport Advanced Curve Pane
         val presetNames = AdvancedCurveCatalog.templates().map { getString(it.nameRes) }.toSet()
         lateinit var editorModeSwitch: CurveEditorSegments
@@ -1252,6 +1326,7 @@ class CurveEditorActivity : ThemedActivity() {
                 advancedProfile = next
                 advancedTempC = nextTempC
                 advancedStageIndex = advancedPane.selectedStageIndex
+                syncHeaderTempButton()
                 error.text = ""
             },
             onTemplateSelected = { preset ->
@@ -1259,6 +1334,7 @@ class CurveEditorActivity : ThemedActivity() {
                 advancedTempC = preset.temperatureC
                 advancedStageIndex = 0
                 advancedPane.bind(advancedProfile, advancedTempC, 0)
+                syncHeaderTempButton()
                 val curName = name.text.toString().trim()
                 if (curName.isEmpty() || curName == getString(R.string.profiles_default_name) || curName in presetNames) {
                     name.setText(getString(preset.nameRes))
@@ -1267,8 +1343,32 @@ class CurveEditorActivity : ThemedActivity() {
             },
         )
         sections.advancedBodyHost.addView(advancedPane, LinearLayout.LayoutParams(-1, -1))
+        advancedPane.bindDecentReport(
+            report = if (decentBannerDismissed) null else decentImportReport,
+            onDismiss = { decentBannerDismissed = true },
+        )
 
         if (sections.wideLandscape) {
+            headerTempBtn = Button(this).apply {
+                tag = "product/form/curve-editor/advanced-temp"
+                isAllCaps = false
+                stateListAnimator = null
+                elevation = 0f
+                setSingleLine(true)
+                fontFeatureSettings = "tnum"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = TaskTypography.face(this@CurveEditorActivity, 500)
+                setTextColor(style.visual.ink)
+                minHeight = style.dp(36); minimumHeight = style.dp(36)
+                minWidth = 0; minimumWidth = 0
+                background = style.visual.shape(style.visual.surface, true, 999)
+                keepOwnBackdropTreatment()
+                setOnClickListener { advancedPane.openGlobalTemperatureDialog() }
+            }.also { btn ->
+                sections.headerTemplateHost.addView(btn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) })
+            }
+            syncHeaderTempButton()
+
             val templateChevron = StudioOpticalIconDrawable(
                 kind = StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
                 color = style.visual.muted,
@@ -1355,6 +1455,7 @@ class CurveEditorActivity : ThemedActivity() {
             }
             if (advancedMode) {
                 advancedPane.bind(advancedProfile, advancedTempC, advancedStageIndex)
+                syncHeaderTempButton()
             }
         }
 
@@ -1457,6 +1558,8 @@ class CurveEditorActivity : ThemedActivity() {
                                 AdvancedCurveMapper.DowngradeReason.WEIGHT_STAGE_CUTS,
                                 AdvancedCurveMapper.DowngradeReason.MID_TIME_STAGE_CUTS ->
                                     getString(R.string.advanced_downgrade_reason_weight)
+                                AdvancedCurveMapper.DowngradeReason.SENSOR_OR_DUAL_EXITS ->
+                                    getString(R.string.advanced_downgrade_reason_sensor_or_dual)
                                 AdvancedCurveMapper.DowngradeReason.UNSUPPORTED_BLOOM_POSITION ->
                                     getString(R.string.advanced_downgrade_reason_bloom)
                                 AdvancedCurveMapper.DowngradeReason.SAFETY_GUARD_OVERRIDES ->
@@ -1735,6 +1838,13 @@ class CurveEditorActivity : ThemedActivity() {
     }
 
     private fun finishSaved(id: String, useAfterSave: Boolean = false) {
+        if (decentImportReport != null) {
+            (application as MobileApplication).analytics.trackRecipeImported(
+                decentImportSource ?: "paste_link",
+                "espresso",
+                success = true,
+            )
+        }
         if (useAfterSave && callingActivity == null) {
             startActivity(
                 Intent(this, MainActivity::class.java)
@@ -1749,7 +1859,12 @@ class CurveEditorActivity : ThemedActivity() {
             RESULT_OK,
             Intent()
                 .putExtra(SAVED_CURVE_ID, id)
-                .putExtra(CurveSequenceEditorActivity.USE_AFTER_SAVE, useAfterSave),
+                .putExtra(CurveSequenceEditorActivity.USE_AFTER_SAVE, useAfterSave)
+                .apply {
+                    if (decentImportReport != null) {
+                        putExtra(CurveImportPreviewActivity.IMPORT_STATUS, CurveImportPreviewActivity.STATUS_SAVED)
+                    }
+                },
         )
         finish()
     }
@@ -1804,6 +1919,9 @@ class CurveEditorActivity : ThemedActivity() {
         outState.putBoolean("advancedExpanded", advancedExpanded)
         outState.putBoolean("advancedMode", advancedMode)
         outState.putString("advancedProfileJson", advancedProfile.toJson().toString())
+        decentImportReport?.let { outState.putString("decentImportReport", it.toJson().toString()) }
+        decentImportSource?.let { outState.putString("decentImportSource", it) }
+        outState.putBoolean("decentBannerDismissed", decentBannerDismissed)
         outState.putInt("advancedTempC", advancedTempC)
         outState.putInt("advancedStageIndex", advancedStageIndex)
         sourceDocument?.let { outState.putString("sourceDocument", it.encode()) }

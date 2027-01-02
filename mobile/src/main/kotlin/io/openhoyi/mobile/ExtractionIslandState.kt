@@ -208,6 +208,8 @@ internal class ExtractionIslandController {
         val moreCount: Int get() = (items.size - 1).coerceAtLeast(0)
         val showInlineConfirm: Boolean
             get() = !collapsed && moreCount == 0 && top is ExtractionIslandQueue.Item.UnconfirmedDose
+        val showInlineConnectScale: Boolean
+            get() = !collapsed && moreCount == 0 && top is ExtractionIslandQueue.Item.ScaleRequiredForAdvanced
     }
 
     private var collapsedItemId: String? = null

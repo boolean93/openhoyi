@@ -502,6 +502,10 @@ internal object AiReadOnlyQuery {
         val exitWeightGrams: Double?,
         val exitTimeSeconds: Int?,
         val exitWaterMl: Double?,
+        val exitPressureBar: Double? = null,
+        val exitFlowMlPerSecond: Double? = null,
+        val secondaryExitType: String? = null,
+        val secondaryExitValue: Int? = null,
         val safetyTimeoutSeconds: Int?,
         val effectiveSafetyTimeoutSeconds: Int,
         val safetyWaterMl: Int?,
@@ -536,6 +540,10 @@ internal object AiReadOnlyQuery {
                     exitWeightGrams = if (st.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT) st.exitValue / 100.0 else null,
                     exitTimeSeconds = if (st.exitType == AdvancedCurveProfile.ExitConditionType.TIME) st.exitValue else null,
                     exitWaterMl = if (st.exitType == AdvancedCurveProfile.ExitConditionType.WATER) st.exitValue / 10.0 else null,
+                    exitPressureBar = if (st.exitType.isPressureTrigger) st.exitValue / 10.0 else null,
+                    exitFlowMlPerSecond = if (st.exitType.isFlowTrigger) st.exitValue / 10.0 else null,
+                    secondaryExitType = st.secondaryExitCondition?.type?.wireKey,
+                    secondaryExitValue = st.secondaryExitCondition?.value,
                     safetyTimeoutSeconds = st.safetyTimeoutSeconds,
                     effectiveSafetyTimeoutSeconds = advanced.effectiveSafetyTimeoutSeconds(index),
                     safetyWaterMl = st.safetyWaterMl,
@@ -697,6 +705,10 @@ internal object AiReadOnlyQuery {
                         st.exitWeightGrams?.let { json.put("exitWeightGrams", it) }
                         st.exitTimeSeconds?.let { json.put("exitTimeSeconds", it) }
                         st.exitWaterMl?.let { json.put("exitWaterMl", it) }
+                        st.exitPressureBar?.let { json.put("exitPressureBar", it) }
+                        st.exitFlowMlPerSecond?.let { json.put("exitFlowMlPerSecond", it) }
+                        st.secondaryExitType?.let { json.put("secondaryExitType", it) }
+                        st.secondaryExitValue?.let { json.put("secondaryExitValue", it) }
                         st.safetyTimeoutSeconds?.let { json.put("safetyTimeoutSeconds", it) }
                         st.safetyWaterMl?.let { json.put("safetyWaterMl", it) }
                     }

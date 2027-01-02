@@ -27,6 +27,10 @@ internal class HotSwitchExecutionController(
         WEIGHT,
         TIME,
         WATER,
+        PRESSURE_OVER,
+        PRESSURE_UNDER,
+        FLOW_OVER,
+        FLOW_UNDER,
         SAFETY_TIMEOUT,
         SAFETY_WATER,
         SCALE_DISCONNECTED,
@@ -71,11 +75,15 @@ internal class HotSwitchExecutionController(
         val abortedByScaleDisconnect: Boolean,
         val completedNormally: Boolean = false,
         val stoppedEarly: Boolean = false,
+        val startedWithoutScaleFallback: Boolean = false,
     )
+
+    /** True when a weight-dependent curve was deliberately started without a connected Bluetooth scale. */
+    val startedWithoutScaleFallback: Boolean = !scaleMode && profile.requiresScale
 
     val effectiveFinalTargetWeightHg: Int = run {
         val last = profile.stages.last()
-        if (last.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT && targetOverrideHundredthsGram != null) {
+        if (last.weightExitValue != null && targetOverrideHundredthsGram != null) {
             val minBound = (profile.previousWeightExitBefore(profile.stages.lastIndex) + 50).coerceAtLeast(50)
             targetOverrideHundredthsGram.coerceIn(minBound, AdvancedCurveProfile.MAX_WEIGHT_EXIT_HG)
         } else {
@@ -123,6 +131,13 @@ internal class HotSwitchExecutionController(
     var lastStitchedWaterTenths: Int = 0
         private set
 
+    // Live 0x80 pressure & flow telemetry for pressure/flow threshold stage exits.
+    private var lastPressureTenthsBar: Int? = null
+    private var lastFlowTenthsMlPerSecond: Int? = null
+    private var lastMachineTelemetryAtMs: Long = -1L
+    private var primarySensorHitSinceMs: Long? = null
+    private var secondarySensorHitSinceMs: Long? = null
+
     // Anti-spike & predictive flow tracking for weight triggers.
     private var lastAcceptedWeightHg: Int? = null
     private var lastAcceptedWeightAtMs: Long = 0L
@@ -145,6 +160,8 @@ internal class HotSwitchExecutionController(
         stageStartedAtMs = nowMs
         lastValidWeightTimestampMs = nowMs
         lastScaleHeartbeatMs = nowMs
+        primarySensorHitSinceMs = null
+        secondarySensorHitSinceMs = null
     }
 
     /** Records that a fresh live scale frame arrived, proving the BLE scale link is actively streaming. */
@@ -155,12 +172,25 @@ internal class HotSwitchExecutionController(
         }
     }
 
+    /** Feeds real-time `0x80` pressure (tenths bar) and water flow (tenths mL/s) readings. */
+    fun observeMachineTelemetry(pressureTenthsBar: Int, flowTenthsMlPerSecond: Int, atMs: Long) {
+        if (!active) return
+        lastPressureTenthsBar = pressureTenthsBar.coerceAtLeast(0)
+        lastFlowTenthsMlPerSecond = flowTenthsMlPerSecond.coerceAtLeast(0)
+        lastMachineTelemetryAtMs = atMs
+    }
+
     fun stageExitValue(index: Int): Int {
         val st = profile.stages[index]
         return if (index == profile.stages.lastIndex && st.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT) {
             effectiveFinalTargetWeightHg
         } else st.exitValue
     }
+
+    private fun effectiveConditionValue(index: Int, cond: AdvancedCurveProfile.ExitCondition): Int =
+        if (index == profile.stages.lastIndex && cond.type == AdvancedCurveProfile.ExitConditionType.WEIGHT) {
+            effectiveFinalTargetWeightHg
+        } else cond.value
 
     fun remainingSafetyWaterMl(): Int {
         val deliveredMl = lastStitchedWaterTenths / 10
@@ -176,6 +206,7 @@ internal class HotSwitchExecutionController(
      * continuous cup elapsed time in ShotSeries & history without jumping to 00:00.
      */
     fun projectExtractionFrame(frame: ExtractionTelemetry, nowMs: Long): ExtractionTelemetry {
+        observeMachineTelemetry(frame.pressureTenthsBar, frame.flowTenthsMlPerSecond, nowMs)
         val rawSec = frame.elapsedSeconds.coerceAtLeast(0)
         val rawWater = frame.totalWaterTenthsMl.coerceAtLeast(0)
         val pastResetWindow = (nowMs - stageStartedAtMs) >= 1_500L
@@ -275,36 +306,22 @@ internal class HotSwitchExecutionController(
         return true
     }
 
-    /**
-     * Evaluates whether the active stage should hot-switch to the next stage or stop the cup.
-     * Safe to invoke on every weight notification, `0x80` frame, and periodic watch tick.
-     */
-    fun evaluate(nowMs: Long, scaleReady: Boolean): Action {
-        if (!active || !runningStarted || hotSwitchInFlight || outcomeUnknown || hotSwitchFailedOrHalted) return Action.None
-
-        // Hard scale-disconnect safety for scale-dependent advanced curves:
-        // only abort as SCALE_DISCONNECTED when the scale actually disconnects or stops streaming
-        // live frames after entering RUNNING (never during STARTING preflight or on a live 10Hz scale).
-        if (profile.requiresScale) {
-            val heartbeatStale = nowMs - lastScaleHeartbeatMs > SCALE_STALE_ABORT_MS &&
-                nowMs - shotStartedAtMs > SCALE_INITIAL_GRACE_MS
-            if (!scaleReady || heartbeatStale) {
-                return abortForScaleDisconnect()
-            }
-        }
-
-        val idx = currentStageIndex
-        val stage = profile.stages[idx]
-        val isLast = idx == profile.stages.lastIndex
-        val stageElapsedMs = (nowMs - stageStartedAtMs).coerceAtLeast(0L)
-        val stageWaterTenths = (lastStitchedWaterTenths - stageStartWaterTenths).coerceAtLeast(0)
-
-        // 1. Primary stage exit condition.
-        when (stage.exitType) {
+    private fun evaluateExitCondition(
+        index: Int,
+        isLast: Boolean,
+        cond: AdvancedCurveProfile.ExitCondition,
+        isSecondary: Boolean,
+        nowMs: Long,
+        stageElapsedMs: Long,
+        stageWaterTenths: Int,
+    ): TriggerReason? {
+        return when (cond.type) {
             AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                // Deliberate unconnected-scale start skips weight triggers and relies on fallback guardrails.
+                if (!scaleMode) return null
                 val weight = lastAcceptedWeightHg
                 val fresh = weight != null && nowMs - lastAcceptedWeightAtMs <= SCALE_STALE_ABORT_MS
-                val targetHg = stageExitValue(idx)
+                val targetHg = effectiveConditionValue(index, cond)
                 val minStartMs = if (isLast) FINAL_WEIGHT_MIN_SHOT_MS else INTERMEDIATE_WEIGHT_MIN_SHOT_MS
                 if (fresh && weight != null && nowMs - shotStartedAtMs >= minStartMs) {
                     val effective = if (isLast) {
@@ -318,22 +335,115 @@ internal class HotSwitchExecutionController(
                     if (effective >= targetHg) {
                         consecutiveWeightHits++
                         if (consecutiveWeightHits >= REQUIRED_CONSECUTIVE_WEIGHT_HITS) {
-                            return advanceOrStop(idx, TriggerReason.WEIGHT)
+                            return TriggerReason.WEIGHT
                         }
                     } else {
                         consecutiveWeightHits = 0
                     }
                 }
+                null
             }
             AdvancedCurveProfile.ExitConditionType.TIME -> {
-                if (stageElapsedMs >= stage.exitValue * 1000L) {
-                    return advanceOrStop(idx, TriggerReason.TIME)
-                }
+                if (stageElapsedMs >= cond.value * 1000L) TriggerReason.TIME else null
             }
             AdvancedCurveProfile.ExitConditionType.WATER -> {
-                if (stageWaterTenths >= stage.exitValue) {
-                    return advanceOrStop(idx, TriggerReason.WATER)
+                if (stageWaterTenths >= cond.value) TriggerReason.WATER else null
+            }
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER,
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER,
+            AdvancedCurveProfile.ExitConditionType.FLOW_OVER,
+            AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> {
+                fun setHitSince(value: Long?) {
+                    if (isSecondary) secondarySensorHitSinceMs = value else primarySensorHitSinceMs = value
                 }
+                fun currentHitSince(): Long? = if (isSecondary) secondarySensorHitSinceMs else primarySensorHitSinceMs
+
+                // 1. Suppress transient pressure/flow spikes right after entering a new stage.
+                if (stageElapsedMs < SENSOR_TRIGGER_BLANKING_MS) {
+                    setHitSince(null)
+                    return null
+                }
+                // 2. Require fresh 0x80 telemetry.
+                val pressure = lastPressureTenthsBar
+                val flow = lastFlowTenthsMlPerSecond
+                if (pressure == null || flow == null || lastMachineTelemetryAtMs < 0L ||
+                    nowMs - lastMachineTelemetryAtMs > TELEMETRY_FRESH_MS
+                ) {
+                    setHitSince(null)
+                    return null
+                }
+                val matched = when (cond.type) {
+                    AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER -> pressure >= cond.value
+                    AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER -> pressure <= cond.value
+                    AdvancedCurveProfile.ExitConditionType.FLOW_OVER -> flow >= cond.value
+                    AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> flow <= cond.value
+                    else -> false
+                }
+                if (matched) {
+                    val since = currentHitSince() ?: nowMs.also { setHitSince(it) }
+                    if (nowMs - since >= SENSOR_TRIGGER_HOLD_MS) {
+                        return when (cond.type) {
+                            AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER -> TriggerReason.PRESSURE_OVER
+                            AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER -> TriggerReason.PRESSURE_UNDER
+                            AdvancedCurveProfile.ExitConditionType.FLOW_OVER -> TriggerReason.FLOW_OVER
+                            AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> TriggerReason.FLOW_UNDER
+                            else -> TriggerReason.TIME
+                        }
+                    }
+                } else {
+                    setHitSince(null)
+                }
+                null
+            }
+        }
+    }
+
+    /**
+     * Evaluates whether the active stage should hot-switch to the next stage or stop the cup.
+     * Safe to invoke on every weight notification, `0x80` frame, and periodic watch tick.
+     */
+    fun evaluate(nowMs: Long, scaleReady: Boolean): Action {
+        if (!active || !runningStarted || hotSwitchInFlight || outcomeUnknown || hotSwitchFailedOrHalted) return Action.None
+
+        // Hard scale-disconnect safety ONLY for shots started WITH scale mode active.
+        // Shots intentionally started without a scale (scaleMode == false) smoothly run on fallback ceilings.
+        if (scaleMode && profile.requiresScale) {
+            val heartbeatStale = nowMs - lastScaleHeartbeatMs > SCALE_STALE_ABORT_MS &&
+                nowMs - shotStartedAtMs > SCALE_INITIAL_GRACE_MS
+            if (!scaleReady || heartbeatStale) {
+                return abortForScaleDisconnect()
+            }
+        }
+
+        val idx = currentStageIndex
+        val stage = profile.stages[idx]
+        val isLast = idx == profile.stages.lastIndex
+        val stageElapsedMs = (nowMs - stageStartedAtMs).coerceAtLeast(0L)
+        val stageWaterTenths = (lastStitchedWaterTenths - stageStartWaterTenths).coerceAtLeast(0)
+
+        // 1. Primary (and optional secondary OR) stage exit conditions — first-to-trigger wins.
+        evaluateExitCondition(
+            index = idx,
+            isLast = isLast,
+            cond = stage.primaryExitCondition,
+            isSecondary = false,
+            nowMs = nowMs,
+            stageElapsedMs = stageElapsedMs,
+            stageWaterTenths = stageWaterTenths,
+        )?.let { trigger ->
+            return advanceOrStop(idx, trigger)
+        }
+        stage.secondaryExitCondition?.let { secondary ->
+            evaluateExitCondition(
+                index = idx,
+                isLast = isLast,
+                cond = secondary,
+                isSecondary = true,
+                nowMs = nowMs,
+                stageElapsedMs = stageElapsedMs,
+                stageWaterTenths = stageWaterTenths,
+            )?.let { trigger ->
+                return advanceOrStop(idx, trigger)
             }
         }
 
@@ -351,7 +461,7 @@ internal class HotSwitchExecutionController(
     }
 
     fun onScaleDisconnected(): Action {
-        if (!active || !profile.requiresScale) return Action.None
+        if (!active || !scaleMode || !profile.requiresScale) return Action.None
         return abortForScaleDisconnect()
     }
 
@@ -399,6 +509,8 @@ internal class HotSwitchExecutionController(
                 stageStartedAtMs = nowMs
                 stageStartWaterTenths = lastStitchedWaterTenths
                 consecutiveWeightHits = 0
+                primarySensorHitSinceMs = null
+                secondarySensorHitSinceMs = null
                 transitions += StageTransition(
                     stageIndex = currentStageIndex,
                     elapsedMs = (nowMs - shotStartedAtMs).coerceAtLeast(0L),
@@ -428,13 +540,19 @@ internal class HotSwitchExecutionController(
         return transitions.mapNotNull { t ->
             val st = profile.stages.getOrNull(t.stageIndex) ?: return@mapNotNull null
             val alignedMs = if (t.stageIndex == 0) firstMs else (firstMs + t.elapsedMs).coerceIn(firstMs, lastMs)
-            val summary = when (st.action) {
+            val baseSummary = when (st.action) {
                 AdvancedCurveProfile.StageAction.BLOOM -> "Bloom"
                 AdvancedCurveProfile.StageAction.FLOW -> String.format(java.util.Locale.ROOT, "%.1f mL/s", st.targetTenths / 10.0)
                 AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
                 AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> String.format(java.util.Locale.ROOT, "%.1f bar", st.targetTenths / 10.0)
             }
-            ShotStageMarker(stageNumber = t.stageIndex + 1, elapsedMs = alignedMs, summary = summary)
+            val triggerTag = when {
+                t.trigger == TriggerReason.START && startedWithoutScaleFallback -> " [NO_SCALE_FALLBACK]"
+                t.trigger == TriggerReason.START -> ""
+                startedWithoutScaleFallback -> " [${t.trigger.name}|NO_SCALE]"
+                else -> " [${t.trigger.name}]"
+            }
+            ShotStageMarker(stageNumber = t.stageIndex + 1, elapsedMs = alignedMs, summary = baseSummary + triggerTag)
         }
     }
 
@@ -451,21 +569,26 @@ internal class HotSwitchExecutionController(
         val stage = profile.stages[idx]
         val stageElapsedMs = (nowMs - stageStartedAtMs).coerceAtLeast(0L)
         val stageWaterTenths = (lastStitchedWaterTenths - stageStartWaterTenths).coerceAtLeast(0)
-        val progress = when (stage.exitType) {
-            AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+        val fallbackTimeoutMs = (profile.effectiveSafetyTimeoutSeconds(idx) * 1000L).coerceAtLeast(1000L)
+        val progress = when {
+            stage.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT && scaleMode -> {
                 val prevW = profile.previousWeightExitBefore(idx)
                 val targetW = stageExitValue(idx)
                 val span = (targetW - prevW).coerceAtLeast(50)
                 val cur = currentBeverageWeightHg ?: 0
                 ((cur - prevW).toFloat() / span.toFloat()).coerceIn(0.04f, 1f)
             }
-            AdvancedCurveProfile.ExitConditionType.TIME -> {
+            stage.exitType == AdvancedCurveProfile.ExitConditionType.TIME -> {
                 val totalMs = (stage.exitValue * 1000L).coerceAtLeast(1000L)
                 (stageElapsedMs.toFloat() / totalMs.toFloat()).coerceIn(0.04f, 1f)
             }
-            AdvancedCurveProfile.ExitConditionType.WATER -> {
+            stage.exitType == AdvancedCurveProfile.ExitConditionType.WATER -> {
                 val targetTenths = stage.exitValue.coerceAtLeast(10)
                 (stageWaterTenths.toFloat() / targetTenths.toFloat()).coerceIn(0.04f, 1f)
+            }
+            else -> {
+                // Pressure/flow triggers or scale-less fallback progress along the safety timeout window.
+                (stageElapsedMs.toFloat() / fallbackTimeoutMs.toFloat()).coerceIn(0.04f, 1f)
             }
         }
         return LiveStatus(
@@ -487,6 +610,7 @@ internal class HotSwitchExecutionController(
             abortedByScaleDisconnect = abortedByScaleDisconnect,
             completedNormally = completedNormally,
             stoppedEarly = stoppedEarly,
+            startedWithoutScaleFallback = startedWithoutScaleFallback,
         )
     }
 
@@ -501,5 +625,11 @@ internal class HotSwitchExecutionController(
         const val FINAL_WEIGHT_MIN_SHOT_MS = 2_000L
         const val SCALE_STALE_ABORT_MS = 1_500L
         const val SCALE_INITIAL_GRACE_MS = 4_000L
+        /** Ignore pressure/flow threshold hits during the initial stage-entry transient settling window. */
+        const val SENSOR_TRIGGER_BLANKING_MS = 500L
+        /** Continuous hold time required before a pressure/flow threshold triggers hot-switching. */
+        const val SENSOR_TRIGGER_HOLD_MS = 400L
+        /** Maximum telemetry age accepted for pressure/flow threshold triggers. */
+        const val TELEMETRY_FRESH_MS = 1_500L
     }
 }

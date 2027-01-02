@@ -725,22 +725,33 @@ class ProductPagesTest(unittest.TestCase):
                 "  (advName.length >> 8) & 0xff, advName.length & 0xff, ...advName"
                 "]);"
                 "const advDecoded = c.decodePayload(b64u(frame(advBody)));"
-                # 4. Future v4 with valid CRC -> UNSUPPORTED_VERSION (foundVersion=4, maxSupportedVersion=3)
-                "const v4 = frame(new Uint8Array([4, 1, 2, 3]));"
+                # 4. v4 advanced curve payload (pressure/flow triggers + dual OR conditions)
+                "const v4Name = Buffer.from('Decent 压流混搭', 'utf8');"
+                "const v4s0 = Buffer.from('建压', 'utf8');"
+                "const v4s1 = Buffer.from('收尾', 'utf8');"
+                "const v4Body = new Uint8Array(["
+                "  4, 0x02, 92, 0x0e, 0x10, 0x00, 0x00, 1, 2,"
+                "  (2 | (3 << 3) | 0x40), (0x01 | (2 << 1)), 40, 0x00, 0x28, 0x01, 0x2c, 20, v4s0.length, ...v4s0,"
+                "  (0 | (0 << 3)), (0x01 | (4 << 1)), 85, 0x0e, 0x10, 0x00, 0x14, v4s1.length, ...v4s1,"
+                "  (v4Name.length >> 8) & 0xff, v4Name.length & 0xff, ...v4Name"
+                "]);"
+                "const v4Decoded = c.decodePayload(b64u(frame(v4Body)));"
+                # 5. Future v5 with valid CRC -> UNSUPPORTED_VERSION (foundVersion=5, maxSupportedVersion=4)
+                "const v5 = frame(new Uint8Array([5, 1, 2, 3]));"
                 "let vErr = null;"
-                "try { c.decodePayload(b64u(v4)); } catch (e) { vErr = e; }"
-                "if (!vErr || vErr.code !== 'UNSUPPORTED_VERSION' || vErr.foundVersion !== 4 || vErr.maxSupportedVersion !== 3) process.exit(3);"
-                # 5. Corrupted-CRC v4 must NOT throw UNSUPPORTED_VERSION
-                "v4[v4.length - 1] ^= 0xff;"
+                "try { c.decodePayload(b64u(v5)); } catch (e) { vErr = e; }"
+                "if (!vErr || vErr.code !== 'UNSUPPORTED_VERSION' || vErr.foundVersion !== 5 || vErr.maxSupportedVersion !== 4) process.exit(3);"
+                # 6. Corrupted-CRC v5 must NOT throw UNSUPPORTED_VERSION
+                "v5[v5.length - 1] ^= 0xff;"
                 "let badErr = null;"
-                "try { c.decodePayload(b64u(v4)); } catch (e) { badErr = e; }"
+                "try { c.decodePayload(b64u(v5)); } catch (e) { badErr = e; }"
                 "if (!badErr || badErr.code === 'UNSUPPORTED_VERSION') process.exit(4);"
-                # 6. Version 0 with valid CRC must NOT throw UNSUPPORTED_VERSION
+                # 7. Version 0 with valid CRC must NOT throw UNSUPPORTED_VERSION
                 "const v0 = frame(new Uint8Array([0, 1, 2, 3]));"
                 "let v0Err = null;"
                 "try { c.decodePayload(b64u(v0)); } catch (e) { v0Err = e; }"
                 "if (!v0Err || v0Err.code === 'UNSUPPORTED_VERSION') process.exit(5);"
-                "console.log(JSON.stringify({ v1: d, autoPour: apDecoded, autoPourSummary: apSummary, customGroup: grpDecoded, customGroupSummary: grpSummary, v3: advDecoded }));"
+                "console.log(JSON.stringify({ v1: d, autoPour: apDecoded, autoPourSummary: apSummary, customGroup: grpDecoded, customGroupSummary: grpSummary, v3: advDecoded, v4: v4Decoded }));"
             )
             out = subprocess.check_output([node, "-e", probe, str(curve_dir / "curve.js"), vector], text=True)
             result = json.loads(out)
@@ -799,6 +810,21 @@ class ProductPagesTest(unittest.TestCase):
             self.assertEqual(v3["stages"][1]["action"], "bloom")
             self.assertEqual(v3["stages"][1]["exitValue"], 18)
             self.assertEqual(v3["stages"][2]["action"], "pressure_follow")
+
+            v4 = result["v4"]
+            self.assertEqual(v4["kind"], "advanced_curve")
+            self.assertEqual(v4["version"], 4)
+            self.assertEqual(v4["name"], "Decent 压流混搭")
+            self.assertEqual(v4["category"], "中烘")
+            self.assertEqual(v4["stages"][0]["exitType"], "pressure_over")
+            self.assertEqual(v4["stages"][0]["exitValue"], 40)
+            self.assertEqual(v4["stages"][0]["secondaryExitCondition"], {"type": "water", "value": 300})
+            self.assertEqual(v4["stages"][1]["exitType"], "weight")
+            self.assertEqual(v4["stages"][1]["exitValue"], 3600)
+            self.assertEqual(v4["stages"][1]["secondaryExitCondition"], {"type": "pressure_under", "value": 20})
+            self.assertIn("点击下方直接拉起 OpenHOYI 导入预览", (curve_dir / "index.html").read_text(encoding="utf-8"))
+            self.assertIn("点击下方直接拉起 OpenHOYI 导入预览", (curve_dir / "curve.js").read_text(encoding="utf-8"))
+            self.assertIn(".stage-sub-token", (curve_dir / "curve.css").read_text(encoding="utf-8"))
             self.assertEqual(len(grp["customGroup"]["steps"]), 2)
             self.assertEqual(grp["customGroup"]["steps"][0]["stepName"], "润湿")
             self.assertEqual(grp["customGroup"]["steps"][1]["curve"]["name"], "浅烘花香 · 变流渐降")

@@ -345,8 +345,11 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
             if (finalWeightHg % 100 == 0) "${finalWeightHg / 100} g"
             else String.format(Locale.ROOT, "%.1f g", finalWeightHg / 100.0)
         } else context.getString(R.string.curve_details_no_weight)
-        val cutModeText = if (advanced.requiresScale) context.getString(R.string.advanced_cut_mode_weight)
-        else context.getString(R.string.advanced_cut_mode_time_water)
+        val cutModeText = when {
+            advanced.requiresScale -> context.getString(R.string.advanced_cut_mode_weight)
+            advanced.hasSensorTriggers -> context.getString(R.string.advanced_cut_mode_sensor)
+            else -> context.getString(R.string.advanced_cut_mode_time_water)
+        }
         if (style.studio) {
             val subtitleParts = buildList {
                 add(context.getString(R.string.advanced_mode_label))
@@ -396,6 +399,14 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                         }
                         AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue}s"
                         AdvancedCurveProfile.ExitConditionType.WATER -> amount(st.exitValue)
+                        AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
+                            "≥${if (st.exitValue % 10 == 0) "${st.exitValue / 10}" else String.format(Locale.ROOT, "%.1f", st.exitValue / 10.0)}bar"
+                        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+                            "≤${if (st.exitValue % 10 == 0) "${st.exitValue / 10}" else String.format(Locale.ROOT, "%.1f", st.exitValue / 10.0)}bar"
+                        AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
+                            "≥${if (st.exitValue % 10 == 0) "${st.exitValue / 10}" else String.format(Locale.ROOT, "%.1f", st.exitValue / 10.0)}mL/s"
+                        AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+                            "≤${if (st.exitValue % 10 == 0) "${st.exitValue / 10}" else String.format(Locale.ROOT, "%.1f", st.exitValue / 10.0)}mL/s"
                     }
                     val frac = if (st.action == AdvancedCurveProfile.StageAction.BLOOM) 0.28f
                     else (st.targetTenths / maxTarget).coerceIn(0.22f, 1f)
@@ -443,11 +454,13 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                 row.addView(card, LayoutParams(0, -2, 1f).apply { if (colIndex > 0) marginStart = dp(10) })
                 card.addView(label(String.format(Locale.ROOT, "%02d  %s", index + 1, actionText),
                     TaskProductVisualStyle.action, color))
+                // Align Classic & Studio Bloom stage cards: display soak duration prominently instead of fake 0.0 bar.
                 val valueStr = when (st.action) {
-                    AdvancedCurveProfile.StageAction.BLOOM -> "0.0"
+                    AdvancedCurveProfile.StageAction.BLOOM -> st.exitValue.toString()
                     else -> String.format(Locale.ROOT, "%.1f", st.targetTenths / 10.0)
                 }
                 val unitStr = when (st.action) {
+                    AdvancedCurveProfile.StageAction.BLOOM -> "s"
                     AdvancedCurveProfile.StageAction.FLOW -> "mL/s"
                     else -> "bar"
                 }
@@ -456,30 +469,51 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                 valueRow.addView(label(valueStr, TaskProductVisualStyle.Type(28, 700, 36), style.ink))
                 valueRow.addView(label(unitStr, TaskProductVisualStyle.auxiliary, color),
                     LayoutParams(-2, -2).apply { marginStart = dp(6) })
-                val exitDesc = when (st.exitType) {
+                fun formatCond(type: AdvancedCurveProfile.ExitConditionType, value: Int): String = when (type) {
                     AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
-                        val g = if (st.exitValue % 100 == 0) "${st.exitValue / 100} g"
-                        else String.format(Locale.ROOT, "%.1f g", st.exitValue / 100.0)
+                        val g = if (value % 100 == 0) "${value / 100} g"
+                        else String.format(Locale.ROOT, "%.1f g", value / 100.0)
                         if (index == advanced.stages.lastIndex) context.getString(R.string.advanced_exit_weight_stop, g)
                         else context.getString(R.string.advanced_exit_weight_cut, g)
                     }
-                    AdvancedCurveProfile.ExitConditionType.TIME -> context.getString(R.string.advanced_exit_time_cut, st.exitValue)
-                    AdvancedCurveProfile.ExitConditionType.WATER -> context.getString(R.string.advanced_exit_water_cut, amount(st.exitValue))
+                    AdvancedCurveProfile.ExitConditionType.TIME -> context.getString(R.string.advanced_exit_time_cut, value)
+                    AdvancedCurveProfile.ExitConditionType.WATER -> context.getString(R.string.advanced_exit_water_cut, amount(value))
+                    AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
+                        context.getString(R.string.advanced_exit_pressure_over_cut, CurveDraftNumber.format(value, 1))
+                    AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+                        context.getString(R.string.advanced_exit_pressure_under_cut, CurveDraftNumber.format(value, 1))
+                    AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
+                        context.getString(R.string.advanced_exit_flow_over_cut, CurveDraftNumber.format(value, 1))
+                    AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+                        context.getString(R.string.advanced_exit_flow_under_cut, CurveDraftNumber.format(value, 1))
+                }
+                val exitDesc = if (st.action == AdvancedCurveProfile.StageAction.BLOOM) {
+                    context.getString(R.string.advanced_bloom_range_tag)
+                } else {
+                    buildString {
+                        append(formatCond(st.exitType, st.exitValue))
+                        st.secondaryExitCondition?.let { sec ->
+                            append(" ").append(context.getString(R.string.advanced_or_short)).append(" ")
+                            append(formatCond(sec.type, sec.value))
+                        }
+                    }
                 }
                 card.addView(label(exitDesc, TaskProductVisualStyle.auxiliary, style.ink),
                     LayoutParams(-1, -2).apply { topMargin = dp(6) })
-                card.addView(
-                    label(
-                        context.getString(
-                            R.string.advanced_safety_summary_inline,
-                            advanced.effectiveSafetyTimeoutSeconds(index),
-                            advanced.effectiveSafetyWaterMl(index),
+                if (st.exitType.needsSafetyGuard) {
+                    card.addView(
+                        label(
+                            context.getString(
+                                R.string.advanced_safety_summary_inline,
+                                advanced.effectiveSafetyTimeoutSeconds(index),
+                                advanced.effectiveSafetyWaterMl(index),
+                            ),
+                            TaskProductVisualStyle.Type(11, 400, 16),
+                            style.muted,
                         ),
-                        TaskProductVisualStyle.Type(11, 400, 16),
-                        style.muted,
-                    ),
-                    LayoutParams(-1, -2).apply { topMargin = dp(2) },
-                )
+                        LayoutParams(-1, -2).apply { topMargin = dp(2) },
+                    )
+                }
             }
         }
     }
