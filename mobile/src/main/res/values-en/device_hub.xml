@@ -117,7 +117,7 @@
     <string name="device_hub_label_test_connect_ok">Connected</string>
     <string name="device_hub_label_paper_label">Paper Roll</string>
     <string name="device_hub_label_density_desc">4 levels, 1 lightest to 4 darkest</string>
-    <string name="device_hub_label_offset_title">Horizontal offset</string>
+    <string name="device_hub_label_offset_title">Horizontal Offset</string>
     <string name="device_hub_label_offset_desc">Adjust if non-40 mm labels print off-center, then test print.</string>
     <string name="device_hub_label_offset_reset">Reset</string>
     <string name="device_hub_label_offset_decrease">Shift left 0.5 mm</string>

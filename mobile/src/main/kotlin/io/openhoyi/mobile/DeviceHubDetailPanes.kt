@@ -770,6 +770,53 @@ internal object DeviceHubChrome {
         button.setPaddingRelative(style.dp(12), insetY, style.dp(12), insetY)
     }
 
+    /**
+     * Lightweight compact stepper key (`−` / `+`) with 40 dp visual pill height inside a 48 dp touch
+     * target, harmonized across light, dark, photo wallpaper, and Classic themes.
+     * Always applies typography BEFORE centering and touch bounds so `TaskProductVisualStyle.apply`
+     * never overrides `Gravity.CENTER` or `minHeight`.
+     */
+    fun applyCompactStepperKeyStyle(
+        button: Button,
+        context: Context,
+        style: TaskProductVisualStyle,
+        photo: Boolean = false,
+    ) {
+        style.apply(button, TaskProductVisualStyle.Type(18, 500, 22))
+        button.isAllCaps = false
+        button.backgroundTintList = null
+        button.stateListAnimator = null
+        button.elevation = 0f
+        button.gravity = Gravity.CENTER
+        button.textAlignment = View.TEXT_ALIGNMENT_CENTER
+        button.setCompoundDrawablesRelative(null, null, null, null)
+        button.compoundDrawablePadding = 0
+        val touchW = style.dp(44)
+        val touchH = style.dp(48)
+        val insetY = style.dp(4) // 48 dp touch target, 40 dp visual height
+        button.minWidth = touchW
+        button.minimumWidth = touchW
+        button.minHeight = touchH
+        button.minimumHeight = touchH
+        button.setTextColor(
+            ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(disabledTextColor(context, photo), subtleTextColor(context, photo)),
+            ),
+        )
+        button.background = insetButtonBackground(
+            enabledFill = subtleFillColor(context, photo),
+            enabledStroke = subtleStrokeColor(context, photo),
+            strokePx = style.dp(1).coerceAtLeast(1),
+            rippleColor = subtleRippleColor(context),
+            disabledFill = disabledFillColor(context, photo),
+            radiusPx = style.dp(10).toFloat(),
+            insetYPx = insetY,
+        )
+        // Re-apply symmetric padding after InsetDrawable assignment so glyph stays optically centered.
+        button.setPadding(0, insetY, 0, insetY)
+    }
+
     fun updateText(view: TextView, next: String) {
         if (view.text.toString() != next) view.text = next
     }
@@ -2025,53 +2072,24 @@ internal class LabelPrinterDetailPane(
         // Optional P50S horizontal alignment micro-offset row (directly above Print Self-Test)
         offsetDivider = DeviceHubChrome.hairline(style, mainCard, "device-hub/label/offset-divider")
         val offsetTrailing = style.row("device-hub/label/offset-controls").apply {
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
         }
         offsetResetBtn = DeviceHubChrome.ghostButton(host, style, "device-hub/label/offset-reset").apply {
             text = host.getString(R.string.device_hub_label_offset_reset)
             visibility = View.GONE
             setOnClickListener { stepHorizontalOffsetTo(0) }
         }
-        val offsetTrough = style.row("device-hub/label/offset-stepper").apply {
+        val offsetStepper = style.row("device-hub/label/offset-stepper").apply {
             gravity = Gravity.CENTER_VERTICAL
-            val pad = style.dp(4)
-            setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                setColor(style.page)
-                cornerRadius = style.dp(12).toFloat()
-            }
         }
         val stepWidth = style.dp(44)
         val stepHeight = style.dp(48)
-        val stepRipple = ColorStateList.valueOf(wallpaperTint(style.ink, 36))
-        val stepInk = ColorStateList(
-            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-            intArrayOf(style.onDisabled, style.ink),
-        )
-        val lightMode = !DeviceHubChrome.isDark(host)
         fun createOffsetStepButton(symbol: String, descRes: Int, tag: String, deltaDots: Int): Button =
             Button(host).apply {
                 this.tag = tag
                 text = symbol
                 contentDescription = host.getString(descRes)
-                isAllCaps = false
-                backgroundTintList = null
-                stateListAnimator = null
-                elevation = 0f
-                minWidth = stepWidth
-                minimumWidth = stepWidth
-                minHeight = stepHeight
-                minimumHeight = stepHeight
-                setPadding(0, 0, 0, 0)
-                gravity = Gravity.CENTER
-                style.apply(this, TaskProductVisualStyle.Type(18, 500, 22))
-                setTextColor(stepInk)
-                val fill = GradientDrawable().apply {
-                    setColor(style.surface)
-                    cornerRadius = style.dp(9).toFloat()
-                    if (lightMode) setStroke(style.dp(1).coerceAtLeast(1), style.border)
-                }
-                background = RippleDrawable(stepRipple, fill, fill)
+                DeviceHubChrome.applyCompactStepperKeyStyle(this, host, style, photo = false)
                 setOnClickListener {
                     val cur = manager.preferences.current().horizontalOffsetDots
                     stepHorizontalOffsetTo(cur + deltaDots)
@@ -2090,7 +2108,9 @@ internal class LabelPrinterDetailPane(
         ).apply {
             fontFeatureSettings = "tnum"
             gravity = Gravity.CENTER
-            minWidth = style.dp(68)
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            minWidth = style.dp(64)
+            minHeight = stepHeight
             setPadding(style.dp(6), 0, style.dp(6), 0)
         }
         offsetPlusBtn = createOffsetStepButton(
@@ -2099,15 +2119,15 @@ internal class LabelPrinterDetailPane(
             tag = "device-hub/label/offset-increase",
             deltaDots = PrintJobConfig.HORIZONTAL_OFFSET_STEP_DOTS,
         )
-        offsetTrough.addView(offsetMinusBtn, LinearLayout.LayoutParams(stepWidth, stepHeight))
-        offsetTrough.addView(offsetValueText, LinearLayout.LayoutParams(-2, -2))
-        offsetTrough.addView(offsetPlusBtn, LinearLayout.LayoutParams(stepWidth, stepHeight))
+        offsetStepper.addView(offsetMinusBtn, LinearLayout.LayoutParams(stepWidth, stepHeight))
+        offsetStepper.addView(offsetValueText, LinearLayout.LayoutParams(-2, stepHeight))
+        offsetStepper.addView(offsetPlusBtn, LinearLayout.LayoutParams(stepWidth, stepHeight))
 
         offsetTrailing.addView(
             offsetResetBtn,
-            LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(6) },
+            LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(4) },
         )
-        offsetTrailing.addView(offsetTrough, LinearLayout.LayoutParams(-2, -2))
+        offsetTrailing.addView(offsetStepper, LinearLayout.LayoutParams(-2, -2))
 
         offsetRow = DeviceHubChrome.kvRow(
             visual,
@@ -2138,8 +2158,12 @@ internal class LabelPrinterDetailPane(
         )
 
         testConnDivider = DeviceHubChrome.hairline(style, mainCard)
-        primaryBtn = DeviceHubChrome.ghostButton(host, style, "device-hub/label/primary").apply {
+        primaryBtn = DeviceHubChrome.outlineButton(host, style, "device-hub/label/primary").apply {
             setOnClickListener { onTestConnectClick() }
+        }
+        val testConnTrailing = style.row("device-hub/label/test-connect-trailing").apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            addView(primaryBtn, LinearLayout.LayoutParams(-2, -2))
         }
         val testConnLeft = style.column().apply {
             addView(
@@ -2157,7 +2181,7 @@ internal class LabelPrinterDetailPane(
             )
             style.add(this, testConnDescView, 2)
         }
-        testConnRow = visual.pair(testConnLeft, primaryBtn, "device-hub/label/test-connect-row", gapDp = 12).apply {
+        testConnRow = visual.pair(testConnLeft, testConnTrailing, "device-hub/label/test-connect-row", gapDp = 12).apply {
             minimumHeight = style.dp(56)
             setPadding(0, style.dp(10), 0, style.dp(10))
         }
@@ -2176,8 +2200,10 @@ internal class LabelPrinterDetailPane(
         DeviceHubChrome.applyOutlineButtonStyle(rebindBtn, host, style, photo)
         DeviceHubChrome.applyGhostButtonStyle(unbindBtn, host, style, photo, danger = true)
         DeviceHubChrome.applyGhostButtonStyle(offsetResetBtn, host, style, photo)
+        DeviceHubChrome.applyCompactStepperKeyStyle(offsetMinusBtn, host, style, photo)
+        DeviceHubChrome.applyCompactStepperKeyStyle(offsetPlusBtn, host, style, photo)
         DeviceHubChrome.applyOutlineButtonStyle(selfTestBtn, host, style, photo)
-        DeviceHubChrome.applyGhostButtonStyle(primaryBtn, host, style, photo)
+        DeviceHubChrome.applyOutlineButtonStyle(primaryBtn, host, style, photo)
     }
 
     fun close() {
