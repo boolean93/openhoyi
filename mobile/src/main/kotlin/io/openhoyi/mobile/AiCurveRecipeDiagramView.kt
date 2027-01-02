@@ -75,9 +75,7 @@ internal class AiCurveRecipeDiagramView(
             model.stages.forEachIndexed { index, stage ->
                 val fraction = model.targetFraction(stage) ?: return@forEachIndexed
                 val y = bottom - plotHeight * fraction
-                paint.color = if (stage.unit == CurveStageParameters.Unit.FLOW_ML_PER_SECOND ||
-                    resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES)
-                    style.flowMetric else style.pressure
+                paint.color = AiCurveRecipeDiagramColors.stageColor(stage.unit, style.pressure, style.flowMetric)
                 paint.strokeWidth = style.dp(3).toFloat()
                 // Only the target of this stage: no cross-stage join and no sample marker.
                 val center = left + step * (index + .5f)

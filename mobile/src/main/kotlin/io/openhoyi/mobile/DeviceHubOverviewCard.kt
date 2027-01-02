@@ -60,6 +60,7 @@ internal class DeviceHubOverviewCard(
     private lateinit var scaleTile: TileViews
     private lateinit var printerTile: TileViews
     private lateinit var lanTile: TileViews
+    private var currentPrinterTarget: DeviceHubSection = DeviceHubSection.LABEL_PRINTER
     private var currentLanTarget: DeviceHubSection = DeviceHubSection.BEANSHELF
 
     fun attach(parent: LinearLayout, sectionHeading: View) {
@@ -143,7 +144,7 @@ internal class DeviceHubOverviewCard(
             openHub(DeviceHubSection.SCALE, true)
         }
         printerTile = buildTile("printer", R.drawable.ic_device_label_printer, activity.getString(R.string.device_hub_tile_printer)) {
-            openHub(DeviceHubSection.LABEL_PRINTER, true)
+            openHub(currentPrinterTarget, true)
         }
         lanTile = buildTile("lan", R.drawable.ic_device_bean_sync, activity.getString(R.string.device_hub_tile_lan)) {
             openHub(currentLanTarget, true)
@@ -389,6 +390,10 @@ internal class DeviceHubOverviewCard(
         })
 
         // 3. Printer tile: localized model (e.g. 凝优 P50S / 硕方 T50 Pro) / 未绑定 / amber 暂锁
+        currentPrinterTarget = DeviceHubPrinterTilePolicy.targetSection(
+            labelBound = labelSettings.isBound,
+            receiptBound = !receiptOptions.printerName.isNullOrBlank() || !receiptOptions.printerAddress.isNullOrBlank(),
+        )
         val boundPrinterName = if (labelSettings.isBound) {
             LabelPrinterPresentation.displayModelName(
                 context = activity,

@@ -191,7 +191,8 @@ class LabelPrintActivity : ThemedActivity() {
                 "product/label-print/switch-receipt",
                 top = 0,
             ) {
-                startActivity(ShotPrintActivity.intent(this, requireNotNull(shotId)))
+                startActivity(ShotShareActivity.intent(this, requireNotNull(shotId), initialStyle = "thermal"))
+                finish()
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(12) }
                 HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true)
@@ -258,6 +259,7 @@ class LabelPrintActivity : ThemedActivity() {
         val item = inv.batches().firstOrNull { it.batch.id == id } ?: return
         val bean = item.batch.bean
         val displayName = app.beanDisplayNameFor(bean.id, bean.name)
+        val roastedOn = app.beanEffectiveRoastedOn(item.batch)
         val openedOn = app.beanEffectiveOpenedOn(item.batch)
         val flavor = app.beanFlavorFor(bean.id)
         val defaultDoseMg = app.lastDoseMgForBean(bean.id)
@@ -268,9 +270,9 @@ class LabelPrintActivity : ThemedActivity() {
 
         beanModel = BeanJarLabelModel(
             beanName = displayName,
-            roastedOn = item.batch.roastedOn,
+            roastedOn = roastedOn,
             openedOn = openedOn,
-            restingDays = BeanJarLabelModel.computeRestingDays(item.batch.roastedOn),
+            restingDays = BeanJarLabelModel.computeRestingDays(roastedOn),
             flavorNotes = flavor,
             balanceGrams = BeanQuantity.formatGrams(item.balanceMg) + " g",
             defaultDoseGrams = defaultDoseMg?.let { BeanQuantity.formatGrams(it) + "g" },
@@ -491,23 +493,34 @@ class LabelPrintActivity : ThemedActivity() {
                     minHeight = style.dp(48)
                     minimumHeight = style.dp(48)
                     HomeVisualIcon.buttonIcon(this, "share")
-                    setOnClickListener { shareOrSavePng() }
+                    setOnClickListener { shareLabelPngViaCache() }
                 },
                 LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) },
             )
             addView(
                 style.button(Button(this@LabelPrintActivity), outline = true).apply {
-                    text = getString(R.string.label_print_action_connect)
-                    tag = "product/label-print/action-connect"
+                    text = getString(R.string.ux_label_save_gallery)
+                    tag = "product/label-print/action-save-gallery"
                     minHeight = style.dp(48)
                     minimumHeight = style.dp(48)
-                    HomeVisualIcon.buttonIcon(this, "bluetooth")
-                    setOnClickListener { onConnectOrSwitchPrinter() }
+                    HomeVisualIcon.buttonIcon(this, "image")
+                    setOnClickListener { saveLabelPngToGallery() }
                 },
                 LinearLayout.LayoutParams(0, -2, 1f),
             )
         }
         actionCard.addView(secondaryRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
+        actionCard.addView(
+            style.button(Button(this@LabelPrintActivity), outline = true).apply {
+                text = getString(R.string.label_print_action_connect)
+                tag = "product/label-print/action-connect"
+                minHeight = style.dp(48)
+                minimumHeight = style.dp(48)
+                HomeVisualIcon.buttonIcon(this, "bluetooth")
+                setOnClickListener { onConnectOrSwitchPrinter() }
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) },
+        )
 
         // Card 2: Template Switcher (when multiple templates apply)
         if (availableTemplates.size > 1) {
@@ -1178,27 +1191,54 @@ class LabelPrintActivity : ThemedActivity() {
         }
     }
 
-    private fun shareOrSavePng() {
+    /** Share via private cache + FileProvider without writing to system gallery. */
+    private fun shareLabelPngViaCache() {
+        val mono = currentMono ?: return
+        val key = activeTemplate.key
+        Thread({
+            val res = runCatching {
+                val bmp = LabelCanvasSupport.monoToPreviewBitmap(mono, scale = 3)
+                try {
+                    val file = ShareMediaHelper.writeCachePng(applicationContext, "openhoyi-label-$key.png", bmp)
+                    ShareMediaHelper.fileUri(applicationContext, file)
+                } finally {
+                    bmp.recycle()
+                }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                res.onSuccess { uri ->
+                    startActivity(
+                        ShareMediaHelper.shareFileIntent(
+                            this,
+                            uri,
+                            "image/png",
+                            getString(R.string.label_print_title),
+                            getString(R.string.label_print_action_share_png),
+                        ),
+                    )
+                }.onFailure {
+                    showBanner(getString(R.string.ux_label_share_failed), isError = true)
+                }
+            }
+        }, "label-png-share").start()
+    }
+
+    /** Explicit manual save to system gallery (or SAF fallback on API < 29). */
+    private fun saveLabelPngToGallery() {
         val mono = currentMono ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             Thread({
                 val saved = LabelCanvasSupport.saveMonoLabelPngToMediaStore(this, mono, activeTemplate.key)
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    saved.onSuccess { uri ->
+                    saved.onSuccess {
                         showBanner(getString(R.string.label_print_saved_png), isError = false)
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "image/png"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            clipData = ClipData.newUri(contentResolver, getString(R.string.label_print_title), uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        startActivity(Intent.createChooser(send, getString(R.string.label_print_action_share_png)))
                     }.onFailure {
                         launchSafExportFallback()
                     }
                 }
-            }, "label-png-export").start()
+            }, "label-png-save").start()
         } else {
             launchSafExportFallback()
         }

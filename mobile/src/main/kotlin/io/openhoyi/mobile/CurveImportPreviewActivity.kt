@@ -29,6 +29,25 @@ class CurveImportPreviewActivity : ThemedActivity() {
                 success = true,
             )
         }
+        if (callingActivity == null) {
+            getSharedPreferences("curves", MODE_PRIVATE).edit().putString("selected", id).apply()
+            val lib = (application as MobileApplication).curves
+            val canStart = lib.find(id)?.let(lib::canStart) == true
+            val mainIntent = android.content.Intent(this, MainActivity::class.java)
+                .addFlags(
+                    android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                )
+            if (useAfterSave && canStart) {
+                mainIntent.putExtra(MainActivity.EXTRA_OPEN_EXTRACTION, true)
+                    .putExtra(MainActivity.EXTRA_OPEN_CURVE_ID, id)
+            } else {
+                mainIntent.putExtra(MainActivity.EXTRA_INITIAL_DESTINATION, TaskDestination.CURVES.name)
+            }
+            startActivity(mainIntent)
+            finish()
+            return
+        }
         setResult(
             RESULT_OK,
             android.content.Intent()

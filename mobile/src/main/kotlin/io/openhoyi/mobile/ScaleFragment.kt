@@ -48,12 +48,48 @@ class ScaleFragment : Fragment() {
     private var renderedFreshnessTone:ScaleStatusTone?=null
     private var studioPalette:TaskProductVisualStyle?=null
     private lateinit var connectionButton:Button
+    private lateinit var scanChangeButton:Button
+    private lateinit var cooldownBar:LinearLayout
+    private lateinit var cooldownText:TextView
+    private var quickConnectDialog: ScaleQuickConnectDialog? = null
     private var capture:Button?=null
     private var timer=LocalScaleTimer()
     private lateinit var trend: ScaleTrendPanel
     val productLayoutEvidence = org.json.JSONObject()
     private fun stableDose(now:Long):Int? {
         return owner?.beanDoseCaptureAt(now)
+    }
+
+    override fun onDestroyView() {
+        quickConnectDialog?.dismiss()
+        quickConnectDialog = null
+        super.onDestroyView()
+    }
+
+    private fun hasRememberedScale(): Boolean {
+        val prefs = getSharedPreferences(DeviceAutoConnectPreferences.PREFS_NAME, MODE_PRIVATE)
+        val remembered = io.openhoyi.session.ScaleSelectionPolicy.remembered(
+            prefs.getString("scale", null),
+            prefs.getString("scaleProtocol", null),
+        )
+        return remembered != null && android.bluetooth.BluetoothAdapter.checkBluetoothAddress(remembered.address)
+    }
+
+    private fun openQuickConnectDialog() {
+        val host = activity as? MainActivity ?: return
+        quickConnectDialog?.dismiss()
+        quickConnectDialog = ScaleQuickConnectDialog(host) {
+            quickConnectDialog = null
+            if (isAdded) renderScale()
+        }.also { it.show() }
+    }
+
+    private fun triggerReconnectNow() {
+        val host = activity as? MainActivity ?: return
+        val app = host.application as MobileApplication
+        app.autoConnect.clearPause(io.openhoyi.session.DeviceRole.BOOKOO)
+        host.reconnectScale()
+        renderScale()
     }
 
     override fun onCreateView(inflater:android.view.LayoutInflater,container:android.view.ViewGroup?,savedInstanceState:Bundle?):android.view.View {
@@ -73,6 +109,30 @@ class ScaleFragment : Fragment() {
         guard=style.text("",TaskProductVisualStyle.auxiliary,"product/scale/guard",true).also {
             it.protectRoundedBackdropContent(style.surface, style.dp(10)); style.add(body,it)
         }
+        val warningVisual = ExtractionHistoryVisualStyle(host)
+        cooldownBar = style.row("product/scale/cooldown-bar").apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(style.dp(12), style.dp(8), style.dp(8), style.dp(8))
+            background = style.shape(warningVisual.warningSurface, radius = 12).apply {
+                setStroke(style.dp(1), warningVisual.warningBorder)
+            }
+            keepOwnBackdropTreatment()
+            visibility = View.GONE
+            cooldownText = style.text("", TaskProductVisualStyle.auxiliary, "product/scale/cooldown-text").apply {
+                setTextColor(warningVisual.warningInk)
+            }
+            addView(cooldownText, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+            addView(Button(host).apply {
+                tag = "product/scale/cooldown-reconnect"
+                text = getString(R.string.ux_scale_reconnect_now)
+                style.button(this, primary = true)
+                minHeight = style.dp(48)
+                minimumHeight = style.dp(48)
+                setPadding(style.dp(12), style.dp(4), style.dp(12), style.dp(4))
+                setOnClickListener { triggerReconnectNow() }
+            }, LinearLayout.LayoutParams(-2, -2))
+        }
+        style.add(body, cooldownBar, 4)
         val workspace=ScaleVisualWorkspace(host,visual)
         productLayoutEvidence.put("workspace",workspace.productLayoutEvidence)
         body.addView(workspace,LinearLayout.LayoutParams(-1,0,1f))
@@ -333,9 +393,26 @@ class ScaleFragment : Fragment() {
         if (style.studio) {
             device.addView(View(host).apply { setBackgroundColor(style.border) },
                 LinearLayout.LayoutParams(-1, style.dp(1)))
-            connectionButton = HoyiUi.button(host, device, getString(R.string.scale_connect)) { host.openSettingsSection("devices") }.apply {
+            connectionButton = HoyiUi.button(host, device, getString(R.string.scale_connect)) {
+                val state = owner?.snapshot?.scaleState ?: DeviceState.DISCONNECTED
+                if (ScaleCooldownPresentation.shouldShowReconnectPrimary(state, hasRememberedScale())) {
+                    triggerReconnectNow()
+                } else {
+                    openQuickConnectDialog()
+                }
+            }.apply {
                 ScaleStudioChrome.styleDeviceActionRow(this, style)
                 tag = "product/scale/connect"
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+            }
+            device.addView(View(host).apply { setBackgroundColor(style.border) },
+                LinearLayout.LayoutParams(-1, style.dp(1)))
+            scanChangeButton = HoyiUi.button(host, device, getString(R.string.ux_scale_secondary_scan_change)) {
+                openQuickConnectDialog()
+            }.apply {
+                ScaleStudioChrome.styleDeviceActionRow(this, style)
+                tag = "product/scale/scan-change"
+                visibility = View.GONE
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
             }
             device.addView(View(host).apply { setBackgroundColor(style.border) },
@@ -346,9 +423,23 @@ class ScaleFragment : Fragment() {
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
             }
         } else {
-            connectionButton=toolLink(device,getString(R.string.scale_connect)) {host.openSettingsSection("devices")}.apply {
+            connectionButton=toolLink(device,getString(R.string.scale_connect)) {
+                val state = owner?.snapshot?.scaleState ?: DeviceState.DISCONNECTED
+                if (ScaleCooldownPresentation.shouldShowReconnectPrimary(state, hasRememberedScale())) {
+                    triggerReconnectNow()
+                } else {
+                    openQuickConnectDialog()
+                }
+            }.apply {
                 style.button(this);HomeVisualIcon.buttonIcon(this,"chevron",atEnd=true);tag="product/scale/connect"
                 layoutParams=LinearLayout.LayoutParams(-1,-2).apply {topMargin=style.dp(16)}
+            }
+            scanChangeButton = toolLink(device, getString(R.string.ux_scale_secondary_scan_change)) {
+                openQuickConnectDialog()
+            }.apply {
+                style.button(this); HomeVisualIcon.buttonIcon(this, "chevron", atEnd = true); tag = "product/scale/scan-change"
+                visibility = View.GONE
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
             }
             toolLink(device,getString(R.string.scale_settings)) {host.openSettingsSection("scale")}.apply {
                 style.button(this);HomeVisualIcon.buttonIcon(this,"chevron",atEnd=true);tag="product/scale/settings"
@@ -442,6 +533,25 @@ class ScaleFragment : Fragment() {
         presentScaleConnection(deviceStatus, connectionButton, snapshot?.scaleState ?: DeviceState.DISCONNECTED,
             live?.secondaryHundredthsGram, indicatorDot = deviceStatusDot, style = studioPalette,
             nonGramUnit = snapshot?.scaleNonGramUnit)
+        val scaleStateNow = snapshot?.scaleState ?: DeviceState.DISCONNECTED
+        val rememberedNow = hasRememberedScale()
+        val reconnectPrimary = ScaleCooldownPresentation.shouldShowReconnectPrimary(scaleStateNow, rememberedNow)
+        if (reconnectPrimary) {
+            connectionButton.setIfChanged(getString(R.string.ux_scale_primary_reconnect))
+            scanChangeButton.visibility = View.VISIBLE
+        } else {
+            scanChangeButton.visibility = View.GONE
+        }
+        val app = requireActivity().application as MobileApplication
+        val scalePaused = scaleStateNow != DeviceState.READY && app.autoConnect.paused(io.openhoyi.session.DeviceRole.BOOKOO)
+        cooldownBar.visibility = if (scalePaused) View.VISIBLE else View.GONE
+        if (scalePaused) {
+            val rem = app.autoConnect.remainingPauseMs(io.openhoyi.session.DeviceRole.BOOKOO)
+            cooldownText.setIfChanged(
+                rem?.let { getString(R.string.ux_scale_cooldown_countdown, ScaleCooldownPresentation.formatRemaining(it)) }
+                    ?: getString(R.string.ux_scale_cooldown_paused),
+            )
+        }
         if (::trend.isInitialized) trend.present(service?.scaleTrendAt(now).orEmpty(), now, freshness.text.toString())
         val hasBattery = live?.batteryPercent?.takeIf { live.capabilities.battery && it in 0..100 } != null
         battery.setIfChanged(live?.batteryPercent?.takeIf {live.capabilities.battery && it in 0..100}
@@ -491,6 +601,7 @@ class ScaleFragment : Fragment() {
         }
         capture?.isEnabled=stableDose(now)!=null
         connectionButton.isEnabled=service==null || allowed
+        scanChangeButton.isEnabled=service==null || allowed
     }
     private fun toolLink(parent:LinearLayout, value:String, centered:Boolean=false, action:()->Unit):Button =
         HoyiUi.button(requireActivity() as MainActivity,parent,value,action=action).apply {

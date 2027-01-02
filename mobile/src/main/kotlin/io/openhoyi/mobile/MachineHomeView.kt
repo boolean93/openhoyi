@@ -34,6 +34,7 @@ internal class MachineHomeView(
     private val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
         android.content.res.Configuration.UI_MODE_NIGHT_YES
     private var studioBadge: TextView? = null
+    private var machineOnline: Boolean = false
     private var studioRunMode: Boolean = true
     private var railNavigation: Boolean = !portrait && resources.configuration.screenWidthDp >= 600
     private val machineHero = createMachineHero()
@@ -61,9 +62,12 @@ internal class MachineHomeView(
         }
     }
 
-    fun setMachineRunMode(studioMode: Boolean) {
+    fun setMachineRunMode(studioMode: Boolean) = setMachineConnection(online = true, studioMode = studioMode)
+
+    fun setMachineConnection(online: Boolean, studioMode: Boolean) {
         val rail = resolveRailNavigation()
-        if (studioRunMode == studioMode && railNavigation == rail) return
+        if (machineOnline == online && studioRunMode == studioMode && railNavigation == rail) return
+        machineOnline = online
         studioRunMode = studioMode
         railNavigation = rail
         updateStudioBadge()
@@ -80,7 +84,12 @@ internal class MachineHomeView(
 
     private fun updateStudioBadge() {
         val badge = studioBadge ?: return
-        val next = NavHomeWordmark.homeBadgeText(studioRunMode, railNavigation)
+        val next = NavHomeWordmark.homeBadgeText(
+            online = machineOnline,
+            studioRunMode = studioRunMode,
+            railNavigation = railNavigation,
+            offlineLabel = context.getString(R.string.ux_home_offline_badge),
+        )
         if (badge.text.toString() != next) badge.text = next
     }
 
@@ -168,7 +177,12 @@ internal class MachineHomeView(
                     @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
                 }
                 val badge = style.text(
-                    NavHomeWordmark.homeBadgeText(studioRunMode, railNavigation),
+                    NavHomeWordmark.homeBadgeText(
+                        online = machineOnline,
+                        studioRunMode = studioRunMode,
+                        railNavigation = railNavigation,
+                        offlineLabel = context.getString(R.string.ux_home_offline_badge),
+                    ),
                     TaskProductVisualStyle.Type(11, 700, 16),
                     "product/home/studio-badge",
                     secondary = true,
@@ -234,29 +248,31 @@ internal class MachineHomeView(
         if (portrait && studio) {
             val width = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
             val contentWidthDp = (width / density).toInt()
-            val stackBoilers = contentWidthDp < 520
+            val narrowPortrait = contentWidthDp < 480
+            val stackBoilers = contentWidthDp < 280 || resources.configuration.fontScale > 1.3f
             inlinePortrait = false
             tightInlinePortrait = false
             orientation = VERTICAL
             boilers.orientation = if (stackBoilers) VERTICAL else HORIZONTAL
             (machineHero.layoutParams as LayoutParams).apply {
                 this.width = -1
-                height = dp(if (stackBoilers) 164 else 204)
+                height = dp(if (narrowPortrait) 112 else if (stackBoilers) 164 else 188)
                 marginEnd = 0
-                bottomMargin = dp(12)
+                bottomMargin = dp(if (narrowPortrait) 8 else 12)
             }
             (boilers.layoutParams as LayoutParams).apply {
                 this.width = -1
                 height = -2
                 weight = 0f
             }
+            val columnGap = dp(if (narrowPortrait) 8 else 12)
             for (index in 0 until boilers.childCount) {
                 val card = boilers.getChildAt(index)
                 card.setPadding(0, card.paddingTop, 0, card.paddingBottom)
                 (card.layoutParams as LayoutParams).apply {
                     this.width = if (stackBoilers) -1 else 0
                     weight = if (stackBoilers) 0f else 1f
-                    marginStart = if (!stackBoilers && index > 0) dp(12) else 0
+                    marginStart = if (!stackBoilers && index > 0) columnGap else 0
                     topMargin = if (stackBoilers && index > 0) dp(10) else 0
                     resolveLayoutDirection(card.layoutDirection)
                 }

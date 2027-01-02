@@ -40,6 +40,8 @@ class MainActivity : ThemedActivity() {
     private var extractionSlot = 7
     private var libraryPreview: ExtractionLibraryPreview? = null
     private var pendingShow = false
+    private val backPressExitPolicy = BackPressExitPolicy(windowMs = 2_000L)
+    private var lastLockedBackHintAtMs = 0L
     private val pendingResultCurve = PendingResultCurveRoute()
     private val consumePendingResultCurveAction = Runnable { consumePendingResultCurve() }
     private var pendingAiCurveReference: String? = null
@@ -249,6 +251,8 @@ class MainActivity : ThemedActivity() {
         override fun openExtractionDockSlot(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>,
                                             choice: LiveShortcutChoice) =
             this@MainActivity.openExtractionDockSlot(fragment, session, choice)
+        override fun openOfflineExtractionDockSlot(fragment: ExtractionFragment, choice: LiveShortcutChoice) =
+            this@MainActivity.openOfflineExtractionDockSlot(fragment, choice)
         override fun reconnectCoffeeForDownlinkRecovery() =
             this@MainActivity.reconnectCoffeeForDownlinkRecovery()
     }
@@ -378,7 +382,29 @@ class MainActivity : ThemedActivity() {
 
     internal fun requestEnableBluetoothForWizard() {
         runCatching { wizardBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
-            .onFailure { Toast.makeText(this, getString(R.string.coffee_guide_bluetooth_required), Toast.LENGTH_LONG).show() }
+            .onFailure {
+                showActionableBlockDialog(
+                    message = getString(R.string.coffee_guide_bluetooth_required),
+                    actionLabel = getString(R.string.ux_action_open_bluetooth_settings),
+                ) {
+                    runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                }
+            }
+    }
+
+    internal fun showActionableBlockDialog(
+        message: String,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+    ) {
+        if (isFinishing || isDestroyed) return
+        val builder = AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+        if (actionLabel != null && onAction != null) {
+            builder.setNeutralButton(actionLabel) { _, _ -> onAction() }
+        }
+        trackDialog(AppDialog.show(builder.create()))
     }
 
     internal fun openAppPermissionSettings() {
@@ -498,13 +524,15 @@ class MainActivity : ThemedActivity() {
         if(BuildConfig.MANUAL_REAL_BLE_EXISTING_ID)clearManualBleActions()
         when(if (afterSleep) owner.reconnectAfterSleep(address) else owner.connectRememberedCoffee(address)){
             RememberedCoffeeConnection.PASSWORD_REQUIRED -> {
-                openSettingsSection("devices")
-                Toast.makeText(this,getString(R.string.coffee_connection_password_hint),Toast.LENGTH_LONG).show()
+                openCoffeeConnectionWizard(initialPasswordAddress = address)
             }
             RememberedCoffeeConnection.BLOCKED -> {
                 val reason=owner.snapshot.messageForDisplay {id,args->getString(id,*args)}
                     .ifBlank {getString(R.string.coffee_connection_blocked_hint)}
-                Toast.makeText(this,reason,Toast.LENGTH_LONG).show()
+                showActionableBlockDialog(
+                    message = reason,
+                    actionLabel = getString(R.string.ux_action_open_device_hub),
+                ) { openDeviceHub(DeviceHubSection.COFFEE, openDetailOnPhone = true) }
             }
             RememberedCoffeeConnection.STARTED -> Unit
         }
@@ -521,13 +549,13 @@ class MainActivity : ThemedActivity() {
             val targetC = owner.effectivePreheatTargetC ?: owner.brewPreparationTargetC
             if (targetC != null) {
                 trackDialog(StudioPreheatConfirmDialogs.confirmSleep(this, targetC) {
-                    service?.cancelPreheatAndEnterSleep(analyticsEntry = "nav_card")?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+                    service?.cancelPreheatAndEnterSleep(analyticsEntry = "nav_card")?.let { showActionableBlockDialog(it) }
                     shellStatus.present(service)
                 })
                 return
             }
         }
-        owner?.enterSleepNow(analyticsEntry = "nav_card")?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+        owner?.enterSleepNow(analyticsEntry = "nav_card")?.let { showActionableBlockDialog(it) }
         shellStatus.present(service)
     }
     private fun openScale() {
@@ -1033,12 +1061,29 @@ class MainActivity : ThemedActivity() {
         }
     }
 
+    internal fun openOfflineExtractionDockSlot(fragment: ExtractionFragment, shown: LiveShortcutChoice) {
+        if (!extractionPageHost.extractionDockAllowed(fragment) || !extractionDockPreference.enabled) return
+        if (service?.let(::liveShortcutBusy) == true) return
+        if (shown.curveId == PresetSlots.EMPTY) {
+            select(TaskDestination.CURVES)
+            return
+        }
+        val route = shown.route ?: run {
+            showActionableBlockDialog(
+                message = getString(R.string.curve_slot_unavailable),
+                actionLabel = getString(R.string.ux_action_choose_curve),
+            ) { select(TaskDestination.CURVES) }
+            return
+        }
+        selectLiveShortcutRecipe(fragment, route)
+    }
+
     private fun canChooseLiveShortcut(fragment: ExtractionFragment, session: LiveShortcutSession<MobileService>): Boolean {
         if (!isLiveShortcutContext(fragment)) return false
         // A stale tap during an active shot is inert and must not cover the STOP action.
         if (service?.let(::liveShortcutBusy) == true) return false
         val reason = liveShortcutBlock(fragment, session) ?: return true
-        Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+        showActionableBlockDialog(reason)
         return false
     }
 
@@ -1123,7 +1168,13 @@ class MainActivity : ThemedActivity() {
         }
         if (owner == null || expected == null) {
             if (preference.startsOnTap) {
-                Toast.makeText(this, if (owner == null) R.string.service_unavailable else R.string.extraction_choose_startable, Toast.LENGTH_LONG).show()
+                showActionableBlockDialog(
+                    message = getString(if (owner == null) R.string.service_unavailable else R.string.extraction_choose_startable),
+                    actionLabel = getString(if (owner == null) R.string.ux_action_open_device_hub else R.string.ux_action_choose_curve),
+                ) {
+                    if (owner == null) openDeviceHub(DeviceHubSection.COFFEE, openDetailOnPhone = true)
+                    else select(TaskDestination.CURVES)
+                }
             }
             return
         }
@@ -1184,7 +1235,7 @@ class MainActivity : ThemedActivity() {
             if (!owner.brewPreparationKeepsPermit) {
                 settlePreheatPermit?.invoke()
                 if (owner.brewPreparationState == BrewPreparation.State.IDLE && preference.startsOnTap && studioBlock != null) {
-                    Toast.makeText(this, studioBlock, Toast.LENGTH_LONG).show()
+                    showActionableBlockDialog(studioBlock)
                 }
             }
             fragment.setPresetSlot(extractionSlot, refresh = true)
@@ -1505,7 +1556,14 @@ class MainActivity : ThemedActivity() {
 
     private fun navigateBack() {
         clearPendingResultCurve()
-        if (extractionVisible && extractionNavigationLocked) return
+        if (extractionVisible && extractionNavigationLocked) {
+            val now = MobileMonotonicClock.elapsedRealtime()
+            if (now - lastLockedBackHintAtMs >= 1_500L) {
+                lastLockedBackHintAtMs = now
+                PreheatToast.show(this, getString(R.string.ux_extraction_back_locked))
+            }
+            return
+        }
         revokeShortcutStart()
         if (returnToAiCurveChat()) return
         val current = supportFragmentManager.primaryNavigationFragment
@@ -1518,12 +1576,14 @@ class MainActivity : ThemedActivity() {
         if (consumed) return
         if (!extractionVisible && scaleSettingsReturn && destination == TaskDestination.SCALE) { select(TaskDestination.SETTINGS); return }
         if (extractionVisible) {
+            backPressExitPolicy.reset()
             if (manualEntryId != null) restoreManualEntryOrigin()
             else { extractionVisible = false; destination=extractionOrigin ?: TaskDestination.BREW; extractionOrigin=null; showCurrent() }
         }
-        else if(destination==TaskDestination.SETTINGS && settingsOrigin!=null) select(requireNotNull(settingsOrigin))
-        else if (destination != TaskDestination.BREW) select(TaskDestination.BREW)
-        else finish()
+        else if(destination==TaskDestination.SETTINGS && settingsOrigin!=null) { backPressExitPolicy.reset(); select(requireNotNull(settingsOrigin)) }
+        else if (destination != TaskDestination.BREW) { backPressExitPolicy.reset(); select(TaskDestination.BREW) }
+        else if (backPressExitPolicy.onBackPressed(MobileMonotonicClock.elapsedRealtime())) finish()
+        else PreheatToast.show(this, getString(R.string.ux_back_press_exit_again))
     }
 
     companion object {

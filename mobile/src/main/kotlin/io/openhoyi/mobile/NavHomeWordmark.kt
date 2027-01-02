@@ -95,6 +95,19 @@ internal object NavHomeWordmark {
         return if (railNavigation) modeBracket else "OpenHOYI  $modeBracket"
     }
 
+    /** Honest connection-aware badge: shows `[Offline]` / `[离线]` when disconnected instead of fake `[Studio]`. */
+    fun homeBadgeText(
+        online: Boolean,
+        studioRunMode: Boolean,
+        railNavigation: Boolean,
+        offlineLabel: String,
+    ): String {
+        if (!online) {
+            return if (railNavigation) "[$offlineLabel]" else "OpenHOYI  [$offlineLabel]"
+        }
+        return homeBadgeText(studioRunMode, railNavigation)
+    }
+
     /**
      * Pure-Latin sans-serif typeface for the English brand wordmark ("Open" / "HOYI").
      * Avoids passing unsupported weights (600/800) to TaskTypography.face.

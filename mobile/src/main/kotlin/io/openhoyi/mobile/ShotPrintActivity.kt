@@ -67,6 +67,16 @@ class ShotPrintActivity : ThemedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Legacy standalone thermal receipt screen is retired: redirect directly into unified ShotShareActivity workbench.
+        val redirectShotId = intent.getStringExtra(EXTRA_SHOT_ID)
+        if (!redirectShotId.isNullOrBlank()) {
+            startActivity(ShotShareActivity.intent(this, redirectShotId, initialStyle = "thermal"))
+        }
+        finish()
+    }
+
+    @Suppress("unused")
+    private fun legacyOnCreateUnused(savedInstanceState: Bundle?) {
         val app = application as MobileApplication
         val rawPrefs = getSharedPreferences("shot_print_preferences", MODE_PRIVATE)
         preferences = ShotPrintPreferences(object : ShotPrintPreferences.Storage {

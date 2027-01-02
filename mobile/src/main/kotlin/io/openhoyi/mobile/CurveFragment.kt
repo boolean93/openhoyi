@@ -87,6 +87,9 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private var lastAssignedCurveId: String? = null
     private var lastAssignedSlot: Int? = null
     private var baseAvailabilityText = ""
+    private lateinit var detailStatusBanner: LinearLayout
+    private lateinit var slotFeedbackBadge: TextView
+    private lateinit var channelingRiskBanner: TextView
     private lateinit var selectionDock: TaskActionDock
     private var detailBackCallback: android.window.OnBackInvokedCallback? = null
     private var lastRenderedFingerprint: TabRenderFingerprint.CurveTab? = null
@@ -595,6 +598,33 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             productStyle.apply(this, TaskProductVisualStyle.auxiliary)
             tag = "product/curve-library/availability"; visibility = View.GONE
         }
+        detailStatusBanner = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "product/curve-library/status-banner"
+            visibility = View.GONE
+            protectRoundedBackdropContent(productStyle.surface, shieldRadius)
+        }
+        slotFeedbackBadge = productStyle.text("", TaskProductVisualStyle.auxiliary.copy(weight = 500),
+            "product/curve-library/slot-feedback-badge").apply {
+            visibility = View.GONE
+            setTextColor(productStyle.accent)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = productStyle.shape(productStyle.selected, outline = true, radius = 12)
+            keepOwnBackdropTreatment()
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        channelingRiskBanner = productStyle.text("", TaskProductVisualStyle.auxiliary.copy(weight = 500),
+            "product/curve-library/channeling-risk-banner").apply {
+            visibility = View.GONE
+            setTextColor(getColor(R.color.mobile_danger))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = HoyiUi.shape(host, R.color.mobile_warning_surface, R.color.mobile_danger, dp(12))
+            keepOwnBackdropTreatment()
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        detailStatusBanner.addView(slotFeedbackBadge, LinearLayout.LayoutParams(-1, -2))
+        detailStatusBanner.addView(channelingRiskBanner, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        detailPane.addView(detailStatusBanner, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         previewMetrics = CurvePreviewMetrics(host, productStyle, waterSummary = true).apply {
             visibility=View.GONE; tag="curve-preview-metrics"
             protectRoundedBackdropContent(productStyle.surface, shieldRadius)
@@ -758,12 +788,12 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         if (portraitDetail) {
             val continuous = detailScroll.getChildAt(0) as LinearLayout
             continuous.setPadding(dp(8), dp(16), dp(8), dp(16))
-            listOf(detailTitle, detailIdentity, previewMetrics).forEachIndexed { index, view ->
+            listOf(detailTitle, detailIdentity, detailStatusBanner, previewMetrics).forEachIndexed { index, view ->
                 (view.parent as android.view.ViewGroup).removeView(view)
                 continuous.addView(view, index, LinearLayout.LayoutParams(-1, -2).apply { if (index > 0) topMargin = dp(8) })
             }
             previewFallbackScroll.removeView(previewFallback)
-            continuous.addView(previewFallback, 3, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            continuous.addView(previewFallback, 4, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             (parameterShortcut.parent as android.view.ViewGroup).removeView(parameterShortcut)
             continuous.addView(parameterShortcut, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         } else if (phoneLandscapeDetail) {
@@ -775,12 +805,12 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             previewMetrics.setPadding(0, dp(4), 0, dp(4))
             val continuous = detailScroll.getChildAt(0) as LinearLayout
             continuous.setPadding(dp(12), dp(6), dp(12), dp(8))
-            listOf(detailIdentity, previewMetrics).forEachIndexed { index, view ->
+            listOf(detailIdentity, detailStatusBanner, previewMetrics).forEachIndexed { index, view ->
                 (view.parent as android.view.ViewGroup).removeView(view)
                 continuous.addView(view, index, LinearLayout.LayoutParams(-1, -2).apply { if (index > 0) topMargin = dp(4) })
             }
             previewFallbackScroll.removeView(previewFallback)
-            continuous.addView(previewFallback, 2, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            continuous.addView(previewFallback, 3, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
             (recipePlan.layoutParams as LinearLayout.LayoutParams).topMargin = dp(4)
         }
         collection.onDetailSpaceAvailable = { width, height -> updatePreviewSpace(width, height) }
@@ -918,6 +948,20 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val slot = lastAssignedSlot?.takeIf { lastAssignedCurveId == selected?.id }
         availability.text = if (slot == null) baseAvailabilityText else
             "$baseAvailabilityText · ${getString(R.string.curve_slot_assigned_latest, PresetSlots.label(slot))}"
+        if (!::detailStatusBanner.isInitialized) return
+        val identityHidden = productStyle.studio || shortPreview
+        val showSlot = identityHidden && slot != null
+        val showRisk = identityHidden && selected?.sequenceDocument?.hasHighPressureChannelingRisk == true
+        slotFeedbackBadge.visibility = if (showSlot) View.VISIBLE else View.GONE
+        if (showSlot) {
+            slotFeedbackBadge.text = getString(R.string.curve_slot_assigned_latest, PresetSlots.label(requireNotNull(slot)))
+        }
+        channelingRiskBanner.visibility = if (showRisk) View.VISIBLE else View.GONE
+        if (showRisk) {
+            channelingRiskBanner.text = getString(R.string.sequence_availability_risky)
+            (channelingRiskBanner.layoutParams as? LinearLayout.LayoutParams)?.topMargin = if (showSlot) dp(6) else 0
+        }
+        detailStatusBanner.visibility = if (showSlot || showRisk) View.VISIBLE else View.GONE
     }
 
     private fun showBrowser() {
@@ -1139,6 +1183,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         listOf(detailIdentity, previewMetrics).forEach {
             it.visibility = if (shortPreview || productStyle.studio) View.GONE else View.VISIBLE
         }
+        updateAvailabilityFeedback()
         stageCaption.visibility = View.GONE
         stageHeading.visibility = View.GONE
         detailScroll.visibility = if (hasPressure && !shortPreview) View.VISIBLE else View.GONE

@@ -197,9 +197,6 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
                         !scrubOverlay.lastTooltipRect.isEmpty && scrubOverlay.lastTooltipRect.contains(event.x, event.y)
                     hitPlotOnDown = !box.isEmpty && box.contains(event.x, event.y)
                     val canHandle = hitTooltipOnDown || hitPlotOnDown || inspectedTimeMs != null
-                    if (canHandle && (hitPlotOnDown || hitTooltipOnDown)) {
-                        parent?.requestDisallowInterceptTouchEvent(true)
-                    }
                     return canHandle
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -212,12 +209,13 @@ internal class TwoCupChartView(context: Context, private val visual: ExtractionH
                     val dx = x - downX
                     val dy = y - downY
                     if (!scrubbing && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
-                        if ((hitPlotOnDown || hitTooltipOnDown) && abs(dx) >= abs(dy) * 0.8f) {
+                        if ((hitPlotOnDown || hitTooltipOnDown) &&
+                            ChartGesturePolicy.shouldStartHorizontalScrub(dx, dy, touchSlop)) {
                             scrubbing = true
                             parent?.requestDisallowInterceptTouchEvent(true)
                             applyInspectTime(snapFromX(x))
                             return true
-                        } else {
+                        } else if (ChartGesturePolicy.shouldYieldVerticalScroll(dx, dy, touchSlop)) {
                             verticalScroll = true
                             parent?.requestDisallowInterceptTouchEvent(false)
                             return false

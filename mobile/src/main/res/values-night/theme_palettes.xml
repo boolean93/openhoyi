@@ -21,4 +21,6 @@
     <color name="palette_graphite_primary">#4F5969</color>
     <color name="palette_graphite_selected">#333B47</color>
     <color name="palette_graphite_switch_on">#646E7B</color>
+    <color name="palette_monochrome_accent">#F2F2F4</color>
+    <color name="palette_monochrome_selected">#2A2A30</color>
 </resources>

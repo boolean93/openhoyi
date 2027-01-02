@@ -73,6 +73,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var elapsedValue: TextView
     private lateinit var pressureValue: TextView
     private lateinit var scaleReadout: ExtractionScaleReadoutView
+    private lateinit var scaleTareButton: Button
+    private lateinit var actionBlockBanner: LinearLayout
+    private lateinit var actionBlockMessage: TextView
+    private lateinit var actionBlockFixButton: Button
+    private var actionBlockFixHandler: (() -> Unit)? = null
     private lateinit var weightValue: TextView
     private lateinit var quantityLabel: TextView
     private lateinit var temperatureValue: TextView
@@ -972,6 +977,60 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         content.addView(missingScaleBanner, content.indexOfChild(workspace),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        actionBlockBanner = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            tag = "product/extraction/action-block-banner"
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(visual.warningSurface)
+                setStroke(dp(1), visual.warningBorder)
+                cornerRadius = dp(10).toFloat()
+            }
+            keepOwnBackdropTreatment()
+            visibility = View.GONE
+            actionBlockMessage = TextView(host).apply {
+                textSize = 13f
+                setTextColor(visual.warningInk)
+            }
+            addView(actionBlockMessage, LinearLayout.LayoutParams(0, -2, 1f))
+            actionBlockFixButton = Button(host).apply {
+                tag = "product/extraction/action-block-fix"
+                isAllCaps = false
+                textSize = 13f
+                setTextColor(visual.warningInk)
+                background = null
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                setPadding(dp(10), dp(4), dp(6), dp(4))
+                visibility = View.GONE
+                setOnClickListener {
+                    val handler = actionBlockFixHandler
+                    clearActionBlock()
+                    handler?.invoke()
+                }
+            }
+            addView(actionBlockFixButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4) })
+            addView(Button(host).apply {
+                text = getString(R.string.ux_action_dismiss)
+                tag = "product/extraction/action-block-dismiss"
+                isAllCaps = false
+                textSize = 13f
+                setTextColor(visual.warningInk)
+                background = null
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                setPadding(dp(8), dp(4), dp(6), dp(4))
+                setOnClickListener { clearActionBlock() }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4) })
+        }
+        content.addView(actionBlockBanner, content.indexOfChild(workspace),
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         val compactPortrait = portraitLive && resources.configuration.screenHeightDp <= 720
         val actionDockSurface = android.graphics.drawable.GradientDrawable().apply {
             setColor(style.surface)
@@ -1008,10 +1067,40 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             compact = compactPortrait || compactLandscape,
             showDivider = !portraitLive && !compactLandscape,
         )
-        controls.addView(scaleReadout, LinearLayout.LayoutParams(
-            if (compactPortrait || compactLandscape) dp(156) else if (portraitLive) -1 else dp(148), -2)
+        scaleTareButton = Button(host).apply {
+            text = getString(R.string.ux_extraction_tare_button)
+            contentDescription = getString(R.string.ux_extraction_tare_cd)
+            tooltipText = contentDescription
+            tag = "product/extraction/scale-tare"
+            style.button(this, outline = true)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+            setSingleLine(true)
+            includeFontPadding = false
+            minWidth = dp(48)
+            minimumWidth = dp(48)
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            visibility = View.GONE
+            keepOwnBackdropTreatment()
+            setOnClickListener {
+                service?.tareScaleForExtraction()?.let { err -> showActionBlock(err) }
+                render()
+            }
+        }
+        val scaleGroup = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(scaleReadout, LinearLayout.LayoutParams(
+                if (portraitLive && !compactPortrait) 0 else -2,
+                -2,
+                if (portraitLive && !compactPortrait) 1f else 0f,
+            ))
+            addView(scaleTareButton, LinearLayout.LayoutParams(-2, dp(48)).apply { marginStart = dp(6) })
+        }
+        controls.addView(scaleGroup, LinearLayout.LayoutParams(
+            if (compactPortrait || compactLandscape) -2 else if (portraitLive) -1 else -2, -2)
             .apply { marginStart = if (portraitLive) 0 else dp(if (compactLandscape) 4 else 8) })
-        if (studioTelemetry != null) scaleReadout.visibility = View.GONE
         if (compactLandscape) controls.addView(View(host), LinearLayout.LayoutParams(0, 0, 1f))
         val actionButtonMinHeight = dp(if (compactLandscape) 48 else 54)
         beanQuickAction = ExtractionBeanQuickActionView(
@@ -1039,8 +1128,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val actionButtons = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }.also {
             actionButtonsContainer = it
         }
-        controls.addView(actionButtons, if (compactPortrait) LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = if (studioTelemetry != null) 0 else dp(8) }
-            else LinearLayout.LayoutParams(if (portraitLive) -1 else -2, -2).apply { if (portraitLive) topMargin = if (studioTelemetry != null) 0 else dp(12) else marginStart = dp(12) })
+        controls.addView(actionButtons, if (compactPortrait) LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) }
+            else LinearLayout.LayoutParams(if (portraitLive) -1 else -2, -2).apply { if (portraitLive) topMargin = dp(8) else marginStart = dp(12) })
         workspace.setFooter(actionDock)
         recipeDock = ExtractionRecipeDock(this, host, style, application as MobileApplication, taskHost) { fullName ->
             AlertDialog.Builder(host).setTitle(R.string.home_preset_full_name).setMessage(fullName)
@@ -1377,7 +1466,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             }
             .setNeutralButton(getString(R.string.extraction_missing_scale_continue_action)) { _, _ ->
                 if (service !== owner || !visible) {
-                    toast(getString(R.string.service_unavailable))
+                    showActionBlock(getString(R.string.service_unavailable))
                     return@setNeutralButton
                 }
                 val library = (application as MobileApplication).curves
@@ -1385,9 +1474,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                     library.resolve(it.id, owner.scaleWeightControlActive, presetSlot)
                 }
                 if (current != expected) {
-                    toast(getString(R.string.extraction_choose_startable))
+                    showActionBlock(getString(R.string.extraction_choose_startable), getString(R.string.ux_action_choose_curve)) {
+                        taskHost.select(TaskDestination.CURVES)
+                    }
                 } else {
-                    owner.startShot(expected.id, expected.scaleMode, presetSlot)?.let(::toast)
+                    owner.startShot(expected.id, expected.scaleMode, presetSlot)?.let(::showActionBlock)
                 }
                 render()
             }
@@ -1401,20 +1492,22 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         permit: ShortcutStartPermit,
         triggerSource: String = "screen_button",
     ) {
-        val owner = service ?: run { permit.revoke(); toast(getString(R.string.service_unavailable)); return }
+        val owner = service ?: run { permit.revoke(); showActionBlock(getString(R.string.service_unavailable)); return }
         val library = (application as MobileApplication).curves
         val item = selected()
         val current = item?.let { library.resolve(it.id, owner.scaleWeightControlActive, presetSlot) }
         if (!shortcutStartVisible || current != expected) {
-            permit.revoke(); toast(getString(R.string.extraction_choose_startable)); return
+            permit.revoke(); showActionBlock(getString(R.string.extraction_choose_startable), getString(R.string.ux_action_choose_curve)) {
+                taskHost.select(TaskDestination.CURVES)
+            }; return
         }
         owner.extractionStartBlock(current)?.let {
-            permit.revoke(); toast(it); render(); return
+            permit.revoke(); showActionBlock(it); render(); return
         }
         if (!owner.canDeferStartAcrossReadbackGap(expected)) {
             owner.studioStartBlock(expected)?.let {
                 if (!owner.machineBrewSettingsAvailable) owner.refreshBrewSettingsIfStale()
-                permit.revoke(); toast(it); render(); return
+                permit.revoke(); showActionBlock(it); render(); return
             }
         }
         val missingScale = MissingScaleFallback.warningFor(
@@ -1427,10 +1520,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             render()
             return
         }
-        if (!permit.claim()) { toast(getString(R.string.shortcut_start_cancelled)); render(); return }
+        if (!permit.claim()) { showActionBlock(getString(R.string.shortcut_start_cancelled)); render(); return }
         // Existing service gates and scale tare remain authoritative, including at final dispatch.
         owner.startShot(expected.id, expected.scaleMode, presetSlot, permit::allows, triggerSource = triggerSource)?.let {
-            permit.revoke(); toast(it)
+            permit.revoke(); showActionBlock(it)
         }
         render()
     }
@@ -1438,7 +1531,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private fun startSelectedCurve() {
         if (taskHost.observeOnly) return
         taskHost.revokeShortcutStart()
-        val owner = service ?: run { toast(getString(R.string.service_unavailable)); return }
+        val owner = service ?: run { showActionBlock(getString(R.string.service_unavailable)); return }
         owner.dismissDownlinkReconnectedNotice()
         if (owner.pendingIdleFreshStartActive) { render(); return }
         val library = (application as MobileApplication).curves
@@ -1450,14 +1543,14 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         val profile = item?.let { library.resolve(it.id, owner.scaleWeightControlActive, presetSlot) }
         val blocked = owner.extractionStartBlock(profile, item != null && profile == null)
-        if (!ExtractionStartAction.permit(blocked, ::toast)) { render(); return }
+        if (!ExtractionStartAction.permit(blocked, ::showActionBlock)) { render(); return }
         requireNotNull(profile)
         if (!owner.canDeferStartAcrossReadbackGap(profile)) {
             owner.studioStartBlock(profile)?.let { block ->
                 if (!owner.machineBrewSettingsAvailable) owner.refreshBrewSettingsIfStale()
                 if(DirectExtractionStart.offerPreheat(owner.studioStartReason(profile),
                         owner.currentCorrectedBrewTemperature(),profile.temperatureC))confirmPrepare(profile)
-                else toast(block)
+                else showActionBlock(block)
                 render();return
             }
         }
@@ -1472,7 +1565,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         // The service resolves this exact selected identity/slot and rechecks scale mode and
         // dispatch safety. No request survives navigation, binding, resume or dialog dismissal.
-        owner.startShot(profile.id,profile.scaleMode,presetSlot)?.let(::toast)
+        clearActionBlock()
+        owner.startShot(profile.id,profile.scaleMode,presetSlot)?.let(::showActionBlock)
         render()
     }
     private fun confirmPrepare(expected:CurveProfile?=null, stillValid: () -> Boolean = { true }) {
@@ -1481,8 +1575,8 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val profile = selected()?.let {
             (application as MobileApplication).curves.resolve(it.id,
                 owner.scaleWeightControlActive, presetSlot)
-        } ?: run { toast(getString(R.string.extraction_choose_startable)); return }
-        if(expected!=null && expected!=profile) {toast(getString(R.string.extraction_choose_startable));return}
+        } ?: run { showActionBlock(getString(R.string.extraction_choose_startable)); return }
+        if(expected!=null && expected!=profile) {showActionBlock(getString(R.string.extraction_choose_startable));return}
         val corrected = owner.currentCorrectedBrewTemperature()
         val current = corrected?.let { number(it) + " °C" } ?: getString(R.string.settings_unknown)
         AlertDialog.Builder(host).setTitle(if (BuildConfig.MOCK_MODE) getString(R.string.extraction_mock_prepare_title) else getString(R.string.extraction_real_prepare_title))
@@ -1490,12 +1584,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 if (BuildConfig.MOCK_MODE) getString(R.string.extraction_mock_prepare_effect)
                 else getString(R.string.extraction_real_prepare_effect))
             .setPositiveButton(if (BuildConfig.MOCK_MODE) getString(R.string.extraction_mock_prepare_start) else getString(R.string.extraction_real_prepare_start)) { _, _ ->
-                if(service!==owner || !visible) {toast(getString(R.string.service_unavailable));return@setPositiveButton}
-                if (!stillValid()) { toast(getString(R.string.shortcut_start_cancelled)); return@setPositiveButton }
+                if(service!==owner || !visible) {showActionBlock(getString(R.string.service_unavailable));return@setPositiveButton}
+                if (!stillValid()) { showActionBlock(getString(R.string.shortcut_start_cancelled)); return@setPositiveButton }
                 val current=selected()?.let { (application as MobileApplication).curves.resolve(it.id,
                     owner.scaleWeightControlActive,presetSlot) }
-                if(current!=profile)toast(getString(R.string.extraction_choose_startable))
-                else owner.prepareBrew(profile.id, profile.scaleMode, presetSlot)?.let(::toast)
+                if(current!=profile)showActionBlock(getString(R.string.extraction_choose_startable))
+                else owner.prepareBrew(profile.id, profile.scaleMode, presetSlot)?.let(::showActionBlock)
                 render()
             }
             .setNegativeButton(getString(R.string.machine_settings_cancel), null).let(::showTransient)
@@ -1923,6 +2017,22 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val readoutManuallyTared = owner?.tareState == io.openhoyi.session.StandaloneTare.State.CONFIRMED ||
             owner?.manualSoftwareTareActive == true
         scaleReadout.present(scaleDisplay, shotActive = readoutShotActive, manuallyTared = readoutManuallyTared)
+        val tareBusy = owner?.tareState in setOf(
+            io.openhoyi.session.StandaloneTare.State.WRITING,
+            io.openhoyi.session.StandaloneTare.State.WAITING_ZERO,
+        )
+        val canShowTare = owner != null && ExtractionScaleTarePolicy.isAllowed(
+            scaleState = snapshot.scaleState,
+            capabilities = snapshot.scaleCapabilities,
+            shotState = state,
+            manualShotActive = owner.manualShotActive,
+            scalePreflight = owner.scalePreflight,
+            rightLeverAutoActive = owner.rightLeverAutoActive,
+            scaleWeightControlActive = owner.scaleWeightControlActive,
+            tareBusy = false,
+        )
+        scaleTareButton.visibility = if (canShowTare) View.VISIBLE else View.GONE
+        scaleTareButton.isEnabled = canShowTare && !tareBusy
         val scale = LiveTelemetry.scale(snapshot.scaleObservation, snapshot.scaleState, now)?.hundredthsGram
         val points = ExtractionReference.align(rawPoints).points
         val plottedItem = if (hasCupTrace) displayCurve else item
@@ -2004,6 +2114,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 stageProgress,
                 pureManualLeverActive = pureManualLeverActive,
                 stageCaptionOverride = stageOverlay?.stageCaptionOverride,
+                weightSubtitle = scaleReadout.currentStatusSubtitle(),
             )
         }
         chart.unavailableLiveMetrics = buildSet {
@@ -2453,15 +2564,34 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             ExtractionStatusPresentation.Transitions.Feedback(false, false)
         }
         if (visible && feedback.announceCritical) chartToolsButton.announceForAccessibility(statusSummary())
-        if (visible && feedback.completed) toast(getString(R.string.extraction_ended_guidance))
+        val completionCardShowingOrPending = feedbackUi.isShowing ||
+            ((application as MobileApplication).feedbackPreferences.enabled && owner?.brewFeedbackResult != null)
+        if (visible && feedback.completed && !completionCardShowingOrPending) {
+            toast(getString(R.string.extraction_ended_guidance))
+        }
         if (visible) feedback.preflightAbortReason?.let { reason ->
-            Toast.makeText(
-                host,
-                getString(ExtractionStopReasonPresentation.preflightAbortMessageRes(reason)),
-                Toast.LENGTH_LONG,
-            ).show()
+            showActionBlock(getString(ExtractionStopReasonPresentation.preflightAbortMessageRes(reason)))
         }
         syncToolsMenu()
+    }
+
+    private fun showActionBlock(message: String, fixLabel: String? = null, onFix: (() -> Unit)? = null) {
+        if (!::actionBlockBanner.isInitialized) return
+        actionBlockMessage.text = message
+        actionBlockFixHandler = onFix
+        if (!fixLabel.isNullOrBlank() && onFix != null) {
+            actionBlockFixButton.text = fixLabel
+            actionBlockFixButton.visibility = View.VISIBLE
+        } else {
+            actionBlockFixButton.visibility = View.GONE
+        }
+        actionBlockBanner.visibility = View.VISIBLE
+    }
+
+    private fun clearActionBlock() {
+        if (!::actionBlockBanner.isInitialized) return
+        actionBlockFixHandler = null
+        actionBlockBanner.visibility = View.GONE
     }
     private fun observedAxisSeed(
         traceId: String,

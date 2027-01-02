@@ -74,6 +74,7 @@ internal class AiChatPresentation(
     private val onChooseAttachment: ((AiAttachmentChoice) -> Unit)? = null,
     private val onSwapDraft: (() -> Unit)? = null,
     private val onSelectTemplate: ((AiPromptTemplate) -> Unit)? = null,
+    private val onRetry: (() -> Unit)? = null,
     private val pageBackgrounds: AppBackgroundStore? = null,
 ) {
     private val style = visual.palette
@@ -83,6 +84,7 @@ internal class AiChatPresentation(
     val input: EditText
     val send: Button
     private var attachmentButton: Button? = null
+    private var retryButton: Button? = null
     private lateinit var draftFiles: LinearLayout
     private var swapDraftButton: Button? = null
     private lateinit var draftImages: LinearLayout
@@ -269,6 +271,17 @@ internal class AiChatPresentation(
         status = style.text("", TaskProductVisualStyle.auxiliary, "ai/chat/status", true).apply {
             setPadding(assistantTextInset, 0, assistantTextInset, 0)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        retryButton = onRetry?.let { retry ->
+            style.button(Button(context), outline = true).apply {
+                tag = "ai/chat/retry-button"
+                text = context.getString(R.string.ux_ai_retry_button)
+                minHeight = style.dp(48)
+                minimumHeight = style.dp(48)
+                setPadding(style.dp(16), style.dp(8), style.dp(16), style.dp(8))
+                visibility = View.GONE
+                setOnClickListener { retry() }
+            }
         }
         input = object : EditText(context) {
             override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
@@ -1010,6 +1023,13 @@ internal class AiChatPresentation(
             unfinished.attachments.filter { it.kind == AiAttachmentKind.IMAGE })
         style.add(transcript, streamHost, 8)
         style.add(transcript, status, 12)
+        retryButton?.let { btn ->
+            (btn.parent as? android.view.ViewGroup)?.removeView(btn)
+            transcript.addView(btn, LinearLayout.LayoutParams(-2, -2).apply {
+                marginStart = assistantTextInset
+                topMargin = style.dp(8)
+            })
+        }
         renderDraftImages(if (busy) emptyList() else attachments, draftImagesEnabled)
     }
 
@@ -1020,7 +1040,7 @@ internal class AiChatPresentation(
         input.filters = arrayOf(InputFilter.LengthFilter(capacity))
     }
 
-    fun render(lines: List<AiChatLine>, draft: String, busy: Boolean, statusText: String, attachments: List<AiAttachment> = emptyList(), attachmentBusy: Boolean = false, modelId: String = AiModelPolicy.FLASH, ownerEpoch: String? = null, previewSession: String? = null, allowDraftWhileBusy: Boolean = false, draftCapacity: Int = AiChatPolicy.INPUT_CHARS, pendingAttachments: List<AiAttachment> = attachments, showResponseProgress: Boolean = false, unfinished: AiUnfinishedTurn? = null, otherDraftAvailable: Boolean = false) {
+    fun render(lines: List<AiChatLine>, draft: String, busy: Boolean, statusText: String, attachments: List<AiAttachment> = emptyList(), attachmentBusy: Boolean = false, modelId: String = AiModelPolicy.FLASH, ownerEpoch: String? = null, previewSession: String? = null, allowDraftWhileBusy: Boolean = false, draftCapacity: Int = AiChatPolicy.INPUT_CHARS, pendingAttachments: List<AiAttachment> = attachments, showResponseProgress: Boolean = false, unfinished: AiUnfinishedTurn? = null, otherDraftAvailable: Boolean = false, showRetry: Boolean = false) {
         currentModelId = AiModelPolicy.known(modelId).id
         this.busy = busy
         responseProgress = busy && showResponseProgress
@@ -1069,6 +1089,10 @@ internal class AiChatPresentation(
         attachmentButton?.isEnabled = !busy && !attachmentBusy
         if (status.text.toString() != statusText) status.text = statusText
         status.visibility = if (statusText.isBlank()) View.GONE else View.VISIBLE
+        retryButton?.let { btn ->
+            btn.visibility = if (showRetry && !busy && !attachmentBusy) View.VISIBLE else View.GONE
+            btn.isEnabled = !busy && !attachmentBusy
+        }
         updateStreamPreview(streamSnapshot)
         setDraftCapacity(draftCapacity)
         input.isEnabled = (!busy || allowDraftWhileBusy) && !attachmentBusy

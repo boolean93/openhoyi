@@ -65,6 +65,31 @@ internal class AppThemePreferencesCard(
                 if (index < AppInterfaceStyle.entries.lastIndex) marginEnd = style.dp(4)
             })
         }
+        val isMonochrome = preferences.current.interfaceStyle == AppInterfaceStyle.STUDIO
+        fun buildPaletteSwatches(): SettingsPreviewOptions {
+            val choices = SettingsPreviewOptions(activity, AppThemePalette.entries.size, style).apply {
+                tag = "settings/appearance/palette-swatches"
+            }
+            for (palette in AppThemePalette.entries) {
+                val selected = preferences.current.palette == palette
+                val name = activity.getString(palette.label)
+                choices.addView(settingsPreviewButton(activity, style, name, selected).apply {
+                    minimumHeight = style.dp(48)
+                    minHeight = minimumHeight
+                    tag = if (selected) "product/settings/app/palette/current" else "settings/appearance/palette/${palette.key}"
+                    if (selected) contentDescription = activity.getString(R.string.theme_palette_current, name)
+                    setCompoundDrawablesRelative(GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(AppPalette(activity, palette).accent)
+                        val side = style.dp(16)
+                        setBounds(0, 0, side, side)
+                    }, null, null, null)
+                    compoundDrawablePadding = style.dp(6)
+                    setOnClickListener { applyPaletteImmediately(palette) }
+                })
+            }
+            return choices
+        }
         if (inlineSwatches) {
             val stylePanel = SettingsAppearanceSurface(activity, style,
                 activity.getString(R.string.settings_interface_style_title), styleChoices, minWideDp = 460,
@@ -109,40 +134,41 @@ internal class AppThemePreferencesCard(
             style.add(parent, themeCheckBox)
             style.add(parent, modePanel, 8)
 
-            val choices = SettingsPreviewOptions(activity, AppThemePalette.entries.size, style).apply {
-                tag = "settings/appearance/palette-swatches"
+            if (isMonochrome) {
+                style.add(
+                    parent,
+                    style.text(
+                        activity.getString(R.string.ux_monochrome_palette_hint),
+                        TaskProductVisualStyle.auxiliary,
+                        "settings/appearance/monochrome-hint",
+                        secondary = true,
+                    ),
+                    8,
+                )
+            } else {
+                style.add(parent, SettingsAppearanceSurface(activity, style,
+                    activity.getString(R.string.theme_palette_title), buildPaletteSwatches()), 8)
             }
-            for (palette in AppThemePalette.entries) {
-                val selected = preferences.current.palette == palette
-                val name = activity.getString(palette.label)
-                choices.addView(settingsPreviewButton(activity, style, name, selected).apply {
-                    tag = if (selected) "product/settings/app/palette/current" else "settings/appearance/palette/${palette.key}"
-                    if (selected) contentDescription = activity.getString(R.string.theme_palette_current, name)
-                    setCompoundDrawablesRelative(GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(AppPalette(activity, palette).accent)
-                        val side = style.dp(16)
-                        setBounds(0, 0, side, side)
-                    }, null, null, null)
-                    compoundDrawablePadding = style.dp(4)
-                    setOnClickListener { choosePalette(palette) }
-                })
-            }
-            style.add(parent, SettingsAppearanceSurface(activity, style,
-                activity.getString(R.string.theme_palette_title), choices), 8)
         } else {
             style.add(parent, visual.pair(style.text(activity.getString(R.string.settings_interface_style_title)),
                 styleChoices, "product/settings/app/style/row"))
             style.add(parent, themeCheckBox, 8)
-            val paletteName = activity.getString(preferences.current.palette.label)
-            val choose = visual.action(Button(activity).apply {
-                text = paletteName
-                contentDescription = activity.getString(R.string.theme_palette_current, paletteName)
-                tag = "product/settings/app/palette/current"
-                setOnClickListener { choosePalette() }
-            }, icon = "chevron", atEnd = true)
-            style.add(parent, visual.pair(style.text(activity.getString(R.string.theme_palette_title)), choose,
-                "product/settings/app/palette/row"), 8)
+            if (isMonochrome) {
+                style.add(
+                    parent,
+                    style.text(
+                        activity.getString(R.string.ux_monochrome_palette_hint),
+                        TaskProductVisualStyle.auxiliary,
+                        "settings/appearance/monochrome-hint",
+                        secondary = true,
+                    ),
+                    8,
+                )
+            } else {
+                style.add(parent, style.text(activity.getString(R.string.theme_palette_title),
+                    TaskProductVisualStyle.body), 8)
+                style.add(parent, buildPaletteSwatches(), 6)
+            }
         }
         if (!inlineSwatches) style.add(parent, style.text(activity.getString(R.string.app_settings_subtitle),
             TaskProductVisualStyle.auxiliary, secondary = true), 8)
@@ -174,120 +200,15 @@ internal class AppThemePreferencesCard(
         view.post { view.requestRectangleOnScreen(Rect(0, 0, view.width, view.height), false) }
     }
 
-    private fun choosePalette(initial: AppThemePalette? = null) {
-        close()
-        val applied = preferences.current
-        var selected = initial ?: applied.palette
-        val content = style.column().apply { setPadding(style.dp(16), style.dp(8), style.dp(16), style.dp(8)) }
-        val choices = RadioGroup(activity).apply {
-            orientation = RadioGroup.VERTICAL
-            tag = "product/settings/app/palette/choices"
-        }
-        val ids = AppThemePalette.entries.associateBy { View.generateViewId() }
-        for ((id, palette) in ids) choices.addView(RadioButton(activity).apply {
-            this.id = id
-            text = activity.getString(palette.label)
-            tag = "product/settings/app/palette/${palette.key}"
-            style.apply(this, TaskProductVisualStyle.body)
-            setPaddingRelative(style.dp(4), style.dp(4), style.dp(8), style.dp(4))
-            minHeight = style.dp(48); minimumHeight = minHeight
-            compoundDrawablePadding = style.dp(8)
-            val swatch = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(AppPalette(activity, palette).accent)
-                setBounds(0, 0, style.dp(20), style.dp(20))
+    private fun applyPaletteImmediately(palette: AppThemePalette) {
+        when (runCatching { writePalette(palette) }.getOrDefault(AppAppearancePreference.Selection.SAVE_FAILED)) {
+            AppAppearancePreference.Selection.UNCHANGED -> themeError.visibility = View.GONE
+            AppAppearancePreference.Selection.APPLIED -> {
+                themeError.visibility = View.GONE
+                onApplied()
             }
-            setCompoundDrawablesRelative(null, null, swatch, null)
-        }, RadioGroup.LayoutParams(-1, -2))
-        choices.check(ids.entries.single { it.value == selected }.key)
-        val sampleColumn = style.column()
-        val previewTitle = style.text("", TaskProductVisualStyle.action)
-        style.add(sampleColumn, previewTitle, 8)
-        val preview = style.column("product/settings/app/palette/preview").apply {
-            // A noninteractive sample. TalkBack can read its named preview and the radio choice above.
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            AppAppearancePreference.Selection.SAVE_FAILED -> showError(themeError, R.string.theme_palette_save_failed)
         }
-        style.add(sampleColumn, preview, 4)
-        style.add(content, SettingsColumns(activity, style, choices, sampleColumn, org.json.JSONObject(),
-            firstFraction = .48f, minimumFirstWidth = { style.dp(172) }, minimumSecondWidth = { style.dp(166) }))
-        val error = errorLabel("product/settings/app/palette/error")
-        style.add(content, error, 8)
-        fun render() {
-            previewTitle.text = activity.getString(R.string.theme_palette_preview,
-                activity.getString(if (applied.dark) R.string.theme_palette_dark_preview else R.string.theme_palette_light_preview))
-            renderPreview(preview, applied.copy(palette = selected))
-        }
-        choices.setOnCheckedChangeListener { _, id ->
-            selected = ids[id] ?: return@setOnCheckedChangeListener
-            error.visibility = View.GONE
-            render()
-        }
-        render()
-
-        val viewport = SettingsDialogViewport(activity).apply { addView(content) }
-        val picker = AlertDialog.Builder(activity).setTitle(R.string.theme_palette_title)
-            .setView(viewport).setNegativeButton(R.string.theme_palette_cancel, null)
-            .setPositiveButton(R.string.theme_palette_apply, null).create()
-        dialog = picker
-        picker.setOnShowListener {
-            AppFontSizeDialogBounds.bind(activity, picker) { if (dialog === picker) dialog = null }
-            visual.dialog(picker, viewport)
-            for (which in listOf(AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE)) {
-                picker.getButton(which).apply {
-                    minHeight = style.dp(48); minimumHeight = minHeight
-                    setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
-                }
-            }
-            picker.getButton(AlertDialog.BUTTON_POSITIVE).apply {
-                tag = "product/settings/app/palette/apply"
-                setOnClickListener {
-                    when (writePalette(selected)) {
-                        AppAppearancePreference.Selection.UNCHANGED -> picker.dismiss()
-                        AppAppearancePreference.Selection.APPLIED -> { picker.dismiss(); onApplied() }
-                        AppAppearancePreference.Selection.SAVE_FAILED -> showError(error, R.string.theme_palette_save_failed)
-                    }
-                }
-            }
-        }
-        picker.show()
-    }
-
-    private fun renderPreview(preview: LinearLayout, appearance: AppAppearance) {
-        // Clone the theme before overriding the native accent. Never mutate the owner's theme.
-        val sampleTheme: Resources.Theme = activity.resources.newTheme().apply {
-            setTo(activity.theme)
-            applyStyle(appearance.palette.nativeOverlay, true)
-        }
-        val context = ContextThemeWrapper(AppAppearanceContext(activity, appearance), sampleTheme)
-        val sample = TaskProductVisualStyle(context)
-        val nav = TaskShellVisualStyle(context)
-        preview.removeAllViews()
-        preview.setPadding(sample.dp(8), sample.dp(8), sample.dp(8), sample.dp(8))
-        preview.background = sample.shape(sample.page, outline = true)
-        val selectedTab = sample.row("product/settings/app/palette/preview/nav").apply {
-            background = nav.navigationBackground(true)
-            minimumHeight = sample.dp(48)
-            gravity = Gravity.CENTER_VERTICAL
-            setPaddingRelative(sample.dp(12), 0, sample.dp(8), 0)
-            addView(HomeVisualIcon(context, "curve", nav.selectedInk), LinearLayout.LayoutParams(sample.dp(20), sample.dp(20)))
-            addView(sample.text(activity.getString(R.string.ui_curves), TaskProductVisualStyle.action).apply {
-                setTextColor(nav.selectedInk)
-            }, LinearLayout.LayoutParams(-1, -2).apply { marginStart = sample.dp(8) })
-        }
-        sample.add(preview, selectedTab)
-        sample.add(preview, sample.button(Button(context), primary = true).apply {
-            tag = "product/settings/app/palette/preview/action"
-            text = activity.getString(R.string.theme_palette_preview_action)
-            isClickable = false; isFocusable = false
-        }, 4)
-        sample.add(preview, HoyiSwitch(context, interactive = false).apply {
-            tag = "product/settings/app/palette/preview/switch"
-            sample.apply(this, TaskProductVisualStyle.body)
-            text = activity.getString(R.string.theme_palette_preview_switch)
-            isChecked = true
-            isClickable = false; isFocusable = false
-            minimumHeight = sample.dp(48); minHeight = minimumHeight
-        })
     }
 
     fun close() { dialog?.dismiss(); dialog = null }

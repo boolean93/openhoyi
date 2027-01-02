@@ -1669,9 +1669,6 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                     hitPlotOnDown = !plotBounds.isEmpty && plotBounds.contains(event.x, event.y)
                     val canHandle = pendingRecipeTap || hitTooltipOnDown ||
                         (allowSampleInspection && points.isNotEmpty() && (hitPlotOnDown || inspectedTime != null))
-                    if (canHandle && allowSampleInspection && points.isNotEmpty() && (hitPlotOnDown || hitTooltipOnDown)) {
-                        parent?.requestDisallowInterceptTouchEvent(true)
-                    }
                     return canHandle
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -1686,12 +1683,12 @@ internal class ExtractionOverlayView(context: Context, private val visual: Extra
                     if (!scrubbing && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                         pendingRecipeTap = false
                         if (allowSampleInspection && points.isNotEmpty() && (hitPlotOnDown || hitTooltipOnDown) &&
-                            abs(dx) >= abs(dy) * 0.8f) {
+                            ChartGesturePolicy.shouldStartHorizontalScrub(dx, dy, touchSlop)) {
                             scrubbing = true
                             parent?.requestDisallowInterceptTouchEvent(true)
                             updateInspectedFromX(x)
                             return true
-                        } else {
+                        } else if (ChartGesturePolicy.shouldYieldVerticalScroll(dx, dy, touchSlop)) {
                             verticalScroll = true
                             parent?.requestDisallowInterceptTouchEvent(false)
                             return false

@@ -23,6 +23,7 @@ private val comparisonMetrics = listOf(
 internal class TaskComparisonLayout(activity: ThemedActivity, visual: ExtractionHistoryVisualStyle) : ScrollView(activity) {
     private val style = visual.palette
     val toolbar = style.column("product/comparison/toolbar-body")
+    val summary = style.column("product/comparison/summary")
     val details = style.column("product/comparison/details")
     private val message = style.text("", TaskProductVisualStyle.auxiliary, "comparison-chart-message", secondary = true)
     private val charts = style.column("comparison-charts")
@@ -45,8 +46,9 @@ internal class TaskComparisonLayout(activity: ThemedActivity, visual: Extraction
         val content = style.column("product/comparison/workspace")
         addView(content, LayoutParams(-1, -2))
         style.add(content, toolbar)
-        style.add(content, message)
-        style.add(content, charts)
+        style.add(content, summary)
+        style.add(content, message, 12)
+        style.add(content, charts, 12)
         sections.forEachIndexed { index, section -> style.add(charts, section, if (index == 0) 0 else 16) }
         style.add(content, details, 16)
     }

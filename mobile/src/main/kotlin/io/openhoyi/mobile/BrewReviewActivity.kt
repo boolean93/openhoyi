@@ -28,6 +28,8 @@ class BrewReviewActivity : ThemedActivity() {
     private var section = 0
     private var expectationExpanded = false
     private var form: TaskReviewSections? = null
+    private var initialFormFingerprint: String? = null
+    private var discardDialog: android.app.AlertDialog? = null
     val productHeaderLayoutEvidence = org.json.JSONObject()
 
     /** Permanent children: resize changes measurement/placement, never the input or header tree. */
@@ -675,31 +677,98 @@ class BrewReviewActivity : ThemedActivity() {
         applyExpectationVisibility()
         sections.fitMultiline(listOf(expectation, taste, next))
         sections.restore(savedInstanceState, fields)
+        fun currentFormFingerprint(): String = UnsavedFormGuard.fingerprint(
+            listOf(
+                selectedBeanId,
+                selectedRating?.toString(),
+                dose.text.toString(),
+                grind.text.toString(),
+                taste.text.toString(),
+                next.text.toString(),
+                expectation.text.toString(),
+            ),
+        )
+        initialFormFingerprint = savedInstanceState?.getString("initialFormFingerprint") ?: currentFormFingerprint()
+        fun requestExit() {
+            if (isFinishing || discardDialog?.isShowing == true) return
+            if (!UnsavedFormGuard.isDirty(initialFormFingerprint, currentFormFingerprint())) {
+                finish()
+                return
+            }
+            discardDialog = AppDialog.show(
+                android.app.AlertDialog.Builder(this)
+                    .setTitle(R.string.ux_unsaved_changes_title)
+                    .setMessage(R.string.ux_unsaved_changes_message)
+                    .setNegativeButton(R.string.ux_unsaved_discard) { _, _ -> finish() }
+                    .setPositiveButton(R.string.ux_unsaved_continue_editing, null)
+                    .create(),
+            )
+        }
+        (header.getChildAt(0) as? View)?.setOnClickListener { requestExit() }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = requestExit()
+        })
         val error = style.error(beanError(body))
         val footer = beanActions(body)
-        val actionRow = style.visual.row()
-        style.visual.action(actionRow, getString(R.string.beans_cancel), "product/form/review/cancel", top = 0) { finish() }.apply {
+        val narrowPhone = resources.configuration.screenWidthDp < 480
+        val labelPrinterBound = app.labelPrinters.preferences.current().isBound
+        val actionRow = style.visual.row().apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+        }
+        val cancelBtn = style.visual.action(actionRow, getString(R.string.beans_cancel), "product/form/review/cancel", top = 0) { requestExit() }.apply {
+            val heightPx = style.dp(48)
+            minHeight = heightPx; minimumHeight = heightPx
             if (style.visual.studio) {
                 ScaleStudioChrome.styleTimerReset(this, style.visual)
-                minWidth = style.dp(88)
+                minWidth = style.dp(if (narrowPhone) 0 else 88)
             }
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(if (style.visual.studio) 10 else 8) }
+            setSingleLine(true)
+            maxLines = 1
+            layoutParams = if (narrowPhone) {
+                LinearLayout.LayoutParams(0, heightPx, 1f).apply { marginEnd = style.dp(8) }
+            } else {
+                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(if (style.visual.studio) 10 else 8) }
+            }
         }
         val saveAndPrint = style.visual.action(actionRow, getString(R.string.label_print_review_save_and_print), "product/form/review/save-and-print", outline = true, top = 0) {}.apply {
-            if (style.visual.studio) {
-                val heightPx = style.dp(48)
-                minHeight = heightPx; minimumHeight = heightPx
+            val heightPx = style.dp(48)
+            minHeight = heightPx; minimumHeight = heightPx
+            if (narrowPhone) {
+                text = ""
+                contentDescription = getString(R.string.label_print_review_save_and_print)
+                tooltipText = contentDescription
+                minWidth = heightPx; minimumWidth = heightPx
+                setPadding(style.dp(12), style.dp(12), style.dp(12), style.dp(12))
+                compoundDrawablePadding = 0
+                setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    HomeVisualIcon.drawable(context, "print", currentTextColor, currentTint = { currentTextColor }),
+                    null, null, null,
+                )
+                visibility = if (labelPrinterBound) View.VISIBLE else View.GONE
+                layoutParams = LinearLayout.LayoutParams(heightPx, heightPx).apply { marginEnd = style.dp(8) }
+            } else {
+                HomeVisualIcon.buttonIcon(this, "print")
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(if (style.visual.studio) 10 else 8) }
             }
-            HomeVisualIcon.buttonIcon(this, "print")
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(if (style.visual.studio) 10 else 8) }
         }
         val save = style.visual.action(actionRow, getString(R.string.journal_save), "product/form/review/save", primary = true, top = 0) {}.apply {
+            val heightPx = style.dp(48)
+            minHeight = heightPx; minimumHeight = heightPx
+            setSingleLine(true)
+            maxLines = 1
             if (style.visual.studio) {
-                val heightPx = style.dp(48)
-                minHeight = heightPx; minimumHeight = heightPx; minWidth = style.dp(112)
-                setPadding(style.dp(22), style.dp(8), style.dp(22), style.dp(8))
+                minWidth = style.dp(if (narrowPhone) 0 else 112)
+                setPadding(style.dp(if (narrowPhone) 14 else 22), style.dp(8), style.dp(if (narrowPhone) 14 else 22), style.dp(8))
             }
-            layoutParams = LinearLayout.LayoutParams(-2, -2)
+            layoutParams = if (narrowPhone) {
+                LinearLayout.LayoutParams(0, heightPx, 1f)
+            } else {
+                LinearLayout.LayoutParams(-2, -2)
+            }
+        }
+        if (narrowPhone) {
+            actionRow.layoutParams = LinearLayout.LayoutParams(-1, -2)
         }
         val notice = style.visual.text(getString(R.string.journal_subtitle),
             if (style.visual.studio) TaskProductVisualStyle.Type(13, 400, 19) else TaskProductVisualStyle.auxiliary, "review-save-scope", true)
@@ -802,10 +871,13 @@ class BrewReviewActivity : ThemedActivity() {
         if (isFinishing) AiActionEditorDrafts.removeReview(aiDraftToken)
         expiredDialog?.dismiss()
         expiredDialog = null
+        discardDialog?.dismiss()
+        discardDialog = null
         super.onDestroy()
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString("initialFormFingerprint", initialFormFingerprint)
         outState.putBoolean("aiPrefilled", aiPrefilled)
         outState.putString("selectedBeanId", selectedBeanId)
         outState.putInt("selectedRating", selectedRating ?: 0)

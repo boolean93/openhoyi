@@ -330,7 +330,9 @@ internal class DeviceHubBleScanDialog(
     }
 
     fun showPasswordDialog(address: String) {
+        var passwordVisible = false
         val input = EditText(host).apply {
+            tag = "device-hub/password-dialog/input"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             filters = arrayOf(InputFilter.LengthFilter(6))
             hint = host.getString(R.string.home_password_hint)
@@ -338,10 +340,42 @@ internal class DeviceHubBleScanDialog(
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             visual.input(this)
         }
+        val toggleBtn = style.button(Button(host), outline = true).apply {
+            tag = "device-hub/password-dialog/toggle-visibility"
+            text = host.getString(R.string.ux_password_show)
+            minWidth = style.dp(56)
+            minimumWidth = style.dp(56)
+            minHeight = style.dp(48)
+            minimumHeight = style.dp(48)
+            setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
+            setOnClickListener {
+                passwordVisible = !passwordVisible
+                val sel = input.selectionStart.coerceAtLeast(0)
+                input.inputType = if (passwordVisible) {
+                    InputType.TYPE_CLASS_NUMBER
+                } else {
+                    InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                }
+                input.setSelection(sel.coerceAtMost(input.text.length))
+                text = host.getString(if (passwordVisible) R.string.ux_password_hide else R.string.ux_password_show)
+            }
+        }
+        val inputRow = style.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(input, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+            addView(toggleBtn, LinearLayout.LayoutParams(-2, style.dp(48)))
+        }
+        val errorView = style.text("", TaskProductVisualStyle.auxiliary, "device-hub/password-dialog/error").apply {
+            setTextColor(host.getColor(R.color.mobile_danger))
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         val box = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
+            tag = "task-inline-form"
             setPadding(style.dp(20), style.dp(8), style.dp(20), style.dp(4))
-            addView(input, LinearLayout.LayoutParams(-1, -2))
+            addView(inputRow, LinearLayout.LayoutParams(-1, -2))
+            addView(errorView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
         }
         passwordDialog?.dismiss()
         passwordDialog = AlertDialog.Builder(host)
@@ -356,16 +390,33 @@ internal class DeviceHubBleScanDialog(
                     window.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         val pwd = input.text.toString()
                         if (!pwd.matches(Regex("[0-9]{6}"))) {
-                            input.error = host.getString(R.string.home_password_error)
+                            errorView.text = host.getString(R.string.home_password_error)
+                            errorView.visibility = View.VISIBLE
                             return@setOnClickListener
                         }
                         val svc = host.currentService
-                        if (svc != null && host.bleActionsAllowed(svc)) {
+                        if (svc == null) {
+                            errorView.text = host.getString(R.string.home_bind_failed)
+                            errorView.visibility = View.VISIBLE
+                            return@setOnClickListener
+                        }
+                        val rememberedCoffee = host.getSharedPreferences(DeviceAutoConnectPreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                            .getString("coffee", null)
+                        val coffeeAllowed = CoffeePasswordSubmitGate.allowed(
+                            bleActionsAllowed = host.bleActionsAllowed(svc),
+                            shotState = svc.shotState,
+                            rememberedOrAttemptedAddress = svc.lastAttemptedCoffeeAddress ?: rememberedCoffee,
+                            targetAddress = address,
+                        )
+                        if (coffeeAllowed) {
+                            errorView.visibility = View.GONE
                             svc.connectCoffee(address, pwd)
                             window.dismiss()
                             dismiss()
                         } else {
-                            reportError(host.getString(R.string.scale_active_guard))
+                            errorView.text = svc.snapshot.messageForDisplay { id, args -> host.getString(id, *args) }
+                                .ifBlank { host.getString(R.string.coffee_connection_blocked_hint) }
+                            errorView.visibility = View.VISIBLE
                         }
                     }
                 }

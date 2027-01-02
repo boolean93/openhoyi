@@ -54,6 +54,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
     private lateinit var status: TextView
     private lateinit var safetyWarning: TextView
     private lateinit var recoveryNotice: HomeRecoveryNotice
+    private lateinit var homeRecoveryCard: MachineRecoveryCard
+    private lateinit var returningReconnectBar: LinearLayout
     private lateinit var connectBanner: HomeConnectBanner
     private lateinit var prominentAlarm: TextView
     private lateinit var acknowledgeManual: Button
@@ -170,9 +172,9 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         // Very short landscapes keep the existing one-dp inset so the entire
         // 48dp shortcut target remains reachable without compulsory scrolling.
         val shortcutBottomBreathingRoom = if (!shortHome) 8 else 0
-        val pageSideDp = if (compactLandscape) 12 else 22
+        val pageSideDp = if (compactLandscape) 12 else if (phoneHome && resources.configuration.screenWidthDp <= 380) 14 else 22
         val pageSide = dp(pageSideDp)
-        val topBannerEndMargin = dp(HomeTopBannerLayout.topOverlayEndMarginDp(phoneHome, shortHome, pageSideDp))
+        val topBannerEndMargin = 0
         val content = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             val inset = if (shortHome) 1 else 4
@@ -263,23 +265,18 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             isFillViewport = true
             addView(content, android.widget.FrameLayout.LayoutParams(-1, -2))
         }
-        if (!phoneHome && !shortHome) {
-            val viewportHost = FrameLayout(host)
-            viewportHost.addView(pageScroll, FrameLayout.LayoutParams(-1, -1))
-            viewportHost.addView(
-                todayMenuButton,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    dp(48),
-                    android.view.Gravity.TOP or android.view.Gravity.END,
-                ).apply {
-                    topMargin = dp(6)
-                    marginEnd = dp(16)
-                },
-            )
-            root.addView(viewportHost, LinearLayout.LayoutParams(-1, 0, 1f))
-        } else {
-            root.addView(pageScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(pageScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        // Regular Home top bar hosting Today's Bean Menu (and reserving end space for Batch 3 Settings).
+        // Ultra-short landscape (720x360) keeps the action inline inside MachineHomeView's hero header to preserve vertical budget.
+        if (!shortHome) {
+            val homeTopBar = productStyle.row("product/home/top-bar").apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(View(host), LinearLayout.LayoutParams(0, 0, 1f))
+                addView(todayMenuButton, LinearLayout.LayoutParams(-2, dp(48)))
+            }
+            content.addView(homeTopBar, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(2)
+            })
         }
         emergencyStop = Button(host).apply {
             text = getString(R.string.home_stop)
@@ -370,6 +367,60 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 .setNegativeButton(getString(R.string.machine_settings_cancel), null).let(::showTransient)
         }.apply { visibility = View.GONE }
         recoveryNotice.arrange(safetyWarning, acknowledgeManual)
+        homeRecoveryCard = MachineRecoveryCard(
+            context = host,
+            style = productStyle,
+            onConnect = { host.reconnectCoffee() },
+            onRefreshReadback = {
+                service?.requestMachineSettingsReadback(includeMissingSchedule = true, force = true)
+                render()
+            },
+            onAcknowledge = {
+                acknowledgeManual.performClick()
+            },
+            onOpenMaintenance = { host.openSettingsSection("maintenance") },
+            onDismiss = {
+                service?.dismissUnconfirmedWriteReminder()
+                render()
+            },
+        )
+        content.addView(homeRecoveryCard, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(if (shortHome) 2 else 4)
+            marginEnd = topBannerEndMargin
+            bottomMargin = dp(6)
+        })
+        returningReconnectBar = productStyle.row("product/home/returning-reconnect-bar").apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(8), dp(10), dp(8))
+            background = productStyle.shape(productStyle.surface, outline = true, radius = 14)
+            keepOwnBackdropTreatment()
+            visibility = View.GONE
+            addView(
+                productStyle.text(
+                    getString(R.string.ux_home_returning_offline_title),
+                    TaskProductVisualStyle.body.copy(weight = 500),
+                    "product/home/returning-reconnect-label",
+                ),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) },
+            )
+            addView(
+                Button(host).apply {
+                    tag = "product/home/returning-reconnect-btn"
+                    text = getString(R.string.ux_home_returning_reconnect_btn)
+                    productStyle.button(this, primary = true)
+                    minHeight = dp(48)
+                    minimumHeight = dp(48)
+                    setPadding(dp(14), dp(6), dp(14), dp(6))
+                    setOnClickListener { host.reconnectCoffee() }
+                },
+                LinearLayout.LayoutParams(-2, -2),
+            )
+        }
+        content.addView(returningReconnectBar, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(if (shortHome) 2 else 4)
+            marginEnd = topBannerEndMargin
+            bottomMargin = dp(6)
+        })
         connectBanner = HomeConnectBanner(
             style = productStyle,
             onConnect = { host.openCoffeeConnectionWizard() },
@@ -424,7 +475,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 // Navigation only: never selects a recipe or invokes a machine command.
                 startActivity(Intent(host, AiChatActivity::class.java))
             },
-            compactTopAction = if (phoneHome || shortHome) todayMenuButton else null,
+            compactTopAction = if (shortHome) todayMenuButton else null,
         ).apply { tag = "product/home/boilers" }
         content.addView(boilerRow, LinearLayout.LayoutParams(-1, -2).apply {
             if (spaciousHome) topMargin = dp(8)
@@ -1135,15 +1186,31 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         acknowledgeManual.show(getString(if (canDismissWrite) R.string.home_recovery_clear else R.string.home_recovery_button))
         acknowledgeManual.isEnabled = if (owner?.manualSafetyMessage != null)
             owner.shotRecoveryClearBlock == null else splitRecovery || canDismissWrite || owner?.machineWriteAcknowledgementAvailable == true
-        recoveryNotice.updateVisibility()
+        val recoveryGuide = if (!splitRecovery) owner?.machineRecoveryGuide() else null
+        homeRecoveryCard.present(recoveryGuide, settingsPresentation)
+        if (recoveryGuide != null) {
+            recoveryNotice.visibility = View.GONE
+        } else {
+            recoveryNotice.updateVisibility()
+        }
+        val anyRecoveryVisible = recoveryGuide != null || recoveryNotice.visibility == View.VISIBLE
         val shotActiveNow = owner?.shotState?.let(ShotGate::active) == true
+        val hasConnectedBefore = host.hasConnectedCoffeeBefore()
         connectBanner.present(CoffeeConnectionGuidance.shouldShowHomeBanner(
             coffeeState = s.coffeeState,
-            hasConnectedCoffeeBefore = host.hasConnectedCoffeeBefore(),
+            hasConnectedCoffeeBefore = hasConnectedBefore,
             shotActive = shotActiveNow,
             manualShotActive = owner?.manualShotActive == true,
-            hasRecoveryNotice = recoveryNotice.visibility == View.VISIBLE,
+            hasRecoveryNotice = anyRecoveryVisible,
         ))
+        returningReconnectBar.visibility = if (HomeReconnectBannerPolicy.shouldShowReturningReconnectBar(
+                coffeeState = s.coffeeState,
+                hasConnectedCoffeeBefore = hasConnectedBefore,
+                shotActive = shotActiveNow,
+                manualShotActive = owner?.manualShotActive == true,
+                hasRecoveryUi = anyRecoveryVisible,
+            )
+        ) View.VISIBLE else View.GONE
         val alarmBanner = machineAlarms.banner(s.alarmBits, s.alarmAt, now)
         prominentAlarm.visibility = if (alarmBanner == null) View.GONE else View.VISIBLE
         prominentAlarm.show(alarmBanner?.message.orEmpty())
@@ -1188,7 +1255,10 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             s.coffeeState == DeviceState.READY && owner?.machineSettingsFresh == true && freshAwakeIdle
         machineModes.render(owner)
         dialogMachineModes?.render(owner)
-        boilerRow.setMachineRunMode(NavHomeWordmark.isStudioRunMode(s.settings))
+        boilerRow.setMachineConnection(
+            online = s.coffeeState == DeviceState.READY && s.settings != null,
+            studioMode = NavHomeWordmark.isStudioRunMode(s.settings),
+        )
         val leverFeedback = owner?.takeIf { it.pendingSetting is MachineSettingChange.LeverMode }
             ?.let { SettingsOperationFeedback.lever(it.settingWriteState) }
         leverStatus.show(settingsPresentation.leverMode(s.settings) +

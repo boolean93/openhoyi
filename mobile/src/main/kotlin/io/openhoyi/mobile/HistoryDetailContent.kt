@@ -194,7 +194,7 @@ internal fun ThemedActivity.renderHistoryDetail(body: LinearLayout, shotId: Stri
         showDetails(entry, curve, chart.points)
     }
     action(getString(R.string.shot_print_entry)) {
-        startActivity(ShotPrintActivity.intent(this, entry.id))
+        startActivity(ShotShareActivity.intent(this, entry.id, initialStyle = "thermal"))
     }
     action(getString(R.string.label_print_shot_entry)) {
         startActivity(LabelPrintActivity.intentForShot(this, entry.id))
@@ -1742,7 +1742,7 @@ private fun ThemedActivity.showDetails(original: ShotHistory.Entry, curve: Strin
         startActivity(ShotShareActivity.intent(this, entry.id))
     }
     HoyiUi.button(this, content, getString(R.string.shot_print_title)) {
-        startActivity(ShotPrintActivity.intent(this, entry.id))
+        startActivity(ShotShareActivity.intent(this, entry.id, initialStyle = "thermal"))
     }
     HoyiUi.button(this, content, getString(R.string.label_print_shot_entry)) {
         startActivity(LabelPrintActivity.intentForShot(this, entry.id))
