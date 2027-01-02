@@ -92,8 +92,9 @@ internal class AiSafeTransport(
     private val onProgress: (AiStreamDelta) -> Unit = {},
     private val sendPermit: () -> Boolean = { true },
     private val beforeChatWrite: () -> Unit = {},
+    private val readTimeoutMillis: Int = 30_000,
 ) : KoogHttpClient {
-    init { require(errorReadTimeoutMillis in 1..2000) }
+    init { require(errorReadTimeoutMillis in 1..2000); require(readTimeoutMillis in 1..120_000) }
     override val clientName = "OpenHOYI-DeepSeek"
     private val closed = AtomicBoolean()
     private val closeSignal = CompletableDeferred<Unit>()
@@ -152,7 +153,7 @@ internal class AiSafeTransport(
                     socket.useCaches = false
                     socket.requestMethod = "POST"
                     socket.connectTimeout = 15000
-                    socket.readTimeout = 30000
+                    socket.readTimeout = readTimeoutMillis
                     socket.doOutput = true
                     socket.setFixedLengthStreamingMode(bytes.size)
                     socket.setRequestProperty("Content-Type", "application/json")

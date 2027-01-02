@@ -185,5 +185,26 @@ public class SyncMatcherTest {
         assertEquals("cellar-log:99", plan2.steps.get(1).eventId);
         assertEquals(-15_000L, plan2.steps.get(1).deltaMg);
         assertEquals(0L, plan2.finalBalanceMg);
+
+        // Case 3: Whitespace-only reason falls back to non-blank default label (prevents BeanInventory HTTP 400)
+        SyncDtos.LedgerEventDto blankReason = new SyncDtos.LedgerEventDto();
+        blankReason.eventId = "cellar-revert:100";
+        blankReason.linkId = "bs:1";
+        blankReason.kind = SyncProtocol.LEDGER_KIND_REFUND;
+        blankReason.deltaMg = 18_000L;
+        blankReason.occurredAtMs = 4000L;
+        blankReason.reason = "   \t  ";
+
+        SyncMatcher.ConvergencePlan plan3 = SyncMatcher.planBalanceConvergence(0L, Collections.singletonList(blankReason));
+        assertEquals(1, plan3.steps.size());
+        assertEquals("来自豆仓同步流水", plan3.steps.get(0).reason);
+        assertEquals(18_000L, plan3.finalBalanceMg);
+        assertTrue(SyncProtocol.isInternalSyncEventId("cellar-revert:100"));
+        assertTrue(SyncProtocol.isInternalSyncEventId("brew-delete:100"));
+        assertTrue(SyncProtocol.isClientRefundLedgerEvent("cellar-revert:100", SyncProtocol.LEDGER_KIND_ADJUST, 18_000L));
+        assertTrue(SyncProtocol.isClientRefundLedgerEvent("cellar-log:refund-1", SyncProtocol.LEDGER_KIND_ADJUST, 18_000L));
+        assertTrue(SyncProtocol.isClientRefundLedgerEvent("custom:1", SyncProtocol.LEDGER_KIND_REFUND, 18_000L));
+        assertFalse(SyncProtocol.isClientRefundLedgerEvent("cellar-log:in-245", SyncProtocol.LEDGER_KIND_ADJUST, 250_000L));
+        assertFalse(SyncProtocol.isClientRefundLedgerEvent("cellar-revert:100", SyncProtocol.LEDGER_KIND_REFUND, -18_000L));
     }
 }
